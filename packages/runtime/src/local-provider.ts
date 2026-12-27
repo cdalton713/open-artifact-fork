@@ -98,10 +98,11 @@ import {
 /**
  * Why the page's access changed: `removed` (the server now refuses this
  * viewer: a share link was turned off or reset, the guest was removed, or
- * sharing stopped) or `changed` (the viewer is someone else now, or has
- * another role).
+ * sharing stopped), `changed` (the viewer is someone else now, or has
+ * another role) or `ended` (the same viewer, but this page's address ended:
+ * {@link SessionResponse.ended}).
  */
-export type AccessChange = 'removed' | 'changed';
+export type AccessChange = 'removed' | 'changed' | 'ended';
 
 type DocExportedNotes = Awaited<ReturnType<DocCapability['exportFile']>>['notes'];
 
@@ -113,9 +114,9 @@ export interface LocalProviderOptions {
   withCredentials?: boolean;
   /**
    * Called once when the event stream was cut and the server no longer lets
-   * this viewer in as before (instead of reconnecting forever). Default:
-   * reload the page, so it opens with the new role, or the server's
-   * "No access" page.
+   * this viewer in as before, or this page's address ended (instead of
+   * reconnecting forever). Default: reload the page, so it opens with the new
+   * role, or the server's "No access" page.
    */
   onAccessChange?: (change: AccessChange) => void;
 }
@@ -123,12 +124,13 @@ export interface LocalProviderOptions {
 /**
  * What a session answer means for a page that started as `was`: `null` when
  * nothing changed, else how its access changed. `status` is the HTTP status
- * of `_api/session`.
+ * of `_api/session`, `ended` what its answer says of the page's address.
  */
-export function accessChangeOf(was: { id: string; role: string }, status: number, now?: { id?: unknown; role?: unknown } | null): AccessChange | null {
+export function accessChangeOf(was: { id: string; role: string }, status: number, now?: { id?: unknown; role?: unknown } | null, ended = false): AccessChange | null {
   if (status === 401 || status === 403) return 'removed';
   if (status < 200 || status >= 300 || !now) return null;
-  return now.id === was.id && now.role === was.role ? null : 'changed';
+  if (now.id !== was.id || now.role !== was.role) return 'changed';
+  return ended ? 'ended' : null;
 }
 
 /** Turns a non-2xx response into an {@link ArtifactError}. */
@@ -242,8 +244,9 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
   /*
    * A guest who lost access has their stream cut, and every reconnect is
    * refused (a WebSocket never says it was a 403). So when the stream drops,
-   * ask the session first: refused, or answered for someone else, ends the
-   * page's connection instead of retrying forever.
+   * ask the session first: refused, answered for someone else, or saying that
+   * the page's address ended, ends the page's connection instead of retrying
+   * forever.
    */
   let accessEnded = false;
   let checking = false;
@@ -273,8 +276,8 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
       } catch {
         return false; // the server is down: keep reconnecting
       }
-      const now = response.ok ? ((await response.json().catch(() => null)) as Partial<SessionResponse> | null)?.viewer : null;
-      const change = accessChangeOf(was, response.status, now);
+      const now = response.ok ? ((await response.json().catch(() => null)) as Partial<SessionResponse> | null) : null;
+      const change = accessChangeOf(was, response.status, now?.viewer, now?.ended === true);
       if (change) endAccess(change);
       return change !== null;
     } finally {

@@ -700,6 +700,17 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - Each way ends at the artifact with the place in the address and the screen shown: the owner key from the artifact's own address, a wrong key first; the login page, then **Switch account** to the owner, for someone it is not shared with; "Sign in instead" on an invitation through the login page; **Sign in** in the artifact a guest has open; the invitation of the site without guests.
 - The owner key in the printed address (`#key=…`) is not a place: `return_to` stays as it was and the key is nowhere in the page's source.
 
+**A page of a site that was open for too long** (`host-page-ended.test.mjs`, Chrome only)
+
+- The Node host with page addresses that hold 25 seconds (`OA_TEST_PAGE_TTL_SECONDS`) behind the relay that lists what is asked and can be cut, and a computer that publishes a doc and a `page` artifact, both live. The owner has both open in tabs.
+- When the time is up nothing is said while the event streams still run, nor while the site is away. Once the connections were cut and the site is back, both tabs say that the page was open for too long, with **Reload**, and still show what they had. In the next 12 s neither asks for its event stream again.
+- **Reload** shows the latest (the `page` was changed meanwhile) without the line. A cut while the new address holds is connected again and nothing is said.
+
+**The library's menu after a site was updated** (`host-site-updated.test.mjs`, Chrome only)
+
+- A computer linked to the Node host, whose `link.hello` the relay changes to an older site's, without `features.stores`. A published doc's menu on the library page says **Only live** beside **Work on a local copy**, which cannot be chosen.
+- The relay stops changing it: the site "was updated". Without a restart or a reload of the page, opening the menu again makes **Work on a local copy** usable, and choosing it makes the doc a local copy. The site's answer is kept for 15 s, so the menu is opened every 2 s for up to 40 s.
+
 **A whiteboard reloads on a slow cloud host** (`host-refresh.test.mjs`, Chrome only)
 
 - The same host with an imported whiteboard, behind a small proxy that holds `_api/db` and `_api/session` requests for 800 ms. Every load gets a new page token in its path (`/whiteboard/v1.<token>/`).

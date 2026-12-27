@@ -710,6 +710,8 @@
   "localCopySaidReadOnly": "Sincronizado com {site}. Suas alterações ficam neste computador.",
   "localCopyEnded": "Este era um artefato de {owner} em {site}. Ele não está mais compartilhado com você ou foi excluído lá. A cópia fica no seu computador com tudo o que há nela e não sincroniza mais.",
   "localCopyEndedClose": "Entendi",
+  "pageEnded": "Esta página ficou aberta por tempo demais e não recebe mais atualizações. Recarregue para ver o conteúdo mais recente e continuar.",
+  "pageEndedReload": "Recarregar",
   "localCopySaidConflictOne": "Não sincronizado: 1 conflito para resolver.",
   "localCopySaidConflicts": "Não sincronizado: {count} conflitos para resolver.",
   "localCopySaidLocal": "Agora você trabalha em uma cópia local.",

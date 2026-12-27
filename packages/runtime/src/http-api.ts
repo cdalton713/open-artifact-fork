@@ -247,6 +247,11 @@ export interface SessionResponse {
   agent: AgentStatus;
   /** The largest upload (`POST _api/assets`) this server takes for the artifact, in bytes. Left out: 20 MB. */
   uploadMaxBytes?: number;
+  /**
+   * This page's address ended (a site signs one for some hours): what the open page saves is still taken for a while, but
+   * its event stream does not open again, and the page loads again only from the site's address of the artifact.
+   */
+  ended?: true;
   /** Whether people from outside can open the artifact, or have changed it (told to the owner on this computer only). */
   outsiders?: boolean;
   /** Stores the type keeps beside its files; absent ones are not offered (`db` / `comments` resolve `null`). */

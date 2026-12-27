@@ -92,6 +92,11 @@ export interface Replicas {
   isLocal(record: Pick<ArtifactRecord, 'remote'> | null | undefined): boolean;
   /** Its status, or `null` when it is not published. Asks the site nothing. */
   status(id: string): ReplicaStatus | null;
+  /**
+   * The same for a page or a person that asks. Where it would say that the site needs an update ({@link refusal}), the
+   * site is asked again first, for a moment: it may have been updated since. A later answer comes by {@link onStatus}.
+   */
+  statusNow(id: string): Promise<ReplicaStatus | null>;
   /** Why it cannot be `local`, or `null`. */
   refusal(record: ArtifactRecord): LocalRefusal | null;
   /**

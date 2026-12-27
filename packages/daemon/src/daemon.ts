@@ -6750,7 +6750,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       }
       // `REPLICA_ROUTES.status` (GET) and `.sync` (POST) are one name.
       case REPLICA_ROUTES.sync: {
-        if (get) return sendJson(res, 200, this.replicaStatusOf(this.store.require(url.searchParams.get('id'))));
+        if (get) {
+          const asked = this.store.require(url.searchParams.get('id'));
+          return sendJson(res, 200, (await this.replicas.statusNow(asked.id)) ?? this.replicaStatusOf(asked));
+        }
         const body = await readJsonBody<{ id: string; url: string; answers: unknown }>(req);
         const record = this.store.require(body.id ?? body.url);
         this.replicaStatusOf(record);

@@ -59,11 +59,20 @@ let onSavedFile: ((path: string) => void) | null = null;
 export function setSavedFileListener(listener: ((path: string) => void) | null): void {
   onSavedFile = listener;
 }
+/** Told when the page's address ended (a site's, open for longer than its address lasts). */
+let onPageEnded: (() => void) | null = null;
+
+/** Listens for the end of the page's address: its page hears no more changes until it is loaded again; `null` stops. */
+export function setPageEndedListener(listener: (() => void) | null): void {
+  onPageEnded = listener;
+}
 /** Creates the backend for a page base; replaced in tests. */
 let makeProvider = (base: string): CapabilityProvider => createLocalProvider({
   base,
   withCredentials: !cloudPolicy && location.protocol === 'https:' && new URL(base).protocol === 'https:' && new URL(base).hostname === location.hostname && new URL(base).port !== location.port,
   onAccessChange(change) {
+    // The same person, with the same role: they say when to load it again, so nothing they are doing is cut off.
+    if (change === 'ended' && onPageEnded) return onPageEnded();
     // Moving this artifact to the trash ends its stream, sometimes before the delete response arrives.
     // On success the Shell is already leaving for the library (in a portal, it says so). A reload here would open the trashed URL.
     if (change === 'removed' && removal) void removal.catch(() => location.reload());

@@ -361,7 +361,7 @@ export class Site {
         // A published type's artifact runs on the frame engine, at `page/` as `page`'s (its row read for `typeInfo`).
         const segment = this.pages && !this.#types.has(artifact.type) ? PAGE_TYPE : artifact.type;
         if (segment === PAGE_TYPE && artifact.type !== PAGE_TYPE) await this.publishedType(artifact.type);
-        const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: this.#now() });
+        const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: this.#now(), ttlSeconds: config.pageTtlSeconds });
         const token = await signPageToken(claims, config.signingKeys);
         const pageUrl = new URL(`${segment}/${encodeURIComponent(token)}/`, `${contentOriginOf(config, artifact.id)}/`).href;
         const framed = new URL(pageUrl);

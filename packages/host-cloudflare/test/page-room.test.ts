@@ -296,6 +296,12 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       hosts.add(host);
     }
     assert.equal(hosts.size, 5, 'one page host per principal');
+    // An open page whose address ended an hour ago still asks, and learns that its event stream will not open again.
+    const ended = await shellPath(page, user(ada), 'owner', { exp: Math.floor(Date.now() / 1000) - 3600 });
+    const late = await at(page, contentHost(page.id), `${ended}api/frame/session`);
+    assert.deepEqual([late.status, JSON.parse(late.body).ended], [200, true]);
+    assert.equal((await at(page, contentHost(page.id), `${ended}api/frame/events?c=late-client-1`, { upgrade: 'websocket' })).status, 403);
+    assert.equal('ended' in (await sessionOf(page, user(ada), 'owner')), false);
     const { storage } = live.get(page.id)!;
     const rows = storage.db.prepare(`SELECT kind, id FROM ${frames.PAGE_HOSTS_TABLE}`).all() as Array<{ kind: string; id: string }>;
     assert.equal(rows.length, 5);

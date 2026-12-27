@@ -144,6 +144,14 @@ export function checkPageToken(
   return { ok: true };
 }
 
+/**
+ * Whether a page's token has ended, which an `api` request in the grace after `exp` still gets by with: the open page
+ * can save, but its event stream does not open again and the page does not load again. Its session answer says so.
+ */
+export function pageTokenEnded(claims: Pick<PageTokenClaims, 'exp'>, now: Date): boolean {
+  return Math.floor(now.getTime() / 1000) >= claims.exp;
+}
+
 /** What a snapshot token says of its page, for the type server ({@link PageTokenClaims}). */
 export function snapshotOf(claims: PageTokenClaims): { until: number; at?: number; framed?: true } {
   return { until: claims.exp * 1000, ...(claims.v !== undefined ? { at: claims.v } : {}), ...(claims.c === 1 ? { framed: true as const } : {}) };
@@ -162,15 +170,15 @@ export function principalClaims(principal: Principal): Pick<PageTokenClaims, 'p'
   }
 }
 
-/** Claims for a principal's page on an artifact, expiring {@link PAGE_TOKEN_TTL_SECONDS} from `now`. */
-export function pageTokenClaims(input: { artifact: string; principal: Principal; role: ArtifactRole; grantsVersion: number; epoch: number; now: Date }): PageTokenClaims {
+/** Claims for a principal's page on an artifact, expiring `ttlSeconds` (default {@link PAGE_TOKEN_TTL_SECONDS}) from `now`. */
+export function pageTokenClaims(input: { artifact: string; principal: Principal; role: ArtifactRole; grantsVersion: number; epoch: number; now: Date; ttlSeconds?: number }): PageTokenClaims {
   return {
     a: input.artifact,
     ...principalClaims(input.principal),
     r: input.role,
     gv: input.grantsVersion,
     ep: input.epoch,
-    exp: Math.floor(input.now.getTime() / 1000) + PAGE_TOKEN_TTL_SECONDS,
+    exp: Math.floor(input.now.getTime() / 1000) + (input.ttlSeconds ?? PAGE_TOKEN_TTL_SECONDS),
   };
 }
 

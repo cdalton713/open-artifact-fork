@@ -66,6 +66,8 @@ export interface Shell {
   fetched: Fetched[];
   /** The addresses of the event streams the shell opened. */
   sockets: string[];
+  /** The streams themselves, oldest first: a test opens (`onopen`) and cuts (`onclose`) them. */
+  streams: Any[];
   /** The page frames the shell made, oldest first. */
   frames(): Any[];
   anchors(): Any[];
@@ -122,6 +124,7 @@ export async function innerShell(routes: Record<string, Route>, opts: InnerShell
   const toOuter: Any[] = [];
   const fetched: Fetched[] = [];
   const sockets: string[] = [];
+  const streams: Any[] = [];
   const listeners = new Map<string, ((event: unknown) => void)[]>();
   const outerOrigin = typeof opts.outer === 'string' ? opts.outer : OUTER;
   const pageWin = { postMessage: (m: unknown, origin: string) => void (origin === CONTENT && toPage.push(JSON.parse(JSON.stringify(m)))) };
@@ -182,6 +185,7 @@ export async function innerShell(routes: Record<string, Route>, opts: InnerShell
     onerror: unknown = null;
     constructor(url: string) {
       sockets.push(url);
+      streams.push(this);
     }
     close(): void {}
     send(): void {}
@@ -269,6 +273,7 @@ export async function innerShell(routes: Record<string, Route>, opts: InnerShell
     toOuter,
     fetched,
     sockets,
+    streams,
     frames: () => made.filter((el) => el.tagName === 'IFRAME'),
     anchors: () => made.filter((el) => el.tagName === 'A'),
     page: (data) => emit(data, pageWin, CONTENT),

@@ -121,6 +121,11 @@ export interface HostConfig {
   /** HMAC secrets. The first signs; all verify. */
   signingKeys: string[];
   /**
+   * The life of a page address, seconds, when shorter than the default (`PAGE_TOKEN_TTL_SECONDS`): set by tests
+   * (`OA_TEST_PAGE_TTL_SECONDS`) to see an open page's address end without waiting. It can only shorten it.
+   */
+  pageTtlSeconds?: number;
+  /**
    * The built-in sign-in methods (`OA_AUTH`). Empty (`OA_AUTH=[]`): none, so people sign in only through plugins
    * (`auth.signIn`, `auth.authenticate`); a site where no running plugin offers either is a configuration error.
    */

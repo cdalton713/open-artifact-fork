@@ -156,7 +156,10 @@ export const REPLICA_TEXT_BYTES = 256 * 1024;
 
 /** The daemon's routes, after `/api/open-artifacts.`. All take `?id=` or `{id}`; writes are the person's or their agent's. */
 export const REPLICA_ROUTES = {
-  /** `GET ?id=` → {@link ReplicaStatus}; 404 `not_found` for an artifact that is not published. Asks the site nothing. */
+  /**
+   * `GET ?id=` → {@link ReplicaStatus}; 404 `not_found` for an artifact that is not published. Asks the site nothing, but
+   * for one it would answer `localRefusal: 'site'` for: that site may have been updated, so it is asked first, for a moment.
+   */
   status: 'artifacts.sync',
   /** `POST {id, answers?}` → {@link ReplicaSyncResult}: syncs now, first applying the {@link ConflictAnswer}s given. */
   sync: 'artifacts.sync',

@@ -30,7 +30,7 @@ function update(id: string, step: (copy: LocalCopyState) => LocalCopyState): voi
   if (servedId() === id) useShell.getState().updateCopy(step);
 }
 
-/** Reads where the copy stands (it asks the site nothing). An older daemon, or an artifact not published: nothing to show. */
+/** Reads where the copy stands (its site is asked only when it said before that it takes no copy of this). An older daemon, or an artifact not published: nothing to show. */
 export async function readCopy(): Promise<void> {
   const id = servedId();
   if (!id) return;

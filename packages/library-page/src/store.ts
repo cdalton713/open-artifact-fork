@@ -1023,7 +1023,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       },
 
       async readCopy(artifact) {
-        if (artifact.published && !get().copies[artifact.id]) await readStatus(artifact.id);
+        const known = get().copies[artifact.id];
+        // Why it cannot be a local copy is asked again each time: its site may have been updated since.
+        if (artifact.published && (!known || known.localRefusal)) await readStatus(artifact.id);
       },
 
       async syncCopies(artifacts) {

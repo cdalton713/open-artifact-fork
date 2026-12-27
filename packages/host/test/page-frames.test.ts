@@ -29,7 +29,7 @@ import { parseConfig } from '../src/core/config.ts';
 import { HostEvents, type HostEventMap } from '../src/core/events.ts';
 import { LINK_AUTHOR } from '../src/core/link/outbox.ts';
 import { contentLabelSuffix, MAX_LABEL_SUFFIX, PAGE_HOST_OPAQUE_LENGTH, pageHostFits, pageHostLabel, pageHostMatches, pageHostOf, pageHostOpaque, pageHostSource, pageOriginOf } from '../src/core/page-host.ts';
-import { artifactOfContentHost, cardTokenClaims, contentOriginOf, hostKindOf, snapshotTokenClaims, signPageToken } from '../src/core/page-token.ts';
+import { artifactOfContentHost, cardTokenClaims, contentOriginOf, hostKindOf, pageTokenClaims, snapshotTokenClaims, signPageToken } from '../src/core/page-token.ts';
 import type { ArtifactRole, ArtifactRow, HostConfig, Principal, UserRecord } from '../src/core/types.ts';
 import { dispatchByHost } from '../src/node/content.ts';
 import { createLinkPresence, nodeLinkServices, removeArtifactFolder } from '../src/node/link.ts';
@@ -332,6 +332,16 @@ describe('page artifacts on the site', () => {
       hosts.add(host);
     }
     assert.equal(hosts.size, 4, 'one page host per principal');
+  });
+
+  it('an open page whose address ended learns that its event stream will not open again', async () => {
+    const row = (await catalog.getArtifact(page.id))!;
+    const claims = pageTokenClaims({ artifact: row.id, principal: user(ada), role: 'owner', grantsVersion: row.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date(Date.now() - 13 * 3600_000) });
+    const path = `/page/${encodeURIComponent(await signPageToken(claims, KEYS))}/`;
+    const session = await at(contentHost(page.id), `${path}api/frame/session`);
+    assert.deepEqual([session.status, JSON.parse(session.body).ended], [200, true]);
+    assert.equal((await at(contentHost(page.id), path)).status, 403, 'nor does it load again');
+    assert.equal('ended' in (await sessionOf(page, user(ada), 'owner')), false);
   });
 
   it('reads current Page sharing permissions and distinguishes queueing a comment from taking it', async () => {

@@ -718,8 +718,10 @@ when its controller is released, another replaces it or the page reloads.
   - *Service* (`packages/daemon/src/replica/`, `Replicas` in `types.ts`): keeps the copy, decides when it syncs and
     syncs it. Everything else only calls it. `refusal` says why an artifact cannot be local: `site`, for a type whose files
     only its type server writes (`store: "doc"` or `"workbook"`: Docs, Sheets) on a site whose last `hello` did not say
-    `features.stores` (kept with the remote, so that it is known offline). When the site says it later, nothing turns
-    local by itself; when it stops saying it, the copies stay and their status says why they wait.
+    `features.stores` (kept with the remote, so that it is known offline). `GET artifacts.sync` that would answer `site`
+    asks the site again first, for at most 2 s (`Replicas.statusNow`), and the library's menu and the Share panel read a
+    refused status each time they open; a `hello` that says something else is told to the open pages (`LocalCopies.siteOffers`).
+    When the site says it later, nothing turns local by itself; when it stops saying it, the copies stay and their status says why they wait.
   - *A sync*: hash the folder; ask the site once for all its copies (`link.changes?since=&after=`); with nothing new on
     either side, stop there; else `link.manifest`, download what differs, and join three ways, base, local and site
     (`replica/merge/`, pure, by the type's own format). Then one atomic `link.files` with `if_match`, and only after it

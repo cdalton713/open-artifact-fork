@@ -291,7 +291,10 @@ describe('the product room host', () => {
     const stale = await pathFor(board, userOf(eve), 'editor', new Date(Date.now() - (hours + 1) * 3600_000));
     assert.equal((await at(board, 'GET', stale)).status, 403, 'the page document refuses a token past exp');
     assert.equal((await at(board, 'GET', `${stale}_api/events`, { upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-version': '13' })).status, 403);
-    assert.equal((await at(board, 'GET', `${stale}_api/session`)).status, 200, 'api calls have a grace period');
+    const session = await at(board, 'GET', `${stale}_api/session`);
+    assert.equal(session.status, 200, 'api calls have a grace period');
+    assert.equal((json(session) as { ended?: boolean }).ended, true, 'the open page learns that its stream will not open again');
+    assert.equal('ended' in (json(await at(board, 'GET', `${path}_api/session`)) as object), false);
     const dead = await pathFor(board, userOf(eve), 'editor', new Date(Date.now() - (hours + 25) * 3600_000));
     assert.equal((await at(board, 'GET', `${dead}_api/session`)).status, 403);
 

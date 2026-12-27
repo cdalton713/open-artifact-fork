@@ -8,11 +8,11 @@
 import { X } from 'lucide-react';
 import type { ReplicaMode, ReplicaStatus } from '@openartifactsai/protocol';
 import { IconButton, cn } from '@openartifactsai/ui';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ago } from '../../../../lib/format.ts';
 import { t } from '../../../../lib/i18n.ts';
 import { copyLine, copyNote, copyProblem, liveOnly, offersCopy, shownState } from '../../../../lib/local-copy.ts';
-import { dismissOffer, offerDismissed, openConflicts, said as inWords, signInToCopySite, syncCopy, workOn } from '../../../copy-actions.ts';
+import { dismissOffer, offerDismissed, openConflicts, readCopy, said as inWords, signInToCopySite, syncCopy, workOn } from '../../../copy-actions.ts';
 import { useNow } from '../../../hooks.ts';
 import { useShell } from '../../../store.ts';
 import { StateIcon } from '../../CopyStatus.tsx';
@@ -74,8 +74,13 @@ export function WorkOnIt({ status }: { status: ReplicaStatus }) {
   const running = useShell((state) => state.copy.running);
   const [dismissed, setDismissed] = useState(() => offerDismissed(status.id));
   const site = status.siteName;
-  if (status.owner) return <p data-share-theirs={status.role ?? ''} className="mb-0 mt-1 text-note text-fg-muted">{inWords(copyNote(status))}</p>;
   const refusal = liveOnly(status);
+  // Its site may have been updated since it was read.
+  const refused = refusal !== null;
+  useEffect(() => {
+    if (refused) void readCopy();
+  }, [refused, status.id]);
+  if (status.owner) return <p data-share-theirs={status.role ?? ''} className="mb-0 mt-1 text-note text-fg-muted">{inWords(copyNote(status))}</p>;
   if (refusal) return <p data-share-live-only={status.localRefusal ?? ''} className="mb-0 mt-1 text-note text-fg-muted">{t(refusal.key, refusal.vars)}</p>;
   const way = (mode: ReplicaMode, label: string, sub: string) => ({ key: mode, label, sub, checked: status.mode === mode, run: () => void workOn(mode) });
   const ways = [way('local', t('localCopyWayLocal'), t('localCopyWayLocalNote', { site })), way('live', t('localCopyWayLive'), t('localCopyWayLiveNote', { site }))];

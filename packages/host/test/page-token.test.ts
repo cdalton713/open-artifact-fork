@@ -10,6 +10,7 @@ import {
   PAGE_TOKEN_API_GRACE_SECONDS,
   PAGE_TOKEN_TTL_SECONDS,
   pageTokenClaims,
+  pageTokenEnded,
   principalClaims,
   signPageToken,
   SNAPSHOT_TOKEN_TTL_SECONDS,
@@ -45,6 +46,14 @@ test('a page token is v1.<payload>.<signature> with the claims in a fixed order'
   assert.deepEqual(await verifyPageToken(token, KEYS), claims);
   assert.equal(claims.exp, Math.floor(NOW.getTime() / 1000) + PAGE_TOKEN_TTL_SECONDS);
   assert.equal(PAGE_TOKEN_TTL_SECONDS, 12 * 3600);
+});
+
+test('a page token has ended from `exp` on, also while an api request still gets by with it', () => {
+  const at = (seconds: number): Date => new Date((claims.exp + seconds) * 1000);
+  assert.deepEqual([-1, 0, 3600].map((seconds) => pageTokenEnded(claims, at(seconds))), [false, true, true]);
+  assert.equal(checkPageToken(claims, { ...expected, use: 'api', now: at(3600) }).ok, true);
+  const { principal, ...rest } = { principal: { kind: 'anonymous' } as const, artifact: ID, role: 'viewer' as const, grantsVersion: 1, epoch: 1, now: NOW };
+  assert.equal(pageTokenClaims({ ...rest, principal, ttlSeconds: 5 }).exp, Math.floor(NOW.getTime() / 1000) + 5);
 });
 
 test('a tampered, foreign or malformed token does not verify', async () => {

@@ -40,7 +40,7 @@ import type { HostEvents } from '../core/events.ts';
 import { httpError } from '../core/http.ts';
 import { deliverPageWake, queueDataRefresh } from '../core/link/outbox.ts';
 import { DEFAULT_AGENT_NAME, ownerPresence } from '../core/link/owner-agent.ts';
-import { artifactOfContentHost, checkPageToken, contentOriginOf, pageTokenClaims, signPageToken, snapshotOf, verifyPageToken } from '../core/page-token.ts';
+import { artifactOfContentHost, checkPageToken, contentOriginOf, pageTokenClaims, pageTokenEnded, signPageToken, snapshotOf, verifyPageToken } from '../core/page-token.ts';
 import type { ArtifactRole, ArtifactRow, HostConfig, Principal } from '../core/types.ts';
 import { emitEvent, type Plugins } from '../core/plugins/index.ts';
 import { findArtifactsFor } from '../core/app/artifact-search.ts';
@@ -321,7 +321,7 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
             };
       // The type server keeps this viewer (spread for the owner, which keeps symbol keys) on the page's connections.
       viewer[PRINCIPAL] = ref;
-      return { id, root, title: artifact.title, viewer };
+      return { id, root, title: artifact.title, viewer, ...(pageTokenEnded(claims, now()) ? { ended: true as const } : {}) };
     },
 
     // A design system a design or deck installed a copy of: served when the page's person may open it (the canvas's
@@ -509,7 +509,7 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     async pageFor(artifact, principal, role) {
       await rememberOwner(artifact);
       opened.add(artifact.id);
-      const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: now() });
+      const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: now(), ttlSeconds: config.pageTtlSeconds });
       const token = await signPageToken(claims, config.signingKeys);
       // The frame engine serves every type it runs under `/page/` (a published type's id may be anything).
       const segment = frames?.runs(artifact.type) ? PAGE_TYPE : artifact.type;

@@ -12,7 +12,8 @@
  *   `files_changed_ok` within a second), and `clipboard_write` /
  *   `clipboard_data` / `clipboard_done` (`clipboard.ts`);
  * - `frame_denied` from the page's server, when it refused the frame: the
- *   Shell asks for the page's address again once (`actions.ts`);
+ *   Shell asks for the page's address again once (`actions.ts`), and
+ *   `page_ended` from a page whose address ended (`PageEndedNotice.tsx`);
  * - **capability broker**, also with the page: `cap_want`/`cap` from the
  *   page's `window.openartifacts`, run by `broker.ts` against the page's
  *   backend and answered with `cap_grant`/`cap_r`/`cap_ack`/`cap_ev`;
@@ -78,7 +79,7 @@ import { mayComment, roleOf } from '../lib/cloud.ts';
 import { hostsForHellos } from '../lib/host-origins.ts';
 import { t } from '../lib/i18n.ts';
 import { portalTargets } from '../lib/portal.ts';
-import { call as brokerCall, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
+import { call as brokerCall, setPageEndedListener, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import { createEmbedOverlays } from './embed-overlay.ts';
 import { createOverlayView } from './embed-overlay-view.ts';
@@ -622,6 +623,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       if (reason) frameDenied(reason);
       break;
     }
+    case 'page_ended':
+      useShell.setState({ pageEnded: true });
+      break;
     case 'chrome_report':
       // From the document the Shell is reloading away from: the new one answers the next `chrome_hello`.
       if (leaving) break;
@@ -922,6 +926,7 @@ export function startBridge(): () => void {
   const stopPortal = tellPortal();
   // Exports the page's server saved: the declared host hears where.
   setSavedFileListener((path) => void toHost({ openArtifacts: 'saved_file', path }));
+  setPageEndedListener(() => useShell.setState({ pageEnded: true }));
   // Asks the page what language it is in, for the bar's Translate.
   const stopProbing = startProbing(() => loaded && !!frame?.contentWindow);
   // The page's save state: the host hears each change (a page that loads again starts with none).
@@ -960,6 +965,7 @@ export function startBridge(): () => void {
     embedTheme = null;
     overlays.dropAll();
     setSavedFileListener(null);
+    setPageEndedListener(null);
     window.removeEventListener('hashchange', followPage);
     window.removeEventListener('message', onMessage);
     window.removeEventListener('blur', onBlur);

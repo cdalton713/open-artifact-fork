@@ -434,6 +434,8 @@ export interface LocalCopies {
   busy(): boolean;
   /** Why the published artifact cannot be a local copy, or `null`; its site is asked where that depends on it. */
   refusalNow(record: ArtifactRecord): Promise<LocalRefusal | null>;
+  /** The site says otherwise than before whether it takes the copies of Docs and Sheets (it was updated). */
+  siteOffers(name: string): void;
   /** It was just published as a local copy under `title`; `zip`, which the site took, has what both sides agree on. */
   seed(record: ArtifactRecord, remote: ArtifactRemote, title: string, zip: Uint8Array): Promise<void>;
   /** Starts watching it. */
@@ -1539,7 +1541,10 @@ export class LinkHub {
           const remote = this.remotes.get(name);
           if (remote) this.hellos.set(name, { hello, at: Date.now() });
           const stores = hello.features?.stores === 1;
-          if (remote && stores !== (remote.stores === true)) this.remotes.patch(name, { stores: stores ? true : undefined });
+          if (remote && stores !== (remote.stores === true)) {
+            this.remotes.patch(name, { stores: stores ? true : undefined });
+            this.copies?.siteOffers(name);
+          }
           return hello;
         })
         .finally(() => this.helloReads.delete(name));

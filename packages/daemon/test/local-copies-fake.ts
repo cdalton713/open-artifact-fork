@@ -75,6 +75,10 @@ export class FakeReplicas implements Replicas {
     };
   }
 
+  async statusNow(id: string): Promise<ReplicaStatus | null> {
+    return this.status(id);
+  }
+
   refusal(): LocalRefusal | null {
     return this.refuses;
   }

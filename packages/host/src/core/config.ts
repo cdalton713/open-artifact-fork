@@ -27,6 +27,8 @@
  * | `OA_GROUP_FOLDERS` | JSON map of sign-in groups to suggested default folders. A person must save their own choice. |
  * | `OA_SHARE_PEOPLE` | `email,domain,group`: the kinds of people an artifact may be shared with by name (empty or `none`: nobody by name; existing shares of a kind that is off give nothing) |
  *
+ * For tests only: `OA_TEST_PAGE_TTL_SECONDS`, a shorter life (1 s up to the default 12 h) for a page's address.
+ *
  * The content origin is on another site than the app origin (another registrable domain) unless
  * `OA_CONTENT_SAME_SITE` is on. That mode is weaker, and how is written down in `docs/hosting.md` ("One domain for
  * both"): browsers send the app's `SameSite=Lax` cookies on requests an artifact page makes, and a page may set cookies
@@ -39,6 +41,7 @@
  */
 
 import { FOLDER_ID, isHttpsOrigin, isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@openartifactsai/protocol';
+import { PAGE_TOKEN_TTL_SECONDS } from './page-token.ts';
 import type { AccountLinking, AuthConfig, HostConfig, SharePeopleKind, ShareRole, SignupPolicy, SiteMediaSetting, SiteSampleSetting } from './types.ts';
 import { OIDC_PROVIDER_ID, parseGroupSubject } from './auth/groups.ts';
 import { MAX_LABEL_SUFFIX } from './page-host.ts';
@@ -110,6 +113,11 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const media = parseMedia(value('OA_MEDIA'), value('OA_MEDIA_ENDPOINTS'), allowHttp);
   const pageCdnOrigins = parsePageCdnOrigins(value('OA_PAGE_CDN_ORIGINS'));
   const frameAncestors = parseFrameAncestors(env.OA_FRAME_ANCESTORS, contentOrigin);
+  const pageTtl = value('OA_TEST_PAGE_TTL_SECONDS');
+  const pageTtlSeconds = pageTtl === undefined ? undefined : Number(pageTtl);
+  if (pageTtlSeconds !== undefined && (!Number.isInteger(pageTtlSeconds) || pageTtlSeconds < 1 || pageTtlSeconds > PAGE_TOKEN_TTL_SECONDS)) {
+    throw new ConfigError('OA_TEST_PAGE_TTL_SECONDS', `must be a whole number of seconds from 1 to ${PAGE_TOKEN_TTL_SECONDS}.`);
+  }
 
   return {
     appOrigin,
@@ -134,6 +142,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     ...(contentSameSite ? { contentSameSite: true } : {}),
     ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
     ...(frameAncestors.length ? { frameAncestors } : {}),
+    ...(pageTtlSeconds !== undefined ? { pageTtlSeconds } : {}),
   };
 }
 

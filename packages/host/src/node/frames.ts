@@ -50,7 +50,7 @@ import { ConfigError } from '../core/config.ts';
 import { httpError } from '../core/http.ts';
 import { pageHostFits, pageHostMatches, pageHostOf, pageHostOpaque, pageHostSource, pageOriginOf } from '../core/page-host.ts';
 import { isPageSnapshot, snapshotAccess, snapshotViewer, SnapshotPages } from '../core/snapshot-pages.ts';
-import { artifactOfContentHost, checkPageToken, contentOriginOf, verifyPageToken, type PageTokenClaims, type PageTokenUse } from '../core/page-token.ts';
+import { artifactOfContentHost, checkPageToken, contentOriginOf, pageTokenEnded, verifyPageToken, type PageTokenClaims, type PageTokenUse } from '../core/page-token.ts';
 import type { ArtifactRow, HostConfig } from '../core/types.ts';
 import type { ArtifactFolders } from './artifact-folders.ts';
 import type { ChangeWatch } from './change-watch.ts';
@@ -510,6 +510,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     const viewer = viewerOf(access, ref);
     const opaque = await pageHostOpaque(config.signingKeys, id, ref, access.epoch);
     viewer[OPAQUE] = opaque;
+    if (pageTokenEnded(claims, now())) viewer.ended = true;
     await remember(id, opaque, ref);
     return { viewer, artifact: access.artifact };
   };

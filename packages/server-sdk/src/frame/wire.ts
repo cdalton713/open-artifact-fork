@@ -88,6 +88,11 @@ export interface FrameSession {
    * ordinary view.
    */
   snapshot?: boolean;
+  /**
+   * This page's address ended (a site signs one for some hours): what the open page saves is still taken for a while, but
+   * its event stream does not open again, and the page loads again only from the site's address of the artifact.
+   */
+  ended?: true;
 }
 
 export interface LocalUser {

@@ -51,6 +51,8 @@ export interface FrameViewer {
    * it reads, every write is refused, no model or agent is asked, and nobody sees it among the peers (snapshot-view.ts).
    */
   snapshot?: boolean;
+  /** The page's address ended ({@link FrameSession.ended}): only what the open page still asks is answered. */
+  ended?: boolean;
 }
 
 /** Someone who can reach this artifact, as `user.profiles` / `user.search` may answer about them. */

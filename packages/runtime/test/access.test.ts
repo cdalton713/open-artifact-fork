@@ -19,4 +19,10 @@ describe('accessChangeOf', () => {
     assert.equal(accessChangeOf(was, 502), null);
     assert.equal(accessChangeOf(was, 200, null), null);
   });
+  it('reads the end of the page address for the same viewer; another viewer or a refusal comes first', () => {
+    assert.equal(accessChangeOf(was, 200, { id: 'guest-1', role: 'editor' }, true), 'ended');
+    assert.equal(accessChangeOf(was, 200, { id: 'guest-1', role: 'viewer' }, true), 'changed');
+    assert.equal(accessChangeOf(was, 403, null, true), 'removed');
+    assert.equal(accessChangeOf(was, 200, { id: 'guest-1', role: 'editor' }, false), null);
+  });
 });

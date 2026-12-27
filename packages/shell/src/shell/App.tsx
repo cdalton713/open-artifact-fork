@@ -25,6 +25,7 @@ import { DevicePermissions } from './components/DevicePermissions.tsx';
 import { GrantDialog } from './components/GrantDialog.tsx';
 import { ConnectorsDialog } from './components/ConnectorsDialog.tsx';
 import { EndedCopyNotice } from './components/EndedCopyNotice.tsx';
+import { PageEndedNotice } from './components/PageEndedNotice.tsx';
 import { Stage } from './components/Stage.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { addressWithout, inlineView, panelOf } from './model.ts';
@@ -124,6 +125,7 @@ function Shell() {
       {barHidden ? null : <TopBar />}
       {barHidden || snapshot ? null : <UsageNoticeBar />}
       {snapshot ? null : <EndedCopyNotice />}
+      {snapshot ? null : <PageEndedNotice />}
       <div className="relative flex min-h-0 flex-1">
         <Stage />
         {inPageNotice && !snapshot ? (

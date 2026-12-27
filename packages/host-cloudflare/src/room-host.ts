@@ -51,6 +51,7 @@ import {
   pageHostOpaque,
   pageHostSource,
   pageOriginOf,
+  pageTokenEnded,
   pageEmbedTarget,
   httpError,
   DEFAULT_AGENT_NAME,
@@ -355,7 +356,9 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
         if (snapshot) return lookAt(claims, found, ref, await snapshots.open(claims, now()));
         const opaque = await pageHostOpaque(config.signingKeys, id, ref, found.epoch);
         index.set(opaque, ref);
-        return placed(found, ref, opaque);
+        const page = placed(found, ref, opaque);
+        if (pageTokenEnded(claims, now())) page.viewer.ended = true;
+        return page;
       },
       async placeReader(id, host, index) {
         const named = pageHostOf(config, host);
@@ -463,7 +466,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
               ...(person.kind === 'user' && person.email ? { email: person.email } : {}),
               ...(person.kind === 'user' && person.avatar ? { avatar: person.avatar } : {}),
             };
-      return { title: artifact.title, type: artifact.type, viewer, principal: ref };
+      return { title: artifact.title, type: artifact.type, viewer, principal: ref, ...(pageTokenEnded(claims, now()) ? { ended: true as const } : {}) };
     },
     async locate(id) {
       const artifact = await catalog.getArtifact(id);

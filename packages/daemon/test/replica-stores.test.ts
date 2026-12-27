@@ -316,6 +316,47 @@ test('a site that is updated: its Docs stay live until the person wants one here
   same(pc, id);
 });
 
+test('a site that is updated: whoever asks for the status hears it at once, and so do the pages that are open', async () => {
+  const pc = computer({ times: { opened: 0, answer: 200 } });
+  host.stores = false;
+  const ids: string[] = [];
+  for (const [title, type] of [['Plan', 'docs'], ['Notes', 'docs']] as const) {
+    const record = pc.create(title, {}, type);
+    newDoc(record.root, title, `# ${title}\n\nHire two people.`);
+    await pc.hub.publish(record, 'dev');
+    ids.push(record.id);
+  }
+  const deck = await pc.publish('Deck', { 'a.txt': 'one' });
+  const [plan, notes] = ids as [string, string];
+  const said = new Map<string, unknown>();
+  pc.copies.onStatus((status) => said.set(status.id, status.localRefusal));
+  assert.equal((await pc.copies.statusNow(plan))?.localRefusal, 'site');
+
+  host.stores = true;
+  assert.equal(pc.status(plan).localRefusal, 'site', 'what it said last');
+  assert.equal((await pc.copies.statusNow(plan))?.localRefusal, null);
+  await until(() => said.has(notes));
+  assert.deepEqual([said.get(plan), said.get(notes), said.has(deck)], [null, null, false]);
+
+  // Nothing to find out: the site is not asked.
+  const asked = host.count('hello');
+  assert.equal((await pc.copies.statusNow(plan))?.localRefusal, null);
+  assert.equal((await pc.copies.statusNow(deck))?.mode, 'local');
+  assert.equal(await pc.copies.statusNow('art_nothing0000'), null);
+  assert.equal(host.count('hello'), asked);
+});
+
+test('a site that does not answer: the status says what it said last, soon', async () => {
+  const pc = computer({ times: { opened: 0, answer: 50 } });
+  host.stores = false;
+  const record = pc.create('Plan', {}, 'docs');
+  newDoc(record.root, 'Plan', '# Plan\n\nHire two people.');
+  await pc.hub.publish(record, 'dev');
+  host.setOffline(true);
+  assert.equal((await pc.copies.statusNow(record.id))?.localRefusal, 'site');
+  host.setOffline(false);
+});
+
 test('live and back: what changed on either side meanwhile is there, and nothing is asked twice', async () => {
   const pc = computer();
   for (const make of [doc, sheet]) {

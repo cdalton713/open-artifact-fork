@@ -185,6 +185,8 @@ export interface ShellState {
   canRetry: boolean;
   /** The page in the frame said it is ready (or its `load` stands for that): the cover over it goes. */
   pageReady: boolean;
+  /** The page's address ended (a site's, open for hours): it hears no more changes until it is loaded again. */
+  pageEnded: boolean;
   /** The artifact as the library has it (owner status, pinned, size). */
   artifact: ArtifactDetail | null;
   /** What the page reports (chrome protocol). */
@@ -348,6 +350,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   trashed: null,
   canRetry: false,
   pageReady: false,
+  pageEnded: false,
   artifact: null,
   report: {},
   rememberedChrome: {},
@@ -390,6 +393,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
     return {
       boot, bootError: error, canRetry, bootGen: state.bootGen + 1,
       pageReady: !boot?.pending && (!boot?.page || !!boot.empty || !!boot.problem),
+      pageEnded: false,
       // Another artifact's targets, forms and sends are not this one's.
       ...(state.boot && state.boot.id !== boot?.id && { send: EMPTY_SEND, titleEdit: null, copy: EMPTY_COPY }),
       report: {}, rememberedChrome: boot && (boot.pending || (boot.page && !boot.empty && !boot.problem)) ? restoreSlots(boot.id) : {},

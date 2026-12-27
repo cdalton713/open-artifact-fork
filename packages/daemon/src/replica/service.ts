@@ -74,6 +74,8 @@ export interface ReplicaTimes {
   opened: number;
   /** Syncs that start this close to each other share one question to their site. */
   share: number;
+  /** How long who asks for a status waits for the site, where that depends on it ({@link Replicas.statusNow}). */
+  answer: number;
   /** Between the tries of a sync that failed; the last one is repeated. */
   retry: readonly number[];
   /** Between the tries while a file here is half written, and for how long that is no failure yet. */
@@ -104,6 +106,7 @@ export const replicaTimes = (): ReplicaTimes => ({
   start: 10_000,
   opened: 15_000,
   share: 2_000,
+  answer: 2_000,
   retry: [30_000, MINUTE, 2 * MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE],
   half: 10_000,
   halfLong: MINUTE,
@@ -292,6 +295,10 @@ export class ReplicaService implements Replicas, LocalCopies {
   async refusalNow(record: ArtifactRecord): Promise<LocalRefusal | null> {
     if (record.remote && hasServerStore(this.o.typeOf(record))) await this.hub.takesStores(record.remote.name, this.times.opened);
     return this.refusal(record);
+  }
+
+  siteOffers(name: string): void {
+    for (const record of this.store.list()) if (record.remote?.name === name && !isLocalCopy(record) && hasServerStore(this.o.typeOf(record))) this.say(record.id);
   }
 
   /** Every write of a record comes by here: an artifact taken out of the library, put back, or changed by another part. */
@@ -1050,6 +1057,19 @@ export class ReplicaService implements Replicas, LocalCopies {
       error,
       policy: this.auto() ? 'auto' : 'manual',
     };
+  }
+
+  async statusNow(id: string): Promise<ReplicaStatus | null> {
+    const status = this.status(id);
+    if (status?.localRefusal !== 'site') return status;
+    let timer: Timer | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = this.after(this.times.answer, resolve);
+    });
+    // A site that is away: what it said last stands.
+    await Promise.race([this.refusalNow(this.store.require(id)).catch(() => undefined), late]);
+    clearTimeout(timer);
+    return this.status(id);
   }
 
   onStatus(listener: (status: ReplicaStatus) => void): () => void {

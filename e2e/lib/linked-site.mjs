@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { Transform } from 'node:stream';
 import { buildWorkers, startWrangler } from './cloudflare.mjs';
 import { freePort, startNode } from './docs-rig.mjs';
 import { clickOn } from './host-page.mjs';
@@ -19,16 +20,21 @@ const IGNORE = [/favicon\.ico/, /fonts\.g/];
 
 /**
  * A TCP relay on `port` in front of `target`, both on 127.0.0.1. `requests` lists the Link routes asked through it
- * (`manifest`, `files`, `events`…), oldest first; `streams()` counts the event streams open now. `cut()` closes every
+ * (`manifest`, `files`, `events`…), oldest first, and `paths` the path of every request, a page's included; `streams()`
+ * counts the event streams of computers open now. `cut()` closes every
  * connection and refuses new ones; `mend()` ends that. `loseAnswer(route)`: the next request of that route reaches the
  * site and is done there, and its connection ends before the answer comes back; resolves when that has happened.
+ * `older(true)`: the site's `link.hello` no longer says that it takes a doc's or a workbook's files, as a site that was
+ * not updated yet; `older(false)`: it was updated.
  */
 async function startRelay(port, target) {
   const requests = [];
+  const paths = [];
   const sockets = new Set();
   const streams = new Set();
   let away = false;
   let losing = null;
+  let older = false;
   const server = net.createServer(client => {
     if (away) return client.destroy();
     const upstream = net.connect(target, '127.0.0.1');
@@ -43,13 +49,14 @@ async function startRelay(port, target) {
       });
     }
     client.on('data', chunk => {
+      for (const [, asked] of chunk.toString('latin1').matchAll(/(?:GET|POST|PUT|DELETE) (\/[^\s?]*)[^\r\n]* HTTP\/1\.1\r\n/g)) paths.push(asked);
       for (const [, route] of chunk.toString('latin1').matchAll(/(?:^|\r\n|\n)?(?:GET|POST|PUT|DELETE) \/api\/open-artifacts\.link\.(\w+)[^\r\n]* HTTP\/1\.1\r\n/g)) {
         requests.push(route);
         if (route === 'events') streams.add(client);
         if (losing?.route !== route) continue;
         const { lost } = losing;
         losing = null;
-        upstream.unpipe(client);
+        upstream.unpipe(answers);
         upstream.once('data', () => {
           client.destroy();
           lost();
@@ -58,11 +65,14 @@ async function startRelay(port, target) {
       }
     });
     client.pipe(upstream);
-    upstream.pipe(client);
+    // A name of the same length: the answer's length stays what its header says.
+    const answers = new Transform({ transform: (chunk, _encoding, done) => done(null, older ? Buffer.from(chunk.toString('latin1').replaceAll('"stores":1', '"storez":1'), 'latin1') : chunk) });
+    upstream.pipe(answers).pipe(client);
   });
   await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
   return {
     requests,
+    paths,
     streams: () => streams.size,
     loseAnswer: route => new Promise(lost => (losing = { route, lost })),
     cut() {
@@ -71,6 +81,9 @@ async function startRelay(port, target) {
     },
     mend() {
       away = false;
+    },
+    older(is) {
+      older = is;
     },
     close: () => {
       for (const socket of sockets) socket.destroy();

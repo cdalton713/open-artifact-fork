@@ -326,8 +326,11 @@ export interface TypeServerHosting {
    * the page's peers; its event stream closes at `until`. Its headers keep it out of frames, search engines and
    * Referers. `framed`: a chat card's, which any page may frame; it tells that page once it has drawn
    * ({@link withCardPageReady}).
+   *
+   * `ended`: the token's time is over and only `api` still takes it. The page's session answer says so
+   * ({@link SessionResponse.ended}).
    */
-  resolve(token: string, type: TypeName, req: IncomingMessage, use: 'document' | 'socket' | 'api'): Promise<{ id: string; root: string; title: string; viewer: Viewer; snapshot?: { until: number; at?: number; framed?: true } } | null>;
+  resolve(token: string, type: TypeName, req: IncomingMessage, use: 'document' | 'socket' | 'api'): Promise<{ id: string; root: string; title: string; viewer: Viewer; ended?: true; snapshot?: { until: number; at?: number; framed?: true } } | null>;
   /** The artifact a content host name belongs to (for `/_blob/<id>`), or null. */
   artifactOfHost(host: string | undefined): string | null;
   /**
@@ -972,6 +975,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
    * ends (ms): such a page's event stream is closed then.
    */
   const snapshotUntil = new WeakMap<Viewer, number>();
+  /** Hosted: the holders whose page token ended ({@link TypeServerHosting.resolve}'s `ended`), one object per request. */
+  const endedPages = new WeakSet<Viewer>();
   const byId = new Map<string, OpenArtifacts>();
   /**
    * Copies of artifacts as a version left them, for snapshot pages (`snapshot {at}`), by `frozen.key`. Never in `byId`:
@@ -2230,6 +2235,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
           viewer: who,
           agent,
           uploadMaxBytes: uploadLimitOf(artifact.type, hosting !== null),
+          ...(endedPages.has(who) ? { ended: true as const } : {}),
           ...(who.role === 'owner' && !hosting && artifactInfoOf(daemon) ? { outsiders: sharing.outsiders(artifact.id) } : {}),
           stores: {
             ...(SYSTEM_RECORD_INDEX[artifact.type as TypeName] && (hosting ? !!hosting.systemSource : true) ? { systemCopy: true } : {}),
@@ -3129,10 +3135,11 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       snapshotUntil.set(who, answer.snapshot.until);
       return { artifact, who, snapshot: true, ...(answer.snapshot.framed ? { framed: true as const } : {}) };
     }
-    if (holder.role === 'owner') return { artifact, who: { ...holder, ...ownerOf(id) }, snapshot: false };
     // Only the owner is `owner`: stored attribution keys on that id.
-    if (holder.id === viewer.id) return null;
-    return { artifact, who: holder, snapshot: false };
+    if (holder.role !== 'owner' && holder.id === viewer.id) return null;
+    const who: Viewer = holder.role === 'owner' ? { ...holder, ...ownerOf(id) } : holder;
+    if (answer.ended) endedPages.add(who);
+    return { artifact, who, snapshot: false };
   };
 
   /** Hosted: a refused request; a top-level visit to the page goes to the artifact's Shell, which signs a new token. */

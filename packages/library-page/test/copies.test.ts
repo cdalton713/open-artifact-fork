@@ -190,6 +190,24 @@ describe('the store', () => {
     assert.deepEqual(reads, ['a', 'a']);
   });
 
+  it('asks again why an artifact cannot be a local copy each time its menu opens: its site may have been updated', async () => {
+    let refusal: ReplicaStatus['localRefusal'] = 'site';
+    const asked: string[] = [];
+    const doc = artifact('a', 'live');
+    const { store } = open({ list: [doc], copies: { status: async (id: string) => (asked.push(id), status(id, { mode: 'live', localRefusal: refusal })) } });
+    await store.getState().reload();
+    const refused = async () => {
+      await store.getState().readCopy(doc);
+      return store.getState().copies.a?.localRefusal;
+    };
+    assert.equal(await refused(), 'site');
+    refusal = null;
+    assert.equal(await refused(), null);
+    // Known now, and kept by the daemon's events: not asked again.
+    assert.equal(await refused(), null);
+    assert.deepEqual(asked, ['a', 'a']);
+  });
+
   it('reads the list once more when something changed while it was read', async () => {
     let tell: () => void = () => {};
     const answers: ((list: { artifacts: PageArtifact[]; types: [] }) => void)[] = [];

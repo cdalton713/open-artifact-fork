@@ -177,6 +177,28 @@ type Any = any;
   // ---- the event stream ---------------------------------------------------------------------------------------------
 
   let backoff = 500;
+  /** Session answers in a row that refused this page. */
+  let refusals = 0;
+  /** So many of them, over some seconds, are no server that is only starting again. */
+  const REFUSED_FOR_GOOD = 5;
+  /**
+   * Whether the stream will not open again: this page's address ended, or its server keeps refusing it. A WebSocket does
+   * not say why it was refused, so the session is asked. The outer Shell then says so and offers to load the page again.
+   */
+  async function streamEnded(): Promise<boolean> {
+    let answer: Response;
+    try {
+      answer = await fetch(api('session'), { credentials: 'same-origin', cache: 'no-store' });
+    } catch {
+      return false; // the server is down: keep reconnecting
+    }
+    refusals = answer.status === 401 || answer.status === 403 ? refusals + 1 : 0;
+    const now = answer.ok ? ((await answer.json().catch(() => null)) as FrameSession | null) : null;
+    if (!now?.ended && refusals < REFUSED_FOR_GOOD) return false;
+    toOuter({ openArtifacts: 'page_ended' });
+    return true;
+  }
+
   function openStream(): void {
     const u = new URL(api(`events?c=${client}`));
     u.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -198,6 +220,7 @@ type Any = any;
     };
     ws.onopen = () => {
       backoff = 500;
+      refusals = 0;
     };
     ws.onclose = () => {
       const had = connected;
@@ -207,8 +230,14 @@ type Any = any;
       }
       // A snapshot has heard all it will hear; a site ends the stream when its address does, for good.
       if (had && session?.snapshot) return;
-      setTimeout(openStream, backoff);
-      backoff = Math.min(backoff * 2, 10_000);
+      const again = (): void => {
+        setTimeout(openStream, backoff);
+        backoff = Math.min(backoff * 2, 10_000);
+      };
+      if (session?.snapshot) return again();
+      void streamEnded().then((ended) => {
+        if (!ended) again();
+      });
     };
   }
 

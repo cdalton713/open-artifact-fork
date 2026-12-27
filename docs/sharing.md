@@ -314,9 +314,13 @@ An artifact shared live is on its site for everyone. On your own computer you ch
   itself about half an hour after you close it.
 
 **Which ones.** Every type. Docs and Sheets need a site that takes their copies: on one that has to be updated first they
-are only live, and the card says so. When the site is updated later nothing changes by itself. An artifact that is live
-from before stays live until you change it: use **Work on a local copy** in its menu on the
-[library page](library.md#local-copies).
+are only live, and the card says so. When the site is updated later, **Work on a local copy** can be chosen without starting
+anything again, and nothing changes by itself: an artifact that is live from before stays live until you choose it in
+its menu on the [library page](library.md#local-copies).
+
+**A page of the site you left open.** After 12 hours an open page can no longer connect to the site again once its
+connection breaks, for example when the computer slept. The page then says that it was open for too long and no longer
+gets updates. Press **Reload** in that line to see the latest and go on. Nothing is loaded again by itself.
 
 **Where you see it.** The bar over a local copy says where it stands:
 

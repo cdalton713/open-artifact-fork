@@ -78,6 +78,12 @@ test('OA_SHARE_PEOPLE: a comma list of email, domain and group; empty or none is
   fails({ OA_SHARE_PEOPLE: 'none,email' }, 'OA_SHARE_PEOPLE', /"none"/);
 });
 
+test('OA_TEST_PAGE_TTL_SECONDS only shortens the life of a page address', () => {
+  const ttl = (text: string) => parseConfig({ OA_SIGNING_KEYS: KEY, OA_TEST_PAGE_TTL_SECONDS: text }).pageTtlSeconds;
+  assert.deepEqual([ttl(''), ttl('5'), ttl('43200')], [undefined, 5, 43200]);
+  for (const bad of ['0', '-1', '1.5', 'soon', '43201']) fails({ OA_TEST_PAGE_TTL_SECONDS: bad }, 'OA_TEST_PAGE_TTL_SECONDS');
+});
+
 test('OA_FRAME_ANCESTORS accepts only explicit portal origins and never a content or page host', () => {
   const base = { OA_SIGNING_KEYS: KEY, OA_CONTENT_ORIGIN: 'https://{id}-oa.content.example.net' };
   const parsed = (text: string) => parseConfig({ ...base, OA_FRAME_ANCESTORS: text }).frameAncestors;

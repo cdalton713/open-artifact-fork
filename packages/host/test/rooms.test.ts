@@ -255,7 +255,11 @@ describe('rooms', () => {
     // Past `exp`: the page document and the WebSocket refuse it; api calls accept it for the grace period.
     assert.equal((await at(board.id, 'GET', `/whiteboard/${stale}/`)).status, 403);
     assert.equal((await socketTo(port, `/whiteboard/${stale}/_api/events`, { host: hostOf(board.id) })).status, 403);
-    assert.equal((await at(board.id, 'GET', `/whiteboard/${stale}/_api/session`)).status, 200);
+    const session = await at(board.id, 'GET', `/whiteboard/${stale}/_api/session`);
+    assert.equal(session.status, 200);
+    // The open page learns from it that its stream will not open again; one whose address holds is told nothing.
+    assert.equal((json(session) as { ended?: boolean }).ended, true);
+    assert.equal('ended' in (json(await at(board.id, 'GET', `${path}_api/session`)) as object), false);
     const dead = await old(PAGE_TOKEN_TTL_SECONDS / 3600 + 25);
     assert.equal((await at(board.id, 'GET', `/whiteboard/${dead}/_api/session`)).status, 403);
     // A new site epoch ends every token.

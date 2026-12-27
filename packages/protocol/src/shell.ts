@@ -729,6 +729,11 @@ export type PageToShell =
    */
   | { openArtifacts: 'frame_denied'; reason: FrameDeniedReason }
   /**
+   * The page runs on an address that ended (a site signs one for some hours) and hears no more changes. The Shell says
+   * so and offers to load the page again.
+   */
+  | { openArtifacts: 'page_ended' }
+  /**
    * Write these formats ({@link CLIPBOARD_TYPES}) to the clipboard. Sent at
    * once on the person's press, while the Shell may still write; the content
    * follows in `clipboard_data` (an image can take a while to draw).

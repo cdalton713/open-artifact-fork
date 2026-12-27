@@ -1075,6 +1075,7 @@ export class FrameCore {
       ...(this.env.outsideLinks === false ? { outsideLinks: false as const } : {}),
       me: wireUser(viewer, this.scopes),
       canExport: viewer.level === 'owner' || viewer.canExport === true,
+      ...(viewer.ended ? { ended: true as const } : {}),
       // A snapshot's inner shell waits for no one, and has no comments UI or agent.
       ...(viewer.snapshot
         ? { snapshot: true as const, comments: { available: false, count: 0 }, agent: { available: false, name: null } }
