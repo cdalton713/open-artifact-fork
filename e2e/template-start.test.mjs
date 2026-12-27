@@ -239,6 +239,49 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
     }
   });
 
+  it('the box for the material is large, takes a pasted file, and adds a text too long for it as a file, whole', T, async () => {
+    const page = await loadHome();
+    /** Pastes into the box as the browser does: the page may take it over, else the text goes in. True when the page took it. */
+    const paste = (text, files = {}) => page.evaluate(`(() => {
+      const box = document.querySelector('textarea[data-input=material]');
+      const data = new DataTransfer();
+      if (${JSON.stringify(text)}) data.setData('text/plain', ${JSON.stringify(text)});
+      for (const [name, words] of ${JSON.stringify(Object.entries(files))}) data.items.add(new File([words], name, { type: 'application/pdf' }));
+      box.focus();
+      return !box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    const listed = () => page.evaluate("[...document.querySelectorAll('[data-testid=start-drop-material] .oa-start-file-name')].map(e => e.textContent)");
+    const said = () => page.evaluate("document.querySelector('[data-testid=start-files-said-material]').textContent");
+    try {
+      await clickOn(page, USE);
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=start-dialog] form.oa-start')", 10000));
+      const height = await page.evaluate("document.querySelector('textarea[data-input=material]').getBoundingClientRect().height");
+      assert.ok(height >= 160, `the box is ${height}px high`);
+      // Ordinary text is the browser's to put in.
+      assert.equal(await paste('https://example.com/essay'), false);
+      assert.deepEqual(await listed(), []);
+      assert.equal(await paste('', { 'ferry memo.pdf': '%PDF-1.4' }), true);
+      assert.ok(await page.waitFor("document.querySelectorAll('[data-testid=start-drop-material] li').length === 1", 5000), 'the pasted file is not listed');
+      assert.equal(await said(), '');
+      const long = `${'A long essay. '.repeat(1500)}The end.`;
+      assert.equal(await paste(long), true);
+      assert.ok(await page.waitFor("document.querySelectorAll('[data-testid=start-drop-material] li').length === 2", 5000), 'the long text is not listed as a file');
+      assert.deepEqual(await listed(), ['ferry memo.pdf', 'Pasted text.txt']);
+      assert.match(await said(), /added as a file/);
+      assert.equal(await page.evaluate("document.querySelector('textarea[data-input=material]').value"), '');
+      const before = new Set(ctx.daemon.store.list().map((record) => record.id));
+      await clickOn(page, '[data-testid=start-submit]');
+      let made = null;
+      assert.ok(await until(() => (made = ctx.daemon.store.list().find((record) => !before.has(record.id)) ?? null), 10000), 'no artifact was made');
+      const source = (name) => path.join(made.root, 'sources', name);
+      assert.ok(await until(() => fs.existsSync(source('ferry memo.pdf')) && fs.existsSync(source('Pasted text.txt')) && fs.statSync(source('Pasted text.txt')).size === long.length, 10000), 'the files are not in sources/');
+      assert.equal(fs.readFileSync(source('Pasted text.txt'), 'utf8'), long);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('filled in, with files dropped on it, it makes the artifact: the files in its sources/, the prompt it showed waiting as the first request', T, async () => {
     const page = await loadHome();
     try {
@@ -316,14 +359,22 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
           'Use the Open Artifacts template “Talk brief” (open-artifacts://type/talk-brief).',
           '',
           '- What to make: Just the outline [outline]',
-          '- What the talk is about: Moving our builds to a shared cache, sources/talk-notes.md',
           '- Language: 日本語, for the entire artifact and your reply',
           '- Time slot: 45',
           '- Audience: platform engineers',
-          '- More files: sources/outline.md, sources/talk-notes (2).md',
           '- Also: Keep it to one screen',
           '',
           'The files are in the artifact’s sources/ folder, or attached to this message.',
+          '',
+          '<notes label="More files">',
+          '<file>sources/outline.md</file>',
+          '<file>sources/talk-notes (2).md</file>',
+          '</notes>',
+          '',
+          '<material label="What the talk is about">',
+          'Moving our builds to a shared cache',
+          '<file>sources/talk-notes.md</file>',
+          '</material>',
         ].join('\n'),
       );
       // What only the agent of this artifact needs is beside it: it is made already, and the start's own words.

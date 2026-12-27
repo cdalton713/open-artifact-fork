@@ -199,7 +199,8 @@ export function selectStartPrompt<F extends StartFormFile>(view: StartFormView, 
 /** Why a field keeps the form from being sent: a key of the page's words. */
 export type StartProblem = 'start.needed' | 'start.notUrl' | 'start.tooLong' | 'start.tooManyFiles' | 'start.fileTooLarge';
 
-const takesFiles = (field: Pick<ManifestInput, 'type'>): boolean => field.type === 'files' || field.type === 'source';
+/** Whether a field takes material: files, or (`source`) an address, text or files. */
+export const takesFiles = (field: Pick<ManifestInput, 'type'>): boolean => field.type === 'files' || field.type === 'source';
 
 /** The files of the whole form, in the order of its fields, as they are sent. */
 export function startFormFiles<F extends StartFormFile>(view: StartFormView, state: StartFormState<F>): F[] {

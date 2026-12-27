@@ -329,8 +329,9 @@ under New). Beside its picture the form says what to give it (**Give it**: the l
 add files to) and what it makes (**You get**: its `summary`, else its description). From the top, the form has:
 
 - The required inputs, and one that takes material (`source` or `files`) even when it is optional. With neither, the
-  first input to write in. A `source` field takes text or an address, or files dropped on it (or added with Add files);
-  a `files` field takes files.
+  first input to write in. A `source` field is one large box that takes an address, text, or files such as a PDF
+  (dropped or pasted on it, or added with Add files); pasted text over 20,000 characters is added as a file, whole. A
+  `files` field takes files.
 - **What to make**, when the template has more than one start prompt (defaults to **Auto**, leaving the choice to the
   agent unless you pick one); and **Language**.
 - **Anything else**, for what you want in your own words.
@@ -341,9 +342,26 @@ add files to) and what it makes (**You get**: its `summary`, else its descriptio
 - **What the agent is given**, closed: all of it as one prompt, which changes with every field. It names the template
   by its address, omits options left on **Auto** so the agent judges for itself, and adds constraints only for choices
   you picked (including a chosen start prompt by name and id, `[brief]`) or values you entered. A choice shown under a
-  translated name has its own value beside it. A long text (several lines, or over 200 characters) goes whole after the
-  list, in tags named by its input (`<source>…</source>`), and its line says so. What is required and still empty is in a
-  line that has the agent ask for it.
+  translated name has its own value beside it. The material (what a `source` or `files` input was given) comes last, after every
+  option, in tags named by its input that carry its label: the address or text as it was given, then each file.
+  Any other long text (several lines, or over 200 characters) goes whole after the list, in tags of its own, and its
+  line says so. What is required and still empty is in a line that has the agent ask for it. For a translation it reads:
+
+  ```text
+  Use the Open Artifacts template “Translate” (open-artifacts://type/translate).
+
+  - Translate into: Simplified Chinese
+  - Also: Keep the product names in English
+
+  The files are in the artifact’s sources/ folder, or attached to this message.
+
+  <source label="Original">
+  https://example.com/essay
+  <file>sources/appendix.pdf</file>
+  </source>
+  ```
+
+  Write your own start prompts the same way: what to do and the options first, `<source>{{source}}</source>` at the end.
 
 Every word of the type's on the form is its publisher's, shown as text, in the page's language when the type has it
 (`i18n`), and cut to length.

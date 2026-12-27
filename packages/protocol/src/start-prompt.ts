@@ -1,19 +1,23 @@
 /**
- * The prompt a start form makes: the template by name and address, then a line for each thing filled in, in the order
- * the form has them. The dialog shows it as it is filled in; Copy copies it for an agent, and Start sends it as the
+ * The prompt a start form makes: the template by name and address, then a line for each option filled in, in the order
+ * the form has them, and last the material it is all about. The dialog shows it as it is filled in; Copy copies it for an agent, and Start sends it as the
  * new artifact's first request (`StartRequest.request`), so both give an agent the same words. It is in the page's
  * language: the person reads it before it goes anywhere.
  *
- * The list stays a list: a long value (a pasted transcript, a request of several lines) goes whole after it, between
- * tags named by its input (`<source>…</source>`), and its line says where it is. What is pasted then cannot be taken
- * for lines of the prompt, and what is picked reads at a glance, on the form too.
+ * The material (what a `source` or `files` input was given) always goes at the end, between tags named by its input that
+ * carry its label: `<source label="Original">`, the address or text as it was given, `<file>sources/a.pdf</file>` for
+ * each file, `</source>`. An agent then has every choice before it reads what they are for, and what is pasted cannot
+ * be taken for lines of the prompt.
+ *
+ * The list stays a list: any other long value (a request of several lines) goes whole after it, between tags of its
+ * own, and its line says where it is. What is picked then reads at a glance, on the form too.
  *
  * It names what is picked, and leaves out what the agent gets with the template: a start prompt by its name and id
  * (`[brief]`), whose own words a create answers (`start_prompts`), and the daemon adds for an artifact made already.
  * A choice shown under a translated name has its value beside it, which is what the template's instructions call it.
  */
 import { isAutoLanguage, PROMPT_LANGUAGES } from './prompt-languages.ts';
-import { baseLeftToAgent, startFilePaths, startFormLayout, startFormProblems, type StartField, type StartFormState, type StartFormView } from './start-form.ts';
+import { baseLeftToAgent, startFilePaths, startFormLayout, startFormProblems, takesFiles, type StartField, type StartFormState, type StartFormView } from './start-form.ts';
 import { isAutoOption, isAutoPrompt } from './template.ts';
 import { BUILTIN_TYPE_IDS } from './type-authoring.ts';
 
@@ -141,6 +145,9 @@ const LINE_MAX = 200;
 /** Whether a value goes after the list: one of several lines, or longer than a line reads well. An address stays in its line. */
 export const isLong = (text: string): boolean => text.includes('\n') || (text.length > LINE_MAX && !/^https?:\/\/\S+$/i.test(text));
 
+/** `text` as a tag's attribute has it. */
+const attribute = (text: string): string => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/\s+/g, ' ');
+
 /** The prompt of `view` filled in as `state`, for the template at `url`. */
 export function startPromptText(t: StartTranslate, view: StartFormView, state: StartFormState, url: string): string {
   const layout = startFormLayout(view);
@@ -149,30 +156,34 @@ export function startPromptText(t: StartTranslate, view: StartFormView, state: S
   const lines: string[] = [];
   /** The long values, each in its tags, in the order of their lines. */
   const blocks: string[] = [];
+  /** The material, each in its tags: what the form opens on comes last of all. */
+  const material: Record<'main' | 'more', string[]> = { main: [], more: [] };
   const tags = new Set<string>();
   const typed = [note, ...Object.values(state.values).filter((value) => typeof value === 'string')].join('\n').toLowerCase();
   /** A tag no other value has, and that nothing typed or pasted opens or closes. */
   const tagFor = (id: string): string => {
     let tag = id;
-    for (let n = 2; tags.has(tag) || typed.includes(`<${tag}>`) || typed.includes(`</${tag}>`); n++) tag = `${id}-${n}`;
+    for (let n = 2; tags.has(tag) || [`<${tag}>`, `<${tag} `, `</${tag}`].some((mark) => typed.includes(mark.toLowerCase())); n++) tag = `${id}-${n}`;
     tags.add(tag);
     return tag;
   };
   const put = (label: string, value: string) => {
     if (value) lines.push(`- ${label}${t('start.colon')}${value}`);
   };
-  /** What the person wrote for `id`, and the files with it: in the line, or after the list when it is long. */
-  const say = (label: string, id: string, text: string, files: readonly string[] = []) => {
-    let said = text;
-    if (isLong(text)) {
-      const tag = tagFor(id);
-      blocks.push(`<${tag}>\n${text}\n</${tag}>`);
-      said = t('start.inTag', { tag });
-    }
-    put(label, [said, ...files].filter(Boolean).join(', '));
+  /** What the person wrote for `id`: in the line, or after the list when it is long. */
+  const say = (label: string, id: string, text: string) => {
+    if (!isLong(text)) return put(label, text);
+    const tag = tagFor(id);
+    blocks.push(`<${tag}>\n${text}\n</${tag}>`);
+    put(label, t('start.inTag', { tag }));
+  };
+  /** The material a field was given, in its tags. */
+  const give = (f: StartField, text: string, files: readonly string[]): string => {
+    const tag = tagFor(f.id);
+    return [`<${tag} label="${attribute(f.label)}">`, ...(text ? [text] : []), ...files.map((file) => `<file>${file}</file>`), `</${tag}>`].join('\n');
   };
   /** What a field says; nothing when it is empty or left on Auto. A concrete default the person took away is said, or the agent would go by it. */
-  const field = (f: StartField) => {
+  const field = (f: StartField, at: 'main' | 'more') => {
     const value = state.values[f.id];
     if (f.type === 'boolean') return put(f.label, value === true ? t('start.yes') : f.default === true ? t('start.no') : '');
     const text = typeof value === 'string' ? value.trim() : '';
@@ -183,7 +194,8 @@ export function startPromptText(t: StartTranslate, view: StartFormView, state: S
       return put(f.label, choiceText(f, text));
     }
     if (!text && !files.length) return put(f.label, defaultText ? t('start.none') : '');
-    say(f.label, f.id, text, files);
+    if (takesFiles(f)) material[at].push(give(f, text, files));
+    else say(f.label, f.id, text);
   };
 
   const prompt = view.prompts.length > 1 ? view.prompts.find((p) => p.id === state.prompt) : undefined;
@@ -193,18 +205,18 @@ export function startPromptText(t: StartTranslate, view: StartFormView, state: S
   if (state.base) put(t('start.base'), named(state.base));
   else if (baseLeftToAgent(view, state.prompt)) put(t('start.base'), t('start.baseLeft', { first: baseName(t, view.bases[0]!), bases: view.bases.map(named).join(' / ') }));
   if (layout.bare) say(t('start.what'), NOTE_TAG, note);
-  for (const f of layout.main) field(f);
+  for (const f of layout.main) field(f, 'main');
   if (layout.language) {
     const picked = state.values[layout.language.id];
     if (typeof picked === 'string' && (!picked.trim() || isAutoLanguage(picked))) put(layout.language.label, t('start.languageRule'));
-    else field(layout.language);
+    else field(layout.language, 'more');
   } else put(t('start.language'), state.language ? t('start.languageAll', { language: PROMPT_LANGUAGES[state.language] }) : t('start.languageRule'));
-  for (const f of layout.more) field(f);
+  for (const f of layout.more) field(f, 'more');
   if (view.bases.length > 0 && state.attribution === false) put(t('start.attribution'), t('start.attributionOmit'));
   if (!layout.bare) say(t('start.also'), NOTE_TAG, note);
   const problems = startFormProblems(view, state);
   const missing = view.fields.filter((f) => problems[f.id] === 'start.needed').map((f) => f.label);
   put(t('start.askMe'), (layout.bare && !note ? [t('start.what')] : missing).join(', '));
   const files = Object.values(paths).some((list) => list.length > 0);
-  return [[t('start.use', { name: view.name, url }), '', ...lines].join('\n'), ...(files ? [t('start.filesWhere')] : []), ...blocks].join('\n\n');
+  return [[t('start.use', { name: view.name, url }), '', ...lines].join('\n'), ...blocks, ...(files ? [t('start.filesWhere')] : []), ...material.more, ...material.main].join('\n\n');
 }

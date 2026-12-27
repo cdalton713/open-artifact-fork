@@ -9,16 +9,17 @@
  * defaults, wait under More options, which says what they are set to; the prompt waits closed below it.
  *
  * Every word the type's publisher wrote (names, labels, placeholders, help, choices) is shown as text, cut to its limit
- * (start-form.ts): React puts it in as text, never as HTML. A `source` input is one box: type or paste text or an
- * address, or drop files on it (or pick them); a `files` input takes files only. The files become part of the artifact.
+ * (start-form.ts): React puts it in as text, never as HTML. A `source` input is one large box: type or paste text or an
+ * address, or drop or paste files on it (or pick them); text too long for a value is added as a file. A `files` input
+ * takes files only. The files become part of the artifact.
  */
-import { useEffect, useId, useRef, useState, type Dispatch, type DragEvent, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useId, useRef, useState, type ClipboardEvent, type Dispatch, type DragEvent, type ReactNode, type SetStateAction } from 'react';
 import { isAutoOption, isAutoPrompt, START_FILE_LIMITS, TEMPLATE_LIMITS, type TypesResponse } from '@openartifactsai/protocol';
 import { usePageEnv } from '../env.tsx';
 import { isKey, type Translate } from '../i18n.ts';
 import { isAutoLanguage, PROMPT_LANGUAGES, readPromptLanguage, rememberedLanguageOption, saveLanguageOption, savePromptLanguage, type PromptLanguage } from '../languages.ts';
 import { Icon, ICON } from '../look.tsx';
-import { baseLeftToAgent, fileSizeText, initialStartForm, selectStartPrompt, startFilesOf, startFormLayout, startFormProblems, type StartField, type StartFormState, type StartFormView, type StartProblem } from '../start-form.ts';
+import { baseLeftToAgent, fileSizeText, initialStartForm, pastedAsFiles, selectStartPrompt, startFilesOf, startFormLayout, startFormProblems, type StartField, type StartFormState, type StartFormView, type StartProblem } from '../start-form.ts';
 import { baseName, startMoreText, startPromptText } from '../start-prompt.ts';
 import { readTemplateAttribution, saveTemplateAttribution } from '../template-attribution.ts';
 
@@ -316,6 +317,19 @@ function Field({ field, t, value, files, problem, isLanguage, onValue, onFiles, 
     ...(field.required ? { 'aria-required': true as const } : {}),
   };
   const text = typeof value === 'string' ? value : '';
+  // Whether the last paste into a `source` box was too long for it and went in as a file, which the box then says.
+  const [longPaste, setLongPaste] = useState(false);
+  const paste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const box = event.currentTarget;
+    const pasted = pastedAsFiles(
+      { files: [...event.clipboardData.files], text: event.clipboardData.getData('text/plain') },
+      box.value.length - (box.selectionEnd - box.selectionStart),
+    );
+    setLongPaste(!!pasted && 'text' in pasted);
+    if (!pasted) return;
+    event.preventDefault();
+    onFiles('text' in pasted ? [new File([pasted.text], t('start.pastedName'), { type: 'text/plain' })] : pasted.files);
+  };
   const label = (
     <>
       {field.label}
@@ -357,8 +371,8 @@ function Field({ field, t, value, files, problem, isLanguage, onValue, onFiles, 
       break;
     case 'source':
       control = (
-        <Files field={field} files={files} t={t} onFiles={onFiles} onDropFile={onDropFile}>
-          <textarea {...common} className="oa-start-text" rows={2} value={text} placeholder={field.placeholder ?? t('start.sourcePlaceholder')} maxLength={TEMPLATE_LIMITS.value} onChange={(event) => onValue(event.target.value)} />
+        <Files field={field} files={files} t={t} onFiles={onFiles} onDropFile={onDropFile} said={longPaste && files.length > 0 ? t('start.pastedLong') : undefined}>
+          <textarea {...common} className="oa-start-text" rows={6} value={text} placeholder={field.placeholder ?? t('start.sourcePlaceholder')} maxLength={TEMPLATE_LIMITS.value} onPaste={paste} onChange={(event) => onValue(event.target.value)} />
         </Files>
       );
       break;
@@ -406,7 +420,7 @@ function FieldNotes({ id, help, problem, t }: { id: string; help?: string; probl
  * Where files go: a drop zone with an Add files button and the files added, each with Remove. For a `source` input the
  * text box inside it takes the drop too.
  */
-function Files({ field, files, t, onFiles, onDropFile, children, common }: {
+function Files({ field, files, t, onFiles, onDropFile, children, common, said }: {
   field: StartField;
   files: readonly File[];
   t: Translate;
@@ -415,6 +429,8 @@ function Files({ field, files, t, onFiles, onDropFile, children, common }: {
   children?: ReactNode;
   /** The `files` input's own attributes (its id, what describes it), on its Add files button. */
   common?: Record<string, unknown>;
+  /** Said over the list of files: why one is there that the person did not add as a file. */
+  said?: string;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -465,6 +481,9 @@ function Files({ field, files, t, onFiles, onDropFile, children, common }: {
           }}
         />
       </div>
+      <p className="oa-start-files-said" role="status" data-testid={`start-files-said-${field.id}`}>
+        {said}
+      </p>
       {files.length > 0 && (
         <ul className="oa-start-files">
           {files.map((file, index) => (

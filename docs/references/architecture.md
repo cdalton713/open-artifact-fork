@@ -1846,7 +1846,8 @@ when its controller is released, another replaces it or the page reloads.
   `localizedInputs`, `localizedStartPrompts`, each cut to `TEMPLATE_LIMITS`). `startFormLayout` says what is on screen
   at once and what waits under More options, and finds the type's own language field (`languageFieldOf`, by its choices:
   `languages.ts`, which also keeps the person's picks in this browser). `startPromptText` (`start-prompt.ts`) makes the one
-  prompt of it all, a long value after the list in tags named by its input; Copy copies that text, and Start calls the
+  prompt of it all: the options as a list, any other long value after it in tags, and the material (`takesFiles`: `source`
+  and `files` inputs) last, in tags named by its input that carry its label; Copy copies that text, and Start calls the
   host's `create(type, into, start, to)` with a `StartRequest` (`base`, `prompt`, `values`, `files`, and that text as
   `request`). `startCommand` (`start-command.ts`) makes the short line for a conversation, naming the
   template as its prompt's address does (`commandName`: `<slug>@<marketplace>`, else its id). `StartFrame.tsx` is the frame

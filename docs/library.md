@@ -119,7 +119,7 @@ version and license, **Give it** (what to bring), **You get** (what it makes) an
 paste into any agent's chat instead of using the form, such as `/open-artifacts podcast-digest@open-artifacts <link>`. It follows the
 form as you fill it in, and leaves files behind: attach them in the chat.
 
-**On the right is what it takes to start:** your material (paste a link or text, or drop files), **What to make** when
+**On the right is what it takes to start:** your material (paste a link or text, or add files such as a PDF: drop them, paste them or pick them), **What to make** when
 the template offers several (defaulting to **Auto** so the agent decides unless you pick one), the **Language**, and
 **Anything else** for what you want in your own words. Optional choices wait under **More options** (defaulting to
 **Auto** unless you pin one down; so does **Make it as**, for a template that makes more than one kind of artifact), alongside the remembered **Include Open Artifacts template attribution and repo links**

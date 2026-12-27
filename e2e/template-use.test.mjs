@@ -337,8 +337,8 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
       assert.ok(await until(() => ctx.daemon.inbox.peek('unowned').some((m) => m.artifactId === id), 10000), 'no first request waiting');
       const request = ctx.daemon.inbox.peek('unowned').find((m) => m.artifactId === id).source.requests[0].text;
       assert.equal(request, shown, 'the first request is the prompt the dialog showed');
-      assert.match(request, /^Use the Open Artifacts template “Talk brief” \(open-artifacts:\/\/type\/talk-brief@open-artifacts\)\.\n\n- What to make: Just the outline \[outline\]\n- What the talk is about: Moving our builds to a shared cache\n/);
-      assert.match(request, /\n- Time slot: 45\n- Audience: platform engineers$/);
+      assert.match(request, /^Use the Open Artifacts template “Talk brief” \(open-artifacts:\/\/type\/talk-brief@open-artifacts\)\.\n\n- What to make: Just the outline \[outline\]\n- Language: /);
+      assert.match(request, /\n- Time slot: 45\n- Audience: platform engineers\n\n<material label="What the talk is about">\nMoving our builds to a shared cache\n<\/material>$/);
     } finally {
       await page.close();
     }
@@ -487,7 +487,7 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
       page.evaluate(pickIn(`document.querySelector('${scope} [data-testid=start-language]')`, language));
     const RULE = 'the one I usually use with you, for the entire artifact and your reply, whatever the language of this prompt or the source; ask me if unsure';
     const brief = (given, language) =>
-      ['Use the Open Artifacts template “Talk brief” (open-artifacts://type/talk-brief@open-artifacts).', '', ...(given ? [`- What the talk is about: ${given}`] : []), `- Language: ${language}`, '- Time slot: 20', ...(given ? [] : ['- Not given yet, ask me first: What the talk is about'])].join('\n');
+      ['Use the Open Artifacts template “Talk brief” (open-artifacts://type/talk-brief@open-artifacts).', '', `- Language: ${language}`, '- Time slot: 20', ...(given ? ['', '<material label="What the talk is about">', given, '</material>'] : ['- Not given yet, ask me first: What the talk is about'])].join('\n');
     const video = 'https://example.org/watch?v=talk';
     const page = await ctx.browser.load(`${ctx.daemon.origin}/#templates`, { ready: `!!document.querySelector('${card('talk-brief@open-artifacts')}')`, ignore: IGNORE, timeout: 40000 });
     try {

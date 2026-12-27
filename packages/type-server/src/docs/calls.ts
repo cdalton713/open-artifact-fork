@@ -94,6 +94,10 @@ export class CallRefusal extends Error {
   }
 }
 
+/** Why a doc cannot be born where one is (an import into a blank doc fills it too), and what to call instead. */
+const holdsDoc = (store: DocStore): string =>
+  `${store.root} already holds a doc: read it, then add tabs with batch (create file, then create node with its markdown) or change one with update`;
+
 const OUTLINE_TEXT = 200;
 const SEARCH_HITS = 100;
 const BIRTH_NAME = /^[^/\\\u0000-\u001f\u007f]{1,255}$/;
@@ -960,13 +964,13 @@ export function runCall(store: DocStore, call: unknown, user: DocPerson): CallOu
         break;
       }
       case 'create': {
-        if (isRecord(call.container) && isRecord(call.container.create)) throw new CallRefusal('exists', `${store.root} already holds a doc`, { id: store.id });
+        if (isRecord(call.container) && isRecord(call.container.create)) throw new CallRefusal('exists', holdsDoc(store), { id: store.id });
         const { acks } = runMembers(store, runner, [{ verb: 'create', object: call.object, engine: call.engine, payload: call.payload ?? {}, ...(call.$lid ? { $lid: call.$lid } : {}) }]);
         body = { ok: true, ...acks[0] };
         break;
       }
       case 'batch': {
-        if (isRecord(call.container) && isRecord(call.container.create)) throw new CallRefusal('exists', `${store.root} already holds a doc`, { id: store.id });
+        if (isRecord(call.container) && isRecord(call.container.create)) throw new CallRefusal('exists', holdsDoc(store), { id: store.id });
         const members = Array.isArray(call.batch) ? call.batch : null;
         if (!members) throw new CallRefusal('bad_call', 'batch needs batch: [members]', {}, 400);
         const { acks } = runMembers(store, runner, members);
@@ -1106,7 +1110,7 @@ export function isBlankDoc(store: DocStore): boolean {
 export function rebirth(store: DocStore, call: unknown, user: DocPerson): CallOutcome {
   const request = birthRequest(call);
   if ('status' in request) return request;
-  if (!isBlankDoc(store)) return { status: 409, body: { ok: false, code: 'exists', message: `${store.root} already holds a doc`, data: { id: store.id } } };
+  if (!isBlankDoc(store)) return { status: 409, body: { ok: false, code: 'exists', message: holdsDoc(store), data: { id: store.id } } };
   // A refused birth leaves the blank doc as it was, so a corrected one can follow.
   store.begin();
   const outcome = fillBirth(store, request, user);
