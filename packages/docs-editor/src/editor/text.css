@@ -138,11 +138,6 @@
   margin: 0.8em 0;
 }
 
-/* Reduce single-word runts on Latin paragraphs without disturbing CJK grid alignment. */
-.doc-text:not([data-script="cjk"]) :is(p, li, blockquote) {
-  text-wrap: pretty;
-}
-
 /*
  * Chinese, Japanese and Korean characters fill the whole em square, so they need looser leading, neutral tracking,
  * wider paragraph rhythm (clearly exceeding the intra-paragraph line gap), and optical punctuation hanging.

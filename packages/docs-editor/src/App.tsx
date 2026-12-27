@@ -5,16 +5,16 @@ import { editorActions } from './app/actions.ts';
 import { useDisplay, useDocs } from './app/store.ts';
 import { FOOT_ROOM, FootBar, useFootShown } from './chrome/FootBar.tsx';
 import { PageBar } from './chrome/PageBar.tsx';
-import { TabsCard, ViewCard } from './chrome/PageCards.tsx';
+import { PhoneModeCard, TabsCard, usePhoneModeShown, ViewCard } from './chrome/PageCards.tsx';
 import { Slot } from './chrome/Slot.tsx';
 import { TopBar } from './chrome/TopBar.tsx';
 import { DocEditor } from './editor/DocEditor.tsx';
 import { maybeSession } from './app/session.ts';
-import { keepTabScroll } from './app/tab-scroll.ts';
+import { keepTabScroll, returnToThisScroll } from './app/tab-scroll.ts';
 import { fontCss } from './editor/schema.ts';
 import { VersionPreview, useVersionPreviewing } from './history/index.ts';
 import { LockBanner } from './saving/SaveBanner.tsx';
-import { useFinalText, useViewing } from './suggest/mode.ts';
+import { useFinalText, useSuggestMode, useViewing } from './suggest/mode.ts';
 import { ViewingPane } from './suggest/ViewingPane.tsx';
 import { useZoom, useZoomFactor, watchFit, watchPagePinches } from './page/zoom.ts';
 import { useDocumentWebFonts } from './page/web-fonts.ts';
@@ -45,7 +45,8 @@ function DocShell(): ReactNode {
   const previewing = useVersionPreviewing();
   const viewing = useViewing() && !previewing;
   const finalText = useFinalText() && !previewing;
-  const foot = useFootShown();
+  const footShown = useFootShown();
+  const phoneMode = usePhoneModeShown();
   const zoom = useZoomFactor();
   const fitting = useZoom(state => state.zoom === 'fit');
   const area = useRef<HTMLDivElement>(null);
@@ -59,13 +60,19 @@ function DocShell(): ReactNode {
   useLayoutEffect(() => {
     if (!activeTab || previewing || !scroller.current || !page.current) return undefined;
     return keepTabScroll(scroller.current, page.current, maybeSession()?.shell?.artifactId, activeTab);
+  }, [activeTab, previewing, viewing]);
+  useEffect(() => {
+    if (!activeTab || previewing) return undefined;
+    return useSuggestMode.subscribe((mode, last) => {
+      if (mode.viewing !== last.viewing && scroller.current) returnToThisScroll(scroller.current, activeTab);
+    });
   }, [activeTab, previewing]);
   return (
     <div className="flex h-full flex-col" data-tabs-location={display.tabsLocation}>
       {typography && <style>{typography}</style>}
       <TopBar />
       <PageBar />
-      <div ref={area} className="relative flex min-h-0 flex-1" style={{ '--doc-foot': foot ? FOOT_ROOM : '0px' } as CSSProperties}>
+      <div ref={area} className="relative flex min-h-0 flex-1" style={{ '--doc-foot': footShown || phoneMode ? FOOT_ROOM : '0px' } as CSSProperties}>
         <TabsFrame>
           <Slot name="aside" />
           <TabsCard />
@@ -95,6 +102,7 @@ function DocShell(): ReactNode {
           </main>
           <ViewCard />
           <FootBar />
+          <PhoneModeCard />
           {viewing ? null : <Slot name="margin" />}
         </TabsFrame>
         <Slot name="float" />

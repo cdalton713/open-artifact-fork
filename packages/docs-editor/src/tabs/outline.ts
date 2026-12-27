@@ -1,4 +1,4 @@
-/** The open tab's headings, as its editor holds them, and going to one. */
+/** The open tab's headings, as its editor or Viewing shows them, and going to one. */
 import { CONTENTS_DEPTH } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { TextSelection } from 'prosemirror-state';
@@ -9,6 +9,7 @@ import { foldKey, headingPos, unfoldTo } from '../editor/fold.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { isBreakNode } from '../editor/schema.ts';
 import { useZoomFactor } from '../page/zoom.ts';
+import { useViewedText } from '../suggest/viewed.ts';
 
 export interface OutlineHeading {
   /** The heading block's id (or its position, before it has one). */
@@ -31,9 +32,11 @@ export function headingsOf(doc: PMNode): OutlineHeading[] {
   return out;
 }
 
-/** The headings of tab `tab` while its editor is the one shown; none otherwise. */
+/** The headings of tab `tab` while its text is the one shown; none otherwise. */
 export function useOutline(tab: string | null): OutlineHeading[] {
-  const doc = useEditor(state => (state.tab === tab ? (state.state?.doc ?? null) : null));
+  const edited = useEditor(state => (state.tab === tab ? (state.state?.doc ?? null) : null));
+  const viewed = useViewedText(({ text }) => (text?.tab === tab ? text.doc : null));
+  const doc = viewed ?? edited;
   return useMemo(() => (doc ? headingsOf(doc) : []), [doc]);
 }
 
@@ -61,7 +64,9 @@ export function headingAtScroll(
 const usePick = create<{ view: EditorView; key: string; at: number } | null>(() => null);
 
 export function useCurrentHeading(headings: readonly OutlineHeading[]): string | null {
-  const view = useEditor(state => state.view);
+  const editor = useEditor(state => state.view);
+  const viewed = useViewedText(({ text }) => text?.view ?? null);
+  const view = viewed ?? editor;
   const folded = useEditor(({ state }) => state && foldKey.getState(state));
   const zoom = useZoomFactor();
   const pick = usePick(state => state?.view === view ? state : null);
@@ -114,14 +119,17 @@ export function useCurrentHeading(headings: readonly OutlineHeading[]): string |
   return pick?.key ?? current;
 }
 
-/** A jump may run after the picker closes and the text has moved. Follow the block id when possible. */
-export function jumpToHeading(heading: OutlineHeading): void {
-  const view = currentView();
+/**
+ * Goes to a heading, with the cursor at its start unless `cursor` is false. A jump may run after the picker closes and
+ * the text has moved. Follow the block id when possible.
+ */
+export function jumpToHeading(heading: OutlineHeading, { cursor = true }: { cursor?: boolean } = {}): void {
+  const view = useViewedText.getState().text?.view ?? currentView();
   if (!view || view.isDestroyed) return;
   const pos = heading.key === `at-${heading.pos}` ? heading.pos : headingPos(view.state.doc, heading.key);
   if (pos === null || pos >= view.state.doc.content.size || !view.state.doc.nodeAt(pos)?.attrs.heading) return;
   unfoldTo(view, pos);
-  if (view.editable) {
+  if (cursor && view.editable) {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 1)));
     view.focus();
   }

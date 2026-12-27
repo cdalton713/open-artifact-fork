@@ -99,7 +99,6 @@ h6 { font-size: 10.5pt; font-weight: 500; color: #52514e; line-height: 1.45; let
 :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote, pre) { margin-top: 0; }
 :is(h1, h2, h3, h4, h5) + :is(h2, h3, h4, h5, h6) { margin-top: 10pt; }
 p { margin: 0 0 10pt; }
-html[lang="en"] :is(p, li, blockquote) { text-wrap: pretty; }
 html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) body { line-height: 1.8; }
 html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) section > p,
 html:is([lang="zh-CN"], [lang="ja"], [lang="ko"]) blockquote > p:not(:last-child) { margin-bottom: 12pt; }

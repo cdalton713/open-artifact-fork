@@ -46,6 +46,30 @@ describe('tab outline', () => {
     }
   });
 
+  // GitHub issue #220: the cursor in the text brings a phone's keyboard up over what was gone to.
+  it('leaves the cursor and the keyboard where they are when asked to', () => {
+    let state = EditorState.create({ doc: schema.nodes.doc!.create(null, [heading(1, 'a'), heading(2, 'b')]) });
+    let focused = 0;
+    const view = {
+      get state() { return state; },
+      editable: true,
+      dispatch: (tr: Transaction) => { state = state.apply(tr); },
+      focus: () => { focused++; },
+      nodeDOM: () => null,
+    } as unknown as EditorView;
+    const previous = useEditor.getState();
+    useEditor.setState({ view });
+    try {
+      const [, second] = headingsOf(state.doc);
+      jumpToHeading(second!, { cursor: false });
+      assert.deepEqual([state.selection.$from.parent.attrs.bid, focused], ['a', 0]);
+      jumpToHeading(second!);
+      assert.deepEqual([state.selection.$from.parent.attrs.bid, focused], ['b', 1]);
+    } finally {
+      useEditor.setState(previous, true);
+    }
+  });
+
   it('finds a moved heading by id and opens folded ancestors before placing the cursor', () => {
     const before = schema.nodes.doc!.create(null, [heading(1, 'a'), heading(2, 'b'), heading(3, 'c')]);
     const doc = schema.nodes.doc!.create(null, [heading(1, 'a', 'A longer title'), heading(2, 'b'), heading(3, 'c')]);

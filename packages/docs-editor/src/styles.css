@@ -233,6 +233,10 @@
 @media screen and (max-width: 599px) {
   .doc-page { padding-inline: 20px; }
 }
+/* A phone has no cards over the top of the page (PHONE_QUERY, PageCards.tsx), so the text starts close under the bar. */
+@media screen and (max-width: 480px) and (pointer: coarse) {
+  .doc-page { padding-top: 20px; }
+}
 
 html,
 body,

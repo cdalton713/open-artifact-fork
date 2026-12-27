@@ -164,9 +164,9 @@ export function TabList({ variant, onOpened, className }: TabListProps): ReactNo
     openTab(node.id);
     finish();
   };
-  const jump = (heading: OutlineHeading) => {
+  const jump = (heading: OutlineHeading, cursor: boolean) => {
     finish();
-    requestAnimationFrame(() => jumpToHeading(heading));
+    requestAnimationFrame(() => jumpToHeading(heading, { cursor }));
   };
 
   const focusables = () => [...(box.current?.querySelectorAll<HTMLElement>('[data-tab-focus]') ?? [])];
@@ -381,10 +381,12 @@ interface HeadingRowsProps {
   tabName: string;
   current: string | null;
   compact: boolean;
-  onJump: (heading: OutlineHeading) => void;
+  onJump: (heading: OutlineHeading, cursor: boolean) => void;
 }
 
 function HeadingRows({ headings, top, depth, tabName, current, compact, onJump }: HeadingRowsProps): ReactNode {
+  // A finger goes to a heading to read there: a cursor in the text would bring the keyboard up over it.
+  const touched = useRef(false);
   return (
     <div role="group" aria-label={uiFormat`Headings in ${tabName}`}
       className={cn('flex flex-col', !compact && 'mt-1 gap-px border-l border-chrome-line')}
@@ -401,7 +403,8 @@ function HeadingRows({ headings, top, depth, tabName, current, compact, onJump }
             compact ? 'rounded-[8px] hover:bg-chrome-hover aria-current:bg-chrome-hover' : 'text-[13px]',
             current === heading.key ? 'font-medium text-chrome-fg' : 'text-chrome-muted')}
           style={{ paddingLeft: 15 + (heading.level - top) * 16 }}
-          onClick={() => onJump(heading)}
+          onPointerDown={event => { touched.current = event.pointerType === 'touch'; }}
+          onClick={event => onJump(heading, event.detail === 0 || !touched.current)}
         >
           {current === heading.key && !compact && <span aria-hidden="true" className="absolute -left-px h-3.5 w-0.5 rounded-full bg-chrome-fg" />}
           <span data-outline-name="" dir="auto" className="flex-1">{heading.text}</span>

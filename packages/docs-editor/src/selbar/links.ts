@@ -8,6 +8,7 @@ import { cellSelected, linkAt, removeLink, selectedMedia, setLink } from '../edi
 import { currentView } from '../editor/format.ts';
 import { schema } from '../editor/schema.ts';
 import { boxText, planLinkCommit } from './link-commit.ts';
+import { parseDocHref } from './fragments.ts';
 import { docLinkUrl, followDocLink } from './navigate.ts';
 import { stripInvisible, webLinkParts } from './link-url.ts';
 import { type TextRange, linkRange, setLinkRange } from './watch.ts';
@@ -164,6 +165,21 @@ export function handleLinkClick(view: EditorView, event: MouseEvent): boolean {
   const selected = view.editable ? !view.state.selection.empty : !(document.getSelection()?.isCollapsed ?? true);
   if (selected) return true;
   open(view, link, { mode: 'card', href: link.href, byKey: false });
+  return true;
+}
+
+/**
+ * A click on a link in a text that is only read opens it, as {@link openHref} does. One inside the doc is followed only
+ * where the page shows the doc itself (`inDoc`), not a past version of it.
+ */
+export function handleReadLinkClick(view: EditorView, event: MouseEvent, inDoc: boolean): boolean {
+  const href = (event.target as Element | null)?.closest?.('a[href]')?.getAttribute('href');
+  // A table of contents follows its own links.
+  if (!href || event.defaultPrevented) return false;
+  // Never let the page follow it itself: that takes the doc away.
+  event.preventDefault();
+  const dragged = !(view.dom.ownerDocument.getSelection()?.isCollapsed ?? true);
+  if (event.button === 0 && !dragged && (inDoc || !parseDocHref(stripInvisible(href).trim()))) openHref(href);
   return true;
 }
 

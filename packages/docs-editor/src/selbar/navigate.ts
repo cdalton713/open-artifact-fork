@@ -13,25 +13,33 @@ import { useEditor } from '../editor/format.ts';
 import { type DocPlace, findPlace, parseDocHref, placeFragment } from './fragments.ts';
 import { revealSuggestion } from '../suggest/decide.ts';
 import { firstPosOf } from '../suggest/positions.ts';
+import { useViewedText } from '../suggest/viewed.ts';
 import { washPlace } from './place-wash.ts';
 
 const WAIT_MS = 10_000;
 
-/** The editor of a tab once the page shows it. */
-function editorOf(tab: string): Promise<EditorView | null> {
-  const now = useEditor.getState();
-  if (now.view && now.tab === tab) return Promise.resolve(now.view);
+/** The text of a tab once the page shows it: its editor or, for what Viewing shows too, that. */
+function textOf(tab: string, inViewing: boolean): Promise<EditorView | null> {
+  const now = () => {
+    const { text } = useViewedText.getState();
+    if (inViewing && text?.tab === tab) return text.view;
+    const editor = useEditor.getState();
+    return editor.tab === tab ? editor.view : null;
+  };
+  const shown = now();
+  if (shown) return Promise.resolve(shown);
   return new Promise(resolve => {
-    const timer = setTimeout(() => {
-      stop();
-      resolve(null);
-    }, WAIT_MS);
-    const stop = useEditor.subscribe(state => {
-      if (!state.view || state.tab !== tab) return;
+    const done = (view: EditorView | null) => {
       clearTimeout(timer);
-      stop();
-      resolve(state.view);
-    });
+      for (const stop of stops) stop();
+      resolve(view);
+    };
+    const look = () => {
+      const view = now();
+      if (view) done(view);
+    };
+    const timer = setTimeout(done, WAIT_MS, null);
+    const stops = [useEditor.subscribe(look), useViewedText.subscribe(look)];
   });
 }
 
@@ -92,7 +100,7 @@ async function goTo(place: DocPlace): Promise<void> {
   history.replaceState(history.state, '', hash);
   maybeSession()?.shell?.currentDocPlace(hash);
   if (!target) return;
-  const view = await editorOf(tab);
+  const view = await textOf(tab, !place.suggestion);
   if (!view) return;
   if (place.suggestion) return openCard(view, place.suggestion);
   const pos = findPlace(view.state.doc, place);

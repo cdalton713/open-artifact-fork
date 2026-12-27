@@ -3,12 +3,13 @@ import type { DocState } from '@openartifactsai/docs-core';
 import { uiText } from '@openartifactsai/ui/language';
 import { EditorState } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
-import { type ReactNode, useEffect, useMemo, useRef } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { clipboardWords } from '../editor/node-views.ts';
 import { editorNodeViews } from '../editor/DocEditor.tsx';
 import { readTablesPlugin } from '../tables/plugin.ts';
 import { type Comparison, compareVersions } from './compare.ts';
 import { scriptAttributes } from '../editor/script.ts';
+import { handleReadLinkClick } from '../selbar/links.ts';
 import { changesPlugin, previewDocOf } from './preview-doc.ts';
 
 interface VersionTextProps {
@@ -20,11 +21,15 @@ interface VersionTextProps {
   active?: string | null;
   /** What a picture whose bytes are gone says in its place. */
   missWords?: string;
+  /** Hears the view each time its text is drawn, before it is seen, and `null` once it goes. */
+  onDraw?: (view: EditorView | null) => void;
+  /** The text is the doc as it stands, so its links to places in the doc are followed. */
+  followsDoc?: boolean;
 }
 
 export const VERSION_IMAGE_MISS = uiText('Image isn’t available for this version');
 
-export function VersionText({ doc, base = null, active = null, missWords = VERSION_IMAGE_MISS }: VersionTextProps): ReactNode {
+export function VersionText({ doc, base = null, active = null, missWords = VERSION_IMAGE_MISS, onDraw, followsDoc = false }: VersionTextProps): ReactNode {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const drawn = useMemo(() => {
@@ -36,7 +41,7 @@ export function VersionText({ doc, base = null, active = null, missWords = VERSI
   }, [doc, base]);
   const stateOf = () => EditorState.create({ doc: drawn.doc, plugins: [readTablesPlugin(), changesPlugin(drawn.changes, active)] });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!host.current) return;
     const editor = new EditorView(host.current, {
       state: stateOf(),
@@ -45,17 +50,21 @@ export function VersionText({ doc, base = null, active = null, missWords = VERSI
       editable: () => false,
       attributes: state => ({ class: 'doc-text doc-version-text', 'aria-readonly': 'true', 'aria-label': uiText('Version preview'), ...scriptAttributes(state.doc) }),
       dispatchTransaction: () => undefined,
+      handleDOMEvents: { click: (view, event) => handleReadLinkClick(view, event, followsDoc) },
     });
     view.current = editor;
     return () => {
+      onDraw?.(null);
       editor.destroy();
       view.current = null;
     };
     // The view is made once; later docs replace its state below.
   }, []);
 
-  useEffect(() => {
-    view.current?.updateState(stateOf());
+  useLayoutEffect(() => {
+    if (!view.current) return;
+    view.current.updateState(stateOf());
+    onDraw?.(view.current);
   }, [drawn, active]);
 
   useEffect(() => {

@@ -2277,7 +2277,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
     }
   });
 
-  it('a phone reads the text at 17 px between 20 px margins, and a doc mostly in Chinese gets looser lines', T, async () => {
+  it('a phone reads the text at 17 px between 20 px margins, close under the top bar, and a doc mostly in Chinese gets looser lines', T, async () => {
     const base = tmpDir('docs-phone-text');
     const make = async (name, markdown) => {
       const root = path.join(base, name);
@@ -2288,16 +2288,17 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
     const english = await make('english', '# English doc\n\n## First part\n\nPeople often assume the product grew straight out of the browser extension. It did not: eleven months passed between turning down the offer and starting the project.');
     const browser = await launch({ initialStorage: { 'open-artifacts.docs.wide-tip-done': '1' } });
     const measure = `(() => {
-      const text = document.querySelector('.doc-text'), page = document.querySelector('.doc-page'), p = text?.querySelector('p:not(:empty)'), h2 = text?.querySelector('h2');
-      if (!text || !p || !h2) return null;
+      const text = document.querySelector('.doc-text'), page = document.querySelector('.doc-page'), p = text?.querySelector('p:not(:empty)'), h2 = text?.querySelector('h2'), h1 = text?.querySelector('h1');
+      if (!text || !p || !h2 || !h1) return null;
       const style = getComputedStyle(p), box = text.getBoundingClientRect(), outer = page.getBoundingClientRect();
       return { script: text.dataset.script ?? null, size: parseFloat(style.fontSize), line: parseFloat(style.lineHeight), h2: parseFloat(getComputedStyle(h2).fontSize),
-        left: Math.round(box.left - outer.left), right: Math.round(outer.right - box.right), width: Math.round(box.width), over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        left: Math.round(box.left - outer.left), right: Math.round(outer.right - box.right), width: Math.round(box.width), top: Math.round(h1.getBoundingClientRect().top - page.closest('[data-doc-scroll]').getBoundingClientRect().top), wrap: style.textWrapStyle, over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         edge: !!document.querySelector('[data-edge-lines]') };
     })()`;
     const read = async (url, width, mobile) => {
       const page = await browser.load(url, { ready: `document.querySelector('.doc-text p')`, ignore: [/\/favicon\.ico$/] });
       await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 812, mobile, deviceScaleFactor: 1 });
+      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: 5 });
       let found = null;
       await until(async () => (found = await inEditor(page, measure)) && (mobile ? found.width < 360 : found.width > 600), 5000);
       assert.deepEqual(page.problems, []);
@@ -2306,12 +2307,13 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
     };
     try {
       const phone = await read(chinese.url, 375, true);
-      assert.deepEqual({ script: phone.script, size: phone.size, line: phone.line, h2: phone.h2, left: phone.left, right: phone.right, over: phone.over, edge: phone.edge },
-        { script: 'cjk', size: 17, line: 29.75, h2: 23.375, left: 20, right: 20, over: 0, edge: false }, JSON.stringify(phone));
+      assert.deepEqual({ script: phone.script, size: phone.size, line: phone.line, h2: phone.h2, left: phone.left, right: phone.right, top: phone.top, over: phone.over, edge: phone.edge },
+        { script: 'cjk', size: 17, line: 29.75, h2: 23.375, left: 20, right: 20, top: 20, over: 0, edge: false }, JSON.stringify(phone));
       const desk = await read(chinese.url, 1440, false);
-      assert.deepEqual({ script: desk.script, size: desk.size, line: desk.line, h2: desk.h2, width: desk.width }, { script: 'cjk', size: 16, line: 28.8, h2: 22, width: 672 }, JSON.stringify(desk));
+      assert.deepEqual({ script: desk.script, size: desk.size, line: desk.line, h2: desk.h2, width: desk.width, top: desk.top }, { script: 'cjk', size: 16, line: 28.8, h2: 22, width: 672, top: 64 }, JSON.stringify(desk));
       const latinPhone = await read(english.url, 375, true);
-      assert.deepEqual({ script: latinPhone.script, size: latinPhone.size, line: latinPhone.line, left: latinPhone.left }, { script: null, size: 17, line: 26.35, left: 20 }, JSON.stringify(latinPhone));
+      // Safari's `pretty` shortens every line of a paragraph to even them out, which left a fifth of a phone's width empty.
+      assert.deepEqual({ script: latinPhone.script, size: latinPhone.size, line: latinPhone.line, left: latinPhone.left, wrap: latinPhone.wrap }, { script: null, size: 17, line: 26.35, left: 20, wrap: 'auto' }, JSON.stringify(latinPhone));
       const latin = await read(english.url, 1440, false);
       assert.deepEqual({ script: latin.script, size: latin.size, line: latin.line }, { script: null, size: 16, line: 25.6 }, JSON.stringify(latin));
     } finally {
@@ -3865,6 +3867,223 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await browser.close();
       await ctx.cli.run(['stop', root]);
     }
+  });
+
+  describe('reading in Viewing', T, () => {
+    const pane = `document.querySelector('[data-testid="viewing-pane"]')`;
+    const outline = `[...document.querySelectorAll('[data-outline-row]')].map(row => (row.getAttribute('aria-current') ? '> ' : '') + row.title)`;
+    const heading = title => `document.querySelector('[data-outline-row][title=${JSON.stringify(title)}]')`;
+    const mode = `[...document.querySelectorAll('button[aria-label^="Mode, "]')].find(button => button.offsetWidth)`;
+    const choice = word => `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(word)}))`;
+    /** How far below the top of the window a block starts. */
+    const below = text => `(() => {
+      const block = [...document.querySelectorAll('.doc-text > *')].find(node => node.textContent.trim() === ${JSON.stringify(text)} && node.getClientRects().length);
+      return block ? Math.round(block.getBoundingClientRect().top - document.querySelector('[data-doc-scroll]').getBoundingClientRect().top) + 0 : null;
+    })()`;
+    const lines = (name, count) => Array.from({ length: count }, (_, i) => `${name} paragraph ${i + 1}.`).join('\n\n');
+    const LONG = ['# Handbook', lines('Intro', 12), '## Setup', lines('Setup', 14), '### Accounts', lines('Accounts', 14), '## Release', lines('Release', 14), '## Support', lines('Support', 30)].join('\n\n');
+    /** What `expression` is in the editor's own frame. */
+    const look = (page, expression) => inEditor(page, `document.querySelector('[data-doc-scroll]') ? (${expression}) : null`);
+    const pick = async (page, word, press = clickInEditor) => {
+      await press(page, mode);
+      await press(page, choice(word));
+      assert.ok(await page.waitFor(`!!${pane}?.querySelector('.doc-text') === ${word === 'Viewing'} && !!document.querySelector('.doc-text')`, 8000), `${word} did not show the text`);
+    };
+    const same = async (page, expression, wanted, why) => {
+      let now;
+      await until(async () => JSON.stringify(now = await look(page, expression)) === JSON.stringify(wanted), 5000);
+      assert.deepEqual(now, wanted, why);
+    };
+    const book = async (name, batch = []) => {
+      const root = path.join(tmpDir(`docs-${name}`), name);
+      const { lids } = await ctx.cli.json(['create', root, JSON.stringify({ name: 'Handbook', doc: { markdown: LONG }, batch })]);
+      const { url } = await ctx.cli.json(['open', root, '--json']);
+      return { root, lids, url: `${url}#${lids.f}` };
+    };
+    const NOTES = [
+      { $lid: 'notes', verb: 'create', object: 'file', payload: { name: 'Notes' } },
+      { verb: 'create', object: 'node', payload: { parent: { object: 'file', id: '$lid:notes' }, markdown: '# Notes\n\nFirst note.\n\n## Later\n\nLast note.' } },
+      { verb: 'update', object: 'project', payload: { kind: 'patch', patch: [{ op: 'set', path: ['display', 'tabsLocation'], value: 'left' }] } },
+    ];
+
+    // GitHub issue #220: in Viewing the tabs had no headings under them, and a doc of one tab lost its outline.
+    it('lists the headings of the text shown, marks the one being read and goes to the one pressed', T, async () => {
+      const { root, lids, url } = await book('viewing-outline', NOTES);
+      // Neither made nor taken out while they are only suggested.
+      const suggest = op => ctx.cli.json(['update', root, JSON.stringify({ tab: lids.f, suggest: true, ops: [op] })]);
+      await suggest({ op: 'insert', target: { kind: 'root' }, side: 'end', source: { markdown: '## Suggested section' } });
+      const one = await book('viewing-one-tab');
+      const browser = await launch({ width: 1280, height: 860 });
+      try {
+        const page = await browser.load(url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/] });
+        await pick(page, 'Viewing');
+        await clickInEditor(page, `document.querySelector('[data-tabs-aside] [data-tab-toggle]')`);
+        await same(page, outline, ['> Handbook', 'Setup', 'Accounts', 'Release', 'Support'], 'the outline in Viewing');
+        await clickInEditor(page, heading('Release'));
+        await same(page, outline, ['Handbook', 'Setup', 'Accounts', '> Release', 'Support'], 'the heading gone to is not marked');
+        assert.ok(await page.waitFor(`(top => top > 0 && top < 400)(${below('Release')})`, 5000), `Release is not in sight: ${await look(page, below('Release'))}`);
+        // The outline follows the text as it is written.
+        await ctx.cli.json(['update', root, JSON.stringify({ tab: lids.f, ops: [{ op: 'replace', target: { kind: 'find', text: 'Accounts', nth: 1 }, source: { text: 'People' } }] })]);
+        assert.ok(await page.waitFor(`!!${heading('People')}`, 8000), `the outline does not follow a new write: ${JSON.stringify(await look(page, outline))}`);
+        assert.deepEqual(page.problems, []);
+        await page.close();
+
+        const single = await browser.load(one.url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/] });
+        const marks = `document.querySelectorAll('[data-edge-line]').length`;
+        assert.ok(await single.waitFor(`${marks} === 6`, 5000));
+        await pick(single, 'Viewing');
+        await same(single, marks, 6, 'a doc of one tab lost its outline in Viewing');
+        assert.deepEqual(single.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+        await ctx.cli.run(['stop', one.root]);
+      }
+    });
+
+    // GitHub issue #220: only a tab already opened in the editor heard writes, so one first opened in Viewing stood still.
+    it('a tab first opened in Viewing follows what is written to it', T, async () => {
+      const { root, lids, url } = await book('viewing-follows', NOTES);
+      const browser = await launch({ width: 1280, height: 860 });
+      try {
+        const page = await browser.load(url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/] });
+        await pick(page, 'Viewing');
+        await clickInEditor(page, `document.querySelector('[data-tabs-aside] [data-tab-row="${lids.notes}"]')`);
+        assert.ok(await page.waitFor(`${pane}?.textContent.includes('First note.')`, 5000), 'the second tab did not open');
+        await ctx.cli.json(['update', root, JSON.stringify({ tab: lids.notes, ops: [{ op: 'replace', target: { kind: 'find', text: 'First note.' }, source: { text: 'Rewritten note.' } }] })]);
+        assert.ok(await page.waitFor(`${pane}?.textContent.includes('Rewritten note.')`, 10000), 'the tab does not follow a new write');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+
+    // Found with issue #220: turning Viewing on or off went back to the top of the tab.
+    it('stays on the words being read when Viewing is turned on and off', T, async () => {
+      const { root, url } = await book('viewing-place', NOTES);
+      const browser = await launch({ width: 1280, height: 860 });
+      const near = (page, words, wanted, why) => {
+        const at = below(words);
+        return until(async () => Math.abs((await look(page, at) ?? 1e6) - wanted) <= 2, 5000).then(async ok => assert.ok(ok, `${why}: ${await look(page, at)} instead of ${wanted}`));
+      };
+      const bring = async (page, words, block = 'start') => {
+        await page.evaluateAll(`[...document.querySelectorAll('.doc-text > *')].find(node => node.textContent.trim() === ${JSON.stringify(words)})?.scrollIntoView({ block: ${JSON.stringify(block)} })`);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        return look(page, below(words));
+      };
+      try {
+        const page = await browser.load(url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/] });
+        const setup = await bring(page, 'Setup paragraph 9.');
+        await pick(page, 'Viewing');
+        await near(page, 'Setup paragraph 9.', setup, 'turning Viewing on lost the place');
+        const release = await bring(page, 'Release paragraph 5.');
+        await pick(page, 'Editing');
+        await near(page, 'Release paragraph 5.', release, 'turning Viewing off lost the place');
+
+        // A section folded in the editor is read in Viewing: back in the editor its heading stands in for it.
+        await bring(page, 'Release', 'center');
+        await clickInEditor(page, `[...document.querySelectorAll('.doc-text > h2')].find(node => node.textContent.trim() === 'Release').querySelector('.doc-fold-button')`);
+        assert.ok(await page.waitFor(`${below('Release')} !== null && ${below('Release paragraph 9.')} === null`, 5000), 'the section did not fold');
+        await pick(page, 'Viewing');
+        await bring(page, 'Release paragraph 9.');
+        await pick(page, 'Editing');
+        await near(page, 'Release', 0, 'the folded section being read is not in sight');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+
+    const tap = async (page, element) => {
+      const [x, y] = await pointInEditor(page, element);
+      await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    /** Opens the doc on a phone. */
+    const onPhone = async (browser, url) => {
+      const page = await browser.load(url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/] });
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      assert.ok(await page.waitFor(`document.querySelector('[data-doc-phone-bar]')`, 5000));
+      return page;
+    };
+    /** Opens the tab list from the phone's top bar, with the open tab's headings. */
+    const openList = async page => {
+      await clickOn(page, buttonNamed('Document tabs'));
+      await tap(page, `document.querySelector('[data-tabs-list="menu"] [data-tab-toggle]')`);
+      assert.ok(await page.waitFor(`!!${heading('Release')}`, 5000), 'no headings in the tab list');
+    };
+    const typing = `!!document.activeElement?.isContentEditable`;
+
+    // GitHub issue #220: going to a heading on a phone put the cursor in the text, which brings the keyboard up over it.
+    it('a tap on a heading goes there without putting the cursor in the text', T, async () => {
+      const { root, url } = await book('outline-tap');
+      const browser = await launch();
+      try {
+        const page = await onPhone(browser, url);
+        await openList(page);
+        await tap(page, heading('Release'));
+        assert.ok(await page.waitFor(`(top => top > 0 && top < 400)(${below('Release')})`, 5000), 'Release is not in sight');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.equal(await look(page, typing), false, 'the cursor is in the text');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+
+    // GitHub issue #220: a phone had no way to turn Viewing on, so a doc could only be read with its text open to a stray tap.
+    it('a phone picks the mode at the foot of the page, and reads by the outline in Viewing', T, async () => {
+      const { root, url } = await book('viewing-phone');
+      const browser = await launch();
+      try {
+        const page = await onPhone(browser, url);
+        await pick(page, 'Viewing', tap);
+        const box = await look(page, `(({ right, bottom, height }) => ({ right: innerWidth - right, bottom: innerHeight - bottom, height }))(${mode}.getBoundingClientRect())`);
+        assert.ok(box.right >= 8 && box.right < 40 && box.bottom >= 8 && box.bottom < 40 && box.height >= 32, `the mode button is not at the foot of the page: ${JSON.stringify(box)}`);
+        await openList(page);
+        await same(page, outline, ['> Handbook', 'Setup', 'Accounts', 'Release', 'Support'], 'the outline in Viewing');
+        await tap(page, heading('Release'));
+        assert.ok(await page.waitFor(`(top => top > 0 && top < 400)(${below('Release')})`, 5000), 'Release is not in sight');
+        assert.equal(await look(page, `!!document.querySelector('[contenteditable="true"]')`), false, 'the text can be edited in Viewing');
+        await pick(page, 'Editing', tap);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+
+    // Found with issue #220: a link pressed in Viewing took the whole editor to its address, and one to a place in the
+    // doc, or a line of a table of contents, did nothing.
+    it('follows the links in the text: to a place in the doc there, to an address in a new window', T, async () => {
+      const root = path.join(tmpDir('docs-viewing-links'), 'links');
+      const markdown = ['# Handbook', '[Go to support](#support) or [the site](https://example.com/away).', '```toc\n```', LONG.slice(LONG.indexOf('Intro'))].join('\n\n');
+      await ctx.cli.json(['create', root, JSON.stringify({ name: 'Handbook', doc: { markdown } })]);
+      const { url } = await ctx.cli.json(['open', root, '--json']);
+      const link = words => `[...document.querySelectorAll('.doc-text a[href]')].find(node => node.textContent === ${JSON.stringify(words)})`;
+      const browser = await launch({ width: 1280, height: 860 });
+      try {
+        const page = await browser.load(url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/, /example\.com/] });
+        await pick(page, 'Viewing');
+        for (const [words, title] of [['Release', 'Release'], ['Go to support', 'Support']]) {
+          await page.evaluateAll(`document.querySelector('[data-doc-scroll]')?.scrollTo(0, 0)`);
+          await clickInEditor(page, link(words));
+          assert.ok(await page.waitFor(`(top => top > -5 && top < 400)(${below(title)} ?? 1e6)`, 5000), `${words} did not go to ${title}: ${await look(page, below(title))}`);
+        }
+        await page.evaluateAll(`window.__opened = []; window.open = href => { window.__opened.push(href); return null; }; document.querySelector('[data-doc-scroll]')?.scrollTo(0, 0)`);
+        await clickInEditor(page, link('the site'));
+        await new Promise(resolve => setTimeout(resolve, 500));
+        assert.deepEqual(await look(page, 'window.__opened'), ['https://example.com/away'], 'the address did not open in a new window, or took the doc away');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
   });
 
   it('an agent’s rewrite that drops words the person just typed offers them back, and Restore your text puts them in place', T, async () => {

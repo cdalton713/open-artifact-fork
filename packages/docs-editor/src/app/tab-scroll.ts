@@ -1,6 +1,7 @@
 /**
  * Where each tab was being read: going back to a tab, reloading the page or opening the doc again returns there. Only
- * a tab opened by name returns; a link or a comment that goes to a place scrolls there itself.
+ * a tab opened by name returns; a link or a comment that goes to a place scrolls there itself. Turning Viewing on or
+ * off, which draws the text anew, stays on the words being read.
  *
  * A place is the blocks at the top of the window, by their ids, so it holds when the text above them changes. This
  * browser tab's own place comes first, then the one last read in this browser. An editor inside a card keeps neither.
@@ -44,31 +45,47 @@ function anchorsAt(scroller: HTMLElement): Anchor[] {
   return (cut ? [cut, ...below] : below).slice(0, KEPT_BLOCKS);
 }
 
+const isDrawn = (element: Element) => element.getClientRects().length > 0;
+
+/** What shows of a block: itself, or the heading of the folded section it is in. */
+function shownFor(block: Element): Element | null {
+  if (isDrawn(block)) return block;
+  let at = block.closest('.doc-text > *');
+  while (at && !isDrawn(at)) at = at.previousElementSibling;
+  return at;
+}
+
 /** The scroll position of a kept place now, or null while none of its blocks is drawn. */
 function topOf(scroller: HTMLElement, place: readonly Anchor[]): number | null {
   for (const [bid, into] of place) {
     const block = scroller.querySelector(`[data-bid="${CSS.escape(bid)}"]`);
-    if (block) return Math.round(scroller.scrollTop + block.getBoundingClientRect().top - scroller.getBoundingClientRect().top + into);
+    const shown = block && shownFor(block);
+    if (shown) return Math.round(scroller.scrollTop + shown.getBoundingClientRect().top - scroller.getBoundingClientRect().top + (shown === block ? into : 0));
   }
   return null;
 }
 
-/** The tab to return to its place when it shows. */
-let asked: string | null = null;
+/** The tab to return to its place when it shows: the place given, or else the one kept. */
+let asked: { tab: string; place?: Anchor[] } | null = null;
 
 /** The tab about to show was opened by name, not at a place in it. */
 export function returnToKeptScroll(tab: string): void {
-  asked = tab;
+  asked = { tab };
+}
+
+/** The tab shown is about to be drawn anew: it returns to the words being read now. */
+export function returnToThisScroll(scroller: HTMLElement, tab: string): void {
+  asked = { tab, place: anchorsAt(scroller) };
 }
 
 /** Keeps the place being read in the `tab` shown, and returns there first when asked; the result stops it. */
 export function keepTabScroll(scroller: HTMLElement, page: HTMLElement, artifactId: string | null | undefined, tab: string): () => void {
-  if (asked !== tab) asked = null;
-  if (!artifactId || editorInCard()) return () => {};
+  if (asked?.tab !== tab) asked = null;
   const placesIn = (storage: () => Storage) => storedJson<Places>(`open-artifacts:tab-scroll:${artifactId}`, readPlaces, storage);
-  const ownTab = placesIn(() => globalThis.sessionStorage);
-  const browser = placesIn(() => globalThis.localStorage);
-  const going = asked === tab ? ownTab.read()?.[tab] ?? browser.read()?.[tab] ?? [] : [];
+  const stores = artifactId && !editorInCard() ? [placesIn(() => globalThis.sessionStorage), placesIn(() => globalThis.localStorage)] : [];
+  const kept = () => stores.map(store => store.read()?.[tab]).find(place => place) ?? [];
+  const going = asked ? asked.place ?? kept() : [];
+  if (!stores.length && !going.length) return () => {};
 
   // Set while the text is still drawing down to the kept place: what scrolls meanwhile is not the person's.
   let observer: ResizeObserver | undefined;
@@ -97,7 +114,7 @@ export function keepTabScroll(scroller: HTMLElement, page: HTMLElement, artifact
     clearTimeout(save);
     save = undefined;
     if (!read) return;
-    for (const store of [ownTab, browser]) store.write({ ...store.read(), [tab]: read });
+    for (const store of stores) store.write({ ...store.read(), [tab]: read });
     read = undefined;
   };
   const onScroll = () => {
