@@ -264,8 +264,12 @@ export async function partOf(src: string, crop: CropRect | null, type: string, l
   return new Promise((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('No picture'))), type, 0.92));
 }
 
-/** The picture as PNG bytes, cut to its crop. */
-const pngOf = (src: string, crop: CropRect | null): Promise<Blob> => partOf(src, crop, 'image/png');
+/** The longest side of a canvas a browser draws. */
+const CANVAS_MAX = 16_384;
+
+/** The picture as PNG bytes, cut to its crop. An SVG is drawn at twice its own size, as a chart is. */
+const pngOf = (src: string, crop: CropRect | null, mime?: unknown): Promise<Blob> =>
+  mime === 'image/svg+xml' ? partOf(src, crop, 'image/png', CANVAS_MAX, 2) : partOf(src, crop, 'image/png');
 
 export function copyImage(target: ImageTarget): void {
   const found = findTarget(target);
@@ -276,7 +280,7 @@ export function copyImage(target: ImageTarget): void {
     return;
   }
   // The bytes are handed over as a promise, so the write still counts as part of the click.
-  const item = new ClipboardItem({ 'image/png': pngOf(src, cropOf(found.node.attrs.crop)) });
+  const item = new ClipboardItem({ 'image/png': pngOf(src, cropOf(found.node.attrs.crop), found.node.attrs.mime) });
   navigator.clipboard.write([item]).then(
     () => announce(uiText('Image copied')),
     () => toast.add({ title: uiText('Couldn’t copy the image') }),
@@ -368,7 +372,7 @@ async function imageFile(src: string, crop: CropRect | null): Promise<{ blob: Bl
   const original = await fetch(src).then(response => response.blob());
   const jpeg = original.type === 'image/jpeg';
   if (!crop && (jpeg || original.type === 'image/png')) return { blob: original, ext: jpeg ? 'jpg' : 'png' };
-  if (!jpeg) return { blob: await pngOf(src, crop), ext: 'png' };
+  if (!jpeg) return { blob: await pngOf(src, crop, original.type), ext: 'png' };
   const image = await loadImage(src);
   const part = crop ?? FULL_CROP;
   const canvas = document.createElement('canvas');

@@ -1315,7 +1315,7 @@
   display: block;
 }
 
-.ProseMirror-hideselection *::selection {
+.ProseMirror-hideselection :not(.code-block[data-marking] *)::selection {
   background: transparent;
 }
 

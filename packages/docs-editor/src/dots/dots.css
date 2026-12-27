@@ -26,3 +26,31 @@
 .block-dots:is(:hover, [data-dragging]) {
   background: var(--table-handle-hover);
 }
+
+.block-dots[data-selected] {
+  --table-grip-dots: var(--doc-accent);
+}
+
+/* The button in the corner of a code block that has no room for dots beside it. */
+.block-dots-inset {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--doc-line);
+  border-radius: 8px;
+  padding: 0;
+  background: var(--doc-page);
+  color: var(--doc-secondary);
+  cursor: pointer;
+}
+
+.block-dots-inset svg {
+  width: 16px;
+  height: 16px;
+}
+
+.block-dots-inset:is(:hover, [data-dragging]) {
+  background: linear-gradient(var(--doc-hover), var(--doc-hover)), var(--doc-page);
+}

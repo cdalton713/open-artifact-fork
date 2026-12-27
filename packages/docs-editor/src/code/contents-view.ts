@@ -18,16 +18,16 @@ import {
   CONTENTS_EMPTY,
   CONTENTS_NAME,
   type ContentsHint,
-  type HintLessons,
   contentsBeside,
   contentsSelected,
-  freshLessons,
   hintsToSay,
   isPageContents,
   pageContents,
   selectedContents,
   stillOnContents,
   wholeContents,
+  barKey,
+  lessonsOf,
 } from './contents.ts';
 
 /** The tables of contents each editor shows, to draw again when its headings change. */
@@ -35,15 +35,6 @@ const shown = new WeakMap<EditorView, Set<ContentsView>>();
 
 /** What `drawn` holds while the card for a dropped table of contents is up. */
 const GONE = 'gone';
-
-/** Which ways on from a selected table of contents each editor's reader has used or been told, for as long as the page is open. */
-const lessons = new WeakMap<EditorView, HintLessons>();
-
-function lessonsOf(view: EditorView): HintLessons {
-  let held = lessons.get(view);
-  if (!held) lessons.set(view, (held = freshLessons()));
-  return held;
-}
 
 export class ContentsView implements NodeView {
   dom: HTMLElement;
@@ -269,9 +260,6 @@ function selectedWords(view: EditorView, now: number): string {
   const say = hintsToSay(lessonsOf(view), offered, now);
   return contentsSelected(say.has('links'), say.has('actions') ? `${modKey()}F6` : null);
 }
-
-/** The bar keys: F6 (with or without the modifier), or Alt-F10. */
-const barKey = (event: KeyboardEvent): boolean => (event.key === 'F6' ? !event.shiftKey && !event.altKey : event.code === 'F10' && event.altKey);
 
 const ARROWS: Record<string, { dir: -1 | 1; edge: 'up' | 'down' | 'left' | 'right' }> = {
   ArrowUp: { dir: -1, edge: 'up' },

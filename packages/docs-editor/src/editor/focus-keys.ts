@@ -12,10 +12,10 @@ const PAGE_BARS = [`[role="toolbar"][aria-label="${uiText('Page')}"]`, '[data-do
 /** Bars over the text that keep Escape for themselves. */
 const COVERING_BARS = ['[data-selbar]', '[data-image-bar]', '[data-visual-bar]'];
 /**
- * F6 also reaches the bar of selected cells and a block's own bar beside it (a selected table of contents' dots); Escape
+ * F6 also reaches the bar of selected cells and a block's own bar beside it (the dots of a selected table of contents or code block); Escape
  * still goes to the page's bar from those.
  */
-const CURSOR_BARS = [...COVERING_BARS, '[data-cell-bar]', '[role="toolbar"][data-contents-bar]'];
+const CURSOR_BARS = [...COVERING_BARS, '[data-cell-bar]', '[role="toolbar"][data-block-bar]'];
 const CONTROL = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function isBarKey(event: KeyboardEvent): boolean {

@@ -4,6 +4,7 @@
  * scrolls sideways (code.css). Its drawing is also copied from here to be shown on its own (DiagramView.tsx).
  */
 import type { Size } from './diagram-zoom.ts';
+import { withoutMarks } from './drawn-marks.ts';
 
 /** The width a drawn diagram has at its full size: its view box's, or else the most its style lets it grow to. */
 export function diagramWidth(viewBox: string | null, style: string | null): number | null {
@@ -24,6 +25,7 @@ export function diagramSize(svg: SVGSVGElement): Size | null {
 /** A copy of a drawn diagram that fills the box it is put in, with ids of its own (its styles and arrowheads go by them). */
 export function largerDrawing(svg: SVGSVGElement, { w, h }: Size): string {
   const copy = svg.cloneNode(true) as SVGSVGElement;
+  withoutMarks(copy);
   // Without a view box only its frame would grow.
   if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${w} ${h}`);
   copy.style.maxWidth = 'none';

@@ -115,7 +115,7 @@
     --doc-quote-rule: rgb(255 255 255 / 0.2);
     --doc-code-inline-bg: rgb(255 255 255 / 0.08);
     --doc-code-block-bg: rgb(255 255 255 / 0.05);
-    --doc-code-fg: rgb(255 255 255 / 0.85);
+    --doc-code-fg: rgb(192 192 184);
     --doc-table-rule: rgb(255 255 255 / 0.14);
     --doc-table-head: rgb(255 255 255 / 0.05);
     --doc-callout-info: rgb(44 107 214 / 0.28);
@@ -173,7 +173,7 @@
     --doc-quote-rule: rgb(255 255 255 / 0.2);
     --doc-code-inline-bg: rgb(255 255 255 / 0.08);
     --doc-code-block-bg: rgb(255 255 255 / 0.05);
-    --doc-code-fg: rgb(255 255 255 / 0.85);
+    --doc-code-fg: rgb(192 192 184);
     --doc-table-rule: rgb(255 255 255 / 0.14);
     --doc-table-head: rgb(255 255 255 / 0.05);
     --doc-callout-info: rgb(44 107 214 / 0.28);

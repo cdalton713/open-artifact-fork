@@ -16,6 +16,7 @@ import { docClient, maybeDocClient } from '../app/doc-client.ts';
 import { maybeSession } from '../app/session.ts';
 import { showTab } from '../app/start.ts';
 import { getDocs, setDocs, useDocs } from '../app/store.ts';
+import { drawnThreadBox } from '../code/code-view.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { rangesOf as suggestionRanges } from '../suggest/positions.ts';
 import { type SuggestionReplyTarget, keepReplyDraft, takeReplyDraft } from '../suggest/reply.ts';
@@ -737,7 +738,7 @@ export function scrollToThread(id: string): boolean {
   if (!range) return false;
   let top: number;
   try {
-    top = view.coordsAtPos(Math.min(range.from + (range.kind === 'words' ? 0 : 1), view.state.doc.content.size)).top;
+    top = drawnThreadBox(view, id, range.from)?.top ?? view.coordsAtPos(Math.min(range.from + (range.kind === 'words' ? 0 : 1), view.state.doc.content.size)).top;
   } catch {
     return false;
   }

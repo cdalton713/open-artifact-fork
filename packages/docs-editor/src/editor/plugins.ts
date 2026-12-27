@@ -3,6 +3,7 @@ import { baseKeymap, chainCommands, createParagraphNear, liftEmptyBlock, newline
 import { dropCursor } from 'prosemirror-dropcursor';
 import { gapCursor } from 'prosemirror-gapcursor';
 import { announce } from '@openartifactsai/editor-kit';
+import { enterInCode, indentCode, outdentCode } from '../code/indent.ts';
 import { showNotice } from '../suggest/store.ts';
 import { editHistory, redo, undo } from './edit-history.ts';
 import { keymap } from 'prosemirror-keymap';
@@ -10,7 +11,9 @@ import { splitListItem } from 'prosemirror-schema-list';
 import { type Command, NodeSelection, Plugin, type Transaction } from 'prosemirror-state';
 import { columnResizing, goToNextCell, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
+import { droppedPlugin } from './block-drag.ts';
 import {
+  emptyCodeToText,
   exitCodeBlock,
   hardBreak,
   indent,
@@ -128,7 +131,7 @@ function emptyLineHint(text: string): Plugin {
 }
 
 export function docPlugins(actions: EditorActions, options: { writable: boolean }): Plugin[] {
-  const enter = chainCommands(lineBelowPlaceholder, newlineInCode, toggleEnter, splitListItem(nodes.listItem!), createParagraphNear, liftEmptyBlock, splitKeepingStyles);
+  const enter = chainCommands(lineBelowPlaceholder, enterInCode, newlineInCode, toggleEnter, splitListItem(nodes.listItem!), createParagraphNear, liftEmptyBlock, splitKeepingStyles);
   const keys: Record<string, Command> = {
     'Mod-z': undo,
     'Shift-Mod-z': redo,
@@ -160,9 +163,9 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-Shift-Enter': splitCodeBlock,
     'Shift-Enter': hardBreak,
     Enter: enter,
-    Backspace: backspaceEmptyCaption,
-    Tab: chainCommands(titleToBody, goToNextCell(1), keepInToggleBody, indent, paragraphIndentCommand(1), () => true),
-    'Shift-Tab': chainCommands(bodyToTitle, goToNextCell(-1), keepInToggleBody, outdentInToggle, outdentListItem, paragraphIndentCommand(-1), () => true),
+    Backspace: chainCommands(backspaceEmptyCaption, emptyCodeToText),
+    Tab: chainCommands(indentCode, titleToBody, goToNextCell(1), keepInToggleBody, indent, paragraphIndentCommand(1), () => true),
+    'Shift-Tab': chainCommands(outdentCode, bodyToTitle, goToNextCell(-1), keepInToggleBody, outdentInToggle, outdentListItem, paragraphIndentCommand(-1), () => true),
     'Mod-]': chainCommands(keepInToggleBody, indent, paragraphIndentCommand(1)),
     'Mod-[': chainCommands(keepInToggleBody, outdentInToggle, outdent, paragraphIndentCommand(-1)),
     ...STYLE_KEYS,
@@ -183,6 +186,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
       showNotice(text);
       announce(text);
     }),
+    droppedPlugin(),
     dropCursor({ color: 'color-mix(in srgb, var(--doc-accent) 50%, transparent)', width: 4 }),
     gapCursor(),
     foldPlugin(),

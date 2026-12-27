@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state';
-import { filterLanguages, languageLabel } from '../src/code/languages.ts';
+import { languageLabel } from '../src/code/languages.ts';
 import {
   HINT_AGAIN_MS,
   contentsBeside,
@@ -71,8 +71,6 @@ describe('table of contents on the page', () => {
   });
 
   it('is offered by no language list, but named in the bar', () => {
-    assert.ok(!filterLanguages('').some(language => language.key === 'toc'));
-    assert.deepEqual(filterLanguages('to'), []);
     assert.deepEqual(languagesFor('toc'), []);
     assert.equal(languageLabel('toc'), 'Table of contents');
   });

@@ -10,24 +10,8 @@ export type LiveKind = 'csv' | 'latex' | 'markdown' | 'mermaid';
 
 const LIVE: ReadonlySet<string> = new Set<LiveKind>(['csv', 'latex', 'markdown', 'mermaid']);
 
-/** The grammar each language highlights with; missing means none (plain text, or no grammar for it). */
-const GRAMMARS: Readonly<Record<string, string>> = {
-  bash: 'bash',
-  css: 'css',
-  html: 'xml',
-  javascript: 'javascript',
-  json: 'json',
-  latex: 'latex',
-  markdown: 'markdown',
-  python: 'python',
-  sql: 'sql',
-  typescript: 'typescript',
-  xml: 'xml',
-  yaml: 'yaml',
-};
-
-/** The grammars auto-detection picks between. */
-export const AUTO_GRAMMARS: readonly string[] = ['bash', 'css', 'xml', 'javascript', 'json', 'python', 'sql', 'typescript', 'yaml'];
+/** Languages with a grammar to highlight them; plain text and drawn tables and diagrams have none. */
+const HIGHLIGHTED: ReadonlySet<string> = new Set(['bash', 'css', 'html', 'javascript', 'json', 'latex', 'lean', 'markdown', 'python', 'sql', 'typescript', 'xml', 'yaml']);
 
 /** The language a stored name means: by key or alias, ignoring case. */
 export function findLanguage(name: string | null | undefined): CodeLanguage | null {
@@ -41,35 +25,25 @@ export function liveKind(name: string | null | undefined): LiveKind | null {
   return key && LIVE.has(key) ? (key as LiveKind) : null;
 }
 
-/** The grammar for a stored language: null for none, `auto` when the block names no language. */
+/** What a drawn block of `language` is called; null for code that isn't drawn. */
+export function drawnName(language: string | null): string | null {
+  const live = liveKind(language);
+  if (!live) return null;
+  const { label } = findLanguage(language)!;
+  return live === 'mermaid' ? uiFormat`${label} diagram` : uiFormat`${label} block`;
+}
+
+/** No language to speak of: none stored, or plain text. */
+export const isUntagged = (name: string | null | undefined): boolean => !name || findLanguage(name)?.key === 'plain';
+
+/** The grammar for a stored language: null for none, `auto` when the block names no language or one the page has not. */
 export function grammarFor(name: string | null | undefined): string | 'auto' | null {
-  if (!name) return 'auto';
   const key = findLanguage(name)?.key;
-  return key ? (GRAMMARS[key] ?? null) : null;
+  return !key ? 'auto' : HIGHLIGHTED.has(key) ? key : null;
 }
 
-/** A grammar's name as the bar shows it (`xml` reads as XML, `javascript` as JavaScript). */
-export function grammarLabel(grammar: string): string {
-  const language = CODE_LANGUAGES.find(item => item.key === grammar || GRAMMARS[item.key] === grammar);
-  return language?.label ?? grammar;
-}
-
-/** What the language button reads: the language's name, or `auto` with what was detected. */
+/** What the language button reads: the language's name, or `auto` with the grammar that was detected. */
 export function languageLabel(name: string | null | undefined, detected?: string | null): string {
-  if (!name) return detected ? uiFormat`auto (${grammarLabel(detected)})` : uiText('auto');
+  if (!name) return detected ? uiFormat`auto (${detected})` : uiText('auto');
   return findLanguage(name)?.label ?? name;
-}
-
-/** The languages the picker lists for `query` (by key, name or alias); an empty query lists them all. */
-export function filterLanguages(query: string): CodeLanguage[] {
-  const wanted = query.trim().toLowerCase();
-  const listed = CODE_LANGUAGES.filter(language => !language.unlisted);
-  if (!wanted) return listed;
-  return listed.filter(
-    language =>
-      language.key.includes(wanted) ||
-      language.label.toLowerCase().includes(wanted) ||
-      !!language.name?.toLowerCase().includes(wanted) ||
-      language.aliases.some(alias => alias.includes(wanted)),
-  );
 }

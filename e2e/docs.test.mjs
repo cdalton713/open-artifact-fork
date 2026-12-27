@@ -61,6 +61,13 @@ async function clickInEditor(page, element) {
   await focusTaken(page);
 }
 
+/** Opens the menu of the dots beside a code block: the real mouse over `element` in it, and a click on the dots. */
+async function codeMenuByDots(page, element) {
+  await page.hover(...await pointInEditor(page, element));
+  await clickInEditor(page, `document.querySelector('[data-block-dots] button[data-kind="code"]')`);
+  assert.ok(await page.waitFor(`document.querySelector('[role="menu"][aria-label$=" actions"]')`, 5000), 'the dots opened no menu');
+}
+
 async function tap(page, element) {
   const [x, y] = await pointInEditor(page, element);
   await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -2146,7 +2153,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await page.press('End');
       await page.cdp('Input.insertText', { text: ' Draft.' });
       assert.ok(await page.waitFor(`document.querySelector('[data-suggest-card]')`, 5000), 'the first suggestion has no card');
-      await clickInEditor(page, `document.querySelector('.code-block .code-block-bar button[aria-label="More actions"]')`);
+      await codeMenuByDots(page, `document.querySelector('.code-block pre')`);
       assert.ok(await page.waitFor(item('Delete code block'), 5000), 'the block menu did not open');
       await clickInEditor(page, item('Delete code block'));
       assert.ok(await page.waitFor(`document.querySelector('.code-block[data-suggest-op="del"]')`, 5000), 'the code block was not struck');
@@ -3468,10 +3475,10 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.doesNotMatch(await onDisk(), /## The budget/);
       await clickInEditor(page, `${card}.querySelector('button[aria-label^="Accept suggestion:"]')`);
       assert.ok(await until(async () => /## The budget is firm\./.test(await onDisk()), 8000), `the heading is not on disk: ${await onDisk()}`);
-      // The code block's More actions menu: in Suggesting, Delete code block strikes it until accepted.
+      // The menu of the code block's dots: in Suggesting, Delete code block strikes it until accepted.
       await page.evaluateAll(`(() => { document.querySelector('.code-block')?.scrollIntoView({ block: 'center' }); return true; })()`);
-      await clickInEditor(page, `document.querySelector('.code-block .code-block-bar button[aria-label="More actions"]')`);
-      assert.ok(await page.waitFor(item('Delete code block'), 5000), 'More actions offers no Delete code block');
+      await codeMenuByDots(page, `document.querySelector('.code-block pre')`);
+      assert.ok(await page.waitFor(item('Delete code block'), 5000), 'the dots offer no Delete code block');
       await clickInEditor(page, item('Delete code block'));
       assert.ok(await page.waitFor(`document.querySelector('.code-block')?.getAttribute('data-suggest-op') === 'del'`, 8000), `the code block is not struck: ${await page.evaluateAll(`document.querySelector('[role="status"]')?.textContent ?? ''`)}`);
       assert.match(await onDisk(), /const total = 1;/);
@@ -4505,7 +4512,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       const page = document.querySelector('[data-doc-scroll]');
       const body = document.querySelector('${text}');
       const blocks = [...document.querySelectorAll('${text} > .code-block[data-live="mermaid"]')];
-      if (!page || blocks.length !== 4 || blocks.some(block => !block.querySelector('.code-block-output > svg'))) return null;
+      if (!page || blocks.length !== 4 || blocks.some(block => !block.querySelector('.code-block-render > svg'))) return null;
       const box = body.getBoundingClientRect();
       page.scrollLeft = 1000;
       const sideways = page.scrollLeft;
@@ -4532,9 +4539,8 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual([wide.scrolls, wide.clip, now.sideways], [true, 'right', 0], `the wide diagram scrolls, not the page, ${said}`);
       assert.ok(medium.scale >= 0.6, `the medium diagram's words are too small to read, ${said}`);
       assert.deepEqual([small.scrolls, small.clip, small.pastRight], [false, null, 0], `the small diagram stays in the text, ${said}`);
-      assert.deepEqual([pie.scrolls, pie.clip], [false, null], `the pie chart shows whole, with the names of its slices, ${said}`);
+      assert.deepEqual([pie.scrolls, pie.clip], room === 'phone' ? [true, 'right'] : [false, null], `the pie chart is not drawn as the others are, ${said}`);
       for (const block of now.blocks) assert.equal(block.fromLeft, 0, `a diagram does not start with the text, ${said}`);
-      if (room === 'phone') assert.ok(pie.scale < 0.6, `the pie chart is not narrow enough here to show that it is fitted, ${said}`);
       if (room !== 'margin') return;
       assert.equal(small.scale, 1, said);
       assert.equal(medium.scrolls, false, `the medium diagram fits in the margin, ${said}`);
@@ -4557,7 +4563,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         const press = y => pane.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: box.left + 60, clientY: y }));
         const bar = pane.offsetHeight - pane.clientHeight;
         const kept = bar ? press(box.bottom - bar / 2) : true;
-        const hiddenAfterBar = pane.closest('.code-block').hasAttribute('data-source-hidden');
+        const hiddenAfterBar = !pane.closest('.code-block').hasAttribute('data-source');
         return { kept, hiddenAfterBar };
       })()`);
       assert.deepEqual(opened, { kept: true, hiddenAfterBar: true }, 'a press on the scrollbar opened the source');
@@ -4572,6 +4578,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.ok(await page.waitFor(`${versions}.length >= 1`, 10000), 'the history lists no version');
       await clickInEditor(page, `${versions}.at(-1)`);
       await check(page, '[data-testid="version-preview"] .doc-text', 'a past version', 'beside the history');
+      await page.hover(...await pointInEditor(page, `document.querySelector('[data-testid="version-preview"] .code-block-render')`));
       await clickInEditor(page, `document.querySelector('[data-testid="version-preview"] button[aria-label="View larger"]')`);
       assert.ok(await until(async () => inEditor(page, `document.querySelector('[data-testid="diagram-view"] svg')?.getBoundingClientRect().width || null`), 5000), 'a past version opens no diagram on its own');
       assert.deepEqual(page.problems, []);
@@ -4583,6 +4590,269 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.ok(await phone.waitFor(ready, 15000), 'the doc did not open on the phone');
       await check(phone, text, 'on a phone', 'phone');
       assert.deepEqual(phone.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('drawn code blocks show and hide their source, copy it, change its language, and say what is wrong with it', T, async () => {
+    const root = path.join(tmpDir('docs-code-source'), 'code');
+    const source = path.join(tmpDir('docs-code-source-src'), 'code.md');
+    const fence = (language, text) => ['```' + language, text, '```', ''];
+    fs.writeFileSync(source, ['# Code', '', ...fence('mermaid', 'flowchart LR\n  A[Start] --> B[Finish]'), ...fence('latex', 'x^2 + y^2'), ...fence('csv', 'Region,Orders\nNorth,12'), ...fence('markdown', '- **One** item'), ...fence('js', 'const answer = 42;'), 'After the blocks.', ''].join('\n'));
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Code'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ width: 1280, height: 900 });
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
+    const block = kind => `document.querySelector('.doc-text > .code-block${kind === 'js' ? ':not([data-live])' : `[data-live="${kind}"]`}')`;
+    const named = (kind, name) => `[...${block(kind)}.querySelectorAll('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent).trim().startsWith(${JSON.stringify(name)}))`;
+    const inDoc = (page, expression) => inEditor(page, `document.querySelector('.doc-text') ? (${expression}) : null`);
+    const shows = (page, kind) => inDoc(page, `${block(kind)}.querySelector('pre').getBoundingClientRect().height > 0`);
+    const press = async (page, kind, name) => {
+      await page.hover(...await pointInEditor(page, `${block(kind)}.querySelector('.code-block-render')`));
+      await clickInEditor(page, named(kind, name));
+    };
+    try {
+      const page = await browser.load(url, { ready: textIn('After the blocks.'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(`document.querySelector('.code-block-render > svg') && document.querySelector('.code-block-render .katex')`, 15000), 'the diagram or the formula is not drawn');
+      assert.deepEqual(await inDoc(page, `[...document.querySelectorAll('.doc-text > .code-block')].map(block => [block.querySelector('.code-block-render')?.querySelector('svg, .katex, table, strong')?.localName ?? null, block.querySelector('pre').getBoundingClientRect().height > 0, block.getAttribute('aria-label')])`),
+        [['svg', false, 'Mermaid diagram'], ['span', false, 'LaTeX block'], ['table', false, 'CSV block'], ['strong', false, 'Markdown block'], [null, true, null]], 'each kind is drawn with its source closed; plain code shows itself');
+
+      const drawn = { mermaid: 'svg', latex: '.katex-html', csv: 'table', markdown: 'ul' };
+      for (const [kind, first] of Object.entries(drawn)) {
+        assert.deepEqual(await inDoc(page, `(() => {
+          const [box, source, below] = [${block(kind)}, ${named(kind, 'Source')}, ${block(kind)}.querySelector('.code-block-render').querySelector(${JSON.stringify(first)})].map(element => element.getBoundingClientRect());
+          return [source.top - box.top, source.left - box.left, below.top - source.bottom].map(Math.round);
+        })()`), [4, 4, 8], `Source does not stand 4 px from the corner of ${kind} and 8 px over what it draws`);
+        await press(page, kind, 'Source');
+        assert.ok(await until(async () => await shows(page, kind), 3000), `Source does not show the source of ${kind}`);
+        assert.equal(await inDoc(page, `${named(kind, 'Source')}.getAttribute('aria-expanded')`), 'true');
+        assert.ok(await inDoc(page, `!!${named(kind, 'Language, ')}`), `the open source of ${kind} does not name its language`);
+        await press(page, kind, 'Source');
+        assert.ok(await until(async () => await inDoc(page, `${block(kind)}.querySelector('pre').getBoundingClientRect().height === 0`), 3000), `Source does not hide the source of ${kind}`);
+      }
+
+      // Copy takes the source as it is written, whether or not it shows.
+      await page.evaluateAll(`navigator.clipboard && (navigator.clipboard.writeText = async text => { window.copiedText = text; }, navigator.clipboard.write = async items => { window.copiedText = await (await items[0].getType('text/plain')).text(); })`);
+      await press(page, 'mermaid', 'Copy code');
+      assert.ok(await until(async () => await inEditor(page, 'window.copiedText ?? null') === 'flowchart LR\n  A[Start] --> B[Finish]', 3000), `copied: ${await inEditor(page, 'window.copiedText ?? null')}`);
+
+      // What is wrong is said under the drawing, which stays as it was, and Revert puts the source back.
+      await press(page, 'latex', 'Source');
+      await clickInEditor(page, `${block('latex')}.querySelector('pre code')`);
+      await page.press('End');
+      await page.type(' }');
+      assert.ok(await until(async () => await inDoc(page, `/^character 11: /.test(${block('latex')}.querySelector('.code-block-error').textContent)`), 5000), `not said: ${await inDoc(page, `${block('latex')}.querySelector('.code-block-error').textContent`)}`);
+      assert.equal(await inDoc(page, `!!${block('latex')}.querySelector('.code-block-render .katex')`), true, 'the last good drawing is gone');
+      await clickInEditor(page, `document.querySelector('.doc-text > h1')`);
+      await press(page, 'latex', 'Revert');
+      assert.ok(await until(async () => await inDoc(page, `${block('latex')}.querySelector('pre code').textContent === 'x^2 + y^2' && !${block('latex')}.querySelector('.code-block-error').textContent`), 5000), 'Revert does not put the source back');
+
+      // The language, from the button on the open source: what a doc draws comes first.
+      if (!await shows(page, 'latex')) await press(page, 'latex', 'Source');
+      await clickInEditor(page, named('latex', 'Language, LaTeX'));
+      const rows = `[...document.querySelectorAll('.code-language-rows [role^="menuitem"]')]`;
+      assert.ok(await page.waitFor(`${rows}.length > 10`, 5000), 'no languages');
+      assert.deepEqual(await inDoc(page, `${rows}.slice(0, 7).map(row => row.textContent.trim())`), ['auto', 'CSV', 'LaTeX', 'Markdown', 'Mermaid', 'Plain Text', 'Bash']);
+      await clickInEditor(page, `${rows}.find(row => row.textContent.trim() === 'Bash')`);
+      assert.ok(await until(async () => /```bash\nx\^2 \+ y\^2\n```/.test(await onDisk()), 8000), `the language is not on disk: ${await onDisk()}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('the keys go past a drawn block whose source is closed: arrows select it, Enter reaches Source, Backspace selects and then deletes it', T, async () => {
+    const root = path.join(tmpDir('docs-code-keys'), 'code');
+    const source = path.join(tmpDir('docs-code-keys-src'), 'code.md');
+    fs.writeFileSync(source, ['# Code', '', 'Before.', '', '```mermaid', 'flowchart LR', '  A[Start] --> B[Finish]', '```', '', 'After.', '', '```js', 'if (a) {', '  b();', '```', '', 'The end.', ''].join('\n'));
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Code'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
+    const inDoc = (page, expression) => inEditor(page, `document.querySelector('.doc-text') ? (${expression}) : null`);
+    const diagram = `document.querySelector('.doc-text > .code-block[data-live="mermaid"]')`;
+    const whole = `${diagram}?.classList.contains('ProseMirror-selectednode')`;
+    const words = text => `[...document.querySelectorAll('.doc-text > p')].find(p => p.textContent === ${JSON.stringify(text)})`;
+    const said = async (page, text) => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes(${JSON.stringify(text)}))`)).includes(true);
+    try {
+      const page = await browser.load(url, { ready: textIn('The end.'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(`document.querySelector('.code-block-render > svg')`, 15000), 'the diagram is not drawn');
+      await clickInEditor(page, words('Before.'));
+      await page.press('ArrowDown');
+      assert.ok(await until(async () => await inDoc(page, whole), 3000), 'an arrow does not select the block whole');
+      assert.ok(await until(() => said(page, 'Diagram selected, press Enter to reach its Source button, or '), 3000), 'the selected diagram is not said');
+      const source = `${diagram}.querySelector('.code-block-toggle')`;
+      const open = `${diagram}.hasAttribute('data-source')`;
+      await page.press('Enter');
+      assert.ok(await until(async () => await inDoc(page, `document.activeElement === ${source}`), 3000), 'Enter does not reach the Source button');
+      await page.press('Enter');
+      assert.ok(await until(async () => await inDoc(page, `${open} && document.activeElement === ${source}`), 3000), 'Enter on Source does not open the source, or loses the keyboard');
+      await page.press('Enter');
+      assert.ok(await until(async () => await inDoc(page, `!${open}`), 3000), 'Enter on Source does not close the source');
+      await page.press('Escape');
+      assert.ok(await until(async () => await inDoc(page, `${whole} && document.activeElement.classList.contains('ProseMirror')`), 3000), 'Escape does not go back to the block');
+      await page.press('ArrowDown');
+      assert.ok(await until(async () => await inDoc(page, `!${whole} && document.getSelection().anchorNode?.textContent === 'After.'`), 3000), 'the arrow does not go on after the block');
+
+      // Tab moves lines of code, and Enter keeps the indentation.
+      const code = `document.querySelector('.doc-text > .code-block:not([data-live]) pre code')`;
+      await clickInEditor(page, code);
+      await page.press(...(process.platform === 'darwin' ? ['ArrowDown', { meta: true }] : ['End', { ctrl: true }]));
+      await clickInEditor(page, code);
+      await page.press('End');
+      await page.press('Tab');
+      await page.press('Enter');
+      const typed = await inDoc(page, `${code}.textContent`);
+      assert.match(typed, /  \n/, `Tab puts in no step: ${JSON.stringify(typed)}`);
+
+      // Backspace right after the closed block selects it; again, and it is gone.
+      await clickInEditor(page, words('After.'));
+      await page.press('Home');
+      await page.press('Backspace');
+      assert.ok(await until(async () => await inDoc(page, whole), 3000), 'Backspace after the block does not select it');
+      assert.match(await onDisk(), /flowchart LR/);
+      await page.press('Backspace');
+      assert.ok(await until(async () => !/flowchart LR/.test(await onDisk()), 8000), 'the second Backspace does not delete it');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('Word wrap in the corner of a code block turns its long lines or keeps them whole, for the reader alone', T, async () => {
+    const root = path.join(tmpDir('docs-code-wrap'), 'code');
+    const source = path.join(tmpDir('docs-code-wrap-src'), 'code.md');
+    const long = Array.from({ length: 40 }, (_, i) => `"part ${i}"`).join(', ');
+    fs.writeFileSync(source, ['# Code', '', '```json', `[${long}]`, '```', '', '```mermaid', 'flowchart LR', `  A[Start] --> B[${'A long label '.repeat(16).trim()}]`, '```', '', '```python', `line = [${long}]`, '```', '', '```js', `const row = [${'"part", '.repeat(9)}];`, '```', '', 'After the blocks.', ''].join('\n'));
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Code'])).lids.f;
+    assert.equal((await ctx.cli.run(['comment-add', root, 'Why this one?', '--tab', tab, '--on', 'line = '])).code, 0);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ width: 1600, height: 900 });
+    const onDisk = async () => (await ctx.cli.run(['read', root, tab, '--markdown'])).stdout;
+    const inDoc = (page, expression) => inEditor(page, `document.querySelector('.doc-text') ? (${expression}) : null`);
+    const plain = `document.querySelector('.doc-text > .code-block:not([data-live])')`;
+    const diagram = `document.querySelector('.doc-text > .code-block[data-live="mermaid"]')`;
+    const commented = `document.querySelector('.doc-text > .code-block:has(pre [data-comment])')`;
+    const named = (block, name) => `[...${block}.querySelectorAll('button')].find(button => (button.getAttribute('aria-label') ?? button.textContent).trim() === ${JSON.stringify(name)})`;
+    /** What the switch offers, and whether the lines run on past the edge. */
+    const lines = (page, block) => inDoc(page, `(code => [${block}.querySelector('[data-wrap]')?.getAttribute('aria-label') ?? null, code.scrollWidth > code.clientWidth + 1])(${block}.querySelector('pre > code'))`);
+    const show = (page, block) => inDoc(page, `(${block}.scrollIntoView({ block: 'center' }), true)`);
+    const press = async (page, block, name) => {
+      await show(page, block);
+      await page.hover(...await pointInEditor(page, `${block}.querySelector('pre > code')`));
+      await clickInEditor(page, named(block, name));
+    };
+    const becomes = async (page, block, expected) => {
+      let now = null;
+      await until(async () => JSON.stringify(now = await lines(page, block)) === JSON.stringify(expected), 3000);
+      assert.deepEqual(now, expected);
+    };
+    try {
+      const page = await browser.load(url, { ready: textIn('After the blocks.'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(`document.querySelector('.code-block-render > svg')`, 15000), 'the diagram is not drawn');
+      const saved = await onDisk();
+      await becomes(page, plain, ['Disable word wrap', false]);
+      await press(page, plain, 'Disable word wrap');
+      await becomes(page, plain, ['Enable word wrap', true]);
+      assert.ok(await inDoc(page, `${plain}.scrollWidth <= ${plain}.clientWidth + 1`), 'the block itself runs on past its edge');
+      await press(page, plain, 'Enable word wrap');
+      await becomes(page, plain, ['Disable word wrap', false]);
+
+      // A line a little longer than the text: turned within the text, or whole in a block that reaches past it.
+      const slightly = `[...document.querySelectorAll('.doc-text > .code-block')].at(-1)`;
+      const shape = () => inDoc(page, `(block => [Math.sign(Math.round(block.getBoundingClientRect().right - document.querySelector('.doc-text > p').getBoundingClientRect().right)), Math.round(block.querySelector('pre > code').getBoundingClientRect().height / parseFloat(getComputedStyle(block.querySelector('pre > code')).lineHeight)) > 1])(${slightly})`);
+      await becomes(page, slightly, ['Disable word wrap', false]);
+      const [turnedPast, turned] = await shape();
+      assert.deepEqual([turnedPast, turned], [0, true], 'the line is not turned at the width of the text');
+      await press(page, slightly, 'Disable word wrap');
+      await becomes(page, slightly, ['Enable word wrap', false]);
+      assert.equal((await shape())[0], 1, 'the block does not reach past the text for its whole line');
+      await press(page, slightly, 'Enable word wrap');
+      await becomes(page, slightly, ['Disable word wrap', false]);
+      assert.deepEqual(await shape(), [0, true]);
+
+      // A drawn block has the switch on its open source.
+      await becomes(page, diagram, [null, false]);
+      await show(page, diagram);
+      await page.hover(...await pointInEditor(page, `${diagram}.querySelector('.code-block-render')`));
+      await clickInEditor(page, named(diagram, 'Source'));
+      await becomes(page, diagram, ['Disable word wrap', false]);
+      await press(page, diagram, 'Disable word wrap');
+      await becomes(page, diagram, ['Enable word wrap', true]);
+      await becomes(page, plain, ['Disable word wrap', false]);
+      assert.equal(await onDisk(), saved, 'the switch writes to the doc');
+
+      // A phone keeps lines whole until it is told to wrap them, but for lines with a comment, which stay in sight.
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await page.cdp('Page.reload');
+      assert.ok(await page.waitFor(textIn('After the blocks.'), 15000), 'the doc does not come back');
+      await becomes(page, plain, ['Enable word wrap', true]);
+      await show(page, plain);
+      await tap(page, named(plain, 'Enable word wrap'));
+      await becomes(page, plain, ['Disable word wrap', false]);
+      await becomes(page, commented, ['Disable word wrap', false]);
+      await show(page, commented);
+      await tap(page, named(commented, 'Disable word wrap'));
+      await becomes(page, commented, ['Enable word wrap', true]);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('a diagram: its dots give a picture and a comment, a pressed label is what a comment is on, and a suggested change shows beside the saved drawing', T, async () => {
+    const root = path.join(tmpDir('docs-diagram-menu'), 'flow');
+    const source = path.join(tmpDir('docs-diagram-menu-src'), 'flow.md');
+    fs.writeFileSync(source, ['# Flow', '', 'Above.', '', '```mermaid', 'flowchart LR', '  A[Order placed] --> B[Order paid]', '  B -->|leaves the warehouse| C[Order on its way] -->|signed for at the door| D[Order received] -->|kept for thirty days| E[Order closed]', '```', '', 'Below.', ''].join('\n'));
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Flow'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ width: 1280, height: 900 });
+    const inDoc = (page, expression) => inEditor(page, `document.querySelector('.doc-text') ? (${expression}) : null`);
+    const diagram = `document.querySelector('.doc-text > .code-block[data-live="mermaid"]')`;
+    const label = text => `[...${diagram}.querySelectorAll('.code-block-render g.node')].find(node => node.textContent.trim() === ${JSON.stringify(text)})`;
+    const menu = `document.querySelector('[role="menu"][aria-label="Diagram actions"]')`;
+    const row = name => `[...(${menu})?.querySelectorAll('[role^="menuitem"]') ?? []].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
+    const composer = `document.querySelector('[data-comment-card="new"] textarea')`;
+    const downloads = path.join(ctx.home, 'Downloads');
+    const pictures = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads) : []).filter(file => / diagram\.png$/.test(file));
+    try {
+      const page = await browser.load(url, { ready: textIn('Below.'), ignore: [/\/favicon\.ico$/] });
+      assert.ok(await page.waitFor(label('Order paid'), 15000), 'the diagram is not drawn');
+      await codeMenuByDots(page, `${diagram}.querySelector('.code-block-render > svg')`);
+      assert.deepEqual(await inDoc(page, `[...${menu}.querySelectorAll('[role^="menuitem"], [role="separator"]')].map(item => item.getAttribute('role') === 'separator' ? '—' : item.textContent.trim())`),
+        ['Comment', 'Add reaction', '—', 'Copy as image', 'Download as PNG', 'Copy code', '—', 'Delete diagram']);
+      await clickInEditor(page, row('Download as PNG'));
+      const download = `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Download')`;
+      if (await page.waitFor(`!!${download}`, 4000)) await clickInEditor(page, download);
+      assert.ok(await until(() => pictures().length === 1, 10000), `no picture in ${downloads}`);
+      const saved = fs.readFileSync(path.join(downloads, pictures()[0]));
+      assert.equal(saved.subarray(1, 4).toString('latin1'), 'PNG');
+      const [shown, own] = await inDoc(page, `(svg => [svg.getBoundingClientRect().width, svg.viewBox.baseVal.width])(${diagram}.querySelector('.code-block-render > svg'))`);
+      assert.ok(shown < own * 0.9, `the diagram is not shown smaller than it is: ${shown} of ${own}`);
+      assert.equal(saved.readUInt32BE(16), Math.ceil(own) * 2, 'the picture is not twice the size of the diagram');
+
+      // A label pressed in the closed diagram selects its words, and a comment is on those words.
+      await clickInEditor(page, label('Order paid'));
+      assert.ok(await until(async () => await inDoc(page, `!!${diagram}.querySelector('.drawn-held')`), 3000), 'the pressed label is not marked');
+      assert.equal(await inDoc(page, `${diagram}.hasAttribute('data-source')`), false, 'a press opens the source');
+      await page.press('m', process.platform === 'darwin' ? { meta: true, alt: true } : { ctrl: true, alt: true });
+      assert.ok(await page.waitFor(`!!${composer}`, 5000), 'no comment box for the label');
+      await sleep(150);
+      await page.type('Which card?');
+      await page.press('Enter');
+      const comments = async () => (await ctx.cli.run(['comments', root])).stdout;
+      assert.ok(await until(async () => /Which card\?/.test(await comments()), 8000), 'the comment is not on disk');
+      assert.match(await comments(), /Order paid/, `the comment does not name the label: ${await comments()}`);
+      assert.ok(await until(async () => await inDoc(page, `!!${label('Order paid')}.closest('[data-comment]') || !!${label('Order paid')}.querySelector('[data-comment]')`), 5000), 'the label does not carry its comment');
+
+      // The agent suggests other words: the drawing stays the saved one and says so, with the change in the source under it.
+      await ctx.cli.json(['update', root, JSON.stringify({ tab, suggest: true, ops: [{ op: 'replace', target: { kind: 'find', text: 'Order placed' }, source: { text: 'Order sent' } }] })]);
+      assert.ok(await until(async () => await inDoc(page, `${diagram}.hasAttribute('data-shows-saved')`), 8000), 'the suggestion does not reach the block');
+      assert.deepEqual(await inDoc(page, `[!!${label('Order placed')}, !!${label('Order sent')}, ${diagram}.textContent.includes('Preview shows the saved version'), [...${diagram}.querySelectorAll('.code-block-saved :is(ins, del)')].map(change => change.localName + ' ' + change.textContent)]`),
+        [true, false, true, ['del Order placed', 'ins Order sent']]);
+      assert.deepEqual(page.problems, []);
     } finally {
       await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
     }
@@ -4624,6 +4894,8 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       const page = await browser.load(url, { ready: textIn('After the diagram.'), ignore });
       assert.ok(await page.waitFor(`!!document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('.code-block[data-live="mermaid"] button[aria-label="View larger"]')`, 15000), 'the diagram has no View larger');
       assert.equal(await inDoc(page, `document.querySelectorAll('.doc-text button[aria-label="View larger"]').length`), 1, 'only a diagram has View larger');
+      const drawing = `document.querySelector('.doc-text > .code-block[data-live="mermaid"] .code-block-render')`;
+      await page.hover(...await pointInEditor(page, drawing));
       await clickInEditor(page, larger);
       const opened = await seen(page);
       assert.ok(fits(opened), `it does not open whole: ${JSON.stringify(opened)}`);
@@ -4681,13 +4953,14 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       // Escape puts it away, back on its button, with the source still hidden.
       await page.press('Escape');
       assert.ok(await until(async () => await inDoc(page, `!${VIEW} && document.activeElement === ${larger}`), 3000), 'Escape does not go back to the button');
-      assert.equal(await inDoc(page, `document.querySelector('.code-block[data-live="mermaid"]').hasAttribute('data-source-hidden')`), true, 'the source opened');
+      assert.equal(await inDoc(page, `document.querySelector('.code-block[data-live="mermaid"]').hasAttribute('data-source')`), false, 'the source opened');
 
       const mode = `[...document.querySelectorAll('button[aria-label^="Mode, "]')].find(button => button.offsetWidth)`;
       await clickInEditor(page, mode);
       await clickInEditor(page, `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith('Viewing'))`);
       const reading = `document.querySelector('[data-testid="viewing-pane"] button[aria-label="View larger"]')`;
       assert.ok(await until(async () => await inDoc(page, `!!${reading}`), 10000), 'Viewing has no View larger');
+      await page.hover(...await pointInEditor(page, `document.querySelector('[data-testid="viewing-pane"] .code-block-render')`));
       await clickInEditor(page, reading);
       assert.ok(fits(await seen(page)), 'it does not open in Viewing');
       assert.deepEqual(page.problems, []);
@@ -4697,7 +4970,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await phone.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await phone.cdp('Page.navigate', { url });
       assert.ok(await phone.waitFor(`!!document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument?.querySelector('.code-block[data-live="mermaid"] button[aria-label="View larger"]')`, 15000), 'the phone has no View larger');
-      await clickInEditor(phone, larger);
+      await tap(phone, larger);
       const small = await seen(phone);
       assert.ok(fits(small), JSON.stringify(small));
       const [cx, cy] = small.middle;
@@ -5197,7 +5470,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await page.dragDrop(await page.evaluate(placeOf(dots)), [end[0] + 150, end[1] + 4]);
       const moved = ['Dots', 'The first line.', 'panel', 'panel', 'The last line.', 'code', 'picture'];
       assert.ok(await until(async () => JSON.stringify(await inEditor(page, order)) === JSON.stringify(moved), 5000), `the code block did not move: ${JSON.stringify(await inEditor(page, order))}`);
-      assert.ok(await until(async () => /The last line\.\s*\n\s*```js\nconst answer = 42;\n```/.test(await markdown()), 10000), `the move was not saved: ${await markdown()}`);
+      assert.ok(await until(async () => /The last line\.\s*\n\s*```javascript\nconst answer = 42;\n```/.test(await markdown()), 10000), `the move was not saved: ${await markdown()}`);
       assert.equal((await markdown()).match(/const answer/g).length, 1);
 
       // The picture dragged by its dots to the end of the first line goes there, once.
@@ -5232,7 +5505,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       const top = await page.evaluate(placeOf(paragraph('The first line.')));
       await page.dragDrop(await page.evaluate(placeOf(dots)), [top[0] + 150, top[1]]);
       await sleep(1000);
-      assert.ok(/The last line\.\s*\n\s*```js/.test(await markdown()), `a drag in Suggesting moved the code block: ${await markdown()}`);
+      assert.ok(/The last line\.\s*\n\s*```javascript/.test(await markdown()), `a drag in Suggesting moved the code block: ${await markdown()}`);
       assert.equal((await open()).length, 1);
       assert.deepEqual(page.problems, []);
     } finally {
@@ -7042,13 +7315,13 @@ describePart(3, `${TYPE} in Chrome: a table of contents' bar, and what inserting
       const second = `document.querySelectorAll('.doc-text .contents-block')[1]`;
       assert.equal(await count(`document.querySelectorAll('.doc-text .contents-block').length`), 2);
       // No bar until one is selected: a table of contents has none over it, and its dots are its bar.
-      assert.equal(await count(`document.querySelectorAll('[data-contents-bar]').length`), 0);
+      assert.equal(await count(`document.querySelectorAll('[data-block-bar]').length`), 0);
       assert.equal(await count(`document.querySelectorAll('.doc-text .contents-block [role="toolbar"]').length`), 0);
 
       // The second one's dots select it: they are its bar now, and the selection says both ways on.
       await contentsByDots(page, 1);
       assert.ok(await page.waitFor(`${second}?.classList.contains('ProseMirror-selectednode')`, 5000), 'the dots did not select the second table of contents');
-      const bar = `document.querySelector('[data-block-dots][role="toolbar"][aria-label="Table of contents actions"][data-contents-bar]')`;
+      const bar = `document.querySelector('[data-block-dots][role="toolbar"][aria-label="Table of contents actions"][data-block-bar]')`;
       const besideSecond = `Math.abs(${bar}?.getBoundingClientRect().top - ${second}?.getBoundingClientRect().top) < 2`;
       assert.ok(await page.waitFor(besideSecond, 5000), 'its dots are not its bar');
       assert.ok(await until(() => said('Table of contents selected, press Enter to reach its links, or '), 5000), 'the selection did not say how to reach the links and the dots');

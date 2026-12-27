@@ -1,161 +1,1061 @@
-/* Code blocks: the bar, the live rendering above the source, and highlight colours. */
+/* Code blocks: what they carry at their corners, the renderings of live ones, their open source, highlight colours. */
 :root {
-  --code-keyword: #a626a4;
-  --code-string: #3f7f3f;
-  --code-number: #b35900;
-  --code-comment: #7c7c7c;
-  --code-title: #2a5db0;
-  --code-type: #986801;
-  --code-attr: #b35900;
-  --code-tag: #c0392b;
-  --code-meta: #4078f2;
-  --code-deletion: #b42318;
-  --code-addition: #17803d;
+  --code-comment: #a0ada0;
+  --code-keyword: #1e754f;
+  --code-string: #b56959;
+  --code-number: #2f798a;
+  --code-title: #59873a;
+  --code-attr: #998418;
+  --code-type: #2e8f82;
+  --code-variable: #b07d48;
+  --code-operator: #ab5959;
+  --code-punctuation: #999999;
+  --code-deletion: #b31d28;
+  --code-addition: #1c6b48;
+  --code-error: rgb(164 37 40);
+  --code-strong-line: rgb(11 11 11 / 0.2);
+  --code-source-bg: rgb(0 0 0 / 0.035);
+  --code-head-bg: rgb(0 0 0 / 0.04);
+  --code-selected: rgb(74 124 209 / 0.3);
+  --code-comment-line: rgb(191 128 4);
 }
 
 :root[data-theme="dark"] {
-  --code-keyword: #d19aef;
-  --code-string: #98c379;
-  --code-number: #e5a06b;
-  --code-comment: #8b8b8b;
-  --code-title: #79b8ff;
-  --code-type: #e5c07b;
-  --code-attr: #e5a06b;
-  --code-tag: #ff8a80;
-  --code-meta: #82aaff;
-  --code-deletion: #ff8a80;
-  --code-addition: #6fd08c;
+  --code-comment: #6a8372;
+  --code-keyword: #4d9375;
+  --code-string: #c98a7d;
+  --code-number: #6394bf;
+  --code-title: #80a665;
+  --code-attr: #bd976a;
+  --code-type: #5da994;
+  --code-variable: #c99076;
+  --code-operator: #cb7676;
+  --code-punctuation: #777777;
+  --code-deletion: #e06c75;
+  --code-addition: #4d9375;
+  --code-error: #ff8a80;
+  --code-strong-line: rgb(255 255 255 / 0.2);
+  --code-source-bg: rgb(255 255 255 / 0.04);
+  --code-head-bg: rgb(255 255 255 / 0.06);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --code-keyword: #d19aef;
-    --code-string: #98c379;
-    --code-number: #e5a06b;
-    --code-comment: #8b8b8b;
-    --code-title: #79b8ff;
-    --code-type: #e5c07b;
-    --code-attr: #e5a06b;
-    --code-tag: #ff8a80;
-    --code-meta: #82aaff;
-    --code-deletion: #ff8a80;
-    --code-addition: #6fd08c;
+    --code-comment: #6a8372;
+    --code-keyword: #4d9375;
+    --code-string: #c98a7d;
+    --code-number: #6394bf;
+    --code-title: #80a665;
+    --code-attr: #bd976a;
+    --code-type: #5da994;
+    --code-variable: #c99076;
+    --code-operator: #cb7676;
+    --code-punctuation: #777777;
+    --code-deletion: #e06c75;
+    --code-addition: #4d9375;
+    --code-error: #ff8a80;
+    --code-strong-line: rgb(255 255 255 / 0.2);
+    --code-source-bg: rgb(255 255 255 / 0.04);
+    --code-head-bg: rgb(255 255 255 / 0.06);
   }
 }
 
 .doc-text .code-block {
+  --code-radius: 12px;
+  /* The row the corners of a drawn block share: its buttons, 4px from every side. */
+  --code-corners: 28px;
   position: relative;
-  background: var(--doc-code-bg);
-  border-radius: 8px;
+  box-sizing: border-box;
+  margin: 0;
+  border-radius: var(--code-radius);
 }
 
-.doc-text .code-block pre {
+.doc-text .code-block[data-dots="inset"] {
+  --code-dots-room: 32px;
+}
+
+.doc-text .code-block[data-live] {
+  margin-block: 0.6em;
+  padding-top: var(--code-corners);
+  line-height: 1.5;
+  background: var(--doc-code-block-bg);
+}
+
+/* A closed diagram, and a formula on its way, lie on the page itself. */
+.doc-text .code-block:not([data-source]):is([data-live="mermaid"], [data-live="latex"][data-waiting]) {
   background: transparent;
-  border-radius: 0;
-  padding-top: 0.25em;
 }
 
-.doc-text .code-block[data-source-hidden] pre {
-  display: none;
+.doc-text .code-block[data-source] {
+  border: 1.5px solid var(--code-strong-line);
 }
 
-.doc-text .code-block-bar {
+/* Selected whole, a ring; a plain block's goes round its code. */
+.doc-text .code-block.ProseMirror-selectednode {
+  outline: none;
+}
+
+.doc-text .code-block[data-live].ProseMirror-selectednode,
+.doc-text .code-block:not([data-live], .contents-block).ProseMirror-selectednode pre {
+  box-shadow: 0 0 0 2px var(--doc-accent);
+}
+
+/* The corners */
+.doc-text .code-block :is(.code-block-bar, .code-block-source-head, .code-block-error, .code-block-render) {
+  font-family: var(--doc-sans);
+}
+
+.doc-text .code-block-lead {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 2px;
-  height: 32px;
-  padding: 4px 6px 0;
-  font-family: var(--doc-sans);
+  gap: 6px;
+  max-width: 72%;
+  height: var(--code-corners);
+  color: var(--doc-secondary);
   font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
   user-select: none;
 }
 
-.doc-text .code-block-render {
-  padding: 0.6em 1em 0.9em;
-  overflow-x: auto;
-  color: var(--doc-text);
-  font-family: var(--doc-sans);
-  font-size: 1rem;
-  white-space: normal;
+.doc-text .code-block-head {
+  position: absolute;
+  top: 5px;
+  right: calc(6px + var(--code-dots-room, 0px));
+  left: 7px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  user-select: none;
+  pointer-events: none;
 }
 
-.doc-text .code-block:not([data-source-hidden]) .code-block-render {
-  border-bottom: 1px solid var(--doc-line);
+.doc-text .code-block[data-live] .code-block-head {
+  top: 0;
+  right: calc(8px + var(--code-dots-room, 0px));
+  left: auto;
+  height: var(--code-corners);
 }
 
-.doc-text .code-block-render[hidden] {
+.doc-text .code-block-head > * {
+  pointer-events: auto;
+}
+
+/* On an open source the corners leave the gaps between them to the text. */
+.doc-text .code-block[data-source] .code-block-lead {
+  pointer-events: none;
+}
+
+.doc-text .code-block[data-source] .code-block-lead > * {
+  pointer-events: auto;
+}
+
+.doc-text .code-block button {
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.doc-text .code-block :is(.code-block-toggle, .code-block-tool, .code-block-language, .code-block-revert):focus-visible {
+  outline: 2px solid var(--doc-accent);
+  outline-offset: 1px;
+}
+
+.doc-text .code-block .code-block-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 6px 0 3px;
+  border-radius: 6px;
+}
+
+.doc-text .code-block .code-block-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.doc-text .code-block-chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  transition: transform 0.12s ease;
+}
+
+.doc-text .code-block-toggle[aria-expanded="true"] .code-block-chevron {
+  transform: rotate(90deg);
+}
+
+.doc-text .code-block .code-block-tool {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--doc-secondary);
+}
+
+.doc-text .code-block-tool svg {
+  width: 16px;
+  height: 16px;
+}
+
+.doc-text .code-block .code-block-language {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--doc-secondary);
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.doc-text .code-block .code-block-language[aria-disabled] {
+  cursor: default;
+}
+
+/* The buttons stand at the far end from the language. */
+.doc-text .code-block-language + .code-block-tool {
+  margin-left: auto;
+}
+
+/* In a table, code always wraps: whole lines would take the width of the other columns. */
+.doc-text :is(td, th) .code-block-tool[data-wrap] {
   display: none;
 }
 
-.doc-text .code-block-output[data-stale] {
-  opacity: 0.5;
+.doc-text .code-block-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--code-error);
 }
 
-.doc-text .code-block-output svg {
-  max-width: 100%;
-  height: auto;
+.doc-text .code-block-status:empty {
+  display: none;
+}
+
+.doc-text .code-block[data-held] :is(.code-block-status, .code-block-error) {
+  color: var(--doc-secondary);
+}
+
+.doc-text .code-block .code-block-revert {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  line-height: 1.4;
+}
+
+.doc-text .code-block-saved-tag {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  .doc-text .code-block :is(.code-block-toggle:not(:disabled), .code-block-tool, .code-block-language:not([aria-disabled])):is(:hover, [aria-expanded="true"][aria-haspopup]) {
+    background: var(--doc-hover);
+    color: var(--doc-fg);
+  }
+
+  /*
+   * The corners show while the block is under the pointer, has the keyboard or the caret, is selected, or has its dots.
+   * Source stays while there is something to tell or to close.
+   */
+  .doc-text .code-block:not(:hover, :focus-within, [data-caret], [data-dots], .ProseMirror-selectednode) .code-block-tool:not([data-shown]) {
+    display: none;
+  }
+
+  .doc-text .code-block:not([data-source], [data-broken], [data-held], [data-shows-saved], :hover, :focus-within, [data-caret], [data-dots], .ProseMirror-selectednode) .code-block-toggle {
+    opacity: 0;
+  }
+}
+
+/* A finger has Copy beside a plain block's language; a live block's is in its menu. */
+@media (pointer: coarse) {
+  .doc-text .code-block[data-live] .code-block-tool[data-copy] {
+    display: none;
+  }
+
+  .doc-text .code-block:not([data-live]) .code-block-tool,
+  .doc-text .code-block-source-head .code-block-tool {
+    width: 32px;
+    height: 32px;
+    margin-block: -4px;
+  }
+}
+
+/* The code */
+.doc-text .code-block pre {
+  position: relative;
+  margin: 8.4px 0;
+  padding: 34px 16px 9.75px;
+  border-radius: var(--code-radius);
+  background: var(--doc-code-block-bg);
+  color: var(--doc-code-fg);
+  font-size: 14px;
+  line-height: 21px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.doc-text .code-block[data-live] .code-block-source {
+  position: relative;
+}
+
+.doc-text .code-block[data-live] .code-block-source-head {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  left: 7px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  user-select: none;
+  pointer-events: none;
+}
+
+.doc-text .code-block-source-head > * {
+  pointer-events: auto;
+}
+
+.doc-text .code-block:not([data-source]) .code-block-source-head,
+.doc-text .code-block[data-live]:not([data-source]) .code-block-source {
+  display: none;
+}
+
+.doc-text .code-block[data-source] pre {
+  min-height: 2.2em;
+  margin: 0;
+  padding: 35px 16px 12px;
+  border-top: 1px solid var(--code-strong-line);
+  border-radius: 0 0 calc(var(--code-radius) - 1.5px) calc(var(--code-radius) - 1.5px);
+  background: var(--code-source-bg);
+  caret-color: var(--doc-accent);
+}
+
+.doc-text .code-block[data-source] pre code {
+  display: block;
+  line-height: 1.55;
+}
+
+.doc-text .code-error {
+  text-decoration: underline wavy var(--code-error);
+  text-underline-offset: 2px;
+}
+
+.doc-text .code-block-error {
+  padding: 3px 8px;
+  border-top: 1px solid var(--code-strong-line);
+  color: var(--code-error);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.doc-text .code-block-error:empty,
+.doc-text .code-block[data-held]:not([data-source]) .code-block-error {
+  display: none;
+}
+
+/* The source with its waiting suggestions, while it is closed */
+.doc-text .code-block-saved {
+  padding: 12px 16px;
+  border-top: 1px solid var(--code-strong-line);
+  font: 0.875em / 1.55 var(--doc-mono);
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: none;
+  cursor: default;
+}
+
+.doc-text .code-block[data-source] .code-block-saved {
+  display: none;
+}
+
+.doc-text .code-block-saved ins {
+  background: var(--doc-ins-bg);
+  color: var(--doc-ins);
+  text-decoration: underline;
+}
+
+.doc-text .code-block-saved del {
+  background: var(--doc-del-bg);
+  color: var(--doc-del);
+  text-decoration: line-through;
+}
+
+/* The languages: the list scrolls inside its menu, fading at the bottom while there is more. */
+.code-language-rows {
+  width: 208px;
+  max-height: 304px;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.code-language-rows::-webkit-scrollbar {
+  width: 14px;
+}
+
+.code-language-rows::-webkit-scrollbar-track {
+  margin-block: 4px;
+  background: transparent;
+}
+
+.code-language-rows::-webkit-scrollbar-thumb {
+  border: 4px solid transparent;
+  border-radius: 9999px;
+  background: color-mix(in srgb, currentColor 20%, transparent) padding-box;
+}
+
+.code-language-rows [role^="menuitem"]:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--doc-accent);
+}
+
+@supports (animation-timeline: scroll()) {
+  .code-language-rows {
+    mask-image: linear-gradient(to top, transparent, #000 var(--code-cut-right));
+    animation: code-cut-right linear both;
+    animation-timeline: scroll(self y);
+    animation-range: calc(100% - 32px) 100%;
+  }
+}
+
+/* The rendering */
+.doc-text .code-block-render {
+  overflow-x: auto;
+  color: var(--doc-text);
+  white-space: normal;
+  user-select: none;
+  cursor: default;
+}
+
+/* Its scrollbar stays in sight: it is how one sees that there is more. */
+.doc-text .code-block :is(.code-block-render, pre > code)::-webkit-scrollbar {
+  height: 14px;
+}
+
+.doc-text .code-block :is(.code-block-render, pre > code)::-webkit-scrollbar-track {
+  margin-inline: 4px;
+  background: transparent;
+}
+
+.doc-text .code-block :is(.code-block-render, pre > code)::-webkit-scrollbar-thumb {
+  border: 4px solid transparent;
+  border-radius: 9999px;
+  background: var(--code-strong-line) padding-box;
+}
+
+.doc-text .code-block :is(.code-block-render, pre > code)::-webkit-scrollbar-thumb:hover {
+  background-color: var(--doc-muted);
+}
+
+.doc-text .code-block:not([data-live]) .code-block-render,
+.doc-text .code-block[data-source][data-empty] .code-block-render {
+  display: none;
+}
+
+.doc-text .code-block:is([data-empty], [data-waiting]) .code-block-render {
+  color: var(--doc-secondary);
+  font-size: 12px;
+}
+
+.doc-text .code-block[data-stale] .code-block-render {
+  opacity: 0.45;
+}
+
+.doc-text .code-block[data-held] .code-block-render {
+  opacity: 0.72;
+  transition: opacity 0.12s;
+}
+
+.doc-text .code-block[data-live="latex"] .code-block-render {
+  padding: 4px 8px 12px;
+  text-align: center;
+}
+
+.doc-text .code-block[data-live="csv"] .code-block-render {
+  padding: 4px 14px 10px;
+}
+
+.doc-text .code-block[data-live="markdown"] .code-block-render {
+  padding: 4px 18px 14px;
+}
+
+.doc-text .code-block[data-live="mermaid"] .code-block-render {
+  padding: 4px 12px 14px;
+}
+
+/* Under a pointer the corners show only when asked for, and their row is room over the rendering: as much goes under it. */
+@media screen and (hover: hover) {
+  .doc-text .code-block[data-live="latex"] .code-block-render {
+    padding-bottom: 24px;
+  }
+
+  .doc-text .code-block[data-live="csv"] .code-block-render {
+    padding-bottom: 20px;
+  }
+
+  .doc-text .code-block[data-live="markdown"] .code-block-render {
+    padding-bottom: 26px;
+  }
+
+  .doc-text .code-block[data-live="mermaid"] .code-block-render {
+    padding-bottom: 20px;
+  }
 }
 
 /*
- * A diagram on a line of its own reaches past the text into the right margin, up to its own width (`--diagram-width`)
- * and the page's room (`--table-room`, tables/plugin.ts). Where it would still be drawn at less than 60% of its size, it
- * keeps 85% and scrolls sideways, fading at the right edge while there is more of it. A pie always fits: cut off, it
- * would lose the names of its slices.
+ * A box stands for the first drawing of a block, once that takes half a second; what it waits for, and the corners,
+ * show only when it takes long.
+ */
+.doc-text .code-block[data-waiting="box"]:not([data-source]) .code-block-render {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  margin: 6px 0 8px;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--doc-hover) linear-gradient(90deg, transparent 33.333%, var(--doc-hover) 50%, transparent 66.667%) 100% 0 / 300% 100% no-repeat;
+  color: transparent;
+  animation:
+    code-box-in 150ms ease-out 500ms backwards,
+    code-box-sheen 1450ms linear 650ms 5,
+    code-box-words 1ms linear 8000ms forwards;
+}
+
+.doc-text .code-block[data-live="latex"][data-waiting="box"]:not([data-source]) .code-block-render {
+  min-height: 48px;
+}
+
+@media (hover: hover) {
+  .doc-text .code-block[data-live="latex"][data-waiting="box"]:not([data-source]) .code-block-render {
+    min-height: 60px;
+  }
+}
+
+.doc-text .code-block[data-waiting="box"]:not([data-source], :focus-within) :is(.code-block-lead, .code-block-head) {
+  opacity: 0;
+  pointer-events: none;
+  animation: code-corners-late 200ms linear 8000ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-text .code-block[data-waiting="box"]:not([data-source]) .code-block-render {
+    background: var(--doc-hover);
+    animation:
+      code-box-in 1ms ease-out 500ms backwards,
+      code-box-words 1ms linear 8000ms forwards;
+  }
+
+  .doc-text .code-block[data-waiting="box"]:not([data-source], :focus-within) :is(.code-block-lead, .code-block-head) {
+    animation-duration: 1ms;
+  }
+}
+
+@keyframes code-box-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes code-box-sheen {
+  0%,
+  5.172% {
+    background-position: 100% 0;
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+
+  94.828%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@keyframes code-box-words {
+  to {
+    color: var(--doc-secondary);
+  }
+}
+
+@keyframes code-corners-late {
+  to {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.doc-text .code-block-unread {
+  display: block;
+  color: var(--code-error);
+  font-family: var(--doc-mono);
+  font-size: 13px;
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+.doc-text .code-block[data-live="latex"] .code-block-unread {
+  display: inline;
+  color: inherit;
+  font: inherit;
+  white-space: normal;
+}
+
+.doc-text .code-block-render .katex-display {
+  margin: 0;
+}
+
+/* A numbered equation of one line: the formula in the middle, its number at the end. */
+@media screen {
+  .doc-text .code-block-render .katex-display > .katex > .katex-html:has(> .tag):not(:has(> .newline)) {
+    display: flex;
+    align-items: baseline;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .doc-text .code-block-render .katex-display > .katex > .katex-html:has(> .tag):not(:has(> .newline))::before {
+    content: "";
+    flex: 1 1 0;
+  }
+
+  .doc-text .code-block-render .katex-display > .katex > .katex-html > .tag:not(.newline ~ .tag) {
+    position: static;
+    flex: 1 1 0;
+    text-align: right;
+  }
+
+  /* Room before the number, which doesn't push the formula off the middle. */
+  .doc-text .code-block-render .katex-display > .katex > .katex-html > .tag:not(.newline ~ .tag)::before {
+    content: "";
+    padding-left: 1em;
+  }
+}
+
+.doc-text .code-block-render table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  table-layout: auto;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(th, td) {
+  min-width: 48px;
+  padding: 3px 10px;
+  border: 1px solid var(--code-strong-line);
+  background: none;
+  text-align: left;
+}
+
+.doc-text .code-block[data-live] .code-block-render th {
+  background: var(--code-head-bg);
+  color: var(--doc-secondary);
+  font-size: 8.58px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.5em 0 0.25em;
+  font-weight: 400;
+  line-height: 1.25;
+}
+
+.doc-text .code-block[data-live] .code-block-render h1 {
+  font-size: 1.3em;
+}
+
+.doc-text .code-block[data-live] .code-block-render h2 {
+  font-size: 1.18em;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(h3, h4) {
+  font-size: 1.05em;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(h5, h6) {
+  font-size: 1em;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(h4, h5) {
+  font-weight: 600;
+}
+
+.doc-text .code-block[data-live] .code-block-render h6 {
+  font-weight: 500;
+}
+
+.doc-text .code-block[data-live] .code-block-render hr {
+  margin: 0.5em 0;
+}
+
+.doc-text .code-block[data-live] .code-block-render p {
+  margin: 0.25em 0;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(ul, ol) {
+  margin: 0.6em 0;
+}
+
+.doc-text .code-block[data-live] .code-block-render li :is(ul, ol) {
+  margin: 0;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(ul, ol) + :is(ul, ol) {
+  margin-top: 0;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(ul, ol):has(+ :is(ul, ol)) {
+  margin-bottom: 0;
+}
+
+.doc-text .code-block[data-live] .code-block-render li {
+  margin: 0.25em 0;
+}
+
+.doc-text .code-block[data-live] .code-block-render li::marker {
+  color: inherit;
+}
+
+.doc-text .code-block[data-live] .code-block-render li.task input {
+  margin: 3px 6px 3px 4px;
+  vertical-align: baseline;
+}
+
+.doc-text .code-block[data-live] .code-block-render blockquote {
+  margin: 0.25em 0;
+  padding: 0 16px 0 10px;
+  border-left: 3px solid var(--code-strong-line);
+  color: inherit;
+}
+
+.doc-text .code-block[data-live] .code-block-render > :first-child,
+.doc-text .code-block[data-live] .code-block-render > :is(ul, ol):first-child > li:first-child,
+.doc-text .code-block[data-live] .code-block-render > :is(ul, ol):first-child > li:first-child > p:first-child,
+.doc-text .code-block[data-live] .code-block-render > blockquote:first-child > p:first-child {
+  margin-top: 0;
+}
+
+.doc-text .code-block[data-live] .code-block-render a {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+
+.doc-text .code-block[data-live="markdown"]:not([data-source]) .code-block-render {
+  cursor: text;
+}
+
+.doc-text .code-block[data-live="markdown"]:not([data-source]) .code-block-render a[href] {
+  cursor: pointer;
+}
+
+/* Words of a preview are marked by the browser, as text on any page, and read as they are written. */
+.doc-text .code-block[data-marking] .code-block-render {
+  user-select: text;
+}
+
+.doc-text .code-block[data-read] .code-block-render * {
+  text-transform: none !important;
+}
+
+/* What can be pressed in a closed diagram: its parts, and the words of them. */
+.doc-text .code-block[data-live="mermaid"]:not([data-source]) .code-block-render :is(g.node, g.edgeLabel, .cluster-label, g[name], rect[name], g.actor-man, .diagram-person-tile, rect.note) {
+  cursor: pointer;
+}
+
+.doc-text .code-block[data-live="mermaid"]:not([data-source]) .code-block-render :is(foreignObject *, text, tspan) {
+  user-select: text;
+  cursor: text;
+}
+
+/*
+ * Marks on a rendering (drawn-marks.ts): what is selected of its source, what is commented on. A part of a diagram shows
+ * them on its shape too, unless it is only some of its words.
+ */
+.doc-text .code-block-render :is(.drawn-words, :not(svg *).drawn-selected, :not(svg *).drawn-comment):not(th, td) {
+  border-radius: 2px;
+}
+
+.doc-text .code-block-render :is(.drawn-comment, .drawn-comment *) {
+  cursor: pointer;
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(.drawn-words-comment, :not(svg *).drawn-comment) {
+  background: var(--doc-comment);
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(.drawn-light .drawn-words-comment, :not(svg *).drawn-light) {
+  background: var(--doc-comment-light);
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(.drawn-active .drawn-words-comment, :not(svg *).drawn-active) {
+  background: var(--doc-comment-active);
+}
+
+.doc-text .code-block[data-live] .code-block-render :is(.drawn-words-selected, :not(svg *).drawn-selected) {
+  background: var(--code-selected);
+}
+
+.doc-text .code-block-render .drawn-ground {
+  stroke: none !important;
+  pointer-events: none;
+}
+
+.doc-text .code-block-render .drawn-ground-comment {
+  fill: var(--doc-comment) !important;
+}
+
+.doc-text .code-block-render .drawn-light .drawn-ground-comment {
+  fill: var(--doc-comment-light) !important;
+}
+
+.doc-text .code-block-render .drawn-active .drawn-ground-comment {
+  fill: var(--doc-comment-active) !important;
+}
+
+.doc-text .code-block-render .drawn-ground-selected {
+  fill: var(--code-selected) !important;
+}
+
+.doc-text .code-block-render .drawn-comment:not(.drawn-comment-partly) > :is(rect, circle, ellipse, polygon, path):not(.drawn-ground),
+.doc-text .code-block-render .drawn-comment:not(.drawn-comment-partly) > .diagram-person > .diagram-person-tile {
+  stroke: var(--code-comment-line) !important;
+  stroke-width: 2px !important;
+}
+
+.doc-text .code-block-render :is(g.node:hover, .drawn-held:not(.drawn-partly)) > :is(rect, circle, ellipse, polygon, path):not(.drawn-ground),
+.doc-text .code-block-render .drawn-held:not(.drawn-partly) > .diagram-person > .diagram-person-tile {
+  stroke: var(--doc-accent) !important;
+  stroke-width: 2px !important;
+}
+
+/* While another window has the keyboard, what is selected is grey. */
+.doc-text[data-away] .code-block-render {
+  --code-selected: rgb(140 140 140 / 0.28);
+}
+
+::highlight(drawn-selected) {
+  background-color: var(--code-selected);
+}
+
+::highlight(drawn-comment) {
+  background-color: var(--doc-comment);
+}
+
+::highlight(drawn-comment-light) {
+  background-color: var(--doc-comment-light);
+}
+
+::highlight(drawn-comment-active) {
+  background-color: var(--doc-comment-active);
+}
+
+::highlight(source-pointed) {
+  background-color: rgb(255 196 0 / 0.4);
+}
+
+/* The caret stands in the closed source of a held label: nowhere to be seen. */
+.doc-text:has(.drawn-held) {
+  caret-color: transparent;
+}
+
+/* A comment on all of a live block is a ring round it. */
+.doc-text .code-block[data-live].doc-comment-block {
+  background: none;
+  box-shadow: none;
+}
+
+.doc-text .code-block[data-ring] {
+  outline: 2px solid rgb(255 196 0 / 0.35);
+}
+
+.doc-text .code-block[data-ring="active"] {
+  outline-color: rgb(255 196 0);
+}
+
+.doc-text .code-block[data-ring].ProseMirror-selectednode {
+  outline-color: transparent;
+}
+
+.doc-text .code-block-render > svg {
+  display: inline;
+  max-width: 100%;
+  height: auto;
+  vertical-align: baseline;
+}
+
+.doc-text :is(li, td, th, blockquote) .code-block[data-live="mermaid"] .code-block-render {
+  text-align: center;
+}
+
+.doc-text .code-block-render > svg :is(path, rect, line, polygon, circle, ellipse):not(marker *) {
+  vector-effect: non-scaling-stroke;
+}
+
+@media (max-width: 480px) {
+  .doc-text .code-block-render > svg.diagram-fits :is(.slice:not(.diagram-thin-slice), .legend text) {
+    font-size: 22px !important;
+  }
+}
+
+/*
+ * A block on a line of its own reaches past the text into the right margin, as far as what it shows asks for (a
+ * diagram, a table, the widest line of code kept whole) and the page has room: as a table (`--table-room`,
+ * tables/plugin.ts), but with the page's own margin kept. Code that wraps stays as wide as the text. Where a diagram
+ * would still be drawn at less than 60% of its size, it keeps 85% and scrolls sideways, fading at the right edge while
+ * there is more of it.
  */
 @media screen {
+  .doc-text > .code-block {
+    --code-room: var(--table-room, 100%);
+    --code-wanted: 0px;
+    margin-right: calc(0px - clamp(0px, var(--code-wanted) - 100%, max(0px, var(--code-room) - 100%)));
+  }
+
+  [data-doc-scroll]:not([data-margin-column="rail"], [data-margin-column="icons"]) .doc-text > .code-block {
+    --code-room: calc(var(--table-room, 100%) - 28px);
+  }
+
+  [data-width="wide"] .doc-text > .code-block {
+    --code-room: min(var(--table-room, 100%) - 28px, 1200px);
+  }
+
+  .doc-text > .code-block[data-lines="whole"]:not([data-live]) {
+    --code-wanted: calc(var(--code-width, 0px) + 33px);
+  }
+
   .doc-text > .code-block[data-live="mermaid"] {
-    margin-right: calc(0px - clamp(0px, var(--diagram-width, 0px) + 2rem - 100%, var(--table-room, 100%) - 100%));
+    --code-wanted: calc(var(--drawn-width, 0px) + 27px);
   }
 
-  .doc-text .code-block[data-live="mermaid"] .code-block-output > svg:not([aria-roledescription="pie"], :is(td, th) *) {
-    min-width: clamp(0px, (var(--diagram-width, 0px) * 0.6 - 100%) * 9999, var(--diagram-width, 0px) * 0.85);
+  .doc-text > .code-block[data-live="csv"] {
+    --code-wanted: calc(var(--drawn-width, 0px) + 31px);
   }
 
-  .doc-text .code-block[data-live="mermaid"] .code-block-render[data-clip="right"] {
+  .doc-text .code-block:not([data-gliding]) .code-block-render > svg:not(.diagram-fits, :is(td, th) *) {
+    min-width: clamp(0px, (var(--drawn-width, 0px) * 0.6 - 100%) * 9999, var(--drawn-width, 0px) * 0.85);
+  }
+
+  [data-doc-scroll]:not([data-margin-column="rail"], [data-margin-column="icons"]) .doc-text .code-block:not([data-source]) .code-block-render[data-clip="right"] {
     -webkit-mask-image: linear-gradient(to left, transparent, #000 32px);
     mask-image: linear-gradient(to left, transparent, #000 32px);
     scroll-padding-right: 32px;
   }
+
+  /* Beside the comments a line marks the edge, as it does for a table. */
+  [data-doc-scroll]:is([data-margin-column="rail"], [data-margin-column="icons"]) .doc-text .code-block:not([data-source]):has(> .code-block-render[data-clip="right"])::after {
+    content: "";
+    position: absolute;
+    top: -16px;
+    right: 0;
+    bottom: -16px;
+    width: 1px;
+    background: linear-gradient(transparent, var(--doc-rule) 16px, var(--doc-rule) calc(100% - 16px), transparent);
+    pointer-events: none;
+  }
 }
 
-.doc-text .code-block-output table {
-  table-layout: auto;
-  width: auto;
-  min-width: 50%;
+/* A phone gives a closed diagram the page's margins too. */
+@media screen and (max-width: 480px) and (pointer: coarse) {
+  .doc-text > .code-block[data-live="mermaid"]:not([data-source]) .code-block-render {
+    margin-inline: -20px;
+    padding-inline: 32px;
+  }
 }
 
-.doc-text .code-block-output .katex-display {
-  margin: 0.25em 0;
+/* Lines kept whole: they scroll sideways, fading where there is more. */
+@media screen {
+  .doc-text .code-block[data-lines="whole"]:not(:is(td, th) *) pre > code {
+    display: block;
+    margin: -24px -16px -8px;
+    padding: 24px 16px 8px;
+    overflow: auto hidden;
+    overflow-wrap: normal;
+    white-space: pre;
+  }
+
+  @supports (animation-timeline: scroll()) {
+    .doc-text .code-block[data-lines="whole"]:not([data-caret], :is(td, th) *) pre > code {
+      mask-image: linear-gradient(to right, transparent, #000 var(--code-cut-left), #000 calc(100% - var(--code-cut-right)), transparent);
+      animation: code-cut-left linear both, code-cut-right linear both;
+      animation-timeline: scroll(self x);
+      animation-range: 0px 32px, calc(100% - 32px) 100%;
+    }
+  }
 }
 
-.doc-text .code-block-output li.task {
-  list-style: none;
+@property --code-cut-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
-.doc-text .code-block-output li.task input {
-  margin: 0 0.35em 0 -1.3em;
+@property --code-cut-right {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
-.doc-text .code-block-status {
-  color: var(--doc-muted);
-  font-size: 13px;
+@keyframes code-cut-left {
+  to {
+    --code-cut-left: 32px;
+  }
 }
 
-.doc-text .code-block-status[hidden] {
-  display: none;
+@keyframes code-cut-right {
+  from {
+    --code-cut-right: 32px;
+  }
 }
 
-.doc-text .code-block-status[data-state="error"] {
-  color: var(--doc-text-red);
-  font-family: var(--doc-mono);
-  white-space: pre-wrap;
+@media print {
+  .doc-text .code-block :is(.code-block-bar, .code-block-source-head, .code-block-error) {
+    display: none;
+  }
+
+  .doc-text .code-block pre {
+    padding-top: 12px;
+  }
+
+  .doc-text .code-block.ProseMirror-selectednode,
+  .doc-text .code-block.ProseMirror-selectednode pre {
+    box-shadow: none;
+  }
 }
 
 /*
  * Tables of contents: a row for each heading, with no source to show. A row is its link from edge to edge and lights
  * up under the pointer; when rows sit under others, the top rows name groups, darker and a little apart.
  */
-.doc-text .contents-block {
+.doc-text .code-block.contents-block {
   background: transparent;
   border-radius: 0;
   margin: 0.7em 0;
@@ -273,76 +1173,54 @@
   font-size: 12px;
 }
 
-/* Highlight tokens */
-.doc-text .code-block .hljs-keyword,
-.doc-text .code-block .hljs-selector-tag,
-.doc-text .code-block .hljs-built_in,
-.doc-text .code-block .hljs-literal {
-  color: var(--code-keyword);
-}
-
-.doc-text .code-block .hljs-string,
-.doc-text .code-block .hljs-regexp,
-.doc-text .code-block .hljs-char,
-.doc-text .code-block .hljs-template-tag {
-  color: var(--code-string);
-}
-
-.doc-text .code-block .hljs-number,
-.doc-text .code-block .hljs-symbol,
-.doc-text .code-block .hljs-bullet {
-  color: var(--code-number);
-}
-
-.doc-text .code-block .hljs-comment,
-.doc-text .code-block .hljs-quote {
+/* Highlight colours */
+.doc-text .code-block :is(.hljs-comment, .hljs-quote) {
   color: var(--code-comment);
   font-style: italic;
 }
 
-.doc-text .code-block .hljs-title,
-.doc-text .code-block .hljs-section,
-.doc-text .code-block .hljs-function {
-  color: var(--code-title);
+.doc-text .code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-name, .hljs-tag) {
+  color: var(--code-keyword);
 }
 
-.doc-text .code-block .hljs-type,
-.doc-text .code-block .hljs-class,
-.doc-text .code-block .hljs-variable.language_ {
-  color: var(--code-type);
+.doc-text .code-block :is(.hljs-string, .hljs-regexp, .hljs-symbol, .hljs-bullet) {
+  color: var(--code-string);
 }
 
-.doc-text .code-block .hljs-attr,
-.doc-text .code-block .hljs-attribute,
-.doc-text .code-block .hljs-property,
-.doc-text .code-block .hljs-params {
+.doc-text .code-block :is(.hljs-number, .hljs-literal) {
+  color: var(--code-number);
+}
+
+.doc-text .code-block :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-meta) {
   color: var(--code-attr);
 }
 
-.doc-text .code-block .hljs-tag,
-.doc-text .code-block .hljs-name,
-.doc-text .code-block .hljs-selector-id,
-.doc-text .code-block .hljs-selector-class {
-  color: var(--code-tag);
+.doc-text .code-block :is(.hljs-type, .hljs-built_in) {
+  color: var(--code-type);
 }
 
-.doc-text .code-block .hljs-meta,
-.doc-text .code-block .hljs-link {
-  color: var(--code-meta);
+.doc-text .code-block :is(.hljs-variable, .hljs-template-variable, .hljs-params) {
+  color: var(--code-variable);
 }
 
-.doc-text .code-block .hljs-deletion {
+.doc-text .code-block :is(.hljs-title, .hljs-section) {
+  color: var(--code-title);
+}
+
+.doc-text .code-block :is(.hljs-operator, .hljs-selector-attr, .hljs-selector-pseudo) {
+  color: var(--code-operator);
+}
+
+.doc-text .code-block :is(.hljs-punctuation) {
+  color: var(--code-punctuation);
+}
+
+.doc-text .code-block :is(.hljs-deletion) {
   color: var(--code-deletion);
 }
 
-.doc-text .code-block .hljs-addition {
+.doc-text .code-block :is(.hljs-addition) {
   color: var(--code-addition);
 }
 
-.doc-text .code-block .hljs-emphasis {
-  font-style: italic;
-}
 
-.doc-text .code-block .hljs-strong {
-  font-weight: 600;
-}

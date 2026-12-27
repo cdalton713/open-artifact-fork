@@ -4,7 +4,8 @@
  */
 import { isApplePlatform } from '@openartifactsai/editor-kit';
 import type { Slice } from 'prosemirror-model';
-import { NodeSelection } from 'prosemirror-state';
+import { type EditorState, NodeSelection, Plugin, Selection, TextSelection, type Transaction } from 'prosemirror-state';
+import { Mapping } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
 import type { DragEvent as ReactDragEvent } from 'react';
 
@@ -48,6 +49,26 @@ export function startBlockDrag(view: EditorView, pos: number, picture: Element |
   // `node` is what a move deletes; the editor's own drags set it, though its type leaves it out.
   (view as unknown as { dragging: { slice: typeof slice; move: boolean; node: NodeSelection } }).dragging = { slice, move: true, node: selection };
 }
+
+/** Where the caret goes once a drop left a block selected whole: the end of its text. Null where nothing changes. */
+export function caretInDropped(transactions: readonly Transaction[], { doc, selection }: EditorState): Selection | null {
+  const at = transactions.findIndex(tr => tr.docChanged && tr.getMeta('uiEvent') === 'drop');
+  const dropped = transactions[at]?.selection;
+  if (!(dropped instanceof NodeSelection) || dropped.node.isInline || (selection instanceof TextSelection && selection.empty)) return null;
+  const start = new Mapping(transactions.slice(at + 1).flatMap(tr => tr.mapping.maps)).map(dropped.from);
+  const block = doc.nodeAt(start);
+  const caret = block && Selection.findFrom(doc.resolve(start + block.nodeSize - 1), -1, true);
+  return block?.type === dropped.node.type && caret && caret.from > start ? caret : null;
+}
+
+/** Puts the caret in a block that was dropped. */
+export const droppedPlugin = (): Plugin =>
+  new Plugin({
+    appendTransaction(transactions, _before, state) {
+      const caret = caretInDropped(transactions, state);
+      return caret && state.tr.setSelection(caret).setMeta('addToHistory', false);
+    },
+  });
 
 /**
  * While a block is dragged, a drag over the room beside the text (where the pointer usually is, having picked the

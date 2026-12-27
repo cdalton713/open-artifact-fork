@@ -4,7 +4,7 @@ import { toast } from '@openartifactsai/ui';
 import { uiText } from '@openartifactsai/ui/language';
 import { session } from '../app/session.ts';
 import { offerImageDownload } from '../images/actions.ts';
-import { type WidgetNoun, widgetPictureName } from './noun.ts';
+import { type PictureNoun, type WidgetNoun, widgetPictureName } from './noun.ts';
 import type { DrawnPicture } from './view.ts';
 
 /** Whether this page may put a picture on the clipboard. */
@@ -54,5 +54,10 @@ export function downloadWidgetPicture(picture: DrawnPicture | null, noun: Widget
     toast.add({ title: cantBeImage(noun), type: 'error' });
     return;
   }
-  void offerImageDownload(async () => ({ name: widgetPictureName(tabName, noun), blob: await pngOf(picture) }), saveImage);
+  savePicture(() => pngOf(picture), noun, tabName);
+}
+
+/** Offers what `make` draws as a file named after the tab and what the picture is of. */
+export function savePicture(make: () => Promise<Blob>, noun: PictureNoun, tabName: string | undefined): void {
+  void offerImageDownload(async () => ({ name: widgetPictureName(tabName, noun), blob: await make() }), saveImage);
 }

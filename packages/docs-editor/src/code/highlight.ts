@@ -3,7 +3,7 @@
  * result is a list of classed ranges over the block's text, which the plugin turns into decorations.
  */
 import type { HLJSApi, LanguageFn } from 'highlight.js';
-import { AUTO_GRAMMARS } from './languages.ts';
+import { DETECTED, detectLanguage } from './detect-language.ts';
 
 export interface TokenRange {
   from: number;
@@ -20,21 +20,55 @@ export interface Highlighted {
 
 type GrammarModule = { default: LanguageFn };
 
+/** A name after a dot is an attribute, whatever it is called: `self.class`, `np.or`. */
+async function python(): Promise<GrammarModule> {
+  const { default: grammar } = await import('highlight.js/lib/languages/python');
+  const dot = String.raw`\.(?:\\\r?\n[ \t]*)?`;
+  const name = String.raw`[\p{XID_Start}_]\p{XID_Continue}*`;
+  return {
+    default: hljs => {
+      const language = grammar(hljs);
+      Object.assign(language.keywords as Record<string, unknown>, { $pattern: `${dot}(?!import\\b)${name}|${name}` });
+      language.contains.unshift({ match: `${dot}(?:class|def|or|self)\\b` });
+      return language;
+    },
+  };
+}
+
+const typescript = () => import('highlight.js/lib/languages/typescript');
+const xml = () => import('highlight.js/lib/languages/xml');
+
 const LOADERS: Readonly<Record<string, () => Promise<GrammarModule>>> = {
   bash: () => import('highlight.js/lib/languages/bash'),
   css: () => import('highlight.js/lib/languages/css'),
-  javascript: () => import('highlight.js/lib/languages/javascript'),
+  html: xml,
+  // JavaScript is highlighted with the types it may have.
+  javascript: typescript,
   json: () => import('highlight.js/lib/languages/json'),
   latex: () => import('highlight.js/lib/languages/latex'),
+  lean: () => import('./lean-grammar.ts'),
   markdown: () => import('highlight.js/lib/languages/markdown'),
-  python: () => import('highlight.js/lib/languages/python'),
+  python,
   sql: () => import('highlight.js/lib/languages/sql'),
-  typescript: () => import('highlight.js/lib/languages/typescript'),
-  xml: () => import('highlight.js/lib/languages/xml'),
+  typescript,
+  xml,
   yaml: () => import('highlight.js/lib/languages/yaml'),
 };
 
+/** Languages written inside others: scripts and styles in a page, markup in a script or a note. */
+const HOLDS: Readonly<Record<string, readonly string[]>> = {
+  html: ['css', 'javascript'],
+  javascript: ['css', 'xml'],
+  markdown: ['css', 'javascript', 'xml'],
+  typescript: ['css', 'javascript', 'xml'],
+  xml: ['css', 'javascript'],
+};
+const needed = (grammar: string): string[] => [grammar, ...(HOLDS[grammar] ?? [])];
+
 let core: HLJSApi | null = null;
+/** Ranks the languages for {@link detectLanguage}: it knows only those, each as the highlighter has it. */
+let detector: HLJSApi | null = null;
+let detectorLoading: Promise<boolean> | null = null;
 let coreLoading: Promise<HLJSApi> | null = null;
 const loaded = new Set<string>();
 const loading = new Map<string, Promise<boolean>>();
@@ -50,15 +84,29 @@ function loadCore(): Promise<HLJSApi> {
 /** Whether the grammars `grammar` needs are loaded (all of auto-detection's for `auto`). */
 export function grammarReady(grammar: string): boolean {
   if (!core) return false;
-  return grammar === 'auto' ? AUTO_GRAMMARS.every(name => loaded.has(name)) : loaded.has(grammar);
+  return grammar === 'auto' ? detector !== null : needed(grammar).every(name => loaded.has(name));
 }
 
-/** Loads one grammar (or auto-detection's set); answers whether it can be used. */
-export function loadGrammar(grammar: string): Promise<boolean> {
-  if (grammar === 'auto') return Promise.all(AUTO_GRAMMARS.map(loadGrammar)).then(all => all.every(Boolean));
+function loadDetector(): Promise<boolean> {
+  detectorLoading ??= Promise.all([
+    loadCore(),
+    import('highlight.js/lib/languages/python'),
+    ...DETECTED.map(async name => ({ name, painted: await loadGrammar(name), module: await LOADERS[name]!() })),
+  ])
+    .then(([hljs, plainPython, ...grammars]) => {
+      if (!grammars.every(each => each.painted)) return false;
+      const ranks = hljs.newInstance();
+      for (const { name, module } of grammars) ranks.registerLanguage(name, name === 'python' ? plainPython.default : module.default);
+      detector = ranks;
+      return true;
+    })
+    .catch(() => false);
+  return detectorLoading;
+}
+
+function loadOne(grammar: string): Promise<boolean> {
   const loader = LOADERS[grammar];
   if (!loader) return Promise.resolve(false);
-  if (loaded.has(grammar)) return Promise.resolve(true);
   let pending = loading.get(grammar);
   if (!pending) {
     pending = Promise.all([loadCore(), loader()])
@@ -73,14 +121,19 @@ export function loadGrammar(grammar: string): Promise<boolean> {
   return pending;
 }
 
+/** Loads a grammar with those it needs (or auto-detection's set); answers whether it can be used. */
+export async function loadGrammar(grammar: string): Promise<boolean> {
+  if (grammar === 'auto') return loadDetector();
+  return (await Promise.all(needed(grammar).map(loadOne))).every(Boolean);
+}
+
 /** Highlights `code` with a loaded grammar (or by detection, for `auto`); null when the grammar isn't loaded. */
 export function highlight(code: string, grammar: string): Highlighted | null {
   if (!core || !grammarReady(grammar)) return null;
   if (!code) return { ranges: [], detected: null };
   if (grammar === 'auto') {
-    const result = core.highlightAuto(code, [...AUTO_GRAMMARS]);
-    const detected = result.language && (result.relevance ?? 0) > 2 ? result.language : null;
-    return { ranges: detected ? htmlToRanges(result.value) : [], detected };
+    const detected = detector && detectLanguage(code, detector);
+    return { ranges: detected ? htmlToRanges(core.highlight(code, { language: detected, ignoreIllegals: true }).value) : [], detected };
   }
   return { ranges: htmlToRanges(core.highlight(code, { language: grammar, ignoreIllegals: true }).value), detected: null };
 }

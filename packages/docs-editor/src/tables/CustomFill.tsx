@@ -60,7 +60,7 @@ export function CustomFillPanel(): ReactNode {
       mark="data-custom-fill"
       className="w-64 p-3"
     >
-      <div role="tablist" aria-label={uiText('Source')} className="mb-2 flex gap-1">
+      <div role="tablist" aria-label={uiText('Color source')} className="mb-2 flex gap-1">
         <button type="button" role="tab" aria-selected="false" className={`${TAB} text-chrome-muted hover:bg-chrome-hover`} onClick={closeCustomFill}>
           {uiText('Colors')}
         </button>

@@ -1,4 +1,5 @@
 /** The edits the toolbar, menus and keys make. */
+import { liftTarget } from 'prosemirror-transform';
 import { PARAGRAPH_STYLES } from '@openartifactsai/docs-core';
 import { announce } from '@openartifactsai/editor-kit';
 import { chainCommands, exitCode, lift, setBlockType, splitBlockAs, toggleMark, wrapIn } from 'prosemirror-commands';
@@ -336,6 +337,24 @@ export const toggleQuote: Command = (state, dispatch) => {
 
 export const toggleCodeBlock: Command = (state, dispatch) =>
   state.selection.$from.parent.type === nodes.codeBlock ? setBlockType(nodes.paragraph!)(state, dispatch) : setBlockType(nodes.codeBlock!)(state, dispatch);
+
+/**
+ * Backspace in a code block with nothing in it, or at the very start of the text: it becomes a paragraph, one level out.
+ * In a list item an empty one just goes, as any empty line there does.
+ */
+export const emptyCodeToText: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type !== nodes.codeBlock || ($from.pos !== 1 && $from.parent.content.size)) return false;
+  if ($from.node(-1).type === nodes.listItem) return false;
+  if (dispatch) {
+    const tr = state.tr.setBlockType($from.pos, $from.pos, nodes.paragraph!);
+    const range = tr.selection.$from.blockRange();
+    const depth = range && liftTarget(range);
+    if (range && typeof depth === 'number') tr.lift(range, depth);
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+};
 
 /** Leaves a code block for a new paragraph after it. */
 export const exitCodeBlock: Command = exitCode;

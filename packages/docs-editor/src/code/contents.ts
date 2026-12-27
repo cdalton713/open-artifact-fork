@@ -6,6 +6,7 @@ import { CONTENTS_LANGUAGE, contentsGrouped, contentsLines, isContentsLanguage }
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type Command, type EditorState, NodeSelection, TextSelection } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
 import { insertBlocks } from '../editor/commands.ts';
 import { schema } from '../editor/schema.ts';
 import { headingHref, headingWords } from '../selbar/fragments.ts';
@@ -46,6 +47,18 @@ export const HINT_AGAIN_MS = 2 * 60 * 1000;
 export function freshLessons(): HintLessons {
   return { links: { learned: false, said: false, lastOnAt: -Infinity }, actions: { learned: false, said: false, lastOnAt: -Infinity } };
 }
+
+/** Which ways on from a selected table of contents or code block each editor's reader has used or been told, for as long as the page is open. */
+const lessons = new WeakMap<EditorView, HintLessons>();
+
+export function lessonsOf(view: EditorView): HintLessons {
+  let held = lessons.get(view);
+  if (!held) lessons.set(view, (held = freshLessons()));
+  return held;
+}
+
+/** The bar keys: F6 (with or without the modifier), or Alt-F10. */
+export const barKey = (event: KeyboardEvent): boolean => (event.key === 'F6' ? !event.shiftKey && !event.altKey : event.code === 'F10' && event.altKey);
 
 /** The selection is still on a table of contents at `now`: the time away starts again. */
 export function stillOnContents(lessons: HintLessons, now: number): void {

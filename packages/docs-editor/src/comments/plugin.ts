@@ -135,7 +135,7 @@ function recordCopy(view: EditorView, cut: boolean): void {
 }
 
 /** Marks of comments not posted yet: the composer's, and those set aside. */
-const isDraft = (id: string): boolean => id === NEW_THREAD || id.startsWith(ASIDE);
+export const isDraft = (id: string): boolean => id === NEW_THREAD || id.startsWith(ASIDE);
 
 /** The threads that hang on a tab (and the words of comments being written), as the margin shows them. */
 function anchorsOf(tab: string): Array<{ id: string; anchor: DocAnchor; visible: boolean; light?: boolean }> {

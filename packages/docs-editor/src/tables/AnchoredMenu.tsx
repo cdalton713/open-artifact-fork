@@ -15,10 +15,11 @@ export interface AnchoredMenuProps {
   label?: string;
   /** Where focus goes once the menu closes; off by default so an unmounting invisible trigger never pulls focus back. */
   finalFocus?: ComponentProps<typeof ChromeMenu>['finalFocus'];
+  className?: string;
   children: ReactNode;
 }
 
-export function AnchoredMenu({ left, top, open, onClose, side = 'bottom', align = 'start', mark, label, finalFocus = false, children }: AnchoredMenuProps): ReactNode {
+export function AnchoredMenu({ left, top, open, onClose, side = 'bottom', align = 'start', mark, label, finalFocus = false, className, children }: AnchoredMenuProps): ReactNode {
   return (
     <div className="pointer-events-none absolute size-0" style={{ left, top }}>
       <ChromeMenu
@@ -31,6 +32,7 @@ export function AnchoredMenu({ left, top, open, onClose, side = 'bottom', align 
         mark={mark}
         label={label}
         finalFocus={finalFocus}
+        className={className}
         sideOffset={2}
         trigger={<button type="button" tabIndex={-1} aria-hidden="true" className="block size-0 opacity-0" />}
       >

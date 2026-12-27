@@ -15,6 +15,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useKeyboard } from '../app/keyboard.ts';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
+import { drawnThreadBox } from '../code/code-view.ts';
 import { useEditor } from '../editor/format.ts';
 import { type ColumnCard, newestFocus, setColumnMode, useMarginColumn } from '../margin/column.ts';
 import { marginFloor } from '../margin/floor.ts';
@@ -80,8 +81,10 @@ function useMarginRoom(): boolean {
 /** Where a range's first line is, in the scrolling page's coordinates. */
 function rangeTop(view: EditorView, range: MarkedRange, page: HTMLElement): number | null {
   let top: number;
+  const drawn = drawnThreadBox(view, range.id, range.from);
   try {
-    if (range.kind === 'words') top = view.coordsAtPos(range.from, 1).top;
+    if (drawn) top = drawn.top;
+    else if (range.kind === 'words') top = view.coordsAtPos(range.from, 1).top;
     else {
       const node = view.nodeDOM(range.from);
       top = node instanceof HTMLElement ? node.getBoundingClientRect().top : view.coordsAtPos(Math.min(range.from + 1, view.state.doc.content.size)).top;

@@ -21,6 +21,13 @@ const DOUBLE_NEAR = 24;
 const windowSize = (): Size => ({ w: window.innerWidth, h: window.innerHeight });
 const LINE = 16;
 
+/** The button that opened the view hides while nothing points at its block: it shows to take the keyboard back. */
+function shownAgain(button: HTMLElement): HTMLElement {
+  button.toggleAttribute('data-shown', true);
+  button.addEventListener('focus', () => button.removeAttribute('data-shown'), { once: true });
+  return button;
+}
+
 export function DiagramView(): ReactNode {
   const open = useCodeBlocks(state => state.diagram);
   return open ? <Viewer key={open.serial} diagram={open} /> : null;
@@ -154,7 +161,7 @@ function Viewer({ diagram }: { diagram: DiagramOpen }): ReactNode {
         <BaseDialog.Popup
           ref={popupRef}
           initialFocus={popup}
-          finalFocus={() => (diagram.from.isConnected ? diagram.from : true)}
+          finalFocus={() => (diagram.from.isConnected ? shownAgain(diagram.from) : true)}
           data-testid="diagram-view"
           className="fixed inset-0 z-[901] select-none overflow-hidden bg-surface outline-none"
           onKeyDown={onKeyDown}

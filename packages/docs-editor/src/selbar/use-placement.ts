@@ -2,11 +2,14 @@
 import type { EditorView } from 'prosemirror-view';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { visibleRoom, watchVisibleRoom } from '../app/keyboard.ts';
+import { drawnBox } from '../code/code-view.ts';
 import { type Box, type Placement, SYSTEM_MENU_ROOM, intersect, placeBeside } from './placement.ts';
 import type { TextRange } from './watch.ts';
 
 /** The range's box on screen: one line's span, or the text's full width when it wraps. */
 export function rangeBox(view: EditorView, range: TextRange): Box | null {
+  const drawn = drawnBox(view, range);
+  if (drawn) return drawn;
   try {
     const start = view.coordsAtPos(range.from, 1);
     const end = view.coordsAtPos(range.to, -1);

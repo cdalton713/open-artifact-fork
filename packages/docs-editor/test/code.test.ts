@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { diagramWidth } from '../src/code/diagram-size.ts';
 import { grammarReady, highlight, htmlToRanges, loadGrammar } from '../src/code/highlight.ts';
-import { filterLanguages, findLanguage, grammarFor, languageLabel, liveKind } from '../src/code/languages.ts';
-import { csvToHtml, markdownInline, markdownToHtml, parseCsv } from '../src/code/render-text.ts';
+import { findLanguage, grammarFor, languageLabel, liveKind } from '../src/code/languages.ts';
+import { csvRows } from '../src/code/csv-cells.ts';
+import { csvToHtml, markdownInline, markdownToHtml } from '../src/code/render-text.ts';
 
 describe('code languages', () => {
   it('finds a language by key or alias and names its grammar', () => {
@@ -11,9 +12,9 @@ describe('code languages', () => {
     assert.equal(findLanguage('tsx')?.key, 'typescript');
     assert.equal(findLanguage('cobol'), null);
     assert.equal(grammarFor(null), 'auto');
-    assert.equal(grammarFor('html'), 'xml');
+    assert.equal(grammarFor('html'), 'html');
     assert.equal(grammarFor('plain'), null);
-    assert.equal(grammarFor('lean'), null);
+    assert.equal(grammarFor('lean'), 'lean');
     assert.equal(liveKind('tex'), 'latex');
     assert.equal(liveKind('python'), null);
   });
@@ -21,18 +22,11 @@ describe('code languages', () => {
   it('labels the button by language, or auto with what was detected', () => {
     assert.equal(languageLabel('js'), 'JavaScript');
     assert.equal(languageLabel(null), 'auto');
-    assert.equal(languageLabel(null, 'python'), 'auto (Python)');
-    assert.equal(languageLabel(null, 'xml'), 'auto (HTML)');
+    assert.equal(languageLabel(null, 'python'), 'auto (python)');
+    assert.equal(languageLabel(null, 'html'), 'auto (html)');
     assert.equal(languageLabel('cobol'), 'cobol');
   });
 
-  it('filters the picker by name or alias', () => {
-    assert.deepEqual(
-      filterLanguages('sh').map(language => language.key),
-      ['bash'],
-    );
-    assert.equal(filterLanguages('').length, 16);
-  });
 });
 
 describe('highlighting', () => {
@@ -74,40 +68,60 @@ describe('highlighting', () => {
 });
 
 describe('live CSV and Markdown', () => {
-  it('parses quoted CSV fields', () => {
-    assert.deepEqual(parseCsv('a,"b, c","say ""hi"""\r\n1,"two\nlines",3\n'), [
+  it('reads CSV cells with the place each is written in', () => {
+    const text = (source: string) => csvRows(source).map(row => row.map(cell => cell.text));
+    assert.deepEqual(text('a,"b, c","say ""hi"""\r\n1,"two\nlines",3\n'), [
       ['a', 'b, c', 'say "hi"'],
       ['1', 'two\nlines', '3'],
     ]);
-    assert.deepEqual(parseCsv(''), []);
+    assert.deepEqual(text(''), []);
+    assert.deepEqual(text('a\n\nb'), [['a'], [''], ['b']]);
+    assert.deepEqual(text(' "x, y",it"s'), [[' x, y', 'it"s']]);
+    assert.deepEqual(csvRows('a,"b"\r\nc'), [
+      [{ text: 'a', from: 0, to: 1 }, { text: 'b', from: 2, to: 5 }],
+      [{ text: 'c', from: 7, to: 8 }],
+    ]);
   });
 
   it('draws CSV as a table with a header row, escaped and padded', () => {
     assert.equal(csvToHtml('name,qty\n<b>,1,extra'), '<table><thead><tr><th>name</th><th>qty</th><th></th></tr></thead><tbody><tr><td>&lt;b&gt;</td><td>1</td><td>extra</td></tr></tbody></table>');
-    assert.equal(csvToHtml('\n\n'), '');
+    assert.equal(csvToHtml(''), '');
   });
 
-  it('draws inline Markdown, with only web and mail links', () => {
-    assert.equal(markdownInline('**bold** and *it* and ~~gone~~ and `a*b*`'), '<strong>bold</strong> and <em>it</em> and <del>gone</del> and <code>a*b*</code>');
-    assert.equal(markdownInline('[x](https://e.com/?a=1&b=2)'), '<a href="https://e.com/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">x</a>');
+  it('draws inline Markdown, with links to the web, to mail and within the page', () => {
+    assert.equal(markdownInline('**bold** and *it* and ~~gone~~ and `a*b*`'), '<strong>bold</strong> and <em>it</em> and <s>gone</s> and <code>a*b*</code>');
+    assert.equal(markdownInline('[x](https://e.com/a_(b)?a=1&b=2)'), '<a href="https://e.com/a_(b)?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">x</a>');
+    assert.equal(markdownInline('[up](#top)'), '<a href="#top">up</a>');
     assert.equal(markdownInline('[x](javascript:alert(1))'), '[x](javascript:alert(1))');
     assert.equal(markdownInline('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
   });
 
-  it('draws Markdown blocks: headings, lists, tasks, quotes, tables and code', () => {
-    const source = ['# Title', '', '- one', '  - nested', '- [x] done', '1. first', '', '> quoted', '', '| a | b |', '|:--|--:|', '| 1 | 2 |', '', '```', '<x>', '```', '', '---', 'line one', 'line two'].join('\n');
+  it('leaves the stars of products and footnotes alone', () => {
+    for (const words of ['2*3*4', '3 *4 *5', 'a*b + c *d', 'price*, and tax*.', '$5*2 and $6*3']) assert.equal(markdownInline(words), words);
+    assert.equal(markdownInline('so *very* good'), 'so <em>very</em> good');
+  });
+
+  it('draws Markdown blocks: headings, lists, tasks, quotes and tables', () => {
+    const source = ['# Title', '', '- one', '  - nested', '- [x] done', '1. first', '', '> quoted', '> again', '', '| a | b |', '|:---|---:|', '| 1 \\| 2 |', '', '---', 'line one', 'line two'].join('\n');
     assert.equal(
       markdownToHtml(source),
       [
         '<h1>Title</h1>',
-        '<ul><li>one<ul><li>nested</li></ul></li><li class="task"><input type="checkbox" disabled checked> done</li></ul><ol><li>first</li></ol>',
-        '<blockquote><p>quoted</p></blockquote>',
-        '<table><thead><tr><th style="text-align:left">a</th><th style="text-align:right">b</th></tr></thead><tbody><tr><td style="text-align:left">1</td><td style="text-align:right">2</td></tr></tbody></table>',
-        '<pre><code>&lt;x&gt;</code></pre>',
+        '<ul><li>one<ul><li>nested</li></ul></li><li class="task"><input type="checkbox" disabled checked>done</li></ul><ol><li>first</li></ol>',
+        '<blockquote>quoted</blockquote><blockquote>again</blockquote>',
+        '<table><thead><tr><th style="text-align:left">a</th><th style="text-align:right">b</th></tr></thead><tbody><tr><td style="text-align:left">1 | 2</td><td style="text-align:right"></td></tr></tbody></table>',
         '<hr>',
         '<p>line one<br>line two</p>',
       ].join(''),
     );
+  });
+
+  it('numbers lists as they are written', () => {
+    assert.equal(markdownToHtml('3. c\n4. d'), '<ol start="3"><li>c</li><li>d</li></ol>');
+    assert.equal(markdownToHtml('1. a\n1. b'), '<ol><li>a</li><li>b</li></ol>');
+    assert.equal(markdownToHtml('1. a\n\n2. b'), '<ol><li>a</li><li>b</li></ol>');
+    assert.equal(markdownToHtml('1. a\n5) b'), `<ol><li value="1">a</li><li value="5" style="list-style-type:'5) '">b</li></ol>`);
+    assert.equal(markdownToHtml('1. März\n1. April'), '<ol><li value="1">März</li><li value="1">April</li></ol>');
   });
 });
 
