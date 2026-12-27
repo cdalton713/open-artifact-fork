@@ -66,6 +66,8 @@ page too, with what the person says it should be; once a session has it, the sam
 that session and lets the person move the artifact to another one or to a new session; a comment offers the same
 choice where it names the agent it goes to, and moves the artifact when it is sent). A comment that names the agent with `@` is sent
 the same way as **Send to agent**. Docs follow-ups submitted with that box checked reach the same owner session.
+A comment posted without sending it stays on the page and reaches no session. Ask for it in the conversation ("check the
+comments") and the agent can read it, answer in its thread and resolve it all the same, with `asked_in: "chat"` on the call.
 
 For an empty artifact handed to a local session, the Ask history shows the person’s brief. The agent gets the brief
 followed by the instructions for taking over the artifact.

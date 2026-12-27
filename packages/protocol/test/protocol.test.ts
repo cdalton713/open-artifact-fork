@@ -257,7 +257,7 @@ test('agentPrompt: without the new fields, types are listed as before', () => {
   assert.ok(plain.includes('<installed_types>\nInstalled artifact types.'));
   assert.ok(plain.includes('- kit: Kit. Kit work.\n- slides: Slides. A deck.\n</installed_types>'));
   assert.ok(!plain.includes('<installed_templates>'));
-  assert.equal(AGENT_PROMPT_VERSION, 9);
+  assert.equal(AGENT_PROMPT_VERSION, 10);
 });
 
 test('errors travel as code and message', () => {

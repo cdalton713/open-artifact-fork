@@ -93,7 +93,8 @@ pixels at 100%. **Zoom shortcuts enlarge everything** in the zoom menu lets the 
   says so.
 - **Under a host**, a thread sent to you arrives by itself as an `[Artifact comment sent to agent]` message with a
   `;thread=<id>` in its path: handle it, then answer it with `ArtifactComments {action: "reply", url, thread_id,
-  text}` (`resolve: true` to close it). Do not run `open-artifacts wait` there.
+  text}` (`resolve: true` to close it). One that nobody sent, which the person asks you about in the chat, takes
+  `asked_in: "chat"` as well. Do not run `open-artifacts wait` there.
 
 ## The open document
 

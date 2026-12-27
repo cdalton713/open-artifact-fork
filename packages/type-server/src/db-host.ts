@@ -896,7 +896,7 @@ export class DbHost {
       case 'open-artifacts.comments.read':
         return {
           threads: this.comments.threads({ all: !!args.all }).map((thread) => agentView(thread, this.agentViewOptions())),
-          // A thread without `agent` was not sent to the agent: the daemon keeps the agent's replies off it.
+          // A thread without `agent` was not sent to the agent, which writes there only when asked to in the conversation.
           sent_tracked: true,
         };
       case 'open-artifacts.comments.reply': {

@@ -548,10 +548,16 @@ describe('MCP tools', () => {
     assert.partialDeepStrictEqual(await call('resolve', 'topic'), { error: { code: 'invalid_argument' } });
     assert.partialDeepStrictEqual(await call('resolve', 'absent'), { error: { code: 'not_found' } });
     assert.equal(writes().length, 0);
+    assert.match(String((await call('resolve', 'topic-t')).note), /asked_in: "chat"/);
+
+    // The person asked about the thread nobody sent, in the conversation.
+    assert.equal((await call('reply', 'topic-t', { text: 'Thanks', asked_in: 'chat' })).replied, true);
+    for (const action of ['resolve', 'reopen']) assert.equal((await call(action, 'topic-t', { asked_in: 'chat' })).changed, true);
+    assert.deepEqual(writes().map((a) => a.args.thread_id), ['topic-team', 'topic-team', 'topic-team']);
 
     assert.equal((await call('reply', 'topic-s', { text: 'Done.', acknowledge_duplicate: true })).replied, true);
     assert.equal((await call('reopen', 'topic-s')).changed, true);
-    assert.deepEqual(writes().map((a) => a.args.thread_id), ['topic-sent', 'topic-sent']);
+    assert.deepEqual(writes().slice(3).map((a) => a.args.thread_id), ['topic-sent', 'topic-sent']);
   });
 
   it('uses listed threads from types without delivery tracking and refuses an unverifiable thread', async (t) => {

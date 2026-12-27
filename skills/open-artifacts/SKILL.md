@@ -224,7 +224,10 @@ they sent comes with it.
 To handle them: read the threads with `ArtifactComments {action: "read", url}`, read the artifact's files again (the
 person may have edited them in the page), make the change, then answer each thread with
 `ArtifactComments {action: "reply", url, thread_id, text, resolve: true}` in one or two lines on what you changed, or
-why you did not. For an `[Artifact edit request sent to agent]` message the person typed in the Ask pane or on the page (its last lines say so), pass the ID on its `Request:` line as `thread_id` to send your reply to the Ask pane (or answer in your final response when your app's `Stop` hook is enabled). In the conversation, say only that you answered in the threads when you replied to comment threads. Answer only threads or requests sent to you. A Docs follow-up submitted with "Send to agent" checked comes back in the same thread.
+why you did not. For an `[Artifact edit request sent to agent]` message the person typed in the Ask pane or on the page (its last lines say so), pass the ID on its `Request:` line as `thread_id` to send your reply to the Ask pane (or answer in your final response when your app's `Stop` hook is enabled). In the conversation, say only that you answered in the threads when you replied to comment threads. A Docs follow-up submitted with "Send to agent" checked comes back in the same thread.
+Answer only what was sent to you, and threads the person asked you about in the conversation. When they say "check the
+comments" there, handle the open threads they mean, also those nobody sent (`read` shows no `agent` on them): reply,
+resolve and reopen take `asked_in: "chat"` for these. Leave a thread that is written to someone else.
 Use the full thread ID from the message, its number as the pin shows it (`"#12"`, from the `Comment: #12` line), or a
 unique prefix of at least three characters. A comment may carry marks the person drew (`Marks (N)` lines, in the
 coordinates named there) and a `Picture:` line: the path of a PNG of the marked area in the artifact folder (the same

@@ -16,6 +16,9 @@
 //  (e) the button in an open comment's header: the thread goes to another session with nothing written;
 //  (f) the same with the keyboard alone;
 //  (g) dark, and a window as narrow as a phone: the menu and the comment stay inside it.
+// In a deck and a page:
+//  (h) a comment posted without sending it: the session's agent cannot write in it, until it says that the person asked
+//      in the chat (`asked_in`); then its reply shows in the open card, and the thread closes and opens again.
 //
 // OA_E2E_SHOTS=<folder> keeps pictures of each step.
 import assert from 'node:assert/strict';
@@ -288,6 +291,60 @@ describe('choosing who gets a comment', { skip: skip() }, () => {
       assert.equal(got('ada-1', words), 0, 'the session before got it too');
       assert.ok(await shows(ACTION), 'its card has no button to hand it on');
       await shot(page, `${kind.type}-3-sent.png`);
+      assert.deepEqual(page.problems, []);
+    });
+  }
+
+  for (const kind of KINDS.filter(k => k.type !== 'docs')) {
+    it(`${kind.type}: a comment nobody sent is answered and closed once the person asks for it in the chat`, T, async () => {
+      const id = await kind.make();
+      const url = `open-artifacts://artifact/${id}`;
+      const comments = args => ctx.ada.call('ArtifactComments', { url, ...args }, { session: 'ada-1', workspace: ctx.work });
+      const stored = () => {
+        try {
+          return JSON.parse(fs.readFileSync(path.join(ctx.daemon.store.require(id).root, 'comments.json'), 'utf8')).threads[0];
+        } catch {
+          return undefined;
+        }
+      };
+      await open(id, kind.ready);
+      await kind.begin();
+      assert.ok(await typing(), 'the composer does not have the keyboard');
+      const words = `Fewer words here (${kind.type})`;
+      await page.type(words);
+      assert.notEqual(await framed(`${deep('[data-send-to-agent] input')}[0]?.checked ?? ${deep('[data-cds=Checkbox]')}[0]?.hasAttribute('data-checked')`), true, 'the comment would be sent');
+      await page.press('Enter');
+      assert.ok(await until(() => stored()?.messages[0]?.text === words, 10000), 'the comment was not saved');
+      assert.equal(stored().agent, undefined);
+      const { threads } = await comments({ action: 'read' });
+      assert.deepEqual(threads.map(t => [t.n, t.agent, t.messages[0].text]), [[1, undefined, words]]);
+
+      // On its own the agent writes nothing there, and is told what would let it.
+      for (const [args, said] of [[{ action: 'reply', text: 'Done.' }, 'replied'], [{ action: 'resolve' }, 'changed']]) {
+        const refused = await comments({ ...args, thread_id: '#1' });
+        assert.equal(refused[said], false, JSON.stringify(refused));
+        assert.match(refused.note, /asked_in: "chat"/);
+      }
+      assert.deepEqual([stored().messages.length, stored().status], [1, 'open']);
+
+      const reply = 'Cut it to one line.';
+      const says = () => page.evaluateAll(`(() => {
+        const look = root => (root.textContent ?? '').includes(${JSON.stringify(reply)}) || [...root.querySelectorAll('*')].some(el => el.shadowRoot && look(el.shadowRoot));
+        return window !== top && look(document.body);
+      })()`).then(all => all.includes(true));
+      assert.equal((await comments({ action: 'reply', thread_id: '#1', text: reply, asked_in: 'chat' })).replied, true);
+      assert.deepEqual([stored().messages.at(-1).author.kind, stored().messages.at(-1).text], ['agent', reply]);
+      assert.ok(await until(says, 10000), 'the open page does not show the reply');
+      await shot(page, `${kind.type}-9-answered.png`);
+      assert.equal((await comments({ action: 'resolve', thread_id: '#1', asked_in: 'chat' })).changed, true);
+      assert.equal(stored().status, 'resolved');
+      assert.deepEqual((await comments({ action: 'read' })).threads, []);
+      const count = () => page.evaluate(`document.querySelector('[data-comments-button] button[aria-pressed]')?.getAttribute('aria-label') ?? ''`);
+      assert.ok(await until(async () => !/1 open/.test(await count()), 10000), `the page still counts it as open: ${await count()}`);
+      await shot(page, `${kind.type}-10-closed.png`);
+      assert.equal((await comments({ action: 'reopen', thread_id: '#1', asked_in: 'chat' })).changed, true);
+      assert.equal(stored().status, 'open');
+      assert.equal(ctx.woken.filter(w => w.text.includes(words)).length, 0, 'nobody sent it, and a session was woken');
       assert.deepEqual(page.problems, []);
     });
   }

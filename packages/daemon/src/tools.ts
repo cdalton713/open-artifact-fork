@@ -88,6 +88,8 @@ import {
   PUBLISH_FILES_FIX,
   publishFilesOfList,
   findCommentThread,
+  mayAnswerThread,
+  NOT_SENT_NOTE,
   restrictedTypeNotice,
   webShareAccountUrl,
   isReservedActionName,
@@ -280,7 +282,6 @@ const DATA_QUERY_IGNORED_NOTE = "This type's server does not run queries: docs h
 const DATA_WRITE_KEYS = ['op', 'path', 'collection', 'doc_id', 'data', 'file_path', 'if_match', 'field', 'old', 'new'] as const;
 
 /** ArtifactComments' own words. */
-const NOT_SENT_NOTE = 'This thread was not sent to you. If the person wants your answer, ask them to send it to you from the page.';
 const DUPLICATE_FIX = 'Do not send it again. If you mean to repeat it, pass acknowledge_duplicate: true.';
 const REPLY_TOO_LONG_FIX = 'Answer in one or two lines; put details in the artifact or in the conversation.';
 
@@ -3404,7 +3405,7 @@ export class Tools {
     };
     /** The thread, when the type's server lists it; the rules are checked against it. */
     const threadOf = async (id: string): Promise<AgentThread> => findCommentThread((await allThreads()) ?? [], id);
-    const notSent = (thread: AgentThread): boolean => tracked && !thread.agent;
+    const notSent = (thread: AgentThread): boolean => !mayAnswerThread(thread, { tracked, askedIn: args.asked_in });
     switch (args.action) {
       case 'read': {
         // A restricted type's page may have written the threads (its publisher's code): the notice says so. A picture
@@ -3431,7 +3432,7 @@ export class Tools {
         const requestId = this.o.replyRequest?.(record.id, args.thread_id, args.text, { acknowledgeDuplicate: !!args.acknowledge_duplicate }) ?? null;
         if (requestId) return { url, thread_id: requestId, request_id: requestId, replied: true };
         const thread = await threadOf(args.thread_id);
-        // Only a thread the person sent to the agent is the agent's to answer.
+        // Only a thread the person sent to the agent, or asked it about in the conversation, is the agent's to answer.
         if (notSent(thread)) return { url, thread_id: thread.id, replied: false, note: NOT_SENT_NOTE };
         const mine = (thread.messages ?? []).filter((m) => m.from === 'agent');
         const last = mine.at(-1);
@@ -3444,7 +3445,7 @@ export class Tools {
       case 'reopen': {
         if (!args.thread_id) throw new OpenArtifactsError('invalid_argument', `${args.action} needs thread_id.`);
         const thread = await threadOf(args.thread_id);
-        // A thread the person did not send to the agent stays as the person left it.
+        // A thread the person neither sent to the agent nor asked it about stays as the person left it.
         if (notSent(thread)) return { url, thread_id: thread.id, changed: false, note: NOT_SENT_NOTE };
         return { url, changed: true, ...(await comments('open-artifacts.comments.resolve', { thread_id: thread.id, reopen: args.action === 'reopen' })) };
       }

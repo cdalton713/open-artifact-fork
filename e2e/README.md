@@ -735,6 +735,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - An app opened for the person to send in: the artifact has no owner, the thread says what it waits for, **Open it again** opens the app a second time, and the session that adopts the artifact gets the comment once. From then on the thread never says that no session has the artifact, though the editor reads the agent's status only every few seconds.
 - The button in an open comment's header, with the keyboard alone: Enter opens the menu, the arrows move, Enter chooses, the reply box has the keyboard, and Enter in it hands the thread on without posting an empty reply.
 - In dark mode and in a 390 px wide window the menu and the note under the box stay inside the window (a doc and a deck).
+- A comment posted without sending it (a deck and a page): `ArtifactComments` reads it with no `agent`; a reply and a resolve write nothing and name `asked_in: "chat"`. With it, the reply shows in the open page, the thread closes (the comments button no longer counts it) and opens again, and no session was woken.
 - With `OA_E2E_SHOTS=<folder>` it saves a picture of each step there.
 
 **The Shell's bar in a snapshot view** (`shell-snapshot.test.mjs`, Chrome only)

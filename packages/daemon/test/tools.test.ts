@@ -17,7 +17,7 @@ let typeServer: Server;
 /** `GET /__open-artifacts/actions` answered so far. */
 let listed = 0;
 /** The last arguments of the reserved actions. */
-const seen: { read?: any; write?: any; replies: any[] } = { replies: [] };
+const seen: { read?: any; write?: any; replies: any[]; resolves: any[] } = { replies: [], resolves: [] };
 const SHA_A = 'a'.repeat(64);
 const SHA_STALE = 'b'.repeat(64);
 const THREADS = [
@@ -54,6 +54,7 @@ function reserved(name: string, args: any): [number, unknown] {
       seen.replies.push(args);
       return [200, { thread: { id: args.thread_id } }];
     case 'open-artifacts.comments.resolve':
+      seen.resolves.push(args);
       return [200, { thread: { id: args.thread_id, status: args.reopen ? 'open' : 'resolved' } }];
     default:
       return [404, { code: 'unknown_action', message: 'No such action.' }];
@@ -638,7 +639,7 @@ test('ArtifactData passes paging, queries, if_match and str_replace through, and
   assert.equal(imported.error?.code, 'not_granted');
 });
 
-test('ArtifactComments filters threads and keeps replies to the threads sent to the agent', async () => {
+test('ArtifactComments filters threads and keeps replies to the threads sent to the agent or asked about in the chat', async () => {
   const url = await createGreeter('Comments');
   assert.deepEqual(((await tool('ArtifactComments', { action: 'read', url })).threads as Array<{ id: string }>).map((t) => t.id), ['t1-sent', 't2-team']);
   assert.deepEqual(((await tool('ArtifactComments', { action: 'read', url, thread_id: 't3' })).threads as Array<{ id: string }>).map((t) => t.id), ['t3']);
@@ -653,8 +654,17 @@ test('ArtifactComments filters threads and keeps replies to the threads sent to 
   const notSent = await tool('ArtifactComments', { action: 'reply', url, thread_id: 't2-team', text: 'Hi' });
   assert.equal(notSent.replied, false);
   assert.match(String(notSent.note), /not sent to you/);
-  assert.equal((await tool('ArtifactComments', { action: 'resolve', url, thread_id: 't2-team' })).changed, false);
+  assert.match(String(notSent.note), /asked_in: "chat"/, 'the note says what to do when the person asked');
+  for (const action of ['resolve', 'reopen']) assert.equal((await tool('ArtifactComments', { action, url, thread_id: 't2-team' })).changed, false);
+  assert.equal((await tool('ArtifactComments', { action: 'reply', url, thread_id: 't2-team', text: 'Hi', asked_in: 'comment' })).replied, false, 'only the chat counts');
   assert.equal(seen.replies.length, 0);
+  assert.equal(seen.resolves.length, 0);
+
+  // The person asked in the conversation: a thread nobody sent is answered, closed and opened again like any other.
+  assert.equal((await tool('ArtifactComments', { action: 'reply', url, thread_id: 't2-', text: 'Shortened it.', resolve: true, asked_in: 'chat' })).replied, true);
+  assert.deepEqual(seen.replies.splice(0), [{ thread_id: 't2-team', text: 'Shortened it.', resolve: true }]);
+  for (const action of ['resolve', 'reopen']) assert.equal((await tool('ArtifactComments', { action, url, thread_id: 't2-team', asked_in: 'chat' })).changed, true);
+  assert.deepEqual(seen.resolves.splice(0), [{ thread_id: 't2-team', reopen: false }, { thread_id: 't2-team', reopen: true }]);
 
   const again = await tool('ArtifactComments', { action: 'reply', url, thread_id: 't1-sent', text: '  Done. ' });
   assert.equal(again.error?.code, 'duplicate');

@@ -64,7 +64,8 @@ it carries `Location: 0:12` and `Anchor detail: at 12.4 s, the point at x 42.29%
 x4229-y4074:nth-of-type(1)`. `reference/later.md`, "How reviewers review", maps these to a scene and an element.
 Read the threads (ArtifactComments `read`, or `open-artifacts comments <root>`), make the changes in one pass, then
 reply in each thread with what changed and resolve it (ArtifactComments `reply` with `resolve: true`; standalone,
-`open-artifacts comment-reply <root> <thread> "<what changed>" --resolve`). Answer only threads sent to you, and leave
+`open-artifacts comment-reply <root> <thread> "<what changed>" --resolve`). Answer only threads sent to you, or
+that the person asked you about in the chat (with ArtifactComments, `asked_in: "chat"` for one nobody sent), and leave
 one you did not act on open, saying why.
 
 ## Sharing

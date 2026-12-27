@@ -31,3 +31,16 @@ export function findCommentThread<T extends { id: string; n?: number }>(threads:
   }
   throw error('not_found', `No comment thread ${id}.`, 404);
 }
+
+/** What `reply`, `resolve` and `reopen` answer, with nothing written, where {@link mayAnswerThread} says no. */
+export const NOT_SENT_NOTE =
+  'This thread was not sent to you: nothing was written. If the person\'s own message in this conversation asked you to check, handle, answer or resolve it (or comments that include it), call again with asked_in: "chat". If not, leave the thread as it is: they can ask you here, or send it to you from the page.';
+
+/**
+ * Whether the agent may reply in a thread or change its state: the person sent it the thread (`agent`), or asked about
+ * it in the conversation (`asked_in: "chat"`, which is the agent's own word: nothing here can check it). `tracked`:
+ * the type's server marks the threads that were sent; without it, a thread with no `agent` may have been sent.
+ */
+export function mayAnswerThread(thread: { agent?: unknown }, { tracked, askedIn }: { tracked: boolean; askedIn?: unknown }): boolean {
+  return !tracked || !!thread.agent || askedIn === 'chat';
+}

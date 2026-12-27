@@ -49,6 +49,8 @@ import {
   INLINE_VIEW_FRAGMENT,
   type CardPage,
   findCommentThread,
+  mayAnswerThread,
+  NOT_SENT_NOTE,
   HISTORY_ACTIONS,
   requestBlock,
   RESERVED_ACTIONS,
@@ -153,7 +155,6 @@ const DATA_LIVE_NOTE =
 const DATA_NO_SHA_NOTE = "This type's server reports no sha256 for documents, so if_match cannot protect writes here: read right before you write.";
 const DATA_QUERY_IGNORED_NOTE = "This type's server does not run queries: docs holds the whole collection, unfiltered.";
 const DATA_WRITE_KEYS = ['op', 'path', 'collection', 'doc_id', 'data', 'if_match', 'field', 'old', 'new'] as const;
-const NOT_SENT_NOTE = 'This thread was not sent to you. If the person wants your answer, ask them to send it to you from the page.';
 const DUPLICATE_FIX = 'Do not send it again. If you mean to repeat it, pass acknowledge_duplicate: true.';
 const REPLY_TOO_LONG_FIX = 'Answer in one or two lines; put details in the artifact or in the conversation.';
 
@@ -1595,7 +1596,7 @@ export class HostTools {
       return Array.isArray(out.threads) ? (out.threads as AgentThread[]) : null;
     };
     const threadOf = async (id: string): Promise<AgentThread> => findCommentThread((await allThreads()) ?? [], id);
-    const notSent = (thread: AgentThread): boolean => tracked && !thread.agent;
+    const notSent = (thread: AgentThread): boolean => !mayAnswerThread(thread, { tracked, askedIn: args.asked_in });
     switch (args.action) {
       case 'read': {
         const since = args.since !== undefined && args.since !== '' ? sinceOf(args.since) : null;
