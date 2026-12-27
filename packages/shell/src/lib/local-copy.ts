@@ -68,8 +68,14 @@ export function withAnswer(copy: LocalCopyState, status: ReplicaStatus, since: n
 /** The state to show: `syncing` as soon as the person asks for it, before the daemon says so. */
 export const shownState = (copy: Pick<LocalCopyState, 'status' | 'running'>): ReplicaState | null => (!copy.status ? null : copy.running ? 'syncing' : copy.status.state);
 
-/** Whether the bar has the copy's status: a local copy, or live for a while and going back to one. */
-export const showsCopy = (status: ReplicaStatus | null): status is ReplicaStatus => !!status && (status.mode === 'local' || status.returnsToLocal === true);
+/**
+ * The number a narrow bar keeps of the state, where the words do not fit: the conflicts to settle, else the changes that
+ * wait. `null` when nothing waits, and for live work, whose changes go out at once.
+ */
+export function copyCount(status: ReplicaStatus): number | null {
+  if (status.mode === 'live') return null;
+  return status.conflicts.length || status.changes || null;
+}
 
 /** "Waiting for you", "something is here to send", or nothing to say aloud. */
 export type CopyTone = 'quiet' | 'attention' | 'danger';
@@ -90,8 +96,10 @@ export function copyLine(copy: Pick<LocalCopyState, 'status' | 'running'>): Copy
   const { status } = copy;
   if (!status) return null;
   const site = { site: status.siteName };
-  if (status.mode === 'live' && !copy.running) return { main: { key: 'localCopyLiveNow', vars: site }, tone: 'quiet', time: false };
-  switch (shownState(copy)!) {
+  const state = shownState(copy)!;
+  // Live, and nothing is wrong: what is changed is on its way at once, so no number of changes is said.
+  if (status.mode === 'live' && (state === 'synced' || state === 'changed' || state === 'behind')) return { main: { key: 'localCopyLiveNow', vars: site }, tone: 'quiet', time: false };
+  switch (state) {
     case 'synced':
       return null;
     case 'changed':
@@ -117,7 +125,7 @@ export function copyLine(copy: Pick<LocalCopyState, 'status' | 'running'>): Copy
 /** What the copy is, when nothing is wrong with it: whose the artifact is, and what becomes of changes. `owner` can be empty. */
 export function copyNote(status: ReplicaStatus): CopySaid {
   const site = status.siteName;
-  if (!status.owner) return { key: status.mode === 'live' ? 'localCopyReturns' : 'localCopyWhole', vars: { site } };
+  if (!status.owner) return { key: status.mode === 'local' ? 'localCopyWhole' : status.returnsToLocal ? 'localCopyReturns' : 'localCopyLiveWhole', vars: { site } };
   const vars = { site, owner: status.owner.name };
   if (status.role === 'editor' || !status.role) return { key: 'localCopyTheirs', vars };
   return { key: status.noDownload ? 'localCopyWhyNoDownload' : status.role === 'commenter' ? 'localCopyWhyCommenter' : 'localCopyWhyViewer', vars };
@@ -135,6 +143,7 @@ export function copyProblem(status: ReplicaStatus): CopySaid | null {
     case 'conflict':
       return state === 'conflict' ? { key: 'localCopyWhyConflict', vars: { site } } : null;
     case 'unreachable':
+      if (status.notSent) return { key: 'localCopyWhyNotSent', vars: { site } };
       return { key: status.policy === 'auto' ? 'localCopyWhyOffline' : 'localCopyWhyOfflineManual', vars: { site } };
     case 'signed_out':
       return { key: 'localCopyWhySignedOut', vars: { site } };

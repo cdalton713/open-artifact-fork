@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, DeviceCapability, DeviceConsentUnit, GrantAskEvent, GrantsListResponse, MediaListResponse, ModelsListResponse, SampleUsedEvent, ShareFacts, ShareView, SharesView, ShellBoot, SiteProbe, SiteSignInStart, SyncMode, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@openartifactsai/protocol';
+import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, DeviceCapability, DeviceConsentUnit, GrantAskEvent, GrantsListResponse, MediaListResponse, ModelsListResponse, SampleUsedEvent, ShareFacts, ShareView, SharesView, ShellBoot, SiteProbe, SiteSignInStart, SyncMode, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView, WorkHere } from '@openartifactsai/protocol';
 import type { StartNote } from '../home/start-note.ts';
 import type { DataPublishInfo } from '../lib/api.ts';
 import { EMPTY_COPY, type LocalCopyState } from '../lib/local-copy.ts';
@@ -218,6 +218,9 @@ export interface ShellState {
   sharing: SharingState;
   /** This computer's copy of a published artifact, and what the person decides about it (`copy-actions.ts`). */
   copy: LocalCopyState;
+  /** On a site's page: the computer it came from, where a local copy is worked on, and that the page is leaving for it (`site-mode.ts`). */
+  here: WorkHere | null;
+  leaving: boolean;
   /** The Export page's "Send to": its targets, forms and sends, kept while the panel is closed (`send.ts`). */
   send: SendState;
   /** The "Ask agent" pane is open. */
@@ -368,6 +371,8 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   webShare: EMPTY_WEB_SHARE,
   sharing: EMPTY_SHARING,
   copy: EMPTY_COPY,
+  here: null,
+  leaving: false,
   send: EMPTY_SEND,
   askOpen: false,
   askByPerson: false,

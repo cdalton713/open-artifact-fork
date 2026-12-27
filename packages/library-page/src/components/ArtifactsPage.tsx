@@ -753,8 +753,9 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
           <span className="oa-text">
             <span className="oa-name">{artifact.title}</span>
             <span className="oa-meta">
-              <SharedMarks artifact={artifact} t={t} />
+              <Live artifact={artifact} t={t} />
               <CopyState id={artifact.id} t={t} />
+              <SharedMarks artifact={artifact} t={t} />
               <FolderItemMark mark={mark} t={t} />
               {place ? <span className="oa-place">{place} · </span> : null}
               {ownerWords(artifact, t) && <span className="oa-place" data-theirs="">{ownerWords(artifact, t)} · </span>}
@@ -784,6 +785,7 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
             t('card.opening')
           ) : (
             <>
+              <Live artifact={artifact} t={t} />
               <FolderItemMark mark={mark} t={t} />
               {place ? <span className="oa-place">{place} · </span> : null}
               {ownerWords(artifact, t) && <span className="oa-place" data-theirs="">{ownerWords(artifact, t)} · </span>}
@@ -803,6 +805,18 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
   );
 }
 
+/** "Live editing", first on the line of an artifact that opens on its site; a local copy opens here, as anything else does. */
+function Live({ artifact, t }: { artifact: PageArtifact; t: Translate }) {
+  const siteName = usePage((s) => s.copies[artifact.id]?.siteName);
+  if (artifact.published?.mode !== 'live') return null;
+  return (
+    <span className="oa-live" data-live="" title={t('copy.isLiveHint', { site: siteName ?? siteLabel(t, artifact.published.site) })}>
+      <Icon d={ICON.live} size={12} />
+      {t('copy.isLive')}
+    </span>
+  );
+}
+
 /** The mark of a local copy with something to say: changes its site does not have yet, or something for the person to do. */
 function CopyState({ id, t }: { id: string; t: Translate }) {
   const mark = copyMarkOf(usePage((s) => s.copies[id]), t);
@@ -810,6 +824,7 @@ function CopyState({ id, t }: { id: string; t: Translate }) {
   return (
     <span className="oa-shared" role="img" data-copy={mark.kind} title={mark.text} aria-label={mark.text}>
       <Icon d={mark.kind === 'problem' ? ICON.warning : ICON.cloudUp} />
+      {mark.count ? <span className="oa-copy-count">{mark.count}</span> : null}
     </span>
   );
 }

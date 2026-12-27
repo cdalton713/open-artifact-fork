@@ -322,7 +322,25 @@ its menu on the [library page](library.md#local-copies).
 connection breaks, for example when the computer slept. The page then says that it was open for too long and no longer
 gets updates. Press **Reload** in that line to see the latest and go on. Nothing is loaded again by itself.
 
-**Where you see it.** The bar over a local copy says where it stands:
+**Where you see it.** Beside the title, at the same place on both pages: **Local copy** on the page of your computer,
+**Live editing** on the page of the site. The site's page says it to you only, as the owner, and only when a computer of
+yours is connected to the site or the page was opened from one.
+
+**To switch**, click it and choose the other way.
+
+- **To live:** what you changed is synced first, then the same tab goes to the site's page. A conflict has to be settled
+  before.
+- **Back to the local copy:** on the site's page, choose **Work on a local copy**. The page waits until everything is
+  saved, then the same tab goes to your computer, which brings the newest version there and opens it at the same place.
+  Open Artifacts has to run on that computer. On a computer the page does not know, the menu says to open the artifact
+  on your computer. When you get there another way than from the site's page, one button asks first. When the switch
+  fails, the page says why, with **Try again** and the way back to the site.
+
+While the site cannot be reached, an artifact you work on live opens on your computer, still as **Live editing**, with a
+warning. It can be made a local copy once the site is back. In a doc or a sheet the warning says that what you write
+meanwhile is not sent.
+
+**Local copy** also says how the sync stands:
 
 | It says | It means |
 | --- | --- |
@@ -334,13 +352,14 @@ gets updates. Press **Reload** in that line to see the latest and go on. Nothing
 | **sign in to sync** | This computer is signed out of the site. The button signs it in again. |
 | **last sync failed** | The menu says why, and what to do. |
 
-The button beside it syncs now. A click on the text opens a menu: **Sync now**, the two ways to work on it, and **Open
-on** the site. The same choice is on the site's card in the Share panel, as **On this computer**.
+**Sync**, the button beside it, syncs now; it stands out when there is something to send or bring. It becomes **Settle**
+or **Sign in** when that is the next step. The menu has the same step, and **Open on** the site. The two ways to work on
+it are also on the site's card in the Share panel, as **On this computer**.
 
-**When it syncs.** By itself: when you open the artifact, when your agent has finished its turn, when you close the page,
-and two minutes after the last change. While nothing changes and nobody opens it, it asks the site for nothing. In
-**Settings → Sharing** you can turn that off (**Sync local copies by themselves**; then it syncs only when you ask) and
-have the sites checked every few minutes too (**Also check the sites**).
+**When it syncs.** By itself: when you open the artifact or come back to its page, when your agent has finished its
+turn, when you close the page, and two minutes after the last change. While nothing changes and nobody opens it, it asks
+the site for nothing. In **Settings → Sharing** you can turn that off (**Sync local copies by themselves**; then it
+syncs only when you ask) and have the sites checked every few minutes too (**Also check the sites**).
 
 **Comments** people write on the site come with the next sync, and so do their requests to your agent. Until then the
 site says when your computer last synced, and that what they send is delivered at the next sync.
@@ -356,9 +375,9 @@ when it is certain what belongs where. When both sides changed the same thing, f
 same cell, or one side deleted a paragraph the other wrote in, it is a conflict: nothing of the artifact is sent until you say what to keep. You can go on working meanwhile, and your
 other artifacts still sync.
 
-**Settle conflicts** (the button in the bar, or in the Share panel) lists each one by its name, with what happened on
-each side and the settings both changed. **Compare** shows the text here, on the site, and as it was at the last sync,
-with the changed lines marked. For each one, choose:
+**Settle** (the button beside **Local copy**, or **Settle conflicts** in the Share panel) lists each one by its name,
+with what happened on each side and the settings both changed. **Compare** shows the text here, on the site, and as it
+was at the last sync, with the changed lines marked. For each one, choose:
 
 - **Keep mine**: the site gets your version. When you deleted it here, it is deleted there too.
 - **Use the site's**: your version here is replaced. When it was deleted there, it is deleted here too.

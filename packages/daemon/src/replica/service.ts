@@ -686,6 +686,8 @@ export class ReplicaService implements Replicas, LocalCopies {
 
   busy(): boolean {
     if (this.changing.size) return true;
+    // Live for a while: its page is on the site, where nothing tells of it here, and the way back leads to this daemon.
+    if (this.store.list().some((record) => record.remote?.returnsToLocal && !isLocalCopy(record) && this.signedInTo(record as Published) && this.hub.reachable(record.remote.name))) return true;
     for (const copy of this.copies.values()) {
       if (copy.running) return true;
       if (!this.sends(copy) || this.asks(copy) || !this.auto()) continue;
@@ -1021,7 +1023,10 @@ export class ReplicaService implements Replicas, LocalCopies {
     const { remote } = record;
     const copy = isLocalCopy(record) ? this.copies.get(id) : undefined;
     const live = isLocalCopy(record) ? null : this.hub.artifactStatus(id);
-    const failed = copy ? copy.error : live?.lastError ? { code: live.code ?? ('error' as const), message: live.lastError } : null;
+    const failed = copy ? copy.error
+      : live?.lastError ? { code: live.code ?? ('error' as const), message: live.lastError }
+      : !isLocalCopy(record) && !this.hub.reachable(remote.name) ? { code: 'unreachable' as const, message: `${this.nameOf(remote)} cannot be reached.` }
+      : null;
     // An answer that could not be used yet, its site being away, is not asked for again.
     const conflicts = copy ? unanswered(copy) : [];
     const changes = copy ? copy.changed.length : (live?.pending.length ?? 0);
@@ -1054,6 +1059,7 @@ export class ReplicaService implements Replicas, LocalCopies {
       ...(owner ? { owner, ...(role ? { role } : {}) } : {}),
       ...(state === 'read_only' && copy?.state.noDownload ? { noDownload: true } : {}),
       conflicts: shownConflicts(conflicts).map((shown) => shown.conflict),
+      ...(state === 'offline' && !isLocalCopy(record) && hasServerStore(this.o.typeOf(record)) ? { notSent: true } : {}),
       error,
       policy: this.auto() ? 'auto' : 'manual',
     };

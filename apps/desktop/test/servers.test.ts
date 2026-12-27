@@ -1,6 +1,6 @@
 import type { Harness } from '@openartifactsai/harness-kit';
 import { createHarness } from '@openartifactsai/harness-kit';
-import type { DaemonState, SitesView } from '@openartifactsai/protocol';
+import { REPLICA_ROUTES, type DaemonState, type SitesView } from '@openartifactsai/protocol';
 import type { TabInfo } from '../src/contracts.ts';
 import type { ServersView } from '../src/servers.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
@@ -319,11 +319,30 @@ describe('the site switcher, with two sites on this computer', () => {
     assert.equal(present(await tabInfo(local.id)).partition, LOCAL_PARTITION);
 
     // On a local copy again its tab comes back here; live once more, it is on the site (as the tests below need it).
+    // From another place, the tab in front stays under the person's eyes until another one is in front.
     await workOn(published, 'local');
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal((await tab(published))?.kind, 'server', 'the tab changed while the person was looking at it');
+    await app.chrome.evaluate("desktop.select('home')");
     assert.ok(await until(async () => (await tab(published))?.kind === 'local', 30_000), `the tab stayed on the site: ${js(await tab(published))}`);
     assert.equal(present(await tabInfo(published)).partition, LOCAL_PARTITION);
     assert.ok(await until(async () => (await tab(published))?.status === 'ready', 30_000), 'the local copy did not load');
     await workOn(published, 'live');
+    assert.ok(await until(async () => (await tab(published))?.kind === 'server', 30_000), `the tab did not go back: ${js(await tab(published))}`);
+    // Its tab says so. The tab's menu makes it a local copy again, in the tab, on the daemon's page for that.
+    assert.ok(await app.chrome.waitFor(`!!document.querySelector('[data-tab=${js(published)}] [data-testid=tab-live]')`, 10_000), 'the tab does not say that it is live');
+    assert.equal(await app.chrome.evaluate(`desktop.workLocal(${js(published)})`), true);
+    assert.ok(await until(async () => (await record(published)).remote?.mode === 'local', 30_000), 'it is still live');
+    assert.ok(await until(async () => { const now = await tab(published); return now?.kind === 'local' && now.status === 'ready'; }, 30_000), `the tab does not show the local copy: ${js(await tab(published))}`);
+    assert.doesNotMatch(present(await tabInfo(published)).url, /open_artifacts_work/);
+    assert.equal(await app.chrome.evaluate(`!!document.querySelector('[data-tab=${js(published)}] [data-testid=tab-live]')`), false);
+    // Made live from elsewhere while its page here is still saving: it goes to the site once that is done.
+    const setSaved = (state: 'saving' | 'saved') => app.chrome.evaluate(`desktop.test.saved(${js(published)}, ${js({ state, leaveLosesWork: false })})`);
+    await setSaved('saving');
+    await library(state, REPLICA_ROUTES.mode, { id: published, mode: 'live' });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.equal((await tab(published))?.kind, 'local', 'the tab left a page that was still saving');
+    await setSaved('saved');
     assert.ok(await until(async () => (await tab(published))?.kind === 'server', 30_000), `the tab did not go back: ${js(await tab(published))}`);
 
     // An agent's new artifact (an agent app that shows no pages, through the kit): published to alpha too.

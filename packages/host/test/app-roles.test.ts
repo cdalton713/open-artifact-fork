@@ -313,6 +313,12 @@ describe('app roles', () => {
       const anon = await app.fetch(`/a/${shut.id}`);
       assert.equal(anon.status, 303);
       assert.equal(anon.headers.get('location'), `/auth/sign-in?return_to=%2Fa%2F${shut.id}`);
+      // The way back to the person's computer, which its daemon put on the address, is still there after the sign-in.
+      const back = 'open_artifacts_here=http%3A%2F%2F127.0.0.1%3A4800&open_artifacts_here_key=abc';
+      const from = await app.fetch(`/a/${shut.id}?${back}&other=1`);
+      assert.equal(new URL(from.headers.get('location')!, app.config.appOrigin).searchParams.get('return_to'), `/a/${shut.id}?${back}`);
+      const elsewhere = await app.fetch(`/a/${shut.id}?open_artifacts_here=https%3A%2F%2Fevil.example`);
+      assert.equal(elsewhere.headers.get('location'), `/auth/sign-in?return_to=%2Fa%2F${shut.id}`);
       const real = await app.fetch(`/a/${shut.id}`, { cookie: sam.cookie });
       const fake = await app.fetch('/a/art_0nosuchthing00', { cookie: sam.cookie });
       assert.equal(real.status, 403);

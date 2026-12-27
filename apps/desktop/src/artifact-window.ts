@@ -47,9 +47,11 @@ import {
   guardArtifactNavigation,
   guardSession,
   guardSiteNavigation,
+  letGo,
   makeView,
   PARTITION,
   requestView,
+  SAVE_MS,
   SERVER_PARTITION,
   themeOf,
   unsavedOf,
@@ -235,7 +237,7 @@ export class ArtifactWindow {
   }
 
   /** Asks the daemon for a view of the artifact and loads it (into the view, made on first use). */
-  async load() {
+  async load(work?: string) {
     const tab = this.tab;
     const harness = this.harness;
     if (!harness) throw new Error('not connected to Open Artifacts');
@@ -278,7 +280,7 @@ export class ArtifactWindow {
     tab.status = 'loading';
     this.changed();
     const contents = tab.view.webContents;
-    await contents.loadURL(viewTarget(request.embedUrl, tab.place)).catch((error: unknown) => {
+    await contents.loadURL(viewTarget(request.embedUrl, tab.place, work)).catch((error: unknown) => {
       if (tab.kind === 'server' || tab.view?.webContents !== contents) return;
       throw error;
     });
@@ -294,6 +296,7 @@ export class ArtifactWindow {
       onOther: (id) => this.handOff('artifact', id),
       onHome: () => this.handOff('library', null),
       onServer: (url, origin) => void this.toServer(url, origin),
+      onSwitched: () => void this.reload(),
       external: (url: string) => this.external(url),
       discard: () => tab.discard,
       label: () => `artifact ${tab.id}`,
@@ -320,7 +323,7 @@ export class ArtifactWindow {
     guardSiteNavigation(contents, {
       allowlist: this.allowlist,
       live: () => tab.view?.webContents === contents,
-      onLocal: (id) => (id === tab.id ? void this.reload() : this.handOff('artifact', id)),
+      onLocal: (id, work) => (id === tab.id ? void this.comeBack(contents, work) : this.handOff('artifact', id)),
       onHome: () => this.handOff('library', null),
       external: (address: string) => this.external(address),
       onSignIn: (signIn, opts) => this.siteAuth.start(signIn, opts),
@@ -353,7 +356,9 @@ export class ArtifactWindow {
     tab.embed = null;
     if (tab.view) {
       if (!this.window.isDestroyed()) this.window.contentView.removeChildView(tab.view);
-      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+      // A view whose page closed by itself (`letGo`) has no contents any more.
+      const contents: Electron.WebContents | undefined = tab.view.webContents;
+      if (contents && !contents.isDestroyed()) contents.close();
       tab.view = null;
     }
   }
@@ -392,13 +397,19 @@ export class ArtifactWindow {
     return tab.view ? void this.reload() : false;
   }
 
+  /** From its site's page to the one here, once that page has saved. `work`: see `viewTarget`. */
+  async comeBack(contents: Electron.WebContents, work?: string) {
+    if (await letGo(contents, SAVE_MS)) await this.reload({ ...(work !== undefined ? { work } : {}) });
+    else this.log(`artifact ${this.tab.id}: stays on its site's page (unsaved work)`);
+  }
+
   /** Loads the artifact again with a new view; `discard`: the person asked, so unsaved work in the page is let go. */
-  async reload({ discard = false } = {}) {
+  async reload({ discard = false, work }: { discard?: boolean; work?: string } = {}) {
     const tab = this.tab;
     if (this.problem) return false;
     tab.discard = discard;
     try {
-      await this.load();
+      await this.load(work);
       this.log(`artifact ${tab.id}: loaded again`);
       return true;
     } catch (error) {

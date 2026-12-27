@@ -78,6 +78,11 @@ import {
   webAppManifest,
   shellComputer,
   shellPath,
+  VIEW_TICKET_PARAM,
+  WORK_HERE_PARAMS,
+  hereOrigin,
+  withWorkHere,
+  type WorkHere,
   taskMessage,
   type ArtifactDetail,
   type ArtifactRecord,
@@ -293,6 +298,7 @@ import { PICTURE_MAX_BYTES } from './send/files.ts';
 import { sendProviders } from './send/providers/index.ts';
 import { SendService } from './send/service.ts';
 import { SIGN_IN_PAGE_CSP, signInPage } from './send/signin.ts';
+import { workLocalPage, workLocalPolicy, WorkHereKeys } from './work-here.ts';
 import { MediaLinks } from './media/links.ts';
 import { MediaConsent } from './media/consent.ts';
 import { MediaFailure } from './media/command.ts';
@@ -910,6 +916,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   readonly replicas: Replicas;
   /** What tells that service of opened artifacts, ended turns and closed pages. */
   private readonly replicaTriggers: ReplicaTriggers;
+  private readonly workHere = new WorkHereKeys();
   private readonly titles: ArtifactTitles;
   /** Sharing artifacts to the web (the share service): the person's, never an agent tool's. */
   readonly webShare: WebShareHub;
@@ -2536,7 +2543,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     if (p === LIBRARY_PATH || p === `${LIBRARY_PATH}index.html`) return this.homePage(req, res);
     if (p.startsWith(UI_PATHS.home)) return this.staticUnder(req, res, this.homeDir, p.slice(UI_PATHS.home.length));
     const shell = /^\/a\/(art_[0-9a-z]+)\/?$/.exec(p);
-    if (shell) return this.shellPage(req, res, shell[1]!);
+    if (shell) return this.shellPage(req, res, shell[1]!, url);
     if (p.startsWith('/api/open-artifacts.')) return this.api(req, res, p.slice('/api/open-artifacts.'.length), url);
     if (p === '/mcp') return this.mcp(req, res);
     return this.notFound(req, res);
@@ -2740,13 +2747,42 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
   }
 
   /**
+   * What the site's page of a live artifact needs to lead back here: the address this browser has for the daemon (which
+   * can be a forwarded port) and the key. `null` for a browser elsewhere, someone else's artifact, a site whose page would
+   * leave it on the address, and an Electron view of an app that does not say it follows the way back.
+   */
+  private async wayBack(req: IncomingMessage, record: ArtifactRecord, url: URL): Promise<WorkHere | null> {
+    if (this.ownerRequests.has(req) || isSomeoneElses(record)) return null;
+    const origin = hereOrigin(`http://${req.headers.host}`);
+    if (!origin) return null;
+    if (/\bElectron\//.test(String(req.headers['user-agent'] ?? '')) && url.searchParams.get(WORK_HERE_PARAMS.here) !== '1') return null;
+    return (await this.link.leadsBack(record.remote!.name)) ? { origin, key: this.workHere.keyOf(record.id) } : null;
+  }
+
+  /** `GET /a/<id>?open_artifacts_work=local`: the page that makes a live artifact a local copy (`work-here.ts`). */
+  private workLocalPage(req: IncomingMessage, res: ServerResponse, record: ArtifactRecord | null, url: URL): void {
+    const nonce = randomBytes(16).toString('base64');
+    // Without a key: the person chose it in an app that shows the artifact, whose ticket this is. A page's link has none.
+    const key = url.searchParams.get(WORK_HERE_PARAMS.key);
+    const page = record && {
+      id: record.id,
+      title: record.title,
+      site: this.replicaStatusOf(record).siteName,
+      goes: key === null ? this.harnesses.embed.waits(url.searchParams.get(VIEW_TICKET_PARAM), record.id) : this.workHere.fits(record.id, key),
+      local: this.replicas.isLocal(record),
+    };
+    sendHtml(res, workLocalPage(page, langOf(req), nonce), workLocalPolicy(nonce));
+  }
+
+  /**
    * `GET /a/<id>`: the Shell's `index.html` with the boot object in place, at once. The page starts opening here
    * (a type server may take a while to start) and the boot says `pending`: the Shell asks `artifacts.boot` for the
    * finished one. An empty artifact has nothing to open; the fallback page (no built Shell) waits for the page.
    */
-  private async shellPage(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
+  private async shellPage(req: IncomingMessage, res: ServerResponse, id: string, url: URL): Promise<void> {
     req.resume();
     const found = this.store.get(id);
+    if (url.searchParams.get(WORK_HERE_PARAMS.work) === 'local' && !this.ownerRequests.has(req) && (!found || found.remote)) return this.workLocalPage(req, res, found, url);
     if (!found) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end(`No artifact ${id}.`);
       return;
@@ -2755,7 +2791,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     // local copy is edited here.
     const site = this.siteOf(found);
     if (site && this.link.reachable(site.name)) {
-      res.writeHead(302, { Location: site.url, 'Cache-Control': 'no-store' }).end();
+      const here = await this.wayBack(req, found, url);
+      res.writeHead(302, { Location: here ? withWorkHere(site.url, here) : site.url, 'Cache-Control': 'no-store' }).end();
       return;
     }
     const record = this.touchOpened(found);
@@ -6754,6 +6791,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case REPLICA_ROUTES.sync: {
         if (get) {
           const asked = this.store.require(url.searchParams.get('id'));
+          // Its page is in front again: as if opened, so a local copy asks its site for news.
+          if (url.searchParams.get('front') === '1') this.replicaTriggers.opened(asked.id);
           return sendJson(res, 200, (await this.replicas.statusNow(asked.id)) ?? this.replicaStatusOf(asked));
         }
         const body = await readJsonBody<{ id: string; url: string; answers: unknown }>(req);

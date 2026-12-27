@@ -219,6 +219,8 @@
   "copy.markStaysOne": "변경 1개가 여기에 남음: 지금은 {site}에서 편집할 수 없습니다",
   "copy.markStays": "변경 {count}개가 여기에 남음: 지금은 {site}에서 편집할 수 없습니다",
   "copy.someoneElses": "다른 사람의 아티팩트",
+  "copy.isLive": "실시간 편집",
+  "copy.isLiveHint": "{site}에서 열립니다. 변경이 바로 그곳에 저장됩니다.",
   "copy.sync": "지금 동기화",
   "copy.syncAll": "로컬 사본 모두 동기화",
   "copy.syncing": "동기화 중…",

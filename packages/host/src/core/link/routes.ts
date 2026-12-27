@@ -242,6 +242,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         agents: 1,
         sync: 1,
         stores: 1,
+        here: 1,
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
         ...(services.share ? { share: 1 as const, folders: 1 as const } : {}),

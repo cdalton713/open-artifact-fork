@@ -94,6 +94,15 @@ test('live for a while: it is a local copy again some time after the last page c
   assert.equal(status.returnsToLocal, true);
   assert.equal(pc.record(id).remote?.returnsToLocal, true);
   await pc.copies.setMode(other, 'live');
+  // The daemon stays for it, as the way back leads to it; not for one whose site is away.
+  assert.equal(pc.copies.busy(), true);
+  host.setOffline(true);
+  pc.write(id, 'a.txt', 'while away');
+  pc.hub.wrote(pc.record(id));
+  await until(() => !pc.hub.reachable(pc.record(id).remote!.name), 8_000);
+  assert.deepEqual([pc.copies.busy(), pc.status(id).state, pc.status(id).notSent], [false, 'offline', undefined]);
+  host.setOffline(false);
+  await until(() => host.text(id, 'a.txt') === 'while away', 8_000);
   await pause(1_000);
   assert.equal(pc.status(id).mode, 'live');
   pc.copies.pages(id, false);
@@ -130,6 +139,15 @@ test('a copy that cannot sync keeps its mode, and says why', async () => {
   host.setOffline(false);
   const doc = await pc.publish('Doc', { 'a.txt': 'one' }, 'docs');
   assert.deepEqual([pc.status(doc).mode, pc.status(doc).localRefusal], ['live', 'site']);
+  // A live doc's words are the site's: what is written here while it is away is not sent, and its status says so.
+  host.setOffline(true);
+  pc.write(doc, 'a.txt', 'two');
+  pc.hub.wrote(pc.record(doc));
+  await until(() => pc.status(doc).state === 'offline', 8_000);
+  assert.equal(pc.status(doc).notSent, true);
+  host.setOffline(false);
+  await until(() => pc.status(doc).state === 'synced', 8_000);
+  assert.equal(pc.status(doc).notSent, undefined);
   await assert.rejects(pc.copies.setMode(doc, 'local'), refused('unsupported'));
   await assert.rejects(pc.copies.sync(doc, { answers: [{ path: 'a.txt', use: 'mine' }] }), refused('invalid_argument'));
 });

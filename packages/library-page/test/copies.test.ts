@@ -59,6 +59,11 @@ describe("a card's mark", () => {
     assert.equal(copyMarkOf(undefined, t), null);
   });
 
+  it('has the number of changes beside it', () => {
+    assert.equal(copyMarkOf(status('a', { state: 'changed', changes: 2 }), t)?.count, 2);
+    assert.equal(copyMarkOf(status('a', { state: 'conflict', changes: 1 }), t)?.count, undefined, 'a conflict is not a number of changes');
+  });
+
   it('says what waits and where', () => {
     assert.equal(copyMarkOf(status('a', { state: 'changed', changes: 1 }), t)?.text, '1 change not on Team site yet');
     assert.equal(copyMarkOf(status('a', { state: 'changed', changes: 3 }), t)?.text, '3 changes not on Team site yet');

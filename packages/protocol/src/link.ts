@@ -553,9 +553,10 @@ export interface LinkHello {
    * `agents: 1`: {@link LINK_ROUTES.agents} (whether the session of an artifact can be woken).
    * `sync: 1`: {@link LINK_ROUTES.changes}, `atomic` writes with `by`, change numbers and events per computer.
    * `stores: 1`: `atomic` writes take joined files of a doc or a workbook (`doc/`, `sheet/`).
+   * `here: 1`: its page of an artifact leads back to the computer the person came from (`WORK_HERE_PARAMS`).
    * `shared: 1`: a computer may keep a copy of an artifact someone else owns ({@link LinkManifest.role}).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; agents?: 1; share?: 1; folders?: 1; eventSocket?: 1; sync?: 1; stores?: 1; shared?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; agents?: 1; share?: 1; folders?: 1; eventSocket?: 1; sync?: 1; stores?: 1; shared?: 1; here?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**

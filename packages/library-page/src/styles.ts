@@ -452,6 +452,8 @@ export const PAGE_CSS = `
 .oa-shared{display:inline-flex;align-items:center;margin-right:6px;color:var(--oa-page-text-tertiary)}
 .oa-card .oa-shared{height:12px;vertical-align:-2px}
 .oa-shared[data-copy=problem]{color:var(--oa-set-warning)}
+.oa-copy-count{margin-left:2px;font-size:11px;font-variant-numeric:tabular-nums}
+.oa-live{display:inline-flex;align-items:center;gap:3px;height:16px;margin-right:6px;padding:0 6px;border-radius:8px;background:color-mix(in srgb,var(--oa-page-accent) 13%,transparent);color:var(--oa-page-accent);font-size:11px;line-height:16px;vertical-align:top;margin-top:1px}
 .oa-tool[data-busy=true] svg{animation:oa-spin 1s linear infinite}
 @media (prefers-reduced-motion:reduce){.oa-tool[data-busy=true] svg{animation:none}}
 .oa-list .oa-act{width:28px;height:28px;border:0;background:none}

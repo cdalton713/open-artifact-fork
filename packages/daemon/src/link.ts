@@ -1571,7 +1571,19 @@ export class LinkHub {
     return kept ? kept.features?.stores === 1 : this.remotes.get(name)?.stores === true;
   }
 
-  /** The same, asked again when it said so longer than `maxAgeMs` ago. */
+  /**
+   * Whether the site's page of an artifact leads back to this computer (`features.here`). A person waits for the answer:
+   * a site that was not asked yet since the start is asked for a moment only.
+   */
+  async leadsBack(name: string): Promise<boolean> {
+    try {
+      return (this.hellos.get(name)?.hello ?? (await this.hello(name, 0, 1_500))).features?.here === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The same as {@link offersStores}, asked again when it said so longer than `maxAgeMs` ago. */
   async takesStores(name: string, maxAgeMs: number): Promise<boolean> {
     return (await this.hello(name, maxAgeMs)).features?.stores === 1;
   }

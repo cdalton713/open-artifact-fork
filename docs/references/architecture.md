@@ -715,6 +715,20 @@ when its controller is released, another replaces it or the page reloads.
   `remote` alone does not mean "edited on the site": code that asks this asks `mode !== 'local'` (the view address, the
   redirect of `/a/<id>`, forwarded tool calls, comments, titles, data refresh, history), while sharing uses the remote in
   both modes and the address for other people is always the site's.
+  - *Which one the person sees* (`shell/components/ModeMark.tsx`): one mark beside the title with one menu, drawn by
+    `CopyStatus.tsx` on the daemon's page and by `SiteMode.tsx` on the site's (the owner's, with a computer linked or a
+    way back). A live artifact whose site is away says `offline` in its status and stays live; `notSent` says that Docs
+    and Sheets keep nothing written meanwhile.
+  - *The way back from the site's page* (`WORK_HERE_PARAMS`, protocol `work-here.ts`): the redirect of `/a/<id>` adds
+    the daemon's loopback origin and a key (`WorkHereKeys`: an HMAC with a secret of this run) to the site's address,
+    for the person's own artifact, a loopback `Host`, and a site whose `hello` says `features.here`. An Electron view
+    gets it only when its request has `open_artifacts_here=1`, as Desktop's have. The site keeps the two parameters
+    through its sign-in; its Shell remembers them for that user (`lib/work-here.ts`) and takes them off the address.
+    "Work on a local copy" waits until all is saved and goes to
+    `/a/<id>?open_artifacts_work=local&open_artifacts_here_key=<key>` on this computer: a small page
+    (`packages/daemon/src/work-here.ts`, never in a frame) that posts `artifacts.sync.mode`, says how it goes, and opens
+    the artifact. It starts by itself only with the right key, or in an app whose view ticket came with it; else it has
+    a button, as any web page can write such a link. The site never calls the daemon.
   - *Service* (`packages/daemon/src/replica/`, `Replicas` in `types.ts`): keeps the copy, decides when it syncs and
     syncs it. Everything else only calls it. `refusal` says why an artifact cannot be local: `site`, for a type whose files
     only its type server writes (`store: "doc"` or `"workbook"`: Docs, Sheets) on a site whose last `hello` did not say

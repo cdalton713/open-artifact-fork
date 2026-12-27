@@ -6,7 +6,7 @@
  * the Trash. Nobody else learns that it exists.
  */
 
-import { ARTIFACT_ID, SHELL_PARAMS, shellPath } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, SHELL_PARAMS, shellPath, withWorkHere, workHereOf } from '@openartifactsai/protocol';
 import { escapeHtml, htmlPage, pageLanguage, type PageSite } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
 import { KEEP_PLACE, KEEP_PLACE_SCRIPT } from '../auth/return-place.ts';
@@ -89,6 +89,14 @@ export async function inTrashPage(request: Request, title: string, site?: PageSi
   });
 }
 
+/** `path` with the way back to the person's computer the daemon put on the address (`work-here.ts`): a sign-in keeps it. */
+function keepsWayBack(request: Request, path: string): string {
+  const here = workHereOf(new URL(request.url).search);
+  if (!here || path === '/') return path;
+  const kept = new URL(withWorkHere(new URL(path, request.url).href, here));
+  return `${kept.pathname}${kept.search}`;
+}
+
 /** Registers `GET /` and `GET /a/:id` (a library folder's pages are `folder-page.ts`'s). */
 export function pageRoutes(router: Router<AppCtx>): void {
   router.get('/', async (request, ctx) => {
@@ -107,7 +115,7 @@ export function pageRoutes(router: Router<AppCtx>): void {
     const access = live(seen.access);
     if (!access) {
       // Anonymous: maybe signing in gives access. Everyone else: the same page whether or not it exists.
-      if (seen.principal.kind === 'anonymous') return signInRedirect(path);
+      if (seen.principal.kind === 'anonymous') return signInRedirect(keepsWayBack(request, path));
       // The owner of an artifact in the trash: say so (only to them).
       const person = personOf(seen.principal);
       const row = person && ARTIFACT_ID.test(id) ? await ctx.catalog.getArtifact(id) : undefined;

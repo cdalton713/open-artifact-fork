@@ -357,6 +357,9 @@ describe('navigation: the sites this computer is connected to', () => {
     assert.deepEqual(decideServer('https://oa.example.com/a/art_1?x', { allowlist }), { action: 'allow' });
     assert.deepEqual(decideServer('http://localhost:5100/auth/sign-in?return_to=%2F', { allowlist }), { action: 'allow' });
     assert.deepEqual(decideServer('http://127.0.0.1:4891/a/art_2', { allowlist }), { action: 'open-tab', id: 'art_2' });
+    // The way back to a local copy, with the key the daemon gave the site's page, or none.
+    assert.deepEqual(decideServer('http://127.0.0.1:4891/a/art_2?open_artifacts_work=local&open_artifacts_here_key=k1#s=2', { allowlist }), { action: 'open-tab', id: 'art_2', work: 'k1' });
+    assert.deepEqual(decideServer('http://127.0.0.1:4891/a/art_2?open_artifacts_work=local', { allowlist }), { action: 'open-tab', id: 'art_2', work: '' });
     assert.deepEqual(decideServer('http://127.0.0.1:4891/', { allowlist }), { action: 'home' });
     assert.deepEqual(decideServer('http://127.0.0.1:4891/types', { allowlist }), { action: 'block' });
     assert.deepEqual(decideServer('https://accounts.example.net/login', { allowlist }), { action: 'external', url: 'https://accounts.example.net/login' });

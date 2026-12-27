@@ -49,7 +49,7 @@ import { HOME_SCREEN_ATTRIBUTE, homeScreenInvitation, homeScreenStart } from './
 import { previewPlace, sharedPlace } from './place.ts';
 import { onSampleUsed, refreshUsage } from './usage-actions.ts';
 import { refreshShares, showSnapshotProgress } from './share-actions.ts';
-import { followCopy, readCopy } from './copy-actions.ts';
+import { copyInFront, followCopy, readCopy } from './copy-actions.ts';
 import { onSendProgress, onSendTargets } from './send-actions.ts';
 import { models as modelRoutes, modelsServed, onSiteModelEvent, siteModels, siteModelsLoaded } from '../lib/models-backend.ts';
 import { onSiteMediaEnded, onSiteMediaEvent } from '../lib/media-backend.ts';
@@ -1344,7 +1344,11 @@ export function startEvents(): () => void {
   const refreshSite = (): void => {
     if (useShell.getState().boot?.cloud) void refreshArtifact();
   };
-  const visible = (): void => { if (!document.hidden) refreshSite(); };
+  const visible = (): void => {
+    if (document.hidden) return;
+    refreshSite();
+    void copyInFront();
+  };
   document.addEventListener('visibilitychange', visible);
   window.addEventListener('online', refreshSite);
   const stop = subscribeLibraryEvents((event) => {

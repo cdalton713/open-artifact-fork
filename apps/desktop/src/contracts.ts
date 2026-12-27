@@ -176,6 +176,8 @@ export interface DesktopBridge {
   /** Puts an artifact tab at `index` among the artifact tabs (the home page not counted). */
   move(id: string, index: number): Promise<boolean>;
   close(id: string): Promise<boolean>;
+  /** Makes the artifact of a tab on its site's page a local copy, in the tab. */
+  workLocal(id: string): Promise<boolean>;
   reload(id: string): Promise<boolean>;
   back(): Promise<boolean>;
   forward(): Promise<boolean>;
@@ -346,6 +348,7 @@ export interface DesktopIpc {
   'desktop:select': DesktopBridge['select'];
   'desktop:move': DesktopBridge['move'];
   'desktop:close': DesktopBridge['close'];
+  'desktop:work-local': DesktopBridge['workLocal'];
   'desktop:reload': DesktopBridge['reload'];
   'desktop:back': DesktopBridge['back'];
   'desktop:forward': DesktopBridge['forward'];

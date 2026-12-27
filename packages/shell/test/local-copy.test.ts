@@ -12,6 +12,7 @@ import {
   choicesOf,
   conflictName,
   conflictSaid,
+  copyCount,
   copyLine,
   copyNote,
   copyProblem,
@@ -22,7 +23,6 @@ import {
   liveOnly,
   offersCopy,
   shownState,
-  showsCopy,
   syncEnded,
   undecided,
   withAnswer,
@@ -83,11 +83,20 @@ test('a sync the person asked for shows at once, before the daemon says so', () 
   assert.equal(line({ state: 'changed', changes: 2 }, 'sync'), 'Syncing…');
 });
 
-test('the bar has a status for a local copy, and for one that is live for a while', () => {
-  assert.equal(showsCopy(null), false);
-  assert.equal(showsCopy(status()), true);
-  assert.equal(showsCopy(status({ mode: 'live' })), false);
-  assert.equal(showsCopy(status({ mode: 'live', returnsToLocal: true })), true);
+test('a narrow bar keeps the number: conflicts first, then changes that wait, and none for live work', () => {
+  assert.equal(copyCount(status()), null);
+  assert.equal(copyCount(status({ state: 'changed', changes: 3 })), 3);
+  assert.equal(copyCount(status({ state: 'conflict', changes: 3, conflicts: [conflict('a.html')] })), 1);
+  assert.equal(copyCount(status({ mode: 'live', state: 'changed', changes: 3 })), null);
+});
+
+test('live work says it is connected, or what is wrong; never a number of changes', () => {
+  const live = { mode: 'live' as const };
+  assert.equal(line(live), 'connected to Team site');
+  assert.equal(line({ ...live, state: 'changed', changes: 2 }), 'connected to Team site');
+  assert.equal(line({ ...live, state: 'offline' }), 'can’t reach Team site');
+  assert.equal(line({ ...live, state: 'signed_out' }), 'sign in to sync');
+  assert.match(say(copyNote(status(live)))!, /^Your changes go straight to Team site/);
 });
 
 test('a problem says why and what to do', () => {

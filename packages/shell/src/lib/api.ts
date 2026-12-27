@@ -258,7 +258,7 @@ export interface LibraryApi {
    */
   publish(id: string, remote: string, options?: { data?: boolean }): Promise<PublishResult>;
   /** `GET artifacts.sync?id=`: where this computer's copy of a published artifact stands; `not_found` when it is not published. */
-  syncStatus(id: string): Promise<ReplicaStatus>;
+  syncStatus(id: string, options?: { front?: boolean }): Promise<ReplicaStatus>;
   /** `POST artifacts.sync`: syncs it now, first settling the conflicts answered. */
   syncNow(id: string, answers?: ConflictAnswer[]): Promise<ReplicaSyncResult>;
   /** `POST artifacts.sync.mode`: works on it live, or on a local copy. */
@@ -562,7 +562,7 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     connectWait: (name, ms) => call<ConnectWait>('remotes.add.wait', { body: { name, ms } }),
     publish: (id, remote, options = {}) => call<PublishResult>('artifacts.publish', { body: { id, remote, ...(options.data ? { data: true } : {}) } }),
     unpublish: (id) => call<{ url: string; id: string; view_url: string }>('artifacts.unpublish', { body: { id } }),
-    syncStatus: (id) => call<ReplicaStatus>(REPLICA_ROUTES.status, { query: { id } }),
+    syncStatus: (id, options) => call<ReplicaStatus>(REPLICA_ROUTES.status, { query: { id, ...(options?.front ? { front: '1' } : {}) } }),
     syncNow: (id, answers) => call<ReplicaSyncResult>(REPLICA_ROUTES.sync, { body: { id, ...(answers?.length ? { answers } : {}) } }),
     syncMode: (id, mode) => call<ReplicaStatus>(REPLICA_ROUTES.mode, { body: { id, mode } }),
     syncVersion: (id, path, side) => call<ReplicaVersionText>(REPLICA_ROUTES.version, { query: { id, path, side } }),

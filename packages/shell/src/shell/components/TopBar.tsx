@@ -24,6 +24,7 @@ import { Peers } from './Peers.tsx';
 import { SharePanel } from './SharePanel.tsx';
 import { CommentsButton } from './CommentsButton.tsx';
 import { CopyStatus } from './CopyStatus.tsx';
+import { SiteMode } from './SiteMode.tsx';
 import { TitleMenu } from './TitleMenu.tsx';
 import { TranslateButton } from './TranslateButton.tsx';
 import { AiBadge } from './AiBadge.tsx';
@@ -239,7 +240,7 @@ export function TopBar() {
         {bar.title === 'snapshot-menu' ? <SnapshotTitleMenu title={title ?? ''} />
           : bar.title === 'text' ? <span {...(bar.snapshot && { title, 'data-shell-title': '' })} className={cn('truncate font-medium', bar.snapshot && 'min-w-0 px-2')}>{title}</span>
           : <TitleMenu />}
-        {bar.copy ? <CopyStatus /> : null}
+        {bar.copy ? <CopyStatus /> : bar.siteMode ? <SiteMode /> : null}
         {bar.working ? <Working /> : null}
         {bar.saveState ? <SaveState /> : null}
         {bar.readOnlyMark ? <SnapshotReadOnly /> : null}

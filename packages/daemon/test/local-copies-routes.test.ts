@@ -24,8 +24,12 @@ import {
   REPLICA_TEXT_BYTES,
   SHARES_ROUTES,
   SITES_ROUTES,
+  WORK_HERE_PARAMS,
   artifactUrl,
   sharingOf,
+  withoutWorkHere,
+  workHereOf,
+  workLocalAddress,
   type ArtifactView,
   type DaemonState,
   type LibraryEvent,
@@ -287,6 +291,76 @@ test('a local copy opens here; an artifact edited on its site opens there', asyn
   }
 });
 
+/** A page of the daemon, as a browser asks for it. */
+const visit = async (path: string, headers: Record<string, string> = {}): Promise<{ status: number; to: string | null; csp: string | null; text: string }> => {
+  const answer = await fetch(new URL(path, state.url), { redirect: 'manual', headers });
+  return { status: answer.status, to: answer.headers.get('location'), csp: answer.headers.get('content-security-policy'), text: await answer.text() };
+};
+/** What the switch page starts with. */
+const switchData = (html: string): Record<string, any> | null => {
+  const found = /<script type="application\/json" id="data">(.*?)<\/script>/.exec(html)?.[1];
+  return found ? JSON.parse(found) : null;
+};
+
+test('the site’s page is told the way back here: to a browser on this computer, for the person’s own, by a site that takes it', async () => {
+  const id = publishedCopy(daemon.store, 'Way back', { type: 'card', mode: 'live' });
+  const theirs = publishedCopy(daemon.store, 'Theirs', { type: 'card', mode: 'live' });
+  const record = daemon.store.require(theirs);
+  daemon.store.update(theirs, { remote: { ...record.remote!, owner: { name: 'Bob' }, role: 'editor' } });
+  const { reachable, leadsBack } = daemon.link;
+  let takes = true;
+  daemon.link.reachable = () => true;
+  daemon.link.leadsBack = async () => takes;
+  try {
+    const there = new URL((await visit(`/a/${id}`)).to!);
+    assert.equal(withoutWorkHere(there.href), siteUrl(id));
+    const here = workHereOf(there.search)!;
+    assert.equal(here.origin, new URL(state.url).origin);
+    assert.match(here.key, /^[\w-]{32}$/);
+    assert.notEqual(workHereOf(new URL((await visit(`/a/${publishedCopy(daemon.store, 'Another', { type: 'card', mode: 'live' })}`)).to!).search)!.key, here.key, 'one key for two artifacts');
+    assert.equal((await visit(`/a/${theirs}`)).to, siteUrl(theirs), 'someone else’s cannot be made a copy from there');
+    // An app's Electron view that does not say it can follow the way back would only be sent to the site again.
+    const electron = { 'User-Agent': 'Mozilla/5.0 Chrome/140.0 Electron/38.0.0 Safari/537.36' };
+    assert.equal((await visit(`/a/${id}`, electron)).to, siteUrl(id));
+    assert.ok(workHereOf(new URL((await visit(`/a/${id}?${WORK_HERE_PARAMS.here}=1`, electron)).to!).search));
+    takes = false;
+    assert.equal((await visit(`/a/${id}`)).to, siteUrl(id), 'an older site would leave it on the address');
+  } finally {
+    Object.assign(daemon.link, { reachable, leadsBack });
+  }
+});
+
+test('the page that makes it a local copy starts by itself only with the key, and no page can be around it', async () => {
+  const id = publishedCopy(daemon.store, 'Back <b>here</b>', { type: 'card', mode: 'live' });
+  const { reachable, leadsBack } = daemon.link;
+  daemon.link.reachable = () => true;
+  daemon.link.leadsBack = async () => true;
+  try {
+    const here = workHereOf(new URL((await visit(`/a/${id}`)).to!).search)!;
+    const path = (key: string): string => workLocalAddress(id, { ...here, key }).slice(here.origin.length);
+    const right = await visit(path(here.key));
+    assert.equal(right.status, 200);
+    assert.deepEqual([switchData(right.text)!.goes, switchData(right.text)!.local], [true, false]);
+    assert.match(right.csp!, /frame-ancestors 'none'/);
+    assert.match(right.csp!, /script-src 'nonce-/);
+    assert.ok(!right.text.includes('<b>here'), 'the title is text');
+    for (const key of ['', 'wrong', `${here.key}x`, here.key.toLowerCase()]) assert.equal(switchData((await visit(path(key))).text)!.goes, false, key);
+    assert.match((await visit(path(''), { 'Accept-Language': 'zh-CN,zh;q=0.9' })).text, /改用本机副本？/);
+    assert.deepEqual(replicas.modes, [], 'looking at the page changed something');
+    // A copy already: it is synced before it is shown, as the person may have changed it on the site a moment ago.
+    const copy = publishedCopy(daemon.store, 'A copy', { type: 'card' });
+    assert.equal(switchData((await visit(`/a/${copy}?${WORK_HERE_PARAMS.work}=local`)).text)!.local, true);
+    // One this computer does not have, and one that is not published any more.
+    const none = await visit(`/a/art_notherenothere?${WORK_HERE_PARAMS.work}=local`);
+    assert.deepEqual([none.status, switchData(none.text)], [200, null]);
+    assert.match(none.text, /Not on this computer/);
+    const plain = daemon.store.create({ type: 'card', title: 'Here only', root: tempDir() }).id;
+    assert.equal(switchData((await visit(`/a/${plain}?${WORK_HERE_PARAMS.work}=local`)).text), null, 'an artifact of this computer just opens');
+  } finally {
+    Object.assign(daemon.link, { reachable, leadsBack });
+  }
+});
+
 // ---- what the service is told --------------------------------------------------------------------------------------
 
 test('the service hears of an artifact the Shell boots, and of one a session works on, once a turn', async () => {
@@ -312,6 +386,14 @@ test('the service hears of an artifact the Shell boots, and of one a session wor
   await api(state, 'hook', { event: 'Stop', harness: caller.harness, session: caller.session, workspace: caller.workspace });
   assert.deepEqual(replicas.calls, [], 'a turn that did not touch it');
   await tool({ action: 'read', url: artifactUrl(id) });
+  assert.deepEqual(replicas.calls, [`opened ${id}`]);
+});
+
+test('the page in front again counts as opened; a read of the status alone does not', async () => {
+  const id = publishedCopy(daemon.store, 'In front', { type: 'card' });
+  await call(REPLICA_ROUTES.status, undefined, { id });
+  assert.deepEqual(replicas.calls, []);
+  assert.equal((await call<ReplicaStatus>(REPLICA_ROUTES.status, undefined, { id, front: '1' })).id, id);
   assert.deepEqual(replicas.calls, [`opened ${id}`]);
 });
 

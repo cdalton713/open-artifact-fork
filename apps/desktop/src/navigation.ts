@@ -1,6 +1,7 @@
+import { WORK_HERE_PARAMS } from '@openartifactsai/protocol';
 import { LEGACY_SCHEME } from './legacy.ts';
 import { onThisComputer } from './offline.ts';
-export type NavigationDecision = { action: 'allow' | 'home' | 'block' } | { action: 'open-tab'; id: string } | { action: 'external'; url: string };
+export type NavigationDecision = { action: 'allow' | 'home' | 'block' } | { action: 'open-tab'; id: string; work?: string } | { action: 'external'; url: string };
 /**
  * Which addresses an artifact view may load, and what the app does with a top-level navigation in a view.
  *
@@ -124,6 +125,9 @@ export class OriginAllowlist {
   }
 }
 
+/** Whether an address is the daemon's page that makes an artifact a local copy (`workLocalAddress`). */
+export const worksLocal = (address: string) => parse(address)?.searchParams.get(WORK_HERE_PARAMS.work) === 'local';
+
 /** The artifact id of a Shell address (`/a/<id>`), or null. */
 export function shellArtifactId(address: string) {
   const url = parse(address);
@@ -159,14 +163,15 @@ export function decide(address: string, { allowlist, current }: { allowlist: Ori
 /**
  * What to do with a top-level navigation of a view showing a site's page (see the module comment): a site of
  * `setServers` stays; this computer's Shell of an artifact opens (or goes back to) its tab; the daemon's home is the home
- * tab; any other web address goes to the system browser.
+ * tab; any other web address goes to the system browser. `work`: the page asks for a local copy, with this key (`''`:
+ * none).
  */
 export function decideServer(address: string, { allowlist }: { allowlist: OriginAllowlist }): NavigationDecision {
   const url = parse(address);
   if (!url) return { action: 'block' };
   if (allowlist.allows(address)) {
     const id = shellArtifactId(address);
-    if (id) return { action: 'open-tab', id };
+    if (id) return { action: 'open-tab', id, ...(worksLocal(address) ? { work: url.searchParams.get(WORK_HERE_PARAMS.key) ?? '' } : {}) };
     if (url.pathname === '/' && allowlist.daemon && url.origin === allowlist.daemon) return { action: 'home' };
     return { action: 'block' };
   }

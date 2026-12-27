@@ -36,6 +36,7 @@ import { noticeInPage, startHostUsage } from './host-usage.ts';
 import { UsageNoticeBar } from './components/UsageNotice.tsx';
 import { UsagePanel } from './components/UsagePanel.tsx';
 import { snapshotOf } from './snapshot.ts';
+import { takeHere } from './site-mode.ts';
 import { exportAllowed, useShell } from './store.ts';
 import { useMayAsk } from './hooks.ts';
 
@@ -53,6 +54,7 @@ function Shell() {
   useLayoutEffect(() => {
     const params = new URLSearchParams(location.search);
     const store = useShell.getState();
+    takeHere();
     if (snapshotOf(store.boot)) return;
     if (store.boot && !store.boot.typeServer && !store.boot.cloud) {
       if (!embedded) takeOpening(window, store.boot.id);

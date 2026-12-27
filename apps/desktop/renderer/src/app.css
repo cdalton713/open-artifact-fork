@@ -324,6 +324,11 @@ button.section-head {
   color: var(--oa-page-text-caption);
   flex: none;
 }
+.tab-live {
+  display: inline-flex;
+  flex: none;
+  color: var(--oa-page-accent);
+}
 .tab-reload {
   border: 0;
   border-radius: 5px;

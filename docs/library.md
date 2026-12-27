@@ -84,14 +84,19 @@ From the top: the **New** tiles, the **Templates** shelf, then **Your artifacts*
 An artifact shared live to a site can be worked on as a [local copy](sharing.md#a-local-copy-on-your-computer) that syncs
 with the site. On the library page of your computer and in Desktop:
 
-- **A mark** on its card or row says when there is something to know: a cloud with an arrow, changes here that are not on
-  the site yet; a warning sign, both sides changed the same thing, this computer is signed out of the site, or the last
-  sync failed. Point at it to read which. Open the artifact to settle it. No mark: nothing waits here.
+- **Live editing** on a card or row: it opens on the site, and your changes go straight there. A card without it opens
+  on this computer.
+- **A mark** on a local copy's card or row says when there is something to know: a cloud with an arrow and a number, so
+  many changes here that are not on the site yet; a warning sign, both sides changed the same thing, this computer is
+  signed out of the site, or the last sync failed. Point at it to read which. Open the artifact to settle it. No mark:
+  nothing waits here.
 - **Sync all local copies**, the round arrow beside the search, syncs every one now and says how it went. It is there when
   you have a local copy.
 - **A card's menu** has **Sync now** and **Work live** for a local copy, and **Work on a local copy** for one you work on
   live. **Only live** there means that the site needs an update first, as some do for Docs and Sheets. Each time you
   open the menu the site is asked again, so once it was updated **Only live** goes away, at most 15 seconds later.
+- **In Desktop** the tab of an artifact you work on live has the same **Live editing** icon, and the tab's own menu has
+  the other way to work on it.
 - **Copy link** copies the address on the site, which other people can open.
 - **Someone else's artifact** of which you keep a copy has its owner's name on the card (**By Ada**). Its menu has **Sync
   now**, and **Open on** the site instead of **Work live**. While you may not edit it there, the cloud on the card says

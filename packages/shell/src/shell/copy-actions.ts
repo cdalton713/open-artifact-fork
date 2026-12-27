@@ -4,7 +4,7 @@
  * copy and live, and settles what both sides changed as the person asks. The local daemon's own Shell only.
  */
 
-import type { ConflictAnswer, ConflictChoice, ReplicaMode } from '@openartifactsai/protocol';
+import { shellPath, type ConflictAnswer, type ConflictChoice, type ReplicaMode } from '@openartifactsai/protocol';
 import { errorToast, toast } from '@openartifactsai/ui';
 import { ApiError, api, errorText } from '../lib/api.ts';
 import { t } from '../lib/i18n.ts';
@@ -12,6 +12,7 @@ import { answerRest, answersToSend, copyProblem, EMPTY_COPY, joinRequest, syncEn
 import { refreshArtifact } from './actions.ts';
 import { openExternal } from './bridge.ts';
 import { deliveryOf } from './model.ts';
+import { untilSaved } from './saved.ts';
 import { openCard, signInSite } from './share-actions.ts';
 import { snapshotOf } from './snapshot.ts';
 import { useShell } from './store.ts';
@@ -41,6 +42,13 @@ export async function readCopy(): Promise<void> {
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) update(id, (copy) => withRead(copy, null, since));
   }
+}
+
+/** The page is in front again: as if opened, so a copy that syncs by itself asks its site for news. */
+export async function copyInFront(): Promise<void> {
+  const id = servedId();
+  if (!id || useShell.getState().copy.status?.mode !== 'local') return;
+  await api.syncStatus(id, { front: true }).catch(() => undefined);
 }
 
 /** Reads it once the artifact is known to be published, again when that changes, and forgets it when it no longer is. */
@@ -90,10 +98,15 @@ export async function syncCopy(answers?: ConflictAnswer[]): Promise<boolean> {
   }
 }
 
-/** The site's page, where live work happens: in this tab, unless a host app shows the Shell and decides itself. */
-function goToSitePage(url: string): boolean {
+/**
+ * The site's page, where live work happens: in this tab, unless a host app shows the Shell and decides itself. By this
+ * daemon's own address, which leads there and tells the page the way back; the place shown stays.
+ */
+function goToSitePage(id: string): boolean {
   if (useShell.getState().host || window.top !== window) return false;
-  location.assign(url);
+  const here = shellPath(id);
+  if (location.pathname === here && !location.search) location.reload();
+  else location.assign(here + location.hash);
   return true;
 }
 
@@ -107,11 +120,18 @@ export async function workOn(mode: ReplicaMode): Promise<void> {
     return openConflicts();
   }
   update(id, (copy) => ({ ...copy, running: mode, failed: '', said: '' }));
+  // What is being typed goes up with the copy, and the page can be left.
+  if (mode === 'live' && !(await untilSaved())) {
+    const unsaved = t('siteModeUnsaved');
+    update(id, (copy) => ({ ...copy, running: null, failed: unsaved, said: unsaved }));
+    errorToast(unsaved);
+    return;
+  }
   try {
     const after = await api.syncMode(id, mode);
     const words = t(mode === 'live' ? 'localCopySaidLive' : 'localCopySaidLocal', { site: after.siteName });
     update(id, (copy) => ({ ...withAnswer(copy, after, seen), said: words }));
-    if (mode === 'live' && goToSitePage(after.url)) return;
+    if (mode === 'live' && goToSitePage(id)) return;
     toast.add({ title: words, ...(mode === 'live' ? { actionProps: { children: t('localCopyOpenSite', { site: after.siteName }), onClick: () => openExternal(after.url) } } : {}) });
   } catch (error) {
     const settle = error instanceof ApiError && error.code === 'conflict';

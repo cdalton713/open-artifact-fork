@@ -416,6 +416,13 @@ export class EmbedViews {
     return { key: view.key, session: view.session };
   }
 
+  /** Whether `id` is a ticket for artifact `artifactId` that no page took yet: an adapter got it to show the artifact. */
+  waits(id: string | null, artifactId: string): boolean {
+    this.sweep();
+    const view = id ? this.views.get(id) : undefined;
+    return !!view && view.key === null && view.artifactId === artifactId;
+  }
+
   /** The Shell's stream of view `id` closed: it may come back with its key for a while. */
   detach(id: string, sink: ViewSink): void {
     const view = this.views.get(id);

@@ -32,6 +32,8 @@ export function ownerWords({ published }: Pick<PageArtifact, 'published'>, t: Tr
 export interface CopyMark {
   kind: 'waiting' | 'problem';
   text: string;
+  /** How many changes wait, beside the mark. */
+  count?: number;
 }
 
 /** The mark of a copy that has something to say; null when nothing here waits (a site that has something newer syncs as it opens). */
@@ -51,7 +53,7 @@ export function copyMarkOf(status: ReplicaStatus | undefined, t: Translate): Cop
       return { kind: 'waiting', text: status.changes === 1 ? t('copy.markStaysOne', { site }) : t('copy.markStays', { site, count: String(status.changes) }) };
     default:
       if (status.changes <= 0) return null;
-      return { kind: 'waiting', text: status.changes === 1 ? t('copy.markWaitingOne', { site }) : t('copy.markWaiting', { site, count: String(status.changes) }) };
+      return { kind: 'waiting', text: status.changes === 1 ? t('copy.markWaitingOne', { site }) : t('copy.markWaiting', { site, count: String(status.changes) }), count: status.changes };
   }
 }
 

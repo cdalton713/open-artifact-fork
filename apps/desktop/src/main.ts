@@ -594,6 +594,7 @@ async function start() {
     },
     onChange: send,
     openExternal,
+    onWorkedHere: (id) => publishedTo.set(id, null),
     onSavedFile: (path, id) => {
       log(`saved_file from ${id}`);
       downloads.fromShell(path);
@@ -784,17 +785,24 @@ async function start() {
    * An open tab whose artifact is edited elsewhere now: on a site that can be reached (just published, or worked on live),
    * its page there; on a local copy again, its page here.
    */
-  const followPublishing = async (id: string) => {
-    const was = publishedTo.get(id) ?? null;
+  const followNow = async (id: string) => {
     try {
       const record = await library.record(id);
       const now = editedOn(record);
+      const was = publishedTo.get(id) ?? null;
       publishedTo.set(id, now);
       if (record?.remote && !now) tabs.followLocal(id);
       if (now && now !== was && servers.remotes.some((remote) => remote.name === now && remote.reachable)) await tabs.followPublished(id);
     } catch (error) {
       log(`artifact ${id}: ${errorInfo(error).message ?? error}`);
     }
+  };
+  /** One change after the other: two at once would both compare with what was before the first. */
+  const following = new Map<string, Promise<void>>();
+  const followPublishing = (id: string) => {
+    const next = (following.get(id) ?? Promise.resolve()).then(() => followNow(id));
+    following.set(id, next);
+    void next.then(() => following.get(id) === next && following.delete(id));
   };
   const openTab = async (ref: string) => {
     const id = await tabs.open(ref);
@@ -967,6 +975,7 @@ async function start() {
     }
   });
   handle('desktop:select', (id) => tabs.select(String(id)));
+  handle('desktop:work-local', (id) => tabs.workLocal(String(id)));
   handle('desktop:move', (id, index) => tabs.move(String(id), Number(index)));
   handle('desktop:close', (id) => (id === HOME_TAB ? false : requestClose(String(id))));
   // The person's Reload of a tab kept as it was (`stale`): its unsaved work, which can no longer be saved, is let go
@@ -1157,7 +1166,11 @@ async function start() {
   answer('library:import-link', (url) => library.importLink(linkArg(url)));
   answer('library:copies.status', (id) => library.copies.status(idArg(id)));
   answer('library:copies.sync', (id) => library.copies.sync(idArg(id)));
-  answer('library:copies.mode', (id, mode) => library.copies.mode(idArg(id), mode === 'local' ? 'local' : 'live'));
+  answer('library:copies.mode', async (id, mode) => {
+    // What is being typed in its page here belongs to the copy: it goes up with it.
+    if (mode !== 'local') await tabs.untilSaved(idArg(id));
+    return library.copies.mode(idArg(id), mode === 'local' ? 'local' : 'live');
+  });
   answer('library:design-default', (id, on) => library.designDefault(idArg(id), on === true));
   answer('library:create', async (request) => {
     // `folderId`: the library folder the page shows, which the new artifact is filed in (its files go where they would).

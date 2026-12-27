@@ -219,6 +219,8 @@
   "copy.markStaysOne": "1 alteração fica aqui: agora você não pode editar em {site}",
   "copy.markStays": "{count} alterações ficam aqui: agora você não pode editar em {site}",
   "copy.someoneElses": "De outra pessoa",
+  "copy.isLive": "Edição ao vivo",
+  "copy.isLiveHint": "Abre em {site}. Suas alterações vão direto para lá.",
   "copy.sync": "Sincronizar agora",
   "copy.syncAll": "Sincronizar todas as cópias locais",
   "copy.syncing": "Sincronizando…",

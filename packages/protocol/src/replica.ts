@@ -97,6 +97,8 @@ export interface ReplicaStatus {
   role?: ShareRole;
   /** `read_only`: the site does not let the person download it either, so nothing comes from there. */
   noDownload?: true;
+  /** Live, and the site cannot be reached: what is written here now is not sent once it can (Docs and Sheets). */
+  notSent?: true;
   /** Why the last sync failed, in English, with its code; `null` when it did not. `not_editor`: `read_only`, no failure. */
   error: { code: RemoteErrorCode; message: string } | null;
   /** `sharing.sync`: whether syncs start by themselves. */
@@ -159,6 +161,8 @@ export const REPLICA_ROUTES = {
   /**
    * `GET ?id=` → {@link ReplicaStatus}; 404 `not_found` for an artifact that is not published. Asks the site nothing, but
    * for one it would answer `localRefusal: 'site'` for: that site may have been updated, so it is asked first, for a moment.
+   * `&front=1`: the artifact's page is in front again, which counts as opening it (a local copy that syncs by itself asks
+   * its site for news then).
    */
   status: 'artifacts.sync',
   /** `POST {id, answers?}` → {@link ReplicaSyncResult}: syncs now, first applying the {@link ConflictAnswer}s given. */
