@@ -3358,6 +3358,9 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     const byId = id => `document.querySelector('#wb-${id}')`;
     const said = text => `[...document.querySelectorAll('[aria-live], [data-toast]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
     const element = id => `window.__openArtifactsWhiteboard.elements(['${id}'])[0]`;
+    // Two presses on one spot within 500 ms are a double click, which opens a note for typing. A case that means two
+    // separate presses waits longer than that: whether its own steps take longer depends on how busy the computer is.
+    const pastDoubleClick = () => new Promise(resolve => setTimeout(resolve, 600));
 
     before(async () => {
       board = tmpDir('whiteboard-type-in');
@@ -3427,6 +3430,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         assert.equal(await p.evaluate(`${element('second')}?.text`), 'Second');
         await p.press('Escape');
 
+        await pastDoubleClick();
         await p.click(...await centreOf('second'));
         assert.ok(await p.waitFor(`${selection} === '["second"]'`, 5000));
         // A click on the note while it is still selected opens it for typing: end that, keeping it selected.
@@ -3437,6 +3441,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await p.press('z', mod);
         assert.ok(await p.waitFor(`${byId('second')} && ${selection} === '["second"]'`, 5000), `undoing the delete selects the note again: ${await p.evaluate(selection)}`);
 
+        await pastDoubleClick();
         const from = await centreOf('second');
         await p.dragMouse(from, [from[0] + 37, from[1] + 211]);
         assert.ok(await p.waitFor(`${element('second')}?.y > 100`, 5000), 'the note moved');
