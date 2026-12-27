@@ -8,6 +8,38 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.39.0] - 2026-12-27
+
+An artifact you published says whether you are editing it live or in a local copy and switches between the two in one press, your agent can put a doc in your WeChat drafts by itself, and wide Mermaid diagrams can be read, zoomed and moved.
+
+### Added
+
+- Local copies: beside the title, **Local copy** or **Live editing** says how you are working on a published artifact, at the same place on your computer’s page and on the site’s. Its menu switches between the two; both ways wait until the page has saved, and coming back from the site brings the newest version and opens it at the same place. **Sync** is a button of its own that stands out when there is something to send or bring, and becomes **Settle** or **Sign in** when that is the next step. The library and the tabs of Open Artifacts Desktop mark what is live. The site has to be updated for its page to show this. See [docs/sharing.md](docs/sharing.md#a-local-copy-on-your-computer).
+- Docs: ask your agent to put a doc in your WeChat drafts, with its cover, author, summary and comment settings. It may do so whatever the agent permissions are, once you set the account up; publishing stays yours. **Only followers can comment** is a new setting. See [docs/send.md](docs/send.md#ask-your-agent-to-send-it).
+- Docs: **Let agents send here** lets agents send to one target, such as Feishu, Google Docs or a program of yours, without allowing them to share. It is off until you turn it on.
+- Docs: **View larger** on a Mermaid diagram opens it over the page to zoom and move, also in Viewing and on a phone ([#223](https://github.com/openartifactsai/open-artifacts/issues/223), thanks [@YIDAISZ](https://github.com/YIDAISZ)).
+- Templates: a card says which types the template makes, its license when that is not MIT, and its installs. Its details list version, license, author, source and what the start form asks, and **Copy prompt** is on the card, in the quick look, in the details and beside **Start**. See [docs/library.md](docs/library.md).
+
+### Changed
+
+- Docs: a wide Mermaid diagram reaches into the right margin, and scrolls sideways where its words would otherwise be too small to read.
+- Docs on a phone: the toolbar for selected words is a strip above the keyboard with **Comment** always in reach, clear of the system’s own menu. On a tablet it floats further from the words ([#222](https://github.com/openartifactsai/open-artifacts/issues/222), thanks [@julee](https://github.com/julee)).
+- Start form: **Make it as** starts on Auto, so the agent chooses what to make a template as unless you pick. Agents ask only for what a template requires, and settle the rest from your material.
+
+### Fixed
+
+- Comments: marks you draw while a comment is being sent stay. They were cleared with the comment’s own marks.
+- Comments: a Claude Code session that used an artifact in the last 24 hours can be picked under **Send to**, also when another session owns the artifact.
+- Sites: a page left open for more than 12 hours says that it no longer gets updates and offers **Reload**. It kept asking the site and said nothing.
+- Sites: **Only live** goes from a doc’s or a sheet’s menu once its site was updated.
+- Docs on a phone: a new comment opens above the keyboard, not behind it.
+- Desktop: with **Update all** on the Agent plugins page, each row says it is updated as soon as it is.
+
+### Integrators
+
+- `GET /api/open-artifacts.harnesses`: an entry of `recent` can have `running`, a session in a turn that used an artifact in the last 24 hours and whose app’s hook takes the messages as the turn ends. `recent` now also has every session that is `waiting` or `running`, of an app without a `nudge` too, and `artifacts.assign` takes them without running a nudge. See [docs/spec/harness-api.md](docs/spec/harness-api.md).
+- `open-artifacts send targets set <name> --agent-may-send on` lets agents send to a program of yours. See [docs/integrating/send-program.md](docs/integrating/send-program.md).
+
 ## [0.38.1] - 2026-12-27
 
 Reading a doc in Viewing keeps its outline and your place, also on a phone, and your agent can answer and close a comment you ask it about in the conversation.
@@ -2008,6 +2040,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.39.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.37.1...v0.38.0
 [0.37.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.37.0...v0.37.1
