@@ -335,8 +335,9 @@ test('a site that is updated: whoever asks for the status hears it at once, and 
   host.stores = true;
   assert.equal(pc.status(plan).localRefusal, 'site', 'what it said last');
   assert.equal((await pc.copies.statusNow(plan))?.localRefusal, null);
-  await until(() => said.has(notes));
-  assert.deepEqual([said.get(plan), said.get(notes), said.has(deck)], [null, null, false]);
+  // A page may still hear what was so before, and then the news.
+  await until(() => said.get(plan) === null && said.get(notes) === null);
+  assert.equal(said.has(deck), false);
 
   // Nothing to find out: the site is not asked.
   const asked = host.count('hello');
