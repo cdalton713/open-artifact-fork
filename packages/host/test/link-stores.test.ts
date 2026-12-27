@@ -157,7 +157,7 @@ describe('a joined store pushed to a Node site', () => {
     const events = new HostEvents();
     events.on('artifact-touched', (payload) => void touched.push(payload));
     const presence = createLinkPresence({ onChange: () => undefined });
-    rooms = await createRooms({ config, catalog, dataDir: join(dir, 'data'), assetsDir: assets, events, linkPresence: presence, changeWatch: { settleMs: 60, lookMs: 150 }, log: (line) => void logged.push(line) });
+    rooms = await createRooms({ config, catalog, dataDir: join(dir, 'data'), assetsDir: assets, events, linkPresence: presence, changeWatch: { settleMs: 60, lookMs: 150, rest: 0 }, log: (line) => void logged.push(line) });
     route = dispatchByHost({ rooms, app: (_req, res) => res.writeHead(404).end('app') });
     // Every way from the Link routes to an artifact's folder or room.
     const counted = <T extends object>(target: T): T =>

@@ -81,8 +81,8 @@ export interface RoomsOptions {
   idleCloseMs?: number;
   /** `TypeServerOptions.systemSettleMs` (tests). */
   systemSettleMs?: number;
-  /** `ChangeWatchOptions.settleMs` and `lookMs` (tests). */
-  changeWatch?: { settleMs?: number; lookMs?: number };
+  /** `ChangeWatchOptions.settleMs`, `lookMs` and `rest` (tests). */
+  changeWatch?: { settleMs?: number; lookMs?: number; rest?: number };
   /**
    * The frame engine's types and the pages' network (`frames.ts`): `page` artifacts run on the frame core. Absent or
    * null: no page artifact runs here (one domain for both origins, `OA_CONTENT_SAME_SITE`, or a test without them).

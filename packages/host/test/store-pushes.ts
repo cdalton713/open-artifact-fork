@@ -166,7 +166,7 @@ export const push = (site: Pick<PushSite, 'link'>, writes: Json[], more: Json = 
 /** The site once what was written by other means has its number: then only a push gives a new one. */
 export async function settled(site: PushSite): Promise<{ title: string; change: number }> {
   let last = await site.row();
-  for (let quiet = 0; quiet < 3; ) {
+  for (let quiet = 0; quiet < 5; ) {
     await sleep(100);
     const now = await site.row();
     quiet = now.change === last.change ? quiet + 1 : 0;
@@ -353,7 +353,9 @@ export const STORE_PUSHES: PushCase[] = [
       await kind.write(both.home, `home ${round};`);
       const { files, writes } = await joined(host, kind, both);
       assert.ok(writes.length > 0);
-      const [answer] = await Promise.all([push(site, writes), sleep(round % 4).then(() => kind.type_(site, `page ${round};`))]);
+      const pushed = push(site, writes);
+      // Every fourth time after the push: on a slow disk the page is always first otherwise.
+      const [answer] = await Promise.all([pushed, (round % 4 === 3 ? pushed : sleep(round % 4)).then(() => kind.type_(site, `page ${round};`))]);
       said.push(`home ${round};`, `page ${round};`);
       if (!ok(answer).refused) {
         taken++;

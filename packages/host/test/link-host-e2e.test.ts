@@ -166,7 +166,7 @@ describe('Link on a Node host, end to end', () => {
     const events = new HostEvents();
     events.on('agent-changed', ({ userId }) => agentChanges.push(userId));
     presence = createLinkPresence({ onChange: (userId) => events.emit('agent-changed', { userId }) });
-    rooms = await createRooms({ config, catalog, dataDir, assetsDir: assets, events, linkPresence: presence, changeWatch: { settleMs: 50, lookMs: 200 }, log: () => undefined });
+    rooms = await createRooms({ config, catalog, dataDir, assetsDir: assets, events, linkPresence: presence, changeWatch: { settleMs: 50, lookMs: 200, rest: 0 }, log: () => undefined });
     const services = nodeServices({ catalog, config, rooms, events, uiDir, linkOnline: (userId) => presence.online(userId) });
     const linkServices = nodeLinkServices({ rooms, catalog, events, presence, archive: services.archive, version: HOST_VERSION });
     stopLink = linkServices.stop;

@@ -187,7 +187,7 @@ describe('rooms', () => {
 
     events.on('outbox', (payload) => (heard.outbox ??= []).push(payload));
     events.on('artifact-touched', (payload) => (heard['artifact-touched'] ??= []).push(payload));
-    rooms = await createRooms({ config, catalog, dataDir: join(dir, 'data'), assetsDir: assets, events, linkPresence: { online: (id) => online.has(id) }, systemSettleMs: 50, changeWatch: { settleMs: 60, lookMs: 150 }, log: (line) => void logged.push(line) });
+    rooms = await createRooms({ config, catalog, dataDir: join(dir, 'data'), assetsDir: assets, events, linkPresence: { online: (id) => online.has(id) }, systemSettleMs: 50, changeWatch: { settleMs: 60, lookMs: 150, rest: 0 }, log: (line) => void logged.push(line) });
     route = dispatchByHost({ rooms, app: (_req, res) => res.writeHead(404).end('app') });
 
     board = await catalog.createArtifact({ type: 'whiteboard', title: 'Retro', ownerUser: ada.id, generalAccess: 'link' });

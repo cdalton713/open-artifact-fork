@@ -51,6 +51,8 @@ export interface ChangeWatchOptions {
   now?: () => Date;
   settleMs?: number;
   lookMs?: number;
+  /** {@link REST}. */
+  rest?: number;
 }
 
 export interface ChangeWatch {
@@ -82,6 +84,7 @@ export function createChangeWatch(options: ChangeWatchOptions): ChangeWatch {
   const now = options.now ?? (() => new Date());
   const settleMs = options.settleMs ?? SETTLE_MS;
   const lookMs = options.lookMs ?? LOOK_MS;
+  const rest = options.rest ?? REST;
   const listFile = join(dataDir, 'watched-artifacts.txt');
   /** What the host before this one was watching when it ended, while it is looked at. */
   const leftFile = join(dataDir, 'watched-artifacts.last.txt');
@@ -194,7 +197,7 @@ export function createChangeWatch(options: ChangeWatchOptions): ChangeWatch {
       failed(id);
       throw error;
     } finally {
-      if (openIds.has(id)) restUntil.set(id, Date.now() + (Date.now() - started) * REST);
+      if (openIds.has(id)) restUntil.set(id, Date.now() + (Date.now() - started) * rest);
     }
   };
 

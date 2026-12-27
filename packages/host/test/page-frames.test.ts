@@ -270,7 +270,7 @@ describe('page artifacts on the site', () => {
       events,
       linkPresence: { online: () => false },
       frames: { types: nodeFrameTypes({ typesDir: TYPES_DIR, clientDir: client }), network: 'self' },
-      changeWatch: { settleMs: 60, lookMs: 150 },
+      changeWatch: { settleMs: 60, lookMs: 150, rest: 0 },
     });
     route = dispatchByHost({ rooms, app: (_req, res) => res.writeHead(404).end('app') });
 

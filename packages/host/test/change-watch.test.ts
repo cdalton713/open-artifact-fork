@@ -57,6 +57,8 @@ describe('the look for changes', () => {
       log: (line) => void logged.push(line),
       settleMs: 20,
       lookMs: 40,
+      // A slow disk's looks would rest for seconds.
+      rest: 0,
       ...options,
     });
     watches.push(made);
@@ -178,7 +180,8 @@ describe('the look for changes', () => {
   });
 
   it('looks a last time at an artifact that closed, and at all of them when it stops', async () => {
-    const made = watch({ settleMs: 1e8, lookMs: 60 });
+    // Longer than a slow disk's first look: a round during it would leave the next look to `settleMs`.
+    const made = watch({ settleMs: 1e8, lookMs: 600 });
     await opened(made, A);
     await put(A, 'project/a.html', 'last words');
     open.delete(A);
