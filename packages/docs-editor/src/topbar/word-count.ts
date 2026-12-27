@@ -2,7 +2,7 @@
  * How many words and characters the open tab holds, and how many of them are selected, as the More menu tells it.
  *
  * Counted as the page reads: a proposed insertion is not in the text yet, a block drawn as a picture (a diagram, a
- * formula, a table drawn from CSV) has no words of its own, and a chip counts as the words it shows. Words are told
+ * formula, a table drawn from CSV) has no words of its own, nor has a formula in the text, and a chip counts as the words it shows. Words are told
  * apart by spaces and dashes; Chinese, Japanese, Thai and the other scripts written without spaces are split into
  * words by the browser's word segmenter. Characters are what a reader sees as one (an emoji with its modifiers is
  * one); line breaks are not characters. Pure.
@@ -11,6 +11,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorState } from 'prosemirror-state';
 import { uiFormat, uiLocale } from '@openartifactsai/ui/language';
 import { liveKind } from '../code/languages.ts';
+import { formulasInBlock } from '../formula/formulas.ts';
 import { isBreakNode, schema } from '../editor/schema.ts';
 
 export interface TextCount {
@@ -102,8 +103,14 @@ export function countDoc(doc: PMNode, spans: readonly Span[], chipText: ChipText
   const skip = (node: PMNode, pos: number) => {
     if (!selectedSkipped && (node.isInline || node.textContent !== '') && overlaps(selecting, pos, pos + node.nodeSize)) selectedSkipped = true;
   };
+  let formulas: readonly Span[] = [];
   doc.descendants((node, pos) => {
     if (proposed(node)) {
+      skip(node, pos);
+      return false;
+    }
+    if (node.isTextblock) formulas = formulasInBlock(node).map(({ from, to }) => ({ from: pos + 1 + from, to: pos + 1 + to }));
+    else if (node.isText && overlaps(formulas, pos, pos + node.nodeSize)) {
       skip(node, pos);
       return false;
     }

@@ -1,7 +1,7 @@
 /** A pipe table for the clipboard, from the editor's current cells, including any unsaved changes. */
 import { Fragment, type Node as PMNode, Slice } from 'prosemirror-model';
 import { TableMap } from 'prosemirror-tables';
-import { isTable } from '../editor/schema.ts';
+import { isFormulaMark, isTable } from '../editor/schema.ts';
 import { isAllowedHref } from '../selbar/link-url.ts';
 import { standingCopy } from '../suggest/copy.ts';
 
@@ -30,7 +30,7 @@ function inline(node: PMNode, label: Label): string {
   const asCode = node.marks.some(mark => mark.type.name === 'code');
   const middle = asCode ? text : text.trim();
   if (!middle) return text;
-  let content = asCode ? code(middle) : literal(middle);
+  let content = node.marks.some(isFormulaMark) ? `$${middle.replaceAll('|', '\\|')}$` : asCode ? code(middle) : literal(middle);
   if (node.type.name === 'media') {
     const src = node.attrs.blob ?? node.attrs.src ?? node.attrs.url;
     if (typeof src === 'string' && (isAllowedHref(src) || /^blob\/[\w-]+$/.test(src))) content = `![${content}](${address(src)})`;

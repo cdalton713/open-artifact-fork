@@ -106,7 +106,8 @@ export function applyMark(marks: Marks | undefined, spec: unknown, on: boolean):
     const color = textColorOf(isRecord(spec.attrs) ? spec.attrs.color : spec.color);
     if (!color) return marks;
     next.textColor = color;
-  } else (next as Record<string, unknown>)[name] = true;
+  } else if (name === 'code') next.code = (isRecord(spec.attrs) ? spec.attrs.language : spec.language) === 'latex' ? 'latex' : true;
+  else (next as Record<string, unknown>)[name] = true;
   return Object.keys(next).length ? next : undefined;
 }
 
@@ -395,13 +396,13 @@ export function colorAskedOf(spec: unknown, mark: MarkName): { color: unknown } 
   return { color: isRecord(spec.attrs) ? spec.attrs.color : spec.color };
 }
 
-/** Marks whose value the editor's JSON keeps, by the attribute it goes in; a yellow highlight (`''`) has none. */
-const JSON_MARK_VALUES: Partial<Record<MarkName, string>> = { link: 'href', textColor: 'color', highlight: 'color', ...STYLE_MARKS };
+/** Marks whose value the editor's JSON keeps, by the attribute it goes in; a yellow highlight (`''`) and plain code have none. */
+const JSON_MARK_VALUES: Partial<Record<MarkName, string>> = { code: 'language', link: 'href', textColor: 'color', highlight: 'color', ...STYLE_MARKS };
 
 /** One mark as the editor's JSON writes it. */
 function markJson(name: MarkName, value: unknown): Json {
   const attr = JSON_MARK_VALUES[name];
-  const bare = attr === undefined || (name === 'highlight' && value === '');
+  const bare = attr === undefined || value === true || (name === 'highlight' && value === '');
   return bare ? { type: name } : { type: name, attrs: { [attr]: value } as Json };
 }
 

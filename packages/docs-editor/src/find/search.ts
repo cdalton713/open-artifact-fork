@@ -2,13 +2,14 @@
  * Finding words in a tab and replacing them: the matches in reading order, which of them can be replaced, and how a
  * replacement is planned and written. Pure (no DOM), so the tests run it on plain docs.
  *
- * A match never spans an inline chip, a picture or a line break: each text block is searched along its runs of text.
+ * A match never spans an inline chip, a picture, a drawn formula or a line break: each text block is searched along its runs of text.
  * A chip (a date, a dropdown, a mention) is searched on its own words and matches as a whole; it can't be replaced.
  * Without match case, each character is lowercased where that keeps its length, so positions stay exact.
  */
 import type { Mark, Node as PMNode } from 'prosemirror-model';
 import type { Transaction } from 'prosemirror-state';
 import { isSuggestionMark, schema } from '../editor/schema.ts';
+import { formulasInBlock } from '../formula/formulas.ts';
 import { uiText, uiFormat } from '@openartifactsai/ui/language';
 
 export interface FindMatch {
@@ -69,8 +70,10 @@ function blockText(block: PMNode): BlockText {
   const atoms: BlockText['atoms'] = [];
   let text = '';
   let start = -1;
+  const formulas = formulasInBlock(block);
+  const inFormula = (offset: number) => formulas.some(each => each.from <= offset && offset < each.to);
   block.forEach((child, offset) => {
-    if (child.isText) {
+    if (child.isText && !inFormula(offset)) {
       if (start < 0) start = offset;
       text += child.text ?? '';
     } else {

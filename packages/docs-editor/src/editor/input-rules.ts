@@ -1,10 +1,11 @@
 /** What typing turns into: Markdown's block and span marks, arrows and `:emoji:` names. */
+import { inStartedFormula } from '@openartifactsai/docs-core';
 import { gemoji } from 'gemoji';
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from 'prosemirror-inputrules';
 import type { MarkType } from 'prosemirror-model';
-import type { Plugin } from 'prosemirror-state';
+import type { EditorState, Plugin } from 'prosemirror-state';
 import { findWrapping } from 'prosemirror-transform';
-import { schema } from './schema.ts';
+import { isFormulaMark, schema } from './schema.ts';
 
 const { nodes, marks } = schema;
 
@@ -13,28 +14,43 @@ for (const entry of gemoji) for (const name of entry.names) EMOJI.set(name, entr
 
 export const emojiNamed = (name: string) => EMOJI.get(name) ?? null;
 
+/** Whether a place is in a `$…` being typed, where these signs are LaTeX. */
+const typingFormula = (state: EditorState, pos: number): boolean => {
+  const { parent, parentOffset } = state.doc.resolve(pos);
+  return inStartedFormula(parent.textBetween(0, parentOffset, undefined, '\ufffc'));
+};
+
+function holdsFormula(state: EditorState, from: number, to: number): boolean {
+  let found = false;
+  state.doc.nodesBetween(from, to, node => {
+    found ||= node.marks.some(isFormulaMark);
+  });
+  return found;
+}
+
 /** The text before the cursor matched `**words**` and the like: the words keep the mark, the signs go. */
 function markRule(pattern: RegExp, type: MarkType): InputRule {
   return new InputRule(
     pattern,
     (state, match, start, end) => {
-    const words = match[2];
-    if (!words) return null;
-    const $start = state.doc.resolve(start);
-    if (!$start.parent.type.allowsMarkType(type)) return null;
-    const lead = match[1] ?? '';
-    const from = start + lead.length;
-    const tr = state.tr.delete(from, end).insertText(words, from);
-    tr.addMark(from, from + words.length, type.create());
-    tr.removeStoredMark(type);
-    return tr;
+      const [whole, lead = '', words] = match;
+      const from = start + lead.length;
+      if (!words || !state.doc.resolve(start).parent.type.allowsMarkType(type) || typingFormula(state, from)) return null;
+      const signs = (whole.length - lead.length - words.length) / 2;
+      const to = from + signs + words.length;
+      // The words keep what is on them, a formula among them; code is only code.
+      if (type === marks.code && holdsFormula(state, from, to)) return null;
+      const tr = state.tr.delete(to, end).delete(from, from + signs);
+      tr.addMark(from, from + words.length, type.create());
+      tr.removeStoredMark(type);
+      return tr;
     },
     { inCodeMark: false },
   );
 }
 
 function textRule(pattern: RegExp, replace: string): InputRule {
-  return new InputRule(pattern, (state, match, start, end) => state.tr.insertText(replace, start + (match[1] ?? '').length, end), { inCodeMark: false });
+  return new InputRule(pattern, (state, match, start, end) => (typingFormula(state, end) ? null : state.tr.insertText(replace, start + (match[1] ?? '').length, end)), { inCodeMark: false });
 }
 
 const headingRule = new InputRule(/^(#{1,6})\s$/, (state, match, start, end) => {
@@ -54,7 +70,7 @@ const ruleRule = new InputRule(/^(?:---|___|\*\*\*)$/, (state, _match, start, en
 
 const emojiRule = new InputRule(/(^|[\s(])(:([a-z0-9_+-]+):)$/, (state, match, start, end) => {
   const emoji = emojiNamed(match[3]!);
-  if (!emoji) return null;
+  if (!emoji || typingFormula(state, start)) return null;
   return state.tr.insertText(emoji, start + match[1]!.length, end);
 }, { inCodeMark: false });
 

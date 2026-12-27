@@ -95,7 +95,7 @@ export async function exportArticle(store: DocStore, person: DocPerson, request:
     const { bytes, mime, w, h } = files.get(picture.key)!;
     const file = `pictures/${picture.name}.${extensionOf(mime)}`;
     fs.writeFileSync(into(file), bytes);
-    const formula = isCodePicture(picture) && picture.source.draw === 'latex';
+    const formula = isCodePicture(picture) && picture.source.draw !== 'mermaid';
     return { name: picture.name, key: picture.key, file, mime, bytes: bytes.length, alt: picture.alt, w, h, ...(formula ? { formula } : {}) };
   });
   const { title, digest, language, html, characters, notes } = article;

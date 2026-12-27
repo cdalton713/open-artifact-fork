@@ -8,7 +8,7 @@
  * A picture is `<img src="oa-picture:p1">` and an entry of {@link Article.pictures}: whoever makes the article gives it
  * a file or an address. Charts, diagrams and SVG uploads come as SVG text and a cropped picture with its crop: those
  * have to be made into a bitmap first ({@link needsMaking}), as no such service takes an SVG. So does a code block that
- * shows a Mermaid diagram or a formula: it comes as its source, which a browser draws ({@link articleDrawingPage}), and
+ * shows a Mermaid diagram or a formula, and a formula in a line of text: it comes as its source, which a browser draws ({@link articleDrawingPage}), and
  * the article is then written again with what was drawn ({@link ArticleRequest.drawn}).
  *
  * It runs in the type server and in the browser: no Node or DOM APIs.
@@ -18,7 +18,7 @@ import { ARTICLE_PICTURE_SCHEME, type SendNote } from '@openartifactsai/protocol
 import { imageInfo, isVideoMime, type PictureCrop, validPictureSize } from './blobs.ts';
 import { mediaLabel } from './chip-text.ts';
 import { isContents } from './contents.ts';
-import { type DrawnCode, drawnCodeAlt, type DrawnKind, FORMULA_CSS, isDrawn, isPreview, isSourceNote, liveKind, noteSource, previewBlocks, toDrawHtml } from './drawn-code.ts';
+import { type DrawnCode, drawnCodeAlt, type DrawnKind, FORMULA_CSS, isDrawn, isPreview, isSourceNote, lineToDraw, type LineLook, liveKind, noteSource, PICTURED_TEXT, previewBlocks, toDrawHtml } from './drawn-code.ts';
 import {
   columnWidths,
   type DocLanguage,
@@ -34,6 +34,7 @@ import {
   hexColor,
   imageAlignOf,
   imageOf,
+  isLineFormula,
   linkOf,
   noteEmbed,
   notePending,
@@ -59,7 +60,7 @@ export interface ArticlePicture {
   /** A fingerprint of what it shows, 32 hex digits: the same picture has the same one every time. */
   key: string;
   /** `video`: the still picture of a YouTube video, by its id. `code`: a diagram or formula, by its source. */
-  source: { kind: 'blob'; ref: string } | { kind: 'svg'; svg: string } | { kind: 'video'; id: string } | { kind: 'code'; draw: DrawnKind; text: string };
+  source: { kind: 'blob'; ref: string } | { kind: 'svg'; svg: string } | { kind: 'video'; id: string } | { kind: 'code'; draw: DrawnKind; text: string } | { kind: 'code'; draw: 'latex-inline'; text: string; look: LineLook };
   /** The part of it to show. */
   crop?: PictureCrop;
   /** The type of the source; what is made of it has its own. */
@@ -107,7 +108,7 @@ export const needsMaking = (picture: Pick<ArticlePicture, 'source' | 'crop'>): b
 
 type CodeSource = Extract<ArticlePicture['source'], { kind: 'code' }>;
 
-/** Whether a picture is a diagram or formula of a code block, which only a browser can draw. */
+/** Whether a picture is a diagram or a formula, which only a browser can draw. */
 export const isCodePicture = <T extends Pick<ArticlePicture, 'source'>>(picture: T): picture is T & { source: CodeSource } => picture.source.kind === 'code';
 
 /** The longest side of an uploaded picture made again for an article, in pixels. */
@@ -213,14 +214,16 @@ function typeOf(source: ExportSource, look = lookOf(source)): { font: string; si
 }
 
 /** Two drawings with one key look alike: a diagram has colours of its own, a formula the text's. */
-function codeKey({ draw, text }: CodeSource, { font, size, ink }: ReturnType<typeof typeOf>): string {
+function codeKey(source: CodeSource, { font, size, ink }: ReturnType<typeof typeOf>): string {
+  const { draw, text } = source;
+  if (draw === 'latex-inline') return keyOf(JSON.stringify([draw, text, font, source.look]));
   return keyOf(JSON.stringify([draw, text, font, size, ...(draw === 'latex' ? [ink] : [])]));
 }
 
 /** A page with the diagrams and formulas among `pictures` on it, for a browser to draw (`leftToDraw`) and take a picture of each. */
 export function articleDrawingPage(source: ExportSource, pictures: readonly ArticlePicture[]): string {
   const { font, size, ink } = typeOf(source);
-  const code = pictures.filter(isCodePicture).map(({ source: { draw, text } }) => toDrawHtml(draw, text));
+  const code = pictures.filter(isCodePicture).map(({ source: code }) => (code.draw === 'latex-inline' ? lineToDraw(code.text, code.look) : toDrawHtml(code.draw, code.text)));
   return `<!doctype html>
 <html lang="${source.language}">
 <head>
@@ -397,6 +400,8 @@ function sendNote(note: ExportNote): SendNote {
 /** What is around a block: the fill its words stand on. */
 interface Place {
   fill: string;
+  /** The colour of its words, where it is another than the text's. */
+  ink?: string | undefined;
 }
 
 /**
@@ -525,8 +530,9 @@ class ArticleWriter {
 
   private run(segment: Segment, linked: boolean, place: Place): string {
     const marks = segment.marks ?? {};
-    let html = escapeXml(segment.text).replaceAll('\n', '<br>');
-    if (marks.code) html = `<code${styleAttr(['padding:.1em .3em', 'border-radius:3px', `background:${this.look.surface}`, place.fill !== PAPER && `color:${this.look.text}`, 'font-family:Menlo,Consolas,monospace', 'font-size:.9em'])}>${html}</code>`;
+    const formula = isLineFormula(segment) && this.lineFormula(segment.text, marks, linked, place);
+    let html = formula || escapeXml(segment.text).replaceAll('\n', '<br>');
+    if (marks.code && !formula) html = `<code${styleAttr(['padding:.1em .3em', 'border-radius:3px', `background:${this.look.surface}`, place.fill !== PAPER && `color:${this.look.text}`, 'font-family:Menlo,Consolas,monospace', 'font-size:.9em'])}>${html}</code>`;
     if (marks.baseline === 'super' || marks.baseline === 'sub') {
       const tag = marks.baseline === 'super' ? 'sup' : 'sub';
       html = `<${tag} style="font-size:.75em;line-height:0">${html}</${tag}>`;
@@ -539,12 +545,25 @@ class ArticleWriter {
     return css.length ? `<span${styleAttr(css)}>${html}</span>` : html;
   }
 
-  private runStyle(marks: Marks, linked: boolean, place: Place): string[] {
+  /** The colours a run has of its own. */
+  private runColors(marks: Marks, linked: boolean, place: Place): { color?: string; fill?: string } {
     const { color, highlight } = exportMarkColors(marks, linked, this.source.theme);
-    const fill = highlight ? pale(`#${highlight}`, this.look.text) : undefined;
+    const fill = highlight && pale(`#${highlight}`, this.look.text);
+    const ink = color ? readable(`#${color}`, fill || place.fill) : fill && place.fill !== PAPER && !linked ? this.look.text : undefined;
+    return { ...(ink ? { color: ink } : {}), ...(fill ? { fill } : {}) };
+  }
+
+  /** The picture of a formula, as large as the words around it and on their line; empty when there is none to show. */
+  private lineFormula(tex: string, marks: Marks, linked: boolean, place: Place): string {
+    const { color = linked ? this.ink(this.look.link, place) : place.ink ?? this.look.text, fill = place.fill } = this.runColors(marks, linked, place);
+    const em = (pixels: number) => `${Math.round((pixels / PICTURED_TEXT) * 1000) / 1000}em`;
+    return this.drawing({ kind: 'code', draw: 'latex-inline', text: tex, look: { color, fill, struck: !!marks.strike } }, ({ width, below = 0 }) => [`width:${em(width)}`, `vertical-align:${em(-below)}`]);
+  }
+
+  private runStyle(marks: Marks, linked: boolean, place: Place): string[] {
+    const { color, fill } = this.runColors(marks, linked, place);
     const css: string[] = [];
-    if (color) css.push(`color:${readable(`#${color}`, fill ?? place.fill)}`);
-    else if (fill && place.fill !== PAPER && !linked) css.push(`color:${this.look.text}`);
+    if (color) css.push(`color:${color}`);
     if (fill) css.push(`background-color:${fill}`);
     if (isDocFont(marks.fontFamily)) css.push(`font-family:${fontOf(marks.fontFamily)}`);
     if (isFontSize(marks.fontSize)) css.push(`font-size:${marks.fontSize}pt`);
@@ -652,7 +671,7 @@ class ArticleWriter {
       case 'embed':
         return this.embed(block, place);
       case 'blockquote':
-        return `<blockquote${styleAttr(['margin:0 0 1em', 'padding:0 0 0 1em', `border-left:3px solid ${this.look.line}`, `color:${this.ink(this.look.muted, place)}`, ...this.themed('quote')])}>${this.blocks(block.children ?? [], place)}</blockquote>`;
+        return `<blockquote${styleAttr(['margin:0 0 1em', 'padding:0 0 0 1em', `border-left:3px solid ${this.look.line}`, `color:${this.ink(this.look.muted, place)}`, ...this.themed('quote')])}>${this.blocks(block.children ?? [], { ...place, ink: this.ink(this.look.muted, place) })}</blockquote>`;
       case 'figure':
         return this.figure(block, place);
       case 'list':
@@ -664,18 +683,24 @@ class ArticleWriter {
     }
   }
 
+  /** The colour of a heading, where it is not its place's. */
+  private headingInk(level: number, place: Place): string | undefined {
+    const color = this.look.styles[`h${level}` as ThemeStyleKey]?.color ?? (level === 6 ? this.look.muted : undefined);
+    return color && readable(color, place.fill);
+  }
+
   private heading(level: number, html: string, css: string[], place: Place): string {
     const key = `h${level}` as ThemeStyleKey;
     const spec = this.look.styles[key];
     const { size, margin } = HEADING_LOOK[level]!;
-    const color = spec?.color ?? (level === 6 ? this.look.muted : undefined);
+    const color = this.headingInk(level, place);
     const own = [
       `margin:${margin}`,
       `font-size:${spec?.size ?? size}px`,
       // The doc's own fonts do not go along, and weight is what tells a heading in any other.
       `font-weight:${Math.max(spec?.weight ?? 600, 600)}`,
       `line-height:${spec?.line ?? 1.35}`,
-      color && `color:${readable(color, place.fill)}`,
+      color && `color:${color}`,
       ...this.themed(key),
       !css.some(style => style.startsWith('text-align:')) && LEFT,
     ];
@@ -684,9 +709,9 @@ class ArticleWriter {
 
   /** `margin`: the space around it, when the block it is in sets it. */
   private paragraph(block: Block, place: Place, margin = '0 0 1em'): string {
-    const html = this.inline(block.inline ?? [], place);
-    const number = this.numbers.get(block.id);
     const level = headingOf(block);
+    const html = this.inline(block.inline ?? [], level ? { ...place, ink: this.headingInk(level, place) ?? place.ink } : place);
+    const number = this.numbers.get(block.id);
     if (level) return html ? this.heading(level, `${number ? `${escapeXml(number)} ` : ''}${html}`, paragraphStyle(block), place) : '';
     // A picture that could not come along leaves no empty line behind.
     if (!html && (block.inline ?? []).some(item => isAtom(item) && item.atom === 'media')) return '';
@@ -698,24 +723,22 @@ class ArticleWriter {
     const text = segmentsOf(block.inline ?? [], this.source, this.notes).map(segment => segment.text).join('');
     const kind = text.trim() ? liveKind(block.attrs?.language) : null;
     if (isPreview(kind)) return this.blocks(previewBlocks(kind, text, block.id), place);
-    return (isDrawn(kind) && this.drawing(kind, text)) || this.code(text);
+    const picture = isDrawn(kind) && this.drawing({ kind: 'code', draw: kind, text }, ({ width }) => [`width:${Math.ceil(width)}px`]);
+    return picture ? `<figure${styleAttr(['margin:0 0 1em', kind === 'latex' && 'text-align:center'])}>${picture}</figure>` : this.code(text);
   }
 
-  /** The picture of a diagram or formula; empty when there is none to show. */
-  private drawing(draw: DrawnKind, text: string): string {
-    const source: CodeSource = { kind: 'code', draw, text };
+  /** The picture of a diagram or formula, styled for its size once that is known; empty when there is none to show. */
+  private drawing(source: CodeSource, styleFor: (made: DrawnCode) => string[]): string {
+    const { draw, text } = source;
     const { drawn } = this.request;
     const made = drawn?.get(codeKey(source, this.type));
     if (made === 'broken') return '';
     const picture =
       drawn && !made
         ? ''
-        : this.picture(source, { mime: 'image/png', alt: drawnCodeAlt(draw, text, made?.title ?? ''), w: made?.width ?? 0, h: made?.height ?? 0 }, made ? [`width:${Math.ceil(made.width)}px`] : []);
-    if (!picture) {
-      noteSource(draw, this.notes);
-      return '';
-    }
-    return `<figure${styleAttr(['margin:0 0 1em', draw === 'latex' && 'text-align:center'])}>${picture}</figure>`;
+        : this.picture(source, { mime: 'image/png', alt: drawnCodeAlt(draw, text, made?.title ?? ''), w: made?.width ?? 0, h: made?.height ?? 0 }, made ? styleFor(made) : []);
+    if (!picture) noteSource(draw, this.notes);
+    return picture;
   }
 
   /** Its lines stay whole, and it scrolls sideways where they are longer than the page is wide. */
@@ -730,7 +753,7 @@ class ArticleWriter {
       .map((child, index) => {
         if (index === 0 && child.type === 'paragraph') return this.paragraph(child, place, '0');
         if (child.type !== 'paragraph') return this.block(child, place);
-        const words = this.inline(child.inline ?? [], place);
+        const words = this.inline(child.inline ?? [], { ...place, ink: this.ink(this.look.muted, place) });
         return words ? `<figcaption${styleAttr([...this.captionStyle('.4em 0 0', place), align && `text-align:${align}`, ...paragraphStyle(child)])}>${words}</figcaption>` : '';
       })
       .join('');
@@ -785,6 +808,7 @@ class ArticleWriter {
       const own = hexColor(cell.attrs?.background);
       const fill = own ? `#${own}` : header ? this.look.head : PAPER;
       const { align, colspan, rowspan } = cell.attrs ?? {};
+      const ink = own && lightTextOn(fill) ? '#ffffff' : undefined;
       const css = [
         ...edge,
         'padding:6px 10px',
@@ -795,10 +819,10 @@ class ArticleWriter {
         `text-align:${align === 'center' || align === 'right' ? align : 'left'}`,
         header && 'font-weight:600',
         fill !== PAPER && `background:${fill}`,
-        own && lightTextOn(fill) && 'color:#ffffff',
+        ink && `color:${ink}`,
       ];
       const span = `${spanOf(colspan) > 1 ? ` colspan="${spanOf(colspan)}"` : ''}${spanOf(rowspan) > 1 ? ` rowspan="${spanOf(rowspan)}"` : ''}`;
-      return `<${tag}${span}${styleAttr(css)}>${this.cell(cell.children ?? [], { fill })}</${tag}>`;
+      return `<${tag}${span}${styleAttr(css)}>${this.cell(cell.children ?? [], { fill, ink })}</${tag}>`;
     };
     const rowHtml = (row: Block, index: number) => {
       let across = 0;
@@ -836,7 +860,7 @@ class ArticleWriter {
   private footnotes(notes: Block[]): string {
     if (!notes.length) return '';
     const rule = `<hr${styleAttr(['margin:2em 0 1em', 'border:0', `border-top:1px solid ${this.look.line}`])}>`;
-    return rule + this.smallPrint(notes.map(note => this.inline(note.inline ?? [], { fill: PAPER })));
+    return rule + this.smallPrint(notes.map(note => this.inline(note.inline ?? [], { fill: PAPER, ink: this.look.muted })));
   }
 
   private linkList(): string {

@@ -8,8 +8,9 @@ import { DocAnchors, githubSlug, type LinkTarget, uniqueSlugs } from './anchors.
 import { imageInfo, isVideoMime, type PictureCrop, validPictureCrop, validPictureSize } from './blobs.ts';
 import { hostedVideoLine, hostedVideoOf, type HostedVideo } from './hosted-video.ts';
 import { mediaLabel } from './chip-text.ts';
+import { drawsAsFormula } from './inline-math.ts';
 import { CONTENTS_PER_FILE, contentsGrouped, contentsOf, headingLabels, isContents } from './contents.ts';
-import { type Atom, type Block, HIGHLIGHT_COLORS, type Inline, isAtom, type Marks, sameMarks, TEXT_COLORS, textColorOf, walk } from './model.ts';
+import { type Atom, type Block, HIGHLIGHT_COLORS, type Inline, isAtom, isFormulaMarks, type Marks, sameMarks, TEXT_COLORS, textColorOf, walk } from './model.ts';
 import type { DocFont } from './styles.ts';
 import { type DocTheme, resolveDocTheme, THEME_FILLS, THEME_INKS, themeSwatches } from './theme.ts';
 import type { RenderedVisual } from './visual-svg.ts';
@@ -356,9 +357,14 @@ export function segmentsOf(inline: Inline[], source: ExportSource, notes: Export
   return out;
 }
 
+/** Whether a run is a formula to draw; one that can't be is text in the look of code. */
+export const isLineFormula = ({ text, marks }: Segment): boolean => isFormulaMarks(marks) && drawsAsFormula(text);
+
 function appendText(out: Segment[], text: string, marks: Marks | undefined): void {
   const last = out[out.length - 1];
-  if (last && !last.image && !last.chip && sameMarks(last.marks, marks)) last.text += text;
+  // A formula is one drawing, whatever else marks a part of it.
+  const joins = last && !last.image && !last.chip && (sameMarks(last.marks, marks) || (isFormulaMarks(last.marks) && isFormulaMarks(marks)));
+  if (joins) last.text += text;
   else out.push({ text, ...(marks ? { marks } : {}) });
 }
 

@@ -6,6 +6,7 @@ import { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { clipboardWords } from '../editor/node-views.ts';
 import { editorNodeViews } from '../editor/DocEditor.tsx';
+import { readFormulasPlugin } from '../formula/plugin.ts';
 import { readTablesPlugin } from '../tables/plugin.ts';
 import { type Comparison, compareVersions } from './compare.ts';
 import { scriptAttributes } from '../editor/script.ts';
@@ -39,7 +40,7 @@ export function VersionText({ doc, base = null, active = null, missWords = VERSI
       return previewDocOf(doc);
     }
   }, [doc, base]);
-  const stateOf = () => EditorState.create({ doc: drawn.doc, plugins: [readTablesPlugin(), changesPlugin(drawn.changes, active)] });
+  const stateOf = () => EditorState.create({ doc: drawn.doc, plugins: [readTablesPlugin(), changesPlugin(drawn.changes, active), ...(base ? [] : [readFormulasPlugin()])] });
 
   useLayoutEffect(() => {
     if (!host.current) return;

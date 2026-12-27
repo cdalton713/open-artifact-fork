@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Block, type DrawnCode, type DrawnKind, drawnScale, type DrawnPage, isDrawn, leftToDraw, liveKind, pageToDraw, placeDrawings, walk } from '@openartifactsai/docs-core';
+import { type Block, type DrawnCode, type DrawnKind, drawnScale, type DrawnPage, isDrawn, leftToDraw, type LineLook, type LineSheet, liveKind, pageToDraw, placeDrawings, walk } from '@openartifactsai/docs-core';
 import { type Browser, findChrome, launchChrome, oneAtATime, type Page, within } from './chrome.ts';
 
 const PAGE = 'draw.html';
@@ -86,6 +86,9 @@ export async function drawnInChrome(html: string): Promise<string> {
   }).catch(() => html);
 }
 
+/** What to take a picture of: a block, by its id, or a formula in a line of text. */
+export type ToPicture = { id: string; source: string } & ({ kind: DrawnKind } | { kind: 'latex-inline'; look: LineLook });
+
 /** A diagram or formula as a picture, with the size it has on the page. */
 export interface CodePicture extends DrawnCode {
   png: Buffer;
@@ -95,8 +98,8 @@ export interface CodePicture extends DrawnCode {
 export type CodePictures = ReadonlyMap<string, CodePicture | 'broken'>;
 
 /** The diagrams and formulas among `blocks`, each with its source. */
-export function codeToDraw(blocks: Iterable<Block>, sourceOf: (block: Block) => string): { id: string; kind: DrawnKind; source: string }[] {
-  const found: { id: string; kind: DrawnKind; source: string }[] = [];
+export function codeToDraw(blocks: Iterable<Block>, sourceOf: (block: Block) => string): ToPicture[] {
+  const found: ToPicture[] = [];
   for (const { block } of walk([...blocks])) {
     const kind = block.type === 'codeBlock' ? liveKind(block.attrs?.language) : null;
     if (!isDrawn(kind)) continue;
@@ -106,8 +109,22 @@ export function codeToDraw(blocks: Iterable<Block>, sourceOf: (block: Block) => 
   return found;
 }
 
+/** The top left of the page as a PNG, in base64. */
+const pictureOf = async (page: Page, width: number, height: number, scale: number): Promise<string> =>
+  String((await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale } })).data);
+
+/** The formulas in lines of text, by their place among what was to be drawn. */
+async function* lineFormulas(page: Page): AsyncGenerator<[number, CodePicture]> {
+  for (;;) {
+    const sheet = await page.evaluate<LineSheet | null>('window.exportDrawing.nextLines()');
+    if (!sheet) return;
+    const cuts = await page.evaluate<string[]>(`window.exportDrawing.cut(${JSON.stringify(await pictureOf(page, sheet.width, sheet.height, sheet.scale))})`);
+    for (const [index, { at, ...drawn }] of sheet.formulas.entries()) yield [at, { ...drawn, png: Buffer.from(cuts[index]!, 'base64') }];
+  }
+}
+
 /**
- * A picture of each diagram and formula in `html`, a print page that holds them and nothing else, in the order of `ids`.
+ * A picture of each diagram and formula of `html`, a page with nothing else on it, by their names in `ids`, in order.
  * Sharp when printed or opened large (`drawnScale`). What was made before a failure is kept.
  */
 export async function codePictures(html: string, ids: readonly string[]): Promise<CodePictures> {
@@ -123,10 +140,10 @@ export async function codePictures(html: string, ids: readonly string[]): Promis
       if (state !== 'drawn') continue;
       const drawn = await page.evaluate<DrawnCode | null>(`window.exportDrawing.show(${at})`);
       if (!drawn || drawn.width < SMALLEST || drawn.height < SMALLEST) continue;
-      const { width, height } = drawn;
-      const { data } = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: drawnScale(width, height) } });
-      pictures.set(id, { ...drawn, png: Buffer.from(String(data), 'base64') });
+      const png = await pictureOf(page, drawn.width, drawn.height, drawnScale(drawn.width, drawn.height));
+      pictures.set(id, { ...drawn, png: Buffer.from(png, 'base64') });
     }
+    for await (const [at, picture] of lineFormulas(page)) pictures.set(ids[at]!, picture);
   };
   await oneAtATime(async () => {
     const browser = await launchChrome(chrome);

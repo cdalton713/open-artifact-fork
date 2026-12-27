@@ -11,6 +11,7 @@ import './images/index.ts';
 import './visuals/index.ts';
 import './comments/index.ts';
 import './tables/index.ts';
+import './formula/index.ts';
 import './code/index.ts';
 import './suggest/index.ts';
 import './layouts/index.ts';

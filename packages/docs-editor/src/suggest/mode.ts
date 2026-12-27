@@ -72,6 +72,20 @@ const proposesEdits = (state: ModeState) => !state.viewing && (state.suggesting 
 export const useProposedEdits = (): boolean => useSuggestMode(proposesEdits);
 export const suggestingNow = (): boolean => proposesEdits(useSuggestMode.getState()) && getDocs().writable;
 
+let writing = false;
+
+/** Whether the change the editor is being shown is a suggestion the person makes now, not what someone else wrote. */
+export const writingSuggestion = (): boolean => writing;
+
+export function writeSuggestion(write: () => void): void {
+  writing = true;
+  try {
+    write();
+  } finally {
+    writing = false;
+  }
+}
+
 /** Switches the mode (and says so); remembered for the doc. Picking the mode Viewing sat over just leaves Viewing. */
 export function setSuggesting(on: boolean): void {
   const { doc, suggesting, viewing } = useSuggestMode.getState();

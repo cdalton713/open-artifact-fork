@@ -1,15 +1,15 @@
 /**
  * A format suggestion: words whose look the person proposes to change in Suggesting mode. The words keep their marks
  * while it is open and carry the change as their proposal's op, `fmt:` and the changes apart by spaces: `+bold`,
- * `-italic`, `+link=https://…`, `+highlight` (yellow) or `+highlight=green`, `+textColor=red`. Each mark is named once,
- * in FORMAT_CHANGE_MARKS order. Accepting it gives the words those marks; rejecting it leaves them as they are.
+ * `-italic`, `+link=https://…`, `+highlight` (yellow) or `+highlight=green`, `+textColor=red`, `+code` or `+code=latex`
+ * (a formula). Each mark is named once, in FORMAT_CHANGE_MARKS order. Accepting it gives the words those marks; rejecting it leaves them as they are.
  */
 import { highlightColorOf, type Marks, type ProposalOp, textColorOf } from './model.ts';
 
 export const FORMAT_CHANGE_MARKS = ['bold', 'italic', 'underline', 'strike', 'code', 'link', 'highlight', 'textColor'] as const;
 export type FormatChangeMark = (typeof FORMAT_CHANGE_MARKS)[number];
 
-/** One mark put on (with its value, for a link, a highlight colour or a text colour) or taken off. */
+/** One mark put on (with its value, for a link, a highlight colour, a text colour or a formula) or taken off. */
 export interface FormatChange {
   mark: FormatChangeMark;
   on: boolean;
@@ -19,13 +19,13 @@ export interface FormatChange {
 const rankOf = (mark: string) => (FORMAT_CHANGE_MARKS as readonly string[]).indexOf(mark);
 const LONGEST_VALUE = 2048;
 
-/** Whether the mark takes this value as the page spells it: a link's href, a highlight's or a text colour's name. */
+/** Whether the mark takes this value as the page spells it: a link's href, a highlight's or a text colour's name, `latex` for code. */
 function valueOk(mark: FormatChangeMark, value: string): boolean {
   if (!value || value.length > LONGEST_VALUE || /\s/.test(value)) return false;
   if (mark === 'link') return true;
   if (mark === 'highlight') return highlightColorOf(value) !== undefined;
   if (mark === 'textColor') return textColorOf(value) === value;
-  return false;
+  return mark === 'code' && value === 'latex';
 }
 
 /** The changes a format suggestion's op names, or null when it is not one (or is not spelled as the page spells it). */

@@ -306,6 +306,29 @@ describe('a doc as an article', () => {
     }
   });
 
+  it('has a formula in a line as a picture on that line, as large as the words around it and in their colour', () => {
+    const tex = (text: string, marks: Marks = {}) => words(text, { code: 'latex', ...marks });
+    const blocks = [
+      p([...words('Energy '), ...tex('E = mc^2'), ...words(' and '), ...tex('E = mc^2'), ...words(', '), ...tex('\\nope')]),
+      box('blockquote', [p(tex('E = mc^2', { strike: true }))]),
+    ];
+    const asked = make(blocks);
+    const looks = asked.pictures.map(({ source }) => (source.kind === 'code' && source.draw === 'latex-inline' ? [source.text, source.look.color, source.look.fill, source.look.struck] : null));
+    assert.equal(looks.length, 3, 'one that shows twice alike is one picture');
+    assert.deepEqual(looks.map(look => look?.[0]), ['E = mc^2', '\\nope', 'E = mc^2']);
+    assert.notEqual(looks[0]![1], looks[2]![1], 'a quote has words of another colour');
+    assert.deepEqual([looks[0]![2], looks[2]![3]], ['#ffffff', true]);
+    const page = articleDrawingPage(sourceOf(blocks), asked.pictures);
+    assert.deepEqual(leftToDraw(page), ['latex-inline', 'latex-inline', 'latex-inline']);
+    assert.ok(page.includes(`color:${looks[2]![1]};background:#ffffff"><s><span data-draw`), page);
+
+    const [energy, wrong] = asked.pictures.map(({ key }) => key);
+    const { html, notes } = make(blocks, { drawn: new Map<string, DrawnCode | 'broken'>([[energy!, { width: 64, height: 20, below: 4, title: '' }], [wrong!, 'broken']]) });
+    assert.match(html, /Energy <img src="oa-picture:p1" alt="E = mc\^2" style="max-width:100%;height:auto;width:4em;vertical-align:-0\.25em"> and <img src="oa-picture:p1"[^>]*>, <code [^>]*>\\nope<\/code>/);
+    assert.match(html, /<blockquote[^>]*><p[^>]*><s><code [^>]*>E = mc\^2<\/code><\/s>/);
+    assert.deepEqual(notes, [{ code: 'kept_as_text', what: 'formula (its source)', count: 1 }]);
+  });
+
   it('asks for diagrams and formulas on one page, in the type and colour of the text', () => {
     const theme: DocTheme = { v: 1, id: 't', name: 'T', colors: { text: '#7a1f2b' } } as DocTheme;
     const blocks = [code('flowchart LR\n  A --> B', 'mermaid'), code('a < b', 'latex')];

@@ -35,7 +35,7 @@ const ids = { take: () => `paste-${++serial}` };
 export function markdownSlice(text: string): Slice | null {
   let blocks: Block[];
   try {
-    blocks = parseMarkdown(text, ids, {}, { lenient: true });
+    blocks = parseMarkdown(text, ids, {}, { lenient: true, keepDollars: true });
   } catch {
     return null;
   }

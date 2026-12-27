@@ -16,6 +16,9 @@ const SUGGESTION_MARKS = new Set(['suggestIns', 'suggestDel', 'suggestFormat', '
 /** A mark that shows a suggestion, not formatting of the words. */
 export const isSuggestionMark = (mark: Mark): boolean => SUGGESTION_MARKS.has(mark.type.name);
 
+/** Whether words are the LaTeX of a formula. */
+export const isFormulaMark = (mark: Mark): boolean => mark.type.name === 'code' && mark.attrs.language === 'latex';
+
 /** A text block a suggestion adds that holds words it did not add: a paragraph break, whose words are in the doc. */
 export function isBreakNode(node: PMNode): boolean {
   const id = node.attrs.suggestId;
@@ -365,9 +368,11 @@ const marks: Record<string, MarkSpec> = {
     parseDOM: [{ tag: 's' }, { tag: 'del' }, { tag: 'strike' }, { style: 'text-decoration=line-through' }],
     toDOM: () => ['s', 0],
   },
+  // In the language `latex` it is a formula, drawn in the line (formula/).
   code: {
-    parseDOM: [{ tag: 'code' }],
-    toDOM: () => ['code', 0],
+    attrs: { language: { default: null } },
+    parseDOM: [{ tag: 'code', getAttrs: dom => ({ language: dom.getAttribute('data-language') === 'latex' ? 'latex' : null }) }],
+    toDOM: (mark: Mark) => ['code', mark.attrs.language ? { 'data-language': mark.attrs.language } : {}, 0],
   },
   underline: {
     parseDOM: [{ tag: 'u' }, { style: 'text-decoration=underline' }],

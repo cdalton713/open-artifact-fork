@@ -20,12 +20,13 @@ import { Plugin, Selection, TextSelection, type EditorState, type Transaction } 
 import type { EditorView } from 'prosemirror-view';
 import { type OpenTab, docClient } from '../app/doc-client.ts';
 import { getDocs } from '../app/store.ts';
+import { clipAtFormulas } from '../formula/formulas.ts';
 import { isSyncedTransaction, pmDocOf, posOfIdPlace } from '../editor/binding.ts';
 import { FOOTNOTE_WORDS, freshFootnoteKey, notePlace, setFootnoteSuggester } from '../editor/footnotes.ts';
 import { useEditor } from '../editor/format.ts';
 import { schema } from '../editor/schema.ts';
 import { decide, redoDecisionByKeys, undoDecisionByKeys, undoLastDecision } from './decide.ts';
-import { MODE_WORDS, mineIn, newSuggestionId, suggestingNow, useSuggestMode } from './mode.ts';
+import { MODE_WORDS, mineIn, newSuggestionId, suggestingNow, useSuggestMode, writeSuggestion } from './mode.ts';
 import { markDecidedHere } from './focused-card.ts';
 import { getSuggest, setSuggest, showNotice } from './store.ts';
 import { closeTalks } from './talks.ts';
@@ -107,7 +108,8 @@ function addedFromElsewhere(doc: DocState, id: string, sess: string): boolean {
   return [...walk(doc.blocks)].some(({ block }) => elsewhere(block) || (block.inline ?? []).some(elsewhere));
 }
 
-function undoSuggestion(open: OpenTab): void {
+/** Takes the person's last suggestion back; done once the page shows the text without it. */
+async function undoSuggestion(open: OpenTab): Promise<void> {
   if (undoing) return;
   const list = recent.get(open.id) ?? [];
   const live = new Set(proposalIds(open.sync.shadow.blocks));
@@ -129,7 +131,7 @@ function undoSuggestion(open: OpenTab): void {
     // Someone else's suggestion this person's formatting rejected: the decision is taken back, one at a time.
     undoing = true;
     setSuggest({ last: { tab: open.id, ids: [id.rejected], verdict: 'reject', editSerial: -1 } });
-    void undoLastDecision().finally(() => {
+    await undoLastDecision().finally(() => {
       undoing = false;
     });
     return;
@@ -140,7 +142,7 @@ function undoSuggestion(open: OpenTab): void {
     return;
   }
   undoing = true;
-  void decide(open.id, [id], 'withdraw').finally(() => {
+  await decide(open.id, [id], 'withdraw').finally(() => {
     undoing = false;
     const last = getSuggest().last;
     if (last?.verdict === 'withdraw' && last.ids.length === 1 && last.ids[0] === id) {
@@ -165,7 +167,7 @@ function redoSuggestion(open: OpenTab): void {
 
 // ---- writing a plan ----------------------------------------------------------------------------------------------
 
-function openOf(view: EditorView): OpenTab | null {
+export function openOf(view: EditorView): OpenTab | null {
   const { tab, view: shown } = useEditor.getState();
   if (!tab || shown !== view) return null;
   return docClient().openTabOf(tab);
@@ -199,7 +201,7 @@ export function runPlan(view: EditorView, open: OpenTab, plan: Plan | null): boo
     return false;
   }
   try {
-    open.sync.write(plan.ops);
+    writeSuggestion(() => open.sync.write(plan.ops));
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     said(refusalWords(error.code));
@@ -239,7 +241,8 @@ function deletePlan(state: EditorState, ctx: PlanContext, event: KeyboardEvent, 
     const span = line ? text : dir < 0 ? (text.match(/\S*\s*$/u)?.[0] ?? '') : (text.match(/^\s*\S*/u)?.[0] ?? '');
     if (span.length) {
       const pos = selection.head;
-      return dir < 0 ? planRemove(ctx, pos - span.length, pos, -1) : planRemove(ctx, pos, pos + span.length, 1);
+      const { from, to } = clipAtFormulas(state, dir < 0 ? { from: pos - span.length, to: pos } : { from: pos, to: pos + span.length }, dir);
+      return planRemove(ctx, from, to, dir);
     }
   }
   return planDeleteChar(ctx, selection.head, dir);
@@ -252,9 +255,15 @@ export function suggestionHistory(state: EditorState, redo: boolean, checkOnly =
   const open = openOf(view);
   if (!open) return false;
   if (redo ? withdrawn?.tab !== tab || withdrawn.id !== getSuggest().last?.ids[0] : !recent.get(tab)?.length) return false;
-  if (!checkOnly) (redo ? redoSuggestion : undoSuggestion)(open);
+  if (!checkOnly) void (redo ? redoSuggestion : undoSuggestion)(open);
   return true;
 }
+
+/** Takes back what the person has just suggested. */
+export const takeBackSuggestion = (view: EditorView): Promise<void> => {
+  const open = openOf(view);
+  return open ? undoSuggestion(open) : Promise.resolve();
+};
 
 function handleKey(view: EditorView, event: KeyboardEvent): boolean {
   if (!suggestingNow() || view.composing || isComposingKey(event)) return false;
@@ -387,6 +396,13 @@ setFootnoteSuggester(view => {
   return true;
 });
 
+let pasteSuggested: ((view: EditorView, from: number) => void) | null = null;
+
+/** What else happens to pasted words once they are suggested: `from` is where they start, the caret is after them. */
+export function setPasteSuggested(then: typeof pasteSuggested): void {
+  pasteSuggested = then;
+}
+
 export function suggestingPlugin(): Plugin {
   return new Plugin({
     view(view) {
@@ -436,6 +452,7 @@ export function suggestingPlugin(): Plugin {
         if (runPlan(view, open, planInsert(contextOf(state, open), from, to, flat.content))) {
           if (flat.leftOut) said(REFUSALS.uploadsLeftOut);
           else if (flat.joined) said(REFUSALS.flattened);
+          pasteSuggested?.(view, Math.max(0, view.state.selection.head - flat.content.reduce((size, node) => size + (node.type === 'text' ? String(node.text).length : 1), 0)));
         }
         return true;
       },

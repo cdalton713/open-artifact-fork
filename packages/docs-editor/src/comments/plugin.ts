@@ -72,6 +72,10 @@ export function onCommentKeptOff(listener: KeptOffListener): () => void {
   return () => keptOffListeners.delete(listener);
 }
 
+/** The class of commented words, by how their comment shows. */
+export const anchorClass = (range: MarkedRange, active: string | null): string =>
+  range.light ? 'doc-comment-anchor doc-comment-light' : range.id === active ? 'doc-comment-anchor doc-comment-active' : 'doc-comment-anchor';
+
 const withoutLight = ({ light: _light, ...range }: MarkedRange): MarkedRange => range;
 
 function decorate(doc: PMNode, ranges: readonly MarkedRange[], active: string | null, shown: boolean): DecorationSet {
@@ -81,8 +85,7 @@ function decorate(doc: PMNode, ranges: readonly MarkedRange[], active: string | 
     const on = range.id === active && !range.light;
     const attrs = { 'data-comment': range.id, ...(range.place ? { 'data-comment-place': range.place } : {}) };
     if (range.kind === 'words') {
-      const words = range.light ? 'doc-comment-anchor doc-comment-light' : on ? 'doc-comment-anchor doc-comment-active' : 'doc-comment-anchor';
-      if (range.to > range.from) decorations.push(Decoration.inline(range.from, range.to, { class: words, ...attrs }, { range }));
+      if (range.to > range.from) decorations.push(Decoration.inline(range.from, range.to, { class: anchorClass(range, active), ...attrs }, { range }));
     } else if (range.kind === 'cell') {
       decorations.push(Decoration.node(range.from, range.to, { class: on ? 'doc-comment-cell doc-comment-cell-active' : 'doc-comment-cell', ...attrs }, { range }));
     } else if (range.to === range.from + 1 && doc.nodeAt(range.from)?.type.name === 'embed') {

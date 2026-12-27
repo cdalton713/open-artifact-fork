@@ -61,6 +61,11 @@ export async function codeDrawnHere(html: string, keys: readonly string[], asPic
       const png = asPictures ? await drawing.picture().catch(() => null) : undefined;
       if (png !== null) drawn.set(key, { ...size, ...(png ? { png } : {}) });
     }
+    for (let sheet = drawing.nextLines(); sheet; sheet = drawing.nextLines()) {
+      const pictures = asPictures ? await drawing.linePictures().catch(() => null) : [];
+      if (!pictures) continue;
+      for (const [index, { at, ...size }] of sheet.formulas.entries()) drawn.set(keys[at]!, { ...size, ...(asPictures ? { png: pictures[index]! } : {}) });
+    }
   };
   await inFrame(html, take).catch(() => undefined);
   return drawn;

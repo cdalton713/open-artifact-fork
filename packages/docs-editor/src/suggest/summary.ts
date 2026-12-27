@@ -413,7 +413,7 @@ const MARK_LABEL: Record<Exclude<MarkName, 'link'>, () => string> = {
 
 function markLabel(name: Exclude<MarkName, 'link'>, marks: Marks): string {
   if ((name === 'highlight' || name === 'textColor') && marks[name]) return uiFormat`${MARK_LABEL[name]()} (${valueWord(marks[name])})`;
-  return MARK_LABEL[name]();
+  return name === 'code' && marks.code === 'latex' ? uiText('Formula') : MARK_LABEL[name]();
 }
 
 /** What a picture, a mention and the like are called when only they are added or struck. */

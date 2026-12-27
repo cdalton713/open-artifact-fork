@@ -17,6 +17,7 @@ import type { EditorState, Transaction } from 'prosemirror-state';
 import { AddMarkStep, RemoveMarkStep, ReplaceStep, Transform } from 'prosemirror-transform';
 import { liveKind } from '../code/languages.ts';
 import { isSuggestionMark, schema } from '../editor/schema.ts';
+import { beginsWithFormula, withoutFormula } from '../formula/formulas.ts';
 
 type Json = Record<string, unknown>;
 
@@ -82,7 +83,9 @@ const blocks = (...ids: string[]) => ({ kind: 'blocks', ids });
 export function marksAt(state: EditorState, from: number, to = from): Json[] {
   const $from = state.doc.resolve(from);
   const marks = state.storedMarks ?? (from === to ? $from.marks() : ($from.marksAcross(state.doc.resolve(to)) ?? []));
-  return marks.filter(mark => !isSuggestionMark(mark)).map(mark => mark.toJSON() as Json);
+  // Words typed over a drawn formula are text.
+  const kept = from !== to && beginsWithFormula(state, from, to) ? withoutFormula(marks) : marks;
+  return kept.filter(mark => !isSuggestionMark(mark)).map(mark => mark.toJSON() as Json);
 }
 
 /** Inline content as the op carries it: text with its formatting, and chips. */

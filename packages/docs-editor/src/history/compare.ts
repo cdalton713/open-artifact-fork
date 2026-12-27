@@ -718,7 +718,7 @@ export function marksSummary(before: Marks | undefined, after: Marks | undefined
     const was = before?.[name];
     const now = after?.[name];
     if ((was ?? undefined) === (now ?? undefined)) continue;
-    const label = MARK_LABELS[name]?.() ?? capital(name);
+    const label = name === 'code' && (was === 'latex' || now === 'latex') ? uiText('Formula') : (MARK_LABELS[name]?.() ?? capital(name));
     if (name === 'fontSize' || name === 'fontFamily' || name === 'baseline') {
       items.push(textStyleChange(name, was, now));
       continue;

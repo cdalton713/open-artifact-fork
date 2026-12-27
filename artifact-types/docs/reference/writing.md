@@ -32,11 +32,26 @@ What goes in: `{"markdown": "…"}`, `{"text": "…"}`, or the long form `{"as":
 
 Markdown takes ATX headings, paragraphs, bullet, ordered and task lists (nested by indentation), toggles
 (`<details>`, Toggles below), captioned pictures or embeds (`<figure>` with optional `<figcaption>`), footnotes (`[^1]`, Footnotes below), quotes, fenced code, rules, pipe tables, pictures (`![description](blob/<id>)`), and `**bold**`, `*italic*`, `~~strike~~`,
-`` `code` ``, `[link](url)`, `<u>underline</u>`, `==highlight==`, a line break as a backslash at the end of the
+`` `code` ``, `$formula$` (Formulas, below), `[link](url)`, `<u>underline</u>`, `==highlight==`, a line break as a backslash at the end of the
 line, and a text colour as `<span data-text-color="red">…</span>` (`red`, `yellow`, `green`, `teal` or `purple`,
 the colours of the page's menu). An empty fenced `toc` block is a table of contents, which lists the tab's headings
 (A table of contents, below). Inside a line (a `chars` or `find` target, or `side` `start`/`end` of a text
 block) it must be one paragraph's worth of inline text. Plain `text` as blocks is one paragraph a line.
+
+## Formulas
+
+LaTeX between dollar signs is a formula, drawn in its line by the page and in Word, PDF and HTML exports:
+`The energy $E = mc^2$ of a mass $m$, about 10$^{-3}$ J`. An equation that stands by itself is a fenced `latex` block.
+
+- Money and names stay words: `$5 to $10`, `$HOME`. So does what doesn't read as mathematics: a space just inside a
+  sign, a letter or digit right outside one (unless the formula starts with a command, `^` or `_`), brackets that don't
+  pair, words and nothing else. To write a formula all the same: `` $`rate`$ ``. To keep the signs of one: `\$x$`.
+- At most 2,048 characters. LaTeX that can't be drawn shows as its source: look at the page after writing an unusual one.
+- Read back, its runs have `marks='code' language='latex'` and its LaTeX without the signs, which is what `find`
+  matches. Words you put inside a formula become part of it; to replace the whole of one, write the new one as markdown
+  with its signs. `format` makes a formula of LaTeX that is there as text with `{"type": "code", "language": "latex"}`, and
+  `remove` `[{"type": "code"}]` makes it text again.
+- `text` sources make no formulas, and a doc's older text with dollar signs stays as it is.
 
 ## A table of contents
 
@@ -104,7 +119,7 @@ anything the file doesn't hold keeps its words.
 | `insert` | Puts the source `before` or `after` the target (default `after`; `end` for `root`), or at its `start` or `end`: inside a text block that is inline text, inside a list or a cell it is new items or blocks. At a `chars` or `find` target, inline text goes in at that point; blocks split the block there. |
 | `replace` | Puts the source in place of the target. A `chars` or `find` target takes inline text. One text block replaced with `text` keeps its id, kind and level: the way to re-word a heading or a paragraph. Replacing a `pending` block fills it (the answer's notice `pending_ended`). Never with nothing (`empty_source`): delete instead. |
 | `delete` | Removes the blocks, or the characters (a range across blocks joins what is left of the first and last). A tab keeps at least one block. |
-| `format` | `add` and/or `remove` marks on characters (a `find` or `chars` target, or one paragraph or heading by id, which means all of its words; several blocks take an op each): `[{"type": "bold"}]`; `italic`, `strike`, `code`, `underline`, `{"type": "highlight", "color": ""}` (`""`: the default yellow; also `green`, `blue`, `pink`, `purple`, `grey`), `{"type": "link", "href": "…"}`, `{"type": "textColor", "color": "red"}` (`red`, `yellow`, `green`, `teal`, `purple`; any other is refused with `bad_op`; `remove` `[{"type": "textColor"}]` takes it off; any other highlight colour is `bad_op` too). Links are always drawn in the link colour; adding a link or a colour where one exists overwrites it. |
+| `format` | `add` and/or `remove` marks on characters (a `find` or `chars` target, or one paragraph or heading by id, which means all of its words; several blocks take an op each): `[{"type": "bold"}]`; `italic`, `strike`, `code` (with `"language": "latex"` a formula, Formulas above), `underline`, `{"type": "highlight", "color": ""}` (`""`: the default yellow; also `green`, `blue`, `pink`, `purple`, `grey`), `{"type": "link", "href": "…"}`, `{"type": "textColor", "color": "red"}` (`red`, `yellow`, `green`, `teal`, `purple`; any other is refused with `bad_op`; `remove` `[{"type": "textColor"}]` takes it off; any other highlight colour is `bad_op` too). Links are always drawn in the link colour; adding a link or a colour where one exists overwrites it. |
 | `set` | `attrs` on blocks: `{"heading": 2}` (`0` or `null` turns a heading back into a paragraph), `{"type": "codeBlock", "language": "ts"}` (and `{"type": "paragraph"}` back), `{"kind": "check"}` (on any block of a list), `{"toggle": true}` (on a bulleted list item, Toggles above), `{"checked": true}` (on a list item; a ticked item's first paragraph is drawn struck through and greyed, so put text that should stay readable in a paragraph under it, or leave the item unticked), and for a cell, the attributes under Tables (a `blocks` target with the cell's id). On a chip (a `chars` target from its id to its id): `{"value": "2026-11-02"}` on a date, `{"index": 2}` on a dropdown. |
 | `move` | Moves the target blocks to `{"to": {"target": …, "side": "before" \| "after" \| "start" \| "end"}}`. |
 | `wrap` | Wraps sibling blocks (a `blocks` target with their ids, or the first one and `"thru": "<last id>"` on the op) `in` `{"type": "blockquote"}` or a list (`{"type": "list", "kind": "bullet" \| "ordered" \| "check"}`). List items wrapped in a list indent under the item before them. `{"type": "figure"}` keeps an existing picture and the paragraphs under it together as one captioned block (for new markdown, `<figure>` with `<figcaption>` writes one in a single op). |

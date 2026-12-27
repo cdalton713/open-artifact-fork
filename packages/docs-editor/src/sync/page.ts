@@ -124,7 +124,7 @@ export function marksToPage(marks: Marks | undefined, suggest?: Proposal): PageM
     else if (key === 'highlight') out.push({ type: 'highlight', attrs: { color: value || null } });
     else if (key === 'textColor') out.push({ type: 'textColor', attrs: { color: value } });
     else if (key === 'fontSize' || key === 'fontFamily' || key === 'baseline') out.push({ type: key, attrs: { [STYLE_MARKS[key]]: value } });
-    else out.push({ type: key });
+    else out.push(value === true ? { type: key } : { type: key, attrs: { language: value } });
   }
   if (suggest) out.push(suggestMark(suggest));
   return out;

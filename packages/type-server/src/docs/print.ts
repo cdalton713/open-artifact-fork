@@ -17,7 +17,6 @@ import {
   DEVICE_FONTS,
   type DocFont,
   type DocLanguage,
-  type DrawnKind,
   embedOf,
   escapeAttr,
   escapeXml,
@@ -37,8 +36,10 @@ import {
   isDocFont,
   isDrawn,
   isFontSize,
+  isLineFormula,
   isPreview,
   lightTextOn,
+  lineToDraw,
   linkOf,
   liveKind,
   noteLeft,
@@ -58,7 +59,7 @@ import {
   webFontBySlug,
 } from '@openartifactsai/docs-core';
 import { findChrome, launchChrome, oneAtATime, within } from './chrome.ts';
-import { drawnPage } from './draw.ts';
+import { drawnPage, type ToPicture } from './draw.ts';
 
 /** Page margins, here and in the print call: the header and footer stand in them. */
 const MARGIN_MM = { y: 18, x: 16 };
@@ -206,7 +207,8 @@ function inlineHtml(inline: Inline[], source: ExportSource, notes: ExportNotes):
       const marks = segment.marks ?? {};
       let html = segment.image ? imageHtml(segment.image) : escapeXml(segment.text).replaceAll('\n', '<br>');
       if (segment.chip) html = `<span class="chip">${html}</span>`;
-      if (marks.code) html = `<code>${html}</code>`;
+      if (isLineFormula(segment)) html = toDrawHtml('latex-inline', segment.text);
+      else if (marks.code) html = `<code>${html}</code>`;
       const to = linkOf(marks.link, source);
       const { color, highlight } = exportMarkColors(marks, !!to, source.theme);
       if (highlight) html = `<mark style="background:#${highlight}">${html}</mark>`;
@@ -389,8 +391,8 @@ export function printHtml(source: ExportSource, notes: ExportNotes): string {
 }
 
 /** A page as printed, with nothing on it but diagrams and formulas, on lines `width` pixels long. */
-export const codePageHtml = (source: ExportSource, code: readonly { kind: DrawnKind; source: string }[], width: number): string =>
-  pageHtml(source, `<section style="width:${width}px">${code.map(({ kind, source: text }) => toDrawHtml(kind, text)).join('')}</section>`);
+export const picturePageHtml = (source: ExportSource, drawings: readonly ToPicture[], width: number): string =>
+  pageHtml(source, `<section style="width:${width}px">${drawings.map(each => (each.kind === 'latex-inline' ? lineToDraw(each.source, each.look) : toDrawHtml(each.kind, each.source))).join('')}</section>`);
 
 function pageHtml(source: ExportSource, body: string): string {
   return `<!doctype html>

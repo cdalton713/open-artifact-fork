@@ -26,3 +26,4 @@ export * from './csv-cells.ts';
 export * from './list-line.ts';
 export * from './render-text.ts';
 export * from './drawn-code.ts';
+export * from './inline-math.ts';

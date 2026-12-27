@@ -13,13 +13,15 @@ import { canInsertFootnote, footnoteCommand } from '../editor/footnotes.ts';
 import { schema } from '../editor/schema.ts';
 import { TOGGLE_WORDS, toggleToggleList } from '../editor/toggles.ts';
 import { toggleBlockNumbered } from '../editor/text-styles.ts';
+import { canStartFormula, startFormula } from '../formula/start.ts';
+import { suggestingNow } from '../suggest/mode.ts';
 import { clearRange, insertDate, insertDropdownChip } from './chips.ts';
 import { isoDate, today } from './dates.ts';
 import { dropdownFromTemplate } from './dropdown-calls.ts';
 import { DROPDOWN_TEMPLATES, type DropdownTemplate } from './dropdown-model.ts';
 import { askVideoLink, canPickImage, chooseImage } from './image.ts';
 import { languagesFor } from './languages.ts';
-import { type InsertIcon, type MenuOption, type Range, openPicker } from './plugin.ts';
+import { type InsertIcon, type MenuOption, type Range, findTrigger, openPicker } from './plugin.ts';
 
 const { nodes } = schema;
 
@@ -31,6 +33,8 @@ export interface SlashPlace {
   canPickImage: boolean;
   /** A footnote fits at the caret (not in a note, nor in code). */
   canFootnote: boolean;
+  /** A formula fits at the caret (not in the title nor in code, nor right beside another). */
+  canStartFormula?: boolean;
   /** The caret is inside a heading; `headingNumbered` says whether it already has a section number. */
   heading?: boolean;
   headingNumbered?: boolean;
@@ -104,6 +108,8 @@ const makeCode =
     if (parent.type === nodes.paragraph && parent.content.size === 0 && setBlockType(nodes.codeBlock!, { language })(state, dispatch)) return true;
     return insertBlocks(nodes.codeBlock!.create({ language }))(state, dispatch);
   };
+
+const FORMULA = 'inline-formula';
 
 const BASE_ITEMS: readonly SlashItem[] = [
   heading(1),
@@ -214,6 +220,20 @@ const BASE_ITEMS: readonly SlashItem[] = [
     keywords: `code codeblock snippet fence pre monospace block ${uiText('code codeblock snippet fence pre monospace block')}`,
     noTable: true,
     run: after(makeCode(null), insertedWords(uiText('Code block'))),
+  },
+  {
+    id: FORMULA,
+    label: uiText('Inline formula'),
+    name: 'Inline formula',
+    icon: 'formula',
+    keywords: `formula inline math equation latex $ ${uiText('formula inline math equation latex $')}`,
+    when: place => place.canStartFormula === true,
+    run(view, range) {
+      clearRange(view, range);
+      // In Suggesting mode the query goes once this is over.
+      if (suggestingNow()) queueMicrotask(() => startFormula(view));
+      else startFormula(view);
+    },
   },
   {
     id: 'toc',
@@ -374,7 +394,12 @@ export function slashItems(rawQuery: string, place: SlashPlace): SlashItem[] {
   const direct = [...templateItems(query).filter(item => fitsPlace(item, place)), ...blankItems(query), ...fitting.filter(named)];
   const codeQuery = new RegExp(`^(?:code|${uiText('code')})\\s+(\\S+)$`).exec(query)?.[1];
   const languages = languageItems(codeQuery ?? query).filter(item => fitsPlace(item, place) && !direct.some(other => other.id === item.id));
-  return [...direct, ...languages].slice(0, Math.max(MAX_ITEMS, direct.length));
+  const found = [...direct, ...languages];
+  // Asked for LaTeX by name, its block comes before a formula in the line.
+  const block = found.findIndex(item => item.id === 'code-latex');
+  const inLine = found.findIndex(item => item.id === FORMULA);
+  if (inLine >= 0 && inLine < block) found.splice(block, 0, ...found.splice(inLine, 1));
+  return found.slice(0, Math.max(MAX_ITEMS, direct.length));
 }
 
 export function slashPlace(state: EditorState): SlashPlace {
@@ -384,12 +409,14 @@ export function slashPlace(state: EditorState): SlashPlace {
     const type = $from.node(depth).type;
     if (type === nodes.blockquote || type === nodes.listItem) inQuoteOrItem = true;
   }
+  const trigger = findTrigger(state);
   const heading = $from.parent.type === nodes.paragraph && typeof $from.parent.attrs.heading === 'number' && $from.parent.attrs.heading > 0;
   return {
     inTable: inTable(state),
     inQuoteOrItem,
     canPickImage: canPickImage(),
     canFootnote: canInsertFootnote(state),
+    canStartFormula: canStartFormula(state, trigger?.kind === 'slash' ? trigger : state.selection),
     ...(heading ? { heading: true, headingNumbered: $from.parent.attrs.numbered === 1 } : {}),
   };
 }

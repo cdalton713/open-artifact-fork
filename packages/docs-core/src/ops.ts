@@ -38,6 +38,7 @@ import {
   PAGE_ONLY_COLORS,
   textColorOf,
   isAtom,
+  isFormulaMarks,
   isBreak,
   isFormatProposal,
   isContainer,
@@ -771,6 +772,17 @@ class Writer {
     return null;
   }
 
+  /**
+   * The source as it goes into the text of `block`, in place of `from` up to `to`. Plain words that land inside a formula
+   * are more of its LaTeX: left plain, they would cut it in two.
+   */
+  private sourceWithin(source: Json, block: Block, from: number, to: number): Inline[] | null {
+    const items = this.sourceInline(source);
+    const inside = [block.inline?.[from - 1], block.inline?.[to]].every(item => isFormulaMarks(item?.marks));
+    if (items && inside && this.sourceAs(source) !== 'inline' && items.every(item => !isAtom(item) && !item.marks)) for (const item of items) item.marks = { code: 'latex' };
+    return items;
+  }
+
   private sourceBlocks(source: Json): Block[] {
     const blocks = this.readSource(source);
     if (this.options.guards) refusePageOnlyColors(blocks);
@@ -839,7 +851,7 @@ class Writer {
     if (target.kind === 'chars' || target.kind === 'find') {
       const [from, to] = this.charRange(target);
       const point: Point = side === 'before' ? { block: from.block, index: from.index } : { block: to.block, index: to.index + 1 };
-      const items = this.sourceInline(source);
+      const items = this.sourceWithin(source, point.block, point.index, point.index);
       if (items) {
         this.insertInline(point, items);
         return items.length > 0;
@@ -995,7 +1007,7 @@ class Writer {
       const [from, to] = this.charRange(target);
       const block = from.block;
       const index = from.index;
-      const items = this.sourceInline(source);
+      const items = this.sourceWithin(source, block, index, to.block === block ? to.index + 1 : -1);
       if (!items) throw new Refusal('bad_source', 'replacing chars takes text, inline content or one-paragraph markdown');
       this.deleteChars(from, to);
       this.insertInline({ block, index }, items);
@@ -1555,7 +1567,7 @@ class Writer {
     const source = this.source();
     if (target.kind === 'chars' || target.kind === 'find') {
       const [from, to] = this.charRange(target);
-      const items = this.sourceInline(source);
+      const items = this.sourceWithin(source, from.block, from.index, to.index + 1);
       if (!items) throw new Refusal('bad_source', 'replacing chars takes text, inline content or one-paragraph markdown');
       return this.replaceWords(from.block, from.index, to.index, items);
     }

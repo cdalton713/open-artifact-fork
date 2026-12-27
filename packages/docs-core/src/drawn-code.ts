@@ -3,7 +3,7 @@
  * Mermaid a diagram. The page draws them (docs-editor's code/live.ts) and an export shows them drawn too. The first two
  * are written here, from the same HTML the page shows; the other two need a browser. The print page marks their source
  * as still to be drawn, a browser draws that page (docs-editor's code/draw-page.ts), and `placeDrawings` puts what it
- * drew where the source stood.
+ * drew where the source stood. A formula in a line of text (inline-math.ts) goes the same way.
  */
 import { blocksFromJson } from './content.ts';
 import { escapeXml, type ExportNotes } from './export-source.ts';
@@ -14,6 +14,8 @@ export type LiveKind = 'csv' | 'latex' | 'markdown' | 'mermaid';
 /** Written as HTML anywhere, and drawn by a browser only. */
 export type PreviewKind = 'csv' | 'markdown';
 export type DrawnKind = 'latex' | 'mermaid';
+/** What the print page can have still to be drawn: such a block, or a formula in a line. */
+export type ToDraw = DrawnKind | 'latex-inline';
 
 /** What else a block's language may be called. */
 export const LIVE_ALIASES: Readonly<Record<LiveKind, readonly string[]>> = { csv: [], latex: ['tex', 'katex'], markdown: ['md'], mermaid: ['mmd'] };
@@ -135,7 +137,7 @@ export function previewBlocks(kind: PreviewKind, source: string, id: string): Bl
 
 // ---- diagrams and formulas in the print page ---------------------------------------------------------------------------
 
-/** What became of a block to draw. A broken one keeps its source; one the renderer never got to is still to be drawn. */
+/** What became of something to draw. A broken one keeps its source; one the renderer never got to is still to be drawn. */
 export type DrawnBlock = { state: 'drawn'; html: string } | { state: 'broken' } | { state: 'waiting' };
 
 export interface DrawnPage {
@@ -145,16 +147,37 @@ export interface DrawnPage {
   css: string;
 }
 
-const TO_DRAW = /<pre(?<id> id="[^"]*")? data-draw="(?<kind>latex|mermaid)">(?<code><code>[^<]*<\/code>)<\/pre>/g;
+const TO_DRAW = /<(?<tag>pre|span)(?<id> id="[^"]*")? data-draw="(?<kind>latex-inline|latex|mermaid)">(?<code><code>[^<]*<\/code>)<\/\k<tag>>/g;
 
 /** A diagram's or formula's source in the print page, marked to be drawn. `id` is the attribute as it is written. */
-export const toDrawHtml = (kind: DrawnKind, source: string, id = ''): string => `<pre${id} data-draw="${kind}"><code>${escapeXml(source)}</code></pre>`;
+export function toDrawHtml(kind: ToDraw, source: string, id = ''): string {
+  const tag = kind === 'latex-inline' ? 'span' : 'pre';
+  return `<${tag}${id} data-draw="${kind}"><code>${escapeXml(source)}</code></${tag}>`;
+}
+
+/** How the words around a formula in a line look where its picture goes: colours as `#rrggbb`. */
+export interface LineLook {
+  color: string;
+  fill: string;
+  struck: boolean;
+}
+
+/** The size of the text a formula in a line is pictured in, in CSS pixels. */
+export const PICTURED_TEXT = 16;
+
+/** A formula alone on a line of a page that pictures are taken of, as the words it goes among look. */
+export function lineToDraw(tex: string, { color, fill, struck }: LineLook): string {
+  const formula = toDrawHtml('latex-inline', tex);
+  return `<p style="width:max-content;margin:0;padding:2px;font-size:${PICTURED_TEXT}px;white-space:nowrap;color:${color};background:${fill}">${struck ? `<s>${formula}</s>` : formula}</p>`;
+}
 
 /** The kinds of what is still to be drawn in a print page, in order. */
-export const leftToDraw = (page: string): DrawnKind[] => [...page.matchAll(TO_DRAW)].map(found => found.groups!.kind as DrawnKind);
+export const leftToDraw = (page: string): ToDraw[] => [...page.matchAll(TO_DRAW)].map(found => found.groups!.kind as ToDraw);
 
 /** How a formula stands in a page of ours, whole or broken over lines (`broken-up`, where one line is too short for it). */
 export const FORMULA_CSS = `.diagram > svg { display: block; }
+.line-formula { display: inline-block; max-width: 100%; margin: 0 1px; white-space: normal; text-autospace: no-autospace; }
+s .line-formula { background: linear-gradient(currentcolor 0 0) 0 55% / 100% 1px no-repeat; }
 .formula { text-align: center; text-autospace: no-autospace; break-inside: avoid; }
 .formula .katex-display { margin: 0; }
 .formula.broken-up .katex-display > .katex { white-space: normal; text-wrap: balance; }
@@ -168,10 +191,11 @@ export const pageToDraw = (page: string): string => page.replace(/ src="data:[^"
 export function placeDrawings(page: string, drawn: DrawnPage): string {
   let at = 0;
   const placed = page.replace(TO_DRAW, (whole, ...rest) => {
-    const { id = '', code } = rest.at(-1) as { id?: string; code: string };
+    const { tag, id = '', code } = rest.at(-1) as { tag: string; id?: string; code: string };
     const block = drawn.blocks[at++];
     if (block?.state === 'drawn') return block.html;
-    return block?.state === 'broken' ? `<pre${id}>${code}</pre>` : whole;
+    if (block?.state !== 'broken') return whole;
+    return tag === 'span' ? code : `<pre${id}>${code}</pre>`;
   });
   return drawn.css ? placed.replace('</style>', () => `${drawn.css.replaceAll('</', '<\\/')}\n</style>`) : placed;
 }
@@ -181,15 +205,27 @@ export interface DrawnCode {
   width: number;
   height: number;
   title: string;
+  /** How much of a formula in a line of text is below the line the text stands on. */
+  below?: number;
+}
+
+/** The formulas in lines of text that one picture of the page has on it, and how to take it: from the page's corner. */
+export interface LineSheet {
+  width: number;
+  height: number;
+  scale: number;
+  /** Each one's place among what was to be drawn, and what a picture of it alone measures. */
+  formulas: ({ at: number } & DrawnCode)[];
 }
 
 /** What a picture of it says to those who don't see it. */
-export const drawnCodeAlt = (kind: DrawnKind, source: string, title: string): string => (kind === 'latex' ? source.trim() : title || 'Mermaid diagram');
+export const drawnCodeAlt = (kind: ToDraw, source: string, title: string): string => (kind === 'mermaid' ? title || 'Mermaid diagram' : source.trim());
 
-const SOURCE_KEPT: Readonly<Record<DrawnKind, string>> = { mermaid: 'diagram (its source)', latex: 'formula (its source)' };
+const FORMULA_KEPT = 'formula (its source)';
+const SOURCE_KEPT: Readonly<Record<ToDraw, string>> = { mermaid: 'diagram (its source)', latex: FORMULA_KEPT, 'latex-inline': FORMULA_KEPT };
 
 /** A diagram or formula the file has as source, for want of a browser to draw it. */
-export const noteSource = (kind: DrawnKind, notes: ExportNotes): void => notes.add('kept_as_text', SOURCE_KEPT[kind]);
+export const noteSource = (kind: ToDraw, notes: ExportNotes): void => notes.add('kept_as_text', SOURCE_KEPT[kind]);
 export const isSourceNote = (what: string | undefined): boolean => Object.values(SOURCE_KEPT).includes(what ?? '');
 
 /** Notes what a print page still has as source. */

@@ -1127,7 +1127,7 @@ when its controller is released, another replaces it or the page reloads.
   `packages/daemon/src/send/`, for people [Sending a doc](../send.md)): two halves that know nothing of each other. The type
   converts: a target takes an artifact when the `format` enum of the type's `export` action lists the target's format
   (`article`, `docx`, `markdown`, …; `article` is HTML with inline styles and its pictures as files, `facts: true` what a
-  send form shows). A diagram or formula of a code block is written in two passes (docs-core's `article.ts`): the first
+  send form shows). A diagram or formula, of a code block or in a line of text, is written in two passes (docs-core's `article.ts`): the first
   lists it as a picture to draw, by its source; whoever makes the article has `articleDrawingPage` drawn, and the second
   pass gets what became of each (`drawn`). Copy HTML does the same in the page's own browser
   (docs-editor's `topbar/drawn-export.ts`). The daemon delivers: `SendService` (`send/service.ts`) fills in what was left out, runs the export

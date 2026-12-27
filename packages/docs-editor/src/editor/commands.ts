@@ -7,7 +7,8 @@ import { type Attrs, Fragment, type MarkType, type Node as PMNode, type NodeType
 import { liftListItem, sinkListItem, wrapInList } from 'prosemirror-schema-list';
 import { type Command, type EditorState, NodeSelection, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection, selectedRect } from 'prosemirror-tables';
-import { type HighlightColor, isSuggestionMark, schema, type TextColor } from './schema.ts';
+import { type HighlightColor, isFormulaMark, isSuggestionMark, schema, type TextColor } from './schema.ts';
+import { suggestingNow } from '../suggest/mode.ts';
 import { uiText } from '@openartifactsai/ui/language';
 
 const { nodes, marks } = schema;
@@ -21,12 +22,12 @@ const CLEARED_MARKS = ['bold', 'italic', 'underline', 'strike', 'link', 'highlig
 export const clearFormatting: Command = (state, dispatch) => {
   if (state.selection.empty) {
     const now = state.storedMarks ?? state.selection.$from.marks();
-    const kept = now.filter(mark => mark.type === marks.link || !CLEARED_MARKS.includes(mark.type));
+    const kept = now.filter(mark => mark.type === marks.link || isFormulaMark(mark) || !CLEARED_MARKS.includes(mark.type));
     if (kept.length !== now.length) dispatch?.(state.tr.setStoredMarks(kept));
     return true;
   }
   const tr = state.tr;
-  for (const { $from, $to } of state.selection.ranges) for (const type of CLEARED_MARKS) tr.removeMark($from.pos, $to.pos, type);
+  for (const { $from, $to } of state.selection.ranges) for (const type of CLEARED_MARKS) tr.removeMark($from.pos, $to.pos, type === marks.code ? type.create() : type);
   if (tr.docChanged) dispatch?.(tr.scrollIntoView());
   return true;
 };
@@ -97,7 +98,37 @@ export const toggleBold = toggleMark(marks.bold!);
 export const toggleItalic = toggleMark(marks.italic!);
 export const toggleUnderline = toggleMark(marks.underline!);
 export const toggleStrike = toggleMark(marks.strike!);
-export const toggleCode = toggleMark(marks.code!);
+
+/** The stretches of text selected that are no formula. */
+function wordsBesideFormulas({ doc, selection }: EditorState): Array<[number, number]> {
+  const words: Array<[number, number]> = [];
+  for (const { $from, $to } of selection.ranges)
+    doc.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
+      if (node.isText && !node.marks.some(isFormulaMark) && parent?.type.allowsMarkType(marks.code!)) words.push([Math.max($from.pos, pos), Math.min($to.pos, pos + node.nodeSize)]);
+    });
+  return words;
+}
+
+/**
+ * Inline code on or off. While words beside a formula are not code yet, only they change; after that, or on its own, the
+ * formula turns to its LaTeX as text. A suggestion leaves it a formula.
+ */
+export const toggleCode: Command = (state, dispatch, view) => {
+  const { doc, selection } = state;
+  const words = wordsBesideFormulas(state);
+  const isCode = ([from, to]: [number, number]) => doc.rangeHasMark(from, to, marks.code!);
+  const suggesting = !selection.empty && suggestingNow();
+  const formulas = selection.ranges.some(({ $from, $to }) => doc.rangeHasMark($from.pos, $to.pos, marks.code!.create({ language: 'latex' })));
+  if (!suggesting && (!formulas || words.every(isCode))) return toggleMark(marks.code!)(state, dispatch, view);
+  if (!words.length) return false;
+  const tr = state.tr;
+  for (const [from, to] of words) {
+    if (suggesting && words.some(isCode)) tr.removeMark(from, to, marks.code);
+    else tr.addMark(from, to, marks.code!.create());
+  }
+  dispatch?.(tr.scrollIntoView());
+  return true;
+};
 
 /** Sets (or, with null, clears) a mark that carries a value over the selection, or for what is typed next. */
 export function setValueMark(type: MarkType, attrs: Attrs | null): Command {

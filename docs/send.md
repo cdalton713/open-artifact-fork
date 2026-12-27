@@ -88,6 +88,7 @@ WeChat takes no links to other sites and only some formatting, so a few things c
 | Other pictures | Uploaded to WeChat, made smaller when they are over 1 MB or wider than 2160 pixels. |
 | A video | Its still picture and its address. |
 | A code block in Mermaid or LaTeX | A picture of the diagram or formula, drawn as large as a chart. This needs Chrome on your computer too; without it, or when the source has a mistake, the source is sent. |
+| A formula in a sentence | A picture in the same place in the line, as large as the words around it and in their colour. It needs Chrome too; without it, the LaTeX is sent. |
 | A code block in CSV or Markdown | A table, or formatted text. |
 | Other code | Its lines and indents as they are. Lines wider than the phone scroll sideways. |
 | A table | A table. One too wide for a phone scrolls sideways, so that its columns stay readable. |

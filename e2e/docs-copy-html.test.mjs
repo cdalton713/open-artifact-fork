@@ -4,16 +4,16 @@
 // share service (`lib/fake-share-server.mjs`). Nothing leaves this computer.
 //
 // One doc everywhere: a photo, a crop of it, an SVG upload, a chart and a link, then code blocks that the page shows as a
-// diagram, a formula and a table, and one whose diagram has a mistake.
+// diagram, a formula and a table, one whose diagram has a mistake, and a formula in a line of text.
 //
 //  (a) On this computer nothing offers it: no row on the Export page, no button over the page.
 //  (b) On the site, its owner picks it on the Export page: the clipboard gets HTML and plain text, the link kept, and
-//      each of the six pictures is an https address that answers, without a cookie, with a raster picture. Copying
+//      each of the seven pictures is an https address that answers, without a cookie, with a raster picture. Copying
 //      again adds no upload. When the browser refuses the clipboard, the page says it is ready and one press copies it.
-//  (c) A viewer by link gets the photo; the three that need drawing are left out, the diagram and the formula are there
+//  (c) A viewer by link gets the photo; the three that need drawing are left out, the diagram and the formulas are there
 //      as their source, and the page says so. With "Viewers can
 //      download and export" off, nothing offers it.
-//  (d) On a snapshot shared from a real daemon, the button over the page copies all six pictures, five of them the
+//  (d) On a snapshot shared from a real daemon, the button over the page copies all seven pictures, six of them the
 //      ones the snapshot carries (`/_pictures/<key>.png`). With copies not allowed there is no button.
 //
 // Skipped (with the reason) with E2E_BROWSER=0, without Chrome, or before `npm run build`.
@@ -41,8 +41,10 @@ import { findExport, listExports, pickExport } from './lib/export-panel.mjs';
 const T = { timeout: 180000 };
 const FLOW = 'flowchart LR\n  A[Draft] --> B[Review]';
 const FORMULA = 'E = mc^2';
+const IN_LINE = 'a_1 + a_2 + a_3 = 0';
 const WRONG = 'flowchart LR\n  A[Draft --> B';
 const CODE = [['mermaid', FLOW], ['latex', FORMULA], ['mermaid', WRONG], ['csv', 'Region,Orders\nNorth,120']].map(([language, text]) => ({ type: 'codeBlock', attrs: { language }, content: [{ type: 'text', text }] }));
+CODE.push({ type: 'paragraph', content: [{ type: 'text', text: 'So ' }, { type: 'text', text: IN_LINE, marks: [{ type: 'code', attrs: { language: 'latex' } }] }] });
 const HOST = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
 const EDITOR = path.join(typePath('docs'), 'scripts', 'editors', 'docs');
 const SITE = 'site.example.test';
@@ -307,9 +309,9 @@ describe('Copy HTML of a doc', { skip: skip() }, () => {
     await pickCopyHtml(page);
     const first = await copied(page);
     await shots(page, 'site-copied.png');
-    assert.equal(first.pictures.length, 6, first.pictures.join('\n'));
-    assert.equal(new Set(first.pictures).size, 6);
-    assert.deepEqual([first.alts.slice(4), first.sources], [['Mermaid diagram', FORMULA], [WRONG]]);
+    assert.equal(first.pictures.length, 7, first.pictures.join('\n'));
+    assert.equal(new Set(first.pictures).size, 7);
+    assert.deepEqual([first.alts.slice(4), first.sources], [['Mermaid diagram', FORMULA, IN_LINE], [WRONG]]);
     for (const address of first.pictures) {
       assert.ok(address.startsWith(`${origin}/_blob/`), address);
       await checkPicture(address);
@@ -321,7 +323,7 @@ describe('Copy HTML of a doc', { skip: skip() }, () => {
     await page.press('Escape');
     const uploads = () => fs.readdirSync(path.join(ctx.root, 'site'), { recursive: true }).filter(name => /_blobs[\\/][0-9a-f]{32}\./.test(name)).length;
     const before = uploads();
-    assert.equal(before, 7, 'the photo, the SVG and the five drawn');
+    assert.equal(before, 8, 'the photo, the SVG and the six drawn');
     await dismiss(page);
     await pickCopyHtml(page);
     assert.deepEqual((await copied(page)).pictures, first.pictures);
@@ -366,7 +368,7 @@ describe('Copy HTML of a doc', { skip: skip() }, () => {
     assert.equal(pictures.length, 1, pictures.join('\n'));
     await checkPicture(pictures[0]);
     assert.deepEqual(sources, [FLOW, FORMULA, WRONG]);
-    assert.match(toast, /3 images or charts were left out\. Ask someone who can edit this document to copy it\. 2 diagrams or formulas were copied as their source\./);
+    assert.match(toast, /3 images or charts were left out\. Ask someone who can edit this document to copy it\. 3 diagrams or formulas were copied as their source\./);
     await shots(page, 'viewer-copied.png');
 
     await setSetting(ctx.owner, 'viewersCanExport', false);
@@ -413,7 +415,7 @@ describe('Copy HTML of a doc', { skip: skip() }, () => {
       await clickInPage(page, COPY_BUTTON, 'Copy HTML over the page');
       const { pictures, toast, sources } = await copied(page);
       await shots(page, 'snapshot-copied.png');
-      assert.equal(pictures.length, 6, pictures.join('\n'));
+      assert.equal(pictures.length, 7, pictures.join('\n'));
       assert.deepEqual(sources, [WRONG]);
       // The page draws a diagram and a formula as the export's Chrome does, words and all.
       for (const [at, address] of pictures.slice(4).entries()) {

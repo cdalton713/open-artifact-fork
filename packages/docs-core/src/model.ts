@@ -18,7 +18,8 @@ export interface Marks {
   bold?: true;
   italic?: true;
   strike?: true;
-  code?: true;
+  /** Code, or LaTeX drawn as a formula (see inline-math.ts). */
+  code?: true | 'latex';
   underline?: true;
   /** A highlight: its color ('' for the default one). */
   highlight?: string;
@@ -241,6 +242,9 @@ export function blockText(block: Block): string {
 export function clone<T>(value: T): T {
   return structuredClone(value);
 }
+
+/** Whether words are LaTeX the page draws as a formula. */
+export const isFormulaMarks = (marks: Marks | undefined): boolean => marks?.code === 'latex';
 
 export function sameMarks(a: Marks | undefined, b: Marks | undefined): boolean {
   for (const key of MARK_ORDER) if ((a?.[key] ?? undefined) !== (b?.[key] ?? undefined)) return false;
@@ -479,6 +483,7 @@ function markAttrs(marks: Marks | undefined): Record<string, unknown> {
       names.push('highlight');
       if (value) attrs.color = value;
     } else if (!WRAPPER_ATTRS[key]) names.push(key);
+    if (key === 'code' && value === 'latex') attrs.language = value;
   }
   return names.length ? { marks: names.join(' '), ...attrs } : {};
 }

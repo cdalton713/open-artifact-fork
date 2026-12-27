@@ -48,10 +48,10 @@ const textsIn = (element: Element): Text[] => {
 };
 
 /** The elements of the drawn formula whose characters come from the stretches, with whose they are. */
-function drawnFrom(pane: Element, source: string, stretches: readonly MarkedStretch[]): Map<Element, Set<string>> | null {
+function drawnFrom(pane: Element, source: string, stretches: readonly MarkedStretch[], inLine = false): Map<Element, Set<string>> | null {
   const drawn = pane.querySelector(DRAWN);
   if (!drawn || !stretches.length) return null;
-  const again = renderNow('latex', withGroups(source, stretches));
+  const again = renderNow('latex', withGroups(source, stretches), inLine);
   if (!again.ok) return null;
   const holder = document.createElement('div');
   holder.innerHTML = again.html;
@@ -85,11 +85,11 @@ export function selectedInFormula(pane: Element, source: string, selected: Span)
   return [...(found?.keys() ?? [])];
 }
 
-/** The comments on a formula, on its drawing: together, or those that can be told apart one by one. */
-export function commentsInFormula(pane: Element, source: string, stretches: readonly MarkedStretch[]): Map<Element, Set<string>> {
-  const together = drawnFrom(pane, source, stretches);
+/** The comments on a formula, on its drawing (`inLine`: in a line of text): together, or those that can be told apart one by one. */
+export function commentsInFormula(pane: Element, source: string, stretches: readonly MarkedStretch[], inLine = false): Map<Element, Set<string>> {
+  const together = drawnFrom(pane, source, stretches, inLine);
   if (together?.size || stretches.length < 2) return together ?? new Map();
   const found = new Map<Element, Set<string>>();
-  for (const stretch of stretches) for (const [element, ids] of drawnFrom(pane, source, [stretch]) ?? []) found.set(element, new Set([...(found.get(element) ?? []), ...ids]));
+  for (const stretch of stretches) for (const [element, ids] of drawnFrom(pane, source, [stretch], inLine) ?? []) found.set(element, new Set([...(found.get(element) ?? []), ...ids]));
   return found;
 }

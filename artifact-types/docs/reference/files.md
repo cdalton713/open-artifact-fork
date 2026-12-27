@@ -47,7 +47,7 @@ To crop an image with `update`, target the individual media character from the o
 
 | Format | Comes across | Stays behind |
 |---|---|---|
-| Markdown (`.md`, `.txt`) | What Writing's markdown takes, and what files from elsewhere hold too: front matter (its `title` names a new doc), setext headings, reference links, indented code, bare URLs, entities, simple inline HTML. One tab per `<!-- tab: name -->` line, as `export` writes them. Links to the file's own headings (`#risks`, the second `#risks-1`) go to those headings. UTF-8, UTF-16 or GB18030. | Pictures on the web stay links (nothing is fetched; a note says how many). `import` brings the pictures in the file's own folder; from the page, which gets only the one file, they stay their descriptions. |
+| Markdown (`.md`, `.txt`) | What Writing's markdown takes (`$…$` formulas too), and what files from elsewhere hold too: front matter (its `title` names a new doc), setext headings, reference links, indented code, bare URLs, entities, simple inline HTML. One tab per `<!-- tab: name -->` line, as `export` writes them. Links to the file's own headings (`#risks`, the second `#risks-1`) go to those headings. UTF-8, UTF-16 or GB18030. | Pictures on the web stay links (nothing is fetched; a note says how many). `import` brings the pictures in the file's own folder; from the page, which gets only the one file, they stay their descriptions. |
 | Word (`.docx`) | Headings, marks (text colours too, when they are the page's own five), lists and their numbering, tables with merged cells and widths, quotes, code, rules, links (to the file's own headings and bookmarks too), pictures, footnotes (at the end). A one-cell table ruled only down its left side, as some editors write a quotation, comes as a quote. Large first words, bold or centred, half again the body's size and larger than every heading, come as the title. Tracked changes read as accepted. | Page layout, headers and footers, comments, drawn shapes and charts, a table of contents (the headings make their own). |
 | PDF | A tagged PDF, as Word and browsers print them today, comes back by its structure: headings, lists, tables, figures with their descriptions, bold, code, links. Any other is read from its layout: headings by size, lists by their markers, tables by columns that line up. | Underlines, highlights and text colours; drawings that aren't pictures; merged cells. A layout read can misplace things, above all in several columns. |
 
@@ -129,7 +129,9 @@ that toolbar, **Zoom → Print** is available when the owner allows printing.
 - Code blocks in Mermaid, LaTeX, CSV and Markdown go into HTML, PDF and Word as the page shows them: a diagram, a
   formula, a table, formatted text. In Word a diagram or formula is a picture. One whose source can't be drawn stays as
   its source. Drawing diagrams and formulas takes the Chrome on this computer (below); without one they stay as their
-  source too, and the notes count them (`diagram (its source)`, `formula (its source)`): tell the person.
+  source too, and the notes count them (`diagram (its source)`, `formula (its source)`): tell the person. Formulas in a
+  line of text go the same way: drawn in their line, in Word as small pictures. Markdown has them as `$…$`, plain text
+  as their LaTeX.
 - **Plain text** (`text`, a `.txt` file): the words only, with no styles or pictures. A list item starts with its
   bullet, number or box, a table row is its cells with a tab between, and a footnote is `[n]` with its note under
   the tab's words.
@@ -196,8 +198,8 @@ person: HTML with inline styles only, in a folder with its pictures. `out` is th
   uploads and cropped pictures are always made into bitmaps, a drawing at three pixels for each of its own, or 2160
   wide where that is over 1080. One over `maxBytes` becomes a JPEG, then smaller.
   Chrome on this computer makes them; without it, those are left out and counted in `notes`. A Mermaid or LaTeX code
-  block is such a picture too (a formula has `formula: true`: no cover), and its source where it can't be made, counted
-  as above; CSV and Markdown ones are a table and formatted text. With `made`, a folder,
+  block and a formula in a line are such pictures too (a formula has `formula: true`: no cover), and their source where
+  they can't be made, counted as above; CSV and Markdown blocks are a table and formatted text. With `made`, a folder,
   no article is written: only the pictures that have to be made, as `<key>.png`, those already there not again.
 - `title`: the article's title, when it is not the doc's. A first heading that says the title is left out of the text.
 

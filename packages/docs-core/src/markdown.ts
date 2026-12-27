@@ -3,8 +3,8 @@
  *
  * In: CommonMark-ish blocks (ATX headings, paragraphs, bullet / ordered / task lists nested by indentation,
  * blockquotes, fenced code, rules, GFM pipe tables) and inline marks (**bold**, *italic*, ~~strike~~, `code`,
- * [links](url), <u>underline</u>, ==highlight==, <span data-text-color="red">a text colour</span>, a trailing
- * backslash or two spaces for a line break). A chip is a `<?oa block KEY?>` token whose definition is `chips[KEY]`: alone on its line a block chip (pending, an empty
+ * [links](url), <u>underline</u>, ==highlight==, <span data-text-color="red">a text colour</span>, $formulas$, a
+ * trailing backslash or two spaces for a line break). A chip is a `<?oa block KEY?>` token whose definition is `chips[KEY]`: alone on its line a block chip (pending, an empty
  * paragraph, an embed), inside text an inline one (date, mention, dropdown, a link to a tab).
  */
 import { BLOB_REF } from './blobs.ts';
@@ -13,7 +13,8 @@ import { isContents } from './contents.ts';
 import { embedText, type ExportSource } from './export-source.ts';
 import { footnoteAtomKey, footnoteKeyFrom, footnoteNumbers, noteKeyOf } from './footnotes.ts';
 import { hostedVideoAttrs, hostedVideoOf, videoStills, youtubeLinkOf } from './hosted-video.ts';
-import { type Atom, type Block, footnoteKeyOf, type Inline, type Marks, isAtom, newBlock, textColorOf } from './model.ts';
+import { drawsAsFormula, type DollarSpan, formulaAt } from './inline-math.ts';
+import { type Atom, type Block, footnoteKeyOf, type Inline, type Marks, isAtom, isFormulaMarks, newBlock, textColorOf } from './model.ts';
 
 export type Chip = Record<string, unknown> & { type: string };
 export type Chips = Record<string, Chip>;
@@ -36,6 +37,8 @@ export interface MarkdownContext {
   keys?: Record<string, string>;
   /** A file from elsewhere (import-markdown.ts): entities, bare URLs and the common inline HTML are read as such. */
   lenient?: boolean;
+  /** `$…$` stays as it is written, for the page to turn into formulas in a step of its own. */
+  keepDollars?: boolean;
   /** What `![alt](src)` shows, as a `media` atom's attrs; null leaves it a link. A `blob/<id>` needs none of this. */
   image?: (alt: string, src: string) => Record<string, unknown> | null;
   /** The type of the stored file a `blob/<id>` names, so a video written back as `![…](blob/…)` stays a video. */
@@ -675,6 +678,12 @@ function splitRow(line: string): string[] {
       index++;
       continue;
     }
+    const formula = ch === '$' && !code ? writtenFormulaAt(text, index) : null;
+    if (formula) {
+      current += text.slice(index, formula.to).replaceAll('\\|', '|');
+      index = formula.to - 1;
+      continue;
+    }
     if (ch === '`') code = !code;
     if (ch === '|' && !code) {
       cells.push(current.trim());
@@ -699,6 +708,18 @@ function joinLines(lines: string[]): string {
 }
 
 // ---- inline ----------------------------------------------------------------------------------------------------
+
+const QUOTED_FORMULA = /\$(?<ticks>`+)(?<tex>[^\n]*?[^`\n])\k<ticks>\$/y;
+
+/** A formula as Markdown writes it, from its opening dollar sign: `$…$` that reads as one, or `` $`…`$ ``, which always is. */
+function writtenFormulaAt(text: string, from: number): (DollarSpan & { quoted: boolean }) | null {
+  QUOTED_FORMULA.lastIndex = from;
+  const quoted = QUOTED_FORMULA.exec(text);
+  const tex = quoted?.groups!.tex;
+  if (tex && drawsAsFormula(tex)) return { from, to: from + quoted![0].length, tex, quoted: true };
+  const bare = formulaAt(text, from);
+  return bare && !bare.tex.includes('`') ? { ...bare, quoted: false } : null;
+}
 
 class InlineParser {
   private ids: IdSource;
@@ -746,9 +767,17 @@ class InlineParser {
           continue;
         }
       }
-      if (ch === '\\' && index + 1 < text.length && /[\\`*_{}[\]()#+\-.!|~<>=]/.test(text[index + 1]!)) {
+      if (ch === '\\' && index + 1 < text.length && /[\\`*_{}[\]()#+\-.!|~<>=$]/.test(text[index + 1]!)) {
         plain += text[index + 1];
         index += 2;
+        continue;
+      }
+      const formula = ch === '$' && !marks?.code ? writtenFormulaAt(text, index) : null;
+      if (formula) {
+        flush();
+        if (this.context.keepDollars && !formula.quoted) this.text(text.slice(index, formula.to), marks);
+        else this.text(formula.tex, { ...(marks ?? {}), code: 'latex' });
+        index = formula.to;
         continue;
       }
       const reference = ch === '[' ? FOOTNOTE_REF.exec(rest) : null;
@@ -903,6 +932,8 @@ function parseLink(text: string, open: number): { label: string; href: string; e
       index++;
       continue;
     }
+    const formula = ch === '$' ? writtenFormulaAt(text, index) : null;
+    if (formula) index = formula.to - 1;
     if (ch === '[') depth++;
     else if (ch === ']') {
       depth--;
@@ -964,6 +995,11 @@ function findClose(text: string, open: number, delimiter: string): number {
       index += 2;
       continue;
     }
+    const formula = text[index] === '$' ? writtenFormulaAt(text, index) : null;
+    if (formula) {
+      index = formula.to;
+      continue;
+    }
     if (index > first && text.startsWith(delimiter, index) && !/\s/.test(text[index - 1]!)) {
       // ** inside a * run: skip doubled delimiters for single ones.
       if (delimiter.length === 1 && text[index + 1] === delimiter) {
@@ -1007,7 +1043,40 @@ export interface ExportContext extends Pick<ExportSource, 'visual'> {
 }
 
 const escapeMarkdown = (text: string) => text.replace(/([\\`*_[\]<>|~=])/g, '\\$1');
-const unescapeMarkdown = (text: string) => text.replace(/\\([\\`*_[\]<>|~=])/g, '$1');
+const unescapeMarkdown = (text: string) => text.replace(/\\([\\`*_[\]<>|~=$])/g, '$1');
+
+/** Stand in a line being written for a dollar sign of its text, and round a formula, until the whole line is there. */
+const [DOLLAR, FORMULA, FORMULA_END] = ['\ufdd0', '\ufdd1', '\ufdd2'];
+const HELD_DOLLARS = new RegExp(`${DOLLAR}|${FORMULA}([^${FORMULA_END}]*)${FORMULA_END}`, 'g');
+
+/**
+ * The line with its dollar signs written: as they are where they read back as what they are. One of the text that would
+ * open a formula is escaped, and a formula that would not read as one between dollar signs alone is quoted.
+ */
+function withDollars(line: string): string {
+  const guarded = new Set<number>();
+  for (;;) {
+    const written: Array<{ at: number; end: number; tex: string | undefined; index: number }> = [];
+    let grown = 0;
+    let index = 0;
+    const out = line.replace(HELD_DOLLARS, (held: string, tex: string | undefined, offset: number) => {
+      const guard = guarded.has(index);
+      const ticks = guard && tex !== undefined ? '`'.repeat(1 + Math.max(0, ...[...tex.matchAll(/`+/g)].map(([run]) => run.length))) : '';
+      const text = tex === undefined ? `${guard ? '\\' : ''}$` : `$${ticks}${tex}${ticks}$`;
+      const at = offset + grown;
+      written.push({ at, end: at + text.length, tex, index: index++ });
+      grown += text.length - held.length;
+      return text;
+    });
+    const wrong = written.filter(({ at, end, tex, index: each }) => {
+      if (guarded.has(each)) return false;
+      const read = writtenFormulaAt(out, at);
+      return tex === undefined ? read !== null : read?.to !== end;
+    });
+    if (!wrong.length) return out;
+    for (const each of wrong) guarded.add(each.index);
+  }
+}
 
 function inlineToMarkdown(inline: Inline[], context: ExportContext, code = false): string {
   if (code) return inline.map(item => (isAtom(item) ? (item.atom === 'hardBreak' ? '\n' : '') : item.ch)).join('');
@@ -1026,10 +1095,12 @@ function inlineToMarkdown(inline: Inline[], context: ExportContext, code = false
       .slice(index, end)
       .map(entry => (entry as { ch: string }).ch)
       .join('');
-    out += wrapMarks(item.marks?.code ? '`' + text + '`' : escapeMarkdown(text), item.marks, context);
+    const formula = isFormulaMarks(item.marks);
+    const written = formula ? FORMULA + text + FORMULA_END : item.marks?.code ? '`' + text + '`' : escapeMarkdown(text).replaceAll('$', DOLLAR);
+    out += wrapMarks(written, item.marks, context);
     index = end;
   }
-  return out;
+  return withDollars(out);
 }
 
 function wrapMarks(text: string, marks: Marks | undefined, context: ExportContext): string {

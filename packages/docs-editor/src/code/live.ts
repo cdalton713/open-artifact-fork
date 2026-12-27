@@ -43,16 +43,15 @@ export const formulasReady = (): boolean => katex !== null;
 export const MARK_CLASS = 'formula-mark';
 
 const FORMULA = {
-  displayMode: true,
   throwOnError: true,
   strict: 'ignore',
   trust: (context: { command: string; class?: string }) => context.command === '\\htmlClass' && context.class?.startsWith(MARK_CLASS) === true,
 } as const;
 
-function formula(source: string): LiveResult {
+function formula(source: string, inLine: boolean): LiveResult {
   if (!katex) return failed(uiText('Loading formula renderer…'));
   try {
-    return { ok: true, html: katex.renderToString(source, FORMULA) };
+    return { ok: true, html: katex.renderToString(source, { ...FORMULA, displayMode: !inLine }) };
   } catch (error) {
     if (!(error instanceof katex.ParseError)) return failed(error instanceof Error ? error.message : String(error));
     const { position, length } = error;
@@ -60,9 +59,9 @@ function formula(source: string): LiveResult {
   }
 }
 
-/** Draws every kind but diagrams, at once. A formula needs its renderer loaded first. */
-export function renderNow(kind: Exclude<LiveKind, 'mermaid'>, source: string): LiveResult {
-  if (kind === 'latex') return formula(source);
+/** Draws every kind but diagrams, at once. A formula needs its renderer loaded first; `inLine`, it is set for a line of text. */
+export function renderNow(kind: Exclude<LiveKind, 'mermaid'>, source: string, inLine = false): LiveResult {
+  if (kind === 'latex') return formula(source, inLine);
   return { ok: true, html: kind === 'csv' ? csvToHtml(source) : markdownToHtml(source) };
 }
 
