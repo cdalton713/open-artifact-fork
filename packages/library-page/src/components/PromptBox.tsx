@@ -1,8 +1,9 @@
 /**
- * The prompt in a template's details, with the output language for the agent (gallery/template-prompt.ts) and Copy
- * beside it. Copy takes exactly what is shown, so the person can add their request here or say it to their agent after
- * pasting. {@link CopyPrompt}, its button, is also the start form's (StartDialog.tsx), whose prompt says what the form
- * was filled in with.
+ * The prompt in a template's details, with Copy prompt at its top, where it is in reach whatever the prompt's length,
+ * and the output language for the agent (gallery/template-prompt.ts) under it. Copy takes exactly what is shown, so the
+ * person can add their request here or say it to their agent after pasting. {@link CopyPrompt}, its button, is also a
+ * card's and the quick look's (gallery/TemplateCard.tsx) and the start form's (StartFrame.tsx), whose prompt says what
+ * the form was filled in with.
  *
  * The box is left out of where a dialog puts the keyboard when it opens (`data-no-autofocus`, Dialog.tsx).
  */
@@ -16,7 +17,17 @@ import { Icon, ICON } from '../look.tsx';
 const COPIED_MS = 2000;
 
 /** Copies `text`, and says Copied for a moment, or until the text is another. */
-export function CopyPrompt({ text, label, disabled, t, onCopy, testId = 'template-prompt-copy' }: { text: string; label: string; disabled?: boolean; t: Translate; onCopy(text: string): Promise<boolean>; testId?: string }) {
+export function CopyPrompt({ text, label, named, disabled, t, onCopy, className = 'oa-btn', testId = 'template-prompt-copy' }: {
+  text: string;
+  label: string;
+  /** What it copies, by name, for a screen reader: where several are on the page. */
+  named?: string;
+  disabled?: boolean;
+  t: Translate;
+  onCopy(text: string): Promise<boolean>;
+  className?: string;
+  testId?: string;
+}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => setCopied(false), [text]);
   useEffect(() => {
@@ -27,14 +38,16 @@ export function CopyPrompt({ text, label, disabled, t, onCopy, testId = 'templat
   return (
     <button
       type="button"
-      className="oa-btn"
+      className={className}
       data-testid={testId}
       data-copied={copied || undefined}
+      aria-label={copied ? undefined : named}
+      title={named}
       disabled={disabled || text.trim() === ''}
       onClick={() => void onCopy(text).then((done) => done && setCopied(true))}
     >
       <Icon d={copied ? ICON.tick : ICON.copy} size={14} />
-      {copied ? t('template.copied') : label}
+      <span className="oa-btn-text">{copied ? t('template.copied') : label}</span>
     </button>
   );
 }
@@ -64,13 +77,7 @@ export function PromptBox({ name, url, t, hint, disabled, onCopy }: PromptBoxPro
     <div className="oa-prompt" data-testid="template-prompt" data-no-autofocus="true">
       <div className="oa-prompt-head">
         <label className="oa-prompt-title" htmlFor={id}>{t('template.promptTitle')}</label>
-        <label className="oa-prompt-language" title={t('template.languageHint')}>
-          {t('template.outputLanguage')}
-          <select data-testid="template-prompt-language" disabled={disabled} value={language} onChange={(event) => chooseLanguage(event.target.value as PromptLanguage)}>
-            <option value="">{t('template.autoLanguage')}</option>
-            {Object.entries(PROMPT_LANGUAGES).map(([code, label]) => <option key={code} value={code} lang={code}>{label}</option>)}
-          </select>
-        </label>
+        <CopyPrompt text={text} label={t('start.copy')} disabled={disabled} t={t} onCopy={onCopy} />
       </div>
       <textarea
         id={id}
@@ -84,7 +91,13 @@ export function PromptBox({ name, url, t, hint, disabled, onCopy }: PromptBoxPro
       />
       <div className="oa-prompt-footer">
         <p className="oa-prompt-hint" data-testid="template-prompt-hint">{hint}</p>
-        <CopyPrompt text={text} label={t('template.copy')} disabled={disabled} t={t} onCopy={onCopy} />
+        <label className="oa-prompt-language" title={t('template.languageHint')}>
+          {t('template.outputLanguage')}
+          <select data-testid="template-prompt-language" disabled={disabled} value={language} onChange={(event) => chooseLanguage(event.target.value as PromptLanguage)}>
+            <option value="">{t('template.autoLanguage')}</option>
+            {Object.entries(PROMPT_LANGUAGES).map(([code, label]) => <option key={code} value={code} lang={code}>{label}</option>)}
+          </select>
+        </label>
       </div>
     </div>
   );

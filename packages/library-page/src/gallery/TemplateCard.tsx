@@ -1,22 +1,28 @@
 /**
  * A template's card in Templates' grid, and the parts of it other places draw too: its picture (its first preview
  * through the daemon, else the look of the type it is built on), its name (marked Official for the official
- * marketplace's entries only), what to give it and what it gives, and, in small, where a third party's comes from and
- * how it stands here (installed, an update waiting).
+ * marketplace's entries only), what to give it and what it gives, and, along its foot, the types it makes in their own
+ * colors, its license when that is not MIT (most templates'), where a third party's comes from, how it stands here
+ * (installed, an update waiting) and how often it was installed.
  *
  * Its picture goes through the example's pages as the pointer moves across it, from the first at its left to the last at
- * its right, with a mark for each along its foot; Quick look, at its corner, shows them large (QuickLook.tsx).
+ * its right, with a mark for each along its foot. At its corner, once the pointer or the keyboard is on the card: Copy
+ * prompt, the shortest way to use it from any agent (template-prompt.ts), and Quick look, its pages large
+ * (QuickLook.tsx).
  *
- * But for Quick look, the whole card is one button: it starts the template (its form, whose own link shows the details), or shows the
- * details where a click cannot start it (`cardStarts`, logic.ts). What it is built on and how often it was installed
- * are in its details. Everything a publisher wrote is text.
+ * But for those two, the whole card is one button: it starts the template (its form, whose own link shows the details),
+ * or shows the details where a click cannot start it (`cardStarts`, logic.ts). Everything a publisher wrote is text.
  */
 import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
+import { CopyPrompt } from '../components/PromptBox.tsx';
 import { isKey, type Translate } from '../i18n.ts';
+import { readPromptLanguage } from '../languages.ts';
 import { Icon, ICON, isKnownType, TypeIcon, typeStyle } from '../look.tsx';
+import { usePage } from '../store.ts';
 import { GalleryImage, useLoadedPictures } from './GalleryImage.tsx';
 import { installsText, installsTitle } from '../statistics-view.ts';
-import { pageUnder, type GalleryCard, type TemplateCardView } from './logic.ts';
+import { licenseView, pageUnder, type GalleryCard, type LicenseView, type TemplateCardView } from './logic.ts';
+import { agentCanUse, cardPromptUrl, templatePrompt } from './template-prompt.ts';
 
 /** How many templates, in the page's words ("1 template", "3 templates"). */
 export const templatesText = (t: Translate, count: number): string => (count === 1 ? t('gallery.templatesOne') : t('gallery.templatesMany', { count: String(count) }));
@@ -77,6 +83,94 @@ export function InstallCount({ installs, t }: { installs: number | null | undefi
 export const basedOnText = (base: readonly string[] | null, t: Translate): string =>
   base?.length ? t('template.basedOn', { base: base.map((id) => builtinName(t, id)).join(', ') }) : t('gallery.ownPage');
 
+/** A built-in type's name where there is room for a word: without what its name explains in parentheses ("Page (free HTML pages)"). */
+const chipName = (t: Translate, id: string): string => builtinName(t, id).replace(/\s*[(（][^)）]*[)）]$/, '');
+
+/**
+ * The types a template makes, each its icon and name in the type's own colors, as on the home page's tiles: "Based on
+ * Slides" to a screen reader. A type with a page of its own says so.
+ */
+export function TypeChips({ base, t, testId }: { base: readonly string[] | null; t: Translate; testId?: string }) {
+  const words = basedOnText(base, t);
+  return (
+    <span className="oa-gtypes" role="img" aria-label={words} title={words} data-testid={testId}>
+      {base?.length ? (
+        base.map((id) => (
+          <span key={id} className="oa-gtype" data-type={id} style={typeStyle(id)}>
+            <TypeIcon type={id} size={12} />
+            {chipName(t, id)}
+          </span>
+        ))
+      ) : (
+        <span className="oa-gtype" data-type="own" style={typeStyle('')}>
+          <Icon d={ICON.types} size={12} />
+          {t('gallery.ownPage')}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A license in words: its name, and that it is not settled when its publisher says so. */
+export const licenseText = (license: LicenseView, t: Translate): string =>
+  !license.pending ? license.name : license.name ? t('gallery.licensePending', { name: license.name }) : t('gallery.licensePendingShort');
+
+/** A license where there is only room for a few words: its name, or that it is not settled, with what to do on hover. */
+export function LicenseMark({ license, t }: { license: LicenseView; t: Translate }) {
+  return (
+    <span className="oa-glicense" data-testid="template-license" data-pending={license.pending || undefined} title={license.pending ? `${licenseText(license, t)}. ${t('gallery.licenseAsk')}` : `${t('gallery.fact.license')}: ${license.name}`}>
+      {license.pending ? t('gallery.licensePendingShort') : license.name}
+    </span>
+  );
+}
+
+/**
+ * Under a template's name where it is about to be used: Official (`marked`: unless its name's own bar says so), the
+ * types it makes, its version, license and installs.
+ */
+export function TemplateTags({ card, base, marked = true, t }: { card: GalleryCard | null; base: readonly string[] | null; marked?: boolean; t: Translate }) {
+  const license = licenseView(card?.entry?.license);
+  const official = marked && card?.source.kind === 'marketplace' && card.source.official;
+  if (!official && !base?.length && !card?.version) return null;
+  return (
+    <div className="oa-gtags" data-testid="template-tags">
+      {(official || !!base?.length) && (
+        <span className="oa-gtags-row">
+          {official && <OfficialMark t={t} />}
+          {!!base?.length && <TypeChips base={base} t={t} />}
+        </span>
+      )}
+      <span className="oa-gtags-more">
+        {card?.version && <span data-testid="template-version">{card.version}</span>}
+        {license && <LicenseMark license={license} t={t} />}
+        <InstallCount installs={card?.installs} t={t} />
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Copies the prompt that has the person's agent use this template (template-prompt.ts), in the language they picked last:
+ * nothing to fill in, they say what to make after pasting it. Nothing for one no agent could use by its address.
+ */
+export function CopyTemplate({ card, t, className }: { card: GalleryCard; t: Translate; className?: string }) {
+  const copyPrompt = usePage((s) => s.copyPrompt);
+  const url = cardPromptUrl(card);
+  if (!url) return null;
+  return (
+    <CopyPrompt
+      text={url}
+      label={t('start.copy')}
+      named={t('template.copyNamed', { name: card.name })}
+      className={className}
+      testId="template-copy"
+      t={t}
+      // Written at the click: the language may have been picked since this was drawn.
+      onCopy={() => copyPrompt(templatePrompt(t, card.name, url, readPromptLanguage()), agentCanUse(card))}
+    />
+  );
+}
+
 /** The words of how a card stands, when it says so ({@link TemplateCardView.state}). */
 function stateText(card: GalleryCard, view: TemplateCardView, t: Translate): string {
   if (view.state === null) return '';
@@ -107,6 +201,37 @@ function usePageUnder(pages: readonly string[]) {
   return { at, src: last.current, setAt };
 }
 
+/** What is over a picture whose pages turn: the page under the pointer, and a mark for each of them. */
+function PageTurned({ turning, pages }: { turning: ReturnType<typeof usePageUnder>; pages: readonly string[] }) {
+  if (turning.at === null) return null;
+  return (
+    <>
+      {turning.src && <img className="oa-gcard-page" src={turning.src} alt="" draggable={false} referrerPolicy="no-referrer" />}
+      <span className="oa-gcard-marks" aria-hidden="true">
+        {pages.map((route, i) => (
+          <span key={route} data-on={i === turning.at ? 'true' : undefined} />
+        ))}
+      </span>
+    </>
+  );
+}
+
+/** A template's picture outside its card (the start form's), its pages turning under the pointer as the card's do. */
+export function TemplateCover({ card, size }: { card: GalleryCard; size?: number }) {
+  const turning = usePageUnder(card.pages);
+  const onPointer = (event: PointerEvent) => {
+    if (event.pointerType === 'touch' || card.pages.length < 2) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    turning.setAt(pageUnder(event.clientX - box.left, box.width, card.pages.length));
+  };
+  return (
+    <span className="oa-gcover" data-testid="template-cover" data-page={turning.at ?? undefined} onPointerEnter={onPointer} onPointerMove={onPointer} onPointerLeave={() => turning.setAt(null)}>
+      <CardArt card={card} size={size} />
+      <PageTurned turning={turning} pages={card.pages} />
+    </span>
+  );
+}
+
 export function TemplateCard({ card, view, takes, gives, starts, t, onPick, onLook }: {
   card: GalleryCard;
   view: TemplateCardView;
@@ -124,14 +249,15 @@ export function TemplateCard({ card, view, takes, gives, starts, t, onPick, onLo
   const id = useId();
   const picture = useRef<HTMLSpanElement>(null);
   const turning = usePageUnder(card.pages);
-  // A finger goes over the cards to scroll: only a mouse or a pen turns the pages. Over Quick look they stay.
+  // A finger goes over the cards to scroll: only a mouse or a pen turns the pages. Over its two buttons they stay.
   const onPointer = (event: PointerEvent) => {
-    if (event.pointerType === 'touch' || card.pages.length < 2 || (event.target as Element).closest?.('.oa-gcard-look')) return;
+    if (event.pointerType === 'touch' || card.pages.length < 2 || (event.target as Element).closest?.('.oa-gcard-acts')) return;
     const box = picture.current?.getBoundingClientRect();
     if (!box) return;
     turning.setAt(event.clientY < box.bottom ? pageUnder(event.clientX - box.left, box.width, card.pages.length) : null);
   };
   const state = stateText(card, view, t);
+  const license = licenseView(card.entry?.license);
   return (
     <li
       className="oa-gcard"
@@ -153,16 +279,7 @@ export function TemplateCard({ card, view, takes, gives, starts, t, onPick, onLo
       >
         <span ref={picture} className="oa-gcard-pic">
           <CardArt card={card} />
-          {turning.at !== null && (
-            <>
-              {turning.src && <img className="oa-gcard-page" src={turning.src} alt="" draggable={false} referrerPolicy="no-referrer" />}
-              <span className="oa-gcard-marks" aria-hidden="true">
-                {card.pages.map((route, i) => (
-                  <span key={route} data-on={i === turning.at ? 'true' : undefined} />
-                ))}
-              </span>
-            </>
-          )}
+          <PageTurned turning={turning} pages={card.pages} />
         </span>
         <span className="oa-gcard-body">
           <span className="oa-gcard-title">
@@ -192,29 +309,33 @@ export function TemplateCard({ card, view, takes, gives, starts, t, onPick, onLo
                 {gives}
               </span>
             )}
-            {(view.from || state) && (
-              <span className="oa-gcard-foot">
-                {view.from && (
-                  <span className="oa-gcard-from" data-testid="template-card-from" dir="auto">
-                    {view.from}
-                  </span>
-                )}
-                {state && (
-                  <span className="oa-gcard-state" data-testid="gallery-card-standing" data-state={view.state ?? undefined}>
-                    {state}
-                  </span>
-                )}
-              </span>
-            )}
+            <span className="oa-gcard-foot">
+              <TypeChips base={view.base} t={t} />
+              {license && (license.pending || license.name !== 'MIT') && <LicenseMark license={license} t={t} />}
+              {view.from && (
+                <span className="oa-gcard-from" data-testid="template-card-from" dir="auto">
+                  {view.from}
+                </span>
+              )}
+              {state && (
+                <span className="oa-gcard-state" data-testid="gallery-card-standing" data-state={view.state ?? undefined}>
+                  {state}
+                </span>
+              )}
+              <InstallCount installs={card.installs} t={t} />
+            </span>
           </span>
         </span>
       </button>
-      {onLook && (
-        <button type="button" className="oa-gcard-look" data-testid="template-look" aria-label={t('gallery.lookNamed', { name: card.name })} onClick={onLook}>
-          <Icon d={ICON.look} size={14} />
-          {t('gallery.look')}
-        </button>
-      )}
+      <span className="oa-gcard-acts">
+        <CopyTemplate card={card} t={t} className="oa-gcard-act" />
+        {onLook && (
+          <button type="button" className="oa-gcard-act" data-testid="template-look" aria-label={t('gallery.lookNamed', { name: card.name })} title={t('gallery.look')} onClick={onLook}>
+            <Icon d={ICON.look} size={14} />
+            <span className="oa-btn-text">{t('gallery.look')}</span>
+          </button>
+        )}
+      </span>
     </li>
   );
 }

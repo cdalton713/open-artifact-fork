@@ -218,8 +218,8 @@ describe("the daemon's home page: a quick look at templates", { skip: skip() }, 
       await click(page, `${card('alpha')} [data-testid=template-look]`);
       await looks(page, 'alpha 0');
       await shots(page, 'template-look-narrow.png');
-      const box = await page.evaluate("(() => { const r = document.querySelector('.oa-glook-dialog').getBoundingClientRect(); return [r.x, r.width === innerWidth, r.height === innerHeight, document.querySelector('.oa-glook').scrollWidth <= innerWidth]; })()");
-      assert.deepEqual(box, [0, true, true, true]);
+      const box = await page.evaluate("(() => { const r = document.querySelector('.oa-glook-dialog').getBoundingClientRect(); return [r.x, r.width === innerWidth, r.height === innerHeight, document.querySelector('.oa-glook').scrollWidth <= innerWidth, [...document.querySelectorAll('.oa-glook-top button')].every(b => b.getBoundingClientRect().right <= innerWidth - 8)]; })()");
+      assert.deepEqual(box, [0, true, true, true, true]);
       await click(page, '[data-testid=look-close]');
       assert.ok(await page.waitFor("!document.querySelector('[data-look]')", 5000));
       assert.deepEqual(page.problems, []);

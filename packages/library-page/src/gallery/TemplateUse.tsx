@@ -37,7 +37,7 @@ import { fileSizeText, startFormView } from '../start-form.ts';
 import { InstallCounted, useInstallCounted } from '../statistics.tsx';
 import { usePage } from '../store.ts';
 import { confirmFacts, entryTile, previewBody, type ConfirmFacts, type GalleryCard } from './logic.ts';
-import { basedOnText, builtinName, CardArt, filesText, OfficialMark } from './TemplateCard.tsx';
+import { builtinName, filesText, OfficialMark, TemplateCover, TemplateTags } from './TemplateCard.tsx';
 import { cardTypeUrl, tileTypeUrl } from './template-prompt.ts';
 
 /** A stand-in for a value in a sentence of the page's words, where a node (bold text, a button) goes in its place. */
@@ -156,10 +156,9 @@ function InstallStart({ card, onClose }: { card: GalleryCard; onClose(): void })
       root={root}
       cardKey={card.key}
       name={card.name}
-      line={[t('gallery.official'), card.base ? basedOnText(card.base, t) : ''].filter(Boolean).join(' · ')}
-      panelLine={sentences([card.summary, t('template.lineNotInstalled', { based: basedOnText(card.base, t) })])}
+      tags={(marked) => <TemplateTags card={card} base={card.base} marked={marked} t={t} />}
       mark={<OfficialMark t={t} />}
-      picture={(size) => <CardArt card={card} size={size} />}
+      picture={(size) => <TemplateCover card={card} size={size} />}
       onDetails={() => openGallery(card.key)}
       foot={
         !installed && (

@@ -108,8 +108,8 @@ minutes.
 Click a template on the home page's shelf or in **Templates**, or pick it under **New**. When it asks for something at
 its start (as any type may), a form opens.
 
-**On the left is the template:** its picture, **Give it** (what to bring), **You get** (what it makes) and **About this
-template**, which opens its details in place of the form (what you filled in is not kept). Under them, **Or say it in any conversation** is one line to
+**On the left is the template:** its picture (its pages turn as you move the pointer across it), the types it makes, its
+version and license, **Give it** (what to bring), **You get** (what it makes) and **About this template**, which opens its details in place of the form (what you filled in is not kept). Under them, **Or say it in any conversation** is one line to
 paste into any agent's chat instead of using the form, such as `/open-artifacts podcast-digest@open-artifacts <link>`. It follows the
 form as you fill it in, and leaves files behind: attach them in the chat.
 
@@ -121,6 +121,10 @@ toggle (synced with **Settings → Types** and `templateAttribution` in `setting
 preference across templates and conversations, and adds an omit line to copied prompts). **What the agent is given**, closed, is one prompt carrying only what you filled in
 or selected—options left on **Auto** are omitted so the agent judges for itself. It changes as you type, and the agent
 gets exactly that text.
+
+**Copy prompt**, beside **Start**, copies that same text for you to paste into any agent. It makes and installs nothing,
+and never waits for a required field: the prompt has the agent ask you for what is missing. Files stay behind, so attach
+them in the chat.
 
 **Hand to**, at the foot, is who does the work. Its menu lists who can take it on this computer, by how much is left for
 you to do:
@@ -156,17 +160,27 @@ agent; this browser remembers another choice for the next template. A template w
 output language, what to translate into) shows that one instead, and what you pick there is remembered for that template.
 See [Start one from the home page](custom-types.md#start-one-from-the-home-page).
 
-To see what a template makes before you start, move the pointer across its card's picture in **Templates**: it goes
-through the pages of the template's example, the first at the left and the last at the right. **Quick look**, at the
-picture's corner, shows them large: **←** and **→** turn the page, **↑** and **↓** go to the template before or after on the
+In **Templates**, the foot of a template's card says which types it makes (**Slides**, **Docs**…), how often an official
+one was installed, and its license when that is not MIT, the license of most. **License pending** means that the license
+of the design it was made from is still being confirmed: get permission from the design's author before you use it.
+
+At the corner of the card's picture, **Copy prompt** copies the prompt that has your agent use the template: paste it and
+say what to make. The quick look and the template's details have the same button.
+
+To see what a template makes before you start, move the pointer across its card's picture: it goes through the pages of
+the template's example, the first at the left and the last at the right. **Quick look**, beside Copy prompt, shows them
+large: **←** and **→** turn the page, **↑** and **↓** go to the template before or after on the
 page, so you can go through a whole category (or what a search found) without closing it. **Use** starts the one you
 are looking at, and **About this template** opens its details. Nothing is installed by looking.
 
 **Used recently**, at the top of **Templates**, has the installed templates you used last. **Use again** opens the form
 with the choices you made last time and the same agent picked. What you wrote and the files you added are not kept.
 
-A template's details have **Ask your agent**, a prompt with only the template and the language: add your request in the
-box, press **Copy** and paste it into your chat. See [Use it](templates.md#use-it).
+A template's details start with **Ask your agent**, a prompt with only the template and the language: add your request in
+the box, press **Copy prompt** and paste it into your chat. See [Use it](templates.md#use-it). Under it are what the
+template does, the ways to start and each thing its form will ask (what kind of answer, the choices and the default).
+Beside them, under the pictures, are its category, version, license, author and source, and for a template adapted from
+somebody's design a link to the original.
 
 An official template that is not installed yet starts from the same form. A line under it says what is installed first,
 and **Start** (or **Copy**) installs it and goes on. A template from another marketplace or a connected site first shows
@@ -204,9 +218,9 @@ by its own width, so it changes back as soon as it is wider again.
   the wide page, whose first step goes back to the library. Templates and Settings open under the same kind of bar.
 - **Templates' dialogs and the start form take the whole panel:** a template's details, **Use**'s install-and-start, a
   third party's **Install …?**, **Add marketplace** and a type's start form. At the top **‹** and the name (with
-  Official for the official marketplace's); then the template's picture, its line and what it is based on ("Based on
-  Docs, installed." or "not installed yet."), **About this template**, the fields and the prompt; at the foot **Start in
-  this conversation** beside a conversation, else **Hand to** and **Start**. **‹** cancels.
+  Official for the official marketplace's); then the template's picture, the types it makes with its version and license,
+  its line, **About this template**, the fields and the prompt; at the foot **Start in this conversation** beside a
+  conversation, else **Hand to**, **Copy prompt** and **Start**. **‹** cancels.
   A template's details keep their buttons at the foot: **Use this template** across it, then **Install**, **Update**
   or **Uninstall**, with the reason one failed above them.
 

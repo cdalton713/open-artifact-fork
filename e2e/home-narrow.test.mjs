@@ -381,7 +381,8 @@ describe("the daemon's home page in a narrow panel", { skip: skip() }, () => {
       assert.equal(await text(page, `${install} .oa-pbar h2`), 'Talk brief');
       assert.equal(await text(page, `${install} .oa-pbar [data-testid=template-official]`), 'Official');
       assert.ok(await page.evaluate(`!!document.querySelector('${install} .oa-pbody .oa-ppic :is(img, .oa-gcard-art)')`), 'no picture');
-      assert.equal(await text(page, `${install} [data-testid=panel-line]`), 'Give your material, get a one-page brief for the talk. Based on Docs, not installed yet.');
+      assert.equal(await text(page, `${install} [data-testid=panel-line]`), 'Give your material, get a one-page brief for the talk.');
+      assert.deepEqual(await texts(page, `${install} .oa-gtags .oa-gtype`), ['Docs']);
       assert.ok(await page.evaluate(`!!document.querySelector('${install} .oa-pfoot [data-testid=template-start-banner]') && !!document.querySelector('${install} .oa-pbody textarea[data-input=material]')`), 'no banner or fields');
       assert.ok(await page.evaluate(`!!document.querySelector('${install} .oa-pbody [data-testid=start-prompt-text]')`), 'no prompt');
       const button = await page.evaluate(boxOf(`${install} .oa-pfoot [data-testid=template-start-submit]`));
@@ -415,7 +416,8 @@ describe("the daemon's home page in a narrow panel", { skip: skip() }, () => {
       assert.equal(await text(page, `${start} .oa-pbar h2`), 'Talk brief');
       assert.equal(await text(page, `${start} .oa-pbar [data-testid=template-official]`), 'Official');
       assert.ok(await page.evaluate(`!!document.querySelector('${start} .oa-ppic img')`), "no picture of the template's");
-      assert.equal(await text(page, `${start} [data-testid=panel-line]`), 'Give your material, get a one-page brief for the talk. Based on Docs, installed.');
+      assert.equal(await text(page, `${start} [data-testid=panel-line]`), 'Give your material, get a one-page brief for the talk.');
+      assert.deepEqual(await texts(page, `${start} .oa-gtags .oa-gtype`), ['Docs']);
       assert.ok(await page.evaluate(`!!document.querySelector('${start} .oa-pfoot [data-testid=start-target]') && !!document.querySelector('${start} .oa-pfoot [data-testid=start-submit]')`), 'no target or button at the foot');
       assert.equal(await page.evaluate("document.activeElement?.matches('[data-panel-back]')"), false, 'the keyboard is on back');
       await fits(page, 'the start form');
@@ -618,7 +620,7 @@ describe("the daemon's home page in a narrow panel", { skip: skip() }, () => {
       assert.equal(await page.evaluate("document.querySelector('[data-testid=narrow-search]').getAttribute('aria-label')"), '搜索作品');
       await clickOn(page, '[data-testid=narrow-template][data-gallery-card^="tech-talk@"] [data-testid=template-use]');
       await whole(page, 'template-start-install');
-      assert.match(await text(page, '[data-testid=template-start-install] [data-testid=panel-line]'), /，尚未安装。$/);
+      assert.deepEqual(await texts(page, '[data-testid=template-start-install] .oa-gtags .oa-gtype'), ['幻灯片']);
       assert.equal(await page.evaluate("document.querySelector('[data-testid=template-start-install] [data-testid=panel-back]').getAttribute('aria-label')"), '返回');
       await back(page, 'template-start-install');
       for (const width of [420, 360]) {
@@ -631,7 +633,7 @@ describe("the daemon's home page in a narrow panel", { skip: skip() }, () => {
           await shots(page, `narrow-zh-home-${width}-${scheme}.png`);
           await clickOn(page, `${BRIEF_ROW} [data-testid=template-use]`);
           await whole(page, 'start-dialog');
-          assert.match(await text(page, '[data-testid=start-dialog] [data-testid=panel-line]'), /，已安装。$/);
+          assert.deepEqual(await texts(page, '[data-testid=start-dialog] .oa-gtags .oa-gtype'), ['文档']);
           await fits(page, `the start form in Chinese at ${width} px (${scheme})`);
           await shots(page, `narrow-zh-start-${width}-${scheme}.png`);
           await back(page, 'start-dialog');

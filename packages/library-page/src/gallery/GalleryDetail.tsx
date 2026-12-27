@@ -1,15 +1,17 @@
 /**
- * A template's details, two columns: its pictures, large, with the previous and next and a strip of them; then its
- * name (marked Official for the official marketplace's), one line of where it comes from, its version and license and
- * what it is based on, how often an official one was installed, what it does, what its start form will ask, and a box of facts: whether it reaches any site,
- * the capabilities it uses (the package's own, once it is read), the line every agent session is told, and its SKILL.md
- * behind Show (read when the details open, `types.preview`, which also stages the package). Under the box, what an
- * update changes from the installed copy and the package's warnings; at the foot, a note when it is not installed yet
- * and how big it is.
+ * A template's details, two columns that scroll apart: on the left its pictures, large, with the previous and next and
+ * a strip of them, and under them what it is in short (DetailFacts.tsx: its category, version and license, the design it
+ * was adapted from, who made it, where it comes from); on the right its name (marked Official for the official
+ * marketplace's), the types it makes and how often an official one was installed, and then, first of all, the two ways
+ * to use it: its buttons, and the prompt that has an agent use it (template-prompt.ts), in a box the person can add what
+ * to make to, with Copy prompt (PromptBox.tsx). For one not installed yet the box says that the agent installs it first
+ * (an official one) or that the person has to.
  *
- * Under what the start form asks, the prompt to use it from an agent instead (template-prompt.ts), in a box the person
- * can add what to make to, with Copy (PromptBox.tsx); for one not installed yet it says the agent needs it installed
- * first.
+ * Under those, what it does (the whole of it once the package is read: a marketplace lists a short one), what it can
+ * start from, what its start form will ask, and a box of facts: whether it reaches any site, the capabilities it uses
+ * (the package's own, once it is read), the line every agent session is told, and its SKILL.md behind Show (read when
+ * the details open, `types.preview`, which also stages the package). Under the box, what an update changes from the
+ * installed copy and the package's warnings; at the foot, a note when it is not installed yet and how big it is.
  *
  * Beside its name, at the top right, where they stay as the details scroll: Use this template (as the card's Use),
  * Install (under another id, for one whose id another type has here), Update to <version>, Export (one of the
@@ -24,8 +26,9 @@
  * its folder goes to the library's trash, and the question names the folder. A link that asks to install an entry only
  * opens its details; the click is the person's.
  *
- * On a narrow page (a side panel) the details take the whole page: a bar with back and the name, what scrolls, and a
- * footer with the same buttons, the failure above them.
+ * On a narrow page (a side panel) the details take the whole page: a bar with back and the name, what scrolls (its
+ * pictures, then the right column, then what it is in short), and a footer with the same buttons, the failure above
+ * them. A window too small for two columns has them in that order too.
  */
 import type { TypePackagePreview } from '@openartifactsai/protocol';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -41,10 +44,11 @@ import { useTypeExport } from '../settings/TypeExport.tsx';
 import { fileSizeText } from '../start-form.ts';
 import { InstallCounted, useInstallCounted } from '../statistics.tsx';
 import { usePage } from '../store.ts';
-import { askedOf, cardOffer, cardStartView, isInstalledCard, previewBody, removalOf, templateFlow, type GalleryCard } from './logic.ts';
+import { DetailAsks, DetailFacts, DetailStarts } from './DetailFacts.tsx';
+import { askedOf, cardOffer, cardStartView, isInstalledCard, previewBody, removalOf, startsOf, templateFlow, wholeDescription, type GalleryCard } from './logic.ts';
 import { Pictures } from './Pictures.tsx';
-import { cardTypeUrl } from './template-prompt.ts';
-import { basedOnText, CardArt, filesText, InstallCount, OfficialMark, standingText } from './TemplateCard.tsx';
+import { agentCanUse, cardPromptUrl } from './template-prompt.ts';
+import { CardArt, filesText, InstallCount, OfficialMark, standingText, TypeChips } from './TemplateCard.tsx';
 import type { MarketState } from './useGallery.ts';
 
 export { builtinName, standingText } from './TemplateCard.tsx';
@@ -187,7 +191,7 @@ export function GalleryDetail({
   useEffect(() => setSettled(null), [stands]);
 
   const tile = now.local ? tiles.find((one) => one.id === now.local!.id) : undefined;
-  const asked = useMemo(() => askedOf(cardStartView(card, tile, lang)), [card, tile, lang]);
+  const form = useMemo(() => cardStartView(card, tile, lang), [card, tile, lang]);
 
   /**
    * Reads the package (its SKILL.md, and the staged bytes an install takes), under `as` when given; null for a type
@@ -375,7 +379,8 @@ export function GalleryDetail({
   const files = card.files ?? (preview && preview.files > 0 ? { count: preview.files, bytes: preview.bytes } : null);
   const quiet = !network.length && !capabilities.length;
   // A prompt can also name a marketplace entry that has yet to be installed on the agent's computer.
-  const promptUrl = now.standing === 'clash' ? null : cardTypeUrl(now);
+  const promptUrl = cardPromptUrl(now);
+  const about = wholeDescription(card.description || card.summary, preview?.description);
   const skillText = preview?.skill?.text ?? null;
 
   const actions = (
@@ -483,176 +488,168 @@ export function GalleryDetail({
         </button>
       )}
       <div className="oa-gdetail" data-gallery-detail={card.key} data-standing={now.standing} data-step="info" data-doing={doing ?? undefined}>
-        <div className="oa-gdetail-media">
-          {pictures.length > 0 ? (
-            <Pictures images={pictures} at={pictureAt} onAt={setPictureAt} t={t} />
-          ) : (
-            <div className="oa-gshow-frame oa-gdetail-art">
-              <CardArt card={card} size={56} />
-            </div>
-          )}
+        <div className="oa-gdetail-side">
+          <div className="oa-gdetail-media">
+            {pictures.length > 0 ? (
+              <Pictures images={pictures} at={pictureAt} onAt={setPictureAt} t={t} />
+            ) : (
+              <div className="oa-gshow-frame oa-gdetail-art">
+                <CardArt card={card} size={56} />
+              </div>
+            )}
+          </div>
+          <DetailFacts card={card} version={version} source={source} sourceTitle={sourceTitle} t={t} />
         </div>
-        <div className="oa-gdetail-info">
-          {/* On a narrow page the bar names it and the footer has its buttons: only how it stands is left here. */}
-          {(!narrow || now.standing !== 'new') && (
+        <div className="oa-gdetail-main">
+          <div className="oa-gdetail-info">
+            {/* On a narrow page the bar names it and the footer has its buttons: what it makes and how it stands is left here. */}
             <div className="oa-gdetail-top">
-              <div className="oa-gdetail-head">
-                <div className="oa-gdetail-title">
-                  {!narrow && (
-                    <h2 id={`${id}-name`} dir="auto">
-                      {card.name}
-                    </h2>
-                  )}
-                  {!narrow && official && <OfficialMark t={t} />}
-                  {now.standing !== 'new' && (
-                    <span data-testid="gallery-detail-standing" className="oa-set-tag" data-tone={now.standing === 'update' ? 'accent' : now.standing === 'clash' ? 'warning' : 'success'}>
-                      {now.standing === 'update' ? t('gallery.standing.update') : standingText(now, t)}
-                    </span>
-                  )}
+              {!narrow && (
+                <div className="oa-gdetail-head">
+                  <h2 id={`${id}-name`} dir="auto">
+                    {card.name}
+                  </h2>
+                  {actions}
                 </div>
-                {!narrow && actions}
+              )}
+              <div className="oa-gdetail-tags">
+                {!narrow && official && <OfficialMark t={t} />}
+                <TypeChips base={card.base} t={t} testId="gallery-detail-base" />
+                {now.standing !== 'new' && (
+                  <span data-testid="gallery-detail-standing" className="oa-set-tag" data-tone={now.standing === 'update' ? 'accent' : now.standing === 'clash' ? 'warning' : 'success'}>
+                    {now.standing === 'update' ? t('gallery.standing.update') : standingText(now, t)}
+                  </span>
+                )}
+                <InstallCount installs={card.installs} t={t} />
               </div>
               {!narrow && failure}
             </div>
-          )}
-          <p className="oa-gdetail-meta">
-            <span data-testid="gallery-detail-source" title={sourceTitle} dir="auto">
-              {source}
-            </span>
-            {card.publisher && card.publisher !== source && (
-              <span data-testid="gallery-detail-publisher" dir="auto">
-                {card.publisher}
-              </span>
+            {promptUrl && (
+              <div className="oa-gdetail-prompt">
+                <PromptBox
+                  key={promptUrl}
+                  name={card.name}
+                  url={promptUrl}
+                  t={t}
+                  hint={t(isInstalledCard(now) ? 'template.promptHint' : agentCanUse(now) ? 'template.promptInstalls' : 'template.promptNotHere')}
+                  disabled={busy}
+                  onCopy={(text) => copyPrompt(text, agentCanUse(now))}
+                />
+              </div>
             )}
-            {version && <span data-testid="gallery-detail-version">{version}</span>}
-            {card.entry?.license && <span data-testid="gallery-detail-license">{card.entry.license}</span>}
-            <span data-testid="gallery-detail-base">{basedOnText(card.base, t)}</span>
-            <InstallCount installs={card.installs} t={t} />
-          </p>
-          {(card.description || card.summary) && (
-            <p className="oa-gdetail-text" data-testid="gallery-detail-description" dir="auto">
-              {card.description || card.summary}
-            </p>
-          )}
-          {asked.length > 0 && (
-            <div className="oa-gdetail-asks">
-              <h3>{t('template.asks')}</h3>
-              <ul className="oa-gdetail-chips" data-testid="template-detail-inputs">
-                {asked.map((input) => (
-                  <li key={input.id} data-input={input.id} data-required={input.required ? 'true' : undefined} dir="auto">
-                    {input.required ? t('template.required', { label: input.label }) : input.label}
+            {about && (
+              <section className="oa-gdetail-part">
+                <h3>{t('template.about')}</h3>
+                <p className="oa-gdetail-text" data-testid="gallery-detail-description" dir="auto">
+                  {about}
+                </p>
+              </section>
+            )}
+            <DetailStarts starts={startsOf(form, card.base)} t={t} />
+            <DetailAsks asked={askedOf(form)} t={t} />
+            <ul className="oa-gdetail-box">
+              {quiet ? (
+                <li data-tone="safe">
+                  <Icon d={ICON.shield} size={14} />
+                  <span data-testid="gallery-detail-network">{t('template.offlineNoCaps')}</span>
+                </li>
+              ) : (
+                <>
+                  <li data-tone={network.length ? undefined : 'safe'}>
+                    <Icon d={ICON.globe} size={14} />
+                    <span data-testid="gallery-detail-network">{network.length ? t('template.reaches', { list: network.join(', ') }) : t('template.offline')}</span>
                   </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {promptUrl && (
-            <div className="oa-gdetail-prompt">
-              <PromptBox key={promptUrl} name={card.name} url={promptUrl} t={t} hint={t(isInstalledCard(now) ? 'template.promptHint' : 'template.promptNotHere')} disabled={busy} onCopy={(text) => copyPrompt(text, isInstalledCard(now))} />
-            </div>
-          )}
-          <ul className="oa-gdetail-box">
-            {quiet ? (
-              <li data-tone="safe">
-                <Icon d={ICON.shield} size={14} />
-                <span data-testid="gallery-detail-network">{t('template.offlineNoCaps')}</span>
-              </li>
-            ) : (
-              <>
-                <li data-tone={network.length ? undefined : 'safe'}>
-                  <Icon d={ICON.globe} size={14} />
-                  <span data-testid="gallery-detail-network">{network.length ? t('template.reaches', { list: network.join(', ') }) : t('template.offline')}</span>
+                  <li data-tone={capabilities.length ? undefined : 'safe'}>
+                    <Icon d={ICON.key} size={14} />
+                    <span data-testid="gallery-detail-capabilities">{capabilities.length ? t('template.caps', { list: capabilities.join(', ') }) : t('template.noCaps')}</span>
+                  </li>
+                </>
+              )}
+              {preview?.promptLine && (
+                <li>
+                  <Icon d={ICON.chat} size={14} />
+                  <span className="oa-gdetail-said">
+                    {t('gallery.promptLine')}
+                    <code data-testid="gallery-prompt-line" dir="auto">
+                      {preview.promptLine}
+                    </code>
+                  </span>
                 </li>
-                <li data-tone={capabilities.length ? undefined : 'safe'}>
-                  <Icon d={ICON.key} size={14} />
-                  <span data-testid="gallery-detail-capabilities">{capabilities.length ? t('template.caps', { list: capabilities.join(', ') }) : t('template.noCaps')}</span>
-                </li>
-              </>
-            )}
-            {preview?.promptLine && (
+              )}
               <li>
-                <Icon d={ICON.chat} size={14} />
-                <span className="oa-gdetail-said">
-                  {t('gallery.promptLine')}
-                  <code data-testid="gallery-prompt-line" dir="auto">
-                    {preview.promptLine}
-                  </code>
+                <Icon d={ICON.info} size={14} />
+                <span className="oa-gdetail-skill-row">
+                  {t('template.skillRow')}
+                  {skill.status === 'loading' && (
+                    <span className="oa-set-loading" role="status" data-testid="gallery-skill-loading">
+                      <span className="oa-spinner" aria-hidden="true" />
+                      {t('gallery.skillLoading')}
+                    </span>
+                  )}
+                  {skill.status === 'ready' && skillText !== null && (
+                    <>
+                      {' · '}
+                      <button type="button" className="oa-glink" aria-expanded={showSkill} aria-controls={`${id}-skill`} data-testid="gallery-skill-toggle" onClick={() => setShowSkill((open) => !open)}>
+                        {showSkill ? t('template.skillHide') : t('template.skillShow')}
+                      </button>
+                    </>
+                  )}
+                  {skill.status === 'ready' && skillText === null && <> · {t('packageNoSkill')}</>}
+                  {skill.status === 'none' && <> · {t('gallery.noSkillHere')}</>}
                 </span>
               </li>
-            )}
-            <li>
-              <Icon d={ICON.info} size={14} />
-              <span className="oa-gdetail-skill-row">
-                {t('template.skillRow')}
-                {skill.status === 'loading' && (
-                  <span className="oa-set-loading" role="status" data-testid="gallery-skill-loading">
-                    <span className="oa-spinner" aria-hidden="true" />
-                    {t('gallery.skillLoading')}
-                  </span>
-                )}
-                {skill.status === 'ready' && skillText !== null && (
-                  <>
-                    {' · '}
-                    <button type="button" className="oa-glink" aria-expanded={showSkill} aria-controls={`${id}-skill`} data-testid="gallery-skill-toggle" onClick={() => setShowSkill((open) => !open)}>
-                      {showSkill ? t('template.skillHide') : t('template.skillShow')}
-                    </button>
-                  </>
-                )}
-                {skill.status === 'ready' && skillText === null && <> · {t('packageNoSkill')}</>}
-                {skill.status === 'none' && <> · {t('gallery.noSkillHere')}</>}
-              </span>
-            </li>
-          </ul>
-          {skill.status === 'error' && (
-            <SettingsNote tone="danger" data-testid="gallery-skill-error">
-              {t('gallery.skillFailed', { error: skill.error })}
-            </SettingsNote>
-          )}
-          {skillText !== null && (
-            <pre id={`${id}-skill`} data-testid="gallery-skill" className="oa-set-pre oa-gdetail-pre" hidden={!showSkill}>
-              {skillText}
-            </pre>
-          )}
-          {updating?.changes && <Changes changes={updating.changes} t={t} />}
-          {(staged ?? updating)?.warnings.map((warning) => (
-            <SettingsNote key={warning} tone="warning" data-testid="gallery-detail-warning">
-              {warning}
-            </SettingsNote>
-          ))}
-          {card.blocked && (
-            <SettingsNote tone="warning" data-testid="gallery-blocked">
-              {card.blocked}
-            </SettingsNote>
-          )}
-          {offer === 'install-as' && (
-            <div className="oa-gdetail-as">
-              <SettingsNote tone="warning" data-testid="gallery-clash">
-                {t('gallery.installAsHint', { id: now.local?.id ?? card.id })}
+            </ul>
+            {skill.status === 'error' && (
+              <SettingsNote tone="danger" data-testid="gallery-skill-error">
+                {t('gallery.skillFailed', { error: skill.error })}
               </SettingsNote>
-              <form
-                className="oa-set-inline-field"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!busy && asId.trim()) void read(asId.trim()).catch(() => undefined);
-                }}
-              >
-                <input
-                  className="oa-set-input"
-                  name="as"
-                  aria-label={t('gallery.installAsLabel')}
-                  data-testid="gallery-install-as-id"
-                  value={asId}
-                  maxLength={64}
-                  spellCheck={false}
-                  onChange={(event) => setAsId(event.target.value.toLowerCase())}
-                />
-                <SettingsButton type="submit" disabled={busy || !asId.trim()}>
-                  {t('readPackage')}
-                </SettingsButton>
-              </form>
-            </div>
-          )}
-          {!narrow && <div className="oa-gdetail-foot">{notes}</div>}
+            )}
+            {skillText !== null && (
+              <pre id={`${id}-skill`} data-testid="gallery-skill" className="oa-set-pre oa-gdetail-pre" hidden={!showSkill}>
+                {skillText}
+              </pre>
+            )}
+            {updating?.changes && <Changes changes={updating.changes} t={t} />}
+            {(staged ?? updating)?.warnings.map((warning) => (
+              <SettingsNote key={warning} tone="warning" data-testid="gallery-detail-warning">
+                {warning}
+              </SettingsNote>
+            ))}
+            {card.blocked && (
+              <SettingsNote tone="warning" data-testid="gallery-blocked">
+                {card.blocked}
+              </SettingsNote>
+            )}
+            {offer === 'install-as' && (
+              <div className="oa-gdetail-as">
+                <SettingsNote tone="warning" data-testid="gallery-clash">
+                  {t('gallery.installAsHint', { id: now.local?.id ?? card.id })}
+                </SettingsNote>
+                <form
+                  className="oa-set-inline-field"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!busy && asId.trim()) void read(asId.trim()).catch(() => undefined);
+                  }}
+                >
+                  <input
+                    className="oa-set-input"
+                    name="as"
+                    aria-label={t('gallery.installAsLabel')}
+                    data-testid="gallery-install-as-id"
+                    value={asId}
+                    maxLength={64}
+                    spellCheck={false}
+                    onChange={(event) => setAsId(event.target.value.toLowerCase())}
+                  />
+                  <SettingsButton type="submit" disabled={busy || !asId.trim()}>
+                    {t('readPackage')}
+                  </SettingsButton>
+                </form>
+              </div>
+            )}
+            {!narrow && <div className="oa-gdetail-foot">{notes}</div>}
+          </div>
         </div>
       </div>
       {narrow && (

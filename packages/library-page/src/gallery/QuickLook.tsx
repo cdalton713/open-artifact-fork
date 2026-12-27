@@ -4,8 +4,8 @@
  * each. ← and → turn the page, ↑ and ↓ go to the template before or after (as the buttons at the top do); Escape
  * closes it.
  *
- * At the top: the template's name and its line, which of the templates listed it is, About this template (its details)
- * and Use, as its card has them. Nothing is installed or read from its package here: its pictures only.
+ * At the top: the template's name, the types it makes and its line, which of the templates listed it is, About this
+ * template (its details), Copy prompt and Use, as its card has them. Nothing is installed or read from its package here: its pictures only.
  */
 import { useEffect, useRef, useState } from 'react';
 import { composing, Dialog } from '../components/Dialog.tsx';
@@ -14,7 +14,7 @@ import { Icon, ICON } from '../look.tsx';
 import { useLoadedPictures } from './GalleryImage.tsx';
 import type { GalleryCard } from './logic.ts';
 import { Pictures, stepped } from './Pictures.tsx';
-import { OfficialMark } from './TemplateCard.tsx';
+import { CopyTemplate, OfficialMark, TypeChips } from './TemplateCard.tsx';
 
 export function QuickLook({ cards, at, narrow, starts, t, onLook, onClose, onUse, onDetails }: {
   /** The templates gone through, as the page lists them: those with a picture. */
@@ -74,6 +74,7 @@ export function QuickLook({ cards, at, narrow, starts, t, onLook, onClose, onUse
             <div className="oa-glook-title">
               <h2 dir="auto">{card.name}</h2>
               {card.source.kind === 'marketplace' && card.source.official && <OfficialMark t={t} />}
+              <TypeChips base={card.base} t={t} />
             </div>
             <p dir="auto">{card.summary}</p>
           </div>
@@ -94,6 +95,7 @@ export function QuickLook({ cards, at, narrow, starts, t, onLook, onClose, onUse
             <button type="button" className="oa-btn" data-testid="look-details" onClick={() => onDetails(card)}>
               {t('start.details')}
             </button>
+            <CopyTemplate key={card.key} card={card} t={t} />
             {starts(card) && (
               <button type="button" className="oa-btn" data-primary="true" data-testid="look-use" aria-label={t('template.useNamed', { name: card.name })} onClick={() => onUse(card)}>
                 {t('template.use')}

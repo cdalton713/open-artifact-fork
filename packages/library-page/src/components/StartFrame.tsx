@@ -2,11 +2,13 @@
  * What a start form sits in, the same for a type that is installed (StartDialog.tsx) and for an official template that
  * is installed as it starts (gallery/TemplateUse.tsx).
  *
- * On a wide page two columns: the template on the left (its picture, what it takes and what it gives, its details, and
- * the line that starts it from any conversation, which follows the form as it is filled in), the form on the right, and
- * under it who takes the work (StartTarget.tsx) with the one button that goes on. Picking "Copy prompt" there turns
- * that button into Copy: the artifact is made either way, so what was typed is never lost. In a side panel of a
- * conversation there is no one to pick: the button starts it in that conversation.
+ * On a wide page two columns: the template on the left (its picture, the types it makes, its version and license, what
+ * it takes and what it gives, its details, and the line that starts it from any conversation, which follows the form as
+ * it is filled in), the form on the right, and under it who takes the work (StartTarget.tsx) with the button that goes
+ * on. Beside that button, always in reach: Copy prompt, what the form makes of itself so far, for the person to paste
+ * into any agent themself; nothing is made or installed by it. Picking "Copy prompt" among who takes the work is
+ * something else: it turns the button into Copy, and the artifact is made first, so what was typed is never lost. In a
+ * side panel of a conversation there is no one to pick: the button starts it in that conversation.
  *
  * On a host that only makes the artifact (no `startTargets`, store.ts) there is no one to pick: the form keeps its two
  * buttons, Copy the prompt and Start.
@@ -18,7 +20,7 @@ import { useId, type ReactNode, type RefObject } from 'react';
 import type { Translate } from '../i18n.ts';
 import { Icon, ICON } from '../look.tsx';
 import { commandName, startCommand } from '../start-command.ts';
-import { startTakes } from '../start-form.ts';
+import { startFilesOf, startTakes } from '../start-form.ts';
 import { usePage } from '../store.ts';
 import { Dialog } from './Dialog.tsx';
 import { PanelBar, useNarrow } from './Panel.tsx';
@@ -39,11 +41,9 @@ export interface StartFrameProps {
   root: RefObject<HTMLFormElement | null>;
   /** The gallery's card it was opened from, by key: on the form as `data-gallery-start`. */
   cardKey?: string;
-  /** The template's name, and the line under it: whose it is and what it makes. */
+  /** The template's name, and what is under it: whose it is unless a bar says so, the types it makes, its version (`TemplateTags`). */
   name: string;
-  line: string;
-  /** What a narrow page says of it in one line. */
-  panelLine: string;
+  tags(marked: boolean): ReactNode;
   /** Beside the name in a narrow page's bar (Official). */
   mark?: ReactNode;
   /** Its picture, with an icon of `size` px when it has none. */
@@ -85,9 +85,10 @@ function CommandBox({ form, t }: { form: StartFormHandle; t: Translate }) {
   );
 }
 
-export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey, name, line, panelLine, mark, picture, onDetails, foot, busy, error, only, onSubmit, onClose }: StartFrameProps) {
+export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey, name, tags, mark, picture, onDetails, foot, busy, error, only, onSubmit, onClose }: StartFrameProps) {
   const narrow = useNarrow();
   const copyPrompt = usePage((s) => s.copyPrompt);
+  const showToast = usePage((s) => s.showToast);
   const copying = to?.target?.kind === 'copy';
   const here = to?.target?.kind === 'here';
   const waiting = !!busy || (to !== null && !to.ready);
@@ -96,12 +97,20 @@ export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey
       {busy || (to ? t(copying ? 'start.submitCopy' : here ? 'start.submitHere' : 'start.submit') : only.submit)}
     </button>
   );
+  const copy = async (text: string) => {
+    const done = await copyPrompt(text);
+    // Files cannot go with a text: said once it is copied, when the person is about to paste it.
+    if (done && startFilesOf(form.view, form.state).length) showToast(t('start.filesNotCopied'));
+    return done;
+  };
   const promptCopy = to ? (
-    <CopyPrompt text={form.prompt} label={t('start.copy')} t={t} onCopy={(text) => copyPrompt(text)} />
+    <CopyPrompt text={form.prompt} label={t('start.copy')} t={t} onCopy={copy} />
   ) : (
     <CopyPrompt text={form.prompt} label={only.copy} disabled={!!busy} t={t} onCopy={only.onCopy} />
   );
-  const fields = <StartFields form={form} t={t} hint={to ? t('start.promptHintTo') : only.hint} copy={to ? promptCopy : undefined} />;
+  // Beside the button that goes on; not where that button copies it too, nor in a conversation that takes it itself.
+  const beside = !to || (!copying && !here);
+  const fields = <StartFields form={form} t={t} hint={to ? t('start.promptHintTo') : only.hint} copy={beside ? undefined : promptCopy} />;
   const picker = to && !here && <StartTargetPicker form={to} t={t} disabled={!!busy} />;
   const note = to && (
     <p className="oa-target-note" role="status" data-testid="start-target-note">
@@ -139,9 +148,10 @@ export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey
           <PanelBar title={name} onBack={onClose} t={t} mark={mark} />
           <div className="oa-pbody">
             <div className="oa-ppic">{picture(40)}</div>
-            {panelLine && (
+            {tags(false)}
+            {form.view.about && (
               <p className="oa-pline" data-testid="panel-line" dir="auto">
-                {panelLine}
+                {form.view.about}
               </p>
             )}
             {details}
@@ -153,7 +163,14 @@ export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey
             {to ? (
               <>
                 {picker}
-                {submit}
+                {beside ? (
+                  <div className="oa-pfoot-row">
+                    {promptCopy}
+                    {submit}
+                  </div>
+                ) : (
+                  submit
+                )}
                 {note}
               </>
             ) : (
@@ -177,7 +194,7 @@ export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey
             <div className="oa-start-pic">{picture(34)}</div>
             <div>
               <h2 dir="auto">{name}</h2>
-              {line && <p className="oa-start-line">{line}</p>}
+              {tags(true)}
             </div>
             {(takes || form.view.about) && (
               <dl className="oa-start-facts">
@@ -207,7 +224,7 @@ export function StartFrame({ form, to, t, label, testId, submitId, root, cardKey
               <div className="oa-start-go" data-buttons={to ? undefined : 'two'}>
                 {picker}
                 {note}
-                {!to && promptCopy}
+                {beside && promptCopy}
                 {submit}
               </div>
               {foot}

@@ -14,6 +14,7 @@ import {
   GALLERY_CATEGORIES,
   i18nFor,
   inputsOf,
+  isAutoPrompt,
   MARKETPLACE_ERROR_REASONS,
   MARKETPLACE_NAME,
   parseEntryKey,
@@ -27,6 +28,7 @@ import {
   type ManifestAuthor,
   type ManifestI18n,
   type ManifestInput,
+  type ManifestInputType,
   type ManifestTemplate,
   type MarketplaceAddPreview,
   type MarketplaceErrorCode,
@@ -839,9 +841,139 @@ export function cardStartView(card: Pick<GalleryCard, 'id' | 'name' | 'summary' 
   );
 }
 
-/** What a card's start form asks for, one chip each (the details' "You'll be asked"): its inputs' labels, in its order. */
-export const askedOf = (view: StartFormView): Array<{ id: string; label: string; required: boolean }> =>
-  view.fields.map((field) => ({ id: field.id, label: field.label, required: field.required === true }));
+/** One thing a card's start form asks for, as the details say it ({@link askedOf}). */
+export interface Asked {
+  id: string;
+  label: string;
+  required: boolean;
+  type: ManifestInputType;
+  /** The sentence under its field, or null. */
+  help: string | null;
+  /** What to write, by example (its placeholder), when nothing else says; or null. */
+  example: string | null;
+  /** A `select`'s choices in the page's language, the one the form starts with marked. */
+  options: Array<{ label: string; chosen: boolean }>;
+  /** What a `boolean` starts as; null for the others. */
+  on: boolean | null;
+}
+
+/** What a card's start form asks for (the details' "You'll be asked"): its inputs, in its order. */
+export const askedOf = (view: StartFormView): Asked[] =>
+  view.fields.map((field) => ({
+    id: field.id,
+    label: field.label,
+    required: field.required === true,
+    type: field.type,
+    help: field.help || null,
+    example: field.placeholder || null,
+    options: (field.type === 'select' ? (field.options ?? []) : []).map((option) => ({ label: field.optionNames?.[option] ?? option, chosen: option === field.default })),
+    on: field.type === 'boolean' ? field.default === true : null,
+  }));
+
+/**
+ * What a card's start form can start from, each with the built-in type it makes: null where the agent picks, and for a
+ * template of one type, which every one of them makes.
+ */
+export const startsOf = (view: StartFormView, base: readonly string[] | null): Array<{ id: string; name: string; base: string | null }> =>
+  view.prompts
+    .filter((prompt) => !isAutoPrompt(prompt))
+    .map((prompt) => ({ id: prompt.id, name: prompt.name, base: (base && base.length > 1 && prompt.base) || null }));
+
+// ---- who made a template, and under which license -------------------------------------------------------------------
+
+/** An address a publisher gave, as the page links it: `https:` only, with the site it goes to, which the page says. */
+export interface WebLink {
+  href: string;
+  host: string;
+}
+
+/** {@link WebLink} of an address, or null for one the page does not link. */
+export function webLink(address: string | null | undefined): WebLink | null {
+  if (!address) return null;
+  try {
+    const url = new URL(address);
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    return { href: url.href, host: url.host.replace(/^www\./, '') };
+  } catch {
+    return null;
+  }
+}
+
+/** A license as the page says it: its usual name, its text's address when it is a known one, and whether it is settled. */
+export interface LicenseView {
+  /** Empty when all the publisher says is that it is still being confirmed. */
+  name: string;
+  link: WebLink | null;
+  /** The publisher's words say it is still being confirmed. */
+  pending: boolean;
+}
+
+/** The licenses with a name people know them by, by SPDX id in lower case. */
+const LICENSES: Readonly<Record<string, readonly [name: string, address: string]>> = {
+  mit: ['MIT', 'https://opensource.org/license/mit'],
+  'apache-2.0': ['Apache 2.0', 'https://www.apache.org/licenses/LICENSE-2.0'],
+  'bsd-3-clause': ['BSD 3-Clause', 'https://opensource.org/license/bsd-3-clause'],
+  'cc0-1.0': ['CC0 1.0', 'https://creativecommons.org/publicdomain/zero/1.0/'],
+  'cc-by-4.0': ['CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
+  'cc-by-sa-4.0': ['CC BY-SA 4.0', 'https://creativecommons.org/licenses/by-sa/4.0/'],
+  'cc-by-nc-4.0': ['CC BY-NC 4.0', 'https://creativecommons.org/licenses/by-nc/4.0/'],
+  'cc-by-nd-4.0': ['CC BY-ND 4.0', 'https://creativecommons.org/licenses/by-nd/4.0/'],
+  'cc-by-nc-sa-4.0': ['CC BY-NC-SA 4.0', 'https://creativecommons.org/licenses/by-nc-sa/4.0/'],
+  'cc-by-nc-nd-4.0': ['CC BY-NC-ND 4.0', 'https://creativecommons.org/licenses/by-nc-nd/4.0/'],
+};
+
+/**
+ * {@link LicenseView} of a manifest's `license`: one word people know (`CC-BY-4.0`) by its name and text; one with
+ * "confirmation pending" after it as not settled, so nothing links it as if it were; anything else as it is written.
+ */
+export function licenseView(license: string | null | undefined): LicenseView | null {
+  const text = plainText(license, 60);
+  if (!text) return null;
+  // Looked for in all of it: words too long to show must not hide that it is not settled.
+  const pending = /\bconfirmation pending\b/i.test(license ?? '');
+  const word = /^[A-Za-z0-9.+-]+/.exec(text)?.[0] ?? '';
+  const known = Object.hasOwn(LICENSES, word.toLowerCase()) ? LICENSES[word.toLowerCase()]! : null;
+  if (pending) return { name: known?.[0] ?? text.replace(/[\s,;:(]*\bconfirmation pending\b.*$/i, ''), link: null, pending };
+  return known && word === text ? { name: known[0], link: webLink(known[1]), pending } : { name: text, link: null, pending };
+}
+
+/** Who made a template, as the page says it: for one adapted from somebody's design, that design and who adapted it. */
+export interface CreditView {
+  author: string;
+  /** The author's address; null for an adapted one, whose address is the original's. */
+  link: WebLink | null;
+  /** Who adapted the design ("<author>, adapted by <who>" in the manifest), or null. */
+  adaptedBy: string | null;
+  /** The design it was adapted from. */
+  original: WebLink | null;
+}
+
+const ADAPTED = /^(.+?),\s*adapted by\s+(.+)$/i;
+
+/** {@link CreditView} of a card: an entry's or this computer's type's `author`, else the name a site gives its publisher. */
+export function creditView(card: Pick<GalleryCard, 'publisher' | 'entry' | 'type'>): CreditView | null {
+  const author = card.entry?.author ?? card.type?.author;
+  const name = plainText(author?.name, GALLERY_TEXT_LIMITS.author) || card.publisher;
+  if (!name) return null;
+  const link = webLink(author?.url);
+  const adapted = ADAPTED.exec(name);
+  if (adapted) return { author: adapted[1]!, link: null, adaptedBy: adapted[2]!, original: link };
+  return { author: name, link, adaptedBy: null, original: null };
+}
+
+/** The longest description the details show, once the package is read. */
+const WHOLE_DESCRIPTION = 6000;
+
+/**
+ * A description as the details show it: a listed one is cut short (it ends in "…"), and the package's own (`whole`,
+ * once it is read) goes on from there. A translation, or a package that says something else, stays as listed.
+ */
+export function wholeDescription(listed: string, whole: string | null | undefined): string {
+  const start = listed.endsWith('…') ? listed.slice(0, -1).trimEnd() : '';
+  if (!start || !whole) return listed;
+  const text = plainBlock(whole, WHOLE_DESCRIPTION);
+  return text.startsWith(start) ? text : listed;
+}
 
 /** How many cards at least `min` px wide, `gap` px apart, one row `width` px wide holds: at least one. */
 export function rowColumns(width: number, min = 240, gap = 20): number {

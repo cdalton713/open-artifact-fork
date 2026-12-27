@@ -252,8 +252,8 @@ describe("the daemon's home page: Templates", { skip: skip() }, () => {
       assert.equal(await text(page, `${deck} [data-testid=template-card-from]`), 'Team kits');
       assert.equal(await page.evaluate(`document.querySelector('${deck}').dataset.standing`), 'new');
       assert.equal(await page.evaluate(`!!document.querySelector('${deck} [data-testid=gallery-card-standing]')`), false, 'nothing said while not installed');
-      assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('${deck} button')].map(b => b.dataset.testid)`), ['template-use', 'template-look'], 'the card is one button, with Quick look at its picture');
-      assert.equal(await page.evaluate(`document.querySelectorAll('${card('poll@team')} button').length`), 1, 'one without a picture has no Quick look');
+      assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('${deck} button')].map(b => b.dataset.testid)`), ['template-use', 'template-copy', 'template-look'], 'the card is one button, with Copy prompt and Quick look at its picture');
+      assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('${card('poll@team')} button')].map(b => b.dataset.testid)`), ['template-use', 'template-copy'], 'one without a picture has no Quick look');
       assert.equal(await page.evaluate(`document.querySelector('${deck} [data-testid=template-use]').getAttribute('aria-label')`), 'Use Memo deck');
       assert.equal(await page.evaluate(`document.querySelector('${deck} [data-testid=template-official]')`), null, 'no Official mark on a marketplace that is not the official one');
       // Its first picture comes through the daemon, never from the marketplace's own address.
@@ -365,7 +365,8 @@ describe("the daemon's home page: Templates", { skip: skip() }, () => {
       assert.equal(await text(page, '[data-testid=gallery-detail-source]'), 'Team kits');
       assert.match(await page.evaluate("document.querySelector('[data-testid=gallery-detail-source]').title"), /^memo-deck@team \(.*team-market\), at [0-9a-f]{12}$/);
       assert.equal(await text(page, '[data-testid=gallery-detail-version]'), '1.0.0');
-      assert.equal(await text(page, '[data-testid=gallery-detail-base]'), 'Based on Slides');
+      assert.equal(await text(page, '[data-testid=gallery-detail-base]'), 'Slides');
+      assert.equal(await page.evaluate("document.querySelector('[data-testid=gallery-detail-base]').getAttribute('aria-label')"), 'Based on Slides');
       assert.match(await text(page, '[data-testid=template-detail-files]'), /^Not on this computer yet\. What it brings is all here, and it installs at your click/);
       // Two pictures, one at a time.
       assert.equal(await page.evaluate("document.querySelector('[data-testid=gallery-pictures]').dataset.at"), '0');

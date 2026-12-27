@@ -175,7 +175,7 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
       assert.equal(form.name, 'Talk brief');
       assert.match(form.command, /talk-brief/, 'the line for any conversation names the template');
       assert.equal(form.closed, true, 'the whole prompt waits behind its line');
-      assert.deepEqual(form.buttons, ['start-submit'], 'one button goes on');
+      assert.deepEqual(form.buttons, ['start-submit'], 'with no agent to pick, the button that goes on is the one that copies the prompt');
       assert.deepEqual(form.labels, ['What the talk is about (required)', 'What to make', 'Language', 'Anything else', 'Time slot', 'Audience', 'More files']);
       assert.deepEqual(form.under, ['Time slot', 'Audience', 'More files'], 'what has a default, or may stay empty, waits under More options');
       assert.equal(form.more, 'false Time slot: 20 · Audience · More files', 'closed, it says what it is set to');
@@ -290,6 +290,7 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
       await clickOn(page, '[data-testid=start-dialog] [data-testid=template-prompt-copy]');
       assert.ok(await page.waitFor('!!window.copied', 5000), 'nothing was copied');
       assert.equal(await page.evaluate('window.copied'), shown);
+      assert.ok(await page.waitFor("[...document.querySelectorAll('.oa-toast-text')].some(t => t.textContent.startsWith('Copying leaves the files behind'))", 5000), 'nothing says that the files stay behind');
       await clickOn(page, '[data-testid=start-submit]');
       assert.ok(await page.waitFor("location.pathname.startsWith('/a/')", 30000), `not on the artifact's page: ${await page.evaluate("location.href + ' ' + (document.querySelector('[role=alert]')?.textContent ?? '')")}`);
       const id = (ctx.id = await page.evaluate("location.pathname.split('/')[2]"));
@@ -595,6 +596,16 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
       if (process.env.OA_E2E_SHOTS) await page.screenshot(path.join(process.env.OA_E2E_SHOTS, 'target-no-plugin-menu.png'));
       await clickOn(page, '[data-testid=start-target-option][data-target="link:claude-code:desktop"]');
       assert.match(await page.evaluate("document.querySelector('[data-testid=start-target-note]').textContent"), /^Claude Desktop doesn’t seem to have the Open Artifacts plugin/);
+      // Its prompt can be copied beside Start, for any other agent; nothing is made by that.
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.oa-start-go > .oa-btn')].map(b => b.dataset.testid)"), ['template-prompt-copy', 'start-submit']);
+      assert.equal(await page.evaluate("document.querySelectorAll('[data-testid=start-dialog] [data-testid=template-prompt-copy]').length"), 1, 'once is enough: none in what the agent is given');
+      const made = ctx.daemon.store.list().length;
+      await page.evaluate("navigator.clipboard.writeText = async (value) => { window.copied = value; }");
+      await clickOn(page, '.oa-start-go > [data-testid=template-prompt-copy]');
+      assert.ok(await page.waitFor('!!window.copied', 5000), 'nothing was copied');
+      assert.equal(await page.evaluate('window.copied'), await page.evaluate("document.querySelector('[data-testid=start-prompt-text]').textContent"));
+      assert.equal(await page.evaluate('location.pathname'), '/');
+      assert.equal(ctx.daemon.store.list().length, made, 'copying made something');
       assert.match(await page.evaluate("document.querySelector('[data-testid=start-add-plugin]').href"), /#quick-start$/);
       if (process.env.OA_E2E_SHOTS) await page.screenshot(path.join(process.env.OA_E2E_SHOTS, 'target-no-plugin.png'));
       assert.equal(await page.evaluate("document.querySelector('[data-testid=start-submit]').textContent"), 'Start');

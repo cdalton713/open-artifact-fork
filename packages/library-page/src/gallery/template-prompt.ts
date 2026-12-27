@@ -11,7 +11,7 @@
 import { entryKey, parseMarketplaceInstallSource, typeUrl } from '@openartifactsai/protocol';
 import { en, fill, ko, ptBR, zh, type Translate } from '../i18n.ts';
 import { PROMPT_LANGUAGES, type PromptLanguage } from '../languages.ts';
-import type { GalleryCard } from './logic.ts';
+import { isInstalledCard, type GalleryCard } from './logic.ts';
 
 /** The entry a type was installed from (`types.json`'s source, `<marketplace>:<slug>@<at>`), as `<slug>@<marketplace>`; else null. */
 export function entryOfInstall(installedFrom: string | undefined | null): string | null {
@@ -29,6 +29,20 @@ export function cardTypeUrl(card: Pick<GalleryCard, 'key' | 'source' | 'local'>)
   if (!card.local) return null;
   return typeUrl(entryOfInstall(card.local.installedFrom) ?? card.local.id);
 }
+
+/**
+ * The address a card's Copy prompt has: {@link cardTypeUrl}, but for one an agent could not use by it (its id is another
+ * type's here, or the app that carries Open Artifacts does not offer it).
+ */
+export const cardPromptUrl = (card: Pick<GalleryCard, 'key' | 'source' | 'local' | 'standing' | 'blocked'>): string | null =>
+  card.standing === 'clash' || card.blocked ? null : cardTypeUrl(card);
+
+/**
+ * Whether the person's agent can use a card's template as it stands: one that is here, and an official one that is not,
+ * which the agent installs first. Any other has to be installed by the person.
+ */
+export const agentCanUse = (card: Pick<GalleryCard, 'source' | 'standing' | 'local'>): boolean =>
+  isInstalledCard(card) || (card.source.kind === 'marketplace' && card.source.official);
 
 /** The address of an installed type's prompt, from its tile: the entry it was installed from, else its id. */
 export const tileTypeUrl = (tile: { id: string; entry?: string }): string => typeUrl(tile.entry ?? tile.id);

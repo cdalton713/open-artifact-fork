@@ -21,10 +21,9 @@ import type { TypeTile } from '../library/routes.ts';
 import { usePageEnv } from '../env.tsx';
 import { Doodle, TypeIcon, typeStyle } from '../look.tsx';
 import { usePage } from '../store.ts';
-import { basedOnText, CardArt, OfficialMark } from '../gallery/TemplateCard.tsx';
+import { OfficialMark, TemplateCover, TemplateTags } from '../gallery/TemplateCard.tsx';
 import { cardTypeUrl, tileTypeUrl } from '../gallery/template-prompt.ts';
 import { startFormView, startRequestOf, type StartFormState } from '../start-form.ts';
-import { sentences } from '../narrow.ts';
 import { useStartForm } from './StartFields.tsx';
 import { StartFrame } from './StartFrame.tsx';
 import { useStartTarget } from './StartTarget.tsx';
@@ -57,7 +56,6 @@ export function StartDialog({ tile, initial, choice, details, onStart, onClose }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const official = card?.source.kind === 'marketplace' && card.source.official;
-  const based = tile.base?.length ? basedOnText(tile.base, t) : '';
   const art = tile.base?.find((id) => id) ?? tile.id;
 
   const start = async () => {
@@ -82,12 +80,11 @@ export function StartDialog({ tile, initial, choice, details, onStart, onClose }
       submitId="start-submit"
       root={root}
       name={view.name}
-      line={[official ? t('gallery.official') : '', based].filter(Boolean).join(' · ')}
-      panelLine={sentences([view.about, based ? t('template.lineInstalled', { based }) : ''])}
+      tags={(marked) => <TemplateTags card={card} base={tile.base ?? null} marked={marked} t={t} />}
       mark={official ? <OfficialMark t={t} /> : null}
       picture={(size) =>
         card && card.images.length > 0 ? (
-          <CardArt card={card} size={size} />
+          <TemplateCover card={card} size={size} />
         ) : (
           <span className="oa-ppic-art" style={typeStyle(art)}>
             <Doodle type={art} />

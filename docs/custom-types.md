@@ -639,16 +639,19 @@ marketplaces and the sites you are connected to offer, with the types you have i
   engineering, professional, personal, other), beside the heading of the cards.
 - **A card**: its first picture, its name (only the official marketplace's entries are marked **Official**), and what to
   give it and what you get, in the page's language when its publisher wrote them (otherwise its own words). Under them,
-  only when there is something to say: where a third party's comes from (its marketplace's title, or the connected
-  site), and **Installed** or **Update available** once it is on this computer. Clicking the card starts it (below).
+  the types it makes and, when there is something to say, its license (when that is not MIT; **License pending** when its
+  `license` says "confirmation pending"), where a third party's comes from (its marketplace's title, or the connected
+  site), **Installed** or **Update available** once it is on this computer, and how often an official one was installed.
+  Clicking the card starts it (below); **Copy prompt** and **Quick look** are at its picture's corner.
 - **The last card** is **Make your own template** (under **All sources** and **Installed**): **Start** opens [Make a
   template](templates.md).
 - **Its details**, behind **About this template** in its form: the pictures, large, with the previous and next and a
-  strip of them; its name, then one line with where it comes from (the marketplace's repository or folder and the commit
-  it was read at show when you point at it), its version, its license, what it is based on and, for an official one, how
-  often it was installed ("1,234 installs": the public count, shown while the [anonymous statistics](statistics.md) are
-  on); the description; **You'll be asked**, the fields of its start form
-  (the required ones marked); and a box that says whether it reaches any site and which extra capabilities it uses (the
+  strip of them; under them its category, version, license, author, where it comes from (the marketplace's repository or
+  folder and the commit it was read at show when you point at it) and homepage. An author written as "Ana, adapted by
+  Team" is a design's: the `url` is then shown as the link to the original. Beside them its name, the types it makes and,
+  for an official one, how often it was installed ("1,234 installs": the public count, shown while the [anonymous
+  statistics](statistics.md) are on); **Ask your agent**, the prompt to copy; the description; the ways to start;
+  **You'll be asked**, the fields of its start form (the required ones marked, with their choices); and a box that says whether it reaches any site and which extra capabilities it uses (the
   package's own, once it is read), the line every agent session will be told for a template, and its `SKILL.md` behind
   **Show them** (read when the details open, shown in full). While it is not installed, a note at the foot says when it
   would be, with its number of files and their size when its marketplace lists them.

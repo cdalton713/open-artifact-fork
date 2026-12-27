@@ -21,6 +21,7 @@ import {
   cardStarts,
   cardStartView,
   confirmFacts,
+  creditView,
   categoriesOf,
   categoryName,
   entriesAnswerOf,
@@ -33,6 +34,7 @@ import {
   imageQuery,
   imageRoute,
   lastUsed,
+  licenseView,
   localCard,
   MARKET_RETRY_MS,
   MARKET_STALE_MS,
@@ -51,12 +53,14 @@ import {
   rowColumns,
   shortAt,
   sourceChips,
+  startsOf,
   templateCardView,
   templateFlow,
   templateShelf,
   tileRow,
   tileSummary,
   tileTitle,
+  wholeDescription,
   type GalleryCard,
 } from '../src/gallery/logic.ts';
 import { addStateOf, failureView, initialName, installKeyOf, nameProblemOf, previewView, readAgain, sourceWhere, type AddPreview, type AddRead } from '../src/gallery/add-market.ts';
@@ -818,21 +822,67 @@ describe('templates: the card, the home page’s shelf, Use', () => {
     const asks = {
       inputs: [
         { id: 'book', label: 'Book', type: 'text', required: true },
-        { id: 'count', label: 'Cards', type: 'select', options: ['8', '12'] },
+        { id: 'count', label: 'Cards', type: 'select', options: ['8', '12'], default: '12' },
+        { id: 'notes', label: 'Notes', type: 'boolean', default: true },
       ],
-      i18n: { 'zh-CN': { inputs: { book: { label: '书' }, count: { label: '张数' } } } },
+      i18n: { 'zh-CN': { inputs: { book: { label: '书', help: '哪一本' }, count: { label: '张数', options: { 8: '八张' } } } } },
     };
     const [card] = cardsOf([entry('cards', asks, 'open-artifacts')], true);
     assert.deepEqual(askedOf(cardStartView(card!, undefined, 'zh-CN')), [
-      { id: 'book', label: '书', required: true },
-      { id: 'count', label: '张数', required: false },
+      { id: 'book', label: '书', required: true, type: 'text', help: '哪一本', example: null, options: [], on: null },
+      { id: 'count', label: '张数', required: false, type: 'select', help: null, example: null, options: [{ label: '八张', chosen: false }, { label: '12', chosen: true }], on: null },
+      { id: 'notes', label: 'Notes', required: false, type: 'boolean', help: null, example: null, options: [], on: true },
     ]);
     const tile: TypeTile = { id: 'cards', title: 'Cards', description: '', inputs: [{ id: 'topic', label: 'Topic', type: 'text' }] };
     assert.deepEqual(askedOf(cardStartView(card!, tile, 'en')).map((a) => a.id), ['topic']);
     const mine = localCard(localType('mine', { inputs: [{ id: 'notes', label: 'Notes', type: 'text' }] } as Partial<TypeView>));
-    assert.deepEqual(askedOf(cardStartView(mine, undefined, 'en')), [{ id: 'notes', label: 'Notes', required: false }]);
+    assert.deepEqual(askedOf(cardStartView(mine, undefined, 'en')).map((a) => [a.id, a.label, a.required]), [['notes', 'Notes', false]]);
     const [onSite] = galleryCards({ markets: [], sites: [site('cloud', [siteType('survey')])], locals: [] });
     assert.deepEqual(askedOf(cardStartView(onSite!, undefined, 'en')), [], 'a site lists none');
+  });
+
+  it('what it can start from, each with the type it makes; Auto is no way to start of its own', () => {
+    const templates = [
+      { id: 'auto', name: 'Auto', prompt: 'Pick.' },
+      { id: 'doc', name: 'As a doc', prompt: 'Doc.', base: 'docs' },
+      { id: 'any', name: 'As it fits', prompt: 'Fit.' },
+    ];
+    const starts = (base: string[]) => startsOf(cardStartView(cardsOf([entry('cards', { templates, base }, 'open-artifacts')], true)[0]!, undefined, 'en'), base);
+    assert.deepEqual(starts(['docs', 'page']), [{ id: 'doc', name: 'As a doc', base: 'docs' }, { id: 'any', name: 'As it fits', base: null }]);
+    assert.deepEqual(starts(['docs']).map((s) => s.base), [null, null], 'with one type there is nothing to tell apart');
+  });
+
+  it('a license is said by the name people know, linked when it is settled, and never as settled while it is not', () => {
+    assert.deepEqual(licenseView('MIT'), { name: 'MIT', link: { href: 'https://opensource.org/license/mit', host: 'opensource.org' }, pending: false });
+    assert.deepEqual([licenseView('CC-BY-4.0')?.name, licenseView('cc-by-4.0')?.link?.host], ['CC BY 4.0', 'creativecommons.org']);
+    assert.deepEqual(licenseView('CC-BY-4.0 per its author; confirmation pending'), { name: 'CC BY 4.0', link: null, pending: true });
+    assert.deepEqual(licenseView('Studio License, confirmation pending'), { name: 'Studio License', link: null, pending: true });
+    // However long the publisher's words are, it is never shown as settled.
+    assert.deepEqual(licenseView('CC-BY-4.0 as the page of the original design says on its site today; confirmation pending'), { name: 'CC BY 4.0', link: null, pending: true });
+    assert.deepEqual(licenseView('Confirmation pending'), { name: '', link: null, pending: true });
+    assert.deepEqual(licenseView('MIT for the code, ask for the pictures'), { name: 'MIT for the code, ask for the pictures', link: null, pending: false }, 'more than the license: its own words, no link');
+    assert.deepEqual(licenseView('constructor'), { name: 'constructor', link: null, pending: false });
+    assert.equal(licenseView('  '), null);
+    assert.equal(licenseView(null), null);
+  });
+
+  it('who made it: the author, or for an adapted one the design, its author and who adapted it; https addresses only', () => {
+    const credit = (author: unknown) => creditView(cardsOf([entry('cards', { author }, 'open-artifacts')], true)[0]!);
+    assert.deepEqual(credit({ name: 'Team', url: 'https://www.team.example/about' }), { author: 'Team', link: { href: 'https://www.team.example/about', host: 'team.example' }, adaptedBy: null, original: null });
+    assert.deepEqual(credit({ name: 'Studio Example, adapted by Team', url: 'https://designs.example/1' }), {
+      author: 'Studio Example',
+      link: null,
+      adaptedBy: 'Team',
+      original: { href: 'https://designs.example/1', host: 'designs.example' },
+    });
+    for (const url of ['http://team.example', 'javascript:alert(1)', 'https://me:secret@team.example', 'team.example', undefined]) assert.equal(credit({ name: 'Team', url })?.link, null, String(url));
+  });
+
+  it('the details go on where a listed description was cut, with the package’s own; other words stay as listed', () => {
+    assert.equal(wholeDescription('A long story…', 'A long story, told whole.\n\nIn two parts.'), 'A long story, told whole.\n\nIn two parts.');
+    assert.equal(wholeDescription('一个很长的…', 'A long story, told whole.'), '一个很长的…', 'a translation is not the package’s words');
+    assert.equal(wholeDescription('All of it.', 'All of it. And more.'), 'All of it.', 'not cut: as listed');
+    assert.equal(wholeDescription('A long story…', null), 'A long story…');
   });
 
   it('the confirmation before a third party’s install says all of it as its files were read', () => {
