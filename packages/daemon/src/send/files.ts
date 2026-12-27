@@ -110,7 +110,7 @@ export function exportedArticle(folder: string): { path: string; bytes: number; 
     total += size;
     const mime = pictureTypeOf(at);
     if (!mime) throw wrong(`${name} is not a PNG, JPEG, WebP or GIF picture.`);
-    return { name, key: text(picture.key, 200) || name, file, mime, bytes: size, alt: text(picture.alt, 2000), w: number(picture.w), h: number(picture.h), path: at };
+    return { name, key: text(picture.key, 200) || name, file, mime, bytes: size, alt: text(picture.alt, 2000), w: number(picture.w), h: number(picture.h), ...(picture.formula === true ? { formula: true } : {}), path: at };
   });
   if (total > ARTICLE_PICTURES_MAX_BYTES) throw new SendFailure('too_large', `Its pictures are ${Math.ceil(total / MB)} MB together.`, { data: { field: 'pictures', limit: ARTICLE_PICTURES_MAX_BYTES, actual: total } });
   return {

@@ -3,7 +3,7 @@
  * addresses anyone can open. It needs a page that has a public address itself: a site's or a shared snapshot's, never
  * one served on this computer. Pure.
  */
-import { type ArticlePicture, type ExportSource, needsMaking, placeArticlePictures, plainTextFile, renderArticle, videoStills } from '@openartifactsai/docs-core';
+import { articleDrawingPage, type ArticlePicture, type ArticleRequest, type DrawnCode, type ExportSource, isCodePicture, isSourceNote, needsMaking, placeArticlePictures, plainTextFile, renderArticle, videoStills } from '@openartifactsai/docs-core';
 import { mayExportHere } from '@openartifactsai/editor-kit';
 import { isPrivateNetworkHostName } from '@openartifactsai/protocol/network';
 import type { DownloadsCapability, Viewer } from '@openartifactsai/runtime';
@@ -54,28 +54,40 @@ export interface HtmlCopy {
   left: number;
   /** Some of those are there, but no bitmap of them could be had. */
   unmade: boolean;
+  /** How many diagrams and formulas are in it as their source. */
+  asSource: number;
 }
 
-/**
- * The copy of `source`, shown at `page`. `make` answers the addresses of the pictures a bitmap has to be made of
- * (charts, SVGs, crops), by key; one it leaves out is left out of the copy and counted.
- */
-export async function copyOf(source: ExportSource, page: string, make: (pictures: ArticlePicture[]) => Promise<ReadonlyMap<string, string>>): Promise<HtmlCopy> {
-  const options = { links: 'keep', hasStill: () => true, videoAddress: (ref: string) => uploadAddress(ref, page) } as const;
+/** Who makes the pictures that are no bitmap yet. */
+export interface CopyMaker {
+  /** Draws the diagrams and formulas of `drawingPage`, by their `keys`, in order; one it leaves out is copied as its source. */
+  draw: (drawingPage: string, keys: string[]) => Promise<ReadonlyMap<string, DrawnCode | 'broken'>>;
+  /** The addresses of the bitmaps of `pictures` (charts, SVGs, crops, what was drawn), by key; one it leaves out is left out of the copy and counted. */
+  make: (pictures: ArticlePicture[]) => Promise<ReadonlyMap<string, string>>;
+}
+
+/** The copy of `source`, shown at `page`. */
+export async function copyOf(source: ExportSource, page: string, { draw, make }: CopyMaker): Promise<HtmlCopy> {
   // A copy is all the tab says: a first heading that is the title stays.
   const untitled = { ...source, title: '' };
-  const whole = renderArticle(untitled, options);
+  const write = (request: Pick<ArticleRequest, 'drawn' | 'without'>) =>
+    renderArticle(untitled, { links: 'keep', hasStill: () => true, videoAddress: ref => uploadAddress(ref, page), ...request });
+  const asked = write({});
+  const code = asked.pictures.filter(isCodePicture);
+  const drawn = code.length ? await draw(articleDrawingPage(source, code), code.map(({ key }) => key)) : new Map<string, DrawnCode>();
+  const whole = code.length ? write({ drawn }) : asked;
   const wanted = whole.pictures.filter(needsMaking);
   const made = wanted.length ? await make(wanted) : new Map<string, string>();
   const without = new Set(wanted.flatMap(({ key }) => (made.has(key) ? [] : [key])));
-  const article = without.size ? renderArticle(untitled, { ...options, without }) : whole;
+  const article = without.size ? write({ drawn, without }) : whole;
   const addressOf = ({ key, source: from }: ArticlePicture): string => made.get(key) ?? (from.kind === 'video' ? videoStills(from.id)[1] : from.kind === 'blob' ? uploadAddress(from.ref, page) : '');
   const addresses = new Map(article.pictures.map(picture => [picture.name, addressOf(picture)]));
   return {
     html: placeArticlePictures(article.html, name => addresses.get(name) ?? ''),
     text: plainTextFile(source),
     left: article.notes.reduce((sum, { what, count }) => (what === 'image' || what === 'chart' ? sum + count : sum), 0),
-    unmade: without.size > 0,
+    unmade: wanted.some(picture => without.has(picture.key) && !isCodePicture(picture)),
+    asSource: article.notes.reduce((sum, { what, count }) => (isSourceNote(what) ? sum + count : sum), 0),
   };
 }
 
@@ -91,6 +103,13 @@ export const COULDNT_COPY_HTML = uiText('Couldn’t copy the HTML');
 
 /** Who could not make the missing pictures: someone who may not add to the doc, a snapshot without them, an editor. */
 export type Copier = 'reader' | 'snapshot' | 'editor';
+
+/** What the copy has other than the page shows it: what it came without, and what it has as source; undefined when nothing. */
+export function copyNotes(copy: Pick<HtmlCopy, 'left' | 'unmade' | 'asSource'>, copier: Copier): string | undefined {
+  const { asSource } = copy;
+  const source = asSource === 1 ? uiText('1 diagram or formula was copied as its source.') : asSource ? uiFormat`${asSource} diagrams or formulas were copied as their source.` : undefined;
+  return [leftOutText(copy, copier), source].filter(Boolean).join(' ') || undefined;
+}
 
 /** What the copy came without, and what to do about it; undefined when nothing is missing. */
 export function leftOutText({ left, unmade }: Pick<HtmlCopy, 'left' | 'unmade'>, copier: Copier): string | undefined {

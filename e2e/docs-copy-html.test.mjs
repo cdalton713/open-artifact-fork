@@ -3,15 +3,17 @@
 // on this computer), before a real Node host and before the content origin of a snapshot shared to the fake
 // share service (`lib/fake-share-server.mjs`). Nothing leaves this computer.
 //
-// One doc everywhere: a photo, a crop of it, an SVG upload, a chart and a link.
+// One doc everywhere: a photo, a crop of it, an SVG upload, a chart and a link, then code blocks that the page shows as a
+// diagram, a formula and a table, and one whose diagram has a mistake.
 //
 //  (a) On this computer nothing offers it: no row on the Export page, no button over the page.
 //  (b) On the site, its owner picks it on the Export page: the clipboard gets HTML and plain text, the link kept, and
-//      each of the four pictures is an https address that answers, without a cookie, with a raster picture. Copying
+//      each of the six pictures is an https address that answers, without a cookie, with a raster picture. Copying
 //      again adds no upload. When the browser refuses the clipboard, the page says it is ready and one press copies it.
-//  (c) A viewer by link gets the photo; the three that need drawing are left out and the page says so. With "Viewers can
+//  (c) A viewer by link gets the photo; the three that need drawing are left out, the diagram and the formula are there
+//      as their source, and the page says so. With "Viewers can
 //      download and export" off, nothing offers it.
-//  (d) On a snapshot shared from a real daemon, the button over the page copies all four pictures, three of them the
+//  (d) On a snapshot shared from a real daemon, the button over the page copies all six pictures, five of them the
 //      ones the snapshot carries (`/_pictures/<key>.png`). With copies not allowed there is no button.
 //
 // Skipped (with the reason) with E2E_BROWSER=0, without Chrome, or before `npm run build`.
@@ -37,6 +39,10 @@ import { browserOff, fixtures, removeTmp, repoRoot, skipFor, tmpDir, typePath } 
 import { findExport, listExports, pickExport } from './lib/export-panel.mjs';
 
 const T = { timeout: 180000 };
+const FLOW = 'flowchart LR\n  A[Draft] --> B[Review]';
+const FORMULA = 'E = mc^2';
+const WRONG = 'flowchart LR\n  A[Draft --> B';
+const CODE = [['mermaid', FLOW], ['latex', FORMULA], ['mermaid', WRONG], ['csv', 'Region,Orders\nNorth,120']].map(([language, text]) => ({ type: 'codeBlock', attrs: { language }, content: [{ type: 'text', text }] }));
 const HOST = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
 const EDITOR = path.join(typePath('docs'), 'scripts', 'editors', 'docs');
 const SITE = 'site.example.test';
@@ -134,6 +140,20 @@ async function checkPicture(address) {
   assert.doesNotMatch(String(headers['cross-origin-resource-policy'] ?? ''), /^same-/, `${address} may not be shown by another site`);
 }
 
+/** How large a picture is, and how much of it is dark: a drawing that lost its words has far less. */
+async function inkOf(page, address) {
+  const { bytes } = await fetchAsStranger(address);
+  return page.evaluate(`(async () => {
+    const picture = await createImageBitmap(new Blob([Uint8Array.from(atob('${bytes.toString('base64')}'), c => c.charCodeAt(0))]));
+    const context = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+    context.drawImage(picture, 0, 0);
+    const { data } = context.getImageData(0, 0, picture.width, picture.height);
+    let dark = 0;
+    for (let at = 0; at < data.length; at += 4) if (data[at] + data[at + 1] + data[at + 2] < 300) dark++;
+    return { width: picture.width, height: picture.height, dark };
+  })()`);
+}
+
 /** Where a press lands: the middle of the element `selector` finds in whichever frame has it, in the tab's coordinates. */
 async function clickInPage(page, selector, what = selector) {
   const center = `(() => { const e = ${selector}; if (!e || !e.getClientRects().length || window === window.top) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
@@ -188,11 +208,12 @@ async function copied(page) {
     const text = async type => (item.types.includes(type) ? (await item.getType(type)).text() : null);
     const html = await text('text/html');
     const doc = new DOMParser().parseFromString(html ?? '', 'text/html');
-    return { html, plain: await text('text/plain'), pictures: [...doc.querySelectorAll('img')].map(e => e.getAttribute('src')), links: [...doc.querySelectorAll('a')].map(e => e.getAttribute('href')), svg: doc.querySelectorAll('svg').length };
+    return { html, plain: await text('text/plain'), pictures: [...doc.querySelectorAll('img')].map(e => e.getAttribute('src')), links: [...doc.querySelectorAll('a')].map(e => e.getAttribute('href')), svg: doc.querySelectorAll('svg').length, sources: [...doc.querySelectorAll('pre')].map(e => (e.querySelectorAll('br').forEach(br => br.replaceWith('\\n')), e.textContent.replaceAll('\\u00a0', ' '))), cells: [...doc.querySelectorAll('td')].map(e => e.textContent), alts: [...doc.querySelectorAll('img')].map(e => e.alt) };
   })()`);
   assert.equal(read.svg, 0, 'an SVG is in the HTML');
   assert.ok(read.links.includes(DOC_LINK), `the link is not in the HTML: ${read.links.join(', ')}`);
   assert.match(read.html, /Sales by month/);
+  assert.deepEqual(read.cells, ['North', '120'], 'the CSV block is not a table');
   assert.match(read.plain, /Read the guide/);
   assert.match(read.plain, /Pictures/);
   return { ...read, toast: await said(page) };
@@ -205,7 +226,7 @@ describe('Copy HTML of a doc', { skip: skip() }, () => {
     const root = tmpDir('docs-copy-html');
     ctx.root = root;
     ctx.doc = path.join(root, 'work', 'pictures');
-    await makePictureDoc(ctx.doc);
+    await makePictureDoc(ctx.doc, CODE);
 
     // The front, before what stands behind it (each needs its address).
     ctx.front = await startFront((host, req) => {
@@ -286,19 +307,21 @@ describe('Copy HTML of a doc', { skip: skip() }, () => {
     await pickCopyHtml(page);
     const first = await copied(page);
     await shots(page, 'site-copied.png');
-    assert.equal(first.pictures.length, 4, first.pictures.join('\n'));
-    assert.equal(new Set(first.pictures).size, 4);
+    assert.equal(first.pictures.length, 6, first.pictures.join('\n'));
+    assert.equal(new Set(first.pictures).size, 6);
+    assert.deepEqual([first.alts.slice(4), first.sources], [['Mermaid diagram', FORMULA], [WRONG]]);
     for (const address of first.pictures) {
       assert.ok(address.startsWith(`${origin}/_blob/`), address);
       await checkPicture(address);
     }
-    assert.doesNotMatch(first.toast, /left out/);
+    assert.doesNotMatch(first.toast, /left out|source/);
+    ctx.drawnByPage = await Promise.all(first.pictures.slice(4).map(address => inkOf(page, address)));
 
     // Again: the same pictures at the same addresses, no new uploads.
     await page.press('Escape');
     const uploads = () => fs.readdirSync(path.join(ctx.root, 'site'), { recursive: true }).filter(name => /_blobs[\\/][0-9a-f]{32}\./.test(name)).length;
     const before = uploads();
-    assert.equal(before, 5, 'the photo, the SVG and the three drawn');
+    assert.equal(before, 7, 'the photo, the SVG and the five drawn');
     await dismiss(page);
     await pickCopyHtml(page);
     assert.deepEqual((await copied(page)).pictures, first.pictures);
@@ -339,10 +362,11 @@ describe('Copy HTML of a doc', { skip: skip() }, () => {
     const origin = (await everyFrame(page, "window === window.top ? null : location.origin"))[0];
     await allowClipboard(page, [ctx.site, origin]);
     await pickCopyHtml(page);
-    const { pictures, toast } = await copied(page);
+    const { pictures, toast, sources } = await copied(page);
     assert.equal(pictures.length, 1, pictures.join('\n'));
     await checkPicture(pictures[0]);
-    assert.match(toast, /3 images or charts were left out\. Ask someone who can edit this document to copy it\./);
+    assert.deepEqual(sources, [FLOW, FORMULA, WRONG]);
+    assert.match(toast, /3 images or charts were left out\. Ask someone who can edit this document to copy it\. 2 diagrams or formulas were copied as their source\./);
     await shots(page, 'viewer-copied.png');
 
     await setSetting(ctx.owner, 'viewersCanExport', false);
@@ -387,13 +411,21 @@ describe('Copy HTML of a doc', { skip: skip() }, () => {
       await shots(page, 'snapshot.png');
       assert.ok(await page.evaluate("!!document.querySelector('header [data-shell-snapshot-readonly]')"), 'the Shell is not in its snapshot view');
       await clickInPage(page, COPY_BUTTON, 'Copy HTML over the page');
-      const { pictures, toast } = await copied(page);
+      const { pictures, toast, sources } = await copied(page);
       await shots(page, 'snapshot-copied.png');
-      assert.equal(pictures.length, 4, pictures.join('\n'));
+      assert.equal(pictures.length, 6, pictures.join('\n'));
+      assert.deepEqual(sources, [WRONG]);
+      // The page draws a diagram and a formula as the export's Chrome does, words and all.
+      for (const [at, address] of pictures.slice(4).entries()) {
+        const [ours, theirs] = [ctx.drawnByPage[at], await inkOf(page, address)];
+        const said = JSON.stringify([ours, theirs]);
+        assert.ok(Math.abs(ours.width - theirs.width) <= 3 && Math.abs(ours.height - theirs.height) <= 3, said);
+        assert.ok(theirs.dark > 500 && Math.abs(ours.dark / theirs.dark - 1) < 0.15, said);
+      }
       assert.ok(pictures[0].startsWith(`${ctx.snapshot}/_blob/`), pictures[0]);
       for (const address of pictures.slice(1)) assert.match(address, new RegExp(`^${ctx.snapshot}/_pictures/[0-9a-f]{32}\\.png$`));
       for (const address of pictures) await checkPicture(address);
-      assert.doesNotMatch(toast, /left out/);
+      assert.doesNotMatch(toast, /left out|source/);
       assert.deepEqual(page.problems, []);
       await page.close();
     });

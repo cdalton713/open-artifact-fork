@@ -312,6 +312,8 @@ describe('a send in words', () => {
       { code: 'kept_as_text', title: 'sendOutSimplified', lines: [{ what: { key: 'sendOutNoteVideo' }, count: 1 }] },
       { code: 'warning', title: 'sendOutCheck', lines: [{ what: { text: 'Mind the gap.' }, count: 1 }] },
     ]);
+    const source = noteGroups([{ code: 'kept_as_text', what: 'diagram (its source)', count: 2 }, { code: 'kept_as_text', what: 'formula (its source)', count: 1 }]);
+    assert.deepEqual(source.flatMap(({ lines }) => lines), [{ what: { key: 'sendOutNoteDiagram' }, count: 2 }, { what: { key: 'sendOutNoteFormula' }, count: 1 }]);
   });
 });
 

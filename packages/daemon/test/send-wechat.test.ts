@@ -56,6 +56,15 @@ test('a new draft: pictures and cover go up, their addresses take their places, 
   assertClean(fake, [fake.appSecret], outcome, r.logs, r.steps);
 });
 
+test('a formula is no cover: the first other picture is, and a text with none but formulas wants one chosen', async () => {
+  const { fake, rig } = await account();
+  const [formula, photo] = [{ ...picture('image/png', 300, 'f'), formula: true }, picture('image/png', 400, 'p')];
+  const { remote } = await wechat.deliver(articleJob([formula, photo]), rig().ctx);
+  assert.deepEqual(Object.keys(remote.keep!), [photo.key]);
+  assert.equal(fake.asked('media/uploadimg').length, 2, 'it is in the text all the same');
+  assert.equal((await failureOf(wechat.deliver(articleJob([formula]), rig().ctx))).data?.field, 'cover');
+});
+
 test('the summary is the start of the text unless one is given, and an empty one stays empty', async () => {
   const { fake, rig } = await account();
   const long = await wechat.deliver(articleJob([picture()], { digest: '字'.repeat(130) }), rig().ctx);

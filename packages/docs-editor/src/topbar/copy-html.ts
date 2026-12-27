@@ -3,9 +3,10 @@
  * and on a shared snapshot whose owner allows copies; a page served on this computer never shows it, as nothing
  * elsewhere could load its pictures.
  *
- * Charts, SVGs and crops need a bitmap at an address of its own. Someone who may add to the doc has this browser draw
- * them and adds them to its uploads (the same picture makes the same file, so copying again adds nothing); a snapshot
- * carries them already. Otherwise they are left out, and the person is told.
+ * Charts, diagrams, formulas, SVGs and crops need a bitmap at an address of its own. Someone who may add to the doc has
+ * this browser draw them and adds them to its uploads (the same picture makes the same file, so copying again adds
+ * nothing); a snapshot carries them already. Otherwise they are left out, or there as source when they are code, and the
+ * person is told.
  */
 import { assertMayExport, writeClipboard } from '@openartifactsai/editor-kit';
 import { useExportAllowed } from '@openartifactsai/editor-kit/react';
@@ -22,8 +23,9 @@ import { partOf } from '../images/actions.ts';
 import { canAddImages, upload } from '../images/upload.ts';
 import { visualId } from '../visuals/model.ts';
 import { readVisual } from '../visuals/review.ts';
+import { codeDrawnHere } from './drawn-export.ts';
 import { readyToExport } from './export.ts';
-import { type Copier, copyOf, type CopyPlace, COULDNT_COPY_HTML, HTML_COPIED, HTML_READY, type HtmlCopy, leftOutText, mayBeSnapshot, offersCopy, SHARE_MANIFEST, sharedPictureAddress, sharedPictures } from './html-copy.ts';
+import { type Copier, copyOf, type CopyPlace, copyNotes, COULDNT_COPY_HTML, HTML_COPIED, HTML_READY, type HtmlCopy, mayBeSnapshot, offersCopy, SHARE_MANIFEST, sharedPictureAddress, sharedPictures } from './html-copy.ts';
 import { getTopBar, setTopBar } from './store.ts';
 
 /** The busy state while the copy is made, as `exporting` holds it. */
@@ -112,14 +114,14 @@ async function pngOf({ source, crop, w, h }: ArticlePicture): Promise<Blob> {
   return rasterize(source.svg, w, h, { background: '#ffffff', scale: drawnScale(w, h) });
 }
 
-/** Draws the pictures one after another and adds them to the doc's uploads: each one's address, by key. */
-async function uploadPictures(pictures: readonly ArticlePicture[]): Promise<Map<string, string>> {
+/** Makes the pictures one after another and adds them to the doc's uploads: each one's address, by key. */
+async function uploadPictures(pictures: readonly ArticlePicture[], png: (picture: ArticlePicture) => Promise<Blob>): Promise<Map<string, string>> {
   const added = new Map<string, string>();
   const sending: Promise<void>[] = [];
   for (const picture of pictures) {
-    const png = await pngOf(picture).catch(() => null);
-    if (!png) continue;
-    const file = new File([png], `${picture.key}.png`, { type: 'image/png' });
+    const made = await png(picture).catch(() => null);
+    if (!made) continue;
+    const file = new File([made], `${picture.key}.png`, { type: 'image/png' });
     sending.push(upload(file).then(({ url }) => void added.set(picture.key, new URL(url, location.href).href), () => undefined));
   }
   await Promise.all(sending);
@@ -132,15 +134,25 @@ async function makeCopy(tabId: string): Promise<HtmlCopy> {
   const { pictures: shared } = useSnapshot.getState();
   if (!shared) await assertMayExport(session().downloads);
   if (!(await readyToExport(tabId))) throw new Error(uiText('Save your pending changes before copying.'));
-  return copyOf(await sourceOf(tabId), location.href, async pictures => {
-    if (shared) return new Map(pictures.flatMap(({ key }) => (shared.has(key) ? [[key, sharedPictureAddress(key, location.href)]] : [])));
-    return canAddImages() ? uploadPictures(pictures) : new Map();
+  const uploads = !shared && canAddImages();
+  let drawn: Awaited<ReturnType<typeof codeDrawnHere>> = new Map();
+  const pngBy = async (picture: ArticlePicture): Promise<Blob> => {
+    const drawing = drawn.get(picture.key);
+    return typeof drawing === 'object' && drawing.png ? drawing.png : pngOf(picture);
+  };
+  return copyOf(await sourceOf(tabId), location.href, {
+    // A snapshot has the bitmaps, not how large they are shown; and a source that can't be drawn is no loss to tell of.
+    draw: async (page, keys) => (drawn = await codeDrawnHere(page, keys, uploads)),
+    make: async pictures => {
+      if (shared) return new Map(pictures.flatMap(({ key }) => (shared.has(key) ? [[key, sharedPictureAddress(key, location.href)]] : [])));
+      return uploads ? uploadPictures(pictures, pngBy) : new Map();
+    },
   });
 }
 
 const blobOf = (type: string, text: string): Blob => new Blob([text], { type });
 
-const sayCopied = (copy: HtmlCopy): void => void toast.add({ title: HTML_COPIED, description: leftOutText(copy, copier()) });
+const sayCopied = (copy: HtmlCopy): void => void toast.add({ title: HTML_COPIED, description: copyNotes(copy, copier()) });
 
 const sayFailed = (error: unknown): void => void toast.add({ title: COULDNT_COPY_HTML, description: error instanceof Error && error.message ? error.message : uiText('Try again in a moment.'), type: 'error' });
 

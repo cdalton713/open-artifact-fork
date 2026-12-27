@@ -60,6 +60,8 @@ export interface SendArticlePicture {
   alt: string;
   w: number;
   h: number;
+  /** A formula of the text: a picture that says nothing by itself, so not one for a cover. */
+  formula?: boolean;
 }
 
 /** Something that did not go along, or was simplified. */

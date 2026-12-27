@@ -1403,6 +1403,8 @@
   "sendOutNoteVideoPicture": "동영상(이미지와 링크)",
   "sendOutNoteVideoLink": "동영상(링크)",
   "sendOutNoteLink": "링크(주소)",
+  "sendOutNoteDiagram": "다이어그램(소스 코드)",
+  "sendOutNoteFormula": "수식(소스 코드)",
   "sendOutNoteComments": "댓글이 꺼져 있습니다. 이 계정에서는 댓글을 사용할 수 없습니다.",
   "sendOutNotePending": "아직 작성되지 않은 섹션",
   "sendOutNoteBlocks": "문서의 블록이 너무 많아 나머지는 제외했습니다.",

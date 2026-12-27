@@ -153,6 +153,14 @@ export const toDrawHtml = (kind: DrawnKind, source: string, id = ''): string => 
 /** The kinds of what is still to be drawn in a print page, in order. */
 export const leftToDraw = (page: string): DrawnKind[] => [...page.matchAll(TO_DRAW)].map(found => found.groups!.kind as DrawnKind);
 
+/** How a formula stands in a page of ours, whole or broken over lines (`broken-up`, where one line is too short for it). */
+export const FORMULA_CSS = `.diagram > svg { display: block; }
+.formula { text-align: center; text-autospace: no-autospace; break-inside: avoid; }
+.formula .katex-display { margin: 0; }
+.formula.broken-up .katex-display > .katex { white-space: normal; text-wrap: balance; }
+.formula.broken-up .katex-html > .base { margin-block: .3em; }
+.formula.broken-up .katex-display > .katex > .katex-html > .tag { position: static; display: block; text-align: right; }`;
+
 /** The page as a browser needs it to draw in: laid out alike, without the bytes of its pictures. */
 export const pageToDraw = (page: string): string => page.replace(/ src="data:[^"]*"/g, '');
 
@@ -167,6 +175,16 @@ export function placeDrawings(page: string, drawn: DrawnPage): string {
   });
   return drawn.css ? placed.replace('</style>', () => `${drawn.css.replaceAll('</', '<\\/')}\n</style>`) : placed;
 }
+
+/** A diagram or formula as a browser drew it by itself: its size in CSS pixels, and the name its source gives it, if any. */
+export interface DrawnCode {
+  width: number;
+  height: number;
+  title: string;
+}
+
+/** What a picture of it says to those who don't see it. */
+export const drawnCodeAlt = (kind: DrawnKind, source: string, title: string): string => (kind === 'latex' ? source.trim() : title || 'Mermaid diagram');
 
 const SOURCE_KEPT: Readonly<Record<DrawnKind, string>> = { mermaid: 'diagram (its source)', latex: 'formula (its source)' };
 

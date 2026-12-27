@@ -7,7 +7,9 @@
  *
  * A picture is `<img src="oa-picture:p1">` and an entry of {@link Article.pictures}: whoever makes the article gives it
  * a file or an address. Charts, diagrams and SVG uploads come as SVG text and a cropped picture with its crop: those
- * have to be made into a bitmap first ({@link needsMaking}), as no such service takes an SVG.
+ * have to be made into a bitmap first ({@link needsMaking}), as no such service takes an SVG. So does a code block that
+ * shows a Mermaid diagram or a formula: it comes as its source, which a browser draws ({@link articleDrawingPage}), and
+ * the article is then written again with what was drawn ({@link ArticleRequest.drawn}).
  *
  * It runs in the type server and in the browser: no Node or DOM APIs.
  */
@@ -16,6 +18,7 @@ import { ARTICLE_PICTURE_SCHEME, type SendNote } from '@openartifactsai/protocol
 import { imageInfo, isVideoMime, type PictureCrop, validPictureSize } from './blobs.ts';
 import { mediaLabel } from './chip-text.ts';
 import { isContents } from './contents.ts';
+import { type DrawnCode, drawnCodeAlt, type DrawnKind, FORMULA_CSS, isDrawn, isPreview, isSourceNote, liveKind, noteSource, previewBlocks, toDrawHtml } from './drawn-code.ts';
 import {
   columnWidths,
   type DocLanguage,
@@ -48,15 +51,15 @@ import { hostedVideoOf, UNTITLED_VIDEO } from './hosted-video.ts';
 import { type Atom, type Block, type Inline, isAtom, type Marks, walk } from './model.ts';
 import { DEVICE_FONTS, type DocFont, fontKindOf, isDeviceFont, isDocFont, isFontSize, lightTextOn, luminanceOf, storedBlockStyle } from './styles.ts';
 import { mixHex, resolveDocTheme, type ResolvedTheme, type ThemeStyleKey } from './theme.ts';
-import { standaloneSvg } from './visual-svg.ts';
+import { pageFont, standaloneSvg } from './visual-svg.ts';
 
 export interface ArticlePicture {
   /** `p1`, `p2`, …, as the HTML names it. The same picture used twice is one entry. */
   name: string;
   /** A fingerprint of what it shows, 32 hex digits: the same picture has the same one every time. */
   key: string;
-  /** `video`: the still picture of a YouTube video, by its id. */
-  source: { kind: 'blob'; ref: string } | { kind: 'svg'; svg: string } | { kind: 'video'; id: string };
+  /** `video`: the still picture of a YouTube video, by its id. `code`: a diagram or formula, by its source. */
+  source: { kind: 'blob'; ref: string } | { kind: 'svg'; svg: string } | { kind: 'video'; id: string } | { kind: 'code'; draw: DrawnKind; text: string };
   /** The part of it to show. */
   crop?: PictureCrop;
   /** The type of the source; what is made of it has its own. */
@@ -86,6 +89,11 @@ export interface ArticleRequest {
   names?: readonly string[];
   /** Pictures that could not be made, by key: left out and counted. */
   without?: ReadonlySet<string>;
+  /**
+   * What became of the diagrams and formulas, by key: `broken` for a source that says nothing to draw. One that is not
+   * here was not drawn, and its source is in the text and counted. Left out, all of them are still to be drawn.
+   */
+  drawn?: ReadonlyMap<string, DrawnCode | 'broken'>;
   /** Whether a YouTube video's still picture can be had; default: whether `source.still` has it. */
   hasStill?: (id: string) => boolean;
   /** Where a video kept in the doc can be watched; without it, its name alone is left. */
@@ -94,8 +102,13 @@ export interface ArticleRequest {
 
 export const DIGEST_MAX = 120;
 
-/** Whether a picture is a bitmap only once someone draws it: an SVG, or part of a picture. */
-export const needsMaking = (picture: Pick<ArticlePicture, 'source' | 'crop'>): boolean => picture.source.kind === 'svg' || !!picture.crop;
+/** Whether a picture is a bitmap only once someone draws it: an SVG, a diagram or formula, or part of a picture. */
+export const needsMaking = (picture: Pick<ArticlePicture, 'source' | 'crop'>): boolean => picture.source.kind === 'svg' || isCodePicture(picture) || !!picture.crop;
+
+type CodeSource = Extract<ArticlePicture['source'], { kind: 'code' }>;
+
+/** Whether a picture is a diagram or formula of a code block, which only a browser can draw. */
+export const isCodePicture = <T extends Pick<ArticlePicture, 'source'>>(picture: T): picture is T & { source: CodeSource } => picture.source.kind === 'code';
 
 /** The longest side of an uploaded picture made again for an article, in pixels. */
 export const MADE_PICTURE_MAX = 2560;
@@ -123,7 +136,7 @@ const utf8 = new TextEncoder();
 const keyOf = (text: string): string => sha256Hex(utf8.encode(text)).slice(0, 32);
 
 /** The key of an upload shown whole is its id, which is its bytes' own hash. */
-function pictureKey(source: ArticlePicture['source'], ref: string | undefined, crop: PictureCrop | undefined): string {
+function pictureKey(source: Exclude<ArticlePicture['source'], CodeSource>, ref: string | undefined, crop: PictureCrop | undefined): string {
   if (crop) return keyOf(`${(ref ?? '').replace(/^blob\//, '')} ${crop.x} ${crop.y} ${crop.w} ${crop.h}`);
   if (source.kind === 'svg') return keyOf(source.svg);
   const id = source.kind === 'video' ? `youtube ${source.id}` : source.ref.replace(/^blob\//, '');
@@ -184,6 +197,43 @@ function lookOf(source: ExportSource): Look {
     surface: pale(colors.surface, text),
     styles,
   };
+}
+
+// ---- diagrams and formulas -----------------------------------------------------------------------------------------
+
+/**
+ * How long the lines are that a formula is drawn on, in CSS pixels: a wider one is made smaller, or broken. Most read an
+ * article on a phone, where a picture of a longer line, its number at the far end, would leave the formula tiny.
+ */
+const FORMULA_LINE = 480;
+
+/** The type of the text around a drawing. */
+function typeOf(source: ExportSource, look = lookOf(source)): { font: string; size: number; ink: string } {
+  return { font: pageFont(source.fonts.text), size: look.styles.body?.size ?? BODY_SIZE, ink: look.text };
+}
+
+/** Two drawings with one key look alike: a diagram has colours of its own, a formula the text's. */
+function codeKey({ draw, text }: CodeSource, { font, size, ink }: ReturnType<typeof typeOf>): string {
+  return keyOf(JSON.stringify([draw, text, font, size, ...(draw === 'latex' ? [ink] : [])]));
+}
+
+/** A page with the diagrams and formulas among `pictures` on it, for a browser to draw (`leftToDraw`) and take a picture of each. */
+export function articleDrawingPage(source: ExportSource, pictures: readonly ArticlePicture[]): string {
+  const { font, size, ink } = typeOf(source);
+  const code = pictures.filter(isCodePicture).map(({ source: { draw, text } }) => toDrawHtml(draw, text));
+  return `<!doctype html>
+<html lang="${source.language}">
+<head>
+<style>
+body { margin: 0; background: ${PAPER}; color: ${ink}; font: ${size}px/1.6 ${font}; }
+main { width: ${FORMULA_LINE}px; }
+figure { margin: 0; }
+${FORMULA_CSS}
+</style>
+</head>
+<body><main>${code.join('')}</main></body>
+</html>
+`;
 }
 
 // ---- words ----------------------------------------------------------------------------------------------------------
@@ -337,6 +387,7 @@ export function articleDigest(given: ExportSource, names: readonly string[] = []
 
 /** An exporter's note in the words of a send. */
 function sendNote(note: ExportNote): SendNote {
+  if (isSourceNote(note.what)) return note;
   const what = /^embed\b/.test(note.what) ? 'chart' : /^pending\b/.test(note.what) ? 'section' : (/^\w+/.exec(note.what)?.[0] ?? note.what);
   return { code: note.code, what, count: note.count };
 }
@@ -353,6 +404,8 @@ interface Place {
  * addresses, and the spaces code is laid out with.
  */
 const LEFT = 'text-align:left';
+
+const BODY_SIZE = 16;
 
 const HEADING_LOOK: Record<number, { size: number; margin: string }> = {
   1: { size: 26, margin: '1.2em 0 .5em' },
@@ -376,6 +429,7 @@ class ArticleWriter {
   /** Addresses that left the text, each with its number and the words it stood under. */
   readonly links = new Map<string, { number: number; words: string }>();
   private readonly look: Look;
+  private readonly type: ReturnType<typeof typeOf>;
   private readonly source: ExportSource;
   private readonly request: ArticleRequest;
   private numbers: Map<string, string> = new Map();
@@ -384,6 +438,7 @@ class ArticleWriter {
     this.source = source;
     this.request = request;
     this.look = lookOf(source);
+    this.type = typeOf(source, this.look);
   }
 
   body(): string {
@@ -421,7 +476,7 @@ class ArticleWriter {
 
   root(html: string): string {
     const { text, styles } = this.look;
-    return `<section${styleAttr([`color:${text}`, `font-size:${styles.body?.size ?? 16}px`, `line-height:${Math.max(styles.body?.line ?? 1.5, 1.6)}`])}>${html}</section>`;
+    return `<section${styleAttr([`color:${text}`, `font-size:${styles.body?.size ?? BODY_SIZE}px`, `line-height:${Math.max(styles.body?.line ?? 1.5, 1.6)}`])}>${html}</section>`;
   }
 
   // ---- inline ----
@@ -543,7 +598,7 @@ class ArticleWriter {
 
   /** The `<img>` of a picture; empty when it could not be made. */
   private picture(source: ArticlePicture['source'], facts: Pick<ArticlePicture, 'mime' | 'alt' | 'w' | 'h' | 'crop'>, css: string[], ref?: string): string {
-    const key = pictureKey(source, ref, facts.crop);
+    const key = source.kind === 'code' ? codeKey(source, this.type) : pictureKey(source, ref, facts.crop);
     if (this.request.without?.has(key)) return '';
     let picture = this.pictures.get(key);
     if (!picture) this.pictures.set(key, (picture = { name: `p${this.pictures.size + 1}`, key, source, ...facts, alt: xmlSafe(facts.alt) }));
@@ -588,7 +643,7 @@ class ArticleWriter {
       case 'paragraph':
         return this.paragraph(block, place);
       case 'codeBlock':
-        return this.code(block);
+        return this.codeBlock(block, place);
       case 'horizontalRule':
         return `<hr${styleAttr(['margin:1.5em 0', 'border:0', `border-top:1px solid ${this.look.line}`])}>`;
       case 'pending':
@@ -638,9 +693,33 @@ class ArticleWriter {
     return `<p${styleAttr([`margin:${margin}`, ...lineStyle(block)])}>${html || '<br>'}</p>`;
   }
 
-  /** Its lines stay whole, and it scrolls sideways where they are longer than the page is wide. */
-  private code(block: Block): string {
+  /** What the block shows on the page: a table, formatted text, a picture of a diagram or formula, or its code. */
+  private codeBlock(block: Block, place: Place): string {
     const text = segmentsOf(block.inline ?? [], this.source, this.notes).map(segment => segment.text).join('');
+    const kind = text.trim() ? liveKind(block.attrs?.language) : null;
+    if (isPreview(kind)) return this.blocks(previewBlocks(kind, text, block.id), place);
+    return (isDrawn(kind) && this.drawing(kind, text)) || this.code(text);
+  }
+
+  /** The picture of a diagram or formula; empty when there is none to show. */
+  private drawing(draw: DrawnKind, text: string): string {
+    const source: CodeSource = { kind: 'code', draw, text };
+    const { drawn } = this.request;
+    const made = drawn?.get(codeKey(source, this.type));
+    if (made === 'broken') return '';
+    const picture =
+      drawn && !made
+        ? ''
+        : this.picture(source, { mime: 'image/png', alt: drawnCodeAlt(draw, text, made?.title ?? ''), w: made?.width ?? 0, h: made?.height ?? 0 }, made ? [`width:${Math.ceil(made.width)}px`] : []);
+    if (!picture) {
+      noteSource(draw, this.notes);
+      return '';
+    }
+    return `<figure${styleAttr(['margin:0 0 1em', draw === 'latex' && 'text-align:center'])}>${picture}</figure>`;
+  }
+
+  /** Its lines stay whole, and it scrolls sideways where they are longer than the page is wide. */
+  private code(text: string): string {
     return `<pre${styleAttr(['margin:0 0 1em', 'padding:12px 14px', 'border-radius:4px', `background:${this.look.surface}`, `color:${this.look.text}`, 'font-family:Menlo,Consolas,monospace', 'font-size:13px', 'line-height:1.6', LEFT, 'white-space:pre', 'word-break:normal', 'overflow-x:auto'])}><code>${codeHtml(text)}</code></pre>`;
   }
 

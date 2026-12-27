@@ -1,9 +1,9 @@
 // Copy HTML: where it is offered, what it puts on the clipboard, and what it says about pictures it had to leave out.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArticlePicture, Block, ExportSource } from '@openartifactsai/docs-core';
+import { type ArticlePicture, type Block, type DrawnCode, type ExportSource, leftToDraw } from '@openartifactsai/docs-core';
 import type { DownloadsCapability } from '@openartifactsai/runtime';
-import { type CopyPlace, copyOf, leftOutText, mayBeSnapshot, offersCopy, sharedPictureAddress, sharedPictures } from '../src/topbar/html-copy.ts';
+import { type CopyMaker, copyNotes, type CopyPlace, copyOf, leftOutText, mayBeSnapshot, offersCopy, sharedPictureAddress, sharedPictures } from '../src/topbar/html-copy.ts';
 
 const save = async () => ({});
 const PUBLIC = { protocol: 'https:', hostname: 'art-1.docs.example.com' };
@@ -89,13 +89,16 @@ const doc = () =>
 const PAGE = 'https://art-1.docs.example.com/docs/v1.token/?tab=t#x';
 const images = (html: string) => [...html.matchAll(/<img [^>]*src="([^"]*)"/g)].map(match => match[1]!);
 
+/** Someone who makes pictures, and draws no code. */
+const maker = (make: CopyMaker['make'], draw: CopyMaker['draw'] = () => assert.fail('no code to draw')): CopyMaker => ({ draw, make });
+
 describe('what is copied', () => {
   it('is the whole tab, its links kept, every picture at an absolute address', async () => {
     let asked: ArticlePicture[] = [];
-    const copy = await copyOf(doc(), PAGE, async pictures => {
+    const copy = await copyOf(doc(), PAGE, maker(async pictures => {
       asked = pictures;
       return new Map(pictures.map(({ key }) => [key, `https://art-1.docs.example.com/_blob/${key}`]));
-    });
+    }));
     assert.deepEqual(asked.map(({ alt }) => alt), ['Part', 'Drawn', 'Sales'], 'only what is no bitmap yet is made');
     assert.deepEqual(images(copy.html), [`https://art-1.docs.example.com/_blob/${photo}`, ...asked.map(({ key }) => `https://art-1.docs.example.com/_blob/${key}`)]);
     assert.doesNotMatch(copy.html, /data:|oa-picture:|v1\.token/);
@@ -107,20 +110,47 @@ describe('what is copied', () => {
   });
 
   it('leaves out and counts the pictures nobody could make', async () => {
-    const none = await copyOf(doc(), PAGE, async () => new Map());
+    const none = await copyOf(doc(), PAGE, maker(async () => new Map()));
     assert.deepEqual(images(none.html), [`https://art-1.docs.example.com/_blob/${photo}`]);
     assert.deepEqual([none.left, none.unmade], [3, true]);
-    const some = await copyOf(doc(), PAGE, async ([first]) => new Map([[first!.key, 'https://a.example/1.png']]));
+    const some = await copyOf(doc(), PAGE, maker(async ([first]) => new Map([[first!.key, 'https://a.example/1.png']])));
     assert.equal(some.left, 2);
     assert.equal(images(some.html).length, 2);
 
-    const gone = await copyOf({ ...doc(), blob: () => null }, PAGE, async pictures => new Map(pictures.map(({ key }) => [key, 'https://a.example/1.png'])));
+    const gone = await copyOf({ ...doc(), blob: () => null }, PAGE, maker(async pictures => new Map(pictures.map(({ key }) => [key, 'https://a.example/1.png']))));
     assert.deepEqual([gone.left, gone.unmade], [3, false]);
   });
 
   it('asks nobody when every picture is a bitmap', async () => {
-    const copy = await copyOf(source([line([media({ blob: `blob/${photo}`, alt: 'Photo' })] as Block['inline'])]), PAGE, () => assert.fail('nothing to make'));
+    const copy = await copyOf(source([line([media({ blob: `blob/${photo}`, alt: 'Photo' })] as Block['inline'])]), PAGE, maker(() => assert.fail('nothing to make')));
     assert.equal(images(copy.html).length, 1);
+  });
+
+  it('has a picture of each diagram and formula that was drawn and uploaded, and the source of the others', async () => {
+    const code = (language: string, text: string): Block => ({ id: `s.${++ids}`, type: 'codeBlock', attrs: { language }, inline: say(text) as NonNullable<Block['inline']> });
+    const live = () => source([code('mermaid', 'flowchart LR\n  A --> B'), code('latex', 'x^2'), code('latex', '\\frac{'), code('csv', 'a,b')]);
+    const all = (pictures: ArticlePicture[]) => new Map(pictures.map(({ key }) => [key, `https://a.example/${key}.png`]));
+    let page = '';
+    const draw: CopyMaker['draw'] = async (html, keys) => {
+      page = html;
+      return new Map<string, DrawnCode | 'broken'>([[keys[0]!, { width: 300, height: 90, title: '' }], [keys[1]!, { width: 40, height: 30, title: '' }], [keys[2]!, 'broken']]);
+    };
+    const copy = await copyOf(live(), PAGE, maker(async pictures => all(pictures), draw));
+    assert.deepEqual(leftToDraw(page), ['mermaid', 'latex', 'latex']);
+    assert.equal(images(copy.html).length, 2);
+    assert.match(copy.html, /width:300px/);
+    assert.match(copy.html, /<table/);
+    assert.deepEqual([copy.left, copy.unmade, copy.asSource], [0, false, 0]);
+
+    // Drawn, but no bitmap of the formula to be had; and drawn by nobody.
+    const some = await copyOf(live(), PAGE, maker(async ([first]) => all([first!]), draw));
+    assert.deepEqual([images(some.html).length, some.left, some.unmade, some.asSource], [1, 0, false, 1]);
+    const none = await copyOf(live(), PAGE, maker(() => assert.fail('nothing was drawn'), async () => new Map()));
+    assert.deepEqual([images(none.html).length, none.asSource], [0, 3]);
+    assert.match(none.html, /flowchart LR/);
+    assert.equal(copyNotes(copy, 'editor'), undefined);
+    assert.equal(copyNotes(some, 'editor'), '1 diagram or formula was copied as its source.');
+    assert.equal(copyNotes({ left: 1, unmade: true, asSource: 3 }, 'snapshot'), '1 image or chart was left out: this shared copy has no picture of it. 3 diagrams or formulas were copied as their source.');
   });
 
   it('says how many are missing and who can copy them', () => {

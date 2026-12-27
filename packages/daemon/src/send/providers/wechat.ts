@@ -191,9 +191,9 @@ const refusedWith = (error: unknown, code: number): error is Refused => error in
 
 const text = (value: string | boolean | undefined): string => (typeof value === 'string' ? value.trim() : '');
 
-/** The cover: the one that was chosen, or the first picture of the text. */
+/** The cover: the one that was chosen, or the first picture of the text that is no formula. */
 function coverOf(job: SendJob): SendPictureFile | undefined {
-  return job.pictures.cover ?? job.article?.pictures[0];
+  return job.pictures.cover ?? job.article?.pictures.find(picture => !picture.formula);
 }
 
 const tooLarge = (field: string, message: string, limit: number, actual: number, fix: string): SendFailure => new SendFailure('too_large', message, { fix, data: { field, limit, actual } });

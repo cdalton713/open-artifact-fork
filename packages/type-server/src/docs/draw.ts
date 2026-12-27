@@ -1,6 +1,6 @@
 /**
  * Diagrams and formulas for a file, drawn in the person's Chrome by the editor's own page for it (docs-editor's
- * src/code/draw-page.ts): in place in a print page, or as pictures for Word. Without a Chrome, or where a drawing fails,
+ * src/code/draw-page.ts): in place in a print page, or as pictures for Word and for an article. Without a Chrome, or where a drawing fails,
  * the file has their source instead, which the export's notes say.
  *
  * What is drawn comes from a doc, which may be anyone's: the page is served to the browser from here, under an address
@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Block, type DrawnKind, drawnScale, type DrawnPage, isDrawn, leftToDraw, liveKind, pageToDraw, placeDrawings, walk } from '@openartifactsai/docs-core';
+import { type Block, type DrawnCode, type DrawnKind, drawnScale, type DrawnPage, isDrawn, leftToDraw, liveKind, pageToDraw, placeDrawings, walk } from '@openartifactsai/docs-core';
 import { type Browser, findChrome, launchChrome, oneAtATime, type Page, within } from './chrome.ts';
 
 const PAGE = 'draw.html';
@@ -86,16 +86,12 @@ export async function drawnInChrome(html: string): Promise<string> {
   }).catch(() => html);
 }
 
-/** A diagram or formula as a picture, at the size it has on the page. */
-export interface CodePicture {
+/** A diagram or formula as a picture, with the size it has on the page. */
+export interface CodePicture extends DrawnCode {
   png: Buffer;
-  width: number;
-  height: number;
-  /** The name its source gives it, if any. */
-  title: string;
 }
 
-/** What became of each diagram and formula, by its block's id: its picture, or `broken` for one that can't be drawn. */
+/** What became of each diagram and formula, by its id: its picture, or `broken` for one that can't be drawn. */
 export type CodePictures = ReadonlyMap<string, CodePicture | 'broken'>;
 
 /** The diagrams and formulas among `blocks`, each with its source. */
@@ -125,11 +121,11 @@ export async function codePictures(html: string, ids: readonly string[]): Promis
       const state = blocks[at]?.state;
       if (state === 'broken') pictures.set(id, 'broken');
       if (state !== 'drawn') continue;
-      const place = await page.evaluate<{ x: number; y: number; width: number; height: number; title: string } | null>(`window.exportDrawing.show(${at})`);
-      if (!place || place.width < SMALLEST || place.height < SMALLEST) continue;
-      const { title, ...box } = place;
-      const { data } = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { ...box, scale: drawnScale(box.width, box.height) } });
-      pictures.set(id, { png: Buffer.from(String(data), 'base64'), width: box.width, height: box.height, title });
+      const drawn = await page.evaluate<DrawnCode | null>(`window.exportDrawing.show(${at})`);
+      if (!drawn || drawn.width < SMALLEST || drawn.height < SMALLEST) continue;
+      const { width, height } = drawn;
+      const { data } = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: drawnScale(width, height) } });
+      pictures.set(id, { ...drawn, png: Buffer.from(String(data), 'base64') });
     }
   };
   await oneAtATime(async () => {

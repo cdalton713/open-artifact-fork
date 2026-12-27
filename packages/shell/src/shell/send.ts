@@ -414,6 +414,8 @@ const NOTE_WORDS: Readonly<Record<string, MessageKey>> = {
   'video (its link)': 'sendOutNoteVideoLink',
   'video (description only)': 'sendOutNoteVideo',
   'link (its address)': 'sendOutNoteLink',
+  'diagram (its source)': 'sendOutNoteDiagram',
+  'formula (its source)': 'sendOutNoteFormula',
   'Comments are off: this account cannot open them.': 'sendOutNoteComments',
   'pending section': 'sendOutNotePending',
   'The doc has more blocks than fit in one; the rest was left out.': 'sendOutNoteBlocks',

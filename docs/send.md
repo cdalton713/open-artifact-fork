@@ -87,7 +87,9 @@ WeChat takes no links to other sites and only some formatting, so a few things c
 | A chart, a diagram, an SVG, a cropped picture | A PNG on white. Charts and drawings are drawn large (usually 2160 pixels wide), as WeChat itself shows pictures at 1080 at most. This needs Chrome on your computer; without it they are left out. |
 | Other pictures | Uploaded to WeChat, made smaller when they are over 1 MB or wider than 2160 pixels. |
 | A video | Its still picture and its address. |
-| Code | Its lines and indents as they are. Lines wider than the phone scroll sideways. |
+| A code block in Mermaid or LaTeX | A picture of the diagram or formula, drawn as large as a chart. This needs Chrome on your computer too; without it, or when the source has a mistake, the source is sent. |
+| A code block in CSV or Markdown | A table, or formatted text. |
+| Other code | Its lines and indents as they are. Lines wider than the phone scroll sideways. |
 | A table | A table. One too wide for a phone scrolls sideways, so that its columns stay readable. |
 | Checkboxes | ☑ and ☐ |
 | Footnotes | Notes at the end. |
@@ -97,12 +99,12 @@ WeChat takes no links to other sites and only some formatting, so a few things c
 | You, in the line under the title, when your computer has no name for you | Left out: `@You` means nothing to a reader. |
 | Open suggestions, comments, unfinished sections | Not sent. |
 
-The panel lists what was left out. Readers' comments under the article are something else: **Open comments** is on unless
+The panel lists what was left out, and how many diagrams and formulas went as their source. Readers' comments under the article are something else: **Open comments** is on unless
 you turn it off, **Only followers can comment** is off unless you turn it on, and a doc keeps your choice the next time you
 send it. If your account cannot have comments, the draft is
 made without them and the panel says so.
 
-**The cover** is the picture you choose, or the first one in the text. WeChat takes no article without a cover, so a doc
+**The cover** is the picture you choose, or the first one in the text that isn't a formula. WeChat takes no article without a cover, so a doc
 with no picture needs one. While the cover stays the same, an update uses the copy WeChat already has.
 
 **Limits:** title 64 characters, author 16, summary 120, text up to 50,000 characters and under 1 MB with its formatting.
@@ -181,4 +183,4 @@ same. If someone edited it since your last send, you are asked first. If it is i
 | **The folder is not there** (Feishu) | Check the folder in Settings, and that you may add files to it. |
 | **The connection broke, and it may have arrived all the same** | Look at the service before you send again, or you may have it twice. Open Artifacts does not repeat it by itself. |
 | **Too many calls** | Wait a minute. When the day's calls are used up, wait until tomorrow. |
-| Charts or diagrams are missing | Install Chrome on this computer and send again. |
+| Charts or diagrams are missing, or a diagram or formula arrived as its source | Install Chrome on this computer and send again. |

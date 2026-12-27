@@ -1,11 +1,13 @@
 /** Code blocks the page draws (Mermaid, LaTeX, CSV, Markdown) come out of an export drawn too, not as their source. */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { type Block, blocksFromJson } from '@openartifactsai/docs-core';
+import { type Block, blocksFromJson, imageInfo } from '@openartifactsai/docs-core';
+import type { SendArticle } from '@openartifactsai/protocol';
+import { exportArticle, makeArticlePictures } from '../src/docs/article.ts';
 import { findChrome, launchChrome } from '../src/docs/chrome.ts';
 import { type ExportFormat, exportFile } from '../src/docs/export.ts';
 import { docDirOf, DocStore } from '../src/docs/store.ts';
@@ -143,6 +145,7 @@ test('Word gets diagrams and formulas as sharp pictures no wider than the page',
     // 914400 to an inch: two pixels or more for each one of the page.
     assert.ok(w / (cx / 9525) >= 2, `picture ${at} has ${w} pixels for ${cx / 9525}`);
   }
+  assert.ok(extents[1]!.cx > page * 0.9, `the numbered formula is ${extents[1]!.cx} wide, not its whole line`);
   assert.equal(extents[2]!.cx, page);
   assert.match(body, /descr="E = mc\^2 \\tag\{1\}"/);
   assert.match(wordsOf(body), /\\frac\{1\}\{2/);
@@ -171,4 +174,52 @@ test('with no browser to draw in, diagrams and formulas stay as their source, an
       { code: 'kept_as_text', what: 'formula (its source)', count: 1 },
     ]);
   }
+});
+
+const FOR_WECHAT = { links: 'notes', pictures: { types: ['image/png', 'image/jpeg'], maxBytes: 1_000_000, maxWidth: 2160 } } as const;
+
+async function articleOf(t: TestContext, store: DocStore, allowBrowser = true): Promise<{ made: SendArticle; out: string }> {
+  const out = mkdtempSync(join(tmpdir(), 'open-artifacts-docs-code-article-'));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  return { made: await exportArticle(store, owner, { links: FOR_WECHAT.links, pictures: { ...FOR_WECHAT.pictures, types: [...FOR_WECHAT.pictures.types] } }, out, { allowBrowser }), out };
+}
+
+test('an article for another editor has a picture of each diagram and formula, at the size of the words around it', { skip: noDrawing, timeout: 120_000 }, async t => {
+  const store = docOf(t, [code('tex', String.raw`\int_0^1 x\,dx`), code('mermaid', FLOW), code('csv', TABLE), code('mermaid', 'flowchart LR\n  A[Draft --> B'), code('latex', FORMULA), code('mmd', FLOW)]);
+  const { made, out } = await articleOf(t, store);
+  assert.deepEqual(made.notes, []);
+  assert.deepEqual(made.pictures.map(({ name, mime, formula }) => [name, mime, formula]), [['p1', 'image/png', true], ['p2', 'image/png', undefined], ['p3', 'image/png', true]]);
+  assert.match(made.html, /<table/);
+  assert.equal([...made.html.matchAll(/<img /g)].length, 4, 'a diagram shown twice is one picture');
+  assert.equal([...made.html.matchAll(/<pre/g)].length, 1, 'the source that can\u2019t be drawn stays as it is written');
+  const shown = [...made.html.matchAll(/<img src="oa-picture:(p\d)"[^>]*width:(\d+)px/g)].map(([, name, width]) => ({ name, width: Number(width) }));
+  const [integral, flow, numbered] = made.pictures.map(picture => {
+    const { width, height } = imageInfo(readFileSync(join(out, picture.file)))!;
+    assert.deepEqual([picture.w, picture.h], [width, height]);
+    const { width: across } = shown.find(({ name }) => name === picture.name)!;
+    assert.ok(width! >= across * 2.9, `${picture.name}: ${width} pixels for ${across}`);
+    return { across, tall: (height! / width!) * across };
+  });
+  // A formula with a number takes its line, so that the number stands at its end; one without is as wide as it is.
+  assert.ok(numbered!.across > 450 && numbered!.across < 500 && numbered!.tall < 60, JSON.stringify(numbered));
+  assert.ok(integral!.across > 40 && integral!.across < 140 && integral!.tall < 80, JSON.stringify(integral));
+  assert.ok(flow!.across > 250, JSON.stringify(flow));
+});
+
+test('without a browser an article keeps the source of its diagrams and formulas, and says so', async t => {
+  const { made } = await articleOf(t, docOf(t, [code('mermaid', FLOW), code('latex', FORMULA), code('markdown', NOTES)]), false);
+  assert.deepEqual(made.pictures, []);
+  assert.deepEqual(made.notes, [{ code: 'kept_as_text', what: 'diagram (its source)', count: 1 }, { code: 'kept_as_text', what: 'formula (its source)', count: 1 }]);
+  assert.match(made.html, /flowchart LR/);
+  assert.match(made.html, /<strong>Faster<\/strong>/);
+});
+
+test('a copy on the web carries the pictures of its diagrams and formulas, each made once', { skip: noDrawing, timeout: 120_000 }, async t => {
+  const store = docOf(t, [code('mermaid', FLOW), code('latex', FORMULA)]);
+  const folder = mkdtempSync(join(tmpdir(), 'open-artifacts-docs-code-kept-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const first = await makeArticlePictures(store, owner, undefined, folder);
+  assert.deepEqual(first.map(({ mime, alt }) => [mime, alt]), [['image/png', 'Mermaid diagram'], ['image/png', FORMULA]]);
+  for (const { file, w } of first) assert.equal(imageInfo(readFileSync(join(folder, file)))!.width, w);
+  assert.deepEqual(await makeArticlePictures(store, owner, undefined, folder, { allowBrowser: false }), first);
 });

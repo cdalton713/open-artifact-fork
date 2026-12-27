@@ -212,12 +212,15 @@ const PAGE_FONTS: Record<FontFamilyKind, string> = {
   mono: 'ui-monospace, Menlo, Consolas, monospace',
 };
 
+/** The stack of the page's font of the same kind as `font`, which stands in where a web font can't be loaded. */
+export const pageFont = (font: DocFont = 'sans'): string => PAGE_FONTS[fontKindOf(font)];
+
 /**
  * A drawing for a file or a picture of its own. On the page, one that names no font takes that of the doc's text; by
  * itself it would get the browser's default, a serif whose wider words run out of their boxes.
  */
 export const standaloneSvg = (svg: string, font: DocFont = 'sans'): string =>
-  /^<svg\b[^>]*\sfont-family=/.test(svg) ? svg : svg.replace(/^<svg\b/, `<svg font-family="${PAGE_FONTS[fontKindOf(font)]}"`);
+  /^<svg\b[^>]*\sfont-family=/.test(svg) ? svg : svg.replace(/^<svg\b/, `<svg font-family="${pageFont(font)}"`);
 
 export function staticSvgSize(source: string): { width: number; height: number } | null {
   try {

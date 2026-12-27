@@ -27,6 +27,7 @@ import {
   pictureOnlyAlign,
   storedBlockStyle,
   type DocLanguage,
+  drawnCodeAlt,
   escapeAttr,
   escapeXml,
   type ExportNote,
@@ -442,7 +443,7 @@ class DocumentWriter {
     if (isPreview(kind)) return this.blocks(previewBlocks(kind, text, block.id), place);
     if (isDrawn(kind)) {
       const drawn = this.code.get(block.id);
-      if (drawn && drawn !== 'broken') return this.codePicture(drawn, kind === 'latex' ? { alt: text.trim(), jc: 'center' } : { alt: drawn.title || 'Mermaid diagram' }, place);
+      if (drawn && drawn !== 'broken') return this.codePicture(drawn, { alt: drawnCodeAlt(kind, text, drawn.title), ...(kind === 'latex' ? { jc: 'center' } : {}) }, place);
       if (!drawn) noteSource(kind, this.notes);
     }
     return this.codeLines(text, place);

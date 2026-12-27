@@ -25,8 +25,8 @@ export function freePort() {
   });
 }
 
-/** Makes the doc "Pictures" in `root`: a paragraph with a link, a photo, a crop of it, an SVG upload and a chart. */
-export async function makePictureDoc(root) {
+/** Makes the doc "Pictures" in `root`: a paragraph with a link, a photo, a crop of it, an SVG upload, a chart, and the blocks of `more`. */
+export async function makePictureDoc(root, more = []) {
   const { putDocBlob } = await import('../../packages/type-server/src/docs/blobs.ts');
   const { birth, runCall } = await import('../../packages/type-server/src/docs/calls.ts');
   const { DocStore, docDirOf } = await import('../../packages/type-server/src/docs/store.ts');
@@ -46,6 +46,7 @@ export async function makePictureDoc(root) {
     media({ blob: photo, dims: { w: 200, h: 200 }, alt: 'Part', crop: { x: 0.5, y: 0, w: 0.5, h: 0.5 } }),
     media({ blob: drawing, dims: { w: 300, h: 120 }, alt: 'Drawn' }),
     { type: 'embed', attrs: { ref: `node/${chart.minted}`, caption: 'Sales by month' } },
+    ...more,
   ];
   done(runCall(store(), { tool: 'update', ref: { object: 'node', id: '' }, payload: { ops: [{ op: 'insert', target: { kind: 'root' }, side: 'end', with: { as: 'blocks', from: { kind: 'inline', content } } }] } }, owner));
 }

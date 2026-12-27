@@ -5,12 +5,15 @@ import { describe, it } from 'node:test';
 import {
   type ArticleRequest,
   articleDigest,
+  articleDrawingPage,
+  type DrawnCode,
   drawnScale,
   articleUploads,
   type Block,
   type ExportSource,
   type Inline,
   languageOf,
+  leftToDraw,
   linkAnchors,
   type Marks,
   needsMaking,
@@ -262,6 +265,59 @@ describe('a doc as an article', () => {
     assert.equal(twice.pictures.length, 1);
     assert.equal([...twice.html.matchAll(/oa-picture:p1"/g)].length, 2);
     assert.equal(placeArticlePictures('<img src="oa-picture:p1" alt="">', name => `https://x.test/${name}?a&b`), '<img src="https://x.test/p1?a&amp;b" alt="">');
+  });
+
+  it('writes a CSV block as a table and a Markdown block as formatted text, as the page shows them', () => {
+    const { html, pictures, notes } = make([code('Region,Orders\nNorth,"1,200"', 'csv'), code('## Points\n- **Fast** start\n- [x] Done\n\nSee [the plan](https://example.com/plan).', 'md')], { links: 'notes' });
+    assert.match(html, /<table[^>]*><tbody><tr><th[^>]*>Region<\/th><th[^>]*>Orders<\/th><\/tr><tr><td[^>]*>North<\/td><td[^>]*>1,200<\/td><\/tr>/);
+    assert.match(html, /<ul[^>]*><li[^>]*><strong>Fast<\/strong> start<\/li><\/ul>/);
+    assert.match(textOf(html), /Points.*\u2611 Done.*See the plan\[1\]/s);
+    // Its heading is a word of the preview, not a part of the article.
+    assert.doesNotMatch(html, /<pre|<h\d|\*\*|## /);
+    assert.deepEqual([pictures, notes], [[], []]);
+    assert.match(make([code(' ', 'csv')]).html, /<pre/, 'an empty one is an empty box');
+  });
+
+  it('has a picture of a diagram or formula, or its source where there is none', () => {
+    const flow = 'flowchart LR\n  A --> B';
+    const blocks = () => [code(flow, 'mermaid'), code('E = mc^2', 'tex'), code('\\frac{1}{2', 'latex'), code(flow, 'mmd')];
+    const asked = make(blocks());
+    assert.deepEqual(asked.pictures.map(({ source }) => source), [{ kind: 'code', draw: 'mermaid', text: flow }, { kind: 'code', draw: 'latex', text: 'E = mc^2' }, { kind: 'code', draw: 'latex', text: '\\frac{1}{2' }]);
+    assert.deepEqual(asked.pictures.map(needsMaking), [true, true, true]);
+    const [drawing, formula, wrong] = asked.pictures.map(({ key }) => key);
+
+    const made = make(blocks(), { drawn: new Map<string, DrawnCode | 'broken'>([[drawing!, { width: 400.4, height: 90, title: 'The "flow"' }], [formula!, { width: 80, height: 40, title: '' }], [wrong!, 'broken']]) });
+    const [first, second, third] = [...made.html.matchAll(/<img [^>]*>/g)].map(([tag]) => tag);
+    assert.match(first!, /^<img src="oa-picture:p1" alt="The &quot;flow&quot;" style="max-width:100%;height:auto;width:401px">$/);
+    assert.match(second!, /^<img src="oa-picture:p2" alt="E = mc\^2" style="[^"]*width:80px">$/);
+    assert.equal(third, first, 'the same diagram is one picture');
+    assert.match(made.html, /<figure style="[^"]*text-align:center">/);
+    assert.deepEqual(made.pictures.map(({ key, w, h }) => [key, w, h]), [[drawing, 400.4, 90], [formula, 80, 40]]);
+    assert.equal([...made.html.matchAll(/<pre/g)].length, 1);
+    assert.match(textOf(made.html), /\\frac\{1\}\{2/);
+    assert.deepEqual(made.notes, [], 'a source that says nothing to draw is what the page shows too');
+
+    // Nobody to draw them, or a picture that would not fit where it goes.
+    const kept = [{ code: 'kept_as_text', what: 'diagram (its source)', count: 2 }, { code: 'kept_as_text', what: 'formula (its source)', count: 2 }];
+    for (const request of [{ drawn: new Map() }, { without: new Set(asked.pictures.map(({ key }) => key)) }]) {
+      const { html, pictures, notes } = make(blocks(), request);
+      assert.equal([...html.matchAll(/<pre/g)].length, 4);
+      assert.deepEqual([pictures, notes], [[], kept]);
+    }
+  });
+
+  it('asks for diagrams and formulas on one page, in the type and colour of the text', () => {
+    const theme: DocTheme = { v: 1, id: 't', name: 'T', colors: { text: '#7a1f2b' } } as DocTheme;
+    const blocks = [code('flowchart LR\n  A --> B', 'mermaid'), code('a < b', 'latex')];
+    const page = articleDrawingPage(sourceOf(blocks, { theme }), make(blocks, {}, { theme }).pictures);
+    assert.deepEqual(leftToDraw(page), ['mermaid', 'latex']);
+    assert.match(page, /<code>a &lt; b<\/code>/);
+    assert.match(page, /color:\s*#7a1f2b/);
+    const keys = (over: Partial<ExportSource>) => make(blocks, {}, over).pictures.map(({ key }) => key);
+    const [plain, red] = [keys({}), keys({ theme })];
+    assert.equal(plain[0], red[0], 'a diagram has colours of its own');
+    assert.notEqual(plain[1], red[1], 'a formula is written in the text\u2019s');
+    assert.notEqual(plain[0], keys({ fonts: { headings: 'serif', text: 'serif' } })[0]);
   });
 
   it('escapes > in every attribute, so a reader that ends a tag at the first one loses no picture', () => {

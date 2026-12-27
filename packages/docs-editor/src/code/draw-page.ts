@@ -3,17 +3,20 @@
  * place of the print page: the same styles and the same text around each block, so that a drawing gets the width, the
  * font and the size it has on paper. The export (type-server's docs/draw.ts, in the computer's Chrome) and the editor
  * (topbar/drawn-export.ts, where the host has no browser) load it out of sight, call `draw`, and put what comes back in
- * the file. For Word they then take a picture of each drawing.
+ * the file. Word and an article for another editor take a picture of each drawing instead.
  */
-import type { DrawnBlock, DrawnKind, DrawnPage } from '@openartifactsai/docs-core';
+import { type DrawnBlock, type DrawnCode, type DrawnKind, type DrawnPage, drawnScale } from '@openartifactsai/docs-core';
+import { diagramPng } from './diagram-png.ts';
 import { diagramSize } from './diagram-size.ts';
 import { loadFormulas, renderDiagram, renderNow } from './live.ts';
 
 export interface ExportDrawing {
   /** Draws what is still to be drawn in a print page (docs-core's drawn-code.ts). */
   draw(page: string): Promise<DrawnPage>;
-  /** Leaves the drawing `at` alone on the page, at its own size, and says where it is; null for a block not drawn. */
-  show(at: number): { x: number; y: number; width: number; height: number; title: string } | null;
+  /** Leaves the drawing `at` alone on the page, in its top left corner, at its own size; null for a block not drawn. */
+  show(at: number): DrawnCode | null;
+  /** A PNG of what `show` last left there, as sharp as the export's Chrome makes it. */
+  picture(): Promise<Blob>;
 }
 
 /** A page of paper is this tall between its margins, in CSS pixels: a longer drawing would be cut in two. */
@@ -30,7 +33,7 @@ const PICTURE_EDGE = 6;
 /** Where this module is: the editor has a frame load it. */
 export const DRAW_PAGE_MODULE = import.meta.url;
 
-const drawings: (HTMLElement | null)[] = [];
+const drawings: ({ holder: HTMLElement; line: number } | null)[] = [];
 
 const spanOf = (boxes: readonly DOMRect[]) => ({ left: Math.min(...boxes.map(box => box.left)), right: Math.max(...boxes.map(box => box.right)) });
 const widthOf = (element: Element): number => element.getBoundingClientRect().width;
@@ -120,34 +123,48 @@ async function draw(page: string): Promise<DrawnPage> {
     block.replaceWith(holder);
     const state = kind === 'latex' && !formulas ? 'waiting' : await drawIn(holder, kind, block.textContent ?? '').catch((): 'broken' => 'broken');
     if (state !== 'drawn') holder.replaceWith(block);
-    drawings.push(state === 'drawn' ? holder : null);
+    drawings.push(state === 'drawn' ? { holder, line: holder.querySelector('.katex-display')?.clientWidth ?? 0 } : null);
     blocks.push(state === 'drawn' ? { state, html: holder.outerHTML } : { state });
   }
   return { blocks, css: document.querySelector('.formula') ? await formulaCss() : '' };
 }
 
-function show(at: number): ReturnType<ExportDrawing['show']> {
-  const holder = drawings[at];
-  if (!holder) return null;
-  document.body.replaceChildren(holder);
-  document.body.style.background = '#fff';
+let shown: { holder: HTMLElement; size: DrawnCode } | null = null;
+
+function show(at: number): DrawnCode | null {
+  const drawing = drawings[at];
+  if (!drawing) return null;
+  const { holder, line } = drawing;
+  // What is on the page beside it stays: the capture keeps a frame of its own there.
+  if (shown) shown.holder.replaceWith(holder);
+  else document.body.replaceChildren(holder);
+  document.body.style.cssText = 'margin:0;padding:0;max-width:none;background:#fff';
   const svg = holder.querySelector(':scope > svg');
-  const size = svg instanceof SVGSVGElement ? diagramSize(svg) : null;
-  if (svg instanceof SVGSVGElement && size) {
-    holder.style.width = 'max-content';
-    svg.setAttribute('width', String(size.w));
-    svg.setAttribute('height', String(size.h));
+  const full = svg instanceof SVGSVGElement ? diagramSize(svg) : null;
+  let title = '';
+  if (svg instanceof SVGSVGElement && full) {
+    holder.style.cssText = 'margin:0;width:max-content';
+    svg.setAttribute('width', String(full.w));
+    svg.setAttribute('height', String(full.h));
     svg.style.cssText = 'max-width:none';
-    const { x, y, width, height } = svg.getBoundingClientRect();
-    return { x, y, width, height, title: svg.querySelector(':scope > title')?.textContent?.trim() ?? '' };
+    title = svg.querySelector(':scope > title')?.textContent?.trim() ?? '';
+  } else {
+    // Off its card. With a number at the end of the line, or over several lines, it is the whole line; else as wide as it is.
+    const whole = line && (holder.querySelector('.tag') || holder.classList.contains('broken-up'));
+    holder.style.cssText = `margin:0;padding:${PICTURE_EDGE}px;background:none;box-sizing:content-box;width:${whole ? `${line}px` : 'max-content'}`;
   }
-  // On the page it lies on a card; in Word, on the paper.
-  holder.style.cssText = 'padding:0;background:none';
-  const box = holder.getBoundingClientRect();
-  // With its number at the end of the line the picture is of the whole line; else of the formula alone.
-  const parts = [...holder.querySelectorAll('.katex-html > .base')].map(part => part.getBoundingClientRect());
-  const { left, right } = holder.querySelector('.tag') || !parts.length ? box : spanOf(parts);
-  return { x: left - PICTURE_EDGE, y: box.top - PICTURE_EDGE, width: right - left + 2 * PICTURE_EDGE, height: box.height + 2 * PICTURE_EDGE, title: '' };
+  const { width, height } = holder.getBoundingClientRect();
+  shown = { holder, size: { width, height, title } };
+  return shown.size;
+}
+
+async function picture(): Promise<Blob> {
+  if (!shown) throw new Error('Nothing is shown.');
+  const svg = shown.holder.querySelector(':scope > svg');
+  if (svg instanceof SVGSVGElement) return diagramPng(svg, '#ffffff', drawnScale);
+  const { width, height } = shown.size;
+  const { pageImage } = await import('@openartifactsai/export-kit');
+  return pageImage(document, width, height, { scale: drawnScale(width, height) });
 }
 
 declare global {
@@ -156,4 +173,4 @@ declare global {
   }
 }
 
-window.exportDrawing = { draw, show };
+window.exportDrawing = { draw, show, picture };

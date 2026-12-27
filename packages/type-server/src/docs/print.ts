@@ -27,6 +27,7 @@ import {
   type ExportSource,
   type FileContentsLine,
   type FontFamilyKind,
+  FORMULA_CSS,
   headingNumbersOf,
   headingOf,
   hexColor,
@@ -149,12 +150,7 @@ pre code { font: inherit; background: none; padding: 0; }
 .preview .h1 { font-size: 1.3em; }
 .preview .h2 { font-size: 1.18em; }
 .preview :is(.h3, .h4) { font-size: 1.05em; }
-.diagram > svg { display: block; }
-.formula { text-align: center; text-autospace: no-autospace; break-inside: avoid; }
-.formula .katex-display { margin: 0; }
-.formula.broken-up .katex-display > .katex { white-space: normal; text-wrap: balance; }
-.formula.broken-up .katex-html > .base { margin-block: .3em; }
-.formula.broken-up .katex-display > .katex > .katex-html > .tag { position: static; display: block; text-align: right; }
+${FORMULA_CSS}
 nav.contents { margin: 0 0 10pt; }
 nav.contents div { margin: 0 0 2pt; }
 nav.contents .step-1 { padding-left: 14pt; }

@@ -165,7 +165,7 @@ What WeChat takes in `fields`, all of it optional:
 |---|---|
 | `author` | up to 16 characters. Give the name the person gave; ask, or leave it out, rather than make one up |
 | `digest` | the summary in message lists and shared cards, up to 120 characters; else the first words of the text |
-| `cover` | a `ref` of `pictures`, any other upload of the doc (`blob/<id>`), or the absolute path of a JPEG, PNG or GIF; else the first picture of the text. With no picture in the text it is needed |
+| `cover` | a `ref` of `pictures`, any other upload of the doc (`blob/<id>`), or the absolute path of a JPEG, PNG or GIF; else the first picture of the text that is no formula. With no picture in the text it is needed |
 | `sourceUrl` | the page 阅读原文 (Read more) opens |
 | `comments` | `false` closes readers' comments; else they are open |
 | `fansOnly` | `true`: only followers can comment |
@@ -195,7 +195,9 @@ person: HTML with inline styles only, in a folder with its pictures. `out` is th
 - `pictures`: what the service takes, `{types, maxBytes?, maxWidth?}` (default PNG and JPEG). Charts, diagrams, SVG
   uploads and cropped pictures are always made into bitmaps, a drawing at three pixels for each of its own, or 2160
   wide where that is over 1080. One over `maxBytes` becomes a JPEG, then smaller.
-  Chrome on this computer makes them; without it, those are left out and counted in `notes`. With `made`, a folder,
+  Chrome on this computer makes them; without it, those are left out and counted in `notes`. A Mermaid or LaTeX code
+  block is such a picture too (a formula has `formula: true`: no cover), and its source where it can't be made, counted
+  as above; CSV and Markdown ones are a table and formatted text. With `made`, a folder,
   no article is written: only the pictures that have to be made, as `<key>.png`, those already there not again.
 - `title`: the article's title, when it is not the doc's. A first heading that says the title is left out of the text.
 

@@ -211,6 +211,19 @@ for (const [where, env] of [
       assert.equal(seen.small.scrolls, false);
     });
 
+    it('sends a diagram and a formula as pictures, and a CSV block as a table', T, async () => {
+      const [first] = JSON.parse(await send('--json')).facts.tabs;
+      const markdown = ['```mermaid', 'flowchart LR', '  A[Draft] --> B[Review]', '```', '', '```latex', 'E = mc^2', '```', '', '```csv', 'Region,Orders', 'North,120', '```'].join('\n');
+      await ctx.daemon.command(['artifact', JSON.stringify({ action: 'call', url: `open-artifacts://artifact/${ctx.id}`, name: 'update', args: { call: { ref: { object: 'node', id: first.id }, payload: { ops: [{ op: 'insert', target: { kind: 'root' }, side: 'end', source: { markdown } }] } } } })]);
+      assert.doesNotMatch(await send('--to', 'official', '--tab', 'all'), /source/);
+      const { content } = ctx.wechat.drafts.get(ctx.draft);
+      const drawn = pictures(content).filter(({ alt }) => alt === 'Mermaid diagram' || alt === 'E = mc^2');
+      assert.equal(drawn.length, 2, content);
+      for (const { src } of drawn) assert.equal(ctx.wechat.pictures.get(src).toString('hex', 0, 4), '89504e47');
+      assert.match(content, />North<\/td><td[^>]*>120<\/td>/);
+      assert.doesNotMatch(content, /flowchart|<svg/);
+    });
+
     it('leaves nothing behind in the doc’s folder and says no secret', T, async () => {
       const left = filesOf(ctx.doc).filter(name => /^exports\/|article|open-artifacts-send/.test(name));
       assert.deepEqual(left, []);

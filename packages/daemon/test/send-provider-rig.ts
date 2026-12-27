@@ -28,7 +28,7 @@ export function picture(type: 'image/png' | 'image/jpeg' | 'image/gif' = 'image/
 }
 
 /** An article with these pictures, `p1` and on, in its text. */
-export function articleJob(pictures: SendPictureFile[], more: Partial<SendJob> & { html?: string; characters?: number; digest?: string } = {}): SendJob {
+export function articleJob(pictures: (SendPictureFile & { formula?: boolean })[], more: Partial<SendJob> & { html?: string; characters?: number; digest?: string } = {}): SendJob {
   const { html, characters, digest, ...rest } = more;
   const dir = tempDir('send-article-');
   const file = join(dir, 'article.json');
@@ -45,7 +45,7 @@ export function articleJob(pictures: SendPictureFile[], more: Partial<SendJob> &
       language: 'zh-CN',
       html: html ?? `<p style="margin:0">Words.</p>${pictures.map((_, i) => `<p><img src="oa-picture:p${i + 1}" alt="p${i + 1}" style="width:100%"></p>`).join('')}`,
       characters: characters ?? 100,
-      pictures: pictures.map((p, i) => ({ name: `p${i + 1}`, key: p.key, file: `pictures/p${i + 1}`, path: p.path, mime: p.mime, bytes: p.bytes, alt: '', w: 10, h: 10 })),
+      pictures: pictures.map((p, i) => ({ name: `p${i + 1}`, key: p.key, file: `pictures/p${i + 1}`, path: p.path, mime: p.mime, bytes: p.bytes, alt: '', w: 10, h: 10, ...(p.formula ? { formula: true } : {}) })),
       notes: [],
     },
     fields: {},

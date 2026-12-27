@@ -6,11 +6,12 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type ArticlePicture, articleDigest, articleUploads, type ExportSource, imageInfo, needsMaking, renderArticle } from '@openartifactsai/docs-core';
+import { articleDigest, articleDrawingPage, type ArticlePicture, type ArticleRequest, articleUploads, type ExportSource, imageInfo, isCodePicture, needsMaking, renderArticle } from '@openartifactsai/docs-core';
 import type { ArticleOptions, SendArticle, SendArticlePicture, SendDocFacts } from '@openartifactsai/protocol/send';
 import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { extensionOf } from '../http.ts';
 import type { DocPerson } from './calls.ts';
+import { codePictures, type CodePictures } from './draw.ts';
 import { articleSourceOf } from './export.ts';
 import { stillsOf } from './stills.ts';
 import type { DocStore } from './store.ts';
@@ -44,8 +45,18 @@ export function articleOptionsOf(args: Record<string, unknown>): ArticleOptions 
   };
 }
 
-function bytesOf(picture: ArticlePicture, source: ExportSource): Uint8Array | null {
+/** The diagrams and formulas among `pictures`, drawn, by key; those that were not are missing. */
+async function drawnOf(pictures: readonly ArticlePicture[], source: ExportSource, allowBrowser: boolean): Promise<CodePictures> {
+  const code = allowBrowser ? pictures.filter(isCodePicture) : [];
+  return codePictures(articleDrawingPage(source, code), code.map(({ key }) => key));
+}
+
+function bytesOf(picture: ArticlePicture, source: ExportSource, drawn: CodePictures): Uint8Array | null {
   switch (picture.source.kind) {
+    case 'code': {
+      const made = drawn.get(picture.key);
+      return made && made !== 'broken' ? made.png : null;
+    }
     case 'svg':
       return Buffer.from(picture.source.svg);
     case 'blob':
@@ -56,23 +67,27 @@ function bytesOf(picture: ArticlePicture, source: ExportSource): Uint8Array | nu
 }
 
 /** A picture's bytes with what is needed to draw it; one with no bytes is drawn as nothing and left out. */
-function sourceOf(picture: ArticlePicture, source: ExportSource): PictureSource {
-  return { bytes: bytesOf(picture, source) ?? new Uint8Array(), mime: picture.mime, w: picture.w / (picture.crop?.w ?? 1), h: picture.h / (picture.crop?.h ?? 1), ...(picture.crop ? { crop: picture.crop } : {}) };
+function sourceOf(picture: ArticlePicture, source: ExportSource, drawn: CodePictures): PictureSource {
+  return { bytes: bytesOf(picture, source, drawn) ?? new Uint8Array(), mime: picture.mime, w: picture.w / (picture.crop?.w ?? 1), h: picture.h / (picture.crop?.h ?? 1), ...(picture.crop ? { crop: picture.crop } : {}) };
 }
 
 /**
  * Writes the article into `out` and answers what `article.json` holds. A picture that could not be made (no Chrome on
- * this computer, or none may start: `allowBrowser`) is left out of the text and counted in `notes`.
+ * this computer, or none may start: `allowBrowser`) is left out of the text and counted in `notes`; a diagram or formula
+ * of a code block is there as its source then.
  */
 export async function exportArticle(store: DocStore, person: DocPerson, request: ArticleExport, out: string, options: { allowBrowser?: boolean; workspace?: WorkspaceDirectory | undefined } = {}): Promise<SendArticle> {
   const { source, names } = articleSourceOf(store, person, request.tab, request.title);
   const stills = await stillsOf(source.tabs);
   source.still = id => stills.get(id) ?? null;
-  const first = renderArticle(source, { links: request.links, names });
-  const fitted = await fitPictures(first.pictures.map(picture => sourceOf(picture, source)), request.pictures, options.allowBrowser ?? true);
-  const files = new Map(first.pictures.map((picture, index) => [picture.key, fitted[index] ?? null]));
+  const { allowBrowser = true } = options;
+  const write = (made: Pick<ArticleRequest, 'drawn' | 'without'>) => renderArticle(source, { links: request.links, names, ...made });
+  const drawn = await drawnOf(write({}).pictures, source, allowBrowser);
+  const whole = write({ drawn });
+  const fitted = await fitPictures(whole.pictures.map(picture => sourceOf(picture, source, drawn)), request.pictures, allowBrowser);
+  const files = new Map(whole.pictures.map((picture, index) => [picture.key, fitted[index] ?? null]));
   const without = new Set([...files].filter(([, file]) => !file).map(([key]) => key));
-  const article = without.size ? renderArticle(source, { links: request.links, names, without }) : first;
+  const article = without.size ? write({ drawn, without }) : whole;
 
   const into = (name: string) => options.workspace?.resolve(path.join(out, name)) ?? path.join(out, name);
   fs.mkdirSync(into('pictures'), { recursive: true });
@@ -80,7 +95,8 @@ export async function exportArticle(store: DocStore, person: DocPerson, request:
     const { bytes, mime, w, h } = files.get(picture.key)!;
     const file = `pictures/${picture.name}.${extensionOf(mime)}`;
     fs.writeFileSync(into(file), bytes);
-    return { name: picture.name, key: picture.key, file, mime, bytes: bytes.length, alt: picture.alt, w, h };
+    const formula = isCodePicture(picture) && picture.source.draw === 'latex';
+    return { name: picture.name, key: picture.key, file, mime, bytes: bytes.length, alt: picture.alt, w, h, ...(formula ? { formula } : {}) };
   });
   const { title, digest, language, html, characters, notes } = article;
   const made: SendArticle = { v: 1, title, digest, language, html, characters, pictures, notes };
@@ -90,7 +106,7 @@ export async function exportArticle(store: DocStore, person: DocPerson, request:
 }
 
 /**
- * Only the pictures a reader's page can't use as they are (charts, diagrams, SVG uploads, crops), each into `folder` as
+ * Only the pictures a reader's page can't use as they are (charts, diagrams, formulas, SVG uploads, crops), each into `folder` as
  * `<key>.png`: what a copy of the doc on the web needs beside its files. One that is there already is not made again,
  * so a doc whose pictures did not change starts no Chrome. Answers those it could make.
  */
@@ -111,8 +127,11 @@ export async function makeArticlePictures(store: DocStore, person: DocPerson, ta
   const missing = wanted.filter((_, index) => !found[index]);
   const made = new Map<string, Buffer>();
   if (missing.length) {
-    const fitted = await fitPictures(missing.map(picture => sourceOf(picture, source)), { types: ['image/png'] }, options.allowBrowser ?? true);
-    for (const [index, { key }] of missing.entries()) {
+    const { allowBrowser = true } = options;
+    const drawn = await drawnOf(missing, source, allowBrowser);
+    const makeable = missing.filter(picture => !isCodePicture(picture) || bytesOf(picture, source, drawn));
+    const fitted = await fitPictures(makeable.map(picture => sourceOf(picture, source, drawn)), { types: ['image/png'] }, allowBrowser);
+    for (const [index, { key }] of makeable.entries()) {
       const bytes = fitted[index]?.bytes;
       if (!bytes) continue;
       fs.mkdirSync(into('.'), { recursive: true });
