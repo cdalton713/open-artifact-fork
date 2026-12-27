@@ -7,7 +7,7 @@
  * temporary OPEN_ARTIFACTS_HOME; the test stands in for Claude Code.
  *
  *  (a) A request from the page: the hook ends with 2 and names the artifact, and the next hook has the request.
- *  (b) In the terminal, in `claude -p`, and in a session without artifacts, the hook ends at once with 0.
+ *  (b) In the terminal, in `claude -p`, and in a session that owns and used no artifact, the hook ends at once with 0.
  *  (c) The next `Stop` starts another: the one before it ends with 0, and only the new one wakes.
  *  (d) The daemon restarts while the hook waits: a request sent after that still wakes the session.
  *  (e) The app is killed: its hook ends too.
@@ -17,6 +17,7 @@
  *      meanwhile is not taken with it. It keeps the turn going, or wakes the session once that ended.
  *  (h) The command line still hands over what waits where nothing else does (a session without hooks), and to a call
  *      that asks for comments.
+ *  (j) A session that only used another session's artifact waits too: the person can pick it for their comments.
  *  (i) So does a tool call of the session itself, `ShowArtifact` in what Claude Code gives its model.
  */
 
@@ -223,6 +224,18 @@ describe('a comment wakes an idle session of the Claude desktop app', () => {
     await publish('desk-b', 'Quiet');
     const ends = await Promise.all([run(wake, 'desk-b', 'cli').ended, run(wake, 'desk-b', 'sdk-cli').ended, run(wake, 'desk-none').ended]);
     assert.deepEqual(ends, Array(3).fill({ code: 0, stdout: '', stderr: '' }));
+  });
+
+  it('(j) a session that used an artifact of another session waits, and wakes once the person hands it over', T, async () => {
+    const id = await publish('desk-maker', 'Shared work');
+    await run(handOver, 'desk-j').ended;
+    await command('desk-j', 'artifact', { action: 'read', url: urlOf(id) });
+    const hook = await endTurn('desk-j');
+    assert.equal(hook.child.exitCode, null, 'the hook ended');
+    await api(state!, 'artifacts.assign', { id, session: 'claude-code:desk-j', move: true });
+    await ask(id, 'Your turn');
+    assert.equal((await hook.ended).code, 2);
+    assert.match((await run(handOver, 'desk-j').ended).stdout, /Your turn/);
   });
 
   it('(c) the hook of the next turn replaces the one that waits', T, async () => {

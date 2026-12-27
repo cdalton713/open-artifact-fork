@@ -179,6 +179,9 @@ export function sessionModelsOf(raw: unknown): SessionModelsResult {
 /** The longest an unattached hook turn stays active if its process dies without running `Stop`, ms. */
 const HOOK_TURN_MAX_MS = 15 * 60_000;
 
+/** How old {@link KnownSession.usedAt} gets before another tool call writes `sessions.json` again, ms. */
+const USED_AGAIN_MS = 60_000;
+
 /** How recently a hook or attach must have seen a session for a session-less MCP bridge to fall back to it, ms. */
 const RECENT_SESSION_MS = 2 * 60 * 60_000;
 
@@ -575,6 +578,8 @@ interface KnownSession extends SessionRef {
   seenAt: string;
   /** When its latest hook turn stopped (`Stop` with nothing left to hand over); cleared when a new session or turn starts. */
   stoppedAt?: string;
+  /** When it last used a tool on an artifact, its own or another's ({@link HarnessHub.used}). */
+  usedAt?: string;
   /** The Orca pane the session's agent runs in, as its latest hook said (`ORCA_PANE_KEY`): `orca-wake.ts` types into it. */
   orca?: { pane: string };
 }
@@ -791,6 +796,27 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
     this.infos.stale(ref);
     if (this.hookStatus(key, ref.harness) !== was) this.emit('changed');
     return key;
+  }
+
+  /**
+   * Session `ref` used a tool on an artifact. A person may want to send their comments to it although another session
+   * owns that artifact, so it waits for messages and is listed as one to pick ({@link usedLately}). Only a session a
+   * hook or an adapter registered counts.
+   */
+  used(ref: SessionRef | null | undefined, now = Date.now()): void {
+    const key = sessionKeyOf(ref);
+    const known = key ? this.known[key] : undefined;
+    if (!key || !known) return;
+    const before = Date.parse(known.usedAt ?? '');
+    if (Number.isFinite(before) && now - before < USED_AGAIN_MS) return;
+    this.known[key] = { ...known, usedAt: new Date(now).toISOString() };
+    this.persist();
+  }
+
+  /** Whether the session of `key` used a tool on an artifact within {@link RECENT_SESSION_WINDOW_MS}. */
+  usedLately(key: string, now = Date.now()): boolean {
+    const at = Date.parse(this.known[key]?.usedAt ?? '');
+    return Number.isFinite(at) && now - at < RECENT_SESSION_WINDOW_MS;
   }
 
   /**
@@ -1075,7 +1101,8 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
    * The sessions seen lately (`sessions.json`, {@link RECENT_SESSION_WINDOW_MS}) that are not attached now, of the
    * harnesses `ready` says can be nudged now: the most recently seen first, at most {@link RECENT_SESSIONS_MAX} a
    * harness. `ready` is asked once a harness. One that `waits` for messages now (idle-wait.ts) is listed whatever its
-   * app can be told, and says so.
+   * app can be told, and says so. So is one that runs a turn and used an artifact lately, of an app where only the
+   * session itself hears of messages ({@link idleWake}): the hook at the end of the turn takes them.
    */
   recentSessions(ready: (harness: string) => boolean, now = Date.now(), waits: (key: string) => boolean = () => false): RecentSessionInfo[] {
     const can = new Map<string, boolean>();
@@ -1088,14 +1115,15 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
     for (const { key, s } of seen) {
       if (!nudgeableSession(s.session) || s.harness === 'mcp' || s.harness === 'unknown' || this.sessions.get(key)?.conn) continue;
       const waiting = waits(key);
-      if (!waiting) {
+      const running = !waiting && this.idleWake(s.harness) === 'session' && this.hookStatus(key, s.harness, now) === 'running' && this.usedLately(key, now);
+      if (!waiting && !running) {
         if (!can.has(s.harness)) can.set(s.harness, ready(s.harness));
         const listed = count.get(s.harness) ?? 0;
         if (!can.get(s.harness) || listed >= RECENT_SESSIONS_MAX) continue;
         count.set(s.harness, listed + 1);
       }
       const harnessTitle = this.titleOf(s.harness);
-      out.push({ key, harness: s.harness, ...(harnessTitle ? { harnessTitle } : {}), session: s.session, workspace: s.workspace || null, ...(s.title ? { title: s.title } : {}), seenAt: s.seenAt, ...(waiting ? { waiting } : {}) });
+      out.push({ key, harness: s.harness, ...(harnessTitle ? { harnessTitle } : {}), session: s.session, workspace: s.workspace || null, ...(s.title ? { title: s.title } : {}), seenAt: s.seenAt, ...(waiting ? { waiting } : {}), ...(running ? { running } : {}) });
     }
     return out;
   }

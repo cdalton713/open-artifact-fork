@@ -1263,8 +1263,9 @@ export interface HarnessesResponse {
   /**
    * The sessions that are not attached now but that the daemon can still start a turn in: ones it saw lately
    * ({@link RECENT_SESSION_WINDOW_MS}) of an app whose profile has a `nudge` that can run now (the program is there
-   * and the app runs). The most recently seen first, at most {@link RECENT_SESSIONS_MAX} an app. The person can hand
-   * an artifact no session owns to one of them (`artifacts.assign`). Left out by a daemon that knows none.
+   * and the app runs). The most recently seen first, at most {@link RECENT_SESSIONS_MAX} an app. And, of an app
+   * without one, those whose own hook takes the messages (`waiting`, `running`). The person can hand an artifact to one
+   * of them (`artifacts.assign`). Left out by a daemon that knows none.
    */
   recent?: RecentSessionInfo[];
 }
@@ -1292,4 +1293,6 @@ export interface RecentSessionInfo {
   seenAt: string;
   /** It is idle and a hook of its app waits for messages: one starts a turn in it, with no command of the app to run. */
   waiting?: boolean;
+  /** It runs a turn and used an artifact lately: a hook of its app takes the messages as the turn ends. */
+  running?: boolean;
 }

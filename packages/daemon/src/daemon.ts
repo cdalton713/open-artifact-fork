@@ -1475,6 +1475,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       }),
       touched: (caller, id) => {
         this.harnesses?.touch(caller, id);
+        this.harnesses?.used(caller);
         this.replicaTriggers.worked(caller, id);
       },
       replicas: this.replicas,
@@ -3194,9 +3195,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     return subagent;
   }
 
-  /** The unattached sessions an artifact can be handed to: those seen lately that a nudge reaches, and those whose hook waits. */
+  /** The unattached sessions an artifact can be handed to: those seen lately that a nudge reaches, those whose hook waits (or does again in a moment), and those of such an app that run a turn. */
   private recentSessions(): RecentSessionInfo[] {
-    return this.harnesses.recentSessions((harness) => nudgeReady(harness), Date.now(), (key) => this.idleWaits.has(key));
+    return this.harnesses.recentSessions((harness) => nudgeReady(harness), Date.now(), (key) => this.idleWaits.listening(key));
   }
 
   /** Whether a turn can be started in an unattached `target` session now (its own idle wait, Orca terminal or profile `nudge`). */
@@ -6061,10 +6062,11 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           const owner: SessionRef = { harness: recent.harness, session: recent.session, workspace: recent.workspace ?? this.harnesses.workspaceOf({ harness: recent.harness, session: recent.session, workspace: null }) };
           const app = recent.harnessTitle ?? recent.harness;
           const view = this.artifactView(record, req);
-          // One whose hook waits for messages starts its turn itself once what waited here is in its inbox.
-          if (recent.waiting) {
+          // One whose hook waits for messages starts its turn itself once what waited here is in its inbox; one that
+          // runs a turn takes it as that ends.
+          if (recent.waiting || recent.running) {
             const next = this.store.update(record.id, { owner });
-            this.log(`audit: assigned ${record.id} to the session ${key}, whose background hook waits${from}, asked by ${this.askedBy(req, name)}`);
+            this.log(`audit: assigned ${record.id} to the session ${key}, ${recent.waiting ? 'whose background hook waits' : 'which runs a turn'}${from}, asked by ${this.askedBy(req, name)}`);
             const moved = this.wake.handOff(record.id, owner, 'assign');
             return sendJson(res, 200, { artifact: this.artifactView(next, req), delivered: moved.map(() => ({ via: 'inbox' })) } satisfies AssignArtifactResult);
           }
@@ -6581,10 +6583,11 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case 'session.idle': {
         // A background hook of an idle session waits for messages (`open-artifacts watch --rewake`, idle-wait.ts): answers
         // once some wait in its inbox, without taking them, with the artifacts they come from. `end: 'none'` for a
-        // session that owns no artifact: nothing can come for it. `again`: the same hook goes on after its time was up.
+        // session that owns no artifact and used none lately: nothing can come for it. One that did use one waits, for
+        // the person can pick it for their comments (`recent`). `again`: the same hook goes on after its time was up.
         const body = await readJsonBody<{ harness?: string; session?: string; timeoutMs?: number; again?: boolean }>(req);
         const key = typeof body.session === 'string' && body.session ? sessionKeyOf({ harness: String(body.harness ?? 'mcp'), session: body.session, workspace: null }) : null;
-        if (!key || (!this.inbox.count(key) && !this.store.list().some((record) => sessionKeyOf(record.owner) === key))) return sendJson(res, 200, { end: 'none' });
+        if (!key || (!this.inbox.count(key) && !this.harnesses.usedLately(key) && !this.store.list().some((record) => sessionKeyOf(record.owner) === key))) return sendJson(res, 200, { end: 'none' });
         if (body.again !== true) this.log(`idle ${key}: a background hook waits`);
         const abort = new AbortController();
         res.on('close', () => abort.abort());

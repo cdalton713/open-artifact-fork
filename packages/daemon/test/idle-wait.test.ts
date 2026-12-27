@@ -7,7 +7,7 @@ import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { DaemonState, HarnessesResponse, SessionRef } from '@openartifactsai/protocol';
+import { RECENT_SESSION_WINDOW_MS, type DaemonState, type HarnessesResponse, type SessionRef } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { IdleWaits } from '../src/idle-wait.ts';
@@ -186,4 +186,52 @@ test('a session whose hook waits is listed as one to hand an artifact to, and on
   assert.equal(messages.length, 1);
   assert.match(messages[0]!, /Make this one/);
   assert.equal(daemon.inbox.peek('unowned').filter((m) => m.artifactId === record.id).length, 0);
+});
+
+test('a session that used an artifact of another session waits and can be picked for it, idle or in a turn', async () => {
+  const other: SessionRef = { harness: 'antigravity', session: 'maker', workspace };
+  const ref: SessionRef = { harness: 'claude-code', session: 'helper', workspace };
+  const key = 'claude-code:helper';
+  const hook = (event: string, session = ref.session) => call<{ messages: string[] }>('hook', { event, harness: ref.harness, session, workspace, pids: [] });
+  const read = (id: string, session = ref.session) => call('tools.call', { name: 'Artifact', arguments: { action: 'read', url: `open-artifacts://artifact/${id}` }, caller: { ...ref, session } });
+  const row = async (of = key) => ((await (await fetch(`${state.url}/api/open-artifacts.harnesses`, { headers: { authorization: `Bearer ${state.token}` } })).json()) as HarnessesResponse).recent?.find((s) => s.key === of);
+  const owner = (id: string) => daemon.store.get(id)?.owner?.session;
+  const record = daemon.store.create({ root: join(workspace, 'theirs'), type: 'page', owner: other, title: 'Theirs' });
+
+  // It has the plugin but used no artifact: no process stays behind for it, and it is not offered.
+  await hook('UserPromptSubmit');
+  assert.equal(await row(), undefined);
+  await hook('Stop');
+  assert.deepEqual(await idle(ref), { end: 'none' });
+
+  // It works on the other session's artifact: listed while the turn runs, and once that ended.
+  await hook('UserPromptSubmit');
+  await read(record.id);
+  assert.equal(owner(record.id), 'maker', 'using an artifact does not take it over');
+  assert.deepEqual([(await row())?.running, (await row())?.waiting], [true, undefined]);
+  await hook('Stop');
+  const waiting = idle(ref);
+  await until(() => (daemon as unknown as { idleWaits: IdleWaits }).idleWaits.has(key));
+  assert.deepEqual([(await row())?.running, (await row())?.waiting], [undefined, true]);
+
+  // The person picks it on the page: their comment starts its turn.
+  const out = await call<{ artifact: { owner: SessionRef | null } }>('artifacts.assign', { id: record.id, session: key, move: true });
+  assert.equal(out.artifact.owner?.session, 'helper');
+  await call('artifacts.ask', { id: record.id, text: 'Rename the steps' });
+  assert.equal((await waiting).end, 'messages');
+  assert.match((await hook('UserPromptSubmit')).messages.join(), /Rename the steps/);
+
+  // Picked in the middle of a turn: the hook that ends the turn hands the comment over, and the turn goes on.
+  const second = daemon.store.create({ root: join(workspace, 'theirs-2'), type: 'page', owner: other, title: 'Theirs too' });
+  await read(second.id);
+  assert.equal((await call<{ artifact: { owner: SessionRef | null } }>('artifacts.assign', { id: second.id, session: key, move: true })).artifact.owner?.session, 'helper');
+  await call('artifacts.ask', { id: second.id, text: 'And the title' });
+  assert.match((await hook('Stop')).messages.join(), /And the title/);
+
+  // A day after it last used one, it is not kept waiting any more.
+  const lone: SessionRef = { ...ref, session: 'long-ago' };
+  await hook('UserPromptSubmit', 'long-ago');
+  daemon.harnesses.used(lone, Date.now() - RECENT_SESSION_WINDOW_MS);
+  await hook('Stop', 'long-ago');
+  assert.deepEqual(await idle(lone), { end: 'none' });
 });

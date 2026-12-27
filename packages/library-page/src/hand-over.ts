@@ -37,7 +37,7 @@ export function recentSessions(info: Pick<HarnessesResponse, 'harnesses' | 'rece
       const folder = (s.workspace ?? '').split(/[\\/]/).filter(Boolean).pop();
       const app = s.harnessTitle || titles.get(s.harness) || s.harness;
       const name = s.title || folder || s.session.slice(0, 8);
-      return { key: s.key, label: `${app} · ${name}`, app, name, ...(s.agentName ? { agentName: s.agentName } : {}), running: false, ...(s.waiting ? {} : { seenAt: s.seenAt }) };
+      return { key: s.key, label: `${app} · ${name}`, app, name, ...(s.agentName ? { agentName: s.agentName } : {}), running: !!s.running, ...(s.waiting || s.running ? {} : { seenAt: s.seenAt }) };
     });
 }
 

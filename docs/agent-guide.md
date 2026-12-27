@@ -407,9 +407,10 @@ On a design canvas the reviewer can close the card with **Esc** as soon as they 
 Comments sent from the page arrive prefixed with `[Artifact comment sent to agent]` or `[Artifact edit request sent to agent]` via plugin hooks, background monitors, tool result `messages`, or `ArtifactComments {action: "wait", timeout_ms: 600000}`. In a session whose plugin hooks run, a command line call (`open-artifacts artifact …`) leaves them to the hooks, so a script you run cannot swallow one; `comments '{"action":"read",…}'` and `wait` still answer with them.
 
 An idle Claude Code session starts a turn by itself when comments arrive: in the terminal once it has used the skill (a
-monitor), in the Claude desktop app once it owns an artifact (a background hook). They go to the session that owns the
-artifact, even when another session changed it last. While neither listens for the session (an IDE extension, a session
-the app has closed), the page tells the person that you are not listening and to send you a message, and offers to open
+monitor), in the Claude desktop app once it owns an artifact, or used one of another session in the last 24 hours (a
+background hook). They go to the session that owns the artifact, even when another session changed it last; the person
+can pick yours for them beside **Send to**, and the artifact is yours then. While neither listens for the session (an
+IDE extension, a session the app has closed), the page tells the person that you are not listening and to send you a message, and offers to open
 your session or hand the artifact to another one. A message as short as "continue" may then come with comments: handle them.
 
 In Codex, approve the plugin's hooks in `/hooks` after installation and each update. On Windows, Codex supplies

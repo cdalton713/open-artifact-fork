@@ -887,6 +887,7 @@ describe('the Ask pane for an artifact no session owns', () => {
     assert.deepEqual(recentSessions({ harnesses: [], recent: [{ key: 'x:1', harness: 'x', session: '1', workspace: 'C:\\work\\app', seenAt: '' }] })[0]!.label, 'x · app');
     // One that waits for messages is there now: no time tells how long ago it was seen.
     assert.deepEqual(recentSessions({ harnesses: [], recent: [{ key: 'x:1', harness: 'x', session: '1', workspace: '/w/app', seenAt: '2026-12-03T10:00:00.000Z', waiting: true }] }), [{ key: 'x:1', label: 'x · app', app: 'x', name: 'app', running: false }]);
+    assert.deepEqual(recentSessions({ harnesses: [], recent: [{ key: 'x:1', harness: 'x', session: '1', workspace: '/w/app', seenAt: '2026-12-03T10:00:00.000Z', running: true }] }), [{ key: 'x:1', label: 'x · app', app: 'x', name: 'app', running: true }]);
 
     // The picker holds the first session online, else the first app, else the session seen last, and keeps the
     // person's choice while it is offered.

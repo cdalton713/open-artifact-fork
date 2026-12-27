@@ -869,7 +869,7 @@ const REWAKE_ENTRYPOINTS = new Set(['claude-desktop']);
  * until messages wait for the idle session, writes a notice on stderr and ends with exit code 2, which starts a turn
  * there; that turn's `UserPromptSubmit` hook hands the messages over (idle-wait.ts). It ends at once where a monitor runs
  * (the terminal) and where the process is to end after its turn (`claude -p`, which would wait for this hook), in a
- * session that owns no artifact, once a later `Stop` started another, and with the app that started it.
+ * session that owns no artifact and used none lately, once a later `Stop` started another, and with the app that started it.
  */
 async function rewake(): Promise<void> {
   if (!REWAKE_ENTRYPOINTS.has(process.env.CLAUDE_CODE_ENTRYPOINT ?? '')) return;
