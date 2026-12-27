@@ -37,12 +37,17 @@ import {
   hexColor,
   type Inline,
   isContents,
+  isDrawn,
+  isPreview,
   linkOf,
   type LinkTo,
+  liveKind,
   noteEmbed,
   notePending,
+  noteSource,
   opensWithName,
   type Paper,
+  previewBlocks,
   type RenderedVisual,
   type Segment,
   type SegmentImage,
@@ -52,6 +57,8 @@ import {
   walk,
 } from '@openartifactsai/docs-core';
 import { writeZip } from '../archive.ts';
+import { type CodePicture, codePictures, type CodePictures, codeToDraw } from './draw.ts';
+import { codePageHtml, codeText } from './print.ts';
 import { wordPreviews } from './visual-png.ts';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -188,6 +195,7 @@ class DocumentWriter {
   private pictureCount = 0;
   private drawings = new Map<RenderedVisual, { svg: string; png?: string }>();
   private previews: ReadonlyMap<RenderedVisual, Buffer>;
+  private code: CodePictures;
   private nums: string[] = [];
   private checkNums: { open: number; done: number } | null = null;
   /** The next paragraph starts a new page (a tab of several that opens with its own name). */
@@ -199,10 +207,11 @@ class DocumentWriter {
   private source: ExportSource;
   private notes: ExportNotes;
 
-  constructor(source: ExportSource, notes: ExportNotes, previews: ReadonlyMap<RenderedVisual, Buffer>) {
+  constructor(source: ExportSource, notes: ExportNotes, previews: ReadonlyMap<RenderedVisual, Buffer>, code: CodePictures) {
     this.source = source;
     this.notes = notes;
     this.previews = previews;
+    this.code = code;
   }
 
   body(): string {
@@ -263,7 +272,7 @@ class DocumentWriter {
       case 'paragraph':
         return this.paragraph(block, place);
       case 'codeBlock':
-        return isContents(block) ? this.contents(block, place) : this.code(block, place);
+        return isContents(block) ? this.contents(block, place) : this.codeBlock(block, place);
       case 'horizontalRule':
         return `<w:p>${paragraphProps({ ...this.takeBreak(), border: '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="BFBFBF"/></w:pBdr>', ind: this.plainIndent(place) })}${this.bookmarks()}</w:p>`;
       case 'pending':
@@ -370,14 +379,21 @@ class DocumentWriter {
         ids = png ? { svg, png: this.addImage(png, 'png') } : { svg };
         this.drawings.set(drawing, ids);
       }
-      const available = Math.max(1, place.width - contentLeft(place)) * EMU_PER_TWIP / EMU_PER_PIXEL;
-      const vertical = (PAGE[this.source.paper].h - 2 * MARGIN - 720) * EMU_PER_TWIP / EMU_PER_PIXEL;
+      const { available, vertical } = this.room(place);
       const heightLimit = Math.min(frameHeight ?? vertical, vertical);
       const width = Math.min(pixels ?? available * ratio, available, heightLimit * drawing.width / drawing.height);
       out = line(this.picture(ids.png ?? ids.svg, { width, height: width * drawing.height / drawing.width, alt: drawing.title }, ids.svg));
     } else noteEmbed(this.notes);
     if (caption) out += line(runXml({ text: caption }, false, this.source.language));
     return out || line('');
+  }
+
+  /** The width there is at a place, and the height of a page with a line of text beside the picture, in CSS pixels. */
+  private room(place: Place): { available: number; vertical: number } {
+    return {
+      available: Math.max(1, place.width - contentLeft(place)) * EMU_PER_TWIP / EMU_PER_PIXEL,
+      vertical: (PAGE[this.source.paper].h - 2 * MARGIN - 720) * EMU_PER_TWIP / EMU_PER_PIXEL,
+    };
   }
 
   private addImage(bytes: Uint8Array, extension: string): string {
@@ -419,9 +435,29 @@ class DocumentWriter {
     return id;
   }
 
+  /** What the block shows on the page: a table, formatted text, a picture of a diagram or formula, or its code. */
+  private codeBlock(block: Block, place: Place): string {
+    const text = codeText(block, this.source, this.notes);
+    const kind = text.trim() ? liveKind(block.attrs?.language) : null;
+    if (isPreview(kind)) return this.blocks(previewBlocks(kind, text, block.id), place);
+    if (isDrawn(kind)) {
+      const drawn = this.code.get(block.id);
+      if (drawn && drawn !== 'broken') return this.codePicture(drawn, kind === 'latex' ? { alt: text.trim(), jc: 'center' } : { alt: drawn.title || 'Mermaid diagram' }, place);
+      if (!drawn) noteSource(kind, this.notes);
+    }
+    return this.codeLines(text, place);
+  }
+
+  /** A diagram or formula at its own size; smaller where the line or the page is too short for it. */
+  private codePicture({ png, width, height }: CodePicture, { alt, jc }: { alt: string; jc?: string }, place: Place): string {
+    const { available, vertical } = this.room(place);
+    const fit = Math.min(1, available / width, vertical / height);
+    const ind = this.plainIndent(place);
+    return `<w:p>${paragraphProps({ ...this.takeBreak(), ...(place.cell ? { spacing: CELL_SPACING } : {}), ...(ind ? { ind } : {}), ...(jc ? { jc } : {}) })}${this.bookmarks()}${this.picture(this.addImage(png, 'png'), { width: width * fit, height: height * fit, alt })}</w:p>`;
+  }
+
   /** One shaded paragraph with line breaks: it selects, copies and shades as one block. */
-  private code(block: Block, place: Place): string {
-    const text = segmentsOf(block.inline ?? [], this.source, this.notes).map(segment => segment.text).join('');
+  private codeLines(text: string, place: Place): string {
     return `<w:p>${paragraphProps({ style: 'Code', ...this.takeBreak(), ...(contentLeft(place) ? { ind: `<w:ind w:left="${contentLeft(place)}"/>` } : {}) })}${this.bookmarks()}<w:r>${textXml(text)}</w:r></w:p>`;
   }
 
@@ -723,8 +759,11 @@ export async function renderDocx(source: ExportSource, allowBrowser = true): Pro
       }
     }
   }
-  const writer = new DocumentWriter(source, notes, await wordPreviews(drawings, source.fonts.text));
   const { w, h } = PAGE[source.paper];
+  // What the text of a code block says is noted when it is written, not here.
+  const code = allowBrowser ? codeToDraw(source.tabs.flatMap(tab => tab.blocks), block => codeText(block, source, new ExportNotes())) : [];
+  const pictures = await codePictures(codePageHtml(source, code, Math.floor(((w - 2 * MARGIN) * EMU_PER_TWIP) / EMU_PER_PIXEL)), code.map(({ id }) => id));
+  const writer = new DocumentWriter(source, notes, await wordPreviews(drawings, source.fonts.text), pictures);
   const section = `<w:sectPr><w:pgSz w:w="${w}" w:h="${h}"/><w:pgMar w:top="${MARGIN}" w:right="${MARGIN}" w:bottom="${MARGIN}" w:left="${MARGIN}" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>`;
   // A body with no paragraph at all opens as a damaged file in some readers.
   const body = writer.body() || '<w:p/>';

@@ -22,3 +22,7 @@ export * from './theme.ts';
 export * from './footnotes.ts';
 export * from './visual.ts';
 export * from './csv.ts';
+export * from './csv-cells.ts';
+export * from './list-line.ts';
+export * from './render-text.ts';
+export * from './drawn-code.ts';

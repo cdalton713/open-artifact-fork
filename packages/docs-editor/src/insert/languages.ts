@@ -1,4 +1,5 @@
 /** The languages a code block can be made in from the slash menu. */
+import { LIVE_ALIASES } from '@openartifactsai/docs-core';
 import { uiText } from '@openartifactsai/ui/language';
 
 export interface CodeLanguage {
@@ -18,10 +19,10 @@ export interface CodeLanguage {
 const searchWords = (english: string, said: string): string[] => [...new Set(`${english} ${said}`.split(' '))];
 
 export const CODE_LANGUAGES: readonly CodeLanguage[] = [
-  { key: 'csv', label: 'CSV', aliases: [] },
-  { key: 'latex', label: 'LaTeX', aliases: ['tex', 'katex'], slashOnly: searchWords('math formula equation', uiText('math formula equation')) },
-  { key: 'markdown', label: 'Markdown', aliases: ['md'] },
-  { key: 'mermaid', label: 'Mermaid', aliases: ['mmd'], slashOnly: searchWords('diagram flowchart graph', uiText('diagram flowchart graph')) },
+  { key: 'csv', label: 'CSV', aliases: LIVE_ALIASES.csv },
+  { key: 'latex', label: 'LaTeX', aliases: LIVE_ALIASES.latex, slashOnly: searchWords('math formula equation', uiText('math formula equation')) },
+  { key: 'markdown', label: 'Markdown', aliases: LIVE_ALIASES.markdown },
+  { key: 'mermaid', label: 'Mermaid', aliases: LIVE_ALIASES.mermaid, slashOnly: searchWords('diagram flowchart graph', uiText('diagram flowchart graph')) },
   { key: 'plain', label: uiText('Plain Text'), name: 'Plain Text', aliases: ['text', 'txt', 'plaintext', 'none'] },
   { key: 'bash', label: 'Bash', aliases: ['sh', 'shell', 'zsh'] },
   { key: 'css', label: 'CSS', aliases: [] },

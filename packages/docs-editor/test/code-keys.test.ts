@@ -6,7 +6,7 @@ import { widestLine } from '../src/code/code-width.ts';
 import { type Edit, enterInCode, indentCode, indentStep, moveLines, newIndentedLine, outdentCode } from '../src/code/indent.ts';
 import { renameLanguages, storedLanguage } from '../src/code/language-name.ts';
 import { drawnName } from '../src/code/languages.ts';
-import { nextItem } from '../src/code/list-line.ts';
+import { nextItem } from '@openartifactsai/docs-core';
 import { codeSelected } from '../src/code/selected-code.ts';
 import { caretInDropped } from '../src/editor/block-drag.ts';
 import { emptyCodeToText } from '../src/editor/commands.ts';

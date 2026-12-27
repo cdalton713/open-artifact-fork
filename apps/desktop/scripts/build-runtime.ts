@@ -73,6 +73,7 @@ const REQUIRED = [
   'vendor/type-server/pdf-cmaps',
   'vendor/type-server/shell/index.html',
   ...SERVER_TYPES.map((type) => `vendor/type-server/editors/${type}/index.html`),
+  'vendor/type-server/editors/docs/draw.html',
   ...BUILTIN_TYPE_IDS.map((type) => `vendor/artifact-types/${type}/artifact-type.json`),
   ...SERVER_TYPES.map((type) => `vendor/artifact-types/${type}/scripts/cli.mjs`),
 ];

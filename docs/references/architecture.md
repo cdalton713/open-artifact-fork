@@ -52,7 +52,7 @@ across modules must be accessible to the declaration emitter, even inside a libr
 | Whiteboard | `packages/whiteboard-core`, `packages/whiteboard-editor` |
 | Sheets | `packages/sheets-core`, `packages/sheets-editor` |
 | Data | `packages/data-core`, `packages/data-editor` |
-| Docs | `packages/docs-core`, `packages/docs-editor` |
+| Docs | `packages/docs-core`, `packages/docs-editor` (its second page, `draw.html`, is where an export's diagrams and formulas are drawn: by the computer's Chrome for `packages/type-server/src/docs/draw.ts`, or in a hidden frame of the editor where the host has none) |
 | Motion | `packages/motion-core`, `packages/motion-stage`, `packages/motion-audio`, `packages/motion-export`, `packages/motion-editor` (`motion-core`'s `./film-store` entry, the store's names, shapes, limits and split, is what the daemon reads a film's source ZIP with; its `./ink` entry, how a drawing on a comment is read into marks, is shared with `slides-editor` and `whiteboard-editor`). Core reads timed cards. The stage draws them in the player and in `motion-tools.html`, which carries the fonts for offline stills. |
 
 ### Shared UI, canvas, export & WASM

@@ -1,14 +1,10 @@
 /** The languages a code block offers, how they read in the bar, and which grammar highlights each. */
+import { type LiveKind, liveKind } from '@openartifactsai/docs-core';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { CODE_LANGUAGES, type CodeLanguage } from '../insert/languages.ts';
 
-export type { CodeLanguage };
-export { CODE_LANGUAGES };
-
-/** Languages drawn live above their source: a table, a formula, a preview, a diagram. */
-export type LiveKind = 'csv' | 'latex' | 'markdown' | 'mermaid';
-
-const LIVE: ReadonlySet<string> = new Set<LiveKind>(['csv', 'latex', 'markdown', 'mermaid']);
+export type { CodeLanguage, LiveKind };
+export { CODE_LANGUAGES, liveKind };
 
 /** Languages with a grammar to highlight them; plain text and drawn tables and diagrams have none. */
 const HIGHLIGHTED: ReadonlySet<string> = new Set(['bash', 'css', 'html', 'javascript', 'json', 'latex', 'lean', 'markdown', 'python', 'sql', 'typescript', 'xml', 'yaml']);
@@ -18,11 +14,6 @@ export function findLanguage(name: string | null | undefined): CodeLanguage | nu
   if (!name) return null;
   const wanted = name.trim().toLowerCase();
   return CODE_LANGUAGES.find(language => language.key === wanted || language.aliases.includes(wanted)) ?? null;
-}
-
-export function liveKind(name: string | null | undefined): LiveKind | null {
-  const key = findLanguage(name)?.key;
-  return key && LIVE.has(key) ? (key as LiveKind) : null;
 }
 
 /** What a drawn block of `language` is called; null for code that isn't drawn. */

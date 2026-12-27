@@ -1,4 +1,5 @@
 /** Keeps carets out of closed sources, carries the keys around them, marks what is wrong in open ones. */
+import { nextItem } from '@openartifactsai/docs-core';
 import { type EditorState, NodeSelection, Plugin, type Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { commentsKey, isDraft } from '../comments/plugin.ts';
@@ -8,7 +9,6 @@ import { arrowOntoClosed, besideClosed, closedAround, deleteOntoClosed, wayInto 
 import { closedIn, codeBlocksIn, heldIn } from './code-view.ts';
 import { renameLanguages } from './language-name.ts';
 import { findLanguage } from './languages.ts';
-import { nextItem } from './list-line.ts';
 
 const ARROWS: Record<string, { axis: 'horizontal' | 'vertical'; way: -1 | 1; edge: 'up' | 'down' | 'left' | 'right' }> = {
   ArrowUp: { axis: 'vertical', way: -1, edge: 'up' },

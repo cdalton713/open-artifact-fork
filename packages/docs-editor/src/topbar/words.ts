@@ -28,6 +28,8 @@ const NOTE_WORDS: Record<string, () => string> = {
   'video (its picture and link)': () => uiText('video (its picture and link)'),
   'video (its link)': () => uiText('video (its link)'),
   'video (description only)': () => uiText('video (description only)'),
+  'diagram (its source)': () => uiText('diagram (its source)'),
+  'formula (its source)': () => uiText('formula (its source)'),
   'pending section': () => uiText('pending section'),
 };
 

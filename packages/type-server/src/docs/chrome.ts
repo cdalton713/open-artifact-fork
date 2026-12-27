@@ -7,6 +7,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ExportRefusal } from '@openartifactsai/docs-core';
 import { stopChild } from '@openartifactsai/server-sdk/child';
 import { closeBrowserAt, removeProfile, waitForDevTools } from '@openartifactsai/server-sdk/chrome';
 
@@ -191,4 +192,21 @@ export async function launchChrome(chrome: string, args: string[] = []): Promise
   }
 
   return { page, close };
+}
+
+// Chrome is the slow part of an export, and one is enough.
+let printing: Promise<unknown> = Promise.resolve();
+export function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+  const run = printing.then(job, job);
+  printing = run.catch(() => undefined);
+  return run;
+}
+
+/** `work`, or `too_slow` once it has run for `ms`: too much to print in one go (one tab at a time may still be). */
+export function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ExportRefusal('too_slow', `Chrome was still ${what} after ${Math.round(ms / 1000)} s.`, 504)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }

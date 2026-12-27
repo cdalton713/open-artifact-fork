@@ -86,7 +86,7 @@ async function onTouch(browser, url, [width, height] = [390, 844]) {
 function skip() {
   const dir = typePath(TYPE);
   if (!fs.existsSync(path.join(dir, 'SKILL.md'))) return `${TYPE} is not in ${dir}`;
-  const missing = ['scripts/cli.mjs', 'scripts/editors/docs/index.html', 'scripts/pdf-reader.mjs'].filter(f => !fs.existsSync(path.join(dir, f)));
+  const missing = ['scripts/cli.mjs', 'scripts/editors/docs/index.html', 'scripts/editors/docs/draw.html', 'scripts/pdf-reader.mjs'].filter(f => !fs.existsSync(path.join(dir, f)));
   return missing.length ? `${TYPE} is not built (npm run build): no ${missing.join(', ')}` : false;
 }
 
@@ -386,6 +386,40 @@ describePart(1, TYPE, { skip: skip() }, () => {
         await browser.close();
       }
     });
+  });
+
+  it('an HTML export has its diagrams and formulas drawn by the page, on a host with no Chrome of its own', { ...T, skip: chromeSkip() }, async () => {
+    const { dir } = install(typePath(TYPE), TYPE);
+    const home = tmpDir('docs-no-chrome-home');
+    const noChrome = cli(dir, { OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('docs-no-chrome-state'), 'state'), HOME: home, OPEN_ARTIFACTS_USER: 'E2E', OPEN_ARTIFACTS_CHROME: path.join(home, 'no-such-browser') });
+    const root = path.join(tmpDir('docs-no-chrome'), 'drawn');
+    const source = path.join(tmpDir('docs-no-chrome-src'), 'drawn.md');
+    fs.writeFileSync(source, ['# Drawn', '', 'Drawn below.', '', '```mermaid', 'flowchart LR', '  A[Draft] --> B[Sent]', '```', '', '```latex', 'E = mc^2', '```', '', '```latex', String.raw`\frac{1}{2`, '```', ''].join('\n'));
+    await noChrome.json(['create', root, '--markdown', source, '--name', 'Drawn']);
+    const browser = await launch();
+    try {
+      const alone = path.join(home, 'alone.html');
+      const said = await noChrome.json(['export', root, '--format', 'html', '--out', alone]);
+      assert.deepEqual(said.notes.map(note => [note.what, note.count]), [['diagram (its source)', 1], ['formula (its source)', 2]]);
+      assert.doesNotMatch(fs.readFileSync(alone, 'utf8'), /<svg/);
+      const { url } = await noChrome.json(['open', root, '--json']);
+      const page = await browser.load(url, { ready: textIn('Drawn below'), ignore: [/\/favicon\.ico$/] });
+      await pickExport(page, 'HTML');
+      const saves = path.join(home, 'Downloads');
+      const saved = () => (fs.existsSync(saves) ? fs.readdirSync(saves) : []).filter(file => file.endsWith('.html'));
+      assert.ok(await until(() => saved().length === 1, 30000), `no .html in ${saves}`);
+      const html = fs.readFileSync(path.join(saves, saved()[0]), 'utf8');
+      assert.match(html, /<figure[^>]*class="diagram"[^>]*><svg[\s\S]*Draft[\s\S]*<\/svg><\/figure>/);
+      assert.match(html, /class="katex-display"/);
+      assert.match(html, /KaTeX_Main[^}]*url\("?data:font\/woff2/);
+      assert.match(html, /<pre[^>]*><code>\\frac\{1\}\{2<\/code><\/pre>/);
+      assert.doesNotMatch(html, /data-draw/);
+      const told = await page.evaluateAll("document.body.innerText");
+      assert.doesNotMatch(told.join('\n'), /its source/);
+    } finally {
+      await browser.close();
+      await noChrome.run(['stop']).catch(() => {});
+    }
   });
 
   it('exports from the shell and duplicates the live document under an independent identity', { ...T, skip: chromeSkip() }, async () => {

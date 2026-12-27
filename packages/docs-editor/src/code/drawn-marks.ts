@@ -3,12 +3,12 @@
  * table's cells, the characters of a formula, the words of a preview. All of a source commented on is a ring round the
  * block.
  */
+import { csvRows } from '@openartifactsai/docs-core';
 import type { HeldLabel } from './diagram-hold.ts';
 import { type DrawnPart, partsIn } from './diagram-parts.ts';
 import { type PartPlace, type Span, placeOfPart, placesOfName } from './diagram-source.ts';
 import { drawnWords, nearestWords, wordsInOrder } from './drawn-text.ts';
 import { commentsInFormula, selectedInFormula } from './formula-marks.ts';
-import { csvRows } from './csv-cells.ts';
 import { setWash, textRanges } from './highlights.ts';
 import type { LiveKind } from './languages.ts';
 import type { DrawnSource } from './source-text.ts';

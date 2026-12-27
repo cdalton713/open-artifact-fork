@@ -3,11 +3,12 @@
  * `export` both end up here.
  */
 import path from 'node:path';
-import { committed, type DocFont, type ExportNote, isDocFont, ExportNotes, ExportRefusal, type ExportSource, footnotesForPrint, languageOf, linkAnchors, openingHeading, type Paper, plainTextFile, sanitizeDocTheme } from '@openartifactsai/docs-core';
+import { committed, type DocFont, type ExportNote, ExportNotes, ExportRefusal, type ExportSource, footnotesForPrint, isDocFont, languageOf, linkAnchors, noteLeft, openingHeading, type Paper, plainTextFile, sanitizeDocTheme } from '@openartifactsai/docs-core';
 import { readDocBlob } from './blobs.ts';
 import { publishedVisuals } from './export-visuals.ts';
 import { type DocPerson, exportMarkdown } from './calls.ts';
 import { DOCX_MIME, renderDocx } from './docx.ts';
+import { drawnInChrome } from './draw.ts';
 import { printHtml, renderPdf } from './print.ts';
 import { stillsOf } from './stills.ts';
 import { type DocStore, StoreError } from './store.ts';
@@ -122,7 +123,9 @@ export async function exportFile(store: DocStore, person: DocPerson, request: Ex
   source.still = id => stills.get(id) ?? null;
   if (format === 'html') {
     const notes = new ExportNotes();
-    const html = printHtml(source, notes);
+    const page = printHtml(source, notes);
+    const html = allowBrowser ? await drawnInChrome(page) : page;
+    noteLeft(html, notes);
     return done(Buffer.from(html, 'utf8'), notes.list());
   }
   if (format === 'docx') {

@@ -6,6 +6,7 @@
  *   dist/server/motion-tools.html       the page the CLI's `stills` draws a motion artifact's stills in (headless Chromium)
  *   dist/server/support.js              the board runtime loaded by every artboard
  *   dist/server/editors/<type>/         each editor page (Vite)
+ *   dist/server/editors/docs/draw.html  the page a doc's export draws its diagrams and formulas in (headless Chromium)
  *   dist/server/pdf-reader.mjs          PDF.js, loaded only when a PDF is imported into a doc
  *   dist/server/pdf-cmaps/              its character maps
  *

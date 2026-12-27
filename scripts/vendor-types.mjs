@@ -55,6 +55,7 @@ export function requiredTypeServerEntries(serverTypes) {
     { path: 'pdf-cmaps', kind: 'dir' },
     { path: 'shell/index.html', kind: 'file' },
     ...serverTypes.map((type) => ({ path: `editors/${type}/index.html`, kind: 'file' })),
+    ...(serverTypes.includes('docs') ? [{ path: 'editors/docs/draw.html', kind: 'file' }] : []),
   ];
 }
 

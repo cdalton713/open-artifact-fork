@@ -16,6 +16,8 @@ export default defineConfig({
     sourcemap: false,
     chunkSizeWarningLimit: 3000,
     rollupOptions: {
+      // The editor, and the page an export's diagrams and formulas are drawn in (src/code/draw-page.ts).
+      input: ['index.html', 'draw.html'].map(page => fileURLToPath(new URL(page, import.meta.url))),
       onwarn(warning, warn) {
         if (warning.code === 'MODULE_LEVEL_DIRECTIVE') return;
         warn(warning);

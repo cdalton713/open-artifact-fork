@@ -12,10 +12,9 @@ import { after, before, describe, it } from 'node:test';
 import type { DocFrame } from '@openartifactsai/runtime/doc-api';
 import { birth, type DocPerson } from '../src/docs/calls.ts';
 import { readDocBlob } from '../src/docs/blobs.ts';
-import { findChrome } from '../src/docs/chrome.ts';
+import { findChrome, within } from '../src/docs/chrome.ts';
 import { DocHost } from '../src/docs/host.ts';
 import { ExportRefusal } from '../src/docs/export.ts';
-import { within } from '../src/docs/print.ts';
 import { DocStore, docDirOf } from '../src/docs/store.ts';
 import { DocTransferError, exportDocFile, formatOfFile, importDocFile, importIntoFolder } from '../src/docs/transfer.ts';
 

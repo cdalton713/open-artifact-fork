@@ -3,8 +3,7 @@ import { describe, it } from 'node:test';
 import { diagramWidth } from '../src/code/diagram-size.ts';
 import { grammarReady, highlight, htmlToRanges, loadGrammar } from '../src/code/highlight.ts';
 import { findLanguage, grammarFor, languageLabel, liveKind } from '../src/code/languages.ts';
-import { csvRows } from '../src/code/csv-cells.ts';
-import { csvToHtml, markdownInline, markdownToHtml } from '../src/code/render-text.ts';
+import { csvRows, csvToHtml, markdownInline, markdownToHtml } from '@openartifactsai/docs-core';
 
 describe('code languages', () => {
   it('finds a language by key or alias and names its grammar', () => {

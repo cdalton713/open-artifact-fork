@@ -4,8 +4,7 @@
  */
 import { type DocFont, drawnScale, imageInfo, MADE_PICTURE_MAX, type PictureCrop, type RenderedVisual, standaloneSvg } from '@openartifactsai/docs-core';
 import type { ArticlePictureLimits } from '@openartifactsai/protocol/send';
-import { findChrome, launchChrome, type Page } from './chrome.ts';
-import { oneAtATime, within } from './print.ts';
+import { findChrome, launchChrome, oneAtATime, type Page, within } from './chrome.ts';
 
 const IMAGE_PAGE = 'data:text/html,' + encodeURIComponent(`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:">`);
 

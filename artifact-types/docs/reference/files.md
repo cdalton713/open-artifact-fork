@@ -126,13 +126,18 @@ that toolbar, **Zoom → Print** is available when the owner allows printing.
 - Published charts and diagrams appear in HTML, PDF and Word. Word uses SVG and also supplies a PNG for older
   readers when a local browser is available. Markdown and plain text retain the title and caption. Drafts and
   proposed additions stay out. See `reference/charts.md` to inspect a picture before publishing.
+- Code blocks in Mermaid, LaTeX, CSV and Markdown go into HTML, PDF and Word as the page shows them: a diagram, a
+  formula, a table, formatted text. In Word a diagram or formula is a picture. One whose source can't be drawn stays as
+  its source. Drawing diagrams and formulas takes the Chrome on this computer (below); without one they stay as their
+  source too, and the notes count them (`diagram (its source)`, `formula (its source)`): tell the person.
 - **Plain text** (`text`, a `.txt` file): the words only, with no styles or pictures. A list item starts with its
   bullet, number or box, a table row is its cells with a tab between, and a footnote is `[n]` with its note under
   the tab's words.
 - `notes` (`{code, what, count}` each) counts what stayed out, such as unwritten `pending` sections: tell the
   person.
 - A PDF is printed by the Chrome on this computer (or Chromium, Edge, Brave; `OPEN_ARTIFACTS_CHROME` names another
-  program). With none it stops with `no_chrome`: export `html` and print that from any browser. Word needs nothing.
+  program). With none it stops with `no_chrome`: export `html` and print that from any browser. Word and
+  HTML are written without one, but for diagrams and formulas.
   A PDF Chrome is still printing after two minutes stops with `too_slow`: export one tab at a time (`--tab`).
 - An export is a copy: it does not change with the doc. For someone off the local network, send an export (or
   `open-artifacts archive <root>`, the whole folder to open again with `open`).

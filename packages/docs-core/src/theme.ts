@@ -446,6 +446,7 @@ export function themePrintCss(theme: DocTheme | null | undefined, faceOf: (font:
     `th, td { border-color: ${colors.lines}; }`,
     `hr { border-top-color: ${colors.lines}; }`,
     `blockquote { border-left-color: ${colors.lines}; color: ${colors.muted};${styles.quote?.italic ? ' font-style: italic;' : ''} }`,
+    `.preview, .formula { background: ${colors.surface}; }`,
     `pre, code { background: ${colors.surface};${styles.code?.font ? ` font-family: ${faceOf(styles.code.font)};` : ''} }`,
   ];
   rules.push(themeTypographyCss(theme, faceOf, 'section'));

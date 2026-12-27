@@ -17,6 +17,7 @@ import {
   DEVICE_FONTS,
   type DocFont,
   type DocLanguage,
+  type DrawnKind,
   embedOf,
   escapeAttr,
   escapeXml,
@@ -33,23 +34,30 @@ import {
   isContents,
   isDeviceFont,
   isDocFont,
+  isDrawn,
   isFontSize,
+  isPreview,
   lightTextOn,
   linkOf,
+  liveKind,
+  noteLeft,
   type Marks,
   noteEmbed,
   notePending,
   opensWithName,
   type Paper,
+  previewHtml,
   type SegmentImage,
   segmentsOf,
   spanOf,
   standaloneSvg,
   storedBlockStyle,
   themePrintCss,
+  toDrawHtml,
   webFontBySlug,
 } from '@openartifactsai/docs-core';
-import { findChrome, launchChrome } from './chrome.ts';
+import { findChrome, launchChrome, oneAtATime, within } from './chrome.ts';
+import { drawnPage } from './draw.ts';
 
 /** Page margins, here and in the print call: the header and footer stand in them. */
 const MARGIN_MM = { y: 18, x: 16 };
@@ -124,6 +132,29 @@ blockquote > :last-child { margin-bottom: 0; }
 pre { margin: 0 0 12pt; padding: 10pt 12pt; background: #f5f4f0; border-radius: 4.5pt; font: 10pt/1.6 ${KIND_FACES.mono}; text-autospace: no-autospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font-family: ${KIND_FACES.mono}; font-size: .875em; text-autospace: no-autospace; background: #f3f1ec; border-radius: 3pt; padding: .12em .35em; }
 pre code { font: inherit; background: none; padding: 0; }
+.preview, .formula { margin: 0 0 12pt; padding: 10pt 12pt; background: #f5f4f0; border-radius: 4.5pt; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.preview > :first-child { margin-top: 0; }
+.preview > :last-child { margin-bottom: 0; }
+.preview table { font-size: 9.5pt; }
+.preview :is(th, td) { padding: 4.5pt 7pt; }
+.preview th { background: rgb(120 116 100 / .1); }
+.preview p { margin: 0 0 6pt; }
+.preview :is(ul, ol) { margin: 0 0 6pt; }
+.preview li :is(ul, ol) { margin: 3pt 0; }
+.preview ol { list-style-type: decimal; }
+.preview li.task { list-style: none; }
+.preview li.task input { margin: 0 5pt 0 -14pt; vertical-align: -1pt; }
+.preview blockquote { margin: 0 0 6pt; }
+.preview :is(.h1, .h2, .h3, .h4, .h5, .h6) { margin: 8pt 0 3pt; line-height: 1.3; font-weight: 600; break-after: avoid; }
+.preview .h1 { font-size: 1.3em; }
+.preview .h2 { font-size: 1.18em; }
+.preview :is(.h3, .h4) { font-size: 1.05em; }
+.diagram > svg { display: block; }
+.formula { text-align: center; text-autospace: no-autospace; break-inside: avoid; }
+.formula .katex-display { margin: 0; }
+.formula.broken-up .katex-display > .katex { white-space: normal; text-wrap: balance; }
+.formula.broken-up .katex-html > .base { margin-block: .3em; }
+.formula.broken-up .katex-display > .katex > .katex-html > .tag { position: static; display: block; text-align: right; }
 nav.contents { margin: 0 0 10pt; }
 nav.contents div { margin: 0 0 2pt; }
 nav.contents .step-1 { padding-left: 14pt; }
@@ -229,6 +260,9 @@ const idOf = (block: Block, source: ExportSource) => {
   return anchor ? ` id="${escapeAttr(anchor.id)}"` : '';
 };
 
+/** What a code block says, as text. */
+export const codeText = (block: Block, source: ExportSource, notes: ExportNotes): string => segmentsOf(block.inline ?? [], source, notes).map(segment => segment.text).join('');
+
 function blockHtml(block: Block, source: ExportSource, notes: ExportNotes, numbers?: Map<string, string>): string {
   const children = () => blocksHtml(block.children ?? [], source, notes, numbers);
   const id = idOf(block, source);
@@ -242,8 +276,10 @@ function blockHtml(block: Block, source: ExportSource, notes: ExportNotes, numbe
     }
     case 'codeBlock': {
       if (isContents(block)) return contentsHtml(source.anchors?.contents?.get(block.id), idOf(block, source));
-      const text = segmentsOf(block.inline ?? [], source, notes).map(segment => segment.text).join('');
-      return `<pre${id}><code>${escapeXml(text)}</code></pre>`;
+      const text = codeText(block, source, notes);
+      const kind = text.trim() ? liveKind(block.attrs?.language) : null;
+      if (isPreview(kind)) return `<div${id} class="preview ${kind}">${previewHtml(kind, text).replace(/<(\/?)(h\d)>/g, (_, end, level) => (end ? '</p>' : `<p class="${level}">`))}</div>`;
+      return isDrawn(kind) ? toDrawHtml(kind, text, id) : `<pre${id}><code>${escapeXml(text)}</code></pre>`;
     }
     case 'horizontalRule':
       return `<hr${id}>`;
@@ -340,7 +376,10 @@ function tableHtml(block: Block, source: ExportSource, notes: ExportNotes): stri
   return `<table${idOf(block, source)}${sized ? ' class="sized"' : ''}${placed}${lines}>${columns}${head}<tbody>${rows.slice(leading).map(rowHtml).join('')}</tbody></table>`;
 }
 
-/** The page. `notes` gets what stayed out of it. */
+/**
+ * The page. `notes` gets what stayed out of it. Its diagrams and formulas are marked, for a browser to draw them
+ * (`drawnPage` in draw.ts).
+ */
 export function printHtml(source: ExportSource, notes: ExportNotes): string {
   const several = source.tabs.length > 1;
   const body = source.tabs
@@ -350,34 +389,25 @@ export function printHtml(source: ExportSource, notes: ExportNotes): string {
       return `<section${anchor ? ` id="${escapeAttr(anchor.id)}"` : ''}>${several && !opensWithName(tab) ? `<h1>${escapeXml(tab.name)}</h1>` : ''}${blocksHtml(tab.blocks, source, notes, numbers)}</section>`;
     })
     .join('');
+  return pageHtml(source, body);
+}
+
+/** A page as printed, with nothing on it but diagrams and formulas, on lines `width` pixels long. */
+export const codePageHtml = (source: ExportSource, code: readonly { kind: DrawnKind; source: string }[], width: number): string =>
+  pageHtml(source, `<section style="width:${width}px">${code.map(({ kind, source: text }) => toDrawHtml(kind, text)).join('')}</section>`);
+
+function pageHtml(source: ExportSource, body: string): string {
   return `<!doctype html>
 <html lang="${LANG[source.language]}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
 <title>${escapeXml(source.title)}</title>
 <style>${styleOf(source)}</style>
 </head>
 <body>${body}</body>
 </html>
 `;
-}
-
-// Chrome is the slow part of an export, and one is enough.
-let printing: Promise<unknown> = Promise.resolve();
-export function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
-  const run = printing.then(job, job);
-  printing = run.catch(() => undefined);
-  return run;
-}
-
-/** `work`, or `too_slow` once it has run for `ms`: too much to print in one go (one tab at a time may still be). */
-export function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: NodeJS.Timeout;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ExportRefusal('too_slow', `Chrome was still ${what} after ${Math.round(ms / 1000)} s.`, 504)), ms);
-  });
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 const headerStyle = `font: 7pt ${KIND_FACES.sans.replaceAll('"', "'")}; color: #7a7a75; width: 100%; padding: 0 ${MARGIN_MM.x}mm;`;
@@ -391,15 +421,17 @@ export async function renderPdf(source: ExportSource): Promise<{ bytes: Buffer; 
     throw new ExportRefusal('no_chrome', `A PDF is printed by Chrome, and there is none here. ${fix} Or export as html and print that from any browser.`, 503);
   }
   const notes = new ExportNotes();
-  const html = printHtml(source, notes);
+  const undrawn = printHtml(source, notes);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifacts-docs-print-'));
   const file = path.join(dir, 'doc.html');
-  fs.writeFileSync(file, html);
   const paper = PAPER_INCHES[source.paper];
   try {
     const data = await oneAtATime(async () => {
       const browser = await launchChrome(chrome);
       try {
+        const html = await drawnPage(undrawn, browser);
+        noteLeft(html, notes);
+        fs.writeFileSync(file, html);
         const printed = (async () => {
           const page = await browser.page();
           await page.navigate(pathToFileURL(file).href);

@@ -3,12 +3,14 @@
  * is printed by Chrome on the host's computer, or, where there is none (or on a cloud host), by this browser's print
  * dialog on the same print page.
  */
+import { ExportNotes, isSourceNote, noteLeft } from '@openartifactsai/docs-core';
 import { assertMayExport, mayExportHere, saveFile } from '@openartifactsai/editor-kit';
 import type { DocExportFormat, DocPaper } from '@openartifactsai/runtime/doc-api';
 import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
 import { session } from '../app/session.ts';
 import { getDocs, useDocs } from '../app/store.ts';
+import { drawnHere } from './drawn-export.ts';
 import { type ExportScope, askExportScope, hasSeveralTabs } from './export-scope.ts';
 import { getTopBar, setTopBar } from './store.ts';
 import { allTabsFailure, COULDNT_PRINT, couldntTitle, defaultPaper, EXPORT_THIS_TAB, type ExportNoteLike, exportedTitle, exportFailure, fileTypeText, notesText, otherNotes, PRINT_CANT, PRINT_LOADING, PRINTING, printToPdfWords } from './words.ts';
@@ -49,7 +51,7 @@ async function printInBrowser(choice: ExportChoice, tab: string | undefined, say
   if (inDesktopApp()) return false;
   const { doc } = session();
   const file = await doc.exportFile({ format: 'html', ...(tab ? { tab } : {}), ...(choice.paper ? { paper: choice.paper } : {}) });
-  const url = URL.createObjectURL(new Blob([new Uint8Array(file.bytes)], { type: 'text/html' }));
+  const url = URL.createObjectURL(new Blob([await drawnHere(new TextDecoder().decode(new Uint8Array(file.bytes)))], { type: 'text/html' }));
   const frame = document.createElement('iframe');
   // Off screen, not display:none: some browsers print nothing from a frame that isn't laid out.
   frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px;border:0';
@@ -128,10 +130,16 @@ export async function exportDoc(choice: ExportChoice): Promise<boolean> {
       return false;
     }
     const file = await doc.exportFile({ format: choice.format, ...(tab ? { tab } : {}), ...(choice.paper ? { paper: choice.paper } : {}) });
-    const bytes = new Uint8Array(file.bytes);
-    const saved = await saveFile(downloads, file.name, new Blob([bytes], { type: file.mime }));
+    let notes = file.notes as readonly ExportNoteLike[];
+    let content: BlobPart = new Uint8Array(file.bytes);
+    if (choice.format === 'html' && notes.some(note => isSourceNote(note.what))) {
+      content = await drawnHere(new TextDecoder().decode(content));
+      const left = new ExportNotes();
+      noteLeft(content, left);
+      notes = [...notes.filter(note => !isSourceNote(note.what)), ...left.list()];
+    }
+    const saved = await saveFile(downloads, file.name, new Blob([content], { type: file.mime }));
     const where = saved.to === 'host' && saved.savedTo ? uiFormat`Saved to ${saved.savedTo}.` : undefined;
-    const notes = file.notes as readonly ExportNoteLike[];
     const said = [fileTypeText(notes), notesText(otherNotes(notes)), where].filter(Boolean);
     toast.add({ title: exportedTitle(choice.format, notes), description: said.length ? said.reduce((all, sentence) => uiFormat`${all} ${sentence}`) : undefined });
     return true;
