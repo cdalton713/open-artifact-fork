@@ -13,8 +13,10 @@ import type { TestProfile } from './lib/env.ts';
  * switcher's "Add a site…" (its address, what it offers, a name, "Make this the default site", then the site's code and
  * the approval), choosing the default site in the switcher (only the default: automatic publishing as it was, new
  * artifacts stay here) and "Only on this computer" (no default), "Manage sites…" opening Settings → Sharing, automatic
- * publishing (the app's new artifacts and an agent's go up to the site and open there; off, they stay here), changes
- * made on the command line showing in the app, a site that stops (the tab shows the working copy, which can be edited),
+ * publishing (the app's new artifacts and an agent's go up to the site, their tabs stay here on the local copy; off,
+ * nothing goes up), an artifact worked on live and on a local copy again (its tab goes to the site's page and back),
+ * changes made on the command line showing in the app, a site that stops (the tab of an artifact worked on live shows the
+ * working copy, which can be edited),
  * the sites' pages in a partition of their own (no preload, no daemon token, cookies of their own), "Open site"
  * (`desktop.sites.open`, by the site's id: a tab of its page; this network, an unknown id and an address refused), and
  * removing a site in Settings → Sharing (asked first).
@@ -47,7 +49,7 @@ describe('the site switcher, with two sites on this computer', () => {
   let beta: Awaited<ReturnType<typeof startHost>>;
   let state: DaemonState | null;
   let agent: Harness;
-  /** The doc made with automatic publishing on: its tab shows it on alpha. */
+  /** The doc made with automatic publishing on, then worked on live: its tab shows it on alpha. */
   let published: string;
 
   const by = (testid: string) => `document.querySelector('[data-testid=${js(testid)}]')`;
@@ -99,6 +101,11 @@ describe('the site switcher, with two sites on this computer', () => {
   const cloudSettings = (body: { default?: string; publish?: 'auto' | 'manual' }) => library(state, 'cloud.settings', body);
   /** "Open site" (`desktop.sites.open`), as the bridge gives it to this page. */
   const openSite = (id: string) => app.chrome.evaluate<{ ok: boolean; error?: string }>(`desktop.sites.open(${js(id)})`);
+  /** Where a published artifact is worked on, chosen as the library's page chooses it (`desktop.library.copies.mode`). */
+  const workOn = async (id: string, mode: 'live' | 'local') => {
+    const reply = await app.chrome.evaluate<{ ok: boolean }>(`desktop.library.copies.mode(${js(id)}, ${js(mode)})`);
+    assert.equal(reply.ok, true, js(reply));
+  };
   /** The daemon's sites (`GET sites`), as the switcher reads them. */
   const sitesView = () => library(state, 'sites') as unknown as Promise<SitesView>;
   /** The switcher's button: the default site it names (`''`: none), and `site` or `local`. */
@@ -258,17 +265,21 @@ describe('the site switcher, with two sites on this computer', () => {
     assert.equal(present(await tabInfo(id)).partition, LOCAL_PARTITION);
   });
 
-  it("automatic publishing on: the app's new artifacts and an agent's go up to the default site and open there; off, they stay here", T, async () => {
+  it("automatic publishing on: the app's new artifacts and an agent's go up to the default site, their tabs stay here until one is worked on live; off, nothing goes up", T, async () => {
     await cloudSettings({ default: 'alpha' });
     assert.ok(await until(async () => present(status().cloud).default === 'alpha', 10_000));
     await cloudSettings({ publish: 'auto' });
     assert.ok(await until(async () => present(status().cloud).publish === 'auto', 10_000), 'automatic publishing is not on');
     assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.site === 'alpha'`, 10_000), js(await button()));
 
-    // The app's new artifact: published to alpha, its tab on alpha's page (a view of the servers' partition).
+    // The app's new artifact: published to alpha, and worked on here, in a local copy.
     const made = await app.command('new:docs');
     published = replyValue(made).id;
     assert.ok(await until(async () => (await record(published)).remote?.name === 'alpha', 30_000), 'the new doc was not published');
+    assert.equal((await record(published)).remote?.mode, 'local');
+    assert.equal((await tab(published))?.kind, 'local', 'the tab of a local copy left this computer');
+    // Worked on live: its tab goes to alpha's page (a view of the servers' partition).
+    await workOn(published, 'live');
     assert.ok(await until(async () => (await tab(published))?.kind === 'server', 30_000), `the tab is not on the site: ${js(await tab(published))}`);
     const info = await until(async () => {
       const got = await tabInfo(published);
@@ -306,6 +317,14 @@ describe('the site switcher, with two sites on this computer', () => {
     const localCookies = (await localPage.send('Network.getCookies', { urls: [alpha.origin] })).cookies;
     assert.deepEqual(localCookies, [], "the site's session reached the local partition");
     assert.equal(present(await tabInfo(local.id)).partition, LOCAL_PARTITION);
+
+    // On a local copy again its tab comes back here; live once more, it is on the site (as the tests below need it).
+    await workOn(published, 'local');
+    assert.ok(await until(async () => (await tab(published))?.kind === 'local', 30_000), `the tab stayed on the site: ${js(await tab(published))}`);
+    assert.equal(present(await tabInfo(published)).partition, LOCAL_PARTITION);
+    assert.ok(await until(async () => (await tab(published))?.status === 'ready', 30_000), 'the local copy did not load');
+    await workOn(published, 'live');
+    assert.ok(await until(async () => (await tab(published))?.kind === 'server', 30_000), `the tab did not go back: ${js(await tab(published))}`);
 
     // An agent's new artifact (an agent app that shows no pages, through the kit): published to alpha too.
     agent = await createHarness({ harness: 'claude-code', home: profile.oaHome, autoStart: false, reconnect: { minMs: 200, maxMs: 1000 }, log: () => {} });
