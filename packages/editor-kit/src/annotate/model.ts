@@ -92,6 +92,23 @@ export function redoMarks(history: MarkHistory): MarkHistory {
   return { past: [...history.past, history.present].slice(-HISTORY_LIMIT), present: history.future[0]!, future: history.future.slice(1) };
 }
 
+/** `history` as if the marks in `gone` were never drawn: steps that only touched those go too, stamps are numbered again. */
+export function withoutMarks(history: MarkHistory, gone: ReadonlySet<AnnotationMark>): MarkHistory {
+  const strip = (marks: readonly AnnotationMark[]): AnnotationMark[] => renumberSteps(marks.filter((mark) => !gone.has(mark)));
+  const present = strip(history.present);
+  /** The snapshots that change something, going away from the present. */
+  const steps = (snapshots: readonly (readonly AnnotationMark[])[]): AnnotationMark[][] => {
+    let last = JSON.stringify(present);
+    return snapshots.map(strip).filter((marks) => {
+      const now = JSON.stringify(marks);
+      if (now === last) return false;
+      last = now;
+      return true;
+    });
+  };
+  return { past: steps(history.past.toReversed()).reverse(), present, future: steps(history.future) };
+}
+
 /** What the toolbar shows of a history. */
 export function historyReport(history: MarkHistory): { count: number; canUndo: boolean; canRedo: boolean } {
   return { count: history.present.length, canUndo: history.past.length > 0 || history.present.length > 0, canRedo: history.future.length > 0 };

@@ -375,6 +375,135 @@ describe('annotation tools', () => {
     assert.equal(s.annotate.store.getState().picture.status, 'failed');
   });
 
+  /** A started page whose posts wait for `answer` (or `refuse`), one after the other. */
+  const slowPosts = async () => {
+    const s = setup({ picture: () => Promise.reject(new Error('no picture here')) });
+    const waits: { answer(): void; refuse(): void }[] = [];
+    await s.comments.start({
+      ...s.capability,
+      create: (input: Record<string, unknown>) =>
+        new Promise<CommentThread>((resolve, reject) => {
+          s.created.push(input);
+          const id = `t${s.created.length}`;
+          waits.push({ answer: () => resolve({ id, anchor: input.anchor, label: input.label, status: 'open', messages: [] } as unknown as CommentThread), refuse: () => reject(new Error('down')) });
+        }),
+    } as unknown as CommentsCapability);
+    s.comments.store.getState().setOn(true);
+    /** Draws a box and posts it with `text`; the answer is still to come. */
+    const send = async (text: string) => {
+      s.annotate.setTool('rect');
+      drag(s.annotate, at(10, 10), at(60, 30));
+      s.annotate.writeComment();
+      s.comments.store.getState().setDraftText(text);
+      assert.equal(await s.annotate.post(s.comments.store.getState().draft!, text), false);
+      return { posted: s.annotate.postWithoutPicture() };
+    };
+    return { ...s, waits, send };
+  };
+  const marksOf = (sent: Record<string, unknown> | undefined) => (sent!.annotation as CommentAnnotation).marks;
+
+  it('keeps what is drawn while a comment is on its way, and posts it with the next one', async () => {
+    const { comments, annotate, created, waits, send } = await slowPosts();
+    const { posted } = await send('First');
+    annotate.setTool('rect');
+    drag(annotate, at(400, 300), at(500, 360));
+    annotate.writeComment();
+    // The next comment hangs on what was drawn since (its line included), not on both boxes.
+    const next = comments.store.getState().draft!;
+    assert.equal(next, 'area:399,299,102,62');
+    waits[0]!.answer();
+    assert.equal(await posted, true);
+    assert.equal(marksOf(created[0]).length, 1);
+    const left = annotate.marks();
+    assert.equal(left.length, 1, 'the mark drawn meanwhile went with the posted one');
+    assert.deepEqual({ x1: (left[0] as { x1: number }).x1, y1: (left[0] as { y1: number }).y1 }, { x1: 400, y1: 300 });
+    // Its composer stays open, without the words that were posted.
+    assert.equal(comments.store.getState().draft, next);
+    assert.equal(comments.store.getState().draftText, '');
+    // Undo takes the new box back; the posted one never comes back.
+    annotate.undo();
+    assert.equal(annotate.marks().length, 0);
+    annotate.undo();
+    assert.equal(annotate.marks().length, 0);
+    annotate.redo();
+    assert.equal(annotate.marks().length, 1);
+    await annotate.post(next, 'Second');
+    const second = annotate.postWithoutPicture();
+    waits[1]!.answer();
+    assert.equal(await second, true);
+    assert.equal(marksOf(created[1]).length, 1);
+    assert.equal(created[1]!.anchor, next);
+    assert.equal(annotate.marks().length, 0);
+  });
+
+  it('does not break off a stroke when the answer comes in the middle of it', async () => {
+    const { annotate, waits, send } = await slowPosts();
+    const { posted } = await send('First');
+    annotate.setTool('pen');
+    annotate.pointerDown(at(300, 300));
+    annotate.pointerMove(at(330, 320));
+    waits[0]!.answer();
+    assert.equal(await posted, true);
+    assert.equal(annotate.store.getState().live?.kind, 'freehand', 'the stroke was dropped');
+    annotate.pointerMove(at(360, 300));
+    annotate.pointerUp(at(400, 300));
+    assert.deepEqual(annotate.marks().map((mark) => mark.kind), ['freehand']);
+    assert.equal(annotate.store.getState().tool, 'pen');
+  });
+
+  it('moves a mark that was on its way: the moved one stays', async () => {
+    const { annotate, waits, send } = await slowPosts();
+    const { posted } = await send('First');
+    annotate.setTool('pick');
+    annotate.pointerDown(at(10, 20));
+    annotate.pointerMove(at(60, 60));
+    waits[0]!.answer();
+    assert.equal(await posted, true);
+    annotate.pointerMove(at(110, 120));
+    annotate.pointerUp(at(110, 120));
+    const [left, ...more] = annotate.marks();
+    assert.equal(more.length, 0);
+    assert.deepEqual({ x1: (left as { x1: number }).x1, y1: (left as { y1: number }).y1 }, { x1: 110, y1: 110 });
+  });
+
+  it('keeps a tool picked while a comment is on its way, and goes back to the comment tool otherwise', async () => {
+    const { annotate, waits, send } = await slowPosts();
+    const first = await send('First');
+    annotate.setTool('arrow');
+    waits[0]!.answer();
+    await first.posted;
+    assert.equal(annotate.store.getState().tool, 'arrow');
+    assert.equal(annotate.marks().length, 0);
+    annotate.setTool('pen');
+    drag(annotate, at(10, 10), at(60, 30));
+    await annotate.post('title', 'Pen');
+    const second = annotate.postWithoutPicture();
+    waits[1]!.answer();
+    await second;
+    assert.equal(annotate.store.getState().tool, 'pick');
+    assert.deepEqual(annotate.store.getState().history, { past: [], present: [], future: [] });
+  });
+
+  it('keeps every mark when the post fails, and numbers stamps left behind from 1', async () => {
+    const { annotate, created, waits, send } = await slowPosts();
+    const failing = await send('First');
+    annotate.setTool('step');
+    annotate.pointerDown(at(200, 200));
+    waits[0]!.refuse();
+    assert.equal(await failing.posted, false);
+    assert.equal(annotate.marks().length, 2);
+    // Both go with the next try; a stamp put down meanwhile is number 1 once they are gone.
+    await annotate.post('title', 'Again');
+    const again = annotate.postWithoutPicture();
+    annotate.setTool('step');
+    annotate.pointerDown(at(300, 200));
+    assert.deepEqual(annotate.marks().map((mark) => (mark.kind === 'step' ? mark.value : mark.kind)), ['rect', '1', '2']);
+    waits[1]!.answer();
+    assert.equal(await again, true);
+    assert.equal(marksOf(created[1]).length, 2);
+    assert.deepEqual(annotate.marks().map((mark) => (mark.kind === 'step' ? mark.value : mark.kind)), ['1']);
+  });
+
   it('waits on another space, and offers nothing without one', async () => {
     let space: AnnotationSpace | null = SPACE;
     const s = setup({ space: () => space });

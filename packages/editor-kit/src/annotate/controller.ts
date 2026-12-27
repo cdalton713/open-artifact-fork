@@ -47,6 +47,7 @@ import {
   markToScreen,
   nextStepNumber,
   redoMarks,
+  renumberSteps,
   replaceMarks,
   roughMeasure,
   roundMark,
@@ -57,6 +58,7 @@ import {
   textBox,
   unionBox,
   undoMarks,
+  withoutMarks,
   type MarkHistory,
   type MeasureText,
 } from './model.ts';
@@ -303,8 +305,17 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
   let layer = { width: 0, height: 0 };
   /** The element a comment was begun on, kept while marking (the composer's "Add marks"). */
   let base: A | null = null;
-  /** A post waiting on a picture that could not be taken. */
-  let waiting: { anchor: A; text: string; options: MessageOptions | undefined; input: CommentAnnotationInput } | null = null;
+  /** A post waiting on a picture that could not be taken; `drawn`: the marks of the draft then. */
+  let waiting: { anchor: A; text: string; options: MessageOptions | undefined; input: CommentAnnotationInput; drawn: ReadonlySet<AnnotationMark> } | null = null;
+  /**
+   * A comment on its way, from the press of Send until its thread is made (its picture is taken meanwhile): the marks
+   * the draft had by then (its undo steps' too), what the comment is on, and the tool in hand. The person can go on
+   * drawing: what they draw or change after that is not its, and stays when it is posted.
+   */
+  type Outgoing = { drawn: ReadonlySet<AnnotationMark>; anchor: A; base: A | null; tool: AnnotateToolName };
+  const outgoing = new Set<Outgoing>();
+  /** Posts that went through while a press was drawing or dragging: their marks go once it ends. */
+  const settling: Outgoing[] = [];
   /** The marks after the last arrow key: a held key's repeats act on that step instead of adding one each. */
   let lastNudge: readonly AnnotationMark[] | null = null;
 
@@ -338,6 +349,15 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
   /** The draft's marks are in the space showing (or there are none). */
   const here = (state = store.getState()): boolean => state.space === null || state.history.present.length === 0 || same(state.space, space());
   const present = (): readonly AnnotationMark[] => store.getState().history.present;
+  /** The marks no comment on its way has. */
+  const unsent = (marks: readonly AnnotationMark[] = present()): readonly AnnotationMark[] => (outgoing.size === 0 ? marks : marks.filter((mark) => ![...outgoing].some((post) => post.drawn.has(mark))));
+  /** Every mark of the draft, those undo and redo would bring back included. */
+  const drawn = (): ReadonlySet<AnnotationMark> => {
+    const { past, present: now, future } = store.getState().history;
+    return new Set([...past, now, ...future].flat());
+  };
+  /** `spot` is what `post` is on. */
+  const isOf = (post: Outgoing, spot: A): boolean => spot === post.base || comments.adapter.serialize(spot) === comments.adapter.serialize(post.anchor);
   const ready = (): boolean => comments.canComment() && comments.store.getState().available && space() !== null;
   const coarseOf = (press: AnnotatePress): boolean => press.coarse ?? press.pointerType === 'touch';
   /** Another pointer than the one holding the press. */
@@ -404,6 +424,51 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
     drag = null;
     lastNudge = null;
     store.setState({ history: EMPTY_HISTORY, space: null, selected: null, live: null, gesture: false, text: null, picture: { status: 'idle' } });
+    pressEnded();
+  };
+
+  /** Marks are on their way with a comment on `anchor`. */
+  const leave = (anchor: A, marks: ReadonlySet<AnnotationMark>): Outgoing => {
+    const post: Outgoing = { drawn: marks, anchor, base, tool: store.getState().tool };
+    outgoing.add(post);
+    return post;
+  };
+
+  /**
+   * `post` went through: its marks are done with, and the comment tool comes back. What was drawn or changed since it
+   * left stays as it is, with its undo steps, its selection, the label being typed and the tool in hand.
+   */
+  const settle = (post: Outgoing): void => {
+    if (drag) {
+      settling.push(post);
+      return;
+    }
+    outgoing.delete(post);
+    if (base !== null && isOf(post, base)) base = null;
+    lastNudge = null;
+    const state = store.getState();
+    const before = state.history.present;
+    const left = before.filter((mark) => !post.drawn.has(mark));
+    const history = withoutMarks(state.history, post.drawn);
+    const selected = state.selected === null ? -1 : left.indexOf(before[state.selected]!);
+    let text = state.text;
+    if (text && text.index !== null) {
+      const index = left.indexOf(before[text.index]!);
+      // New words over a label that was posted are a label of their own.
+      text = index >= 0 ? { ...text, index } : controller.labelPending() ? { ...text, index: null } : null;
+    }
+    const nothing = left.length === 0 && text === null;
+    store.setState({
+      history,
+      space: history.present.length + history.past.length + history.future.length > 0 ? state.space : null,
+      selected: selected < 0 ? null : selected,
+      text,
+      ...(nothing && state.tool === post.tool ? { tool: 'pick' as const } : {}),
+    });
+  };
+  /** The press ended: posts that went through under it are done with. */
+  const pressEnded = (): void => {
+    if (!drag) for (const post of settling.splice(0)) settle(post);
   };
 
   /** Starts typing a label: at a point (new, layer px), or over an existing one. */
@@ -459,11 +524,12 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
   const annotationFor = (anchor: A): { input: CommentAnnotationInput; detail: string } | null => {
     const state = store.getState();
     const s = state.space ?? space();
-    if (!s || state.history.present.length === 0) return null;
+    const own = renumberSteps(unsent());
+    if (!s || own.length === 0) return null;
     const cam = camera();
-    const marksBox = marksBounds(state.history.present, measure);
+    const marksBox = marksBounds(own, measure);
     const frame = surface.boxOf(anchor) ?? marksBox ?? { x: 0, y: 0, w: 0, h: 0 };
-    const read = readFreehand(state.history.present, cam.zoom);
+    const read = readFreehand(own, cam.zoom);
     const near = marksBox ? unionBox(frame, marksBox) : frame;
     const touched = touchTargets(read, surface.targets(near), { reach: END_REACH / cam.zoom, measure });
     const marks = touched.marks.slice(0, ANNOTATE_LIMITS.marks).map(roundMark);
@@ -496,12 +562,14 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
     );
   };
 
-  /** Creates the thread; on success the marks are done with. */
-  const send = async (anchor: A, text: string, options: MessageOptions | undefined, annotation: CommentAnnotationInput, detail: string): Promise<boolean> => {
-    const saved = await comments.create(anchor, text, { ...options, annotation, detail });
-    if (saved) {
-      reset();
-      store.setState({ tool: 'pick' });
+  /** Creates the thread; on success the marks it left with are done with, else they wait in the draft. */
+  const send = async (post: Outgoing, text: string, options: MessageOptions | undefined, annotation: CommentAnnotationInput, detail: string): Promise<boolean> => {
+    let saved = false;
+    try {
+      saved = await comments.create(post.anchor, text, { ...options, annotation, detail });
+    } finally {
+      if (saved) settle(post);
+      else outgoing.delete(post);
     }
     return saved;
   };
@@ -647,6 +715,7 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
         const lost = drag;
         drag = null;
         finish(lost, lost.last);
+        pressEnded();
       }
       const cam = camera();
       const p = { x: press.x, y: press.y };
@@ -779,6 +848,7 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
       if (!d || foreign(press, d)) return;
       drag = null;
       finish(d, { x: press.x, y: press.y });
+      pressEnded();
     },
     cancel(press) {
       const d = drag;
@@ -786,12 +856,10 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
       if (press && foreign(press, d)) return false;
       drag = null;
       // The pointer was lost: a stroke or a shape is kept where it got to.
-      if (press && (d.kind === 'draw' || d.kind === 'shape')) {
-        finish(d, d.last);
-        return true;
-      }
-      if (d.kind === 'move' || d.kind === 'handle') store.setState({ history: d.before, gesture: false });
+      if (press && (d.kind === 'draw' || d.kind === 'shape')) finish(d, d.last);
+      else if (d.kind === 'move' || d.kind === 'handle') store.setState({ history: d.before, gesture: false });
       else store.setState({ live: null, gesture: false });
+      pressEnded();
       return true;
     },
     doubleClick(press) {
@@ -1019,9 +1087,13 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
       controller.cancel();
       const marks = controller.marks();
       if (marks.length === 0) return;
-      const box = marksBounds(marks, measure);
+      // While a comment is on its way, the next one hangs on what was drawn since, not on that comment's spot.
+      const since = unsent(marks);
+      const box = marksBounds(since.length > 0 ? since : marks, measure);
       if (!box) return;
-      const anchor = base ?? surface.anchorOf(box);
+      const spot = base;
+      const taken = spot !== null && since.length > 0 && [...outgoing].some((post) => isOf(post, spot));
+      const anchor = (taken ? null : spot) ?? surface.anchorOf(box);
       const state = comments.store.getState();
       state.setDraft(anchor);
       if (comments.store.getState().draft === null) {
@@ -1065,17 +1137,19 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
       const built = annotationFor(anchor);
       if (!built) return comments.create(anchor, text, options);
       if (store.getState().picture.status === 'busy') return false;
+      const post = leave(anchor, drawn());
       store.setState({ picture: { status: 'busy' } });
       let picture: CommentAnnotationInput['picture'];
       try {
         picture = await takePicture(built.input);
       } catch (error) {
-        waiting = { anchor, text, options, input: built.input };
+        outgoing.delete(post);
+        waiting = { anchor, text, options, input: built.input, drawn: post.drawn };
         store.setState({ picture: { status: 'failed', error: error instanceof Error ? error.message : String(error) } });
         return false;
       }
       store.setState({ picture: { status: 'idle' } });
-      return send(anchor, text, options, { ...built.input, ...(picture ? { picture } : {}) }, built.detail);
+      return send(post, text, options, { ...built.input, ...(picture ? { picture } : {}) }, built.detail);
     },
     async retry() {
       const w = waiting;
@@ -1089,7 +1163,7 @@ export function createAnnotate<A>(comments: CommentsController<A>, surface: Anno
       if (!w) return false;
       waiting = null;
       store.setState({ picture: { status: 'idle' } });
-      return send(w.anchor, w.text, w.options, w.input, marksWords(w.input.marks, w.input.targets ?? []));
+      return send(leave(w.anchor, w.drawn), w.text, w.options, w.input, marksWords(w.input.marks, w.input.targets ?? []));
     },
 
     annotationOf(thread) {

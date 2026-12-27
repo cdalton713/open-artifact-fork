@@ -7168,6 +7168,59 @@ class Component extends DCLogic { ${logic} }
       } finally { await shell.close(); }
     });
 
+    it('keeps marks drawn while the comment before them is still being posted, and posts them with the next one', T, async () => {
+      const { root, url } = await ctx.openNew('marks-slow-post', (_ctx, root) => marksDesign(root));
+      const shell = await (await ctx.browser()).load(url, { ready: `document.querySelector('[data-comments-button]') && document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument?.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('#box')` });
+      const k = marksKit(shell, root);
+      try {
+        // The page hears of the first post only when the test lets it (`__answer`), as over a slow connection.
+        await shell.evaluate(`(() => {
+          const real = window.fetch;
+          let held = false;
+          window.fetch = async function (input, init) {
+            const answer = await real.call(this, input, init);
+            if (!held && String(input?.url ?? input).includes('/_api/comments/create')) {
+              held = true;
+              await new Promise(done => { window.__answer = done; });
+            }
+            return answer;
+          };
+        })()`);
+        await k.setComments(true);
+        await k.clickOn(k.toolButton('Comment'));
+        await k.key('r');
+        await k.dragOn('Main.dc.html', [100, 300], [300, 500]);
+        await k.clickOn(k.toolButton('Write comment'));
+        await shell.type('First');
+        await k.key('Enter');
+        assert.ok(await until(() => k.threadWith('First'), 10000), 'the first comment was not posted');
+        assert.ok(await shell.waitFor('!!window.__answer', 4000), 'the answer was not held back');
+        // Meanwhile: another box, clear of the open composer.
+        await k.clickOn(k.toolButton('Comment'));
+        await k.key('r');
+        await k.dragOn('Main.dc.html', [700, 40], [860, 200]);
+        assert.ok(await until(() => k.inkAt('Main.dc.html', 700, 120), 4000), 'the second box was not drawn');
+        await k.clickOn(k.toolButton('Write comment'));
+        assert.ok(await shell.waitFor(`${k.markButton} === 'Marks · 2'`, 4000), `the composer says ${await shell.evaluate(k.markButton)}`);
+        await shell.evaluate('window.__answer()');
+        // Only the posted box goes: the new one waits in its composer, which has none of the posted words.
+        assert.ok(await shell.waitFor(`${k.markButton} === 'Marks · 1'`, 4000), `the composer says ${await shell.evaluate(k.markButton)}`);
+        assert.equal(await shell.evaluate(`${k.deep('[data-comment-card] textarea')}[0].value`), '');
+        assert.ok(await k.inkAt('Main.dc.html', 700, 120), 'the second box was dropped with the first');
+        assert.ok(await until(async () => !(await k.inkAt('Main.dc.html', 100, 400)), 4000), 'the posted box is still in the draft');
+        await shots(shell, 'design-marks-slow-post.png');
+        await shell.type('Second');
+        await k.key('Enter');
+        assert.ok(await until(() => k.threadWith('Second'), 10000), 'the second comment was not posted');
+        const { marks } = k.threadWith('Second').messages[0].annotation;
+        assert.equal(marks.length, 1, JSON.stringify(marks));
+        k.near(marks[0].x1, 700);
+        k.near(marks[0].y1, 40);
+        await k.closeCard();
+        assert.deepEqual(shell.problems, []);
+      } finally { await shell.close(); }
+    });
+
     it('keeps marks begun on the empty canvas in canvas pixels, and names screens and components of a prototype by their files', T, async () => {
       const { root, url } = await ctx.openNew('marks-prototype', (_ctx, root) => copyFixture('design-prototype', root));
       const shell = await (await ctx.browser()).load(url, { ready: `document.querySelector('[data-comments-button]') && document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument?.querySelector('iframe[data-board="List.dc.html"]')?.contentDocument?.body?.textContent.includes('High Tide')` });
@@ -11054,10 +11107,16 @@ function marksKit(shell, root) {
       return false;
     })()`),
     key: (name, options) => shell.press(name, options),
-    /** Closes the open comment card with its close button (Escape would end comment mode), and goes back to the tools. */
+    /**
+     * Closes a thread's card with its close button (Escape would end comment mode), and goes back to the tools. The
+     * card is open, or its thread was just posted: the page opens that card once the post's answer is back, a moment
+     * after `comments.json` has the thread (10 to 20 ms, and the test often reads the file first). So the card is
+     * waited for: a look that finds none yet would press nothing, and the card would open over the next step.
+     */
     closeCard: async () => {
-      const close = `${deep('button')}.find(b => b.getAttribute('aria-label') === 'Close' && b.getRootNode() !== ${TOOLS})`;
-      if (await shell.evaluate(`!!${close}`)) await k.clickOn(close);
+      const close = `${deep('[data-comment-card] button')}.find(b => b.getAttribute('aria-label') === 'Close')`;
+      assert.ok(await shell.waitFor(`!!${close}`, 6000), 'no card opened to close');
+      await k.clickOn(close);
       assert.ok(await shell.waitFor(`!${close}`, 3000), 'the card stayed open');
       await k.clickOn(k.toolButton('Comment'));
     },

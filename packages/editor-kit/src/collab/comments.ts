@@ -491,7 +491,10 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   // Escape can be followed by a new draft at the very same spot. A change
   // to the thread list alone (including the echo of a post) leaves it alone.
   let composerRevision = 0;
+  /** The same for the composer's words and its box alone, wherever the composer is. */
+  let wordsRevision = 0;
   store.subscribe((next, prev) => {
+    if (next.draftText !== prev.draftText || next.sendNew !== prev.sendNew) wordsRevision++;
     if (next.draft !== prev.draft || next.active !== prev.active || next.draftText !== prev.draftText || next.sendNew !== prev.sendNew) {
       composerRevision++;
     }
@@ -683,6 +686,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         const own = adapter.detail?.(anchor);
         const detail = [own, options?.detail].filter((part): part is string => Boolean(part)).join('\n') || own;
         const submitted = composerRevision;
+        const written = wordsRevision;
         const thread = await writing('new', () => cap.create({
           anchor: adapter.serialize(anchor),
           label: adapter.label(anchor),
@@ -698,12 +702,14 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         // set aside goes (else it would hold every other spot, and pressing its own would post it twice).
         const parked = store.getState().parked;
         const sentAside = parked !== null && sameSpot(parked.anchor, anchor) && parked.text.trim() === text.trim();
+        // The composer went on to another spot meanwhile with the words just posted: the next comment starts empty.
+        const carried = written === wordsRevision && store.getState().draftText.trim() === text.trim();
         keep(threads, submitted === composerRevision ? {
           draft: null,
           draftText: '',
           sendNew: false,
           active: adapter.opensCreated?.(sends) === false ? null : thread.id,
-        } : sentAside ? { parked: null } : undefined);
+        } : { ...(sentAside ? { parked: null } : {}), ...(carried ? { draftText: '', sendNew: false } : {}) });
         adapter.heard?.([thread]);
         dropAgentTarget('new');
         if (sends) await controller.sendToAgent(thread.id, undefined, to);

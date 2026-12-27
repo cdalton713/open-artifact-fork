@@ -185,6 +185,29 @@ describe('comments on the whole artifact', () => {
     assert.deepEqual(state().parked, { anchor: spot, text: 'Again', send: false });
   });
 
+  it('empties a composer moved to another spot while its words were posted, and leaves new words alone', async () => {
+    const fake = fakeCapability();
+    let finish!: (value: CommentThread) => void;
+    const comments = createComments(adapter([]));
+    await comments.start({ ...fake.capability, create: () => new Promise<CommentThread>((resolve) => (finish = resolve)) });
+    const state = () => comments.store.getState();
+    state().setDraft({ at: 'box' });
+    state().setDraftText('On the box');
+    const posted = comments.create({ at: 'box' }, 'On the box');
+    state().setDraft({ at: 'elsewhere' });
+    finish(thread('a', 'box'));
+    assert.equal(await posted, true);
+    assert.deepEqual(state().draft, { at: 'elsewhere' }, 'the composer closed');
+    assert.equal(state().draftText, '', 'the posted words would be posted again');
+    state().setDraftText('Next');
+    const next = comments.create({ at: 'elsewhere' }, 'Next');
+    state().setDraft({ at: 'third' });
+    state().setDraftText('Next, and more');
+    finish(thread('b', 'elsewhere'));
+    assert.equal(await next, true);
+    assert.equal(state().draftText, 'Next, and more');
+  });
+
   it('keeps the panel composer shut while a write is on its way or an edit has changes, and says why', async () => {
     const fake = fakeCapability([thread('t1', 'here')]);
     let answer: (value: CommentThread) => void = () => {};
