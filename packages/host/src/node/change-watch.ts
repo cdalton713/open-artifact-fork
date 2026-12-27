@@ -78,6 +78,9 @@ type Files = Map<string, string>;
 
 const stampOf = (info: Stats): string => `${info.size}:${info.mtimeMs}:${info.ino}`;
 
+/** Notes a file's stamp, or that it is gone (null). */
+const mark = (files: Files, path: string, stamp: string | null): void => void (stamp === null ? files.delete(path) : files.set(path, stamp));
+
 export function createChangeWatch(options: ChangeWatchOptions): ChangeWatch {
   const { catalog, dataDir, rootOf } = options;
   const log = options.log ?? (() => undefined);
@@ -102,6 +105,8 @@ export function createChangeWatch(options: ChangeWatchOptions): ChangeWatch {
   const doubted = new Set<string>();
   const timers = new Map<string, NodeJS.Timeout>();
   const running = new Map<string, Promise<void>>();
+  /** What was told of while an artifact's folder is read, which may have gone past those files before they were written. */
+  const meanwhile = new Map<string, Map<string, string | null>>();
   /** Asked for again while a look at it ran. */
   const again = new Set<string>();
   /** When each may be looked at in a round again, and how often in a row its number was not taken. */
@@ -178,11 +183,20 @@ export function createChangeWatch(options: ChangeWatchOptions): ChangeWatch {
     pushed.delete(id);
     hinted.delete(id);
     const doubt = doubted.delete(id);
-    const found = await scan(rootOf(id), before);
+    const heard = new Map<string, string | null>();
+    meanwhile.set(id, heard);
+    let found: Awaited<ReturnType<typeof scan>>;
+    try {
+      found = await scan(rootOf(id), before);
+    } finally {
+      meanwhile.delete(id);
+    }
     if (!found) {
       known.delete(id);
       return;
     }
+    // As `before` has them by now. Whatever else was written there since is found by the next look.
+    for (const [path, stamp] of heard) mark(found.files, path, stamp);
     // Before the number is given: what is written from here on differs from this at the next look.
     if (openIds.has(id)) known.set(id, found.files);
     else known.delete(id);
@@ -282,12 +296,14 @@ export function createChangeWatch(options: ChangeWatchOptions): ChangeWatch {
 
   const told = (id: string, paths: readonly string[]): void => {
     const files = known.get(id);
-    if (!files) return;
+    const heard = meanwhile.get(id);
+    if (!files && !heard) return;
     for (const path of paths) {
       if (!isNews(path)) continue;
       const info = lstatSync(join(rootOf(id), path), { throwIfNoEntry: false });
-      if (info?.isFile()) files.set(path, stampOf(info));
-      else files.delete(path);
+      const stamp = info?.isFile() ? stampOf(info) : null;
+      if (files) mark(files, path, stamp);
+      heard?.set(path, stamp);
     }
   };
 
@@ -305,8 +321,8 @@ export function createChangeWatch(options: ChangeWatchOptions): ChangeWatch {
     },
     told,
     wrote(id, paths) {
-      if (known.has(id)) told(id, paths);
-      else if (hinted.has(id)) doubted.add(id);
+      if (!known.has(id) && hinted.has(id)) doubted.add(id);
+      told(id, paths);
       pushed.set(id, now().getTime());
       soon(id);
     },

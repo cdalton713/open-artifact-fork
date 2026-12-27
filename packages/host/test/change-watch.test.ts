@@ -6,7 +6,8 @@
 
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import fsPromises, { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
@@ -139,6 +140,41 @@ describe('the look for changes', () => {
     made.changed(A);
     await sleep(150);
     assert.equal(seen(), 0);
+  });
+
+  it('does not count what the catalog is told of while the folder is read, which went past it before', async (t) => {
+    const made = watch(ASKED_ONLY);
+    await opened(made, A);
+    const { lstat } = fsPromises;
+    let reach!: () => void;
+    let go!: () => void;
+    const reached = new Promise<void>((done) => (reach = done));
+    const going = new Promise<void>((done) => (go = done));
+    // The names of the folder's files are read by now.
+    t.mock.method(fsPromises, 'lstat', async (path: string) => {
+      reach();
+      await going;
+      return lstat(path);
+    });
+    syncBuiltinESMExports();
+    try {
+      made.changed(A);
+      await reached;
+      await put(A, 'project/b.html', 'pushed');
+      made.told(A, ['project/b.html']);
+    } finally {
+      go();
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    await sleep(150);
+    made.changed(A);
+    await sleep(150);
+    assert.equal(seen(), 0);
+    // It is looked at like any other from here on.
+    await put(A, 'project/b.html', 'and changed');
+    made.changed(A);
+    await until(() => seen() === 1, 'a change after it');
   });
 
   it('backs a push with a number since it, and gives its own to what was written beside it', async () => {
