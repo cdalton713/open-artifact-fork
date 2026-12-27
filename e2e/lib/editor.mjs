@@ -127,21 +127,28 @@ export async function clickOn(page, element, what = element) {
  */
 export const boardShown = (expression) => `((${expression}) && !document.querySelector('[data-wb-veil]'))`;
 
+/** Two frames drawn by the page (or 250 ms, in one that draws none). */
+const FRAMES = 'new Promise((done) => { setTimeout(done, 250); requestAnimationFrame(() => requestAnimationFrame(done)); })';
+
 /**
- * What `expression` gives (a place, a box) once two looks 50 ms apart agree. A menu opens and a board fits its view in
- * steps: a place read once can be another by the time of the press. What never rests is taken as it is after `ms`.
+ * What `read` gives (a place, a box, a camera) once two looks agree, 50 ms and two frames apart. A menu opens and a board
+ * fits its view in steps: a place read once can be another by the time of the press, and on a busy computer 50 ms can
+ * pass before a menu just added takes its first step. What never rests is taken as it is after `ms`.
  */
-export async function stillAt(page, expression, ms = 3000) {
+async function atRest(page, read, ms = 3000) {
   let was;
-  let now = JSON.stringify(await page.evaluate(expression));
+  let now = JSON.stringify(await read());
   const until = Date.now() + ms;
   do {
     was = now;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    now = JSON.stringify(await page.evaluate(expression));
+    await Promise.all([new Promise((resolve) => setTimeout(resolve, 50)), page.evaluate(FRAMES)]);
+    now = JSON.stringify(await read());
   } while (now !== was && Date.now() < until);
   return now === undefined ? undefined : JSON.parse(now);
 }
+
+/** What `expression` gives in the page, once it holds still (`atRest`). */
+export const stillAt = (page, expression, ms) => atRest(page, () => page.evaluate(expression), ms);
 
 /** Clicks the place `expression` gives (`[x, y]` in the window) once it holds still. */
 export const clickStill = async (page, expression, ...options) => page.click(...await stillAt(page, expression), ...options);
@@ -219,11 +226,12 @@ export async function pinchOver(page, control) {
 export async function checkCanvasPinch(page, control, camera) {
   const height = () => page.evaluate(`(${control}).getBoundingClientRect().height`);
   const initialHeight = await height();
-  const before = await camera();
+  // A canvas that just opened is at 0, 0 until it fits its slides.
+  const before = await atRest(page, camera);
   const { x, y } = await pinchOver(page, control);
   assert.equal(await page.evaluate('visualViewport.scale'), 1, `page zoomed over ${control}`);
   assert.ok(await until(async () => Math.abs((await camera()).zoom / before.zoom - 1.2) < 0.002), `canvas did not zoom over ${control}`);
-  const after = await camera();
+  const after = await atRest(page, camera);
   assert.equal(await height(), initialHeight, `control resized: ${control}`);
   assert.ok(await safariPinch(page, x, y, { to: 1 / 1.2, wheel: true }), `Safari pinch escaped ${control}`);
   assert.ok(await until(async () => Math.abs((await camera()).zoom / before.zoom - 1) < 0.002), `pinch and wheel zoomed twice over ${control}`);

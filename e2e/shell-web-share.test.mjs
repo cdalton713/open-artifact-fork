@@ -590,13 +590,9 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     // The panel closes, then the title menu's Delete, with the real mouse.
     await page.press('Escape');
     assert.ok(await page.waitFor(`!document.querySelector('[data-share-pop]')`, 4000));
-    const centre = sel => page.evaluate(`(() => { const r = (${sel}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-    const [x, y] = await centre(`document.querySelector('header [aria-label="Artifact options"]')`);
-    await page.click(x, y);
-    const item = `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === 'Delete')`;
-    assert.ok(await page.waitFor(item, 5000), 'the title menu');
-    const [dx, dy] = await centre(item);
-    await page.click(dx, dy);
+    await clickOn(page, `document.querySelector('header [aria-label="Artifact options"]')`, 'the title menu');
+    // The menu's last row: it moves by more than its height while the menu grows open.
+    await clickOn(page, `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === 'Delete')`, 'Delete');
     assert.ok(await page.waitFor(`document.querySelector('[data-delete-webshared]')`, 5000), await body(page));
     assert.ok((await text(page, '[data-delete-webshared]')).includes(url));
     assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('[data-delete-webshared]')).display`), 'block');

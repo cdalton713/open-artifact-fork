@@ -36,6 +36,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { zipFolder } from './lib/cloudflare.mjs';
+import { centerOf, clickOn } from './lib/host-page.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -67,17 +68,6 @@ function freePort() {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-/** The middle of the element `selector` (an expression) finds, scrolled into view; null when there is none. */
-const centerOf = selector => `(() => { const e = ${selector}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
-
-/** Click the element `selector` finds with the real mouse, once it is there. */
-async function clickOn(page, selector, what = selector) {
-  assert.ok(await page.waitFor(selector, 15000), `nothing to click: ${what}`);
-  const at = await page.evaluate(centerOf(selector));
-  assert.ok(at, `nothing to click: ${what}`);
-  await page.click(...at);
-}
 
 /** A button (or menu item, tab, link) by its text, in `scope`. */
 const byText = (text, scope = 'document') => `[...${scope}.querySelectorAll('button,[role=menuitem],[role=tab],a')].reverse().find(e => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getClientRects().length)`;

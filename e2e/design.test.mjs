@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { buttonNamed, checkCanvasPinch, checkFoldCard, chromeSkip, clickOn, editorSuite, middleOf, pinchOver, publish, safariPinch, settledMiddleOf, startWait, textIn, typeInto } from './lib/editor.mjs';
+import { buttonNamed, checkCanvasPinch, checkFoldCard, chromeSkip, clickOn, editorSuite, middleOf, pinchOver, publish, safariPinch, settledMiddleOf, startWait, stillAt, textIn, typeInto } from './lib/editor.mjs';
 import { launch, screenshots, findChrome, useBrowserPool } from './lib/browser.mjs';
 useBrowserPool();
 import { browserOff, copyFixture, fixtures, install, removeTmp, repoRoot, skipFor, tmpDir, typePath, target } from './lib/target.mjs';
@@ -11020,7 +11020,8 @@ function marksKit(shell, root) {
     zoom: name => shell.evaluate(`(() => { const f = ${board(name)}; return f.getBoundingClientRect().width / f.offsetWidth; })()`),
     /** The box of an element's words on an artboard, its pixels. */
     wordsOf: (name, sel) => shell.evaluate(`(() => { const d = ${board(name)}.contentDocument; const range = d.createRange(); range.selectNodeContents(d.querySelector(${JSON.stringify(sel)})); const r = range.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`),
-    centre: el => shell.evaluate(`(() => { const o = ${FRAME}.getBoundingClientRect(); const r = (${el}).getBoundingClientRect(); return [o.left + r.left + r.width / 2, o.top + r.top + r.height / 2]; })()`),
+    /** Once it holds still: a comment's card moves to its place as it opens and grows. */
+    centre: el => stillAt(shell, `(() => { const o = ${FRAME}.getBoundingClientRect(); const r = (${el}).getBoundingClientRect(); return [o.left + r.left + r.width / 2, o.top + r.top + r.height / 2]; })()`),
     clickOn: async el => {
       assert.ok(await shell.waitFor(`!!(${el})`, 4000), `nothing to click: ${el.slice(0, 160)}`);
       await shell.click(...await k.centre(el));

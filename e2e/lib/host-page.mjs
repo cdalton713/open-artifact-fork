@@ -1,16 +1,17 @@
 // Driving a cloud host's pages in Chrome the way a person does (the real mouse and keyboard), and looking inside the
 // framed artifact page on its own content origin. The same moves as `e2e/host.test.mjs`, for the hosts' other tests.
 import assert from 'node:assert/strict';
+import { stillAt } from './editor.mjs';
 import { until } from './http.mjs';
 
 /** The middle of the element `selector` (an expression) finds, scrolled into view; null when there is none. */
 export const centerOf = selector =>
   `(() => { const e = ${selector}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
 
-/** Click the element `selector` finds with the real mouse, once it is there and enabled. */
+/** Click the element `selector` finds with the real mouse, once it is there, enabled and still (a menu opens in steps). */
 export async function clickOn(page, selector, what = selector) {
   assert.ok(await page.waitFor(`(e => !!e && !e.disabled)(${selector})`, 15000), `nothing to click: ${what}`);
-  const at = await page.evaluate(centerOf(selector));
+  const at = await stillAt(page, centerOf(selector));
   assert.ok(at, `nothing to click: ${what}`);
   await page.click(...at);
 }

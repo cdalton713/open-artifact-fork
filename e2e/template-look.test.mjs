@@ -22,6 +22,7 @@ import { promisify } from 'node:util';
 import { after, before, describe, it } from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { stillAt } from './lib/editor.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
@@ -83,11 +84,13 @@ describe("the daemon's home page: a quick look at templates", { skip: skip() }, 
   const ctx = {};
   const CARDS = '[data-testid=template-card]';
   const card = slug => `[data-gallery-card="${slug}@decks"]`;
-  const at = (page, selector, fx = 0.5, fy = 0.5) =>
-    page.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width * ${fx}, r.y + r.height * ${fy}]; })()`);
+  const place = (selector, fx = 0.5, fy = 0.5) =>
+    `(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width * ${fx}, r.y + r.height * ${fy}]; })()`;
+  const at = (page, ...where) => page.evaluate(place(...where));
+  /** Clicks once it holds still: a dialog opens in steps. */
   const click = async (page, selector) => {
     assert.ok(await page.waitFor(`!!document.querySelector(${JSON.stringify(selector)})`, 10000), `nothing matches ${selector}`);
-    await page.click(...(await at(page, selector)));
+    await page.click(...(await stillAt(page, place(selector))));
   };
   /** What Quick look shows: the template and its page, once the picture shown is that page's. */
   const LOOK = "(() => { const d = document.querySelector('[data-look]'); return d ? `${d.dataset.look.split('@')[0]} ${d.querySelector('[data-at]').dataset.at}` : null; })()";
