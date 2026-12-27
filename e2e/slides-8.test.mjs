@@ -779,6 +779,8 @@ describe('slides shows, live artifacts and saving', { skip: skipFor('slides') ||
       await answerSaves(page, `(send, n) => n === 1 ? send().then(() => { throw new TypeError('Failed to fetch'); }) : send()`);
       await retype(page, '0', 'First words');
       assert.ok(await until(() => read('one').includes('First words')), read('one'));
+      // The words are on disk before the page hears that the answer is lost. Its notice then takes a row above the slide, which moves the text down.
+      assert.ok(await page.waitFor(`[...document.querySelectorAll('[role="status"]')].some(el => el.textContent.includes('The server is unreachable'))`, 5000), 'nothing says that the save failed');
       await retype(page, '1', 'Last words');
       assert.ok(await until(() => read('one').includes('First words') && read('one').includes('Last words'), 15_000), read('one'));
       assert.ok(await page.waitFor(`window.saves >= 2`));

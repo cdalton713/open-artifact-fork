@@ -336,26 +336,27 @@ describe('slides objects on the stage', { skip: skipFor('slides') || browserOff 
 
   for (const [size, keys] of [['at the fitted size', []], ['on a smaller slide', ['-', '-', '-']], ['on a larger slide', ['=', '=', '=']]]) {
     it(`keeps the element and the pointer together ${size}: by a corner, from the middle and as a whole`, async t => {
-      const d = await deck(t, { start: box(600, 440, 300, 200) });
+      // Well inside the larger slide's view: a corner held near its edge scrolls the stage, and sizes on, for as long as the drag lasts.
+      const d = await deck(t, { start: box(300, 440, 300, 200) });
       for (const key of keys) { await d.command(key); await pause(80); }
       await pause(250);
       const scale = await d.zoom() / 100;
       await d.select('0');
       await d.mouse.drag(await d.middle(handle('se')), 30, 20);
       await d.saved('start', html => !html.includes('width:300px'));
-      assert.ok(near(await d.boxOf('0'), [600, 440, 300 + 30 / scale, 200 + 20 / scale], 2), `${scale}: ${await d.boxOf('0')}`);
+      assert.ok(near(await d.boxOf('0'), [300, 440, 300 + 30 / scale, 200 + 20 / scale], 2), `${scale}: ${await d.boxOf('0')}`);
       await d.command('z');
       await d.saved('start', html => html.includes('width:300px'));
       await d.mouse.drag(await d.middle(handle('se')), 30, 20, { alt: true });
       await d.saved('start', html => !html.includes('width:300px'));
       const [x, y, width, height] = await d.boxOf('0');
-      assert.ok(near([x + width / 2, y + height / 2, width, height], [750, 540, 300 + 60 / scale, 200 + 40 / scale], 2), `${scale}: ${[x, y, width, height]}`);
+      assert.ok(near([x + width / 2, y + height / 2, width, height], [450, 540, 300 + 60 / scale, 200 + 40 / scale], 2), `${scale}: ${[x, y, width, height]}`);
       await d.command('z');
       await d.saved('start', html => html.includes('width:300px'));
       const from = await d.middle(node('0'));
       await d.mouse.drag([from[0] - 10, from[1]], 40, 30);
-      await d.saved('start', html => !html.includes('left:600px'));
-      assert.ok(near((await d.boxOf('0')).slice(0, 2), [600 + 40 / scale, 440 + 30 / scale], 2), `${scale}: ${await d.boxOf('0')}`);
+      await d.saved('start', html => !html.includes('left:300px'));
+      assert.ok(near((await d.boxOf('0')).slice(0, 2), [300 + 40 / scale, 440 + 30 / scale], 2), `${scale}: ${await d.boxOf('0')}`);
       assert.deepEqual(await crashes(d.page), []);
     });
   }
