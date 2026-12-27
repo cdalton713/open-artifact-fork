@@ -26,13 +26,15 @@ export const SETTINGS_ROUTES = Object.freeze({
   // The add-a-source steps' third way: the connectors and their tools a source can bind (it starts the connectors).
   'media.tools': 'POST',
   // Settings → Send targets: the services a doc can be sent to (`SEND_LIBRARY_ROUTES` in the protocol). The writes, the
-  // test and signing in are the person's: refused from inside an agent's session. The sends themselves are the Shell's.
+  // test, signing in and letting agents send there are the person's: refused from inside an agent's session. The sends
+  // themselves are the Shell's.
   'send.list': 'GET',
   'send.set': 'POST',
   'send.remove': 'POST',
   'send.test': 'POST',
   'send.signin': 'POST',
   'send.signout': 'POST',
+  'send.agent': 'POST',
   'grants.list': 'GET',
   'grants.revoke': 'POST',
   'usage.summary': 'GET',

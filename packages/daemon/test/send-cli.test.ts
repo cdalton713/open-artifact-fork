@@ -133,7 +133,7 @@ test('a send that fails says why and what to do, and ends with 1', async () => {
 
 test("inside an agent's session: the targets are the person's; a send too, until they allow it", async () => {
   const env = { CLAUDECODE: '1' };
-  for (const args of [['add', 'x', '--provider', 'wechat'], ['set', 'blog', '--label', 'x'], ['test', 'blog'], ['signin', 'blog'], ['signout', 'blog'], ['remove', 'blog']]) {
+  for (const args of [['add', 'x', '--provider', 'wechat'], ['set', 'blog', '--label', 'x'], ['test', 'blog'], ['signin', 'blog'], ['signout', 'blog'], ['remove', 'blog'], ['set', 'blog', '--agent-may-send', 'on']]) {
     const run = await cli(['send', 'targets', ...args], { env });
     assert.equal(run.code, 1, args.join(' '));
     assert.match(run.stderr, /Only the person can do this/);
@@ -141,6 +141,17 @@ test("inside an agent's session: the targets are the person's; a send too, until
   const refused = await cli(['send', letter, '--to', 'blog'], { env });
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /Sending an artifact to another service/);
+  // The person lets agents send to this one, and takes it back; the rest of the target stays as it was.
+  const before = kept().blog;
+  assert.match((await good(['send', 'targets', 'set', 'blog', '--agent-may-send', 'on'])).stdout, /An agent may send there when you ask it to\..*--agent-may-send off$/m);
+  assert.deepEqual(kept().blog, { ...before, agentMaySend: true });
+  assert.equal((await cli(['send', letter, '--to', 'blog'], { env })).code, 0);
+  await good(['send', 'targets', 'set', 'blog', '--label', 'My blog']);
+  assert.equal(kept().blog.agentMaySend, true);
+  assert.match((await good(['send', 'targets', 'set', 'blog', '--agent-may-send', 'off'])).stdout, /Only you send there\..*--agent-may-send on$/m);
+  assert.deepEqual(kept().blog, before);
+  assert.equal((await cli(['send', letter, '--to', 'blog'], { env })).code, 1);
+  assert.equal((await cli(['send', 'targets', 'set', 'blog', '--agent-may-send', 'maybe'])).code, 1);
   assert.equal((await cli(['send', letter], { env })).code, 0, 'where it can go may be read');
   // A draft in the person's own account needs no more than their request: the command goes on to the service itself.
   await good(['send', 'targets', 'add', 'mp', '--provider', 'wechat', '--set', 'appId=wx1', '--set', 'apiBase=http://127.0.0.1:9', '--secret-stdin'], { stdin: 'wechat-secret-0123456789' });

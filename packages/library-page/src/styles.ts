@@ -690,6 +690,7 @@ ${START_FORM_CSS}
 .oa-set-form-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
 .oa-set-push{margin-right:auto}
 .oa-set-well{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:10px;background:var(--oa-page-hover-bg)}
+.oa-set-switch-line{flex-direction:row;align-items:center;gap:12px;align-self:stretch}
 .oa-set-site .oa-set-row-control{gap:8px}
 .oa-set-approval{flex:1 1 100%;margin-top:6px}
 .oa-set-approval-code{align-self:flex-start;padding:4px 10px;border-radius:8px;background:var(--oa-page-bg);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:18px;font-weight:500;letter-spacing:.08em;line-height:28px}

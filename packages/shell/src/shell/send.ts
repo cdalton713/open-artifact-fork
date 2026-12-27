@@ -56,7 +56,7 @@ export interface SendState {
   /** Why the last try did not start, by the target's name: a check here, or the daemon's refusal. */
   errors: Readonly<Record<string, SendError>>;
   /** What runs now, by the target's name. */
-  busy: Readonly<Record<string, 'start' | 'cancel' | 'upload' | 'signin'>>;
+  busy: Readonly<Record<string, 'start' | 'cancel' | 'upload' | 'signin' | 'agent'>>;
   /** The address of a sign-in under way, by the target's name. */
   signIns: Readonly<Record<string, string>>;
 }

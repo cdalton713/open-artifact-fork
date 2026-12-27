@@ -156,7 +156,6 @@ import {
   type DeviceConsentUnit,
   MEDIA_LIBRARY_ROUTES,
   SEND_LIBRARY_ROUTES,
-  sendsDraftOnly,
   type SendErrorCode,
   type SendLibraryEvent,
   type SendNowhere,
@@ -281,7 +280,7 @@ import { mergeFiles } from './replica/merge/index.ts';
 import { ReplicaTriggers } from './replica-triggers.ts';
 import { conflictAnswersOf } from './replica-text.ts';
 import type { Replicas } from './replica/types.ts';
-import { agentMay, type PersonAct } from './agent-session.ts';
+import { agentMay, agentMaySend, agentSendsTo, type PersonAct } from './agent-session.ts';
 import { loadSettings, saveSettings, saveSharingSettings, type SharingPatch } from './settings.ts';
 import { ArtifactStore, sessionKeyOf, userEditsAfter, type StoreChange } from './store.ts';
 import { FolderShares, checkedSource } from './folder-shares.ts';
@@ -1096,6 +1095,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       port: () => this.port,
       emit: (event) => this.libraryEvent(event),
       log,
+      agent: (target) => agentSendsTo(target, loadSettings(this.preset)),
       taskEnded: (typeId, body) => this.taskEnded(typeId, body),
     });
     // What was sent of an artifact outlives its move to the trash, and goes once it is in neither place.
@@ -4967,10 +4967,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
 
   /**
    * `send.*` (`SEND_LIBRARY_ROUTES`): the places artifacts are sent to, and the sends. Only from the command line or
-   * this daemon's own pages. Setting a place up, testing it and signing in to it are refused to an agent's session at
-   * every access level; a send is delegated as sharing is, and always where it only makes a draft. `send.callback` is
-   * another site sending the person's browser back: what lets it in is its one-time `state`
-   * ({@link SendService.callback}), on this computer's own address only.
+   * this daemon's own pages. Setting a place up, testing it, signing in to it and letting agents send there are refused
+   * to an agent's session at every access level; a send is delegated by {@link agentSendsTo}. `send.callback` is another
+   * site sending the person's browser back: what lets it in is its one-time `state` ({@link SendService.callback}), on
+   * this computer's own address only.
    */
   private async sendCall(req: IncomingMessage, res: ServerResponse, name: string, url: URL, get: boolean): Promise<void> {
     const S = SEND_LIBRARY_ROUTES;
@@ -4983,16 +4983,16 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     if (from) return refuse(from);
     const reads: string[] = [S.sendList, S.sendFacts, S.sendPicture, S.sendRun];
     if (reads.includes(name) !== get) throw new OpenArtifactsError('invalid_argument', `${name} is a ${get ? 'write (POST)' : 'read (GET)'}.`, { status: 405 });
-    const setup: string[] = [S.sendSet, S.sendRemove, S.sendTest, S.sendSignIn, S.sendSignOut];
+    const setup: string[] = [S.sendSet, S.sendRemove, S.sendTest, S.sendSignIn, S.sendSignOut, S.sendAgent];
     if (setup.includes(name) && this.agentDenied(req, 'send-targets')) {
-      return refuse(personDecides('Adding, changing, removing and testing send targets, and signing in to them, are', 'settings', 'do it in Settings → Send targets on the home page, or with open-artifacts send targets in their own terminal'));
+      return refuse(personDecides('Adding, changing, removing and testing send targets, signing in to them, and letting agents send there, are', 'settings', 'do it in Settings → Send targets on the home page, or with open-artifacts send targets in their own terminal'));
     }
-    // An agent the person has not let share: it may still make a draft in their own account, so the target decides.
-    const denied = this.agentDenied(req, 'send');
-    const theirs = (): string => personDecides('Sending an artifact to another service is', 'sharing', 'send it from the Export page of its Share panel, or with open-artifacts send in their own terminal');
-    if (name === S.sendUpload && denied) return refuse(theirs());
+    const theirs = (): string => personDecides('Sending an artifact there is', 'sharing', 'send it from the Export page of its Share panel or with open-artifacts send in their own terminal, or turn on “Let agents send here” on that page');
+    // An agent gives a picture as a file, so this is only for one the person lets share.
+    if (name === S.sendUpload && this.agentDenied(req, 'send')) return refuse(theirs());
+    const agent = !!req.headers['x-open-artifacts-agent'];
     const permit = (target: SendTargetConfig): void => {
-      if (denied && !sendsDraftOnly(target)) throw new SendFailure('not_granted', theirs());
+      if (agent && !agentMaySend(target, loadSettings(this.preset))) throw new SendFailure('not_granted', theirs());
     };
     if (name === S.sendSignIn && this.ownerRequests.has(req)) {
       return refuse('Sign in on the computer Open Artifacts runs on: the service sends the browser back to that computer’s own address.');
@@ -5014,8 +5014,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           return sendJson(res, 200, await this.send.list());
         case S.sendSet:
         case S.sendRemove:
-        case S.sendSignOut: {
-          const { list, said } = await (name === S.sendSet ? this.send.set(body) : name === S.sendRemove ? this.send.remove(body) : this.send.signOut(body));
+        case S.sendSignOut:
+        case S.sendAgent: {
+          const { list, said } = await (name === S.sendSet ? this.send.set(body) : name === S.sendRemove ? this.send.remove(body) : name === S.sendAgent ? this.send.allowAgent(body) : this.send.signOut(body));
           this.log(`audit: ${said}, asked by ${by()}`);
           return sendJson(res, 200, list);
         }
@@ -5634,6 +5635,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case R.sendTest:
       case R.sendSignIn:
       case R.sendSignOut:
+      case R.sendAgent:
       case R.sendCallback:
       case R.sendFacts:
       case R.sendPicture:

@@ -3,10 +3,11 @@
  * source it records), the types allowed as a whole (each can be taken back), and the limits (calls per artifact per
  * hour, output tokens per answer).
  */
-import { AGENT_ACCESS, agentAccessOf, OWNER_SIGN_OUT_PATH, type AgentAccess, type LibraryAccessStatus, type SitesView } from '@openartifactsai/protocol';
+import { AGENT_ACCESS, agentAccessOf, OWNER_SIGN_OUT_PATH, type AgentAccess, type LibraryAccessStatus, type SendListResponse, type SitesView } from '@openartifactsai/protocol';
 import type { GrantsListResponse, GrantsRevokeRequest, ModelsListResponse, TypesResponse } from '@openartifactsai/protocol';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { alwaysAllowOf, alwaysAllowRequest, alwaysSourceOf, limitsRequestOf, typeAllowancesOf, type LimitsDraft } from './logic/access.ts';
+import { sendTargetTitle, sendText } from './logic/send-targets.ts';
 import { sourceLabelOf, sourceOptions, typeNameOf } from './logic/usage.ts';
 import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSelect, SettingsSwitch } from './primitives.tsx';
 import { CopyBlock, errorText, Loading, type Read, Tag, useRead, useSettings } from './shared.tsx';
@@ -21,6 +22,7 @@ function withCommand(text: string, command: string): ReactNode {
 function AgentAccess({ current }: { current: Read<LibraryAccessStatus> }) {
   const { api, t } = useSettings();
   const sites = useRead<SitesView>('sites');
+  const sends = useRead<SendListResponse>('send.list');
   const [choice, choose] = useState<AgentAccess | null>(null);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState('');
@@ -45,8 +47,9 @@ function AgentAccess({ current }: { current: Read<LibraryAccessStatus> }) {
     if (choice === saved) choose(null);
   }, [saved, choice]);
   const labels = { protected: t('agentProtected'), sharing: t('agentSharing'), full: t('agentFull') };
-  // In protected mode a site the person allowed by itself still takes an agent's publish: say which.
+  // In protected mode a site or a send target the person allowed by itself still takes what an agent sends: say which.
   const allowed = (sites.data?.sites ?? []).filter((site) => site.agentMayPublish).map((site) => site.name);
+  const sendsTo = (sends.data?.targets ?? []).filter((target) => target.agent === 'allowed').map((target) => sendText(sendTargetTitle(target), t));
   const failed = error || current.error;
   return (
     <SettingsGroup title={t('agentPermissions')}>
@@ -61,6 +64,7 @@ function AgentAccess({ current }: { current: Read<LibraryAccessStatus> }) {
                 {t(level === 'full' ? 'agentFullHint' : level === 'sharing' ? 'agentSharingHint' : 'agentProtectedHint')}
               </SettingsNote>
               {level === 'protected' && allowed.length > 0 && <SettingsNote>{t('agentSitesAllowed', { sites: allowed.join(', ') })}</SettingsNote>}
+              {level === 'protected' && sendsTo.length > 0 && <SettingsNote data-testid="agent-sends">{t('agentSendsAllowed', { targets: sendsTo.join(', ') })}</SettingsNote>}
               {changed && status !== 'saved' && (
                 <div className="oa-set-form-actions">
                   <span className="oa-set-hint oa-set-push">{t('agentUnsaved', { level: labels[saved ?? 'protected'] })}</span>

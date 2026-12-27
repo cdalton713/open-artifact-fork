@@ -74,7 +74,7 @@ export function startNode(args, env, cwd = repoRoot) {
 /**
  * A daemon from source with its homes in `root`, working in `work`, with these `settings` and environment. `command`
  * runs the command line as the person does (what `input` says goes to its standard input) and answers what it printed;
- * one that fails is an error. `adopt` puts a folder in its library and answers the artifact's id.
+ * one that fails is an error, unless it is `refused`: then one that works is. `adopt` puts a folder in its library and answers the artifact's id.
  */
 export async function startDocsDaemon({ root, work, settings = {}, env: more = {} }) {
   const at = name => path.join(root, name);
@@ -95,11 +95,11 @@ export async function startDocsDaemon({ root, work, settings = {}, env: more = {
   Object.assign(env, more);
   const daemon = startNode([CLI, 'daemon', 'run', '--port', String(await freePort())], env, work);
   assert.ok(await until(() => fs.existsSync(path.join(at('home'), 'daemon.json')), 30000), `the daemon did not start:\n${daemon.log}`);
-  const command = async (args, input) => {
+  const command = async (args, input, { refused = false } = {}) => {
     const child = startNode([CLI, ...args], env, work);
     child.stdin.end(input ?? '');
     const code = await new Promise(resolve => child.once('close', resolve));
-    assert.equal(code, 0, `${args.join(' ')}: ${child.log}`);
+    assert.equal(code === 0, !refused, `${args.join(' ')}: ${child.log}`);
     return child.log;
   };
   return {

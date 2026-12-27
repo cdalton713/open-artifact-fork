@@ -95,6 +95,8 @@ describe('Grok Bot plugin: the ZIP, and its command line through npx', { skip },
     ctx.zip = path.join(root, GROK_BOT_ZIP_NAME);
     await writeGrokBotZip(BUILT, ctx.zip);
     ctx.registry = await startRegistry(packRuntime(tmpDir('grok-bot-npm')));
+    const prefix = path.join(root, 'npm-prefix');
+    fs.mkdirSync(path.join(prefix, 'lib'), { recursive: true });
     const env = { ...process.env };
     for (const name of Object.keys(env)) if (/^(OPEN_ARTIFACTS?_|CURSOR_|CLAUDE|CODEX)/.test(name) || /^npm_/i.test(name) || name.startsWith('NODE_')) delete env[name];
     for (const variable of agentVariables([path.join(repoRoot, 'packages', 'daemon', 'harnesses')]).keys()) delete env[variable];
@@ -105,6 +107,8 @@ describe('Grok Bot plugin: the ZIP, and its command line through npx', { skip },
       npm_config_registry: ctx.registry.url,
       npm_config_cache: path.join(root, 'npm-cache'),
       npm_config_update_notifier: 'false',
+      // A copy installed for the whole computer would be run instead of the one npx downloads here.
+      npm_config_prefix: prefix,
       OPEN_ARTIFACTS_HOME: ctx.home,
       OPEN_ARTIFACTS_HOME_WORKSPACE: ctx.workspace,
       OPEN_ARTIFACTS_MACHINE_POLICY: path.join(root, 'no-policy.json'),

@@ -403,6 +403,7 @@ export function sendActions(api: Pick<SettingsApi, 'call'>) {
     test: (body: SendTestRequest) => api.call<SendTestResult>(SEND_LIBRARY_ROUTES.sendTest, { body }),
     signIn: (name: string) => api.call<SendSignInResponse>(SEND_LIBRARY_ROUTES.sendSignIn, { body: { name } }),
     signOut: (name: string) => api.call<SendListResponse>(SEND_LIBRARY_ROUTES.sendSignOut, { body: { name } }),
+    letAgents: (name: string, allowed: boolean) => api.call<SendListResponse>(SEND_LIBRARY_ROUTES.sendAgent, { body: { name, allowed } }),
   };
 }
 

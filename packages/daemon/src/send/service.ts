@@ -21,6 +21,8 @@ import {
   sendLength,
   sendProviderOf,
   startFileName,
+  type SendAgentLeave,
+  type SendAgentRequest,
   type SendCommandDescription,
   type SendDocFacts,
   type SendError,
@@ -103,6 +105,8 @@ export interface SendServiceOptions {
   port(): number;
   emit(event: SendLibraryEvent): void;
   log(line: string): void;
+  /** Whether an agent may send to a target now, for the lists. */
+  agent?(target: SendTargetConfig): SendAgentLeave;
   /** The end of an agent's send that answered `{task, pending: true}`. */
   taskEnded?(typeId: string, body: TypeApiTask): void;
   env?: NodeJS.ProcessEnv;
@@ -229,6 +233,16 @@ export class SendService {
     this.#described.delete(name);
     this.#changed();
     return { list: await this.list(), said: `removed the send target ${name}` };
+  }
+
+  /** Lets agents send to a target when the person asks them to, or takes that back. A send that runs goes on. */
+  async allowAgent(request: Partial<SendAgentRequest>): Promise<{ list: SendListResponse; said: string }> {
+    const { name, target } = this.#existing(request.name);
+    if (typeof request.allowed !== 'boolean') throw invalid('allowed: true or false.');
+    const { agentMaySend: _, ...rest } = target;
+    writeSendTarget(name, { ...rest, ...(request.allowed ? { agentMaySend: true } : {}) }, this.#o.files?.targets);
+    this.#changed();
+    return { list: await this.list(), said: `agents ${request.allowed ? 'may' : 'may not'} send to the send target ${name}` };
   }
 
   /** Whether a target works, saved or as a form has it now. */
@@ -721,7 +735,7 @@ export class SendService {
     if (config.command) problem ??= described?.problem ?? (description ? undefined : 'Its program has not said yet what it takes.');
     const signIn = provider?.signIn ? { ...this.#tokens.state(name), callback: this.#callback(provider) } : undefined;
     if (signIn && signIn.state !== 'in') problem ??= signIn.state === 'out' ? 'Not signed in.' : 'The sign-in has ended.';
-    const view = sendTargetView(name, config, { ...info, label: config.label ?? info.label }, { ...(signIn ? { signIn } : {}), ...(problem ? { problem } : {}) }, this.#env);
+    const view = sendTargetView(name, config, { ...info, label: config.label ?? info.label }, { ...(signIn ? { signIn } : {}), ...(problem ? { problem } : {}), agent: this.#o.agent?.(config) }, this.#env);
     return { config, provider, view, secrets };
   }
 

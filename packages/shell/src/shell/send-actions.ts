@@ -254,6 +254,21 @@ export async function signInSend(name: string): Promise<void> {
   }
 }
 
+/** Lets agents send to a target when the person asks them to, or takes that back. */
+export async function letAgentsSend(name: string, allowed: boolean): Promise<void> {
+  if (send().busy[name]) return;
+  setBusy(name, 'agent');
+  try {
+    const { targets } = await api.sendAgent(name, allowed);
+    const agent = targets.find((target) => target.name === name)?.agent;
+    update((state) => withoutError({ ...state, targets: state.targets?.map((target) => (target.name === name && agent ? { ...target, agent } : target)) ?? null }, name));
+  } catch (error) {
+    setError(name, failureOf(error));
+  } finally {
+    setBusy(name, undefined);
+  }
+}
+
 /**
  * Opens Settings at "Send targets", in a tab of its own: the form here stays as it is. With `service`, on the steps that
  * set up a target there.

@@ -61,6 +61,24 @@ test('a change keeps the secret it leaves out, and drops it when it would go som
   assert.ok(!relabelled.said.includes(SECRET) && !relabelled.said.includes('TAIL'), relabelled.said);
 });
 
+test('letting agents send stays through a change of the same account or program, and goes with another one', () => {
+  const google: SendTargetConfig = { provider: 'google', settings: { clientId: 'a' }, secrets: { clientSecret: SECRET } };
+  const blog: SendTargetConfig = { command: ['node', 'a.mjs'] };
+  const config = { targets: { g: { ...google, agentMaySend: true }, blog: { ...blog, agentMaySend: true }, off: google } };
+  const kept = applySendSet(config, { name: 'g', target: { ...google, label: 'Mine' } });
+  assert.equal(kept.target.agentMaySend, true);
+  assert.doesNotMatch(kept.said, /agents/);
+  assert.equal(applySendSet(config, { name: 'blog', target: { ...blog, settings: { folder: 'x' } } }).target.agentMaySend, true);
+  for (const [name, target] of [['g', { ...google, settings: { clientId: 'b' } }], ['g', { provider: 'feishu', settings: { appId: 'a' } }], ['blog', { command: ['node', 'b.mjs'] }]] as const) {
+    const moved = applySendSet(config, { name, target: target as SendTargetConfig });
+    assert.equal('agentMaySend' in moved.target, false, JSON.stringify(target));
+    assert.match(moved.said, /agents may no longer send there/);
+  }
+  // A change of a target says nothing of it: that is a request of its own.
+  assert.equal('agentMaySend' in applySendSet(config, { name: 'off', target: { ...google, agentMaySend: true } }).target, false);
+  assert.equal('agentMaySend' in applySendSet(config, { name: 'new', target: { ...google, agentMaySend: true } }).target, false);
+});
+
 test('a target that cannot be is refused, by name or by what it lacks', () => {
   const config = { targets: { mp: wechat() } };
   assert.throws(() => applySendSet(config, { name: 'mp', target: wechat(), add: true }), code('conflict'));

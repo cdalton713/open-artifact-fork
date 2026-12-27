@@ -506,6 +506,20 @@ describe('the calls behind it', () => {
     assert.deepEqual([sendErrorWords(error, { target: 'Google Docs', provider: 'google' }), state().signIns], [{ text: t('sendSignInHere') }, {}]);
   });
 
+  it('lets agents send to one target from its page, and says why when that is refused', async () => {
+    open();
+    const with_ = (agent: SendTargetView['agent']): SendTargetView[] => [{ ...WECHAT, agent: 'draft' }, { ...GOOGLE, agent }];
+    answers = (route) => ({ body: route === 'send.agent' ? { targets: with_('allowed'), providers: [] } : answer({}, { targets: with_('refused') }) });
+    await actions.loadSend();
+    const agentOf = (name: string): SendTargetView['agent'] => state().targets?.find((target) => target.name === name)?.agent;
+    await actions.letAgentsSend('google', true);
+    assert.deepEqual(calls.at(-1), { route: 'send.agent', query: calls.at(-1)!.query, body: { name: 'google', allowed: true } });
+    assert.deepEqual([agentOf('google'), agentOf('mp'), state().busy], ['allowed', 'draft', {}]);
+    answers = () => ({ status: 403, body: { code: 'not_granted', message: 'Not from here.' } });
+    await actions.letAgentsSend('google', false);
+    assert.deepEqual([agentOf('google'), state().errors.google?.message], ['allowed', 'Not from here.']);
+  });
+
   it('asks about a send whose events do not come, and says that it may have arrived when nobody knows', async (context) => {
     context.mock.timers.enable({ apis: ['setTimeout'] });
     open();

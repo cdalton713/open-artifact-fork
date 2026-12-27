@@ -1,7 +1,7 @@
 /**
  * Settings → Send targets: the services a doc can be sent to from its Export page. One row per target (its service, how
  * it stands, its secrets by their last four characters or their variable, the callback address to register while it is
- * not signed in), with Sign in or out, Test, Edit and Remove; and the add-a-target steps: first where to (a service, or
+ * not signed in), with Sign in or out, Test, Edit, Remove and whether agents may send there; and the add-a-target steps: first where to (a service, or
  * a program of the person's own), then its settings, drawn from what the service asks for, with where its keys are
  * found, Test (unsaved) and Save. The bodies, the checks and the words for a failure are logic/send-targets.ts; a
  * secret leaves only in a `send.set` or `send.test` body, and none comes back.
@@ -48,7 +48,7 @@ import {
   type SendDraftProblem,
   type SendTargetDraft,
 } from './logic/send-targets.ts';
-import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSelect } from './primitives.tsx';
+import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSelect, SettingsSwitch } from './primitives.tsx';
 import { CopyBlock, errorCode, errorText, Loading, useRead, useSettings } from './shared.tsx';
 import { Field } from './SourceForm.tsx';
 import { ServiceLogo } from '../service-logo.tsx';
@@ -151,7 +151,8 @@ export function SendTargetsView({ list, reload, loadError = '', start }: SendTar
 export function SendTargetRow({ target, list, reload, onEdit, onRemove }: { target: SendTargetView; list: SendListResponse; reload(): void; onEdit(): void; onRemove(): void }) {
   const { api, t } = useSettings();
   const calls = sendActions(api);
-  const [busy, setBusy] = useState<'test' | 'signin' | 'signout' | null>(null);
+  const [busy, setBusy] = useState<'test' | 'signin' | 'signout' | 'agent' | null>(null);
+  const agentId = useId();
   const [result, setResult] = useState<SendTestResult | null>(null);
   const [error, setError] = useState('');
   // The address of a sign-in under way: shown until the list says the person is signed in.
@@ -166,7 +167,7 @@ export function SendTargetRow({ target, list, reload, onEdit, onRemove }: { targ
     if (signedIn) setWaiting('');
   }, [signedIn]);
 
-  const run = async (what: 'test' | 'signin' | 'signout', call: () => Promise<void>, failed: (said: string, error: unknown) => string) => {
+  const run = async (what: 'test' | 'signin' | 'signout' | 'agent', call: () => Promise<void>, failed: (said: string, error: unknown) => string) => {
     if (busy) return;
     setBusy(what);
     setResult(null);
@@ -195,6 +196,8 @@ export function SendTargetRow({ target, list, reload, onEdit, onRemove }: { targ
       },
     );
   const signOut = () => run('signout', async () => void (await calls.signOut(target.name), reload()), (said) => t('sendCouldNotChange', { error: said }));
+
+  const letAgents = (allowed: boolean) => run('agent', async () => void (await calls.letAgents(target.name, allowed), reload()), (said) => t('sendCouldNotChange', { error: said }));
 
   return (
     <SettingsRow
@@ -244,6 +247,20 @@ export function SendTargetRow({ target, list, reload, onEdit, onRemove }: { targ
               <SettingsButton variant="quiet" onClick={() => setWaiting('')}>
                 {t('dialog.cancel')}
               </SettingsButton>
+            </div>
+          )}
+          {/* A send that only makes a draft is an agent's anyway: nothing to say yes to. */}
+          {target.agent && target.agent !== 'draft' && (
+            <div className="oa-set-well oa-set-switch-line" data-send-agent={target.agent}>
+              <span className="oa-set-row-text">
+                <span className="oa-set-field-label" id={`${agentId}-label`}>
+                  {t('sendAgent')}
+                </span>
+                <span className="oa-set-hint" id={`${agentId}-hint`}>
+                  {t(target.agent === 'access' ? 'sendAgentAccess' : 'sendAgentHint')}
+                </span>
+              </span>
+              <SettingsSwitch checked={target.agent !== 'refused'} disabled={!!busy || target.agent === 'access'} aria-labelledby={`${agentId}-label`} aria-describedby={`${agentId}-hint`} onChange={(allowed) => void letAgents(allowed)} />
             </div>
           )}
           <TestOutcome result={result} title={title} provider={target.provider} />

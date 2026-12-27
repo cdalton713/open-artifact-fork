@@ -226,7 +226,7 @@ function mediaError(failure: MediaFailure, notRun: boolean): ToolCallResult {
 const SEND_EXPORT_MS = 5 * 60_000;
 const sendSetup = (): string => `${personStep('settings', 'add a place to send to', 'The person adds a place in Settings → Send targets on the home page, or with open-artifacts send targets add.')} Its keys are never yours to ask for.`;
 const sendFromPanel = (): string =>
-  `Artifact {action: "open", url, panel: "export"} opens the Export page, where the person sends it.${oursOnly(' An agent sends it itself once the person has chosen Allow sharing or Full access in Settings → Access & limits → Agent permissions.') ?? ''}`;
+  `Artifact {action: "open", url, panel: "export"} opens the Export page. On that target's page there the person sends it, or turns on "Let agents send here" once, and then you send it when they ask. Say so in one line. Turning it on is theirs, never yours.${oursOnly(' It is in Settings → Send targets too; Allow sharing or Full access in Settings → Access & limits → Agent permissions covers every target.') ?? ''}`;
 
 /** How an agent sends, once it may. */
 const SEND_HOW =
@@ -3044,8 +3044,8 @@ export class Tools {
    * `Artifact call send`, the daemon's own action: without `to`, where this artifact can go, what each place asks for
    * and what was sent there last; with it, a send, answered when it ends or as a task. Setting a target up, its keys
    * and its sign-in are the person's: nothing here answers them. So is sending to it, unless it only makes a draft in
-   * their own account or they let agents share ({@link agentMaySend}). A failure is answered as `{error}` in the send
-   * codes.
+   * their own account, or they let agents send to it or share ({@link agentMaySend}). A failure is answered as `{error}`
+   * in the send codes.
    */
   private async sendOp(record: ArtifactRecord, args: Record<string, unknown>, caller: SessionRef): Promise<ToolCallResult> {
     const send = this.o.send;
@@ -3053,8 +3053,7 @@ export class Tools {
     try {
       if (args.to === undefined) {
         const { facts, targets, last } = await send.facts(record.id, typeof args.tab === 'string' ? args.tab : undefined);
-        const settings = this.o.settings();
-        const allowed = targets.filter((target) => agentMaySend(target, settings));
+        const allowed = targets.filter((target) => target.agent !== undefined && target.agent !== 'refused');
         return {
           title: facts.title,
           ...(facts.digest ? { digest: facts.digest } : {}),
@@ -3076,7 +3075,7 @@ export class Tools {
             ? `Nothing is set up to send this to. ${sendSetup()}`
             : [
                 ...(allowed.length ? [SEND_HOW] : []),
-                ...(allowed.length < targets.length ? [`${allowed.length ? 'To a target with allowed: false only the person sends it' : 'Only the person sends it'}: ${sendFromPanel()}`] : []),
+                ...(allowed.length < targets.length ? [`${allowed.length ? 'A target with allowed: false' : 'Sending there'} needs the person's leave first: ${sendFromPanel()}`] : []),
                 `A target that is not ready is the person's to complete in ${placeName('settings', 'Settings → Send targets')}.`,
               ].join(' '),
         };
@@ -3094,7 +3093,7 @@ export class Tools {
       const answer = await send.call(type.id, { ...args, artifact: record.id }, {
         keepsFields: true,
         permit: (target) => {
-          if (!agentMaySend(target, this.o.settings())) throw new SendFailure('not_granted', 'Sending there is not delegated to this session.', { fix: sendFromPanel() });
+          if (!agentMaySend(target, this.o.settings())) throw new SendFailure('not_granted', 'The person has not let agents send there.', { fix: sendFromPanel() });
         },
         file: (path) => {
           if (!isAbsolute(path)) throw new SendFailure('invalid_request', 'A picture is an upload of the artifact (blob/<id>) or the absolute path of a file.');

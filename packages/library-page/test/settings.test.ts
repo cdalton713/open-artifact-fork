@@ -49,6 +49,7 @@ describe('settings routes', () => {
       'runtime.restart',
       'runtime.status',
       'runtime.update',
+      'send.agent',
       'send.list',
       'send.remove',
       'send.set',

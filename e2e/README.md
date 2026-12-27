@@ -1600,6 +1600,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The doc with no picture is stopped at the cover; a picture uploaded in the form becomes the draft's cover.
 - A Google doc changed since is replaced only after "Send anyway". Feishu gets a Word file named after the doc.
 - A reload finds the send that runs, and cancelling it makes no draft.
+- **Let agents send here**: an agent's send to Google Docs is refused. Turned on in the target's form on the Export page, the same call makes the Google doc; Settings shows it on, and turned off there the agent is refused again. WeChat's row and form have no such switch, and its draft is the agent's to make all along.
 - A slide deck's Export page has no "Send to", and the page logs no error for having asked.
 - No secret and no token in the pages' markup, in the answers they got or in the daemon's log.
 

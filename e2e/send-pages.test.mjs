@@ -15,7 +15,9 @@
 //  (f) Google Docs: a doc is made; changed there meanwhile, it is replaced only after "Send anyway". Feishu gets a Word file.
 //  (g) A reload during a send finds it running, and Cancel ends it with no draft made.
 //  (h) A slide deck has the Export page without "Send to", and its page reports no error.
-//  (i) No secret or token in the pages' markup, in any answer they got, or in the daemon's log.
+//  (i) An agent may send to Google Docs once the person turns on "Let agents send here", in the target's form or in
+//      Settings, and no longer once it is off. WeChat, where it only makes a draft, has no such switch.
+//  (j) No secret or token in the pages' markup, in any answer they got, or in the daemon's log.
 //
 // Skipped (with the reason) without Chrome or before `npm run build`.
 import assert from 'node:assert/strict';
@@ -304,6 +306,38 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     const [doc] = feishu.docs.values();
     assert.equal(doc.name, 'Pictures');
     assert.equal(doc.bytes.toString('latin1', 0, 2), 'PK');
+  });
+
+  it('lets an agent send to Google Docs once the person turns that on, and no longer once it is off', T, async () => {
+    const { google } = ctx.services;
+    const asAgent = async (args, refused = false) => {
+      const said = await ctx.daemon.command(['artifact', J({ action: 'call', url: `open-artifacts://artifact/${ctx.words}`, name: 'send', args })], undefined, { refused });
+      seen.push(said);
+      return refused ? said : JSON.parse(said);
+    };
+    const had = google.files.size;
+    assert.deepEqual((await asAgent({})).targets.map(({ to, allowed }) => [to, allowed]).sort(), [['feishu', false], ['google', false], ['wechat', true]]);
+    assert.match(await asAgent({ to: 'google' }, true), /not_granted[\s\S]*Let agents send here/);
+    assert.equal(google.files.size, had, 'it was sent all the same');
+
+    await openTarget(ctx.words, 'wechat');
+    if ((await view()) === 'done') await clickOn('[data-send-again]');
+    assert.ok(await has('[data-send-go]'));
+    assert.equal(await ctx.page.evaluate("!!document.querySelector('[data-send-agent]')"), false, 'a draft needs no leave');
+    await openTarget(ctx.words, 'google');
+    assert.ok(await has('[data-send-page] [data-send-agent=refused]'), await textOf('[data-send-page]'));
+    await clickOn('[data-send-page] [data-send-agent] [role=switch]');
+    assert.ok(await has('[data-send-page] [data-send-agent=allowed]'), await textOf('[data-send-page]'));
+    const sent = await asAgent({ to: 'google', title: 'By the agent' });
+    assert.deepEqual([sent.error, sent.state], [undefined, 'created']);
+    assert.equal([...google.files.values()].at(-1).name, 'By the agent');
+    assert.match(await asAgent({ to: 'feishu' }, true), /not_granted/, 'the leave is for one target');
+
+    await open(`${ctx.origin}/#settings/send`, `!!document.querySelector(${J(`${target('google')} [data-send-agent=allowed]`)})`);
+    assert.equal(await ctx.page.evaluate(`!!document.querySelector(${J(`${target('wechat')} [data-send-agent]`)})`), false);
+    await clickOn(`${target('google')} [data-send-agent] [role=switch]`);
+    assert.ok(await has(`${target('google')} [data-send-agent=refused]`), await textOf(target('google')));
+    assert.match(await asAgent({ to: 'google' }, true), /not_granted/);
   });
 
   it('finds a send that runs after a reload, and cancels it', T, async () => {

@@ -1129,11 +1129,14 @@ when its controller is released, another replaces it or the page reloads.
   - Sign-in (`send/signin.ts`) is OAuth with PKCE. `send.callback` is another site sending the browser back, so it is the
     one route without the origin check: its `state` works once, for ten minutes, on this computer's own address only. It
     is not in `browserRoutes`, and `send.signin` is refused over HTTPS owner access.
-  - `SEND_LIBRARY_ROUTES` (`sendCall` in `daemon.ts`): `send.set`, `.remove`, `.test`, `.signin` and `.signout` refuse an agent's
-    session at every access level (`PersonAct` `send-targets`); `.upload`, `.start` and `.cancel` are delegated as sharing is
-    (`send`). A target whose sends only make a draft in the person's own account (`sendsDraftOnly`: a known provider that
-    `leaves` a `draft`, never a program that says so) takes an agent's `.start` and `.cancel` at every level. The service asks
-    (`SendCaller.permit`) with the target as it is when the send begins; `agentMaySend` is the rule for the tool. A page names pictures by reference only, a process with the token by path too. Each write has an `audit:`
+  - `SEND_LIBRARY_ROUTES` (`sendCall` in `daemon.ts`): `send.set`, `.remove`, `.test`, `.signin`, `.signout` and `.agent` refuse an agent's
+    session at every access level (`PersonAct` `send-targets`); `.upload` is delegated as sharing is (`send`). `agentSendsTo`
+    is the one rule for `.start` and `.cancel`, the tool and the command line, and a target's view carries its answer as
+    `agent`: `draft` (a send there only makes a draft in the person's own account, `sendsDraftOnly`: a known provider that
+    `leaves` a `draft`, never a program that says so), `access` (`agentAccess` lets agents share), `allowed` (the person
+    turned on `agentMaySend` for this target with `.agent`) or `refused`. The service asks (`SendCaller.permit`) with the
+    target as it is when the send begins. `applySendSet` keeps `agentMaySend` as it keeps a secret: another account or
+    program drops it. A page names pictures by reference only, a process with the token by path too. Each write has an `audit:`
     line. The Shell asks `send.facts` of every artifact with `probe=1`: one that cannot be sent is then answered
     `{unsupported}`, not refused, so its console stays clean. The streams get `send/progress` and `send/changed`. A running send keeps the daemon from idling out or switching
     runtimes.

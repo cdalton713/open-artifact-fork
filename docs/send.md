@@ -45,8 +45,17 @@ nothing is published, and you check and publish it there. It can set all that th
 (a picture of the doc, or one it made or has as a file), original link, comments. When the doc was sent there before, it
 updates that draft, or makes a new one if you say so.
 
-To Feishu, Google Docs or a program of your own, an agent sends only when you allow agents to share. Otherwise it opens the
-Export page, and you press the button. No agent can add a target, see a key or sign in.
+To Feishu, Google Docs or a program of your own, an agent sends only once you let it. Turn on **Let agents send here** for
+that target, in **Settings → Send targets** or at the end of its form on the Export page. From then on the agent sends there
+itself when you ask it to. It is off for every target until you turn it on, and you can turn it off again. Changing the
+target to another account or program turns it off too. In a terminal of your own:
+
+```bash
+open-artifacts send targets set gdocs --agent-may-send on
+```
+
+[Allow sharing or Full access](settings.md#agent-permissions) lets agents send to every target. Without either, the agent
+opens the Export page, and you press the button. No agent can add or change a target, turn this on, see a key or sign in.
 
 ## WeChat Official Account
 

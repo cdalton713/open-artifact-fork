@@ -247,7 +247,19 @@ export interface SendTargetConfig {
   settings?: Record<string, string>;
   /** Literal values or `${NAME}`, read from the environment when it runs. A command has one, `key`. */
   secrets?: Record<string, string>;
+  /**
+   * The person lets agents send here when they ask one to, whatever `agentAccess` is. Written by `send.agent` only, never
+   * from an agent's session; it goes when the target is changed to another account or program.
+   */
+  agentMaySend?: boolean;
 }
+
+/**
+ * Whether an agent may send to a target when the person asks it to, and why: a send there only makes a `draft` (at every
+ * access level, {@link sendsDraftOnly}), the person's agent `access` lets agents share, or they `allowed` this target
+ * ({@link SendTargetConfig.agentMaySend}). Otherwise it is `refused`.
+ */
+export type SendAgentLeave = 'draft' | 'access' | 'allowed' | 'refused';
 
 /** `send.json`. */
 export interface SendConfig {
@@ -283,6 +295,8 @@ export interface SendTargetView {
     /** The callback address, which some services want registered first. */
     callback: string;
   };
+  /** Whether an agent may send here; absent where the daemon does not say. */
+  agent?: SendAgentLeave;
   /** It can be sent to now; else {@link problem} says what is missing. */
   ready: boolean;
   problem?: string;
@@ -440,10 +454,10 @@ export type SendLibraryEvent = { type: 'send/progress'; artifactId: string; run:
 // ---- the person's routes --------------------------------------------------------------------------------------------
 
 /**
- * After `/api/open-artifacts.`, also in `LIBRARY_ROUTES`. Setting a target up, testing it and signing in are the
- * person's at every agent access level: refused from another origin and inside an agent's session. Starting a send is
- * delegated with `agentAccess` `sharing` or `full`, and at every level where it only makes a draft
- * ({@link sendsDraftOnly}). Each write is an `audit:` line, and no answer carries a secret.
+ * After `/api/open-artifacts.`, also in `LIBRARY_ROUTES`. Setting a target up, testing it, signing in and letting agents
+ * send there are the person's at every agent access level: refused from another origin and inside an agent's session.
+ * Starting a send is delegated as {@link SendAgentLeave} says. Each write is an `audit:` line, and no answer carries a
+ * secret.
  */
 export const SEND_LIBRARY_ROUTES = Object.freeze({
   /** `GET` → {@link SendListResponse}. */
@@ -458,6 +472,8 @@ export const SEND_LIBRARY_ROUTES = Object.freeze({
   sendSignIn: 'send.signin',
   /** `POST` {@link SendTargetRequest} → {@link SendListResponse}. */
   sendSignOut: 'send.signout',
+  /** `POST` {@link SendAgentRequest} → {@link SendListResponse}: lets agents send to a target, or no longer. */
+  sendAgent: 'send.agent',
   /** `GET ?code&state` (a page): where the service sends the browser back. Its `state` works once. */
   sendCallback: 'send.callback',
   /**
@@ -493,6 +509,12 @@ export interface SendSetRequest {
 
 export interface SendTargetRequest {
   name: string;
+}
+
+export interface SendAgentRequest {
+  name: string;
+  /** Whether agents may send there when the person asks them to. */
+  allowed: boolean;
 }
 
 /** A saved target by name, or one as the form has it now (`name` too when it is being changed: its kept secrets are used). */

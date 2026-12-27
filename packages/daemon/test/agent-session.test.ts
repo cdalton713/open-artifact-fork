@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { agentMaySend, agentSessionOf, agentVariables, dataChoice, dataLeftOut, personOnlyRefusal, saidYes, type PersonAct } from '../src/agent-session.ts';
+import { agentMaySend, agentSendsTo, agentSessionOf, agentVariables, dataChoice, dataLeftOut, personOnlyRefusal, saidYes, type PersonAct } from '../src/agent-session.ts';
 
 const SHIPPED = [resolve(import.meta.dirname, '..', 'harnesses')];
 
@@ -74,6 +74,25 @@ test('a draft in the person’s own account is an agent’s to make at every acc
     assert.equal(agentMaySend({ provider: 'wechat' }, settings), true, String(agentAccess));
     for (const target of [{ provider: 'feishu' }, { provider: 'google' }, {}]) assert.equal(agentMaySend(target, settings), agentAccess === 'sharing' || agentAccess === 'full', `${JSON.stringify(target)} at ${agentAccess}`);
   }
+});
+
+test('agentMaySend on one target lets agents send there at every access level, and nowhere else', () => {
+  for (const agentAccess of [undefined, 'protected', 'sharing', 'full'] as const) {
+    const settings = agentAccess ? { agentAccess } : {};
+    const shared = agentAccess === 'sharing' || agentAccess === 'full';
+    for (const provider of ['feishu', 'google', undefined]) {
+      const target = provider ? { provider } : {};
+      assert.equal(agentSendsTo({ ...target, agentMaySend: true }, settings), shared ? 'access' : 'allowed', `${provider} at ${agentAccess}`);
+      assert.equal(agentSendsTo(target, settings), shared ? 'access' : 'refused');
+      // Written by hand in the file: only `true` is a yes.
+      assert.equal(agentSendsTo({ ...target, agentMaySend: 'yes' as never }, settings), shared ? 'access' : 'refused');
+      assert.equal(agentMaySend({ ...target, agentMaySend: true }, settings), true);
+    }
+    assert.equal(agentSendsTo({ provider: 'wechat' }, settings), 'draft');
+  }
+  const refusal = personOnlyRefusal('send', agentSessionOf({ CLAUDECODE: '1' }, SHIPPED), { settings: {}, command: 'x' })!;
+  assert.match(refusal, /The person has not let agents send there/);
+  assert.match(refusal, /Let agents send here/);
 });
 
 test('remotes.<name>.agentMayPublish lets publish and unpublish on that remote through, and nothing else', () => {

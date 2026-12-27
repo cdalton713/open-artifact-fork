@@ -102,9 +102,9 @@ const problemOf = (draft: SendTargetDraft, more: Partial<Parameters<typeof sendD
 
 describe('the send targets routes', () => {
   it('are in the settings table: the list a read, the rest writes; a send itself is not the settings view’s', () => {
-    const { sendList, sendSet, sendRemove, sendTest, sendSignIn, sendSignOut, ...others } = SEND_LIBRARY_ROUTES;
+    const { sendList, sendSet, sendRemove, sendTest, sendSignIn, sendSignOut, sendAgent, ...others } = SEND_LIBRARY_ROUTES;
     assert.equal(SETTINGS_ROUTES[sendList], 'GET');
-    for (const name of [sendSet, sendRemove, sendTest, sendSignIn, sendSignOut]) assert.equal(SETTINGS_ROUTES[name], 'POST', name);
+    for (const name of [sendSet, sendRemove, sendTest, sendSignIn, sendSignOut, sendAgent]) assert.equal(SETTINGS_ROUTES[name], 'POST', name);
     for (const name of Object.values(others)) assert.equal(settingsRouteOf(name), null, name);
   });
 
@@ -116,6 +116,7 @@ describe('the send targets routes', () => {
     await actions.test({ name: 'a' });
     await actions.signIn('a');
     await actions.signOut('a');
+    await actions.letAgents('a', true);
     await actions.remove('a');
     assert.deepEqual(calls, [
       { route: 'send.list' },
@@ -123,6 +124,7 @@ describe('the send targets routes', () => {
       { route: 'send.test', init: { body: { name: 'a' } } },
       { route: 'send.signin', init: { body: { name: 'a' } } },
       { route: 'send.signout', init: { body: { name: 'a' } } },
+      { route: 'send.agent', init: { body: { name: 'a', allowed: true } } },
       { route: 'send.remove', init: { body: { name: 'a' } } },
     ]);
   });

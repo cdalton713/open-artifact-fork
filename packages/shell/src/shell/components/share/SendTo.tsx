@@ -15,7 +15,7 @@ import { api } from '../../../lib/api.ts';
 import { ago, copyText } from '../../../lib/format.ts';
 import { t } from '../../../lib/i18n.ts';
 import { openExternal } from '../../bridge.ts';
-import { cancelSend, changeSend, leaveSendPage, openSendPage, openSendSettings, sendAsNew, signInSend, startSend, uploadSendPicture } from '../../send-actions.ts';
+import { cancelSend, changeSend, leaveSendPage, letAgentsSend, openSendPage, openSendSettings, sendAsNew, signInSend, startSend, uploadSendPicture } from '../../send-actions.ts';
 import { canUpdate, docTabs, errorField, fieldWords, formPart, lookAt, noteGroups, partsOf, remediesOf, resultLink, resultWords, sendView, shownFields, shownRun, stepShare, stepWords, type SendForm, type SendPart, type SendRemedy, type SendState, type Words } from '../../send.ts';
 import { useBoot, useShell } from '../../store.ts';
 import { OPENS, PanelBody, PanelHeader, PanelLine, PanelRow, RowGroup } from './PanelRows.tsx';
@@ -408,7 +408,29 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
           {t('sendOutGo')}
         </PanelButton>
       </div>
+      <AgentLeave target={target} busy={busy} />
     </form>
+  );
+}
+
+/**
+ * Whether agents may send there too when the person asks them to: theirs to say, once for each target. Nothing where a
+ * send only makes a draft, which an agent may make anyway.
+ */
+function AgentLeave({ target, busy }: { target: SendTargetView; busy: boolean }) {
+  const id = useId();
+  const { name, agent } = target;
+  if (!agent || agent === 'draft') return null;
+  return (
+    <div className="mt-4 border-t border-line pt-2.5" data-send-agent={agent}>
+      <label className="flex min-h-9 cursor-default items-center gap-3 py-1">
+        <span className="min-w-0 flex-1 font-medium">{t('sendAgent')}</span>
+        <SwitchInput checked={agent !== 'refused'} disabled={busy || agent === 'access'} aria-label={t('sendAgent')} aria-describedby={`${id}-hint`} onChange={(allowed) => void letAgentsSend(name, allowed)} />
+      </label>
+      <div id={`${id}-hint`} className="text-note text-fg-muted">
+        {t(agent === 'access' ? 'sendAgentAccess' : 'sendAgentHint')}
+      </div>
+    </div>
   );
 }
 

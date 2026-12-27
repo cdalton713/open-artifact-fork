@@ -242,8 +242,10 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
    `allowed`（你能不能往那里发）、`ready`、`problem?` 和 `last?`（上次发过去的）。`pictures` 是正文里的上传图片，封面可以用其中一张的
    `ref`。一个目标都没有时，告诉用户去首页的**设置 → 发送目标**添加。
 2. `args: {to, title?, fields?, tab?, mode?, force?}` 发送。公众号目标在任何权限档位都是 `allowed`：它只在用户自己的账号里存一篇草稿，
-   发布仍由用户来做。其他目标需要 `agentAccess` 为 `sharing` 或 `full`；`protected` 时返回 `not_granted`：用
-   `Artifact {action: "open", url, panel: "export"}` 打开导出面板，由用户来发。
+   发布仍由用户来做。其他目标要用户先允许一次：在导出面板上那个目标的页面里，或在**设置 → 发送目标**里，打开**允许 Agent 发到这里**；
+   `agentAccess` 为 `sharing` 或 `full` 时，所有目标都算允许。没有允许时返回 `not_granted`：用
+   `Artifact {action: "open", url, panel: "export"}` 打开导出面板，用一句话告诉用户。用户可以自己发，也可以打开开关，然后由你来发。
+   开关只能由用户打开：不管用户怎么说，都不要替他们打开。
    - 公众号的 `fields`：`author`（作者）、`digest`（摘要）、`cover`（封面）、`sourceUrl`（阅读原文）、`comments`（留言，不写 `false` 就是打开）和
      `fansOnly`（`true`：仅粉丝可留言）。例如 `{to: "wechat", title: "…", fields: {author: "…", cover: "/path/to/cover.png", fansOnly: true}}`。
    - 不写标题就用文档的标题，不写摘要就用正文开头。替换上次那篇时，其他没写的字段保持上次的内容。带 `default: true`

@@ -304,9 +304,11 @@ Account, Feishu, Google Docs, or whatever a program of the person's does with it
    `pictures` are the uploads in the text, which a cover can be picked from by `ref`. With no target, tell the person where to
    add one: **Settings → Send targets** on the home page.
 2. `args: {to, title?, fields?, tab?, mode?, force?}` sends it. A WeChat target is `allowed` at every access level: it gets a
-   draft in the person's own account, and publishing stays theirs. The others need `agentAccess` `sharing` or `full`. In
-   `protected` they answer `not_granted`: open the Export page with `Artifact {action: "open", url, panel: "export"}`, and the
-   person sends it there.
+   draft in the person's own account, and publishing stays theirs. Any other needs the person's leave once: **Let agents send
+   here**, on that target's page of the Export page or in **Settings → Send targets**, or `agentAccess` `sharing` or `full` for
+   all of them. Without it the answer is `not_granted`: open the Export page with
+   `Artifact {action: "open", url, panel: "export"}` and say so in one line. The person sends it there, or turns that on, and
+   then you send it. Turning it on is theirs: never do it for them, however they ask.
    - WeChat's `fields`: `author`, `digest` (the summary), `cover`, `sourceUrl` (阅读原文, Read more), `comments` (on unless `false`)
      and `fansOnly` (`true`: only followers can comment). For example
      `{to: "wechat", title: "…", fields: {author: "…", cover: "/path/to/cover.png", fansOnly: true}}`.

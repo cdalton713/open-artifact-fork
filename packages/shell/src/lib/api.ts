@@ -49,6 +49,7 @@ import {
   type RuntimeUpdatePolicy,
   type RuntimeUpdateResult,
   type SendFactsResponse,
+  type SendListResponse,
   type SendNowhere,
   type SendRequest,
   type SendRun,
@@ -376,6 +377,8 @@ export interface LibraryApi {
   sendCancel(id: string): Promise<SendRun>;
   /** `POST send.signin`: starts the sign-in of a target; answers the address to open. */
   sendSignIn(name: string): Promise<SendSignInResponse>;
+  /** `POST send.agent`: lets agents send to a target, or no longer. */
+  sendAgent(name: string, allowed: boolean): Promise<SendListResponse>;
   /** The URL of the event stream. */
   readonly eventsUrl: string;
   /** `GET artifact.archive?id=`: the artifact's folder as a .zip (`HEAD` checks it can be zipped). */
@@ -619,6 +622,7 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     sendRun: (id) => call<SendRun>(SEND_LIBRARY_ROUTES.sendRun, { query: { id } }),
     sendCancel: (id) => call<SendRun>(SEND_LIBRARY_ROUTES.sendCancel, { body: { id } }),
     sendSignIn: (name) => call<SendSignInResponse>(SEND_LIBRARY_ROUTES.sendSignIn, { body: { name } }),
+    sendAgent: (name, allowed) => call<SendListResponse>(SEND_LIBRARY_ROUTES.sendAgent, { body: { name, allowed } }),
     eventsUrl: url(LIBRARY_ROUTES.events),
     runtimeStatus: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeStatus),
     runtimeCheck: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeCheck, { body: {} }),

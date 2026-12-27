@@ -443,6 +443,8 @@ export interface SwitchInputProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   'aria-label'?: string;
+  /** The id of what explains it. */
+  'aria-describedby'?: string;
   disabled?: boolean;
 }
 
@@ -455,6 +457,7 @@ export function SwitchInput({ checked, onChange, disabled, ...aria }: SwitchInpu
       onCheckedChange={(next) => onChange(next)}
       onKeyDown={preventRepeatedActivation}
       aria-label={aria['aria-label']}
+      aria-describedby={aria['aria-describedby']}
       className="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full bg-line-strong p-0.5 transition-colors data-[checked]:bg-accent disabled:opacity-40"
     >
       <BaseSwitch.Thumb className="size-3 rounded-full bg-white shadow transition-transform data-[checked]:translate-x-3" />

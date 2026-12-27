@@ -149,8 +149,10 @@ send the doc there when the person asks, in two calls:
 2. `args: {to, title?, fields?, tab?, mode?}` sends it. A send where `last` is replaces that one, with whatever the person
    changed in it by hand; `mode: "new"` makes another. Ask which when they may have worked on it there.
 
-`allowed: false`: only the person sends there, from the Export page (Artifact `{action: "open", url, panel: "export"}`
-opens it), unless they let agents share. A WeChat target is always allowed, as it gets a draft and nothing is published.
+`allowed: false`: the person has not let you send there. Open the Export page (Artifact
+`{action: "open", url, panel: "export"}`) and tell them in one line: on that target's page they send it themselves, or turn
+on **Let agents send here** once, and then you send it. That switch is theirs, never yours. A WeChat target is always allowed,
+as it gets a draft and nothing is published.
 
 What WeChat takes in `fields`, all of it optional:
 

@@ -181,6 +181,7 @@ test('setting targets up is refused to an agent at every access level, and nothi
       [S.sendTest, { target: wechat().target }],
       [S.sendSignIn, { name: 'mp' }],
       [S.sendSignOut, { name: 'mp' }],
+      [S.sendAgent, { name: 'mp', allowed: true }],
     ] as const) {
       const answer = await call(route, body, 'agent');
       assert.deepEqual([answer.status, answer.body.code], [403, 'not_granted'], `${route} at ${agentAccess}`);
@@ -210,6 +211,45 @@ test('a send is allowed an agent as sharing is; reading what there is always', a
   }
 });
 
+test('the person lets agents send to one target, which is then theirs at every access level; the others are not', async () => {
+  await call(S.sendSet, program({ folder: tempDir('open-artifacts-send-out-') }));
+  await call(S.sendSet, program({ folder: tempDir('open-artifacts-send-out-') }, 'other'));
+  const agentOf = async (name: string): Promise<unknown> => (await call<SendListResponse>(S.sendList)).body.targets.find((target) => target.name === name)!.agent;
+  assert.equal(await agentOf('blog'), 'refused');
+  const allowed = await call<SendListResponse>(S.sendAgent, { name: 'blog', allowed: true }, 'page');
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+  assert.deepEqual([await agentOf('blog'), await agentOf('other')], ['allowed', 'refused']);
+
+  const run = await send({ to: 'blog' }, 'agent');
+  assert.equal(run.state, 'done', JSON.stringify(run.error));
+  assert.equal((await call(S.sendCancel, { id: run.id }, 'agent')).status, 200);
+  assert.equal((await call(S.sendStart, { artifact: letter, to: 'other' }, 'agent')).status, 403);
+  const targets = (await askSend({})).targets as Array<Record<string, unknown>>;
+  assert.deepEqual(targets.filter(({ to }) => to === 'blog' || to === 'other').map(({ to, allowed: may }) => [to, may]), [['blog', true], ['other', false]]);
+  assert.equal((await askSend({ to: 'blog' })).error, undefined);
+  assert.equal((await askSend({ to: 'other' })).error!.code, 'not_granted');
+
+  await allow('sharing');
+  assert.deepEqual([await agentOf('blog'), await agentOf('other')], ['access', 'access']);
+  await allow('protected');
+  // A new label keeps it; another program under the name does not get it.
+  await call(S.sendSet, { ...program(), target: { ...program().target, label: 'My blog' } });
+  assert.equal(await agentOf('blog'), 'allowed');
+  await call(S.sendSet, { name: 'blog', target: { command: [process.execPath, FIXTURE, 'elsewhere'] } });
+  assert.equal(await agentOf('blog'), 'refused');
+  await call(S.sendSet, program());
+  await call(S.sendAgent, { name: 'blog', allowed: true });
+  await call(S.sendAgent, { name: 'blog', allowed: false });
+  assert.equal((await call(S.sendStart, { artifact: letter, to: 'blog' }, 'agent')).status, 403, 'taken back');
+
+  assert.equal((await call(S.sendAgent, { name: 'nowhere', allowed: true })).status, 404);
+  assert.equal((await call(S.sendAgent, { name: 'blog' })).status, 400);
+  const log = readFileSync(join(files.logs(), 'daemon.log'), 'utf8');
+  assert.match(log, /audit: .*agents may send to the send target blog/);
+  assert.match(log, /audit: .*agents may not send to the send target blog/);
+  await call(S.sendRemove, { name: 'other' });
+});
+
 test('a draft in the person’s account is an agent’s to make and to cancel at every access level', async () => {
   await call(S.sendSet, wechat());
   const cover = join(tempDir('open-artifacts-cover-'), 'cover.png');
@@ -230,7 +270,7 @@ test("another site's page, and a process without the token, get none of it", asy
   for (const route of [S.sendList, `${S.sendFacts}?artifact=${letter}`, `${S.sendPicture}?artifact=${letter}&ref=blob/${'a'.repeat(32)}`, `${S.sendRun}?id=x`]) {
     assert.equal((await call(route, undefined, 'otherSite')).status, 403, route);
   }
-  for (const route of [S.sendSet, S.sendRemove, S.sendTest, S.sendSignIn, S.sendSignOut, S.sendStart, S.sendCancel, S.sendUpload]) {
+  for (const route of [S.sendSet, S.sendRemove, S.sendTest, S.sendSignIn, S.sendSignOut, S.sendAgent, S.sendStart, S.sendCancel, S.sendUpload]) {
     assert.equal((await call(route, { name: 'mp' }, 'otherSite')).status, 403, route);
     assert.equal((await call(route, { name: 'mp' }, 'nobody')).status, 403, route);
     assert.equal((await call(route)).status, 405, `${route} is no read`);
@@ -336,7 +376,9 @@ test('the agent’s action: where it can go; refused until the person allows it;
   assert.equal(where.error, undefined, JSON.stringify(where.error));
   const blog = (where.targets as Array<Record<string, any>>).find((target) => target.to === 'blog')!;
   assert.deepEqual([where.title, blog.ready, blog.fields.map((field: { name: string }) => field.name)], ['A letter', true, ['section', 'digest', 'cover', 'draft']]);
-  assert.match(String(where.note), /Only the person sends it/);
+  assert.equal(blog.allowed, false);
+  assert.match(String(where.note), /Sending there needs the person's leave first/);
+  assert.match(String(where.note), /turns on "Let agents send here" once/);
   assert.match(String(where.note), /Allow sharing or Full access in Settings → Access & limits → Agent permissions/);
 
   const before = exported.length;
@@ -378,7 +420,7 @@ test('the agent’s action puts a doc in the WeChat drafts without more leave th
   assert.deepEqual(fields.map(({ name }) => name), ['author', 'digest', 'cover', 'sourceUrl', 'comments', 'fansOnly']);
   assert.ok(fields.find(({ name }) => name === 'cover')!.help, 'what is used when none is chosen is not said');
   assert.match(String(where.note), /Send only when the person asks/);
-  assert.match(String(where.note), /allowed: false only the person sends it/);
+  assert.match(String(where.note), /A target with allowed: false needs the person's leave first/);
 
   const cover = join(workspace, 'cover.png');
   writeFileSync(cover, PNG);

@@ -447,6 +447,22 @@ test('removing a target ends its send and takes its key and records with it', as
   await assert.rejects(w.service.remove({ name: 'mp' }), code('not_found'));
 });
 
+test('agents are let send to one target: kept in the file, said in the lists, heard by the pages', async () => {
+  const w = world([provider('feishu', draft())], { options: { agent: (target) => (target.agentMaySend ? 'allowed' : 'refused') } });
+  assert.equal((await w.service.set(feishu)).list.targets[0]!.agent, 'refused');
+  w.events.length = 0;
+  const { list, said } = await w.service.allowAgent({ name: 'fs', allowed: true });
+  assert.deepEqual([list.targets[0]!.agent, said, w.events], ['allowed', 'agents may send to the send target fs', [{ type: 'send/changed' }]]);
+  const kept = (): Record<string, unknown> => JSON.parse(readFileSync(join(w.dir, 'send.json'), 'utf8')).targets.fs;
+  assert.deepEqual(kept(), { ...feishu.target, agentMaySend: true });
+  assert.equal((await w.service.allowAgent({ name: 'fs', allowed: false })).said, 'agents may not send to the send target fs');
+  assert.deepEqual(kept(), feishu.target);
+  await assert.rejects(w.service.allowAgent({ name: 'fs' }), code('invalid_request'));
+  await assert.rejects(w.service.allowAgent({ name: 'fs', allowed: 'yes' as never }), code('invalid_request'));
+  await assert.rejects(w.service.allowAgent({ name: 'nowhere', allowed: true }), code('not_found'));
+  assert.deepEqual(kept(), feishu.target);
+});
+
 test('uploads: pictures only, of a size, for a while', async () => {
   const w = world([provider('wechat', draft())], { options: { limits: { uploadMs: 300 } } });
   assert.throws(() => w.service.upload(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), code('invalid_request'));

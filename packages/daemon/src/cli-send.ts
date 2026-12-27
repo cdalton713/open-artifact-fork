@@ -11,12 +11,13 @@
  *   send targets add <name> [--format F] [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L] -- <program> [args…]
  *                                                            a program of the person's (docs/integrating/send-program.md)
  *   send targets set <name> [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L]   changes one
+ *   send targets add | set <name> … --agent-may-send on|off   whether agents may send there when the person asks them to
  *   send targets test | signin | signout | remove <name>
  *
- * Setting a target up is the person's: inside an agent's session it is refused (`agent-session.ts`), and the daemon
- * refuses it too. So is a send there, until the person allows agents to share, unless it only makes a draft. A secret is
- * never an argument: `--secret-env` names the variable that holds it (kept as `${NAME}`), `--secret-stdin` reads it from
- * standard input.
+ * Setting a target up and letting agents send there are the person's: inside an agent's session they are refused
+ * (`agent-session.ts`), and the daemon refuses them too. So is a send there, unless it only makes a draft, or the person
+ * lets agents send there or share. A secret is never an argument: `--secret-env` names the variable that holds it (kept
+ * as `${NAME}`), `--secret-stdin` reads it from standard input.
  */
 
 import { resolve } from 'node:path';
@@ -26,7 +27,6 @@ import {
   SEND_LIBRARY_ROUTES,
   SEND_PROVIDERS,
   sendProviderOf,
-  sendsDraftOnly,
   type SendError,
   type SendFactsResponse,
   type SendListResponse,
@@ -72,7 +72,8 @@ open-artifacts send targets [list] [--json]           the places you set up
 open-artifacts send targets add <name> --provider ${SEND_PROVIDERS.map((p) => p.id).join('|')} [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L]
 open-artifacts send targets add <name> [--format F] [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L] -- <program> [args…]
                                                       a program of your own
-open-artifacts send targets set <name> [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L]
+open-artifacts send targets set <name> [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L] [--agent-may-send on|off]
+                                                      --agent-may-send: whether agents may send there when you ask them to
 open-artifacts send targets test | signin | signout | remove <name>`;
 
 const STEPS: Record<SendStep, string> = {
@@ -141,9 +142,20 @@ export function sendTargetsText(list: SendListResponse): string {
       const settings = Object.entries(target.settings).map(([name, value]) => `${name} ${value}`);
       const lines = [`${target.name}: ${[target.label, ...(what === target.label ? [] : [what]), ...settings, secretWords(target)].join(', ')}${target.ready ? '' : ` (not ready: ${target.problem ?? 'something is missing'})`}`];
       if (target.signIn) lines.push(`  ${target.signIn.state === 'in' ? `Signed in${target.signIn.account ? ` as ${target.signIn.account}` : ''}` : target.signIn.state === 'expired' ? 'The sign-in has ended' : 'Not signed in'}. Callback address: ${target.signIn.callback}`);
+      const agents = agentWords(target);
+      if (agents) lines.push(`  ${agents}`);
       return lines.join('\n');
     })
     .join('\n');
+}
+
+/** Whether agents may send to a target, and how the person changes that where it is this target's own. */
+function agentWords({ name, agent }: SendTargetView): string {
+  if (agent === 'draft') return 'An agent may put a draft there when you ask it to.';
+  if (agent === 'access') return 'An agent may send there when you ask it to: your agent permissions let agents share.';
+  if (!agent) return '';
+  const may = agent === 'allowed';
+  return `${may ? 'An agent may send there when you ask it to. To take that back' : 'Only you send there. To let agents send there when you ask them to'}: open-artifacts send targets set ${name} --agent-may-send ${may ? 'off' : 'on'}`;
 }
 
 /** Where one artifact can go, as lines. */
@@ -188,8 +200,8 @@ async function sendOne(artifact: string, io: SendCommandIo): Promise<void> {
   if (isNew && update) io.fail('--new or --update, not both.');
   nothingLeft(io);
   const target = (await io.call<SendListResponse>(S.sendList)).targets.find((one) => one.name === to);
-  // A draft in the person's own account is an agent's to make at every access level. A name nothing has, the daemon refuses.
-  if (target && !sendsDraftOnly(target)) io.personOnly('send', `open-artifacts send ${artifact} --to ${to}`);
+  // Where the person let agents send, it is an agent's too. A name nothing has, the daemon refuses.
+  if (target?.agent === 'refused') io.personOnly('send', `open-artifacts send ${artifact} --to ${to}`);
   const fields = Object.fromEntries(
     Object.entries(given).map(([name, value]): [string, string | boolean] => {
       const type = target?.fields.find((field) => field.name === name)?.type;
@@ -255,6 +267,11 @@ async function saveTarget(io: SendCommandIo, name: string, add: boolean): Promis
   const dash = io.args.indexOf('--');
   const program = dash >= 0 ? io.args.splice(dash).slice(1) : [];
   if (io.args.some((arg) => /^--(secret|key|app-?secret|client-?secret)(=|$)/i.test(arg))) io.fail('A secret is never an argument, where other programs can see it: --secret-env NAME, or --secret-stdin.');
+  const agent = take(io, 'agent-may-send');
+  if (agent !== undefined && agent !== 'on' && agent !== 'off') io.fail('--agent-may-send: on or off.');
+  const letAgents = (): Promise<SendListResponse> => io.call<SendListResponse>(S.sendAgent, { name, allowed: agent === 'on' });
+  // Nothing else to change: the target stays as it is.
+  if (!add && agent !== undefined && !io.args.length && !program.length) return io.out(sendTargetsText(await letAgents()));
   const provider = take(io, 'provider');
   const label = take(io, 'label');
   const format = take(io, 'format');
@@ -282,7 +299,8 @@ async function saveTarget(io: SendCommandIo, name: string, add: boolean): Promis
     settings: { ...kept?.settings, ...settings },
     ...(secret ? { secrets: { [command ? 'key' : secrets[0]!.name]: secret } } : {}),
   };
-  const list = await io.call<SendListResponse>(S.sendSet, { name, target, ...(add ? { add: true } : {}) });
+  const saved = await io.call<SendListResponse>(S.sendSet, { name, target, ...(add ? { add: true } : {}) });
+  const list = agent === undefined ? saved : await letAgents();
   io.out(sendTargetsText(list));
   const now = list.targets.find((one) => one.name === name);
   if (now?.signIn && now.signIn.state !== 'in') io.say(`Next: open-artifacts send targets signin ${name}${service === 'feishu' ? ', once the callback address above is registered with your app' : ''}.`);

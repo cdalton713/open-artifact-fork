@@ -15,7 +15,7 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sendsDraftOnly, sharingOf, type HostPlace, type OpenArtifactsSettings, type SendTargetConfig } from '@openartifactsai/protocol';
+import { sendsDraftOnly, sharingOf, type HostPlace, type OpenArtifactsSettings, type SendAgentLeave, type SendTargetConfig } from '@openartifactsai/protocol';
 import { currentHost } from './embedding-host.ts';
 import { personStep } from './person-step.ts';
 
@@ -215,8 +215,8 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
   // A media source holds a key and runs a program: the person's to set up, change and test, at every access level.
   'media-sources': { what: 'Setting up, changing or testing a media source (sound, pictures or video), or who makes a kind first', panel: 'do it in the model settings of the home page' },
   // The document leaves this computer for a place the person set up; setting one up takes its keys and a sign-in.
-  send: { what: 'Sending an artifact to another service', panel: 'send it from the Export page of the artifact’s Share panel' },
-  'send-targets': { what: 'Setting up, changing, testing or signing in to a send target', panel: 'do it in Settings → Send targets on the home page' },
+  send: { what: 'Sending an artifact to another service', panel: 'send it from the Export page of the artifact’s Share panel or turn on “Let agents send here” there' },
+  'send-targets': { what: 'Setting up, changing, testing or signing in to a send target, or letting agents send there', panel: 'do it in Settings → Send targets on the home page' },
   // Made with someone else's template, or a copy of someone else's artifact: their HTML. Lifting its limits requires full access.
   'artifact-unrestrict': { what: "Lifting the restriction of an artifact someone else wrote", panel: 'read it, then lift it from its page' },
 };
@@ -241,11 +241,16 @@ export function agentMay(act: PersonAct, remote: string | null | undefined, sett
 }
 
 /**
- * Whether an agent may send an artifact to `target` when the person asks: where a send only makes a draft in the
+ * Whether an agent may send an artifact to `target` when the person asks, and why: where a send only makes a draft in the
  * person's own account, always (connecting that account was their decision, and publishing stays theirs); anywhere else
- * as sharing is delegated.
+ * once they let agents share, or let them send to this target.
  */
-export const agentMaySend = (target: Pick<SendTargetConfig, 'provider'>, settings: SharingKeys): boolean => sendsDraftOnly(target) || agentMay('send', null, settings);
+export function agentSendsTo(target: Pick<SendTargetConfig, 'provider' | 'agentMaySend'>, settings: SharingKeys): SendAgentLeave {
+  if (sendsDraftOnly(target)) return 'draft';
+  if (agentMay('send', null, settings)) return 'access';
+  return target.agentMaySend === true ? 'allowed' : 'refused';
+}
+export const agentMaySend = (target: Pick<SendTargetConfig, 'provider' | 'agentMaySend'>, settings: SharingKeys): boolean => agentSendsTo(target, settings) !== 'refused';
 
 /** The settings {@link agentMay} reads. */
 type SharingKeys = Pick<OpenArtifactsSettings, 'agentAccess' | 'remotes' | 'share' | 'cloud' | 'sharing'>;
@@ -284,6 +289,7 @@ export function personOnlyRefusal(
   const inside = `${text.what} is the person's decision, and this command runs inside an agent session (${agent.harness}: ${agent.variable} is set), so it was not done.`;
   if (currentHost()) return `Only the person can do this.\n${inside}\n${personStep(hostPlaceOf(act), 'do it', '')}`;
   const scope = PERSON_ONLY.has(act) ? 'Only the person can do this.'
+    : act === 'send' ? 'The person has not let agents send there.'
     : `This requires ${SHARE_ACTIONS.has(act) ? 'Allow sharing or Full access' : 'Full access'} in Settings → Access & limits → Agent permissions.`;
   return (
     `${scope}\n${inside}\n` +

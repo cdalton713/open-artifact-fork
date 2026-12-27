@@ -11,6 +11,7 @@ import {
   sendProviderOf,
   sendTargetProblem,
   type ArticleOptions,
+  type SendAgentLeave,
   type SendConfig,
   type SendField,
   type SendFormat,
@@ -145,10 +146,14 @@ export function applySendSet(config: SendConfig, request: Partial<SendSetRequest
   for (const setting of sendProviderOf(target.provider)?.settings ?? []) {
     if (setting.required && !setting.secret && !sendSettingsOf(target)[setting.name]) throw new OpenArtifactsError('invalid_argument', `target.settings.${setting.name}: ${setting.label} is needed.`);
   }
+  // As the kept secrets: the person let agents send to that account or program, not to whatever the name stands for next.
+  const agent = before?.agentMaySend === true;
+  const stays = agent && holderOf(before) === holderOf(target);
+  if (stays) target.agentMaySend = true;
   const held = sendSecretNames(target).filter(({ name: secret }) => target.secrets?.[secret]);
   const how = held.length ? (held.every(({ name: secret }) => keyVariableOf(target.secrets![secret])) ? 'its key from the environment' : 'with a key') : 'no key';
   const what = target.provider ? `provider ${target.provider}` : `command ${target.command![0]}`;
-  return { name, target, ...(before ? { before } : {}), said: `${before ? 'changed' : 'added'} the send target ${name} (${what}, ${how})` };
+  return { name, target, ...(before ? { before } : {}), said: `${before ? 'changed' : 'added'} the send target ${name} (${what}, ${how})${agent && !stays ? '; agents may no longer send there' : ''}` };
 }
 
 /** A target's secrets, read now, and the first one that is needed and missing, in words. */
@@ -189,7 +194,7 @@ export function sendTargetView(
   name: string,
   target: SendTargetConfig,
   info: SendTargetInfo,
-  state: { signIn?: SendTargetView['signIn']; problem?: string },
+  state: { signIn?: SendTargetView['signIn']; problem?: string; agent?: SendAgentLeave | undefined },
   env: NodeJS.ProcessEnv = process.env,
 ): SendTargetView {
   return {
@@ -204,6 +209,7 @@ export function sendTargetView(
     update: info.update,
     leaves: info.leaves,
     ...(state.signIn ? { signIn: state.signIn } : {}),
+    ...(state.agent ? { agent: state.agent } : {}),
     ready: !state.problem,
     ...(state.problem ? { problem: state.problem } : {}),
   };
