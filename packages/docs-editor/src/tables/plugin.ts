@@ -118,6 +118,7 @@ function cellAtPointer(view: EditorView, event: MouseEvent): number | null {
 /**
  * Keeps `--table-room`, `--table-left` and `--table-text` on the text's parent: how wide a table of its own may be
  * ({@link tableRoom}), how far left of the text it may be scrolled into ({@link tableLead}), and the text's width.
+ * Diagrams and wide charts use the same room.
  */
 function roomTracker(view: EditorView): () => void {
   const scroller = view.dom.closest<HTMLElement>('[data-doc-scroll]');

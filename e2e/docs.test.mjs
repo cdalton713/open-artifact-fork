@@ -16,7 +16,7 @@ import { findChrome, launch, screenshots, useBrowserPool } from './lib/browser.m
 useBrowserPool();
 import { cli } from './lib/cli.mjs';
 import { png, until } from './lib/http.mjs';
-import { CARET_SET, buttonNamed, checkCanvasPinch, chromeSkip, clickOn, focusTaken, pinchOver, startWait, textIn } from './lib/editor.mjs';
+import { CARET_SET, buttonNamed, checkCanvasPinch, chromeSkip, clickOn, focusTaken, pinchOver, safariPinch, startWait, textIn } from './lib/editor.mjs';
 import { browserOff, install, removeTmp, repoRoot, tmpDir, typePath } from './lib/target.mjs';
 import { assertCardPicture, assertClearStart, assertMarkInHeader, drawnAt, pressLandsOn } from './lib/annotate-drawing.mjs';
 import { walkAnnotateKeys } from './lib/annotate-keys.mjs';
@@ -4485,6 +4485,238 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.ok(fitting.fromText < 0 && Math.abs(fitting.fromText + fitting.pastText) <= 1, JSON.stringify(fitting));
       assert.deepEqual([fitting.overflow, fitting.clip], [0, null], JSON.stringify(fitting));
       assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('a wide Mermaid diagram keeps its words readable: it reaches past the text, then scrolls by itself, in Editing, in Viewing, in a past version and on a phone', T, async () => {
+    const root = path.join(tmpDir('docs-diagram'), 'flow');
+    const source = path.join(tmpDir('docs-diagram-src'), 'flow.md');
+    const chain = (count, word) => Array.from({ length: count - 1 }, (_, i) => `  N${i}[Service ${i + 1}] -->|${word}| N${i + 1}[Service ${i + 2}]`);
+    const drawing = lines => ['```mermaid', 'flowchart LR', ...lines, '```', ''];
+    fs.writeFileSync(source, ['# Flow', '', 'Above the diagrams.', '', ...drawing(chain(12, 'sends the order')), ...drawing(chain(5, 'then')), ...drawing(['  A[Start] --> B[Finish]']), '```mermaid', 'pie title Orders by region', '  "North America and Canada" : 45', '  "Europe, Middle East and Africa" : 30', '  "Asia Pacific" : 25', '```', '', 'After the diagrams.', ''].join('\n'));
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Flow'])).lids.f;
+    await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'replace', target: { kind: 'find', text: 'After the diagrams.' }, source: { text: 'Below the diagrams.' } }] })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ width: 1280, height: 900 });
+    // Each diagram in `text`: how much of its own size it is drawn at, where its card ends against the text, and what scrolls.
+    const drawn = text => `(() => {
+      const page = document.querySelector('[data-doc-scroll]');
+      const body = document.querySelector('${text}');
+      const blocks = [...document.querySelectorAll('${text} > .code-block[data-live="mermaid"]')];
+      if (!page || blocks.length !== 4 || blocks.some(block => !block.querySelector('.code-block-output > svg'))) return null;
+      const box = body.getBoundingClientRect();
+      page.scrollLeft = 1000;
+      const sideways = page.scrollLeft;
+      page.scrollLeft = 0;
+      return { sideways, blocks: blocks.map(block => {
+        const pane = block.querySelector('.code-block-render');
+        const svg = pane.querySelector('svg');
+        const card = block.getBoundingClientRect();
+        return {
+          scale: Math.round(svg.getBoundingClientRect().width / svg.viewBox.baseVal.width * 100) / 100,
+          fromLeft: Math.round(card.left - box.left), pastRight: Math.round(card.right - box.right), toEdge: Math.round(page.getBoundingClientRect().right - card.right),
+          scrolls: pane.scrollWidth > pane.clientWidth + 1, clip: pane.dataset.clip ?? null,
+        };
+      }) };
+    })()`;
+    const check = async (page, text, who, room = 'margin') => {
+      let now = null;
+      const settled = () => now && now.blocks[0].scale >= 0.85 && now.blocks[0].clip === 'right';
+      await until(async () => { now = await inEditor(page, drawn(text)); return settled(); }, 15000);
+      const said = `${who}: ${JSON.stringify(now)}`;
+      assert.ok(now, `the diagrams are not drawn, ${said}`);
+      const [wide, medium, small, pie] = now.blocks;
+      assert.equal(wide.scale, 0.85, `the wide diagram's words are too small to read, ${said}`);
+      assert.deepEqual([wide.scrolls, wide.clip, now.sideways], [true, 'right', 0], `the wide diagram scrolls, not the page, ${said}`);
+      assert.ok(medium.scale >= 0.6, `the medium diagram's words are too small to read, ${said}`);
+      assert.deepEqual([small.scrolls, small.clip, small.pastRight], [false, null, 0], `the small diagram stays in the text, ${said}`);
+      assert.deepEqual([pie.scrolls, pie.clip], [false, null], `the pie chart shows whole, with the names of its slices, ${said}`);
+      for (const block of now.blocks) assert.equal(block.fromLeft, 0, `a diagram does not start with the text, ${said}`);
+      if (room === 'phone') assert.ok(pie.scale < 0.6, `the pie chart is not narrow enough here to show that it is fitted, ${said}`);
+      if (room !== 'margin') return;
+      assert.equal(small.scale, 1, said);
+      assert.equal(medium.scrolls, false, `the medium diagram fits in the margin, ${said}`);
+      assert.ok(wide.pastRight > 100 && wide.toEdge >= 24, `the wide diagram uses the room beside the text, up to the page's gutter, ${said}`);
+    };
+    try {
+      const ready = textIn('Below the diagrams.');
+      const ignore = [/\/favicon\.ico$/];
+      const page = await browser.load(url, { ready, ignore });
+      const text = '.doc-text:not(.doc-version-text)';
+      await check(page, text, 'Editing');
+
+      // Scrolled to its end, nothing is left to show on the right; dragging its scrollbar does not open the source.
+      const pane = `document.querySelector('.doc-text > .code-block[data-live="mermaid"] .code-block-render')`;
+      await inEditor(page, `(() => { const pane = ${pane}; pane.scrollIntoView({ block: 'center' }); pane.scrollLeft = pane.scrollWidth; return true; })()`);
+      assert.ok(await page.waitFor(`${pane}?.dataset.clip === undefined`, 5000), 'the end of the diagram still says there is more');
+      const opened = await inEditor(page, `(() => {
+        const pane = ${pane};
+        const box = pane.getBoundingClientRect();
+        const press = y => pane.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: box.left + 60, clientY: y }));
+        const bar = pane.offsetHeight - pane.clientHeight;
+        const kept = bar ? press(box.bottom - bar / 2) : true;
+        const hiddenAfterBar = pane.closest('.code-block').hasAttribute('data-source-hidden');
+        return { kept, hiddenAfterBar };
+      })()`);
+      assert.deepEqual(opened, { kept: true, hiddenAfterBar: true }, 'a press on the scrollbar opened the source');
+
+      const mode = `[...document.querySelectorAll('button[aria-label^="Mode, "]')].find(button => button.offsetWidth)`;
+      await clickInEditor(page, mode);
+      await clickInEditor(page, `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith('Viewing'))`);
+      await check(page, '[data-testid="viewing-pane"] .doc-text', 'Viewing');
+
+      await clickOn(page, buttonNamed('Version history'));
+      const versions = `[...document.querySelectorAll('[data-testid="history-version"] button[aria-pressed]')]`;
+      assert.ok(await page.waitFor(`${versions}.length >= 1`, 10000), 'the history lists no version');
+      await clickInEditor(page, `${versions}.at(-1)`);
+      await check(page, '[data-testid="version-preview"] .doc-text', 'a past version', 'beside the history');
+      await clickInEditor(page, `document.querySelector('[data-testid="version-preview"] button[aria-label="View larger"]')`);
+      assert.ok(await until(async () => inEditor(page, `document.querySelector('[data-testid="diagram-view"] svg')?.getBoundingClientRect().width || null`), 5000), 'a past version opens no diagram on its own');
+      assert.deepEqual(page.problems, []);
+
+      const phone = await browser.load('about:blank', { settle: 0, ignore });
+      await phone.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
+      await phone.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await phone.cdp('Page.navigate', { url });
+      assert.ok(await phone.waitFor(ready, 15000), 'the doc did not open on the phone');
+      await check(phone, text, 'on a phone', 'phone');
+      assert.deepEqual(phone.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('View larger opens a Mermaid diagram on its own: buttons, keys, the wheel, a pinch and a drag zoom and move it, and not the doc', T, async () => {
+    const root = path.join(tmpDir('docs-larger'), 'flow');
+    const source = path.join(tmpDir('docs-larger-src'), 'flow.md');
+    const chain = Array.from({ length: 11 }, (_, i) => `  N${i}[Service ${i + 1}] -->|sends the order| N${i + 1}[Service ${i + 2}]`);
+    fs.writeFileSync(source, ['# Flow', '', 'Above the diagram.', '', '```mermaid', 'flowchart LR', ...chain, '  click N5 "https://example.com/service"', '```', '', '```csv', 'a,b', '1,2', '```', '', 'After the diagram.', ''].join('\n'));
+    await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Flow']);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ width: 1280, height: 900 });
+    const VIEW = `document.querySelector('[data-testid="diagram-view"]')`;
+    const inView = label => `[...${VIEW}?.querySelectorAll('button') ?? []].find(button => button.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))`;
+    const larger = `document.querySelector('.doc-text > .code-block[data-live="mermaid"] button[aria-label="View larger"]')`;
+    /** Where the diagram is in the window and how large, once it stands still; `doc`: how large the doc's text is drawn. */
+    const seen = async page => {
+      const read = () => inEditor(page, `(() => {
+        const view = ${VIEW};
+        if (!view) return null;
+        const frame = window.frameElement?.getBoundingClientRect() ?? { x: 0, y: 0 };
+        const box = view.querySelector('svg').getBoundingClientRect();
+        const room = view.getBoundingClientRect();
+        return { x: frame.x + box.x, y: frame.y + box.y, width: box.width, height: box.height, zoom: box.width / view.querySelector('svg').viewBox.baseVal.width,
+          whole: box.left >= 0 && box.right <= room.right && box.top >= 0 && box.bottom <= room.bottom, middle: [frame.x + room.width / 2, frame.y + room.height / 2],
+          said: ${inView('Reset zoom')}.textContent, doc: Number(document.querySelector('[data-doc-zoom]').style.zoom) };
+      })()`);
+      let before = await read();
+      await until(async () => { const now = await read(); const still = JSON.stringify(now) === JSON.stringify(before); before = now; return still; }, 3000);
+      return before;
+    };
+    const near = (a, b, by = 1) => Math.abs(a - b) <= by;
+    /** What `expression` says in the editor's own document: the page around it answers nothing. */
+    const inDoc = (page, expression) => inEditor(page, `document.querySelector('.doc-text') ? (${expression}) : null`);
+    const fits = now => now?.whole && now.zoom < 0.6;
+    try {
+      const ignore = [/\/favicon\.ico$/];
+      const page = await browser.load(url, { ready: textIn('After the diagram.'), ignore });
+      assert.ok(await page.waitFor(`!!document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('.code-block[data-live="mermaid"] button[aria-label="View larger"]')`, 15000), 'the diagram has no View larger');
+      assert.equal(await inDoc(page, `document.querySelectorAll('.doc-text button[aria-label="View larger"]').length`), 1, 'only a diagram has View larger');
+      await clickInEditor(page, larger);
+      const opened = await seen(page);
+      assert.ok(fits(opened), `it does not open whole: ${JSON.stringify(opened)}`);
+
+      // The buttons and the keys, about the middle of the window. ⌘ or Ctrl with + is the diagram's too, not the doc's.
+      await clickInEditor(page, inView('Zoom in'));
+      const once = await seen(page);
+      assert.ok(near(once.zoom / opened.zoom, 1.5, 0.01), JSON.stringify([opened, once]));
+      assert.equal(once.said, `${Math.round(once.zoom * 100)}%`);
+      await page.press('=', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+      const twice = await seen(page);
+      assert.deepEqual([near(twice.zoom / once.zoom, 1.5, 0.01), twice.doc], [true, 1], `the key zooms the diagram and not the doc: ${JSON.stringify(twice)}`);
+      await page.press('=');
+      assert.ok(near((await seen(page)).zoom, 1, 0.001), `+ steps over the diagram's own size: ${JSON.stringify(await seen(page))}`);
+      await clickInEditor(page, inView('Fit to window'));
+      assert.ok(fits(await seen(page)), 'Fit does not show the whole diagram');
+      await page.press('0');
+      const full = await seen(page);
+      assert.ok(near(full.zoom, 1, 0.001) && !full.whole, JSON.stringify(full));
+
+      // Dragged, it follows the pointer, and stops at its own end. A drag that starts on a link does not open it; a click does.
+      const [x, y] = full.middle;
+      await page.dragMouse([x, y], [x - 150, y]);
+      const dragged = await seen(page);
+      assert.ok(near(dragged.x, full.x - 150), `not dragged by 150 px: ${JSON.stringify([full, dragged])}`);
+      await page.evaluateAll(`(() => { window.linkClicks = []; if (!${VIEW}) return; addEventListener('click', event => { setTimeout(() => window.linkClicks.push(event.defaultPrevented)); }, true); return true; })()`);
+      const link = await pointInEditor(page, `${VIEW}.querySelector('a')`);
+      await page.dragMouse(link, [link[0] - 60, link[1]]);
+      const pulled = await seen(page);
+      assert.ok(near(pulled.x, dragged.x - 60), `a drag on a link does not move the diagram: ${JSON.stringify([dragged, pulled])}`);
+      assert.ok(await until(async () => JSON.stringify(await inEditor(page, 'window.linkClicks?.length ? window.linkClicks : null')) === '[true]', 3000), 'a drag on a link opens it');
+      await page.dragMouse([x, y], [x + 6000, y]);
+      assert.ok((await seen(page)).x > 0 && (await seen(page)).x < 100, 'it is dragged past its own end');
+
+      // The wheel moves it; with Ctrl (a trackpad's pinch) it zooms about the pointer, as Safari's pinch does.
+      const start = await seen(page);
+      await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 200, deltaY: 0 });
+      assert.ok(await until(async () => near((await seen(page)).x, start.x - 200), 3000), 'the wheel does not move it');
+      const held = await seen(page);
+      const under = now => (x - now.x) / now.zoom;
+      await pinchOver(page, `document.querySelector('iframe[name="open-artifacts-shell"]').contentDocument.querySelector('[data-testid="diagram-view"]')`);
+      assert.ok(await until(async () => near((await seen(page)).zoom / held.zoom, 1.2, 0.01), 3000), `a pinch does not zoom it: ${JSON.stringify(await seen(page))}`);
+      const pinched = await seen(page);
+      assert.ok(near(under(pinched), under(held), 2), `the point under the pointer moved: ${JSON.stringify([held, pinched])}`);
+      assert.ok(await safariPinch(page, x, y, { to: 1 / 1.2, wheel: true }), 'a pinch in Safari reaches the page');
+      assert.ok(await until(async () => near((await seen(page)).zoom, held.zoom, 0.01), 3000), JSON.stringify(await seen(page)));
+      assert.deepEqual([await page.evaluate('visualViewport.scale'), (await seen(page)).doc], [1, 1], 'the page or the doc zoomed');
+
+      // A double-click goes to the whole and back.
+      await page.clickTimes(x, y, 2);
+      assert.ok(await until(async () => fits(await seen(page)), 3000), 'a double-click does not show the whole');
+      await page.clickTimes(x, y, 2);
+      assert.ok(await until(async () => near((await seen(page)).zoom, 1, 0.001), 3000), 'a double-click does not show it at its own size');
+
+      // Escape puts it away, back on its button, with the source still hidden.
+      await page.press('Escape');
+      assert.ok(await until(async () => await inDoc(page, `!${VIEW} && document.activeElement === ${larger}`), 3000), 'Escape does not go back to the button');
+      assert.equal(await inDoc(page, `document.querySelector('.code-block[data-live="mermaid"]').hasAttribute('data-source-hidden')`), true, 'the source opened');
+
+      const mode = `[...document.querySelectorAll('button[aria-label^="Mode, "]')].find(button => button.offsetWidth)`;
+      await clickInEditor(page, mode);
+      await clickInEditor(page, `[...document.querySelectorAll('[role^="menuitem"]')].find(item => item.textContent.trim().startsWith('Viewing'))`);
+      const reading = `document.querySelector('[data-testid="viewing-pane"] button[aria-label="View larger"]')`;
+      assert.ok(await until(async () => await inDoc(page, `!!${reading}`), 10000), 'Viewing has no View larger');
+      await clickInEditor(page, reading);
+      assert.ok(fits(await seen(page)), 'it does not open in Viewing');
+      assert.deepEqual(page.problems, []);
+
+      const phone = await browser.load('about:blank', { settle: 0, ignore });
+      await phone.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, mobile: true, deviceScaleFactor: 1 });
+      await phone.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await phone.cdp('Page.navigate', { url });
+      assert.ok(await phone.waitFor(`!!document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument?.querySelector('.code-block[data-live="mermaid"] button[aria-label="View larger"]')`, 15000), 'the phone has no View larger');
+      await clickInEditor(phone, larger);
+      const small = await seen(phone);
+      assert.ok(fits(small), JSON.stringify(small));
+      const [cx, cy] = small.middle;
+      const touch = (type, ...points) => phone.cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([px, py], id) => ({ x: px, y: py, id })) });
+      await touch('touchStart', [cx - 30, cy], [cx + 30, cy]);
+      for (let step = 1; step <= 6; step++) await touch('touchMove', [cx - 30 - step * 20, cy], [cx + 30 + step * 20, cy]);
+      await touch('touchEnd');
+      const spread = await seen(phone);
+      assert.ok(near(spread.zoom / small.zoom, 5, 0.1), `two fingers do not zoom it: ${JSON.stringify([small, spread])}`);
+      await touch('touchStart', [cx, cy]);
+      for (let step = 1; step <= 5; step++) await touch('touchMove', [cx - step * 20, cy]);
+      await touch('touchEnd');
+      assert.ok(near((await seen(phone)).x, spread.x - 100, 2), `one finger does not move it: ${JSON.stringify([spread, await seen(phone)])}`);
+      for (let tap = 0; tap < 2; tap++) { await touch('touchStart', [cx, cy]); await touch('touchEnd'); }
+      assert.ok(await until(async () => fits(await seen(phone)), 3000), 'a double tap does not show the whole');
+      assert.equal(await phone.evaluate('visualViewport.scale'), 1);
+      await clickInEditor(phone, inView('Close'));
+      assert.ok(await until(async () => await inDoc(phone, `!${VIEW}`), 3000), 'the X does not close it');
+      assert.deepEqual(phone.problems, []);
     } finally {
       await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
     }

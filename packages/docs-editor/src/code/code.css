@@ -96,6 +96,28 @@
   height: auto;
 }
 
+/*
+ * A diagram on a line of its own reaches past the text into the right margin, up to its own width (`--diagram-width`)
+ * and the page's room (`--table-room`, tables/plugin.ts). Where it would still be drawn at less than 60% of its size, it
+ * keeps 85% and scrolls sideways, fading at the right edge while there is more of it. A pie always fits: cut off, it
+ * would lose the names of its slices.
+ */
+@media screen {
+  .doc-text > .code-block[data-live="mermaid"] {
+    margin-right: calc(0px - clamp(0px, var(--diagram-width, 0px) + 2rem - 100%, var(--table-room, 100%) - 100%));
+  }
+
+  .doc-text .code-block[data-live="mermaid"] .code-block-output > svg:not([aria-roledescription="pie"], :is(td, th) *) {
+    min-width: clamp(0px, (var(--diagram-width, 0px) * 0.6 - 100%) * 9999, var(--diagram-width, 0px) * 0.85);
+  }
+
+  .doc-text .code-block[data-live="mermaid"] .code-block-render[data-clip="right"] {
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 32px);
+    mask-image: linear-gradient(to left, transparent, #000 32px);
+    scroll-padding-right: 32px;
+  }
+}
+
 .doc-text .code-block-output table {
   table-layout: auto;
   width: auto;

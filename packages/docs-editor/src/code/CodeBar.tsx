@@ -1,9 +1,9 @@
-/** The bar on a code block: its language, Show / Hide source on a live block, Copy code, and More actions (delete it). */
+/** The bar on a code block: its language, Show / Hide source on a live block, View larger on a diagram, Copy code, and More actions (delete it). */
 import { announce } from '@openartifactsai/editor-kit';
 import { ChromeButton, ChromeMenu, ChromeMenuItem, Tip } from '@openartifactsai/editor-kit/react';
 import { toast } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
-import { Check, Copy, Ellipsis, Trash2 } from 'lucide-react';
+import { Check, Copy, Ellipsis, Expand, Trash2 } from 'lucide-react';
 import type { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { FROM_BLOCK_MENU } from '../suggest/whole-blocks.ts';
@@ -27,6 +27,8 @@ export interface CodeBarProps {
   /** The source can't be hidden (it is empty, or being edited). */
   sourceLocked: boolean;
   onToggleSource(): void;
+  /** Opens the diagram on its own; null for a block that shows none. `from`: the button, which gets the focus back. */
+  onViewLarger: ((from: HTMLElement) => void) | null;
   text(): string;
 }
 
@@ -56,7 +58,7 @@ function deleteBlock(view: EditorView, getPos: () => number | undefined, done: s
   if (!view.state.doc.eq(before)) announce(done);
 }
 
-export function CodeBar({ view, getPos, language, detected, live, sourceShown, sourceLocked, onToggleSource, text }: CodeBarProps): ReactNode {
+export function CodeBar({ view, getPos, language, detected, live, sourceShown, sourceLocked, onToggleSource, onViewLarger, text }: CodeBarProps): ReactNode {
   const [copied, setCopied] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const timer = useRef(0);
@@ -101,6 +103,13 @@ export function CodeBar({ view, getPos, language, detected, live, sourceShown, s
         <ChromeButton className="h-6 px-1.5 text-[12px] text-chrome-muted" aria-pressed={sourceShown} disabled={sourceLocked} onClick={onToggleSource}>
           {sourceShown ? uiText('Hide source') : uiText('Show source')}
         </ChromeButton>
+      ) : null}
+      {onViewLarger ? (
+        <Tip label={uiText('View larger')} side="top">
+          <ChromeButton square aria-label={uiText('View larger')} className="size-6 text-chrome-muted" onClick={event => onViewLarger(event.currentTarget)}>
+            <Expand className="size-3.5" strokeWidth={1.75} />
+          </ChromeButton>
+        </Tip>
       ) : null}
       <Tip label={copied ? uiText('Code copied') : uiText('Copy code')} side="top">
         <ChromeButton square aria-label={uiText('Copy code')} className="size-6 text-chrome-muted" onClick={() => void copy()}>

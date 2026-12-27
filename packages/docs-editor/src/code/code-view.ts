@@ -10,10 +10,11 @@ import { createElement } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 import { CodeBar } from './CodeBar.tsx';
 import { isPageContents } from './contents.ts';
+import { diagramSize, diagramWidth, largerDrawing, onScrollbar, watchClip } from './diagram-size.ts';
 import { highlightOf } from './highlight-plugin.ts';
 import { type LiveKind, liveKind } from './languages.ts';
 import { EMPTY_TEXT, LOADING_TEXT, type LiveResult, renderLater, renderNow } from './live.ts';
-import { setSourceOpen, sourceOpen, useCodeBlocks } from './store.ts';
+import { openDiagram, setSourceOpen, sourceOpen, useCodeBlocks } from './store.ts';
 
 /** Typing pauses this long before a formula or diagram is drawn again. */
 const RENDER_DELAY = 250;
@@ -41,6 +42,9 @@ export class CodeBlockView implements NodeView {
   private version = 0;
   private timer = 0;
   private destroyed = false;
+  private unwatchClip: (() => void) | null = null;
+  /** The diagram drawn now, which View larger opens. */
+  private diagram: SVGSVGElement | null = null;
 
   constructor(node: PMNode, view: EditorView, getPos: () => number | undefined, decorations: readonly Decoration[]) {
     this.node = node;
@@ -114,7 +118,15 @@ export class CodeBlockView implements NodeView {
     dom.toggleAttribute('data-source-hidden', !this.sourceShown);
     this.pane.hidden = kind === null;
     if (kind) this.drawLive(kind);
-    else this.renderedKey = null;
+    else {
+      this.renderedKey = null;
+      this.diagram = null;
+    }
+    this.drawBar();
+  }
+
+  private drawBar(): void {
+    const { node, kind } = this;
     this.root.render(
       createElement(CodeBar, {
         view: this.view,
@@ -125,6 +137,7 @@ export class CodeBlockView implements NodeView {
         sourceShown: this.sourceShown,
         sourceLocked: this.empty || this.editing,
         onToggleSource: () => setSourceOpen(this.key, !sourceOpen(this.key)),
+        onViewLarger: this.diagram ? this.viewLarger : null,
         text: () => this.node.textContent,
       }),
     );
@@ -159,6 +172,7 @@ export class CodeBlockView implements NodeView {
 
   private showNote(text: string, state: 'empty' | 'loading'): void {
     this.output.replaceChildren();
+    this.sizeDiagram(null);
     this.output.removeAttribute('data-stale');
     this.status.textContent = text;
     this.status.dataset.state = state;
@@ -169,6 +183,7 @@ export class CodeBlockView implements NodeView {
   private show(result: LiveResult, kind: LiveKind): void {
     if (result.ok && result.html) {
       this.output.innerHTML = result.html;
+      this.sizeDiagram(kind === 'mermaid' ? this.output.querySelector<SVGSVGElement>(':scope > svg') : null);
       this.output.removeAttribute('data-stale');
       this.status.hidden = true;
       this.status.textContent = '';
@@ -188,9 +203,30 @@ export class CodeBlockView implements NodeView {
     this.status.hidden = false;
   }
 
-  /** A press on the rendering (not on a link in it) puts the caret in the source, which opens it. */
+  /** Lets a drawn diagram be as wide as it asks to (code.css), and watches whether some of it is hidden. */
+  private sizeDiagram(svg: SVGSVGElement | null): void {
+    this.unwatchClip?.();
+    this.unwatchClip = null;
+    const had = this.diagram !== null;
+    this.diagram = svg;
+    if (had !== (svg !== null)) this.drawBar();
+    const width = svg && diagramWidth(svg.getAttribute('viewBox'), svg.getAttribute('style'));
+    if (!svg || !width) {
+      this.dom.style.removeProperty('--diagram-width');
+      return;
+    }
+    this.dom.style.setProperty('--diagram-width', `${width}px`);
+    this.unwatchClip = watchClip(this.pane, svg);
+  }
+
+  private readonly viewLarger = (from: HTMLElement): void => {
+    const size = this.diagram && diagramSize(this.diagram);
+    if (this.diagram && size) openDiagram(largerDrawing(this.diagram, size), size, from);
+  };
+
+  /** A press on the rendering (not on a link in it, nor on its scrollbar) puts the caret in the source, which opens it. */
   private readonly editFromRender = (event: MouseEvent): void => {
-    if (!this.view.editable || event.button !== 0 || (event.target instanceof Element && event.target.closest('a'))) return;
+    if (!this.view.editable || event.button !== 0 || (event.target instanceof Element && event.target.closest('a')) || onScrollbar(this.pane, event.clientY)) return;
     const pos = this.getPos();
     if (pos === undefined) return;
     event.preventDefault();
@@ -218,6 +254,7 @@ export class CodeBlockView implements NodeView {
   destroy(): void {
     this.destroyed = true;
     window.clearTimeout(this.timer);
+    this.unwatchClip?.();
     this.unsubscribe();
     this.pane.removeEventListener('mousedown', this.editFromRender);
     const root = this.root;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { diagramWidth } from '../src/code/diagram-size.ts';
 import { grammarReady, highlight, htmlToRanges, loadGrammar } from '../src/code/highlight.ts';
 import { filterLanguages, findLanguage, grammarFor, languageLabel, liveKind } from '../src/code/languages.ts';
 import { csvToHtml, markdownInline, markdownToHtml, parseCsv } from '../src/code/render-text.ts';
@@ -107,5 +108,15 @@ describe('live CSV and Markdown', () => {
         '<p>line one<br>line two</p>',
       ].join(''),
     );
+  });
+});
+
+describe('diagram size', () => {
+  it('reads how wide a drawn diagram is at its full size, from its view box or else its style', () => {
+    assert.equal(diagramWidth('0 0 2556.5 420', 'max-width: 900px;'), 2556.5);
+    assert.equal(diagramWidth('-50,-10,1263,633', null), 1263);
+    assert.equal(diagramWidth(null, 'max-width: 812.25px; background: none;'), 812.25);
+    assert.equal(diagramWidth('0 0 0 0', null), null);
+    assert.equal(diagramWidth(null, 'max-width: 100%;'), null);
   });
 });

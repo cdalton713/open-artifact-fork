@@ -66,10 +66,10 @@ export function LanguagePicker({ shown, language, disabled, onPick, onClose }: L
       disabled={disabled}
       aria-label={uiFormat`${shown}, language`}
       title={disabled ? undefined : uiText('Set language')}
-      className="inline-flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-chrome-muted outline-none hover:bg-chrome-hover hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-chrome-focus disabled:pointer-events-none data-[popup-open]:bg-chrome-hover"
+      className="inline-flex h-6 min-w-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-chrome-muted outline-none hover:bg-chrome-hover hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-chrome-focus disabled:pointer-events-none data-[popup-open]:bg-chrome-hover"
     >
-      <span>{shown}</span>
-      {disabled ? null : <ChevronDown className="size-3" strokeWidth={2} />}
+      <span className="truncate">{shown}</span>
+      {disabled ? null : <ChevronDown className="size-3 shrink-0" strokeWidth={2} />}
     </button>
   );
   if (disabled) return button;
