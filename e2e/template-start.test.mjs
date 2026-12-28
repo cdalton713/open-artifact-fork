@@ -479,7 +479,9 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
       for (const [i, view] of views.entries()) {
         assert.ok(await view.waitFor(`window === top && !document.querySelector('[data-testid=restricted-notice]') && ${frame}?.src && ${frame}.src !== ${JSON.stringify(addresses[i])}`, 15000), 'the page did not reopen at its new address');
         assert.ok(await view.waitFor("document.querySelector('#brief h1')?.textContent === 'Talk brief'", 10000), 'the brief did not reopen');
-        assert.deepEqual(view.problems.filter((p) => !IGNORE.some((re) => re.test(p))), []);
+        // The frame at the old address can still ask for its session as that address ends.
+        const ended = `HTTP 404: ${new URL('.', addresses[i]).href}`;
+        assert.deepEqual(view.problems.filter((p) => !p.startsWith(ended) && !IGNORE.some((re) => re.test(p))), []);
       }
     } finally {
       await page.close();

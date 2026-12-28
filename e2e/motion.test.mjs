@@ -1377,6 +1377,8 @@ kit.scene("${ID}", {
       assert.equal(scenes.length, 1);
       assert.match(scenes[0].id, /^video-[a-z0-9]{6}$/);
       assert.ok(Math.abs(scenes[0].dur - 6) < 0.05, `the whole six seconds fit: ${scenes[0].dur}`);
+      // The scene and its video are written one after the other.
+      assert.ok(await until(() => fs.existsSync(docPath(blank, `assets/${scenes[0].id}.mp4`)), 10_000), 'the video is saved');
       const asset = readDoc(blank, `assets/${scenes[0].id}.mp4`);
       assert.equal(asset.mime, 'video/mp4');
       if (local) {
@@ -3797,7 +3799,8 @@ describe(`${TYPE} versions and aspect ratios`, { skip: skip() || (browserSkip &&
   // What the main stage's film says it plays, by the ratios module's W.aspect.
   const ASPECT = `document.querySelector('iframe[title="Animation"]')?.contentWindow?.W?.aspect`;
   const STAGE_SHAPE = `(() => { const r = document.querySelector('iframe[title="Animation"]').getBoundingClientRect(); return Math.round((r.width / r.height) * 100) / 100; })()`;
-  const records = () => (fs.existsSync(path.join(root, 'db', 'versions')) ? fs.readdirSync(path.join(root, 'db', 'versions')).sort() : []);
+  // The records alone: one that is being written is a file with another ending for a moment.
+  const records = () => (fs.existsSync(path.join(root, 'db', 'versions')) ? fs.readdirSync(path.join(root, 'db', 'versions')).filter((name) => name.endsWith('.json')).sort() : []);
 
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);

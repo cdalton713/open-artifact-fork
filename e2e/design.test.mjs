@@ -3532,6 +3532,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         const cartCopy = copies.find(name => name.startsWith('Cart'));
         const mainCopy = copies.find(name => name.startsWith('Main'));
         assert.ok(cartCopy !== 'Cart.dc.html' && mainCopy !== 'Main.dc.html', 'the copies are new files');
+        // canvas.json and the artboards are written one by one.
+        assert.ok(await until(() => copies.every(name => fs.existsSync(path.join(root, 'project', name))), 10000), 'the copied artboards were not written');
         assert.match(fs.readFileSync(path.join(root, 'project', mainCopy), 'utf8'), new RegExp(`href="${cartCopy.replace('.', '\\.')}"`), 'the copied link points at the copied artboard');
         assert.match(fs.readFileSync(path.join(root, 'project', cartCopy), 'utf8'), new RegExp(`href="${mainCopy.replace('.', '\\.')}"`), 'and back');
         assert.equal(Object.values(canvas.notes).filter(n => n.page === copy.id).length, 1, 'the note was copied');
