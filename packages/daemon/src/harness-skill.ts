@@ -18,6 +18,7 @@ import {
   SKILL_COMMAND_NAME,
   agentPrompt,
   type AgentAccess,
+  offeredBuiltins,
   oneLine,
   renderSkillBody,
   skillDescription,
@@ -34,6 +35,7 @@ import {
   type TypeSummary,
 } from '@openartifactsai/protocol';
 import pkg from '../package.json' with { type: 'json' };
+import { currentHost } from './embedding-host.ts';
 import { harnessProfile } from './harness-profiles.ts';
 import { scriptRunner, shellWord } from './paths.ts';
 import { marketplaceEntryOf } from './template-discovery.ts';
@@ -102,6 +104,18 @@ export function capsOf(profile: HarnessProfile, caps?: AdapterCaps): AdapterCaps
   return { ...(profile.caps ?? {}), ...(caps ?? {}) };
 }
 
+/** Whether the harness shows a card for each artifact (`caps.library: "cards"`): its person opens a page from there. */
+export const showsCards = (harness: string, caps?: AdapterCaps): boolean => capsOf(harnessProfile(harness), caps).library === 'cards';
+
+/**
+ * The built-in types offered here, for the texts an agent gets (`offeredText`): those that are on and can run, of the
+ * ones the app that carries Open Artifacts offers. Undefined: all of them.
+ */
+export function builtinsOf(types: readonly ListedType[]): string[] | undefined {
+  if (currentHost()?.types?.builtins?.length === 0) return [];
+  return offeredBuiltins(types.filter((type) => type.enabled && type.runnable));
+}
+
 /** The command a harness's skill answers to: the one asked for, else the harness's first, else `open-artifacts`. */
 export function commandOf(profile: HarnessProfile, caps: AdapterCaps, asked?: unknown): string {
   if (asked !== undefined && asked !== null && asked !== '') {
@@ -132,6 +146,7 @@ export function harnessSkillOptions(harness: string, caps?: AdapterCaps, params:
     ...(opens === 'host' || opens === 'agent-browser' || opens === 'system' || opens === 'link' ? { opens } : {}),
     ...(profile.rules ? { rules: profile.rules, host: profile.title || harness } : {}),
     ...(profile.policy?.confirm?.length ? { confirm: profile.policy.confirm } : {}),
+    ...(all.library === 'cards' ? { cards: true } : {}),
   };
   return options;
 }
@@ -186,6 +201,7 @@ export function skillFor(params: Partial<SkillParams>, context: SkillCallContext
     ...harnessSkillOptions(context.harness, context.caps, params),
     cli: context.cli ?? cliOf(context.harness),
     agentAccess: catalog?.agentAccess,
+    builtins: catalog ? builtinsOf(catalog.types) : currentHost()?.types?.builtins,
   };
   const body = `${renderSkillBody(options, form)}\n\n${skillTypesSection(catalog ? catalog.types.map((t) => ({ id: t.id, title: t.title, description: t.description })) : null)}`;
   const description = skillDescription(options);
@@ -194,7 +210,7 @@ export function skillFor(params: Partial<SkillParams>, context: SkillCallContext
   if (catalog) {
     const offers = new Set(catalog.offers);
     const types: TypeSummary[] = catalog.types.map((t) => ({ id: t.id, title: t.title, when: t.when, description: t.description, exports: t.exports, offer: offers.has(t.id) ? t.offer : null }));
-    prompt = agentPrompt({ types, agentAccess: catalog.agentAccess, toolNames: options.toolNames, offer: profile.policy?.offer !== 'asked' });
+    prompt = agentPrompt({ types, agentAccess: catalog.agentAccess, toolNames: options.toolNames, offer: profile.policy?.offer !== 'asked', builtins: options.builtins, cards: options.cards === true });
   }
   const name = options.command ?? SKILL_COMMAND;
   return {

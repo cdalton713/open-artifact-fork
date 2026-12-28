@@ -385,8 +385,10 @@ Your app can show the person's artifacts its own way. Three choices, said as `ca
 - `cards`: a card under the message that made or changed an artifact.
 - `own`: your own list, kept from artifact events.
 
-The value is a declaration: the daemon records it and shows it (its log, `GET /api/open-artifacts.harnesses`, `doctor
---session`), and nothing it or the Shell does depends on it. Leave `library` out when your app has no place that lists
+`cards` also changes what your agent is told: it names an artifact by its title, and gives no page address (one on this
+computer, which changes), since the card opens it. When no window could show a page, `Artifact open` answers that the
+artifact is ready and opens from its card. Otherwise the value is a declaration: the daemon records it and shows it (its
+log, `GET /api/open-artifacts.harnesses`, `doctor --session`). Leave `library` out when your app has no place that lists
 artifacts; there is no value for that, and artifact events and the home page work the same either way.
 
 From [`examples/harness-node/artifacts.mjs`](../examples/harness-node/artifacts.mjs), a card per artifact and session,
@@ -403,7 +405,9 @@ export function cardOf(report) {
 `on('artifact')` reports each artifact that is `created`, `updated` or `removed` in the library, with who changed it and
 which files. `session` and `workspace` are set when one of your harness's sessions owns it; a `removed` report carries
 no session, so find the card by its link: `followArtifacts` in the same file drops it from every session. Keep the `open-artifacts://artifact/<id>` link as the key: the page address can
-change when the daemon restarts on another port, and `viewUrl(url)` gives the current one.
+change when the daemon restarts on another port, and `viewUrl(url)` gives the current one. A page left open recovers
+from a restart by itself; a top-level view also needs a new ticket (`onViewEnded`,
+[embedding](integrating/embedding.md#top-level-view)).
 
 ## Optional: offer it as a part of your product
 

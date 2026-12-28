@@ -11,15 +11,16 @@ import { uiText } from '../i18n/locale.ts';
 import { create } from 'zustand';
 import { parseCanvas, serializeCanvas } from '@openartifactsai/design-core';
 import { isDirty, useDocument } from '../state/document.ts';
-import { STASH_KEEP_MS, buildStash, stashDiff, stashPrompt, stashStorage, type Stash, type StashDiff } from '../lib/stash.ts';
+import { STASH_KEEP_MS, buildStash, stashDiff, stashKey, stashPrompt, stashStorage, type Stash, type StashDiff } from '../lib/stash.ts';
 import { announce } from './announce.ts';
+import { session } from './session.ts';
 import { delayedNotice, SAVE_NOTICE_DELAY_MS } from '../lib/delayed-notice.ts';
 
 /** Debounce of copies while editing, ms. */
 const WRITE_DELAY = 1500;
 
 /** This design's stash (one design per editor page). */
-const stored = () => stashStorage(`open-artifacts-design:recovery:${location.pathname}`);
+const stored = () => stashStorage(stashKey(session().shell?.artifactId, session().viewer.id, location.pathname));
 
 interface RecoveryOffer {
   stash: Stash;

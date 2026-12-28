@@ -1,23 +1,31 @@
 /**
- * A site signs the page's address for some hours. A page that stays open longer goes on while its event stream does, but
- * once that is cut it hears no more changes (`pageEnded`). This line at the top says so and loads the page again, with a
- * new address, when the person asks: what they are doing is not cut off, and the browser asks first when a change was
- * not saved yet (`leaveLosesWork`).
+ * The page in the frame hears no more changes, and saves none, until it is loaded again. This line at the top says so
+ * and loads it when the person asks, so what they are doing is not cut off:
+ *
+ * - `pageEnded`: a site signs the page's address for some hours. A page that stays open longer goes on while its event
+ *   stream does, but not once that is cut. The browser asks first when a change was not saved yet (`leaveLosesWork`).
+ * - `pageMoved`: the service on this computer started again while the page had changes that were not saved. Without
+ *   such changes the page opens again by itself (`moved-page.ts`).
  */
 
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@openartifactsai/ui';
 import { t } from '../../lib/i18n.ts';
+import { openMovedPage } from '../actions.ts';
 import { useShell } from '../store.ts';
+
+/** Docs says it in the page itself: its banner knows whether the edits are kept, and brings them back. */
+const SAYS_ITSELF: ReadonlySet<string> = new Set(['docs']);
 
 export function PageEndedNotice() {
   const ended = useShell((state) => state.pageEnded);
-  if (!ended) return null;
+  const moved = useShell((state) => state.pageMoved !== null && !SAYS_ITSELF.has(state.boot?.type ?? ''));
+  if (!ended && !moved) return null;
   return (
-    <div role="status" data-page-ended="" className="m-0 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface-2 px-4 py-2 text-xs text-fg-muted">
+    <div role="status" data-page-ended={moved ? 'moved' : ''} className="m-0 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface-2 px-4 py-2 text-xs text-fg-muted">
       <RefreshCw className="size-3.5 shrink-0 text-warning" />
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t('pageEnded')}</span>
-      <Button size="md" data-page-ended-reload="" onClick={() => location.reload()}>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t(moved ? 'pageMoved' : 'pageEnded')}</span>
+      <Button size="md" data-page-ended-reload="" onClick={() => (moved ? openMovedPage() : location.reload())}>
         {t('pageEndedReload')}
       </Button>
     </div>

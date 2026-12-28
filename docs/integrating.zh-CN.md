@@ -277,7 +277,7 @@ const embed = embedArtifact(this.transport(request.view), {
 - `cards`：在创建或修改了作品的那条消息下面放一张卡片。
 - `own`：你自己的列表，根据作品事件维护。
 
-这个值只是声明：daemon 记下它并显示出来（日志、`GET /api/open-artifacts.harnesses`、`doctor --session`），daemon 和 Shell 的行为都不依赖它。你的应用没有列出作品的地方时就不写 `library`；没有表示这种情况的值，写不写作品事件和首页都一样工作。
+`cards` 还会改变 Agent 得到的说明：它只说作品的标题，不给页面地址（那是这台电脑上的地址，而且会变），因为点卡片就能打开。没有窗口能显示页面时，`Artifact open` 回答作品已经做好、从卡片打开。除此之外，这个值只是声明：daemon 记下它并显示出来（日志、`GET /api/open-artifacts.harnesses`、`doctor --session`）。你的应用没有列出作品的地方时就不写 `library`；没有表示这种情况的值，写不写作品事件和首页都一样工作。
 
 来自 [`examples/harness-node/artifacts.mjs`](../examples/harness-node/artifacts.mjs)，每个作品和会话一张卡片，以 `open-artifacts://` 链接为键：
 
@@ -289,7 +289,7 @@ export function cardOf(report) {
 }
 ```
 
-`on('artifact')` 报告作品库里每个 `created`、`updated` 或 `removed` 的作品，以及谁改的、改了哪些文件。只有当你的 harness 的某个会话拥有它时，`session` 和 `workspace` 才有值；`removed` 报告不带会话，所以要按链接找卡片：同一个文件里的 `followArtifacts` 会把它从每个会话里删掉。用 `open-artifacts://artifact/<id>` 链接作键：daemon 换端口重启后页面地址会变，`viewUrl(url)` 给出当前地址。
+`on('artifact')` 报告作品库里每个 `created`、`updated` 或 `removed` 的作品，以及谁改的、改了哪些文件。只有当你的 harness 的某个会话拥有它时，`session` 和 `workspace` 才有值；`removed` 报告不带会话，所以要按链接找卡片：同一个文件里的 `followArtifacts` 会把它从每个会话里删掉。用 `open-artifacts://artifact/<id>` 链接作键：daemon 换端口重启后页面地址会变，`viewUrl(url)` 给出当前地址。一直开着的页面在重启后会自己恢复；顶层视图还需要一张新票据（`onViewEnded`，见[在你的界面里显示页面](integrating/embedding.zh-CN.md#顶层视图)）。
 
 ## 可选：作为你产品的一部分来提供
 

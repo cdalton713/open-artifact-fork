@@ -236,7 +236,11 @@ Open Artifacts runtime this computer runs.`) when the daemon does not list the f
   every adapter seen lately.
 - The tarball is refused unless its sha512 matches the registry's `dist.integrity`. The registry's provenance
   attestation is recorded and shown by `runtime status`, **not verified**.
-- A tarball may be 256 MiB, unpacked 1 GiB. Three shared runtimes are kept.
+- A tarball may be 256 MiB, unpacked 1 GiB.
+- Old versions in `<home>/runtime` are removed a minute after the daemon starts, then looked for once an hour, whether
+  they were installed or copied from an app. A home that several apps use keeps the three newest. A home of your own
+  (with a [`host.json`](host-app.md)) keeps the version its daemon runs. The running version, newer ones and the one the
+  person pinned always stay. A folder still in use on Windows goes the next time, so your app has nothing to clean up.
 - The daemon switches to the new runtime once it is idle (no open page, no tool call or long action running), when the person clicks **Restart now** (`POST /api/open-artifacts.runtime.restart`, person-only), or at the
   next start. Updates are logged to `<home>/logs/daemon.log`.
 

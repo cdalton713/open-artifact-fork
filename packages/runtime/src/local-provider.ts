@@ -119,6 +119,11 @@ export interface LocalProviderOptions {
    * role, or the server's "No access" page.
    */
   onAccessChange?: (change: AccessChange) => void;
+  /**
+   * Called each time the event stream was cut and the server answers that it does not have this page open (404:
+   * it started again, and the page's address is from before). Whoever framed the page can ask for its new address. The provider goes on reconnecting either way, so without this nothing changes.
+   */
+  onNotOpen?: () => void;
 }
 
 /**
@@ -279,6 +284,7 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
       const now = response.ok ? ((await response.json().catch(() => null)) as Partial<SessionResponse> | null) : null;
       const change = accessChangeOf(was, response.status, now?.viewer, now?.ended === true);
       if (change) endAccess(change);
+      else if (response.status === 404) options.onNotOpen?.();
       return change !== null;
     } finally {
       checking = false;

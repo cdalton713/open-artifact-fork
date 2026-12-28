@@ -1,6 +1,6 @@
 /**
  * The agent tools over remote MCP, for one agent token: `Artifact`, `ArtifactData`, `ArtifactComments` (the
- * protocol's {@link TOOL_DEFINITIONS}, as the daemon offers them) and `ShowArtifact` (an MCP Apps card).
+ * protocol's {@link toolDefinitions}, as the daemon offers them) and `ShowArtifact` (an MCP Apps card).
  *
  * What a call may do is the person's current role on the artifact (looked up again on every call, so a grant change
  * applies at once) narrowed by the token's scopes:
@@ -59,7 +59,8 @@ import {
   showArtifactTool,
   threadBlock,
   THIRD_PARTY_NOTICE,
-  TOOL_DEFINITIONS,
+  offeredBuiltins,
+  toolDefinitions,
   typeIdOf,
   typeReferencePath,
   TYPE_ID,
@@ -422,13 +423,13 @@ export class HostTools {
 
   /** `tools/list`: the agent tools and ShowArtifact. */
   definitions(): Array<Record<string, unknown>> {
-    return [...TOOL_DEFINITIONS.map((d) => ({ ...d }) as Record<string, unknown>), showArtifactTool('the agent')];
+    return [...toolDefinitions(undefined, offeredBuiltins(this.#s.types.list())).map((d) => ({ ...d }) as Record<string, unknown>), showArtifactTool('the agent')];
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
   instructions(): string {
     const types = this.#s.types.list().map((t) => ({ id: t.id, title: t.title, ...(t.when ? { when: t.when } : {}), description: t.description, exports: t.exports, offer: null }));
-    return `${agentPrompt({ types, hosted: true })}\n\n${REMOTE_NOTE}`;
+    return `${agentPrompt({ types, hosted: true, builtins: offeredBuiltins(types) })}\n\n${REMOTE_NOTE}`;
   }
 
   /**

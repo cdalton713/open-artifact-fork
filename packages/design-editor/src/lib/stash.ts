@@ -81,7 +81,16 @@ export function stashPrompt(diff: StashDiff, title: string, boardTitle: (path: s
 export type StashStorage = StoredJson<Stash>;
 
 /**
- * A stash store under `key` (e.g. `open-artifacts-design:recovery:<path>`).
+ * Where a design's stash is kept. In the Shell by the artifact, not by the page's address: that has a token of its own
+ * for each opening, so a copy kept under it is never found again once the type server started anew. By the viewer too:
+ * two people of one browser each have their own. Alone, the page's path.
+ */
+export function stashKey(artifactId: string | null | undefined, viewerId: string, pathname: string): string {
+  return `open-artifacts-design:recovery:${artifactId ? `${artifactId}:${viewerId}` : pathname}`;
+}
+
+/**
+ * A stash store under `key` ({@link stashKey}).
  * Storage that is missing, full or blocked reads as empty and ignores writes.
  */
 export function stashStorage(key: string, storage: () => Storage | undefined = () => globalThis.localStorage): StashStorage {

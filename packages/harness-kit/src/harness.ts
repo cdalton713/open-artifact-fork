@@ -11,7 +11,7 @@ import {
   LIBRARY_ROUTES,
   LEGACY_URL_SCHEME,
   OpenArtifactsError,
-  TOOL_DEFINITIONS,
+  toolDefinitions,
   artifactIdOf,
   artifactUrl,
   type AdapterCaps,
@@ -407,7 +407,10 @@ export interface Harness {
   contextBlock(context: ArtifactContext | null | undefined): string;
   /** Saves a captured thumbnail (JPEG bytes) for the artifact, for libraries and cards. */
   saveThumbnail(url: string, jpeg: Uint8Array): Promise<void>;
-  /** What the Shell of a top-level view this harness opened says (`shell.event`). Returns a function that stops. */
+  /**
+   * What the Shell of a top-level view this harness opened says (`shell.event`), and `view_ended` for each view whose
+   * connection dropped, once connected again: ask for a new one ({@link Harness.view}). Returns a function that stops.
+   */
   on(event: 'shell', listener: (event: ShellEventParams) => void): () => void;
   /** Reports artifacts created, changed or removed. Returns a function that stops. */
   on(event: 'artifact', listener: (report: ArtifactReport) => void): () => void;
@@ -510,6 +513,9 @@ function within<T>(work: Promise<T>, ms: number, fallback: () => T): Promise<T> 
 function remotePageOf(remote: HostOpenParams['remote'] | undefined): RemotePage | undefined {
   return remote && typeof remote.type === 'string' && Array.isArray(remote.origins) ? { type: remote.type, origins: remote.origins.filter((o) => typeof o === 'string') } : undefined;
 }
+
+/** How many views are kept to say which ended with a connection. */
+const MAX_OPEN_VIEWS = 200;
 
 /** What the `open` callback (and `view`) gets for a `host.open` (or `view.open`) answer. */
 function openRequestOf(params: Omit<HostOpenParams, 'session'> & { session?: string | null }, remote: RemotePage | undefined): OpenRequest {
@@ -822,6 +828,20 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     });
   };
 
+  // ---- top-level views ----
+
+  /** The views opened on this connection and the session of each. Nobody says when a host closes one: the last ones. */
+  const openViews = new Map<string, string | null>();
+  /** Views whose connection is gone, told as `view_ended` with the next one. */
+  const endedViews: Array<[view: string, session: string | null]> = [];
+  const viewOpened = (request: OpenRequest): OpenRequest => {
+    if (request.view) {
+      openViews.set(request.view, request.session);
+      if (openViews.size > MAX_OPEN_VIEWS) openViews.delete(openViews.keys().next().value!);
+    }
+    return request;
+  };
+
   // ---- the connection ----
 
   const client = new HarnessClient({
@@ -840,7 +860,13 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       if (state !== 'connected') maker?.cancelAll('The connection to the daemon dropped.');
       // What still waits comes again with the next connection.
       if (state !== 'connected') asked.clear();
+      // A view belongs to the connection it was opened on. Its host is told once there is a daemon to ask for another.
+      if (state !== 'connected') {
+        for (const view of openViews) endedViews.push(view);
+        openViews.clear();
+      }
       emit('state', state);
+      if (state === 'connected') for (const [view, session] of endedViews.splice(0)) emit('shell', { view, session, event: { openArtifacts: 'view_ended' } });
     },
     onNotification: (method, params) => {
       if (method === 'sample.cancel' && params && typeof params.id === 'string') cancelRound(params.id, 'The daemon cancelled the round.');
@@ -897,7 +923,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
               } catch {
                 return { opened: false };
               }
-              const request = openRequestOf(params, remote);
+              const request = viewOpened(openRequestOf(params, remote));
               try {
                 return { opened: (await options.open!(request)) !== false };
               } catch (error) {
@@ -992,7 +1018,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
           log(`open-artifacts tools.list: ${(error as Error)?.message ?? error}`);
         }
       }
-      return TOOL_DEFINITIONS.map((tool) => ({ ...tool }));
+      return toolDefinitions(undefined, options.host?.types?.builtins);
     },
     async call(name, args, caller) {
       // What an older daemon could not take back goes along, as the daemon adds what waited in the inbox.
@@ -1036,7 +1062,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       if (remote && !(await remoteOk(remote, params.title).catch(() => false))) {
         throw new OpenArtifactsError('not_granted', `The page of ${params.url} comes from ${remote.origins.join(', ')} (another computer), which this app does not let in.`);
       }
-      return openRequestOf(params, remote);
+      return viewOpened(openRequestOf(params, remote));
     },
     async shellCommand(view, command) {
       await client.request('shell.command', { view, command });
@@ -1072,8 +1098,13 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     },
     async installSkill(opts) {
       // With an `open` handler the app shows pages itself: the kit's own rendering says so, as the daemon's does.
-      const withOpens = options.open && opts.opens === undefined ? { ...opts, opens: 'host' as const } : opts;
-      return (await keepSkillInstalled(client, withOpens, (listener) => harness.on('state', listener), log)).result;
+      const own: InstallSkillOptions = {
+        ...(options.host?.types?.builtins ? { builtins: options.host.types.builtins } : {}),
+        ...(caps.library === 'cards' ? { cards: true } : {}),
+        ...opts,
+        ...(options.open && opts.opens === undefined ? { opens: 'host' as const } : {}),
+      };
+      return (await keepSkillInstalled(client, own, (listener) => harness.on('state', listener), log)).result;
     },
     commands: (opts) => commands(client, opts),
     runtime: {

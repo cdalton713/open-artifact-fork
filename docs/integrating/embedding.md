@@ -115,6 +115,18 @@ The ticket's rules: it is used once, belongs to the adapter connection it was is
 minutes, and ends with that connection. Commands sent before the Shell connects wait, up to 32. A Shell that reloads may
 come back within 30 seconds. One connection holds at most 64 views.
 
+When the daemon starts again, your views end with its connection. The artifact stays on screen and recovers by itself
+([how](../spec/embed.md#when-the-service-starts-again)), but it no longer talks to your app: comments do not bring up
+the chat, a theme change does not arrive. Ask for a new view in `onViewEnded`, which comes once there is a daemon to
+ask:
+
+```js
+onViewEnded: async ({ artifact, place, unsaved }) => {
+  if (unsaved) return; // The page says so and offers Reload. Or ask the person first.
+  pane.replace(await oa.view(artifact), { place });
+},
+```
+
 ## Origins: what a view may load
 
 An artifact page is two layers: the Shell (served by the daemon) and the type's editor in a frame inside it, on another
@@ -151,6 +163,7 @@ all of this (`OriginAllowlist`: `follow(oa)`, `allows(url)`, `trust(origin)`).
 | `onSidebar(show)` | `sidebar` | show or hide your sidebar (a motion film's `⌘\` asks it with its side panel); see below |
 | `onSavedFile(path)` | `saved_file` | an export was saved to this file (absolute path) |
 | `onSaved({ state, leaveLosesWork })` | `saved` | the page's save state (`saved`, `saving`, `unsaved`, `reconnecting`, `readonly`, or `null` while none is known); with `leaveLosesWork`, ask the person before you close the view |
+| `onViewEnded({ artifact, place, unsaved })` | `view_ended`, from the kit | the daemon started again or the connection dropped: replace the view with `oa.view(artifact)`; with `unsaved`, ask the person first |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` | with the bar hidden: show that a page uses a model (see below) |
 | `onModelNotice({ artifact, source, scope })` | `model_notice` | with the bar hidden: say that a page started using a model without asking |
 

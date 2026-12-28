@@ -73,6 +73,9 @@ the `#name` of the view it shows (letters, digits and `._~-`; not `#comment-…`
 one and while another page loads. `leaveLosesWork: true` means closing now loses work: ask before you close the view.
 An older Shell sends no `saved`.
 
+One more message comes from the harness kit, not from a Shell: `view_ended` (no fields), on `on('shell')`, for each
+view of a connection that dropped, once the adapter is connected again (see [View tickets](#view-tickets)).
+
 Data accepts `#<id>` with 1 to 128 ASCII letters, digits or characters from `._~-`. The Shell fragments above
 and the `#comment-` prefix are reserved. `#view-inline` and `#view-pieces` select embedded views. For a dashboard
 opened at a card fragment in an outer iframe, the Shell adds `dashboard_view=part` to the editor URL. In a normal
@@ -239,7 +242,26 @@ later one's answer stands.
 | Views per adapter connection | 64 |
 | `shell.event` order | as the Shell said them: it sends one at a time, the next once the daemon took the last |
 
-A ticket ends with its adapter connection.
+A ticket ends with its adapter connection. When the daemon starts again, the Shell in the view stays on screen and
+opens its page at its new address by itself, but its host is gone: nothing it says reaches the adapter, and
+`shell.command` answers `not_found`. The harness kit says `view_ended` for each such view after it connected again
+(`onViewEnded` of `embedArtifact`): open a new one with `view.open`. A program on the
+[stdio bridge](../integrating/non-node.md) does the same after `bridge.state` says `connected`.
+
+## When the service starts again
+
+The address of a page inside the Shell belongs to the type server that gave it, and ends with it. A Shell left open
+notices (the daemon's event stream opens again, or the page's server no longer has the page) and asks for the address
+anew:
+
+- Nothing unsaved: the page opens at its new address, without a reload of the Shell. A page in full screen waits until
+  it leaves it.
+- Changes that were not saved: the page stays as it is. A line at the top says so, with **Reload** (a doc says it in its
+  own banner and keeps the changes for the reload).
+- Another version of the service: the whole Shell loads again, except in a view opened with a ticket.
+
+A Shell framed at a port the daemon no longer uses cannot be helped from inside: load `viewUrl(url)` again when
+`on('state')` says `connected`.
 
 ## `embedArtifact(target, options)`
 
@@ -260,6 +282,7 @@ A ticket ends with its adapter connection.
 | `onSidebar(show)` | the `sidebar` message; only with `sidebar` set |
 | `onSavedFile(path)` | |
 | `onSaved({ state, leaveLosesWork })` | the `saved` message |
+| `onViewEnded({ artifact, place, unsaved })` | `view_ended`; only with a transport, once: ask for a new view |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | the `model_use` message (bar hidden, declared host) |
 | `onModelNotice({ artifact, source, scope })` | the `model_notice` message (bar hidden, declared host) |
 | `capture()`, `saveThumbnail(jpeg, artifact)` | thumbnails: 2 s after ready, then after a place change at most once a minute |

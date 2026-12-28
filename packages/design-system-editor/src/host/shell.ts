@@ -7,7 +7,7 @@
 
 import { agentChrome, chromeReporter } from '@openartifactsai/editor-kit';
 import type { ChromeReport } from '@openartifactsai/runtime';
-import { useFiles, type SaveState } from '../sync/files.ts';
+import { isDirty, useFiles, type SaveState } from '../sync/files.ts';
 import { useTransfer } from '../sync/transfer.ts';
 import { session } from './session.ts';
 import { useAgent } from '../agent/agent.ts';
@@ -43,6 +43,8 @@ export function startShellBridge(): void {
       agent: agentChrome(useAgent.getState().status),
       exports: false,
       ...(files.status === 'ready' ? { saved: savedOf(files.save, files.conflicts.length > 0) } : {}),
+      // Edits that wait for the server: `reconnecting` alone says nothing of them.
+      ...(files.status === 'ready' && files.save === 'offline' && isDirty(files) ? { leaveLosesWork: true } : {}),
       ...collabChromeReport(),
     };
   });

@@ -24,6 +24,7 @@
  * - `shell.ts`: the Shell's chrome and host `postMessage` protocols.
  * - `pwa.ts`: Web App Manifest, built-in PWA icon paths, theme colors and the app-origin Service Worker script.
  * - `tools.ts`: the agent tools' schemas.
+ * - `offered-text.ts`: the texts an agent gets, without the built-in types that are not offered.
  * - `prompt.ts`: the agent's system prompt.
  * - `quickstart.ts`: how quickstart comes to a type: an exact match, else the catalog the model chooses from.
  * - `skill.ts`: the `/open-artifacts` skill as a template (`SKILL.md` is its default rendering).
@@ -87,6 +88,7 @@ export * from './shell.ts';
 export * from './work-here.ts';
 export * from './pwa.ts';
 export * from './tools.ts';
+export * from './offered-text.ts';
 export * from './prompt.ts';
 export * from './quickstart.ts';
 export * from './skill.ts';

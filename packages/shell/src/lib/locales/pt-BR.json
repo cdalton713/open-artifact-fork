@@ -726,6 +726,7 @@
   "localCopyEndedClose": "Entendi",
   "pageEnded": "Esta página ficou aberta por tempo demais e não recebe mais atualizações. Recarregue para ver o conteúdo mais recente e continuar.",
   "pageEndedReload": "Recarregar",
+  "pageMoved": "O Open Artifacts foi reiniciado e esta página tem alterações que não foram salvas. Elas não podem mais ser salvas daqui: copie o que precisar e recarregue para continuar.",
   "localCopySaidConflictOne": "Não sincronizado: 1 conflito para resolver.",
   "localCopySaidConflicts": "Não sincronizado: {count} conflitos para resolver.",
   "localCopySaidLocal": "Agora você trabalha em uma cópia local.",

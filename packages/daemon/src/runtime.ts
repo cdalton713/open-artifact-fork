@@ -33,7 +33,9 @@
  * (`runtime/update`); `auto` also downloads; `bundled` never checks.
  */
 
-import { appendFileSync, cpSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { appendFileSync, cpSync } from 'node:fs';
+import fsp from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import {
   LEGACY_PROTOCOLS,
@@ -77,6 +79,7 @@ import {
   type RuntimeUpdatePolicy,
   type RuntimeUpdateResult,
 } from '@openartifactsai/protocol';
+import { embeddingHost } from './embedding-host.ts';
 import { ensureDir, files, openArtifactsHome, readJson, writeJson } from './paths.ts';
 import {
   DEFAULT_REGISTRY,
@@ -112,8 +115,12 @@ export {
 export const CHECK_INTERVAL_MS = 24 * 60 * 60_000;
 /** How long adapters' protocol ranges count for an update's compatibility. */
 const ADAPTER_MEMORY_MS = 90 * 24 * 60 * 60_000;
-/** Shared runtimes kept besides the one running. */
+/** Shared runtimes kept in a home that several apps use, besides the one running. */
 const KEEP_SHARED = 3;
+/** Old shared runtimes are looked for this long after the daemon's start (the one before it has left by then)… */
+const PRUNE_DELAY_MS = 60_000;
+/** …and this often after that, for one that was still in use. */
+const PRUNE_INTERVAL_MS = 60 * 60_000;
 
 /** `<home>/runtime-update.json`: the last check. */
 export const runtimeCheckFile = (): string => join(openArtifactsHome(), 'runtime-update.json');
@@ -283,29 +290,60 @@ export function installFromRegistry(manifest: PackageVersion, registry: string):
   return installVersion(manifest, registry, { home: openArtifactsHome(), log: runtimeLog });
 }
 
-/** Keeps the newest {@link KEEP_SHARED} shared runtimes and `keep`; removes the rest and stale staging folders. */
-export function pruneShared(keep: readonly string[] = []): string[] {
-  const root = sharedRuntimesOf(openArtifactsHome());
+/** A removed runtime's folder is called this until it is gone: no name of a version, so nobody starts half of one. */
+const TRASH = '.trash-';
+/** A copy being made is called this (`stagingFolder` in the kit); one older than an hour was left behind. */
+const STAGING = '.staging-';
+const STAGING_MAX_AGE_MS = 60 * 60_000;
+
+/** What {@link pruneShared} goes by. */
+export interface PruneOptions {
+  /** The version of the daemon that runs. */
+  running?: string | null;
+  /** Versions that stay whatever their age. */
+  keep?: readonly string[];
+  /** The home belongs to one app (`host.json`): nobody else starts the older versions. */
+  oneApp?: boolean;
+}
+
+/**
+ * Removes the old shared runtimes and returns their versions, newest first. The newest {@link KEEP_SHARED} stay; in the
+ * home of one app, once its daemon runs, only what is not older than that daemon. What stays anywhere: the version that
+ * runs and every newer one (the daemon switches to it), `keep`, and the one the person's pin chooses.
+ *
+ * A folder is renamed first and then deleted, because an entry that is there makes it a runtime. One that cannot be
+ * renamed (on Windows, while a process works in it) stays whole until the next time.
+ */
+export async function pruneShared(options: PruneOptions = {}): Promise<string[]> {
+  const home = openArtifactsHome();
+  const root = sharedRuntimesOf(home);
+  const running = options.running ?? null;
+  const pin = readRuntimePin(home);
+  const shared = sharedRuntimes(home);
+  const pinned = pin ? shared.find((r) => satisfies(r.version, pin))?.version : undefined;
   const removed: string[] = [];
-  const shared = sharedRuntimes(openArtifactsHome());
-  for (const runtime of shared.slice(KEEP_SHARED)) {
-    if (keep.includes(runtime.version)) continue;
-    rmSync(runtime.dir!, { recursive: true, force: true });
-    removed.push(runtime.version);
-  }
-  let names: string[] = [];
-  try {
-    names = readdirSync(root);
-  } catch {
-    return removed;
-  }
-  for (const name of names) {
-    if (!name.startsWith('.staging-')) continue;
+  const gone = new Set<string>();
+  for (const runtime of shared.slice(options.oneApp && running ? 0 : KEEP_SHARED)) {
+    const { version } = runtime;
+    if (version === pinned || options.keep?.includes(version) || (running && compareVersions(version, running) >= 0)) continue;
     try {
-      if (Date.now() - statSync(join(root, name)).mtimeMs > 60 * 60_000) rmSync(join(root, name), { recursive: true, force: true });
+      await fsp.rename(runtime.dir!, join(root, `${TRASH}${version}-${process.pid}-${randomBytes(4).toString('hex')}`));
     } catch {
-      /* gone */
+      continue;
     }
+    removed.push(version);
+    gone.add(resolve(runtime.dir!));
+  }
+  if (gone.size) {
+    const file = readRuntimesFile(home);
+    const runtimes = file.runtimes.filter((r) => !gone.has(resolve(r.dir)));
+    if (runtimes.length < file.runtimes.length) writeJson(runtimesFileOf(home), { ...file, runtimes });
+  }
+  for (const name of await fsp.readdir(root).catch(() => [] as string[])) {
+    const dir = join(root, name);
+    const left = name.startsWith(TRASH) || (name.startsWith(STAGING) && Date.now() - ((await fsp.stat(dir).catch(() => null))?.mtimeMs ?? Date.now()) > STAGING_MAX_AGE_MS);
+    // One that is not all gone is no runtime any more: the next time takes the rest.
+    if (left) await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
   }
   return removed;
 }
@@ -364,7 +402,7 @@ export async function updateRuntime(options: { version?: string; own?: OwnRuntim
   writeJson(runtimeCheckFile(), { at: new Date().toISOString(), available: manifest && (!newest || compareVersions(manifest.version, newest) > 0) ? manifest.version : null, ...(manifest ? { attestation: attestationOf(manifest) } : {}) } satisfies RuntimeCheck);
   if (!manifest) return { installed: null, pending: false, message: `Open Artifacts ${newest ?? ''} is the newest compatible runtime; nothing to update.`.replace('  ', ' ') };
   const dir = await installFromRegistry(manifest, registry);
-  pruneShared([manifest.version, ...(options.running ? [options.running] : [])]);
+  await pruneShared({ keep: [manifest.version], running: options.running ?? null, oneApp: !!embeddingHost() });
   const pending = !!options.running && compareVersions(manifest.version, options.running) > 0;
   return {
     installed: manifest.version,
@@ -458,6 +496,8 @@ export class RuntimeManager {
   private readonly startedAt = Date.now();
   private checking: Promise<unknown> | null = null;
   private copying: Promise<unknown> | null = null;
+  private pruning: Promise<unknown> | null = null;
+  private pruneAt = this.startedAt + PRUNE_DELAY_MS;
   private autoInstalling: Promise<unknown> | null = null;
   private switching = false;
   private closed = false;
@@ -514,9 +554,9 @@ export class RuntimeManager {
     if (newest && compareVersions(record.version, newest) <= 0) return;
     // The same copy the kit makes before it starts a runtime its host replaces in place (`OwnRuntime.copy`).
     this.copying = keepRuntimeCopy(home, record.dir, record.version)
-      .then((dir) => {
+      .then(async (dir) => {
         this.options.log(`runtime: kept a copy of ${record.harness ?? 'a host'}'s runtime ${record.version} in ${dir}`);
-        pruneShared([record.version, this.options.version]);
+        await this.prune([record.version]);
       })
       .catch((error: unknown) => {
         this.options.log(`runtime: could not copy ${record.dir}: ${(error as Error)?.message ?? error}`);
@@ -526,8 +566,29 @@ export class RuntimeManager {
       });
   }
 
+  /** Removes the old shared runtimes ({@link pruneShared}), and says which. */
+  private async prune(keep: readonly string[] = []): Promise<void> {
+    const removed = await pruneShared({ running: this.options.version, keep, oneApp: !!embeddingHost() });
+    if (removed.length) this.options.log(`runtime: removed the old runtimes ${removed.join(', ')}`);
+  }
+
+  /**
+   * Removes old copies a while after the start, then once an hour. The start is when there is something to remove: the
+   * kit copies an app's runtime before it starts it, so an updated app's daemon runs from a new copy beside the old one.
+   */
+  private maybePrune(now: number): void {
+    if (this.pruning || this.closed || now < this.pruneAt) return;
+    this.pruneAt = now + PRUNE_INTERVAL_MS;
+    this.pruning = this.prune()
+      .catch((error: unknown) => this.options.log(`runtime: could not remove old runtimes: ${(error as Error)?.message ?? error}`))
+      .finally(() => {
+        this.pruning = null;
+      });
+  }
+
   /** Waits for a copy, check or auto-install in progress (tests, shutdown). */
   async settled(): Promise<void> {
+    await this.pruning;
     await this.copying;
     await this.checking;
     await this.autoInstalling;
@@ -707,7 +768,7 @@ export class RuntimeManager {
   /** Called from the daemon's timer. */
   tick(now = Date.now()): void {
     this.maybeCheck(now);
-    this.maybeSwitch();
+    if (!this.maybeSwitch()) this.maybePrune(now);
   }
 
   close(): void {

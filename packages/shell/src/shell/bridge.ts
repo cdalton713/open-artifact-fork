@@ -47,7 +47,7 @@
  * read as `openArtifacts` (`legacy-wire.ts`).
  */
 
-import { copyShellLink, frameDenied } from './actions.ts';
+import { checkPageAddress, copyShellLink, frameDenied } from './actions.ts';
 import { closeTargetMenu, onAgentTarget, targetOffer, waitingOf } from './agent-target.ts';
 import {
   BOARD_PAGE_FRAGMENT,
@@ -79,7 +79,7 @@ import { mayComment, roleOf } from '../lib/cloud.ts';
 import { hostsForHellos } from '../lib/host-origins.ts';
 import { t } from '../lib/i18n.ts';
 import { portalTargets } from '../lib/portal.ts';
-import { call as brokerCall, setPageEndedListener, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
+import { call as brokerCall, setPageEndedListener, setPageNotOpenListener, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
 import { createEmbedOverlays } from './embed-overlay.ts';
 import { createOverlayView } from './embed-overlay-view.ts';
@@ -876,6 +876,11 @@ function tellPortal(): () => void {
   return useShell.subscribe(tell);
 }
 
+/** Whether an app opened this Shell as a view of its own (its host is behind the view channel, not a parent frame). */
+export function openedAsView(): boolean {
+  return viaView;
+}
+
 /** Starts both protocols. Call once the boot is known; returns a function that stops them. */
 export function startBridge(): () => void {
   const followPage = (): void => {
@@ -927,6 +932,7 @@ export function startBridge(): () => void {
   // Exports the page's server saved: the declared host hears where.
   setSavedFileListener((path) => void toHost({ openArtifacts: 'saved_file', path }));
   setPageEndedListener(() => useShell.setState({ pageEnded: true }));
+  setPageNotOpenListener(() => void checkPageAddress());
   // Asks the page what language it is in, for the bar's Translate.
   const stopProbing = startProbing(() => loaded && !!frame?.contentWindow);
   // The page's save state: the host hears each change (a page that loads again starts with none).
@@ -966,6 +972,7 @@ export function startBridge(): () => void {
     overlays.dropAll();
     setSavedFileListener(null);
     setPageEndedListener(null);
+    setPageNotOpenListener(null);
     window.removeEventListener('hashchange', followPage);
     window.removeEventListener('message', onMessage);
     window.removeEventListener('blur', onBlur);

@@ -1036,6 +1036,12 @@ export type ShellToHost =
    */
   | { openArtifacts: 'saved'; state: ChromeSaved | null; leaveLosesWork: boolean }
   /**
+   * A top-level view ended with the connection it was opened on (the daemon started again, or the connection dropped):
+   * its Shell shows the artifact on, but hears no host any more. Not said by a Shell: the harness kit says it for each
+   * view it opened, once it is connected again and can be asked for a new one.
+   */
+  | { openArtifacts: 'view_ended' }
+  /**
    * The AI mark, for a view whose Shell bar is hidden (`?toolbar=0`, an inline view): the artifact used a model.
    * `source`: the newest call's source, by name; `running`: calls running now; `calls` and `tokens`: today's (tokens
    * `null` when none were reported); `approx`: some of today's token numbers were estimated or not reported. Sent on
@@ -1254,6 +1260,8 @@ export function shellToHostOf(received: unknown): ShellToHost | null {
       const state = value.state === null || value.state === undefined ? null : CHROME_SAVED.includes(value.state as ChromeSaved) ? (value.state as ChromeSaved) : undefined;
       return state === undefined ? null : { openArtifacts: 'saved', state, leaveLosesWork: value.leaveLosesWork === true };
     }
+    case 'view_ended':
+      return { openArtifacts: 'view_ended' };
     case 'model_use': {
       const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
       return {

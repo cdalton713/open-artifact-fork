@@ -276,6 +276,33 @@ describe('embedArtifact over a transport (top-level view)', () => {
     view.destroy();
     assert.equal(listener, null);
   });
+
+  it('onViewEnded: once, with the place to show again and whether changes were not saved; never from a frame', () => {
+    for (const [last, unsaved] of [
+      [null, false],
+      [{ state: 'saved', leaveLosesWork: false }, false],
+      [{ state: 'reconnecting', leaveLosesWork: true }, true],
+      [{ state: 'saving', leaveLosesWork: false }, true],
+      [{ state: 'unsaved', leaveLosesWork: false }, true],
+    ] as const) {
+      const ended: unknown[] = [];
+      let listener: (event: unknown) => void = () => undefined;
+      embedArtifact({ send: () => undefined, onEvent: (l) => ((listener = l), () => undefined) }, { onViewEnded: (event) => ended.push(event) });
+      listener({ openArtifacts: 'shell_ready', artifact: ART });
+      listener({ openArtifacts: 'place', artifact: ART, hash: '#3' });
+      if (last) listener({ openArtifacts: 'saved', ...last });
+      listener({ openArtifacts: 'view_ended' });
+      listener({ openArtifacts: 'view_ended' });
+      assert.deepEqual(ended, [{ artifact: ART, place: '#3', unsaved }], JSON.stringify(last));
+    }
+
+    const win = new FakeWindow();
+    const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const ended: unknown[] = [];
+    embedArtifact(frame, { window: win, onViewEnded: (event) => ended.push(event) });
+    win.dispatch({ openArtifacts: 'view_ended' }, SHELL, frame.contentWindow);
+    assert.deepEqual(ended, []);
+  });
 });
 
 describe('embedLibrary', () => {
@@ -439,6 +466,41 @@ describe('Harness: embedding methods against the fake daemon', () => {
     await assert.rejects(h2.view(ART), (error: { code?: string }) => error.code === 'unsupported');
     assert.ok(!old.calls.some((c) => c.method === 'view.open'));
   });
+});
+
+test('a dropped connection ends its views: the host hears it once connected again, and a new view works', async () => {
+  const daemon = await startFakeDaemon();
+  const requests: Array<string | undefined> = [];
+  const harness = await createHarness({
+    harness: 'my-app', home: daemon.home, autoStart: false, reconnect: { minMs: 10, maxMs: 50 },
+    caps: { open: { embed: 'view', origins: [] } }, open: (request) => (requests.push(request.view), true),
+  });
+  try {
+    await harness.ready();
+    daemon.setArtifact({ id: 'art_aaaaaaaaaa', title: 'Deck' });
+    const heard: unknown[] = [];
+    harness.on('state', (state) => heard.push(state));
+    harness.on('shell', (event) => heard.push(event));
+    const { view } = await harness.view(ART);
+    await daemon.open({ url: ART, view: 'v2', session: 's1', embed_url: `${daemon.url}/a/art_aaaaaaaaaa?oa_view=v2` });
+    assert.deepEqual(requests, ['v2']);
+    const gone = (id: string, session: string | null) => ({ view: id, session, event: { openArtifacts: 'view_ended' } });
+
+    daemon.drop();
+    while (!heard.includes('connected') || heard.length < 4) await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual(heard, ['disconnected', 'connected', gone(view!, null), gone('v2', 's1')], 'told when there is a daemon to ask again');
+
+    // Each is told of once; the view asked for in its place ends with its own connection.
+    heard.length = 0;
+    const again = await harness.view(ART);
+    assert.notEqual(again.view, view);
+    daemon.drop();
+    while (heard.length < 3) await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual(heard, ['disconnected', 'connected', gone(again.view!, null)]);
+  } finally {
+    harness.close();
+    await daemon.close();
+  }
 });
 
 test('./embed: the remote-page gate is exported for a renderer, and the entry imports no Node module', async () => {

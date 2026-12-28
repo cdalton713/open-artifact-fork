@@ -106,15 +106,18 @@ Result: `{ protocol, daemon, connection, features }`.
 | `agentName` | string | what your app calls its agent |
 | `tools` | `'cli' \| 'mcp' \| 'native'` | how your agent reaches the tools |
 | `commands` | `{ names, menu? }` | your command names; `menu`: you list one entry per type |
-| `library` | `'home' \| 'cards' \| 'own'` | where the person finds artifacts; informational only (see below) |
+| `library` | `'home' \| 'cards' \| 'own'` | where the person finds artifacts; `cards` changes what the agent is told (see below) |
 | `sample` | `{ tiers?, images?, tools?, stream?, inherit? }` | you answer `sample.create`: a page's model round on your app's own model ([below](#samplecreate)) |
 | `mcp` | boolean | you answer `mcp.listTools` and `mcp.callTool`: you lend your app's MCP servers to pages as `host:<name>` ([below](#mcpcalltool)) |
 | `media` | `{ speech?, transcript?, image?, music?, sfx?, video?, remote? }` | you answer `media.create` for those kinds with your app's own models; each says what it can do ([below](#mediacreate)) |
 | `sessions` | `{ start?: boolean, models?: boolean }` | `start`: you take `session.start`: your app can start a new session whose first turn gets a message ([below](#sessionstart)). `models`: you also answer `session.models`: the models such a session can run on, for the person to pick one ([below](#sessionmodels)); it says nothing without `start` |
 | `installs` | boolean | you take `install.request`: your app asks the person about templates agents need. Only for the app the home belongs to ([below](#installrequest)) |
 
-`library` changes nothing the daemon or the Shell does: the daemon checks the value, records it, writes it in its log
-and in `GET /api/open-artifacts.harnesses`, and `doctor --session` prints it (`library (not said)` when it is left out).
+`library: 'cards'` changes the texts the agent gets (`skill.get`, its `prompt`, `quickstart`'s steps, the results of
+`publish` and `import`): it names an artifact by its title and gives no page address, since your app's card opens it. An
+`Artifact open` that was shown nowhere answers `{ opened: false, next }` without `view_url`, and `next` says that the
+artifact is ready and opens from its card. The other values change nothing. The daemon checks the value, records it,
+writes it in its log and in `GET /api/open-artifacts.harnesses`, and `doctor --session` prints it (`library (not said)` when it is left out).
 Artifact events, the home page and `embedLibrary` work the same with any value or none. Leave it out when your app has
 no place that lists artifacts; there is no separate value for that.
 

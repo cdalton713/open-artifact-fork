@@ -10,6 +10,7 @@
 import type { ActionKind } from './harness.ts';
 import type { TypeSourceKind } from './type-package.ts';
 import type { DesignSystemDefault } from './design-systems.ts';
+import { offeredText } from './offered-text.ts';
 import type { QuickstartCatalog } from './quickstart.ts';
 import type { ConflictAnswer, ReplicaMode } from './replica.ts';
 
@@ -469,16 +470,16 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     intent: {
       type: 'string',
       description:
-        'quickstart: what is being made. A kind (design, design-system, slides, whiteboard, document, data, sheets, motion, page, other) or the name of a template picks that type; the request in a few words, in any language, gets the catalog of installed templates and types to choose from.',
+        'quickstart: what is being made. A kind ({{, design:design|design-system: design-system|slides: slides|whiteboard: whiteboard|docs: document|data: data|sheets: sheets|motion: motion|page: page|*: other}}) or the name of a template picks that type; the request in a few words, in any language, gets the catalog of installed templates and types to choose from.',
     },
     scope: {
       type: 'string',
       enum: ['types', 'mine', 'all', 'folders'],
-      description: "list: types (the installed types), mine (this session's and this project's artifacts; the default), all (every artifact) or folders (the person's library folders: id, name, path, parent, shared, and design_system {url, title, from} when one applies there).",
+      description: "list: types (the installed types), mine (this session's and this project's artifacts; the default), all (every artifact) or folders (the person's library folders: id, name, path, parent, shared{{#design-system}}, and design_system {url, title, from} when one applies there{{/}}).",
     },
     type: {
       type: 'string',
-      description: 'list: only artifacts of this type (an id, or open-artifacts://type/<id>); with design-system, the default design system that applies comes first, marked default (folder, you or site). quickstart: the type already chosen (an id or <slug>@<marketplace>: one you were told, or one whose catalog or official_templates line fits). If not installed locally, an exact match in the official marketplace (open-artifacts) is searched and installed automatically.',
+      description: 'list: only artifacts of this type (an id, or open-artifacts://type/<id>){{#design-system}}; with design-system, the default design system that applies comes first, marked default (folder, you or site){{/}}. quickstart: the type already chosen (an id or <slug>@<marketplace>: one you were told, or one whose catalog or official_templates line fits). If not installed locally, an exact match in the official marketplace (open-artifacts) is searched and installed automatically.',
     },
     query: { type: 'string', description: 'list: only artifacts whose title (or, for a page, its description) contains this text.' },
     limit: { type: 'integer', description: 'list: how many to return (default 50, at most 200). read (file list): how many files (default and at most 400).' },
@@ -507,7 +508,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     library_folder: {
       type: 'string',
       description:
-        'A library folder (fld_..., a folder of the library page that organizes artifacts; list scope "folders" gives each one\'s id). Not a folder on disk: that is folder. publish without url: the folder to file the new artifact in. move: where to file the artifact, or "top" for the top level. Only when the person asked for a folder; never guess an id or file artifacts on your own. A folder that is not there is refused (not_found) and nothing is made or moved. publish with url refuses it: use move. list and quickstart: the folder the new artifact will be filed in, so the design system that folder names is marked default.',
+        'A library folder (fld_..., a folder of the library page that organizes artifacts; list scope "folders" gives each one\'s id). Not a folder on disk: that is folder. publish without url: the folder to file the new artifact in. move: where to file the artifact, or "top" for the top level. Only when the person asked for a folder; never guess an id or file artifacts on your own. A folder that is not there is refused (not_found) and nothing is made or moved. publish with url refuses it: use move.{{#design-system}} list and quickstart: the folder the new artifact will be filed in, so the design system that folder names is marked default.{{/}}',
     },
     from: {
       type: 'string',
@@ -515,7 +516,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     },
     source: {
       type: 'string',
-      description: 'import: the copy link of an artifact shared to the web (https://<host>/a/<id>/copy), or its share page link (https://<host>/a/<id>); or the address of an artifact on a site the person is signed in to (https://<site>/a/art_…); or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>).',
+      description: 'import: the copy link of an artifact shared to the web (https://<host>/a/<id>/copy), or its share page link (https://<host>/a/<id>); or the address of an artifact on a site the person is signed in to (https://<site>/a/art_…){{#design|slides|design-system|page}}; or the link of{{or design: a design canvas|slides: a slide deck|design-system: a design system|page: a page}} shared on claude.ai (https://claude.ai/artifact/<id>){{/}}.',
     },
     url: { type: 'string', description: 'An artifact: open-artifacts://artifact/<id>, as publish returned it. A local read also accepts a loopback page URL (/a/art_…#…). Use the returned url for subsequent calls.' },
     files: {
@@ -541,16 +542,16 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
       enum: ['after_first_write', 'now', 'never'],
       description: "publish without url: after_first_write (the default) opens the page in your app once your first write lands; now opens it at once; never leaves it closed. import: now (the default) opens the copy once it is made; never leaves it closed. Where your app cannot show pages by itself the result says so: open view_url in your app's built-in browser, if you have one.",
     },
-    related: { type: 'boolean', description: 'quickstart: list existing artifacts the recommended type can build on, such as design systems (default true); a default design system comes first, marked default.' },
+    related: { type: 'boolean', description: 'quickstart: list existing artifacts the recommended type can build on{{#design-system}}, such as design systems{{/}} (default true){{#design-system}}; a default design system comes first, marked default{{/}}.' },
     path: { type: 'string', description: "read: one file or folder under the root (omitted: the record and the file list). With type_url: one of the type's reference files (reference/<file>)." },
     paths: { type: 'array', items: { type: 'string' }, description: 'read: several files under the root at once.' },
     at: { type: 'integer', description: 'read: the files (path, paths, or without either the file list) as this version left them: its n from history.' },
     all: { type: 'boolean', description: 'history: every kept version, not only the newest 30.' },
-    name: { type: 'string', description: "call: the action's name (check, upload, ...; read with url lists them; media is every local type's, send a doc's)." },
+    name: { type: 'string', description: "call: the action's name (check, upload, ...; read with url lists them; media is every local type's{{#docs}}, send a doc's{{/}})." },
     args: {
       type: 'object',
       additionalProperties: true,
-      description: "call: the action's arguments. upload: {file: absolute path, name?, group?}. media: {} says who makes speech, transcripts, pictures, music, sound effects and video here; {kind, ..., upload?} makes them into the artifact's uploads (upload: more arguments for its upload, such as {group}). send: {} says where the person set up to send the doc (WeChat drafts, Feishu, Google Docs, ...) and what each place takes; {to, title?, fields?: {cover, author, comments, ...}, ...} sends it.",
+      description: "call: the action's arguments. upload: {file: absolute path, name?, group?}. media: {} says who makes speech, transcripts, pictures, music, sound effects and video here; {kind, ..., upload?} makes them into the artifact's uploads (upload: more arguments for its upload, such as {group}).{{#docs}} send: {} says where the person set up to send the doc (WeChat drafts, Feishu, Google Docs, ...) and what each place takes; {to, title?, fields?: {cover, author, comments, ...}, ...} sends it.{{/}}",
     },
     panel: {
       type: 'string',
@@ -633,27 +634,44 @@ const COMMENTS_SCHEMA: ToolInputSchema = {
   required: ['action'],
 };
 
-/** The tools' argument schemas (JSON Schema). */
-export const TOOL_SCHEMAS: Record<ToolName, ToolInputSchema> = {
-  Artifact: ARTIFACT_SCHEMA,
-  ArtifactData: DATA_SCHEMA,
-  ArtifactComments: COMMENTS_SCHEMA,
-};
+/** A schema whose texts name only the built-in types offered ({@link offeredText}); `capabilities` is a page's alone. */
+function offeredSchema(schema: ToolInputSchema, builtins?: readonly string[]): ToolInputSchema {
+  const read = (value: unknown): unknown =>
+    typeof value === 'string'
+      ? offeredText(value, builtins)
+      : Array.isArray(value)
+        ? value.map(read)
+        : value && typeof value === 'object'
+          ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, read(item)]))
+          : value;
+  const out = read(schema) as ToolInputSchema;
+  if (builtins && !builtins.includes('page') && out.properties) delete out.properties.capabilities;
+  return out;
+}
 
-/** The tools' descriptions: what each action does and when to use it. Argument details are in the schemas. */
-export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
+const schemasFor = (builtins?: readonly string[]): Record<ToolName, ToolInputSchema> => ({
+  Artifact: offeredSchema(ARTIFACT_SCHEMA, builtins),
+  ArtifactData: offeredSchema(DATA_SCHEMA, builtins),
+  ArtifactComments: offeredSchema(COMMENTS_SCHEMA, builtins),
+});
+
+/** The tools' argument schemas (JSON Schema). */
+export const TOOL_SCHEMAS: Record<ToolName, ToolInputSchema> = schemasFor();
+
+/** {@link TOOL_DESCRIPTIONS}, with the marks of {@link offeredText}. */
+const DESCRIPTIONS: Record<ToolName, string> = {
   Artifact: [
-    'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export. To send an existing local doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs, check send_targets from read {url} first. Use call {url, name: "send", args: {}} for fields and permissions. WeChat saves drafts only. Actions:',
+    'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export.{{#docs}} To send an existing local doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs, check send_targets from read {url} first. Use call {url, name: "send", args: {}} for fields and permissions. WeChat saves drafts only.{{/}} Actions:',
     '- quickstart {intent, type?}: call first for a new artifact. With type (or an intent that names a type exactly) it returns the call that creates it, the steps for this app and similar artifacts that already exist — and if type is not installed locally, searches the official marketplace (open-artifacts) and installs an exact match automatically. With any other intent it returns the catalog of installed templates and types plus uninstalled official_templates: choose one and call quickstart again with its type.',
     '- list {scope: "mine" | "all" | "types" | "folders", type?, query?}: find existing artifacts (each with its library_folder when it is in one), the installed types, or the person\'s library folders.',
-    "- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own. A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.",
+    "- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own.{{#page}} A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.{{/}}",
     '- move {url, library_folder, from?}: file an artifact in a library folder (fld_..., from list scope "folders"), or at the top level ("top"). Only when the person asks.',
     "- read {url, path? | paths?, limit?, cursor?}: the artifact's record, files and actions, or some of its files with their sha256 (file listings page with limit and cursor). With at: the files as that version left them. read {type_url}: a type's instructions, before creating; with path (reference/<file>), one of the reference files those instructions name.",
-    '- history {url, all?}: its versions, newest first, as the page\'s History panel numbers them: who changed which files when, notes, restores. open marks a newest version its author may still add to. A doc or a Sheet keeps its versions its own way.',
+    '- history {url, all?}: its versions, newest first, as the page\'s History panel numbers them: who changed which files when, notes, restores. open marks a newest version its author may still add to.{{#docs|sheets}} {{or docs:A doc|sheets: a Sheet}} keeps its versions its own way.{{/}}',
     '- open {url, panel?}: show it to the person in the computer\'s browser (or the app, when it shows pages), once its content is written. When your app has a built-in browser, open view_url there instead. panel "share" or "export" opens its Share panel or Export page for them.',
     "- call {url, name, args?}: run one of the type's actions (check, upload, ...). A long one answers {task, pending: true}; its result comes later as a message.",
     '- adopt {url | folder}: take over an artifact, or add an existing folder. Only when the person asks.',
-    '- import {source}: make a local copy of an artifact shared to the web, from its copy link (https://…/a/<id>/copy) or its page link, or of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>), as an artifact of that type (design, slides, design-system or page). An artifact on a site the person is signed in to (https://<site>/a/art_…), theirs or shared with them, becomes a copy that syncs with it when they may edit it there, else a separate copy; the result says which.',
+    '- import {source}: make a local copy of an artifact shared to the web, from its copy link (https://…/a/<id>/copy) or its page link{{#design|slides|design-system|page}}, or of{{or design: a design canvas|slides: a slide deck|design-system: a design system|page: a page}} shared on claude.ai (https://claude.ai/artifact/<id>), as an artifact of that type ({{or design:design|slides: slides|design-system: design-system|page: page}}){{/}}. An artifact on a site the person is signed in to (https://<site>/a/art_…), theirs or shared with them, becomes a copy that syncs with it when they may edit it there, else a separate copy; the result says which.',
     "- share {url}: whether it is shared on the local network, and its links. Use cloud to publish to an authorized site, or open the Share panel for the person.",
     '- sync {url, answers?, mode?}: join this computer\'s copy of a published artifact with its site: sends what changed here, brings what changed there. Copies sync by themselves; call it when the person asks, before you rely on the site\'s newest version, or to answer the conflicts it lists.',
     '- delete {url}: forget an artifact; its folder stays. Only when the person asks.',
@@ -663,6 +681,12 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   ArtifactComments:
     'Comments and Ask-pane requests the person leaves on their artifact\'s page, kept on this computer (no outside service). read lists the threads, each with its stable number n (#12 on its pin); a message the person drew on carries annotation: marks in the artifact\'s own units (space), the things they touch (targets), and picture, the path of a PNG in the artifact folder with the marks on it (on this computer, open it with your file tools). reply answers one (thread_id is after ";thread=" in the message, the thread\'s "#12", or, for what the person typed in the Ask pane or on the page, the ID on the message\'s "Request:" line), with resolve: true when a comment thread is done; resolve and reopen change a thread\'s state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only what was sent to you, and threads the person asked you about in this conversation (for one that was not sent to you, pass asked_in: "chat"), in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.',
 };
+
+const descriptionsFor = (builtins?: readonly string[]): Record<ToolName, string> =>
+  Object.fromEntries(Object.entries(DESCRIPTIONS).map(([name, text]) => [name, offeredText(text, builtins)])) as Record<ToolName, string>;
+
+/** The tools' descriptions: what each action does and when to use it. Argument details are in the schemas. */
+export const TOOL_DESCRIPTIONS: Record<ToolName, string> = descriptionsFor();
 
 /**
  * The tools' MCP annotations while every type is on this computer. All three then work only on this computer's
@@ -714,17 +738,20 @@ export const TOOL_REMOTE_ACTIONS: Record<ToolName, readonly string[]> = {
  * service: Artifact's `call media` does), `send` (the person set up a place artifacts are sent to and lets agents send),
  * `networkSharing` (the person delegated sharing and this network can share:
  * Artifact's `share` takes `lan` and `role`). Without it, as when every type is local.
+ * `builtins`: the built-in types offered; the texts name no other. Left out: all of them.
  */
-export function toolDefinitions(remote: { any: boolean; actions: boolean; media?: boolean; send?: boolean; networkSharing?: boolean } = { any: false, actions: false }): ToolDefinition[] {
+export function toolDefinitions(remote: { any: boolean; actions: boolean; media?: boolean; send?: boolean; networkSharing?: boolean } = { any: false, actions: false }, builtins?: readonly string[]): ToolDefinition[] {
+  const schemas = builtins ? schemasFor(builtins) : TOOL_SCHEMAS;
+  const descriptions = builtins ? descriptionsFor(builtins) : TOOL_DESCRIPTIONS;
   return (Object.keys(TOOL_SCHEMAS) as ToolName[]).map((name) => {
     const sharing = name === 'Artifact' && remote.networkSharing;
     // A media source that sends its input off this computer makes Artifact's `call media` reach the open world too, and
     // a send target its `call send`.
     const open = name === 'Artifact' ? remote.any || remote.media === true || remote.send === true || sharing : remote.actions;
-    const schema = TOOL_SCHEMAS[name];
+    const schema = schemas[name];
     return {
       name,
-      description: TOOL_DESCRIPTIONS[name],
+      description: descriptions[name],
       inputSchema: sharing ? {
         ...schema,
         properties: {

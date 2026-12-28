@@ -2030,6 +2030,10 @@ when its controller is released, another replaces it or the page reloads.
   `sameSourceOnly` is asked where something would be fetched: `entriesOf` (reading a list), `entryPlace` (pictures and
   packages), `fetchLimited` (redirects), `Statistics.installs`. `DaemonState.host` is the file's sha256: `servesHost` in the
   kit replaces a daemon of another file and does not use one that leaves it out.
+  What the agent reads names only the built-in types there are: the skill, the prompt and the tools' texts carry marks
+  (`{{#motion}}…{{/}}`, `{{, slides:…|docs:…}}`) that `offeredText` in `packages/protocol/src/offered-text.ts` resolves.
+  `builtinsOf` in `harness-skill.ts` says which (offered, on and able to run), the kit reads `host.types.builtins`, and
+  the site its own list. A sentence that speaks of one type goes in a mark, or `offered-text.test.ts` fails.
   Preinstall: `Daemon.preinstall` installs each entry once (`<home>/preinstalled.json`), follows a folder
   marketplace's newer files, and tries again every five minutes what could not be read.
   An agent that needs a template: a marketplace with `agentInstall` installs it (`installDirect`, as for the official
@@ -2498,6 +2502,19 @@ The Data editor loads one language pack at startup and keeps page code, ids and 
 File validation and the owner's browser report are separate. The type server includes `pageCheck` in the check
 response and compares the report time with file changes. The first visit between turns records failures only.
 
+### A page after the service started again
+
+A page's address has a token (`/<type>/<token>/`) that ends with the type server that gave it: it is the right to edit,
+so it is never kept on disk. A Shell left open asks for the address again (`packages/shell/src/shell/moved-page.ts`,
+`checkPageAddress` in `actions.ts`) when the daemon's shared event stream opens again, or when the page's provider was
+cut off and its server answers `_api/session` with 404 (`onNotOpen` of `createLocalProvider`, only given by the Shell's
+broker). The same address: nothing happens. Another one: the page opens there in place, so a view keeps what it was
+opened with; it stays, with `pageMoved` and its line at the top (`PageEndedNotice.tsx`), while the page reports work that
+would be lost (`leaveLosesWork`, or `saving`, `waiting`, `unsaved`). An editor that keeps unsaved work in the browser
+keys it by artifact and viewer in the Shell, never by the page's path (Design: `stashKey`). The harness kit tells an app
+which of its views ended (`view_ended`, `packages/harness-kit/src/harness.ts`). See
+[embed.md](../spec/embed.md#when-the-service-starts-again).
+
 ## Project file sync (`files`)
 
 `design` and `slides` keep their project as files under `<root>/project/`, saved and merged by editor-kit's
@@ -2760,7 +2777,8 @@ Agent apps integrate through the Harness API, JSON-RPC 2.0 over the WebSocket `/
 The kit (`packages/harness-kit/src/`) mirrors this from the app side: `harness.ts` (`createHarness`), `client.ts`
 (the JSON-RPC client), `runtimes.ts` (which runtime to start), `runtime-copy.ts` (copies in `<home>/runtime/<version>/`:
 the daemon's of the newest runtime a host registered, and `ensureDaemon`'s of an own runtime marked `copy`, one a
-package manager replaces in place, which then starts from its copy), `daemon.ts` (`ensureDaemon`; a host's `daemon.spawn` starts
+package manager replaces in place, which then starts from its copy; `pruneShared` in the daemon's `runtime.ts` removes the
+old ones: three stay in a shared home, one app's own keeps the version that runs), `daemon.ts` (`ensureDaemon`; a host's `daemon.spawn` starts
 the process itself, as an Electron app does with `utilityProcess.fork`), `host.ts` (`host.json`: `declareHost`, `servesHost`), `templates.ts` (`Harness.templates`, over the Library API), `skill.ts`, `context.ts`, `legacy.ts` (the names before 0.23), `embed/` and `testing.ts`.
 A runtime folder built here also answers to its names before the rename (`LEGACY_RUNTIME` in `runtimes.ts`; the folder's
 `scripts/open-artifact.mjs`, `vendor/open-artifact.mjs` and `openArtifact.protocols`, see

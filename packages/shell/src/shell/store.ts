@@ -187,6 +187,11 @@ export interface ShellState {
   pageReady: boolean;
   /** The page's address ended (a site's, open for hours): it hears no more changes until it is loaded again. */
   pageEnded: boolean;
+  /**
+   * The service started again and the page is still at its address from before, where nothing saves, with work that was
+   * not saved (`moved-page.ts`): the person says when to open it again. `upgraded`: the service has another version now.
+   */
+  pageMoved: { upgraded: boolean } | null;
   /** The artifact as the library has it (owner status, pinned, size). */
   artifact: ArtifactDetail | null;
   /** What the page reports (chrome protocol). */
@@ -354,6 +359,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   canRetry: false,
   pageReady: false,
   pageEnded: false,
+  pageMoved: null,
   artifact: null,
   report: {},
   rememberedChrome: {},
@@ -399,6 +405,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
       boot, bootError: error, canRetry, bootGen: state.bootGen + 1,
       pageReady: !boot?.pending && (!boot?.page || !!boot.empty || !!boot.problem),
       pageEnded: false,
+      pageMoved: null,
       // Another artifact's targets, forms and sends are not this one's.
       ...(state.boot && state.boot.id !== boot?.id && { send: EMPTY_SEND, titleEdit: null, copy: EMPTY_COPY }),
       report: {}, rememberedChrome: boot && (boot.pending || (boot.page && !boot.empty && !boot.problem)) ? restoreSlots(boot.id) : {},

@@ -118,6 +118,38 @@ describe('what an app may declare', () => {
   });
 });
 
+/** What only the types My App leaves out are called by (it offers docs and slides). */
+const NOT_OFFERED = /`(design|design-system|whiteboard|sheets|motion|page)`|`data` \(a|\bmotion\b|whiteboards?, |design canvas|spreadsheet,|mini game|KPI/i;
+
+describe('what the agent is told', () => {
+  test('only the built-in types the app offers, from the daemon and from the kit alone', async () => {
+    const skills = tempDir();
+    const { file } = await app.installSkill({ dir: skills });
+    const told = await app.client.request('skill.get', {});
+    const texts: Record<string, string> = {
+      skill: readFileSync(file, 'utf8'),
+      description: told.description,
+      prompt: told.prompt!,
+      tools: JSON.stringify(await app.tools()),
+    };
+    const alone = await createHarness({ harness: 'my-app', home: tempDir(), autoStart: false, reconnect: { minMs: 60_000 }, host: { types: host().types }, caps: { library: 'cards' }, log: () => undefined });
+    try {
+      texts['kit tools'] = JSON.stringify(await alone.tools());
+      texts['kit skill'] = readFileSync((await alone.installSkill({ dir: tempDir() })).file, 'utf8');
+    } finally {
+      alone.close();
+    }
+    for (const [name, text] of Object.entries(texts)) {
+      assert.equal(NOT_OFFERED.exec(text)?.[0], undefined, name);
+      assert.doesNotMatch(text, /\{\{[#^,;/]/, name);
+    }
+    assert.match(texts.skill!, /The built-in types are `slides` \(a[^]*and `docs` \(a doc/);
+    assert.match(texts['kit skill']!, /Your app shows a card that opens it/);
+    const steps = (await app.call('Artifact', { action: 'quickstart', type: 'docs', title: 'A brief' }, agent)) as { steps?: string };
+    assert.equal(NOT_OFFERED.exec(steps.steps ?? '')?.[0], undefined, 'quickstart');
+  });
+});
+
 describe('the app\'s marketplaces and types', () => {
   test('its marketplaces are there, fixed and never official; no other is added', async () => {
     const { marketplaces, mayAdd } = await app.templates.marketplaces();

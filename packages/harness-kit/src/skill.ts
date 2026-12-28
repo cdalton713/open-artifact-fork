@@ -38,6 +38,12 @@ export interface InstallSkillOptions extends Omit<SkillParams, 'command'> {
   command?: string;
   /** Replace a SKILL.md there that Open Artifacts did not write. */
   force?: boolean;
+  /**
+   * What the kit's own rendering ({@link localSkill}) says while no daemon answers; a harness fills these in from its
+   * `host.types.builtins` (the built-in types it offers) and its `caps.library`. The daemon knows them itself.
+   */
+  builtins?: readonly string[] | undefined;
+  cards?: boolean;
 }
 
 /** What {@link installSkill} did. */
@@ -61,6 +67,8 @@ export function localSkill(options: Omit<InstallSkillOptions, 'dir' | 'force'>):
     ...(options.tools ? { tools: options.tools } : {}),
     ...(options.toolNames ? { toolNames: options.toolNames } : {}),
     ...(options.opens ? { opens: options.opens } : {}),
+    ...(options.builtins ? { builtins: options.builtins } : {}),
+    ...(options.cards ? { cards: true } : {}),
     // The kit's skill is not in the daemon's skill folder, so the command line is the one on the PATH.
     cli: 'open-artifacts',
   };
@@ -78,7 +86,10 @@ export async function renderSkill(client: HarnessClient | null, params: Omit<Ins
   if (params.command !== undefined && !SKILL_COMMAND_NAME.test(params.command)) {
     throw new OpenArtifactsError('invalid_argument', 'command: lowercase letters, digits, - and _ (at most 32), without the slash.');
   }
-  if (client?.connected && client.features.includes('skill.get')) return { skill: await client.request('skill.get', params), source: 'daemon' };
+  if (client?.connected && client.features.includes('skill.get')) {
+    const { builtins: _offered, cards: _cards, ...asked } = params;
+    return { skill: await client.request('skill.get', asked), source: 'daemon' };
+  }
   return { skill: localSkill(params), source: 'kit' };
 }
 

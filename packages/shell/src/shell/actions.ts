@@ -42,8 +42,9 @@ import { answerOf as grantAnswerOf, coveredAsks, isRequestAsk, mediaAnswerOf, wi
 import { answerRequestAsk } from './sample-permission.ts';
 import { installVitals, mark, takePrefetch, type Phase } from './preboot.ts';
 import { expectRemoval } from './broker.ts';
-import { filesChanged, openExternal, renameInPage, toHost } from './bridge.ts';
+import { filesChanged, openedAsView, openExternal, renameInPage, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
+import { lookForPage } from './moved-page.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { HOME_SCREEN_ATTRIBUTE, homeScreenInvitation, homeScreenStart } from './home-screen.ts';
 import { previewPlace, sharedPlace } from './place.ts';
@@ -208,6 +209,34 @@ export function frameDenied(reason: FrameDeniedReason): void {
 export function frameShown(): void {
   deniedAgain = false;
   markPhase('oa:frame-ready');
+}
+
+/** The service may have started again: asks where the page is now, and opens it there unless work would be lost. */
+export function checkPageAddress(): Promise<void> {
+  return lookForPage({
+    boot: (id) => api.boot(id, { fresh: true }),
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    opened: () => void refreshArtifact(),
+    reload: () => location.reload(),
+    asView: openedAsView,
+    fullScreen: () => !!document.fullscreenElement,
+    windowed: () =>
+      new Promise((resolve) => {
+        const check = (): void => {
+          if (document.fullscreenElement) return;
+          document.removeEventListener('fullscreenchange', check);
+          resolve();
+        };
+        document.addEventListener('fullscreenchange', check);
+        check();
+      }),
+  });
+}
+
+/** The person's Reload of a page that moved: its address is asked for once more, since the one found may have ended. */
+export function openMovedPage(): void {
+  if (useShell.getState().pageMoved?.upgraded) location.reload();
+  else void retryBoot();
 }
 
 let titleWrite = 0;
@@ -1339,8 +1368,12 @@ async function sendGrantAnswer(ask: GrantAskEvent, body: GrantsAnswerRequest, bo
 
 // ---- live updates --------------------------------------------------------------------------------------------------
 
+/** A stream that opens this soon is the one this page just asked for: nothing was missed, and its boot is as new. */
+const OWN_OPEN_MS = 2_000;
+
 /** Follows `/api/open-artifacts.events`: refreshes the artifact, forgets the library, passes file changes to the page. */
 export function startEvents(): () => void {
+  const startedAt = Date.now();
   const refreshSite = (): void => {
     if (useShell.getState().boot?.cloud) void refreshArtifact();
   };
@@ -1436,6 +1469,8 @@ export function startEvents(): () => void {
       refreshSite();
       // What it said while the stream was away.
       if (useShell.getState().copy.status) void readCopy();
+      // Away and back: the service may have started again, and the page is then at an address that no longer answers.
+      if (Date.now() - startedAt > OWN_OPEN_MS) void checkPageAddress();
     },
   });
   const stopCopy = followCopy();

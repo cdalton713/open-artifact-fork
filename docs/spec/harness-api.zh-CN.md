@@ -90,14 +90,14 @@
 | `agentName` | string | 你的应用怎么称呼它的 Agent |
 | `tools` | `'cli' \| 'mcp' \| 'native'` | 你的 Agent 怎么调用工具 |
 | `commands` | `{ names, menu? }` | 你的命令名；`menu`：你为每个类型列一个条目 |
-| `library` | `'home' \| 'cards' \| 'own'` | 人在哪里找到作品；只是声明（见下文） |
+| `library` | `'home' \| 'cards' \| 'own'` | 人在哪里找到作品；`cards` 会改变 Agent 得到的说明（见下文） |
 | `sample` | `{ tiers?, images?, tools?, stream?, inherit? }` | 你回答 `sample.create`：用你应用自己的模型答页面的一轮模型调用（[见下文](#samplecreate)） |
 | `mcp` | boolean | 你回答 `mcp.listTools` 和 `mcp.callTool`：把你应用的 MCP 服务器以 `host:<名字>` 借给页面（[见下文](#mcpcalltool)） |
 | `media` | `{ speech?, transcript?, image?, music?, sfx?, video?, remote? }` | 你用自己应用的模型回答这几类的 `media.create`；每类写明能做什么（[见下文](#mediacreate)） |
 | `sessions` | `{ start?: boolean, models?: boolean }` | `start`：你接收 `session.start`，你的应用能新开一个会话，并把一条消息交给它的第一个回合（[见下文](#sessionstart)）。`models`：你还回答 `session.models`，列出这样的会话能用哪些模型，供用户挑选（[见下文](#sessionmodels)）；没有 `start` 时它不起作用 |
 | `installs` | boolean | 你接收 `install.request`：Agent 需要模板时，由你的应用去问用户。只对这个主目录所属的应用有效（[见下文](#installrequest)） |
 
-`library` 不改变 daemon 或 Shell 的任何行为：daemon 检查这个值、记下它、写进日志和 `GET /api/open-artifacts.harnesses`，`doctor --session` 会把它打印出来（不写时显示 `library (not said)`）。不管写哪个值或不写，作品事件、首页和 `embedLibrary` 都一样工作。你的应用没有列出作品的地方时就不写它；没有专门表示这种情况的值。
+`library: 'cards'` 改变 Agent 得到的文字（`skill.get`、其中的 `prompt`、`quickstart` 的步骤、`publish` 和 `import` 的结果）：它只说作品的标题，不给页面地址，因为你的应用里有卡片能打开它。`Artifact open` 没能在任何地方显示时，回答 `{ opened: false, next }`，不带 `view_url`，`next` 说作品已经做好、从卡片打开。别的值不改变任何行为。daemon 检查这个值、记下它、写进日志和 `GET /api/open-artifacts.harnesses`，`doctor --session` 会把它打印出来（不写时显示 `library (not said)`）。不管写哪个值或不写，作品事件、首页和 `embedLibrary` 都一样工作。你的应用没有列出作品的地方时就不写它；没有专门表示这种情况的值。
 
 ## 适配器 → daemon
 

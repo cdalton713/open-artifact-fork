@@ -171,8 +171,9 @@ export interface AdapterCaps {
   commands?: { names: string[]; menu?: boolean };
   /**
    * Where the person finds artifacts in the harness: the embedded home page, cards under messages, or its own library.
-   * A declaration only: the daemon records it and shows it (its log, `GET /api/open-artifacts.harnesses`, `doctor`), and
-   * nothing the daemon or the Shell does depends on it. Leave it out when the harness has no place that lists
+   * With `cards`, the agent is told to name an artifact by its title and give no page address, and an `Artifact open`
+   * shown nowhere says that the card opens it. The other values are a declaration only: the daemon records and shows them
+   * (its log, `GET /api/open-artifacts.harnesses`, `doctor`). Leave it out when the harness has no place that lists
    * artifacts (there is no value for that); artifact events and the home page work the same either way.
    */
   library?: 'home' | 'cards' | 'own';

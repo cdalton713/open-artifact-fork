@@ -48,6 +48,8 @@
 
 `place` 在 `shell_ready` 之后、位置每次变化时、以及作为对 `goto` 的回答发送。位置是各类型自己的片段：一页幻灯片（`#slide-…`）、文档里的一个标题、表格的一个工作表（`#page=…`）、白板上的一个元素（`#element=…`）、设计画布的一个页面、正在运行的一屏或预览（`#page=…`、`#play-…`、`#preview-…`），页面则是它当前显示的视图的 `#名字`（字母、数字和 `._~-`；不能是 `#comment-…`，也不能是 Shell 自己用的 `#sidebar`、`#settings`、`#customize`、`#upgrade`、`#downloads`）。`saved` 在 `host_hello` 之后、页面的保存状态或 `leaveLosesWork` 每次变化时发送；页面还没报告、或正在加载另一个页面时 `state` 是 `null`。`leaveLosesWork: true` 表示现在关闭会丢失工作：关闭视图前先问人。旧版 Shell 不发 `saved`。
 
+还有一条消息由 harness kit 发出，不来自 Shell：`view_ended`（没有字段）。连接断开后，适配器重新连上时，kit 为那次连接打开的每个视图在 `on('shell')` 上发一条（见[视图票据](#视图票据)）。
+
 Data 使用 `#<id>`，id 包含 1 到 128 个 ASCII 字母、数字或 `._~-` 中的字符。保留上述 Shell 片段和 `#comment-` 前缀。
 `#view-inline` 和 `#view-pieces` 专供内嵌展示。外层 iframe 用卡片片段打开 Data 时，Shell 在编辑器地址中加上
 `dashboard_view=part`。普通浏览器标签页和已经加载的完整编辑器用片段在看板中定位。
@@ -153,7 +155,17 @@ Shell 读取 `GET /api/open-artifacts.embed`（`hosts`：已连接适配器在 `
 | 每个适配器连接的视图数 | 64 个 |
 | `shell.event` 的顺序 | 与 Shell 说出的顺序一致：一次发一条，daemon 收下上一条后才发下一条 |
 
-适配器连接结束时票据随之结束。
+适配器连接结束时票据随之结束。daemon 重新启动后，视图里的 Shell 仍在屏幕上，会自己在新地址打开页面，但它的宿主没有了：它说的话到不了适配器，`shell.command` 回答 `not_found`。harness kit 重新连上后，为每个这样的视图发 `view_ended`（`embedArtifact` 的 `onViewEnded`）：用 `view.open` 打开一个新的。用 [stdio 桥](../integrating/non-node.zh-CN.md) 的程序在 `bridge.state` 变为 `connected` 后同样处理。
+
+## 服务重新启动之后
+
+Shell 里页面的地址属于给出它的类型服务器，随它一起失效。一直开着的 Shell 会发现这件事（daemon 的事件流重新打开，或页面的服务器说没有这个页面），并重新要一次地址：
+
+- 没有未保存的内容：页面直接在新地址打开，Shell 不重新加载。全屏中的页面等退出全屏后再打开。
+- 有没保存的修改：页面保持原样，顶部用一行字说明，并提供**重新加载**（文档用自己的横幅说明，重新加载后修改还在）。
+- 服务换了版本：整个 Shell 重新加载；用票据打开的视图除外。
+
+daemon 换了端口时，框架里的旧 Shell 没法自己恢复：`on('state')` 变为 `connected` 后，重新加载 `viewUrl(url)`。
 
 ## `embedArtifact(target, options)`
 
@@ -174,6 +186,7 @@ Shell 读取 `GET /api/open-artifacts.embed`（`hosts`：已连接适配器在 `
 | `onSidebar(show)` | `sidebar` 消息；只在设了 `sidebar` 时 |
 | `onSavedFile(path)` | |
 | `onSaved({ state, leaveLosesWork })` | `saved` 消息 |
+| `onViewEnded({ artifact, place, unsaved })` | `view_ended`；只在用传输对象时，一次：该要一个新视图了 |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` 消息（顶栏隐藏、已声明宿主） |
 | `onModelNotice({ artifact, source, scope })` | `model_notice` 消息（顶栏隐藏、已声明宿主） |
 | `capture()`、`saveThumbnail(jpeg, artifact)` | 缩略图：就绪 2 秒后一次，之后位置变化时最多每分钟一次 |

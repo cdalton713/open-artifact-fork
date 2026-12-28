@@ -63,8 +63,10 @@ Two folders move into the home, so your app touches nothing of the person's: typ
 
 Listing, installing, creating, importing and opening all ask the same question, so there is no way around one of them.
 
-- A type you do not offer is not in the agent's instructions, tools or catalog. Naming it anyway is refused, with the
-  reason: "My App does not offer page artifacts."
+- A type you do not offer is not in the agent's instructions, tools or catalog. The skill, its description, the
+  always-on prompt, the tool definitions and `quickstart`'s steps are written for the built-in types you offer, from the
+  daemon and from the kit while no daemon answers (`installSkill`, `tools()`), so there is nothing to cut out of them
+  yourself. Naming the type anyway is refused, with the reason: "My App does not offer page artifacts."
 - In a list for people it is marked, never hidden: `blocked` on the entry says why.
 - A template with several bases keeps those you offer, and is refused only when none is left. An artifact is made on one
   base, so the others are simply not a choice: lists, previews, forms and agents see neither them nor the start prompts

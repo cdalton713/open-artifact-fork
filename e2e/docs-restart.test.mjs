@@ -132,6 +132,9 @@ describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, 
    * Opens a new doc in the Shell, restarts the daemon under it, and types into the old page: after the restart, or
    * (`whileDown`) while the daemon is down, so the page is still waiting out its retries when the server comes back.
    * The page says it is out of date, and its Reload saves what was typed, once.
+   *
+   * With nothing unsaved the Shell opens the page at its new address by itself (page-reconnect.test.mjs), on a busy
+   * computer before this test has typed. So its question for that address waits until the words are in the old page.
    */
   async function restartUnder(title, typed, whileDown) {
     const made = await call({ action: 'publish', type_url: 'open-artifacts://type/docs', title, open: 'never' });
@@ -153,6 +156,14 @@ describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, 
     try {
       assert.ok(await until(() => framed(page, "document.querySelector('.doc-text')?.innerText.includes('Written before the restart.') || undefined"), 20000), 'the doc did not show');
 
+      if (!whileDown) await page.evaluate(`(() => {
+        const ask = window.fetch;
+        const typed = new Promise(resolve => { window.__typed = resolve; });
+        window.fetch = async (...args) => {
+          if (String(args[0]?.url ?? args[0]).includes('artifacts.boot')) await typed;
+          return ask(...args);
+        };
+      })()`);
       await stopDaemon();
       if (whileDown) {
         await type();
@@ -168,6 +179,7 @@ describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, 
 
       const shows = () => framed(page, `document.querySelector('.doc-text') ? (${BANNER}?.dataset.kind ?? 'no banner') : undefined`);
       assert.ok(await until(() => framed(page, `${BANNER}?.dataset.kind === 'outdated' || undefined`), 5000), `the page did not say it is out of date (it shows ${await shows()})`);
+      if (!whileDown) await page.evaluate('window.__typed()');
       const words = await framed(page, `${BANNER}?.innerText`);
       assert.match(words, /This page is out of date, so it can’t save/);
       assert.doesNotMatch(words, /keep it open/);

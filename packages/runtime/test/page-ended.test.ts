@@ -83,3 +83,38 @@ test('a stream cut after the address ended is said once and not asked for again'
     mock.timers.reset();
   }
 });
+
+test('a server that no longer has the page open is told of each time, and the stream goes on trying', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const answer = globalThis.fetch;
+  try {
+    const changes: AccessChange[] = [];
+    let notOpen = 0;
+    const artifact = await createLocalProvider({ onAccessChange: (change) => changes.push(change), onNotOpen: () => void (notOpen += 1) }).get('artifact');
+    artifact!.onChange(() => undefined);
+    FakeSocket.all[0]!.onopen?.();
+    globalThis.fetch = async () => new Response(JSON.stringify({ code: 'not_found', message: 'This page is not open.' }), { status: 404, headers: { 'content-type': 'application/json' } });
+    FakeSocket.all[0]!.close();
+    await turns();
+    assert.deepEqual([notOpen, changes], [1, []]);
+    mock.timers.tick(2000);
+    assert.equal(FakeSocket.all.length, 2, 'it connects again');
+    FakeSocket.all[1]!.close();
+    await turns();
+    assert.deepEqual([notOpen, changes], [2, []]);
+
+    // A server that is down, or fails, has not said so.
+    globalThis.fetch = async () => { throw new TypeError('down'); };
+    mock.timers.tick(2000);
+    FakeSocket.all[2]!.close();
+    await turns();
+    globalThis.fetch = async () => new Response('Bad gateway', { status: 502 });
+    mock.timers.tick(2000);
+    FakeSocket.all[3]!.close();
+    await turns();
+    assert.deepEqual([notOpen, changes], [2, []]);
+  } finally {
+    globalThis.fetch = answer;
+    mock.timers.reset();
+  }
+});

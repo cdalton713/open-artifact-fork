@@ -84,6 +84,15 @@ transport(ticket) {
 
 票据的规则：只能用一次，属于签发它的那个适配器连接，两分钟内没被认领就过期，连接断开它也随之失效。Shell 连上之前发出的命令会排队，最多 32 条。重新加载的 Shell 可以在 30 秒内回来。一个连接最多持有 64 个视图。
 
+daemon 重新启动时，你的视图随它的连接一起结束。作品仍在屏幕上，也会自己恢复（[过程](../spec/embed.zh-CN.md#服务重新启动之后)），但它不再和你的应用通信：评论不会带出聊天，换主题也传不到。在 `onViewEnded` 里要一个新视图，它在重新连上 daemon 之后才来：
+
+```js
+onViewEnded: async ({ artifact, place, unsaved }) => {
+  if (unsaved) return; // 页面自己会说明并提供重新加载。也可以先问人。
+  pane.replace(await oa.view(artifact), { place });
+},
+```
+
 ## 源：视图可以加载什么
 
 一个作品页面有两层：Shell（由 daemon 提供），以及放在它内部框架里的类型编辑器，后者在另一个源上。让你的视图只加载 daemon 列出的源，并跟随变化：
@@ -117,6 +126,7 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 | `onSidebar(show)` | `sidebar` | 显示或收起你的侧栏（motion 影片的 `⌘\` 会连同它的侧边面板一起请求）；见下文 |
 | `onSavedFile(path)` | `saved_file` | 一次导出保存到了这个文件（绝对路径） |
 | `onSaved({ state, leaveLosesWork })` | `saved` | 页面的保存状态（`saved`、`saving`、`unsaved`、`reconnecting`、`readonly`，还不知道时为 `null`）；`leaveLosesWork` 为真时，关闭视图前先问人 |
+| `onViewEnded({ artifact, place, unsaved })` | `view_ended`，由 kit 发出 | daemon 重新启动过，或连接断过：用 `oa.view(artifact)` 换上新视图；`unsaved` 为真时先问人 |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` | 顶栏隐藏时：显示页面在用模型（见下文） |
 | `onModelNotice({ artifact, source, scope })` | `model_notice` | 顶栏隐藏时：告诉人页面没问就开始用模型 |
 

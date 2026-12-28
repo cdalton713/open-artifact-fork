@@ -9,7 +9,7 @@ import { uiFormat, uiText } from '../i18n/locale.ts';
 import type { ChromeReport, ShellConnection } from '@openartifactsai/runtime';
 import { agentChrome, chromeReporter, mayExportHere } from '@openartifactsai/editor-kit';
 import { exportFormats, exportJob, selectedArtboard, type ExportScene } from '../lib/export-formats.ts';
-import { useDocument, type SaveState } from '../state/document.ts';
+import { isDirty, useDocument, type SaveState } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { useAgent } from './agent.ts';
 import { otherPagesHaveArtboards } from '../lib/export-pages.ts';
@@ -107,6 +107,8 @@ export function startShellBridge(): void {
       formats: mayExportHere(session().viewer.role, session().downloads) ? exportFormats(exportScene()) : [],
       hasContent: doc.status === 'ready' && Object.keys(doc.canvas.boards).length > 0,
       ...(doc.status === 'ready' ? { saved: savedOf(doc.save) } : {}),
+      // Edits that did not reach the server, and wait for it: `reconnecting` alone says nothing of them.
+      ...(doc.status === 'ready' && (doc.save === 'offline' || doc.save === 'error') && isDirty(doc) ? { leaveLosesWork: true } : {}),
       ...collabChromeReport(),
     };
   });

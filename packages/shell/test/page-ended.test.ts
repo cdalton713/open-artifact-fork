@@ -3,9 +3,9 @@
  * instead of loading the page again under what the person is doing. Losing access still loads it again at once.
  */
 import assert from 'node:assert/strict';
-import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, mock, test } from 'node:test';
 import type { CapToPage } from '@openartifactsai/protocol';
-import { resetBroker, setPageEndedListener, want } from '../src/shell/broker.ts';
+import { resetBroker, setPageEndedListener, setPageNotOpenListener, want } from '../src/shell/broker.ts';
 
 const PAGE = 'https://art-x.site.example';
 const real = { fetch: globalThis.fetch, socket: (globalThis as { WebSocket?: unknown }).WebSocket, location: Object.getOwnPropertyDescriptor(globalThis, 'location') };
@@ -79,4 +79,18 @@ test('lost access still loads the page again at once', async () => {
 test('with nothing to show it on, the page is loaded again', async () => {
   await cut(() => session({ ended: true }));
   assert.equal(reloads, 1);
+});
+
+test('a server that started again and no longer has the page open is told to the Shell; nothing is loaded again', async () => {
+  let notOpen = 0;
+  setPageNotOpenListener(() => void (notOpen += 1));
+  // It goes on connecting, every two seconds.
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await cut(() => new Response(JSON.stringify({ code: 'not_found', message: 'This page is not open.' }), { status: 404, headers: { 'content-type': 'application/json' } }));
+    assert.deepEqual([notOpen, reloads, told], [1, 0, 0]);
+  } finally {
+    setPageNotOpenListener(null);
+    mock.timers.reset();
+  }
 });

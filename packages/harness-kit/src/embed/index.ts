@@ -31,6 +31,9 @@
  *
  * Save state: `onSaved` hears the page's save state and whether leaving now loses work (the Shell's `saved`, after it
  * is ready and on each change), and `saved` keeps the last one, so a host can ask before it closes its view.
+ *
+ * A top-level view ends with the daemon connection it was opened on (the daemon started again): `onViewEnded` hears it
+ * once the adapter is connected again, so the host can ask for a new view (`harness.view(url)`) at the same place.
  */
 
 import {
@@ -81,6 +84,19 @@ export interface EmbedModelNotice {
   artifact: string;
   source: string;
   scope: 'type' | 'all';
+}
+
+/** A top-level view that ended with the connection it was opened on ({@link EmbedArtifactOptions.onViewEnded}). */
+export interface EmbedViewEnded {
+  /** `open-artifacts://artifact/<id>`, or `null` when its Shell never said hello. */
+  artifact: string | null;
+  /** The last place the Shell reported, to show again with `goto`, or `null`. */
+  place: string | null;
+  /**
+   * The page had changes that were not saved when it was last heard of: ask the person before replacing the view, so
+   * they can copy them first. `false`: replace it.
+   */
+  unsaved: boolean;
 }
 
 /** How long after the Shell is ready the first thumbnail is captured. */
@@ -178,6 +194,12 @@ export interface EmbedArtifactOptions {
   onSavedFile?(path: string): void;
   /** The page's save state changed (and once when the Shell is ready). A Shell older than this kit never sends it. */
   onSaved?(state: EmbedSavedState): void;
+  /**
+   * The view ended: the daemon started again, or the adapter's connection dropped. The artifact stays on screen and opens
+   * its page again by itself, but hears nothing from the host and says nothing to it. Ask for a new view
+   * (`harness.view(url)`) and embed that one. Top-level views only; called once.
+   */
+  onViewEnded?(event: EmbedViewEnded): void;
   /** A page used a model while the Shell bar is hidden (the Shell loaded with `?toolbar=0`, or an inline view). Declared hosts only. */
   onModelUse?(event: EmbedModelUse): void;
   /** A page started using a model without a dialog while the Shell bar is hidden. Declared hosts only. */
@@ -268,6 +290,7 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
   let info: EmbedReadyInfo | null = null;
   let place: string | null = null;
   let saved: EmbedSavedState | null = null;
+  let ended = false;
   let helloed = false;
   let stopped = false;
   let resolveReady!: (info: EmbedReadyInfo) => void;
@@ -388,6 +411,14 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
         const now: EmbedSavedState = { state: message.state, leaveLosesWork: message.leaveLosesWork };
         saved = now;
         safely(() => options.onSaved?.({ ...now }));
+        break;
+      }
+      case 'view_ended': {
+        // Said by the adapter, never by a Shell: a frame has none.
+        if (frame || ended) break;
+        ended = true;
+        const unsaved = !!saved && (saved.leaveLosesWork || saved.state === 'saving' || saved.state === 'unsaved');
+        safely(() => options.onViewEnded?.({ artifact: info?.artifact ?? null, place, unsaved }));
         break;
       }
       case 'model_use': {

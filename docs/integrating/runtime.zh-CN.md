@@ -160,7 +160,8 @@ const status = await oa.runtime.status();
 - 来源是 npm 注册表上的 `@openartifactsai/cli`：`$OPEN_ARTIFACTS_REGISTRY`，否则 `settings.json` 的 `runtime.registry`，否则通常的 npm 配置（`$npm_config_registry`、用户的 `.npmrc`，再是 `$NPM_CONFIG_GLOBALCONFIG` 指向的全局 npmrc：替 Agent 运行 npm 的应用可能在那里设了镜像），否则 `registry.npmjs.org`。只有回环地址上的注册表可以用明文 `http`。
 - 检查时不发送凭据、cookie，也不发送任何关于人或其作品的信息。它选择最新的、非预发布、未弃用、在锁定范围内、能在这个 Node 上运行、并且兼容最近见过的每个适配器的 Harness API 的版本。
 - 压缩包的 sha512 必须与注册表的 `dist.integrity` 一致，否则拒绝。注册表的来源证明（provenance attestation）会被记录并由 `runtime status` 显示，**但不做校验**。
-- 压缩包最大 256 MiB，解压后最大 1 GiB。保留三份共享运行时。
+- 压缩包最大 256 MiB，解压后最大 1 GiB。
+- `<home>/runtime` 里的旧版本，不管是下载安装的还是从应用复制来的，都会在 daemon 启动一分钟后清理，之后每小时再看一次。几个应用共用的主目录保留最新的三份；你自己的主目录（有 [`host.json`](host-app.zh-CN.md)）只保留 daemon 正在运行的那一版。正在运行的、更新的和用户锁定的版本始终保留。Windows 上还在使用的文件夹留到下次再删，你的应用不用自己清理。
 - daemon 在空闲时（没有打开的页面，没有正在运行的工具调用或长操作）、人点击**立即重启切换**（`POST /api/open-artifacts.runtime.restart`，仅限本人触发），或在下次启动时切换到新运行时。更新记录写到 `<home>/logs/daemon.log`。
 
 ## 匿名统计
