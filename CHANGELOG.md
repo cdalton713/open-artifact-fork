@@ -8,6 +8,30 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.40.0] - 2026-12-27
+
+Docs can hold formulas inside a sentence, and diagrams, formulas, tables and Markdown written in code blocks look the same in Word, PDF, HTML and WeChat as on the page. How you work on a published artifact is now in the menu under its title.
+
+### Added
+
+- Docs: formulas in a sentence, a list, a heading or a table cell. Type LaTeX between dollar signs, or pick **Inline formula** in the slash menu. Prices, names in code and the dollar signs a doc already has stay as they are. Agents write `$…$` in Markdown. See [docs/types/docs.md](docs/types/docs.md) ([#223](https://github.com/openartifactsai/open-artifacts/issues/223), thanks [@YIDAISZ](https://github.com/YIDAISZ)).
+- Docs: Mermaid, LaTeX, CSV and Markdown code blocks are drawn in Word, PDF and HTML exports, in articles for WeChat and in **Copy HTML**. They went there as their source. Diagrams and formulas need Chrome on the computer that makes the file; without it they stay as source, and the notes say how many.
+- Docs: a label in a diagram, or words in a drawn block, can be commented on. A diagram can be copied as a picture or saved as PNG from the block’s menu.
+- Local copies: **Open on this computer** in the title’s menu on the site’s page, when you opened it by its link and it does not know your computer. It opens the artifact there in a new tab, which asks before it switches to a local copy. It needs Open Artifacts 0.39 or later running on that computer. See [docs/sharing.md](docs/sharing.md#a-local-copy-on-your-computer).
+
+### Changed
+
+- Local copies: what the mark beside the title said and did is in the menu under the title: **Local copy** or **Live editing** and how it stands, **Sync now**, the switch between the two, and the site’s page. Beside the title only live work shows, as an icon. **Sync now** leaves the menu open and shows how it goes. A local copy that waits for you (a conflict, a sign-in or a sync that failed) says so once in a message with the step to take.
+- Docs: a code block that shows a drawing starts with its source closed. **Source** opens it, **Copy code** copies it either way, and the dots at its left have the block’s menu and drag it. When the source can’t be drawn, the last drawing stays and **Revert** brings back what it was made from.
+- Docs: long lines of code wrap. **Disable word wrap** keeps them whole for your own view.
+- Start form: the box for your material is larger and takes an address, text or files, dropped, pasted or picked. Pasted text over 20,000 characters is added as a file, whole; it was cut before. The prompt lists the options first and the material last.
+- The title’s menu scrolls when it is taller than the window.
+
+### Integrators
+
+- `types.thirdParty: 'scriptless'` looks only at a template’s starter files for the types your app offers. A template on Motion or Page without starter files is offered now, and one whose page starter has a script is offered for its other types by an app that leaves Page out ([#218](https://github.com/openartifactsai/open-artifacts/issues/218), thanks [@thinkingjimmy](https://github.com/thinkingjimmy)). See [docs/integrating/host-app.md](docs/integrating/host-app.md#templates-without-code).
+- The prompt of a template’s start form puts what a `source` or `files` input was given last, in a tag named by the input that carries its label, each file as `<file>`. See [docs/custom-types.md](docs/custom-types.md).
+
 ## [0.39.0] - 2026-12-27
 
 An artifact you published says whether you are editing it live or in a local copy and switches between the two in one press, your agent can put a doc in your WeChat drafts by itself, and wide Mermaid diagrams can be read, zoomed and moved.
@@ -2040,6 +2064,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.40.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.37.1...v0.38.0
