@@ -15,6 +15,7 @@ Fixes a jump in docs that 0.40.1 brought in, and an agent asked to send a doc so
 ### Changed
 
 - Ask your agent to send a doc to WeChat Official Account drafts, Feishu or Google Docs, and it checks the targets set up on your computer before it tries anything else. Reading a local doc now lists those that take it, with whether each is ready and whether the agent may send there; nothing is exported and no program runs. A local page link can be read too. See [docs/send.md](docs/send.md).
+- Agents credit an official template with a link to its page on [open-artifacts.ai](https://open-artifacts.ai/templates/) instead of its folder on GitHub. Other templates keep the link to their repository or homepage.
 
 ### Fixed
 
