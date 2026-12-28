@@ -8,6 +8,14 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.40.2] - 2026-12-28
+
+Fixes a jump in docs that 0.40.1 brought in.
+
+### Fixed
+
+- Docs: a scrollbar showing or going on the window no longer counts as the screen changing width. In 0.40.1, where a scrollbar takes up room (Windows, Linux, or a Mac set to always show scroll bars), a doc could jump back to the words read before and undo a scroll made in the same second.
+
 ## [0.40.1] - 2026-12-27
 
 Official templates stay up to date by themselves, an agent can turn a caption file into clean text and measure how much of a recording a write-up kept, and fixes for carets in shared editing, the first look at Templates and docs on foldable phones.
@@ -2088,6 +2096,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.40.2]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.1...v0.40.2
 [0.40.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.38.1...v0.39.0
