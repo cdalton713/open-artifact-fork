@@ -425,6 +425,8 @@ describe('slides file import', { skip: skipFor('slides') || browserOff || !findC
     await page.evaluate('window.finishImport()');
     assert.ok(await until(() => !index().importing));
     assert.equal(read(pathOnDisk), inserted);
+    // One save writes the deck's index and its slides, one file after another.
+    assert.ok(await until(() => fs.existsSync(path.join(root, 'project/slides', partial.order[11] + '.html'))), 'the last slide has no file');
     assert.match(read('slides/' + partial.order[11] + '.html'), /Sales 12/);
     assert.match(await importDetails(page), /Slides that were already in the deck weren\u2019t replaced \(slide 9\)/);
     assert.deepEqual(await crashes(page), []);
@@ -458,7 +460,7 @@ describe('slides file import', { skip: skipFor('slides') || browserOff || !findC
   });
 
   it('keeps the first PDF batch on disk when a later page upload fails', async t => {
-    const { page, open, index, read, close } = await emptyDeck(t);
+    const { page, root, open, index, read, close } = await emptyDeck(t);
     await page.evaluate(`(() => {
       const section = document.createElement('section');
       section.id = 'print-pages';
@@ -487,6 +489,7 @@ describe('slides file import', { skip: skipFor('slides') || browserOff || !findC
     await choose(tab, data, 'report.pdf');
     assert.ok(await until(() => !index().importing));
     assert.equal(read('slides/' + deck.order[0] + '.html'), first);
+    assert.ok(await until(() => fs.existsSync(path.join(root, 'project/slides', deck.order[9] + '.html'))), 'the last page has no file');
     assert.match(read('slides/' + deck.order[9] + '.html'), /Section 10/);
     assert.deepEqual(await crashes(tab), []);
   });
