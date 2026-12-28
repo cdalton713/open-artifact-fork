@@ -23,18 +23,6 @@ export const DEFAULT_AGENTS = 'claude,codex,cursor,copilot,antigravity';
 /** Agents with an Open Artifacts adapter of their own: never attached, not even as `orca`. */
 export const OWN_ADAPTER = new Set(['pi', 'omp', 'opencode', 'hermes']);
 
-/**
- * Harnesses whose idle sessions something else already wakes: Claude Code's plugin runs a monitor that starts a turn
- * when a message lands in the session's inbox, so a typed line would start a second one.
- */
-export const WOKEN_ELSEWHERE = new Set(['claude-code']);
-
-/** Harnesses whose profile has a `nudge` (an older daemon, one that cannot take `held`, runs it on `failed`). */
-export const NUDGED = new Set(['codex', 'antigravity']);
-
-/** Harnesses whose agents have hooks: the typed line starts a turn, and the hook hands the agent the messages. */
-export const HOOKED = new Set(['claude-code', 'codex', 'cursor', 'copilot', 'antigravity']);
-
 /** The harness of agents that have no Open Artifacts plugin, reached through an MCP server the person adds in Orca. */
 export const OTHER_HARNESS = 'orca';
 
@@ -90,32 +78,14 @@ export function sessionStatus(state) {
   return state === 'working' ? 'running' : 'idle';
 }
 
-/** The line typed for agents with hooks, when the person has not set one. */
+/** The `wakeLine` setting when the person has not changed it: the daemon's own line (`orca.wakeLine`). */
 export const DEFAULT_WAKE_LINE = 'Open Artifacts: new messages from an artifact page are waiting. Handle them.';
 
-/** At most this many characters are typed. */
-export const WAKE_LINE_MAX = 200;
-
-/** Control characters, and the two Unicode line breaks: a line break would submit early. */
-const CONTROL = new RegExp('[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]');
-
 /**
- * The line to type: the `wakeLine` setting when it is one line of printable text, at most 200 characters, else the
- * default. Nothing from a page ever goes into it.
+ * The person's own line, for the daemon (which checks it: one line of printable text, at most 200 characters), or
+ * `null` when they have not set one here.
  */
-export function wakeLine(setting) {
-  if (typeof setting !== 'string') return DEFAULT_WAKE_LINE;
-  const line = setting.trim();
-  if (!line || line.length > WAKE_LINE_MAX || CONTROL.test(line)) return DEFAULT_WAKE_LINE;
-  return line;
-}
-
-/**
- * The line typed for an `orca` agent, which has no hooks: it names the tool call that hands it the messages, with
- * the artifact's `open-artifacts://` link (built from its id, which the daemon makes), never page text.
- */
-export function toolLine(artifactId) {
-  const id = /^[A-Za-z0-9_-]{1,80}$/.test(String(artifactId ?? '')) ? artifactId : null;
-  const args = id ? `{action: "read", url: "open-artifacts://artifact/${id}"}` : '{action: "wait"}';
-  return `Open Artifacts: messages from an artifact page are waiting. Call ArtifactComments ${args} to receive them, then handle them.`;
+export function ownWakeLine(setting) {
+  const line = typeof setting === 'string' ? setting.trim() : '';
+  return line && line !== DEFAULT_WAKE_LINE ? line : null;
 }

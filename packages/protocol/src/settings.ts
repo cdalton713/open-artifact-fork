@@ -201,7 +201,7 @@ export interface OpenArtifactsSettings {
    */
   sharing?: SharingSettings;
   /**
-   * Agents in Orca's terminals and chats on this computer, when no Orca plugin wakes them (a Remote Orca Server, any chat):
+   * Agents in Orca's terminals and chats on this computer (the Orca app, a Remote Orca Server):
    * the daemon wakes an idle one by a line typed into its terminal or sent to its chat (`orca-wake.ts`). In an agent session
    * `open-artifacts config set orca.<key>` requires full access.
    */
@@ -209,9 +209,10 @@ export interface OpenArtifactsSettings {
 }
 
 /**
- * {@link OrcaSettings.wakeIdleAgents}: `auto` (the default) in Orca's chats, and in its terminals where the person is
- * not at this computer's screen: the agents' Orca is a server (a Remote Orca Server, seen from a paired desktop), or the
- * computer has none (elsewhere the Orca plugin types into terminals); `on` everywhere; `off` never.
+ * {@link OrcaSettings.wakeIdleAgents}: `auto` (the default) in Orca's chats, and in its terminals where the Orca plugin
+ * runs with its switch on, or where the person is not at this computer's screen: the agents' Orca is a server (a Remote
+ * Orca Server, seen from a paired desktop), or the computer has none; `on` everywhere; `off` never. The plugin's switch
+ * off is off for the sessions it attached, whatever this says.
  */
 export type OrcaWakeMode = 'auto' | 'on' | 'off';
 
@@ -227,7 +228,7 @@ export interface OrcaSettings {
   wakeIdleAgents?: OrcaWakeMode;
   /**
    * The line for agents whose Open Artifacts hooks hand them the messages: one line of printable text, at most
-   * 200 characters; anything else, or unset, is the default line.
+   * 200 characters; anything else, or unset, is the default line. A line the person set in the Orca plugin goes first.
    */
   wakeLine?: string;
 }

@@ -1731,13 +1731,21 @@ when its controller is released, another replaces it or the page reloads.
   chat runs one agent at a time).
   `HarnessHub.orcaPlaceOf` answers that place, or for an `orca` session the pane its id is (its MCP server's
   `--session-env ORCA_PANE_KEY`). The `nudge` the daemon gives `WakeRouter` asks `OrcaWaker.claims(target)` first:
-  waking is on (`settings.orca.wakeIdleAgents`: `on`, or `auto`, the default, for a chat, and for a terminal when
-  `hasScreen` is false or `OrcaKindProbe.known()` says `server`; at a screen the Orca plugin holds the wakes of agents in
-  terminals, and answers `failed` for one in a chat, which has no `terminalId`, so the daemon's turn comes), Orca's
-  command line is found (`OPEN_ARTIFACTS_ORCA=off` turns it off), the session has a place and a folder, and its harness
+  waking is on (`settings.orca.wakeIdleAgents`: `on`, or `auto`, the default, for a chat, for a session the Orca plugin
+  attached, and for a terminal when `hasScreen` is false or `OrcaKindProbe.known()` says `server`; the plugin's own switch
+  off is off), Orca's command line is found, or the plugin's `cli` is there (`OPEN_ARTIFACTS_ORCA=off` turns both off),
+  the session has a place and a folder, and its harness
   is not `claude-code` (its plugin's monitor wakes it; the monitor starts once the session has used the skill, so an
   idle Claude Code session that never did is not woken). Claimed, `OrcaWaker.add` replaces the profile's nudge (Codex's
-  `codex queue` too, as the Orca plugin's `held` does); `NUDGE_REPEAT_MS` in the router still joins wakes on their way.
+  `codex queue` too); `NUDGE_REPEAT_MS` in the router still joins wakes on their way.
+  The Orca plugin (`plugins/orca/src/worker.mjs`) types nothing: Orca lets a plugin type only into the workspace in front.
+  It attaches each session with `orca` (`AttachOrca`: its switch, the agent's terminal, the person's line, its command
+  line; feature `session.orca`), attaches again when one of them changes, and answers every wake `failed`, so the daemon's
+  turn comes. For such an attach the hub keeps the messages in the inbox and answers the artifacts they are about
+  (`waiting`), and `OrcaWaker.attached` wakes for them. `HarnessHub.orcaAppOf` is what the plugin said while it is
+  connected; its terminal goes before the hooks' place. `session.status` `idle` brings the next read forward
+  (`OrcaWaker.idle`), and `session.wake` (the panel's **Ask the agent**, the plugin's command) sends the line at once to an
+  agent that is `done`, whatever the switches say (`OrcaWaker.wakeNow`).
   While sessions wait the waker reads `orca worktree ps --json --agent-wait --limit 10000` once a tick for all of them
   (3 s after a wake or a change, doubling to 30 s while nothing changes; asked again without `--agent-wait` for an Orca
   that does not know it), finds each pane's row (`paneKey`, else the same UUID leaf; `rowOf`) or chat's (`address`, `paneKey` or `orcaSessionId`; `chatRowOf`), forgets a session whose row shows another kind of agent
@@ -1748,7 +1756,7 @@ when its controller is released, another replaces it or the page reloads.
   else when the waker first saw it). It runs `orca terminal send --terminal <address> --text <line> --enter --json`, or
   for a chat `orca agent send --id orca_session_id:<chat> --text <line> --json` (`terminal send` takes only terminals,
   `agent send` only chats; a busy chat would queue the line for a turn of its own, so it waits for `done` too):
-  `orca.wakeLine` (`wakeLine`, as the plugin's: one printable line, at most 200 characters, not starting with `-`) for a
+  the plugin's line, else `orca.wakeLine` (`wakeLine`: one printable line, at most 200 characters, not starting with `-`) for a
   harness whose profile has a `hookDialect`, else `toolLine` (an `ArtifactComments` call for the artifact, or `wait`).
   An `accepted: false` or error envelope is not typed and is tried again (three times); no envelope at all (a timeout)
   counts as typed. A session that left Orca, or waited 24 hours, is forgotten; `Daemon.close` stops it. Logs: `orca

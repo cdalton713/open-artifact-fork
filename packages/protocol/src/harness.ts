@@ -75,6 +75,9 @@ export const PROTOCOL_MAX = 1;
  * - `wake.held`: `wake.deliver` takes `held`: the message stays in the session's inbox, as for `failed`, but the daemon
  *   does not nudge the session (the adapter starts its turn itself, as an app plugin that types into the agent's
  *   terminal does). A daemon without it takes `held` as an unknown answer, so the kit sends `failed` there.
+ * - `session.orca`: `session.attach` takes `orca` from an adapter that runs in the Orca app: the daemon starts the turn
+ *   of the session's idle agent there (`orca terminal send`, `orca agent send`) as the person's switch in Orca says, and
+ *   what waits stays in the session's inbox (the answer's `waiting` names the artifacts). `session.wake` starts one now.
  * - `session.start`: the daemon calls `session.start` on an adapter whose caps declare `sessions.start`, when the
  *   person picks its app for an artifact no session owns (`artifacts.start`): the app starts a new session whose first
  *   turn gets the message.
@@ -116,6 +119,7 @@ export type HarnessFeature =
   | 'sample.create'
   | 'mcp.proxy'
   | 'wake.held'
+  | 'session.orca'
   | 'session.start'
   | 'session.models'
   | 'wake.comment.marks'
@@ -128,7 +132,7 @@ export type HarnessFeature =
  * the kit's fake daemon (`@openartifactsai/harness-kit/testing`) answers the same list. A name goes in when the code
  * that answers it lands, never before, so an adapter can trust every name it reads.
  */
-export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.start', 'session.models', 'wake.comment.marks', 'wake.request.attachments', 'media.create', 'install.request'] as const);
+export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.orca', 'session.start', 'session.models', 'wake.comment.marks', 'wake.request.attachments', 'media.create', 'install.request'] as const);
 
 /** How a harness shows pages in its own UI: in a frame of its page, or in a top-level view (a webview). */
 export interface AdapterOpenCaps {
@@ -689,6 +693,38 @@ export interface AttachParams extends SessionParams {
   may?: SessionMay;
   /** What the harness calls this kind of session (`subagent`, `routine`), for the sentence a refusal says. */
   role?: string;
+  /**
+   * The session's agent runs in the Orca app this adapter runs in (feature `session.orca`): the daemon wakes it there.
+   * What waits then stays in the session's inbox, for the turn that takes it: the answer's `inbox` is empty and its
+   * `waiting` names the artifacts the messages are about. Attach again when one of the fields changes.
+   */
+  orca?: AttachOrca;
+}
+
+/** How the daemon may wake a session's idle agent in Orca, as the plugin there says ({@link AttachParams.orca}). */
+export interface AttachOrca {
+  /**
+   * The person's switch in Orca. `true`: the daemon types its line there with `orca.wakeIdleAgents` `auto` too, on a
+   * computer with a screen. `false`: it sends nothing by itself, whatever that setting says (`session.wake` still does,
+   * as the person asked).
+   */
+  wake: boolean;
+  /** The agent's terminal, as Orca names it (`term_…`). Left out for a chat, which the agent's own hooks name. */
+  terminal?: string;
+  /** The line the person set in Orca, over `orca.wakeLine`. */
+  line?: string;
+  /** The absolute path of this Orca's command line, for a daemon that finds none by itself. */
+  cli?: string;
+}
+
+/**
+ * What `session.wake` did: `ok`, or why no line was sent. `empty`: nothing waits for the session. `working`, `blocked`,
+ * `waiting`: what Orca says its agent does now. `gone`: Orca shows no such agent. `unavailable`: Orca's command line
+ * was not found or did not answer. `refused`: Orca did not take the line.
+ */
+export interface SessionWakeResult {
+  ok: boolean;
+  reason?: 'empty' | 'working' | 'blocked' | 'waiting' | 'gone' | 'unavailable' | 'refused';
 }
 
 /** One message that waited in a session's inbox. */
@@ -710,10 +746,16 @@ export interface CallerParams {
 /** Methods the adapter calls on the daemon: params and result of each. */
 export interface AdapterToDaemon {
   hello: { params: HelloParams; result: HelloResult };
-  'session.attach': { params: AttachParams; result: { key: string; inbox: InboxMessage[] } };
+  /** `waiting`: only for a session attached with `orca`, the ids of the artifacts messages wait for in its inbox. */
+  'session.attach': { params: AttachParams; result: { key: string; inbox: InboxMessage[]; waiting?: string[] } };
   'session.status': { params: SessionParams & { status: SessionStatus }; result: { ok: true } };
   'session.detach': { params: SessionParams; result: { ok: true } };
   'session.rename': { params: SessionParams & { title: string }; result: { ok: true } };
+  /**
+   * The person asked, in Orca, for the idle agent of a session this adapter attached with `orca` to take what waits for
+   * it now (feature `session.orca`): sent whatever the switches say, never to an agent that is not idle.
+   */
+  'session.wake': { params: SessionParams; result: SessionWakeResult };
   'tools.list': { params: Record<string, never>; result: { tools: ToolDefinition[] } };
   'tools.call': { params: { name: ToolName | (string & {}); arguments: Record<string, unknown> } & CallerParams; result: ToolCallResult };
   /** The agent wrote these files (absolute paths) with its own tools. */

@@ -44,6 +44,7 @@
 | `session.may` | 执行 `session.attach` 的 `may` 和 `role` |
 | `wake.drafted` | 接受回答 `drafted` |
 | `wake.held` | 接受回答 `held`：消息留在会话收件箱里，不运行 profile 的 nudge |
+| `session.orca` | 在 Orca 应用里唤醒用 `orca` attach 的会话，并回答 `session.wake`（[见下文](#orca-里的会话)） |
 | `wake.session` | 接受 `{ status, session }`，并把归属转到那个会话 |
 | `wake.from` | 在唤醒的 `source` 里放入 `reason` 和 `from` |
 | `tools.actions` | 在 `tools.list` 里给出每个工具的 `actions`（操作 → 类别） |
@@ -102,10 +103,11 @@
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `session.attach` | `session`、`workspace`、`title?`、`status?`（`idle` \| `running`）、`pid?`、`may?`、`role?` | `{ key, inbox }` |
+| `session.attach` | `session`、`workspace`、`title?`、`status?`（`idle` \| `running`）、`pid?`、`may?`、`role?`、`orca?` | `{ key, inbox, waiting? }` |
 | `session.status` | `session`、`workspace`、`status` | `{ ok }` |
 | `session.detach` | `session`、`workspace` | `{ ok }` |
 | `session.rename` | `session`、`workspace`、`title` | `{ ok }` |
+| `session.wake` | `session`、`workspace` | `{ ok, reason? }`；功能名 `session.orca`，[见下文](#orca-里的会话) |
 | `tools.list` | — | `{ tools }`（name、description、inputSchema、`actions`、`remoteActions`） |
 | `tools.call` | `name`、`arguments`、`caller?` | 工具的结果 |
 | `agent.wrote` | `paths`、`caller?` 或 `session`/`workspace` | `{ ok, artifacts? }` |
@@ -133,6 +135,21 @@
 
 `session` 和 `workspace` 指调用方 harness 的一个会话。没有 id 的会话以它的工作目录为键。`may` 是 `{ create?, modify?, remove?, reply? }`（[Agent 工具](../integrating/tools.zh-CN.md#会话权限)）。
 设为 `modify: false` 的会话可以查询媒体来源，不能调用带 `kind` 的 `media`，包括转写（`transcript`）。
+
+### Orca 里的会话
+
+给在 Orca 应用里运行、替那里的 agent 说话的适配器用（功能 `session.orca`）。`session.attach` 带上 `orca`，daemon 就用 Orca 的命令行唤醒这个会话的空闲 agent：
+
+| 字段 | 含义 |
+| --- | --- |
+| `wake` | 用户在 Orca 里的开关。`true`：`orca.wakeIdleAgents` 是 `auto` 时 daemon 也唤醒这个 agent；`false`：不自动唤醒 |
+| `terminal?` | agent 的终端，用 Orca 的叫法（`term_…`）；聊天里的不写，由 agent 的 hook 说明 |
+| `line?` | 用户在 Orca 里设的那一行，优先于 `orca.wakeLine` |
+| `cli?` | 这个 Orca 的命令行的绝对路径，daemon 自己找不到时用 |
+
+等着的消息留在会话的收件箱里：`inbox` 为空，`waiting` 列出它们属于哪些作品（id）。`wake.deliver` 回答 `failed`，照常上报 `session.status`，字段有变化时重新 attach。
+
+`session.wake` 是用户要求现在就发那一行：不管开关怎么设都发，只限这个连接用 `orca` attach 的会话。没发时回答 `ok: false` 和 `reason`：`empty`（没有消息在等）、`working`、`blocked`、`waiting`（Orca 说 agent 正在做什么）、`gone`（Orca 里没有这个 agent）、`unavailable`（没有命令行，或它没有回答）、`refused`。
 
 ## daemon → 适配器
 

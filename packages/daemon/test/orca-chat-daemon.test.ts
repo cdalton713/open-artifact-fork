@@ -144,7 +144,7 @@ test('orca chat: an agent page opens in Orca, not in the browser of a server tha
   assert.deepEqual(browsed, []);
 });
 
-test('orca chat: in the Orca app on this computer the idle chat is woken as well, with no setting changed; an agent in a terminal is left to the plugin', async () => {
+test('orca chat: in the Orca app on this computer the idle chat is woken as well, with no setting changed; an agent in a terminal waits for the plugin to say so', async () => {
   installMode = 'interactive';
   await hook('chat-app', 'SessionStart');
   await until(() => daemon.orcaKind.known() === 'desktop', 5000);

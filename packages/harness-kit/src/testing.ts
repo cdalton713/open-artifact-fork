@@ -411,11 +411,17 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         const key = keyOf(attach);
         sessions.set(key, attach);
         const inbox = inboxes.get(attach.session ?? '') ?? [];
+        // With `orca` the daemon wakes the session, and the messages stay for the turn that takes them.
+        if (attach.orca && (options.features ?? HARNESS_FEATURES).includes('session.orca')) {
+          return { key, inbox: [], waiting: [...new Set(inbox.flatMap((message) => (message.artifactId ? [message.artifactId] : [])))] };
+        }
         inboxes.delete(attach.session ?? '');
         return { key, inbox };
       }
       case 'session.status':
       case 'session.rename':
+        return { ok: true };
+      case 'session.wake':
         return { ok: true };
       case 'session.detach':
         sessions.delete(keyOf(params as { session?: string }));

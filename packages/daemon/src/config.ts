@@ -134,7 +134,7 @@ const KEYS: Record<string, { project: boolean; parse(value: string, scope: Confi
     project: false,
     parse: (value) => {
       const v = value.trim().toLowerCase();
-      return ORCA_WAKE_MODES.includes(v as OrcaWakeMode) ? v : fail("orca.wakeIdleAgents is auto (on in Orca's chats, and in its terminals on a server), on or off.");
+      return ORCA_WAKE_MODES.includes(v as OrcaWakeMode) ? v : fail("orca.wakeIdleAgents is auto (on in Orca's chats, and in its terminals with the Orca plugin or on a server), on or off.");
     },
   },
   'orca.wakeLine': {

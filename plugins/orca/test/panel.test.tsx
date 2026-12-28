@@ -2,8 +2,8 @@
 import { assert, mockHost, mount, test } from 'orca/testing';
 import * as panel from '../panel/index';
 
-const running = { daemon: { url: 'http://127.0.0.1:7766', version: '0.20.0' }, error: null, cli: true, connected: ['codex'], sessions: 1, waiting: 1 };
-const stopped = { daemon: null, error: null, cli: true, connected: [], sessions: 0, waiting: 0 };
+const running = { daemon: { url: 'http://127.0.0.1:7766', version: '0.20.0' }, error: null, cli: true, connected: ['codex'], sessions: 1, waiting: 1, outdated: false };
+const stopped = { daemon: null, error: null, cli: true, connected: [], sessions: 0, waiting: 0, outdated: false };
 const deck = {
   id: 'a1',
   url: 'open-artifacts://artifact/a1',
@@ -13,7 +13,7 @@ const deck = {
   updatedAt: '2026-12-01T00:00:00Z',
   owner: { harness: 'Codex', status: 'idle', agent: 'codex' },
   waiting: 1,
-  terminalId: 't1',
+  session: 'codex:thread-1',
   canNudge: true,
 };
 
@@ -52,8 +52,25 @@ test('opens a page in Orca, in the system browser, and asks an idle agent', asyn
   assert.equal(calls.length, 1);
   assert.match(JSON.stringify(calls[0]), /http:\/\/127\.0\.0\.1:7766\/a\/a1/);
   await view.press({ role: 'button', text: 'Ask the agent' });
-  assert.deepEqual(nudged, [{ terminalId: 't1' }]);
+  assert.deepEqual(nudged, [{ session: 'codex:thread-1' }]);
   assert.deepEqual(view.errors, []);
+  await view.unmount();
+});
+
+test('says why an agent was not asked, and that an old Open Artifacts needs an update', async () => {
+  const host = mockHost({
+    requests: {
+      'oa.status': { ...running, outdated: true },
+      'oa.list': { daemon: true, workspace: null, artifacts: [deck] },
+      'oa.nudge': { ok: false, reason: 'blocked' },
+    },
+  });
+  const view = await mount(panel, { host });
+  assert.ok(view.find({ text: /too old to wake idle agents in Orca/ }));
+  await view.press({ role: 'button', text: 'Ask the agent' });
+  assert.ok(view.find({ text: /it needs you in Orca first/ }));
+  assert.deepEqual(view.errors, []);
+  assert.deepEqual(view.warnings, []);
   await view.unmount();
 });
 

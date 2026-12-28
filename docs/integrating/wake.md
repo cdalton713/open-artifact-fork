@@ -379,6 +379,10 @@ daemon without the feature the kit keeps it and adds it to the session's next `c
 or the next `attach()` returns it. You need not attach again to collect it. An adapter that speaks the protocol itself
 calls `inbox.return` the same way for what it took and could not hand on.
 
+An attach with `orca` (feature `session.orca`, for a plugin inside the Orca app) takes nothing: the messages stay in the
+inbox, the answer's `waiting` lists the artifacts they are about, and the daemon starts the idle agent's turn itself
+([Harness API](../spec/harness-api.md#sessions-in-orca)).
+
 `{ status, session: 'other-id' }` says another of your sessions took it, for example a sub-agent's thread that ended and
 handed the message to its coordinator. That session becomes the artifact's owner (feature `wake.session`), so later
 comments go straight to it.

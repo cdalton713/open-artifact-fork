@@ -3,11 +3,11 @@
  * (src/agents.mjs).
  */
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { harnessOf, isLocalWorkspace, toolLine, wakeLine, workspaceHost, DEFAULT_WAKE_LINE } from '../src/agents.mjs';
+import { harnessOf, isLocalWorkspace, ownWakeLine, workspaceHost, DEFAULT_WAKE_LINE } from '../src/agents.mjs';
 import { cliCandidates, findCli, openTab, parseEnvelope, runCli, samePage } from '../src/cli.mjs';
 
 describe('the command line', () => {
@@ -107,11 +107,11 @@ describe('agents', () => {
     assert.equal(workspaceHost(null), null);
   });
 
-  it('the typed lines carry nothing from a page', () => {
-    assert.equal(wakeLine(undefined), DEFAULT_WAKE_LINE);
-    assert.equal(wakeLine('x'.repeat(201)), DEFAULT_WAKE_LINE);
-    assert.equal(wakeLine('Handle the artifact messages.'), 'Handle the artifact messages.');
-    assert.match(toolLine('a1'), /url: "open-artifacts:\/\/artifact\/a1"/);
-    assert.match(toolLine('a1"; rm -rf /'), /\{action: "wait"\}/);
+  it('the wake line is said to the daemon only when the person changed it', () => {
+    for (const same of [undefined, '', '  ', DEFAULT_WAKE_LINE, ` ${DEFAULT_WAKE_LINE} `]) assert.equal(ownWakeLine(same), null);
+    assert.equal(ownWakeLine('Handle the artifact messages.'), 'Handle the artifact messages.');
+    const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'));
+    assert.equal(manifest.contributes.settings.find((item) => item.key === 'wakeLine').default, DEFAULT_WAKE_LINE);
+    assert.ok(!manifest.capabilities.some((item) => item.kind === 'terminal:send'), 'the daemon sends it');
   });
 });

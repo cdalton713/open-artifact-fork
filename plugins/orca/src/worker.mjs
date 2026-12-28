@@ -1,16 +1,15 @@
 /**
- * The Orca plugin's worker: the Open Artifacts adapter for the agents that run in Orca's terminals.
+ * The Orca plugin's worker: the Open Artifacts adapter for the agents that run in Orca's terminals and chats.
  *
  * - **Sessions.** It lists Orca's workspaces and their agents (`workspace.list`, `agents.list`) and follows
  *   `agent.status.changed`, and attaches each agent's session to the daemon under the agent's own harness
  *   (`agents.mjs`), with its status: `running` while the agent works, `idle` otherwise. A session that leaves Orca is
  *   detached. One `createHarness` connection per harness name: the daemon knows a session by `<harness>:<session>`.
- * - **Wakes.** A message from a page for one of these sessions comes to `wake`, which answers `held`: the daemon keeps
- *   the message in the session's inbox and runs no nudge, and the worker starts the agent's turn itself, by typing
- *   one fixed line into its terminal, once the message has landed and only while the agent is `done` (idle). Never
- *   while it is `blocked` or `waiting`: the line could answer a permission prompt. The message itself is never
- *   typed: the agent's hooks hand it over at the start of the turn (an `orca` agent, which has no hooks, is told the
- *   tool call that reads it). Claude Code's own plugin wakes its idle sessions already, so its sessions get no line.
+ * - **Wakes.** The daemon starts an idle agent's turn when a page's messages wait for it, by typing one fixed line into
+ *   its terminal or sending it to its chat with Orca's command line (`packages/daemon/src/orca-wake.ts`). The worker
+ *   types nothing: Orca lets a plugin type only into the workspace in front. It tells the daemon what it needs with each
+ *   session (`session.attach`'s `orca`): the agent's terminal, whether the person lets idle agents be woken here, and
+ *   their line. What waits never leaves the session's inbox: the agent's hooks hand it over at the start of the turn.
  * - **Pages.** `host.open` shows the page in Orca's browser, through Orca's command line (`cli.mjs`).
  * - **The panel and the status bar.** `oa.*` requests for the panel; the `waiting` status bar item shows while a
  *   message waits on an agent that needs the person, or has waited long.
@@ -18,7 +17,7 @@
  * Everything outside is passed in (`deps`), so the tests run it against a fake daemon and a fake Orca.
  */
 
-import { HOOKED, NUDGED, OTHER_HARNESS, WOKEN_ELSEWHERE, harnessOf, isLocalWorkspace, sessionStatus, toolLine, wakeLine, workspaceHost, DEFAULT_AGENTS, DEFAULT_WAKE_LINE } from './agents.mjs';
+import { OTHER_HARNESS, harnessOf, isLocalWorkspace, ownWakeLine, sessionStatus, workspaceHost, DEFAULT_AGENTS, DEFAULT_WAKE_LINE } from './agents.mjs';
 import { openTab } from './cli.mjs';
 
 /** The settings when the person has not changed them (`contributes.settings` gives the same defaults). */
@@ -35,10 +34,6 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export const TIMING = Object.freeze({
   /** How often the whole agent list is read again. */
   syncMs: 60_000,
-  /** How long to wait for the daemon's `wake/state` saying a held message is in the inbox. */
-  landMs: 2_000,
-  /** How long an agent that just went idle is left, so its Stop hook can take what waits first. */
-  settleMs: 1_500,
   /** A message waiting this long gets a notification, and the status bar item. */
   overdueMs: 5 * 60_000,
   /** How often waiting messages are checked. */
@@ -51,7 +46,7 @@ export const TIMING = Object.freeze({
   changedMs: 500,
 });
 
-/** A message held for an agent is dropped from the count after this long (it still waits in the daemon's inbox). */
+/** A message that waits for an agent is dropped from the count after this long (it still waits in the daemon's inbox). */
 const FORGET_MS = 24 * 60 * 60_000;
 
 /** The id of the status bar item (`contributes.statusBarItems`). */
@@ -74,7 +69,7 @@ const message = (error) => String(error?.message ?? error ?? 'unknown error');
 
 /**
  * One worker. `deps`: `createHarness`, `readDaemon`, `ensureDaemon`, `api` (the kit's), `runCli(args)` or `null`
- * (Orca's command line, found), `home` (an Open Artifacts home, tests), `timing`, `timers`
+ * (Orca's command line, found), `cli` (its path), `home` (an Open Artifacts home, tests), `timing`, `timers`
  * (`setTimeout`/`clearTimeout`/`setInterval`/`clearInterval`), `now`, `reconnect`.
  */
 export function createWorker(orca, deps) {
@@ -101,13 +96,16 @@ export function createWorker(orca, deps) {
   const connections = new Map();
   /** The connection whose events the worker follows (one is enough: every connection gets the same events). */
   let listening = null;
-  /** Messages held for an agent, by artifact id. */
+  /** Messages that wait for an agent, by artifact id. */
   const pending = new Map();
   let settingsRead = { at: -Infinity, value: { ...DEFAULT_SETTINGS } };
   let daemonError = null;
   let statusShown = null;
   const owned = new Set();
   const refreshes = new Map();
+  /** Workspaces without a terminal whose agents were read once, and the settings that said which agents to take. */
+  const looked = new Set();
+  let lookedFor = '';
   let changedTimer = null;
 
   const later = (fn, ms) => {
@@ -117,11 +115,6 @@ export function createWorker(orca, deps) {
     }, ms);
     owned.add(timer);
     return timer;
-  };
-  const cancel = (timer) => {
-    if (!timer) return;
-    owned.delete(timer);
-    timers.clearTimeout(timer);
   };
 
   const call = (method, params) => orca.host.call(method, params);
@@ -187,36 +180,75 @@ export function createWorker(orca, deps) {
     return slot;
   }
 
-  /** Follows one connection's events: held messages landing or taken, artifacts changing. */
+  /** Follows one connection's events: waiting messages taken, artifacts changing. */
   function follow(slot) {
     listening = slot;
     slot.harness.on('event', (event) => onDaemonEvent(event));
     slot.harness.on('artifact', () => changed());
   }
 
-  const featuresOf = (name) => connections.get(name)?.harness?.features ?? [];
+  /** Whether the daemon behind this connection starts the turns of agents in Orca (feature `session.orca`). */
+  const wakes = (made) => !!made?.features.includes('session.orca');
+
+  /** What the daemon needs to wake the entry's agent here (`session.attach`'s `orca`). */
+  function orcaOf(entry, values) {
+    const line = ownWakeLine(values.wakeLine);
+    return {
+      wake: values.wakeIdleAgents,
+      ...(entry.terminalId ? { terminal: entry.terminalId } : {}),
+      ...(line ? { line } : {}),
+      ...(deps.cli ? { cli: deps.cli } : {}),
+    };
+  }
 
   async function attach(entry) {
+    const values = await settings();
     // A new connection attaches all current entries once it is ready.
     const made = connection(entry.harness).harness;
-    if (!made || entries.get(entry.key) !== entry) return;
+    if (!made || entry.attaching || entries.get(entry.key) !== entry) return;
     const status = sessionStatus(entry.state);
+    const place = orcaOf(entry, values);
+    entry.said = JSON.stringify(place);
+    entry.attaching = true;
     try {
-      const { inbox } = await made.attach({
+      const { inbox, waiting = [] } = await made.attach({
         session: entry.session,
         workspace: entry.workspace,
         ...(entry.title ? { title: entry.title } : {}),
         status,
+        orca: place,
       });
+      await giveBack(made, entry, inbox);
       if (entries.get(entry.key) !== entry) return;
       entry.attached = true;
       if (status !== sessionStatus(entry.state)) restate(entry);
-      // What waited went to `wake` on the way; what it did not take went back to the inbox, so nothing is lost here.
-      if (inbox.length) log(`${inbox.length} message(s) for ${entry.key} stay in its inbox`);
+      for (const id of waiting) if (!pending.has(id)) hold(entry, id);
     } catch (error) {
-      // Not connected: the kit attaches it again once it is.
+      // Not connected, or it would not: the next read of the list attaches it.
       log(`attach ${entry.key}: ${message(error)}`);
+      return;
+    } finally {
+      entry.attaching = false;
     }
+    // Its terminal or a setting changed meanwhile.
+    await renew(entry);
+  }
+
+  /** An older daemon gives what waited with its answer, out of the inbox: it goes back there, for the agent's hooks. */
+  async function giveBack(made, entry, inbox) {
+    if (!inbox.length) return;
+    try {
+      if (!made.features.includes('inbox.return')) throw new Error('this Open Artifacts cannot take them back');
+      await made.client.request('inbox.return', { session: entry.session, workspace: entry.workspace, messages: inbox });
+    } catch (error) {
+      log(`${inbox.length} message(s) for ${entry.key} are not in its inbox any more: ${message(error)}`);
+    }
+  }
+
+  /** Attaches the entry again when its terminal or the person's settings are not what the daemon was told, or it was not told yet. */
+  async function renew(entry) {
+    const place = JSON.stringify(orcaOf(entry, await settings()));
+    if (entry.attached ? place !== entry.said : connections.get(entry.harness)?.harness?.connected) await attach(entry);
   }
 
   function detach(entry) {
@@ -237,7 +269,7 @@ export function createWorker(orca, deps) {
     seen?.add(key);
     const entry = entries.get(key);
     if (!entry) {
-      const made = { key, typedAt: 0, attached: false, ...fields };
+      const made = { key, attached: false, attaching: false, said: '', ...fields };
       entries.set(key, made);
       void attach(made);
       return made;
@@ -245,13 +277,13 @@ export function createWorker(orca, deps) {
     const was = entry.state;
     Object.assign(entry, fields);
     moved(entry, was);
+    void renew(entry);
     return entry;
   }
 
-  /** The entry's state moved from `was`. */
+  /** The entry's state moved from `was`. The daemon hears of every `done`: the agent may have been at a prompt, which is idle too. */
   function moved(entry, was) {
-    if (sessionStatus(was) !== sessionStatus(entry.state)) restate(entry);
-    if (entry.state === 'done' && was !== 'done') later(() => void typeFor(entry), timing.settleMs);
+    if (sessionStatus(was) !== sessionStatus(entry.state) || (entry.state === 'done' && was !== 'done')) restate(entry);
     if (entry.state !== was) void showStatus();
   }
 
@@ -306,35 +338,47 @@ export function createWorker(orca, deps) {
       return;
     }
     workspaces = new Map(rows.map((row) => [row.id, row]));
+    const agentsWanted = JSON.stringify([values.agents, values.otherAgents]);
+    if (agentsWanted !== lookedFor) looked.clear();
+    lookedFor = agentsWanted;
+    const inhabited = new Set([...entries.values()].map((entry) => entry.workspaceId));
     const seen = new Set();
     const failed = new Set();
     for (const row of rows) {
       if (!isLocalWorkspace(row)) continue;
-      // A workspace with no terminal has no agent to list.
-      if (row.status && row.status.terminalCount === 0) continue;
-      if (!(await listWorkspace(row, values, seen))) failed.add(row.id);
+      // Without a terminal there can still be chats, which Orca does not count. Reading a workspace's agents is work for
+      // Orca, so one that had none of ours is not read each time: a chat that comes there later says so with its status.
+      if (row.status?.terminalCount === 0 && looked.has(row.id) && !inhabited.has(row.id)) continue;
+      if (await listWorkspace(row, values, seen)) looked.add(row.id);
+      else failed.add(row.id);
     }
     if (stopped) return;
     for (const entry of [...entries.values()]) if (!seen.has(entry.key) && !failed.has(entry.workspaceId)) drop(entry);
     void showStatus();
   }
 
-  /** Lists one workspace's agents again, soon (events come in bursts). */
-  function refreshSoon(workspaceId) {
-    if (typeof workspaceId !== 'string' || !workspaceId || refreshes.has(workspaceId)) return;
+  /**
+   * Lists the agents of an event's workspace again, soon (events come in bursts). `ids`: what the event calls it; Orca's
+   * list uses one of them, not always the same.
+   */
+  function refreshSoon(...ids) {
+    const named = ids.filter((id) => typeof id === 'string' && id);
+    if (!named.length || refreshes.has(named[0])) return;
     refreshes.set(
-      workspaceId,
+      named[0],
       later(async () => {
-        refreshes.delete(workspaceId);
-        const row = workspaces.get(workspaceId);
+        refreshes.delete(named[0]);
+        const row = named.map((id) => workspaces.get(id)).find(Boolean);
         if (!row) {
+          // An agent is in a workspace this does not know: it may be any of them, those without a terminal too.
+          looked.clear();
           await sync();
           return;
         }
         if (!isLocalWorkspace(row)) return;
         const seen = new Set();
         if (!(await listWorkspace(row, await settings(), seen))) return;
-        for (const entry of [...entries.values()]) if (entry.workspaceId === workspaceId && !seen.has(entry.key)) drop(entry);
+        for (const entry of [...entries.values()]) if (entry.workspaceId === row.id && !seen.has(entry.key)) drop(entry);
         void showStatus();
       }, timing.refreshMs),
     );
@@ -360,7 +404,7 @@ export function createWorker(orca, deps) {
       moved(entry, was);
       return;
     }
-    refreshSoon(event.workspaceListId ?? event.workspaceId);
+    refreshSoon(event.workspaceListId, event.workspaceId);
   }
 
   function onWorkspaceRemoved(event) {
@@ -373,75 +417,45 @@ export function createWorker(orca, deps) {
   // ---- wakes ----
 
   /**
-   * `wake.deliver` (and each message an attach hands over). `held` for a session in an Orca terminal: the daemon keeps
-   * the message, the worker starts the turn. `failed` for anything else, or with waking turned off: the daemon then
-   * does what it does without this plugin (keeps it, runs the profile's nudge).
+   * `wake.deliver`: always `failed`, which leaves the message in the session's inbox, and the daemon starts the turn that
+   * takes it. The worker counts it for the bell and the panel, and sees to it that the daemon has the person's settings.
    */
   async function wake(name, params) {
-    const values = await settings();
     const entry = params?.session ? entries.get(keyOf(name, params.session)) : null;
-    if (!entry || !entry.terminalId || !values.wakeIdleAgents) return 'failed';
+    if (!entry) return 'failed';
     const id = String(params.artifactId ?? '');
-    if (!id) return 'failed';
-    // A daemon that cannot take `held` is told `failed` (the kit does that) and runs the profile's nudge itself.
-    const held = featuresOf(name).includes('wake.held');
-    const previous = pending.get(id);
-    if (previous) cancel(previous.timer);
-    const item = { id, key: entry.key, since: now(), landed: false, nudged: !held && NUDGED.has(name), notified: false, timer: null };
-    item.timer = later(() => land(item), timing.landMs);
-    pending.set(id, item);
-    waitingChanged();
-    return 'held';
+    if (id) hold(entry, id);
+    await renew(entry);
+    return 'failed';
   }
 
-  /** The held message is in the inbox now (`wake/state`, or the wait ran out): the turn may start. */
-  function land(item) {
-    if (pending.get(item.id) !== item || item.landed) return;
-    cancel(item.timer);
-    item.timer = null;
-    item.landed = true;
-    void typeFor(entries.get(item.key));
+  /** Messages from the page of artifact `id` wait for the entry's agent. */
+  function hold(entry, id) {
+    pending.set(id, { id, key: entry.key, since: now(), notified: false });
+    waitingChanged();
   }
 
   function forget(id) {
-    const item = pending.get(id);
-    if (!item) return;
-    cancel(item.timer);
-    pending.delete(id);
-    waitingChanged();
+    if (pending.delete(id)) waitingChanged();
   }
 
   function onDaemonEvent(event) {
     if (!event || event.type !== 'wake/state' || typeof event.artifactId !== 'string') return;
-    const item = pending.get(event.artifactId);
-    if (!item) return;
-    if (event.via === 'inbox') land(item);
     // The owner session took its inbox (a hook, a tool call, a wait): nothing waits anymore.
-    else if (event.via === 'taken' || event.via === 'live') forget(item.id);
+    if (event.via === 'taken' || event.via === 'live') forget(event.artifactId);
   }
 
-  /**
-   * Types the line into the entry's terminal when a message waits for it and its agent is idle. `manual`: the person
-   * asked (the panel, the command), so the line goes even where the worker would leave it, but never to an agent
-   * that is not `done`.
-   */
-  async function typeFor(entry, { manual = false } = {}) {
-    if (stopped || !entry || entries.get(entry.key) !== entry || !entry.terminalId) return false;
-    if (entry.state !== 'done') return false;
-    const values = await settings();
-    if (!manual && (!values.wakeIdleAgents || WOKEN_ELSEWHERE.has(entry.harness))) return false;
-    const items = [...pending.values()].filter((item) => item.key === entry.key && (manual || (item.landed && !item.nudged && item.since > entry.typedAt)));
-    if (!items.length) return false;
-    const text = entry.harness === OTHER_HARNESS || !HOOKED.has(entry.harness) ? toolLine(items[0].id) : wakeLine(values.wakeLine);
-    entry.typedAt = now();
+  /** Has the daemon start the turn of the entry's idle agent now: the person asked (the panel, the command). */
+  async function ask(entry) {
+    const made = connections.get(entry.harness)?.harness;
+    if (!made?.connected) return { ok: false, reason: 'no-daemon' };
+    if (!wakes(made)) return { ok: false, reason: 'outdated' };
+    if (entry.state !== 'done') return { ok: false, reason: entry.state };
     try {
-      const answer = await call('terminal.sendText', { terminalId: entry.terminalId, text, enter: true });
-      const accepted = answer?.accepted !== false;
-      log(`${accepted ? 'typed the wake line for' : 'the terminal refused the wake line for'} ${entry.key}`);
-      return accepted;
+      return await made.client.request('session.wake', { session: entry.session, workspace: entry.workspace });
     } catch (error) {
-      log(`terminal.sendText ${entry.key}: ${message(error)}`);
-      return false;
+      log(`session.wake ${entry.key}: ${message(error)}`);
+      return { ok: false, reason: message(error) };
     }
   }
 
@@ -519,11 +533,14 @@ export function createWorker(orca, deps) {
 
   async function status() {
     const state = await deps.readDaemon(home).catch(() => null);
+    const connected = [...connections.values()].filter((slot) => slot.harness?.connected);
     return {
       daemon: state ? { url: state.url, version: state.version ?? null } : null,
       error: state ? null : daemonError,
       cli: !!deps.runCli,
-      connected: [...connections.values()].filter((slot) => slot.harness?.connected).map((slot) => slot.name),
+      connected: connected.map((slot) => slot.name),
+      // It cannot start the turns of agents in Orca: it needs an update.
+      outdated: connected.some((slot) => !wakes(slot.harness)),
       sessions: entries.size,
       waiting: pending.size,
     };
@@ -606,8 +623,8 @@ export function createWorker(orca, deps) {
           updatedAt: artifact.updatedAt,
           owner: owner ? { harness: owner.harnessTitle || owner.harness, status: owner.status ?? null, agent: entry?.title ?? null } : null,
           waiting,
-          terminalId: entry?.terminalId ?? null,
-          canNudge: !!(waiting && entry?.state === 'done'),
+          session: entry?.key ?? null,
+          canNudge: !!(waiting && entry?.state === 'done' && wakes(connections.get(entry.harness)?.harness)),
         };
       }),
     };
@@ -644,20 +661,17 @@ export function createWorker(orca, deps) {
     return shown;
   }
 
-  /** Types the line for the agent in this terminal now (the person asked). */
+  /** The panel's "Ask the agent": the session it names (`oa.list`'s `session`). */
   async function nudge(input) {
-    const entry = [...entries.values()].find((candidate) => candidate.terminalId && candidate.terminalId === input?.terminalId);
-    if (!entry) return { ok: false, reason: 'unknown' };
-    if (entry.state !== 'done') return { ok: false, reason: entry.state };
-    return { ok: await typeFor(entry, { manual: true }) };
+    const entry = entries.get(String(input?.session ?? ''));
+    return entry ? ask(entry) : { ok: false, reason: 'unknown' };
   }
 
-  /** Types the line for every idle agent a message waits for (the command). */
+  /** The command: every idle agent a message waits for. */
   async function nudgeWaiting() {
-    let typed = 0;
-    const keys = new Set([...pending.values()].map((item) => item.key));
-    for (const key of keys) if (await typeFor(entries.get(key), { manual: true })) typed += 1;
-    return { typed };
+    const waitingFor = new Set([...pending.values()].map((item) => item.key));
+    const answers = await Promise.all([...waitingFor].flatMap((key) => (entries.has(key) ? [ask(entries.get(key))] : [])));
+    return { asked: answers.filter((answer) => answer.ok).length };
   }
 
   async function start() {
@@ -677,6 +691,16 @@ export function createWorker(orca, deps) {
   const disposers = [];
   let syncTimer = null;
   let tickTimer = null;
+  let settingsTimer = null;
+
+  /** The person changed a setting (several may come at once): every session is read again, and the daemon told. */
+  function settingsChanged() {
+    if (settingsTimer) return;
+    settingsTimer = later(() => {
+      settingsTimer = null;
+      void sync();
+    }, timing.refreshMs);
+  }
 
   return {
     /** Registers everything and starts the first sync; returns at once. */
@@ -689,9 +713,11 @@ export function createWorker(orca, deps) {
         }
       };
       on('agent.status.changed', onAgentStatus);
-      on('workspace.created', (event) => refreshSoon(event?.workspaceListId ?? event?.workspaceId));
+      on('workspace.created', (event) => refreshSoon(event?.workspaceListId, event?.workspaceId));
       on('workspace.removed', onWorkspaceRemoved);
       disposers.push(orca.commands.register('nudgeWaiting', () => nudgeWaiting()));
+      // An Orca without it: the next read of the list (`syncMs`) or message finds the change.
+      disposers.push(orca.settings?.onDidChange?.(() => settingsChanged()));
       orca.panels.handle('oa.status', () => status());
       orca.panels.handle('oa.list', (input) => list(input));
       orca.panels.handle('oa.open', (input) => openFromPanel(input));
@@ -718,6 +744,5 @@ export function createWorker(orca, deps) {
     entries: () => entries,
     pending: () => pending,
     connections: () => connections,
-    typeFor,
   };
 }

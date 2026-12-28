@@ -371,7 +371,7 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
 
 如果你的应用接收 Open Artifacts MCP 服务器的 channel 通知（插件运行 `mcp --channel` 时的 Claude Code），以 `<channel source="open-artifacts" …>` 送来的消息是说用户从某件作品的页面发来了评论或请求，并给出作品的 url，但从不带内容。用这个 url 调用 `ArtifactComments {action: "read", url}`：结果里就是这些消息。然后像处理任何 `[Artifact comment sent to agent]` 消息一样处理它们。
 
-你在 Orca 的聊天里空闲，或在没有 Orca 插件负责的终端里空闲时（比如在远程 Orca 服务器上），daemon 会自己让你开始这一轮：你完成之后，它往你的终端输入（在聊天里就是发送）固定的一行 `Open Artifacts: new messages from an artifact page are waiting. Handle them.`（用户可以用 `orca.wakeLine` 改），接着你的 hook 把消息交给你。没有 Open Artifacts hook 的 agent（通过 `orca` MCP 服务器接入的）收到的那一行会写明该调用哪个工具，比如 `ArtifactComments {action: "read", url: "open-artifacts://artifact/<id>"}`。这一行里从来没有页面上的文字，把它当作去处理等着的消息的信号。你的 hook 会告诉 daemon 你在哪个终端或聊天里（`ORCA_PANE_KEY`、`ORCA_AGENT_SESSION_ID`）；`orca.wakeIdleAgents`（`auto`、`on` 或 `off`）只由用户来改。
+你在 Orca 的聊天或终端里空闲时（终端里要有 Orca 插件在运行，或者是远程 Orca 服务器），daemon 会自己让你开始这一轮：你完成之后，它往你的终端输入（在聊天里就是发送）固定的一行 `Open Artifacts: new messages from an artifact page are waiting. Handle them.`（用户可以用 `orca.wakeLine` 或在 Orca 插件里改），接着你的 hook 把消息交给你。没有 Open Artifacts hook 的 agent（通过 `orca` MCP 服务器接入的）收到的那一行会写明该调用哪个工具，比如 `ArtifactComments {action: "read", url: "open-artifacts://artifact/<id>"}`。这一行里从来没有页面上的文字，把它当作去处理等着的消息的信号。你的 hook 会告诉 daemon 你在哪个终端或聊天里（`ORCA_PANE_KEY`、`ORCA_AGENT_SESSION_ID`）；`orca.wakeIdleAgents`（`auto`、`on` 或 `off`）只由用户来改。
 
 评论发给拥有这份作品的会话。没有会话拥有的作品（用户在主页新建或从文件夹打开的）发出的消息会一直等着，直到有会话成为它的归属，然后只交给这个会话、只交一次，开头有一句说明原因：这是用户新建的作品、用户在页面的 Ask 面板或评论里选了这个会话，或者做它的那个会话已经不是归属了。这句还会写明消息是什么时候发的（不知道时也会直说）：旧请求先确认仍然有效再动手。会话成为归属的方式有三种：调 `Artifact {action: "adopt", url}`；通过工具写这份作品（结果的 `notes` 会说它现在归你）；用户选中它，可以是此刻在线的会话，也可以是用户让某个已连接的应用为这份作品新开的会话。
 

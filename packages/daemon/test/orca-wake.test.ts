@@ -3,7 +3,8 @@
  * read for every waiting session, a fixed line typed only into an agent that is `done` and has been for a moment, at
  * most once for the messages since the last line, never into one that is working or at a prompt; the session is
  * forgotten when its inbox is empty, it left Orca, or after a day. Which sessions it takes, and which line each gets.
- * An agent in an Orca chat instead of a terminal is woken the same way, through Orca's command for chats.
+ * An agent in an Orca chat instead of a terminal is woken the same way, through Orca's command for chats. What the Orca
+ * plugin says of a session it attached (its terminal, the person's switch and line) decides where nothing else is known.
  */
 
 import { tempDir } from './helpers.ts';
@@ -12,7 +13,7 @@ import { test } from 'node:test';
 import type { OrcaSettings, SessionRef } from '@openartifactsai/protocol';
 import type { HostRunResult } from '../src/host-starters.ts';
 import { ORCA_CONTEXT_ENV, orcaPaneKey, orcaPlace, orcaPlaceFrom, sameOrcaPlace } from '../src/orca-cli.ts';
-import { chatRowOf, DEFAULT_WAKE_LINE, OrcaWaker, ORCA_WAKE_TIMING, rowOf, toolLine, wakeLine, wakeLineOf, type OrcaAgentRow } from '../src/orca-wake.ts';
+import { chatRowOf, DEFAULT_WAKE_LINE, orcaAppOf, OrcaWaker, ORCA_WAKE_TIMING, rowOf, toolLine, wakeLine, wakeLineOf, type OrcaAgentRow, type OrcaApp } from '../src/orca-wake.ts';
 import { sessionKeyOf } from '../src/store.ts';
 
 const workspace = tempDir('open-artifacts-orca-wake-ws-');
@@ -39,6 +40,8 @@ function setup(options: { settings?: OrcaSettings; screen?: boolean; env?: NodeJ
   ]);
   /** The sessions in an Orca chat. */
   const chats = new Map<string, string>([['chat-1', CHAT]]);
+  /** What the Orca plugin says, of the sessions it attached. */
+  const apps = new Map<string, OrcaApp>();
   const waiting = new Map<string, number>();
   const settings: OrcaSettings = options.settings ?? { wakeIdleAgents: 'on' };
   const orca = {
@@ -55,6 +58,7 @@ function setup(options: { settings?: OrcaSettings; screen?: boolean; env?: NodeJ
       const pane = target.harness === 'orca' ? orcaPaneKey(target.session) : (panes.get(String(target.session)) ?? null);
       return pane ? { pane } : chat ? { chat } : null;
     },
+    app: (target) => apps.get(String(target.session)) ?? null,
     waiting: (target) => waiting.get(sessionKeyOf(target)!) ?? 0,
     ...(options.program !== undefined ? { program: () => options.program! } : options.env ? {} : { program: () => '/opt/orca' }),
     run: async (command, args, opts) => {
@@ -112,6 +116,7 @@ function setup(options: { settings?: OrcaSettings; screen?: boolean; env?: NodeJ
     sends: () => runs.filter((r) => r.args[0] === 'terminal'),
     chatSends: () => runs.filter((r) => r.args[0] === 'agent'),
     chats,
+    apps,
   };
 }
 
@@ -473,7 +478,7 @@ test('orca wake: an Orca that cannot send to chats is asked three times, says wh
   assert.ok(t.lines.some((l) => l.includes('Update Orca on this computer') && l.includes('not tried again')), t.lines.join('\n'));
 });
 
-test('orca wake: which chats it takes: by the setting and what wakes the harness, and with auto also at a screen, where no plugin reaches a chat', () => {
+test('orca wake: which chats it takes: by the setting and what wakes the harness, and with auto also at a screen', () => {
   assert.equal(setup().waker.claims(inChat), true);
   assert.equal(setup({ settings: { wakeIdleAgents: 'off' } }).waker.claims(inChat), false);
   for (const settings of [{}, { wakeIdleAgents: 'auto' as const }]) {
@@ -484,7 +489,7 @@ test('orca wake: which chats it takes: by the setting and what wakes the harness
   assert.equal(t.waker.claims({ harness: 'claude-code', session: 'claude-2', workspace }), false);
 });
 
-test('orca wake: with auto at a screen, an idle chat gets the line; one whose conversation goes on in a terminal is left to the plugin', async () => {
+test('orca wake: with auto at a screen, an idle chat gets the line; one whose conversation goes on in a terminal no plugin speaks for is left alone', async () => {
   const t = setup({ settings: {}, screen: true });
   t.orca.send = ok({ status: 'accepted' });
   t.orca.rows = [chatRow({ state: 'working' })];
@@ -505,6 +510,142 @@ test('orca wake: with auto at a screen, an idle chat gets the line; one whose co
   await moved.advance(60_000);
   assert.equal(moved.chatSends().length + moved.sends().length, 0);
   assert.equal(moved.waker.pending.size, 0);
+});
+
+test('orca wake: a session the Orca plugin attached is woken with auto at a screen, in the terminal it names, whether or not a hook did', async () => {
+  const t = setup({ settings: {}, screen: true });
+  assert.equal(t.waker.claims(codex()), false, 'a terminal at a screen, with no plugin');
+  t.apps.set('thread-1', { wake: true, terminal: 'term_7' });
+  t.apps.set('thread-9', { wake: true, terminal: 'term_9' });
+  t.orca.rows = [t.row({ address: 'term_7', paneKey: PANE_B }), t.row({ address: 'term_9', paneKey: 'other' })];
+  assert.equal(t.wake(codex()), true);
+  assert.equal(t.wake(codex('thread-9')), true, 'no hook of it named a pane');
+  await t.advance(ORCA_WAKE_TIMING.firstMs);
+  assert.deepEqual(t.sends().map((r) => r.args[3]), ['term_7', 'term_9']);
+
+  // The terminal it named is not there: where the hooks say it is.
+  const moved = setup({ settings: {}, screen: true });
+  moved.apps.set('thread-1', { wake: true, terminal: 'term_gone' });
+  moved.orca.rows = [moved.row()];
+  moved.wake(codex());
+  await moved.advance(ORCA_WAKE_TIMING.firstMs);
+  assert.deepEqual(moved.sends().map((r) => r.args[3]), ['term_1']);
+});
+
+test('orca wake: the switch in Orca off is off, in a chat too; the line set there goes before the setting; Claude Code stays with its own plugin', async () => {
+  const t = setup({ settings: { wakeIdleAgents: 'on', wakeLine: 'From the settings.' } });
+  for (const session of ['thread-1', 'chat-1']) t.apps.set(session, { wake: false });
+  assert.equal(t.waker.claims(codex()), false);
+  assert.equal(t.waker.claims(inChat), false);
+  t.apps.set('thread-1', { wake: true, terminal: 'term_1', line: 'From Orca.' });
+  t.apps.set('claude-1', { wake: true, terminal: 'term_1' });
+  assert.equal(t.waker.claims({ harness: 'claude-code', session: 'claude-1', workspace }), false);
+  t.settings.wakeIdleAgents = 'off';
+  assert.equal(t.waker.claims(codex()), false, 'off here is off, whatever the plugin says');
+  t.settings.wakeIdleAgents = 'on';
+  t.orca.rows = [t.row()];
+  t.wake(codex());
+  await t.advance(ORCA_WAKE_TIMING.firstMs);
+  assert.equal(t.sends()[0]!.args[5], 'From Orca.');
+});
+
+test('orca wake: the plugin says the agent is idle: read at once, and again when it says so later', async () => {
+  const t = setup({ settings: {}, screen: true });
+  t.apps.set('thread-1', { wake: true, terminal: 'term_1', idle: true });
+  t.orca.rows = [t.row()];
+  t.wake(codex());
+  await t.advance(ORCA_WAKE_TIMING.soonMs);
+  assert.equal(t.sends().length, 1);
+
+  const busy = setup({ settings: {}, screen: true });
+  busy.apps.set('thread-1', { wake: true, terminal: 'term_1', idle: false });
+  busy.orca.rows = [busy.row({ state: 'working' })];
+  busy.wake(codex());
+  await busy.advance(60_000);
+  assert.equal(busy.sends().length, 0);
+  busy.orca.rows = [busy.row({ stateStartedAt: busy.now() })];
+  busy.waker.idle(codex());
+  await busy.advance(ORCA_WAKE_TIMING.settleMs + ORCA_WAKE_TIMING.soonMs);
+  assert.equal(busy.sends().length, 1, 'not half a minute later');
+  busy.waker.idle(codex());
+  await busy.advance(60_000);
+  assert.equal(busy.sends().length, 1, 'one line for these messages');
+});
+
+test('orca wake: attached with messages waiting: one line; attached again: none', async () => {
+  const t = setup({ settings: {}, screen: true });
+  t.apps.set('thread-1', { wake: true, terminal: 'term_1', idle: true });
+  t.orca.rows = [t.row()];
+  t.waker.attached(codex(), []);
+  assert.equal(t.waker.pending.size, 0, 'nothing waits');
+  t.waiting.set(sessionKeyOf(codex())!, 2);
+  t.waker.attached(codex(), ['art_a', 'art_b']);
+  await t.advance(10_000);
+  assert.equal(t.sends().length, 1);
+  t.waker.attached(codex(), ['art_a', 'art_b']);
+  await t.advance(60_000);
+  assert.equal(t.sends().length, 1);
+});
+
+test('orca wake: asked by the person: sent whatever the switches say, and never to an agent that is not idle', async () => {
+  const t = setup({ settings: { wakeIdleAgents: 'off' }, screen: true });
+  t.apps.set('thread-1', { wake: false, terminal: 'term_1' });
+  t.orca.rows = [t.row()];
+  assert.deepEqual(await t.waker.wakeNow(codex()), { ok: false, reason: 'empty' });
+  assert.equal(t.runs.length, 0);
+  t.waiting.set(sessionKeyOf(codex())!, 1);
+  for (const [fields, reason] of [
+    [{ state: 'working' }, 'working'],
+    [{ state: 'blocked' }, 'blocked'],
+    [{ state: 'waiting' }, 'waiting'],
+    [{ agentWait: { kind: 'permission' } }, 'waiting'],
+    [{ address: 'term_2', paneKey: PANE_B }, 'gone'],
+    [{ agentType: 'cursor' }, 'gone'],
+  ] as Array<[Partial<OrcaAgentRow>, string]>) {
+    t.orca.rows = [t.row(fields)];
+    assert.deepEqual(await t.waker.wakeNow(codex()), { ok: false, reason }, JSON.stringify(fields));
+  }
+  assert.equal(t.sends().length, 0);
+  t.orca.rows = [t.row({ stateStartedAt: t.now() })];
+  assert.deepEqual(await t.waker.wakeNow(codex()), { ok: true }, 'no settling: the person sees it idle');
+  assert.deepEqual(t.sends().map((r) => r.args), [['terminal', 'send', '--terminal', 'term_1', '--text', DEFAULT_WAKE_LINE, '--enter', '--json']]);
+  t.orca.send = refused('terminal_not_writable', 'no');
+  assert.deepEqual(await t.waker.wakeNow(codex()), { ok: false, reason: 'refused' });
+  t.orca.ps = () => refused('runtime_unavailable', 'Orca is not running');
+  assert.deepEqual(await t.waker.wakeNow(codex()), { ok: false, reason: 'unavailable' });
+
+  // Claude Code too: nothing else is asked twice for the same messages by itself.
+  const own = setup({ settings: {}, screen: true });
+  own.apps.set('thread-1', { wake: true, terminal: 'term_1' });
+  own.orca.rows = [own.row({ state: 'working' })];
+  own.wake(codex());
+  await own.advance(ORCA_WAKE_TIMING.firstMs);
+  own.orca.rows = [own.row()];
+  assert.deepEqual(await own.waker.wakeNow(codex()), { ok: true });
+  await own.advance(60_000);
+  assert.equal(own.sends().length, 1, 'the line the person asked for was the one for these messages');
+});
+
+test("orca wake: the plugin's command line is used when none is found, never when it is turned off", () => {
+  const cli = process.execPath;
+  const env: NodeJS.ProcessEnv = { PATH: '/nowhere', HOME: '/nowhere' };
+  const t = setup({ settings: {}, screen: true, program: null, env });
+  t.apps.set('thread-1', { wake: true, terminal: 'term_1' });
+  assert.equal(t.waker.claims(codex()), false);
+  t.apps.set('thread-1', { wake: true, terminal: 'term_1', cli: '/nowhere/orca' });
+  assert.equal(t.waker.claims(codex()), false, 'not there');
+  t.apps.set('thread-1', { wake: true, terminal: 'term_1', cli });
+  assert.equal(t.waker.claims(codex()), true);
+  env.OPEN_ARTIFACTS_ORCA = 'off';
+  assert.equal(t.waker.claims(codex()), false);
+});
+
+test('orca app: what an adapter says, less what is not well formed', () => {
+  assert.equal(orcaAppOf(undefined), null);
+  assert.equal(orcaAppOf('yes'), null);
+  assert.deepEqual(orcaAppOf({}), { wake: false });
+  assert.deepEqual(orcaAppOf({ wake: 'yes', terminal: '--help', line: 'one\ntwo', cli: 'orca' }), { wake: false });
+  assert.deepEqual(orcaAppOf({ wake: true, terminal: 'term_1', line: 'Handle them.', cli: '/opt/orca', idle: true }), { wake: true, terminal: 'term_1', line: 'Handle them.', cli: '/opt/orca' });
 });
 
 test('orca place: the pane of a terminal or the id of a chat, as Orca gives them to the agent; anything else is none', () => {

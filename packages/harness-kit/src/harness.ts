@@ -358,9 +358,10 @@ export interface Harness {
    * answer's `inbox` holds what the callback did not take (all of it without a callback). What the callback does not
    * take on a reconnect's attach goes back to the session's inbox (`inbox.return`), so the session's next tool call,
    * wait or attach has it; a daemon without that feature leaves it with the kit, which adds it to the session's next
-   * {@link Harness.call} (or this attach's `inbox`).
+   * {@link Harness.call} (or this attach's `inbox`). With `orca` (feature `session.orca`) nothing is handed over: what
+   * waits stays in the session's inbox, and `waiting` names the artifacts it is about.
    */
-  attach(params: AttachParams): Promise<{ key: string; inbox: InboxMessage[] }>;
+  attach(params: AttachParams): Promise<{ key: string; inbox: InboxMessage[]; waiting?: string[] }>;
   /** The session's agent is `running` or `idle` now. */
   status(session: string | SessionParams, status: SessionStatus): Promise<void>;
   /** Detaches a session. */
@@ -971,7 +972,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       const key = sessionKey(params);
       const earlier = leftovers.get(key) ?? [];
       leftovers.delete(key);
-      return { key: result.key, inbox: [...earlier, ...(await handOver(params, result.inbox))] };
+      return { key: result.key, inbox: [...earlier, ...(await handOver(params, result.inbox))], ...(result.waiting ? { waiting: result.waiting } : {}) };
     },
     async status(session, status) {
       await client.status({ ...sessionParams(session), status });

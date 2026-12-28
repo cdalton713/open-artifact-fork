@@ -81,6 +81,7 @@ import { nudgeableSession } from './nudge.ts';
 import { automaticOpening } from './orca-open.ts';
 import { ownerGoneMs } from './ownership.ts';
 import { orcaPlace, orcaPlaceText, sameOrcaPlace, type OrcaPlace } from './orca-cli.ts';
+import { orcaAppOf, type OrcaApp, type OrcaWaker } from './orca-wake.ts';
 import { HARNESS_FEATURES, negotiateProtocol } from './harness-features.ts';
 import { harnessProfile, saveAdapterProfile, sessionInfoOf, sessionWorkspaceOf } from './harness-profiles.ts';
 import { SessionInfos } from './session-info.ts';
@@ -548,6 +549,8 @@ export interface HarnessHubOptions {
   pollTook?: (key: string, messages: InboxMessage[]) => void;
   /** A turn of a session ended (it ran, and says it no longer does): what it took of the pages' requests is done. */
   turnEnded?: (session: SessionRef) => void;
+  /** Waking sessions in Orca (`orca-wake.ts`): what `session.attach`'s `orca`, its status and `session.wake` are for. */
+  orcaWake?: Pick<OrcaWaker, 'attached' | 'idle' | 'wakeNow'>;
   /** The runtime registry and updates (`runtime.ts`): `hello`'s `runtime`, and `runtime.status` / `runtime.update`. */
   /** Templates the person decides about, asked by the app of this home (`install-requests.ts`). */
   installs?: Pick<InstallRequests, 'list' | 'answer' | 'resend'>;
@@ -565,6 +568,8 @@ export interface LiveSession {
   may?: SessionMay;
   /** The session's role in the harness's policy (`policy.roles`), as `session.attach` said. */
   role?: string;
+  /** Its agent runs in the Orca app its adapter runs in, as `session.attach` said: `orca-wake.ts` wakes it there. */
+  orca?: OrcaApp;
   /**
    * The artifacts this turn works on ({@link HarnessHub.touch}): their pages show the agent at work while the session
    * runs. Emptied when the turn ends.
@@ -828,6 +833,17 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
     if (ref.harness === 'orca') return orcaPlace({ pane: ref.session });
     const key = sessionKeyOf(ref);
     return orcaPlace(key ? this.known[key]?.orca : null);
+  }
+
+  /** What the Orca plugin says of session `ref`, while the plugin that attached it is connected; else `null`. */
+  orcaAppOf(ref: SessionRef): OrcaApp | null {
+    const session = this.sessions.get(sessionKeyOf(ref) ?? '');
+    return session?.conn && session.orca ? { ...session.orca, idle: session.status === 'idle' } : null;
+  }
+
+  /** The artifacts the messages in the inbox `key` are about, each once. */
+  private waitingFor(key: string): string[] {
+    return [...new Set(this.options.inbox.peek(key).flatMap((message) => (message.artifactId ? [message.artifactId] : [])))];
   }
 
   /**
@@ -1508,13 +1524,20 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
         const may = sessionMayOf(params.may);
         const role = typeof params.role === 'string' && params.role ? params.role.slice(0, 64) : undefined;
         const status = params.status === 'running' ? 'running' : 'idle';
+        const orca = orcaAppOf(params.orca);
         const ended = this.endedByAttach(key, status);
-        this.sessions.set(key, { ref, conn, status, attachedAt: new Date().toISOString(), ...(may ? { may } : {}), ...(role ? { role } : {}), ...this.touchedKept(key, status) });
+        this.sessions.set(key, { ref, conn, status, attachedAt: new Date().toISOString(), ...(may ? { may } : {}), ...(role ? { role } : {}), ...(orca ? { orca } : {}), ...this.touchedKept(key, status) });
         this.hookTurns.delete(key);
         if (ended) this.options.turnEnded?.(ref);
         conn.sessions.set(key, ref);
         if (params.pid) this.registerPid(params.pid, ref);
         this.emit('changed');
+        if (orca) {
+          // The daemon starts the turn that takes what waits: the messages never leave the inbox for it.
+          const waiting = this.waitingFor(key);
+          this.options.orcaWake?.attached(ref, waiting);
+          return { key, inbox: [], waiting };
+        }
         // What waited for this session goes with the answer.
         return { key, inbox: this.options.inbox.take(key).map((item) => wakeForPeer(conn, item)) };
       }
@@ -1522,8 +1545,16 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
         const params = raw as unknown as SessionParams & { status: SessionStatus };
         const session = this.sessions.get(sessionKeyOf({ harness, session: params.session ?? null, workspace: params.workspace ?? null }) ?? '');
         if (session && setStatus(session, params.status === 'running' ? 'running' : 'idle')) this.options.turnEnded?.(session.ref);
+        if (session?.orca && session.status === 'idle') this.options.orcaWake?.idle(session.ref);
         this.emit('changed');
         return { ok: true };
+      }
+      case 'session.wake': {
+        const params = raw as unknown as SessionParams;
+        const key = sessionKeyOf({ harness, session: params.session ?? null, workspace: params.workspace ?? null });
+        const session = key ? this.sessions.get(key) : undefined;
+        if (!key || !session?.orca || session.conn !== conn) throw new OpenArtifactsError('unknown_session', 'session.wake is for a session this connection attached with orca.', { status: 404 });
+        return (await this.options.orcaWake?.wakeNow(session.ref, this.waitingFor(key))) ?? { ok: false, reason: 'unavailable' };
       }
       case 'session.detach': {
         const params = raw as unknown as SessionParams;

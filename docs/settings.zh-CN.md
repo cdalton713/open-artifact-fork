@@ -116,14 +116,14 @@ agent 用自己的文件工具写作品的文件。多数 agent 应用只让这�
 [把作品分享到网上](sharing.zh-CN.md#设置)；它取代的旧键 `share`、`cloud` 和 `remotes` 仍然会被读取。安装预设
 （`preset.json`）是另一回事：它在安装时给电脑指定站点，不设置这一页里的任何东西。
 
-`orca` 管的是这台电脑上 Orca 的终端和聊天里、Orca 插件不负责唤醒的 agent：远程 Orca 服务器上的（见
-[远程 Orca 服务器](../plugins/orca/README.zh-CN.md#远程-orca-服务器ssh-和-wsl)），和聊天里的（插件只能往终端里输入）。页面消息在等这样的 agent、而它空闲时，
+`orca` 管的是这台电脑上 Orca 的终端和聊天里的 agent，远程 Orca 服务器上的也算（见
+[远程 Orca 服务器](../plugins/orca/README.zh-CN.md#远程-orca-服务器ssh-和-wsl)）。页面消息在等这样的 agent、而它空闲时，
 daemon 往它的终端输入（在聊天里就是发送）固定的一行，它的这一轮就开始了：
 
 | 键 | 默认 | 含义 |
 | --- | --- | --- |
-| `orca.wakeIdleAgents` | `auto` | `auto`：聊天里都开；终端里，agent 所在的 Orca 是服务器（`orca serve`，从配对的桌面端使用），或这台电脑没有屏幕时开。`on`：哪里都开。`off`：不开。 |
-| `orca.wakeLine` | `Open Artifacts: new messages from an artifact page are waiting. Handle them.` | 给有 Open Artifacts hook 的 agent 的那一行（hook 会把消息交给它）。一行可打印文字，最多 200 个字符，不能以 `-` 开头。 |
+| `orca.wakeIdleAgents` | `auto` | `auto`：聊天里都开；终端里，有 [Orca 插件](../plugins/orca/README.zh-CN.md)在运行、agent 所在的 Orca 是服务器（`orca serve`，从配对的桌面端使用），或这台电脑没有屏幕时开。`on`：哪里都开。`off`：不开。关掉插件自己的 **Wake idle agents** 后，不管这里怎么设，插件负责的 agent 都不会被唤醒。 |
+| `orca.wakeLine` | `Open Artifacts: new messages from an artifact page are waiting. Handle them.` | 给有 Open Artifacts hook 的 agent 的那一行（hook 会把消息交给它；在 Orca 插件里改过 **Wake line** 时用那边的）。一行可打印文字，最多 200 个字符，不能以 `-` 开头。 |
 
 首页的模板库和 `types search` 从哪些市场列出类型（[市场](custom-types.zh-CN.md#市场)）：
 

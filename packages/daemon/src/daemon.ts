@@ -1202,6 +1202,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       server: () => this.orcaKind.known() === 'server',
       // The hub is made below; it is there before any wake.
       placeOf: (target) => this.harnesses?.orcaPlaceOf(target) ?? null,
+      app: (target) => this.harnesses?.orcaAppOf(target) ?? null,
       workspaceOf: (target) => this.harnesses?.workspaceOf(target) ?? target.workspace,
       waiting: (target) => {
         const key = sessionKeyOf(target);
@@ -1219,8 +1220,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       viewUrl: (id) => this.viewUrl(id),
       log,
       emit: (event) => this.broadcast(event),
-      // A session in an Orca terminal or chat, where nothing else starts its turn: a line sent there does, instead of its
-      // profile's nudge (Codex's `codex queue` included), as the Orca plugin does where it runs.
+      // A session in an Orca terminal or chat: a line sent there starts its turn, instead of its profile's nudge (Codex's
+      // `codex queue` included). The Orca plugin only says which sessions those are and what the person set there.
       nudge: (target, payload) => {
         // A background hook of the session waits for this message and starts the turn itself (`session.idle`).
         if (this.idleWaits.has(sessionKeyOf(target))) return true;
@@ -1576,6 +1577,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         this.requests.turnEnded(turnKeysOf(session));
         this.replicaTriggers.turnEnded(turnKeysOf(session));
       },
+      orcaWake: this.orcaWaker,
       log,
       browse,
       openInDesktop: () => this.settings.openInDesktop === true,

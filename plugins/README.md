@@ -217,12 +217,12 @@ So does a page of an agent in a terminal of an Orca server that has a screen (`o
 opening off (the launcher's `open <url> --browser` then opens nothing either, and answers `opened: false` with the
 link), and `OPEN_ARTIFACTS_ORCA` names Orca's command line (or `off`).
 
-Comments for an idle agent in an Orca terminal where no Orca plugin runs (a Remote Orca Server) start its turn the same
-way the Orca plugin does: the daemon types one fixed line into the agent's terminal once Orca says it is done (`orca
-worktree ps`, then `orca terminal send`), instead of the profile's nudge. An agent in one of Orca's chats, which the
-plugin cannot reach, gets the line from the daemon on any computer (`orca agent send`). The agent's hooks name its
+Comments for an idle agent in one of Orca's terminals start its turn: the daemon types one fixed line into the terminal
+once Orca says the agent is done (`orca worktree ps`, then `orca terminal send`), instead of the profile's nudge. An
+agent in one of Orca's chats gets the line as a message (`orca agent send`). The Orca plugin tells the daemon which
+terminal an agent is in and what the person set in Orca; with no plugin (a Remote Orca Server), the agent's hooks name its
 terminal or chat (`ORCA_PANE_KEY`, `ORCA_AGENT_SESSION_ID`); Claude Code is left to its monitor, which a session has once it has used the skill.
-`orca.wakeIdleAgents` (`auto`: in chats, and in terminals where Orca is a server or the computer has no screen; `on`; `off`) and `orca.wakeLine`
+`orca.wakeIdleAgents` (`auto`: in chats, and in terminals where the Orca plugin runs, Orca is a server or the computer has no screen; `on`; `off`) and `orca.wakeLine`
 are the person's settings ([Settings](../docs/settings.md#your-file)).
 
 On a Gemini model (Antigravity), design work pairs well with Google's `gemini-frontend-design` skill. No plugin

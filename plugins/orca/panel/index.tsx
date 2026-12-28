@@ -29,6 +29,8 @@ type Status = {
   connected: string[];
   sessions: number;
   waiting: number;
+  /** The Open Artifacts that runs is too old to start the turns of agents in Orca. */
+  outdated: boolean;
 };
 
 type Artifact = {
@@ -40,7 +42,8 @@ type Artifact = {
   updatedAt: string;
   owner: { harness: string; status: string | null; agent: string | null } | null;
   waiting: number;
-  terminalId: string | null;
+  /** Its owner's session in Orca, as the worker names it. */
+  session: string | null;
   canNudge: boolean;
 };
 
@@ -61,6 +64,19 @@ const ELSEWHERE: Record<Remote['kind'], string> = {
   runtime: 'is on a paired Orca server',
   ssh: 'is on an SSH host',
   wsl: 'runs in WSL',
+};
+
+/** Why the agent was not asked (`oa.nudge`), as the panel says it. */
+const NOT_ASKED: Record<string, string> = {
+  empty: 'it has read its messages',
+  working: 'it is working',
+  blocked: 'it needs you in Orca first',
+  waiting: 'it needs you in Orca first',
+  gone: 'it is no longer in Orca',
+  unknown: 'it is no longer in Orca',
+  unavailable: 'Orca’s command line was not found or did not answer',
+  refused: 'Orca did not take the message',
+  'no-daemon': 'Open Artifacts is not running',
 };
 
 /** The README section on remote workspaces. */
@@ -140,8 +156,8 @@ const openGuide = () => {
 
 const nudge = (artifact: Artifact) =>
   run(`nudge:${artifact.id}`, async () => {
-    const result = (await plugin.request('oa.nudge', { terminalId: artifact.terminalId }, { timeoutMs: 15_000 })) as { ok: boolean; reason?: string };
-    set(note, result.ok ? { tone: 'neutral', text: 'Asked the agent to read its messages.' } : { tone: 'danger', text: `The agent was not asked (${result.reason ?? 'not idle'}).` });
+    const result = (await plugin.request('oa.nudge', { session: artifact.session }, { timeoutMs: 40_000 })) as { ok: boolean; reason?: string };
+    set(note, result.ok ? { tone: 'neutral', text: 'Asked the agent to read its messages.' } : { tone: 'danger', text: `The agent was not asked: ${NOT_ASKED[result.reason ?? ''] ?? result.reason ?? 'it is not idle'}.` });
     await load();
   });
 
@@ -225,7 +241,7 @@ function Item({ artifact }: { artifact: Artifact }) {
           </Button>
         ) : null}
         <IconButton size="sm" variant="ghost" icon="open-external" label="Open in the system browser" onPress={() => openInBrowser(artifact)} />
-        {artifact.canNudge && artifact.terminalId ? (
+        {artifact.canNudge && artifact.session ? (
           <Button size="sm" variant="ghost" tone="warning" icon="play" disabled={working === `nudge:${artifact.id}`} onPress={() => void nudge(artifact)}>
             Ask the agent
           </Button>
@@ -244,6 +260,11 @@ export default function Panel() {
     <Stack gap="md">
       <Header />
       {shown ? <Text tone={shown.tone === 'danger' ? 'danger' : undefined} muted={shown.tone !== 'danger'} size="sm">{shown.text}</Text> : null}
+      {current?.outdated && !list?.remote ? (
+        <Callout tone="warning" icon="info" title="Open Artifacts needs an update">
+          <Text size="sm">The Open Artifacts that runs on this computer is too old to wake idle agents in Orca. Update your agents’ Open Artifacts plugins, or run open-artifacts runtime update. Until then an agent gets your comments with its next turn.</Text>
+        </Callout>
+      ) : null}
       {list?.remote ? (
         <Elsewhere remote={list.remote} name={list.workspace?.name ?? null} />
       ) : !current?.daemon ? (

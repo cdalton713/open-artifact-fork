@@ -59,6 +59,7 @@ still finds a 0.22 daemon that is running (by `/__open-artifact/health`) and cal
 | `session.may` | enforces `session.attach`'s `may` and `role` |
 | `wake.drafted` | takes the answer `drafted` |
 | `wake.held` | takes the answer `held`: the message waits in the session's inbox, and the profile's nudge is not run |
+| `session.orca` | wakes the sessions attached with `orca` in the Orca app, and answers `session.wake` ([below](#sessions-in-orca)) |
 | `wake.session` | takes `{ status, session }` and moves ownership to that session |
 | `wake.from` | puts `reason` and `from` in a wake's `source` |
 | `tools.actions` | gives each tool's `actions` (action → kind) in `tools.list` |
@@ -121,10 +122,11 @@ no place that lists artifacts; there is no separate value for that.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `session.attach` | `session`, `workspace`, `title?`, `status?` (`idle` \| `running`), `pid?`, `may?`, `role?` | `{ key, inbox }` |
+| `session.attach` | `session`, `workspace`, `title?`, `status?` (`idle` \| `running`), `pid?`, `may?`, `role?`, `orca?` | `{ key, inbox, waiting? }` |
 | `session.status` | `session`, `workspace`, `status` | `{ ok }` |
 | `session.detach` | `session`, `workspace` | `{ ok }` |
 | `session.rename` | `session`, `workspace`, `title` | `{ ok }` |
+| `session.wake` | `session`, `workspace` | `{ ok, reason? }`; feature `session.orca`, [below](#sessions-in-orca) |
 | `tools.list` | — | `{ tools }` (name, description, inputSchema, `actions`, `remoteActions`) |
 | `tools.call` | `name`, `arguments`, `caller?` | the tool's result |
 | `agent.wrote` | `paths`, `caller?` or `session`/`workspace` | `{ ok, artifacts? }` |
@@ -164,6 +166,26 @@ ticketed `embed_url`; any other gets `embed_url` without a ticket. The daemon sh
 `session` and `workspace` name a session of the calling harness. A session with no id is keyed by its workspace.
 `may` is `{ create?, modify?, remove?, reply? }` ([tools](../integrating/tools.md#session-permissions)).
 A session with `modify: false` can list media sources. It cannot call `media` with a `kind`, including `transcript`.
+
+### Sessions in Orca
+
+For an adapter that runs in the Orca app and speaks for the agents there (feature `session.orca`). `session.attach`'s
+`orca` has the daemon wake the session's idle agent with Orca's command line:
+
+| Field | Means |
+| --- | --- |
+| `wake` | the person's switch in Orca. `true`: the daemon wakes this agent with `orca.wakeIdleAgents` `auto` too; `false`: it never does by itself |
+| `terminal?` | the agent's terminal as Orca names it (`term_…`); left out for a chat, which the agent's hooks name |
+| `line?` | the line the person set in Orca, over `orca.wakeLine` |
+| `cli?` | the absolute path of this Orca's command line, for a daemon that finds none |
+
+The messages that wait stay in the session's inbox: `inbox` is empty, and `waiting` lists the ids of the artifacts they
+are about. Answer `wake.deliver` with `failed`, report `session.status`, and attach again when a field changes.
+
+`session.wake` sends the line now because the person asked, whatever the switches say, for a session this connection
+attached with `orca`. It answers `ok: false` with a `reason` when it did not: `empty` (nothing waits), `working`,
+`blocked` or `waiting` (what Orca says the agent does), `gone` (Orca shows no such agent), `unavailable` (no command
+line, or no answer) or `refused`.
 
 ## Daemon → adapter
 
