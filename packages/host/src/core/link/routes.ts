@@ -69,11 +69,11 @@ const ACTION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
  * Actions a Link may not run on the host: they read or write a path on the host's own computer, need Chrome, or copy
- * the folder (`upload`, `snapshot`, LAN `share`, Docs `duplicate` and `import`). `check`, `upload` and `snapshot`
+ * the folder (`upload`, `read-captions`, `snapshot`, LAN `share`, Docs `duplicate`, `import` and `coverage`). `check`, `upload`, `read-captions`, `coverage` and `snapshot`
  * run on the daemon's working copy instead (decision 13). Anything else goes to the type server, which answers an
  * unknown action itself.
  */
-export const LINK_REFUSED_ACTIONS: ReadonlySet<string> = new Set(['upload', 'snapshot', 'share', 'duplicate', 'import']);
+export const LINK_REFUSED_ACTIONS: ReadonlySet<string> = new Set(['upload', 'read-captions', 'snapshot', 'share', 'duplicate', 'import', 'coverage']);
 
 /**
  * Actions only the site itself runs: it records its own writes in the version history, where nobody else names their

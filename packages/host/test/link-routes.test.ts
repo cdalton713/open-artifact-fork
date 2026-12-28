@@ -343,7 +343,7 @@ test('call forwards actions and refuses the ones a host cannot run; unpublish tr
   assert.equal(response.status, 200);
   assert.deepEqual(host.actions.at(-1)!.args, {});
 
-  for (const action of ['upload', 'snapshot', 'share', 'duplicate', 'import']) {
+  for (const action of ['upload', 'read-captions', 'snapshot', 'share', 'duplicate', 'import', 'coverage']) {
     response = await host.call('call', token.access, { id: art.id, action });
     assert.equal(response.status, 400, action);
     assert.equal(((await response.json()) as { code: string }).code, 'unsupported');

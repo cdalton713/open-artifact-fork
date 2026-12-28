@@ -121,18 +121,18 @@ import { UNOWNED_KEY, type WakeItem, type WakeResult } from './wake.ts';
 
 /**
  * Actions that always run on the working copy, published or not: `check`, and the ones the host refuses because they
- * need this computer's disk or browser (`upload`, `snapshot`, `share`, Docs `duplicate`). Docs `import` is not here: it
+ * need this computer's disk or browser (`upload`, `read-captions`, `snapshot`, `share`, Docs `duplicate`). Docs `import` is not here: it
  * writes `doc/`, which a live artifact's sync never pushes, so the host's refusal is passed on rather than losing the
  * import. A local copy runs every action here.
  */
-const LOCAL_ACTIONS = new Set(['check', 'upload', 'snapshot', 'share', 'duplicate']);
+const LOCAL_ACTIONS = new Set(['check', 'upload', 'read-captions', 'snapshot', 'share', 'duplicate']);
 /**
  * Rendering actions of a type that run on the working copy even when its store is the server's (decision 26: the host
- * never runs a browser): read-only, they draw or write files on this computer with its own headless Chrome and tools.
+ * never runs a browser): read-only, they draw, write or read files on this computer with its own headless Chrome and tools.
  * A sync brings the host's latest first ({@link LinkHub.freshen}). `snapshot` is local for every type
  * ({@link LOCAL_ACTIONS}); Motion stills are the type server's `stills` command on the folder, not an action.
  */
-const LOCAL_RENDERS: Readonly<Record<string, ReadonlySet<string>>> = { docs: new Set(['export']) };
+const LOCAL_RENDERS: Readonly<Record<string, ReadonlySet<string>>> = { docs: new Set(['export', 'coverage']) };
 /** Actions forwarded to the host for a published artifact, whatever its type. */
 const FORWARDED_ACTIONS = new Set(['context', 'asking', 'summary']);
 /** Stores whose files only their server writes: every action of such a live artifact (but {@link LOCAL_ACTIONS}) is forwarded. */
@@ -1918,7 +1918,7 @@ export class LinkHub {
     return !!type?.store && SERVER_STORES.has(type.store);
   }
 
-  /** Whether an action on a published artifact renders its working copy here (`snapshot`, Docs `export`). */
+  /** Whether an action on a published artifact renders its working copy here (`snapshot`, Docs `export` and `coverage`). */
   renders(record: ArtifactRecord, type: TypeInfo | null, action: string): boolean {
     return !!record.remote && !this.isCopy(record) && (action === 'snapshot' || (!!type && LOCAL_RENDERS[type.id]?.has(action) === true));
   }

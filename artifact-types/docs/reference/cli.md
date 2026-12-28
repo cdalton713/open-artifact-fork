@@ -20,6 +20,8 @@ calls. The rest:
 |---|---|
 | `open-artifacts create <root> --markdown <file> [--name n]` | Makes it from a markdown file (`-`: stdin); the name defaults to its first `# ` line. |
 | `open-artifacts import <root> <file> [--name n]` | A Markdown, text, Word (.docx) or PDF file as a new tab of the doc in the folder, or as a new doc when the folder holds none: `{ok, format, tabs, bytes, images, notes, created?}`. See `files.md`. |
+| `open-artifacts read-captions <file> --out <text file> [--meta <file>]` / `--meta <file>` | A caption file or a transcript with times as clean text / the one caption track of a video to download. See `files.md`, Writing from a recording. |
+| `open-artifacts coverage <root> <tab> <source> [--skip 31:58-34:30,…] [--floor n]` | How much of a recording an edited transcript in the tab kept, per chapter. See `files.md`. |
 | `open-artifacts read <root> <tab> --suggestions [--at <rev>]` | The open suggestions in the tab (`suggestions.md`); with `--at`, the ones the newest kept version at or before that rev held. The answer names the rev it read. |
 | `open-artifacts read <root> <tab> --history` / `--at <rev>` | The tab's versions / the tab as a version left it (`versions.md`). |
 | `open-artifacts export <root> [--tab t] [--out f.md]` | The doc as markdown (on stdout without `--out`), each tab under a `<!-- tab: name -->` line when there are several. |

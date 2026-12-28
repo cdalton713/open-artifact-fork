@@ -10,6 +10,7 @@
  *     delete <dir> <call>
  *     export <dir> [--tab t] [--format markdown|docx|pdf|html|text] [--paper a4|letter] [--out file]
  *     import <dir> <file> [--name n]
+ *     coverage <dir> <tab> <source> [--skip 31:58-34:30,…] [--floor n]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +18,7 @@ import type { DocActionName } from './actions.ts';
 
 type Json = Record<string, unknown>;
 
-export const DOCS_COMMANDS = ['create', 'read', 'update', 'batch', 'delete', 'export', 'import'] as const satisfies readonly DocActionName[];
+export const DOCS_COMMANDS = ['create', 'read', 'update', 'batch', 'delete', 'export', 'import', 'coverage'] as const satisfies readonly DocActionName[];
 
 export type DocsCommand = (typeof DOCS_COMMANDS)[number];
 
@@ -187,6 +188,18 @@ export function docCommandOf(command: DocsCommand, argv: readonly string[]): Doc
       const file = words[0];
       if (!file) throw new DocsCommandError('MISSING_FILE', 'Give the file to import: a .md, .docx or .pdf.');
       return { name: command, args: { file: path.resolve(file), ...(flags.has('name') ? { name: flags.get('name') } : {}) }, output: 'json' };
+    }
+    case 'coverage': {
+      const tab = flags.get('tab') ?? words.shift();
+      const source = flags.get('source') ?? words.shift();
+      if (!tab || !source) throw new DocsCommandError('MISSING_FILE', 'Give the tab and the captions or transcript it was written from: coverage <dir> <tab> <source>.');
+      const floor = flags.get('floor');
+      if (floor !== undefined && !Number.isFinite(Number(floor))) throw new DocsCommandError('NOT_A_NUMBER', '--floor takes a number, such as 0.6.');
+      return {
+        name: command,
+        args: { tab, source: path.resolve(source), ...(flags.has('skip') ? { skip: flags.get('skip')!.split(',') } : {}), ...(floor === undefined ? {} : { floor: Number(floor) }) },
+        output: 'json',
+      };
     }
   }
 }

@@ -1,5 +1,5 @@
 /**
- * The agent's calls on a doc (`create`, `read`, `update`, `delete`, `batch`, `export`, `import`): on the open doc's
+ * The agent's calls on a doc (`create`, `read`, `update`, `delete`, `batch`, `export`, `import`, `coverage`): on the open doc's
  * host when the server has it open, so its pages hear of a write at once, else on the folder.
  */
 import fs from 'node:fs';
@@ -11,6 +11,8 @@ import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-fil
 import { type CallOutcome, type DocPerson, birth, exportMarkdown, rebirth, runCall } from './calls.ts';
 import type { DocHost } from './host.ts';
 import { articleOptionsOf, docFacts, exportArticle, makeArticlePictures } from './article.ts';
+import { CaptionsError, readCaptionFile } from '../captions.ts';
+import { rangesOf, tabCoverage } from './coverage.ts';
 import { ExportRefusal } from './export.ts';
 import { DocStore, StoreError, docDirOf, isDocFolder } from './store.ts';
 import { DocTransferError, IMPORT_MAX_BYTES, exportDocFile, importIntoFolder, isExportFormat, isPaper, type ExportFormat } from './transfer.ts';
@@ -86,6 +88,21 @@ export const DOC_ACTIONS = [
         name: { type: 'string', description: "The new tab's name (or the new doc's)." },
       },
       required: ['file'],
+    },
+  },
+  {
+    name: 'coverage',
+    title: "How much of a recording an edited transcript in a tab kept, per chapter: {tab, source, skip?}; each ## section says its start time, and flags name the ones to go back to",
+    effect: 'read',
+    schema: {
+      type: 'object',
+      properties: {
+        tab: { type: 'string', description: 'The transcript\'s tab: its id or name.' },
+        source: { type: 'string', description: 'Absolute path of the captions or transcript it was written from (what read-captions wrote, or the caption file).' },
+        skip: { type: 'array', items: { type: 'string' }, description: 'Minutes that are not the conversation, such as a sponsor\'s message: ["31:58-34:30"].' },
+        floor: { type: 'number', description: 'Words kept per word said below which a chapter is flagged; default by the two languages.' },
+      },
+      required: ['tab', 'source'],
     },
   },
 ] as const;
@@ -177,6 +194,8 @@ export async function runDocAction(name: DocActionName, args: Json, context: Doc
       return exportAction(args, context);
     case 'import':
       return importAction(args, context);
+    case 'coverage':
+      return coverageAction(args, context);
   }
 }
 
@@ -263,6 +282,25 @@ async function importAction(args: Json, { root, owner, host, workspace }: DocAct
     const body = await importIntoFolder({ root, owner, ...(host ? { host } : {}) }, { file, bytes, ...(name ? { name } : {}) });
     return { status: 200, body: body as unknown as Json };
   } catch (error) {
+    return refusalOf(error);
+  }
+}
+
+async function coverageAction(args: Json, { root, host, workspace }: DocActionContext): Promise<DocActionAnswer> {
+  if (typeof args.tab !== 'string' || !args.tab) return refused(400, 'bad_ref', 'tab is the id or name of the tab that holds the transcript.');
+  if (typeof args.source !== 'string' || !path.isAbsolute(args.source)) return refused(400, 'missing_file', 'source is the absolute path of the captions or transcript the tab was written from.');
+  const skip = rangesOf(args.skip);
+  if (!skip) return refused(400, 'bad_range', 'skip is a list of ranges like "31:58-34:30".');
+  if (args.floor !== undefined && !(typeof args.floor === 'number' && args.floor >= 0 && args.floor <= 10)) return refused(400, 'bad_floor', 'floor is a number of words kept per word said, such as 0.6.');
+  const store = host?.store ?? openStore(root);
+  if (!(store instanceof DocStore)) return store;
+  store.sync();
+  try {
+    const tab = store.findTab(args.tab);
+    const source = await readCaptionFile(workspace?.resolve(args.source) ?? args.source);
+    return { status: 200, body: { ok: true, ...tabCoverage(store, tab, source, { skip, ...(typeof args.floor === 'number' ? { floor: args.floor } : {}) }) } };
+  } catch (error) {
+    if (error instanceof CaptionsError) return refused(error.code === 'not_found' ? 404 : 400, error.code, error.message);
     return refusalOf(error);
   }
 }

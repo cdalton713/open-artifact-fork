@@ -683,6 +683,7 @@ describe('rooms', () => {
     const check = (await rooms.action(board.id, 'check', {})) as { check: { problems: number } };
     assert.equal(typeof check.check.problems, 'number');
     await assert.rejects(rooms.action(board.id, 'upload', { file: '/etc/hosts' }), (error: Error & { code?: string }) => error.code === 'unsupported');
+    await assert.rejects(rooms.action(board.id, 'read-captions', { file: '/etc/hosts', out: '/tmp/hosts.txt' }), (error: Error & { code?: string }) => error.code === 'unsupported');
     const health = await rooms.internal('health');
     assert.equal(health.status, 200);
   });
@@ -712,6 +713,8 @@ describe('rooms', () => {
       const res = await exportAs(record, role);
       assert.equal(res.status, 200, `${role}: ${res.body}`);
     }
+    // A file of the site's own computer is nobody's to measure against.
+    await assert.rejects(rooms.action(plan.id, 'coverage', { tab: 'Tab 1', source: '/etc/hosts' }), (error: Error & { code?: string }) => error.code === 'unsupported');
     const refused = await exportAs(vic, 'viewer');
     assert.equal(refused.status, 403);
     assert.equal(json(refused).code, 'not_writer');

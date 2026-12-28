@@ -114,6 +114,7 @@ import { SHEET_ACTIONS, SheetsCommandError, assertSheetFor, isSheetsCommand, run
 import { DOC_API, type DocCallRequest, type DocHistoryRequest, type DocReadRequest, type DocRestoreRequest, type DocSessionRequest, type DocVersionRequest } from '@openartifactsai/runtime/doc-api';
 import { DocHost, DocRequestError } from './docs/host.ts';
 import { assertRoomForGuest, uploadHeaders, uploadTypeOf } from './docs/uploads.ts';
+import { CaptionsError, type ReadCaptionsArgs, readCaptions } from './captions.ts';
 import { DOC_ACTIONS, type DocActionName, isDocAction, runDocAction } from './docs/actions.ts';
 import { dashboardPlaceOf, showActions, ShowArgsError, ShownPlace, showPlaceOf, whiteboardPlaceOf } from './show.ts';
 import { exportDocFile, importDocFile, DocTransferError } from './docs/transfer.ts';
@@ -236,6 +237,21 @@ export const SERVER_ACTIONS = [
         width: { type: 'integer', description: 'Viewport width in pixels, 320 to 3840 (default 1440).' },
         height: { type: 'integer', description: 'Viewport height in pixels, 240 to 2160 (default 900).' },
         at: { type: 'integer', description: 'A version number, as Artifact {action: "history"} lists them: the page as that version left it.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'read-captions',
+    title:
+      'A caption file (.vtt, .srt, YouTube json3) or a transcript with times as clean text to work from: {file, out, meta?}; returns the words per chapter, when the last ones are said and where a sponsor may speak. With meta alone ({meta}): which one caption track of the video to download',
+    effect: 'read',
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'Absolute path of the caption file or transcript.' },
+        out: { type: 'string', description: 'Absolute path of the text file to write: a heading per chapter, then a line about every 30 seconds, each with its time.' },
+        meta: { type: 'string', description: "Absolute path of the video's metadata as yt-dlp --skip-download -J writes it: its chapters, length and language." },
       },
       additionalProperties: false,
     },
@@ -2861,6 +2877,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       const call = args.call as { engine?: unknown; payload?: { kind?: unknown } } | undefined;
       if (name === 'read' && call?.engine === 'widget' && call.payload?.kind === 'screenshot') throw unsupported('A drawing screenshot');
       if (name === 'duplicate') throw unsupported("The doc's duplicate");
+      if (name === 'coverage') throw unsupported("The doc's coverage of a file");
     }
     const named = ownerOf(open?.id ?? (typeof body.id === 'string' ? body.id : undefined));
     const owner = { id: named.id, name: named.name };
@@ -2931,6 +2948,16 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       else await markAsking(root);
       if (opened?.root === root) await refreshStatus(opened);
       return sendJson(res, 200, { asking: args.done !== true });
+    }
+    if (name === 'read-captions') {
+      if (hosting) throw unsupported('read-captions of a file path');
+      const workspace = opened?.root === root ? opened.workspace : undefined;
+      try {
+        return sendJson(res, 200, await readCaptions(args as ReadCaptionsArgs, (path) => workspace?.resolve(path) ?? path));
+      } catch (error) {
+        if (error instanceof CaptionsError) throw new HttpError(error.code === 'not_found' ? 404 : 400, error.code === 'not_found' ? 'not_found' : 'invalid_argument', `read-captions: ${error.message}`);
+        throw error;
+      }
     }
     if (name === 'snapshot') {
       if (hosting) throw unsupported('snapshot');

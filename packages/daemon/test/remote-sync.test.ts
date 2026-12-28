@@ -864,7 +864,7 @@ test('comments and the db go to the host; check stays local', async () => {
   assert.equal(host.calls.some((c) => c.action === 'check'), false);
   const record = daemon.store.require(id);
   const docs = { id: 'docs', store: 'doc' } as Parameters<typeof daemon.link.forwards>[1];
-  for (const name of ['check', 'upload', 'snapshot', 'share', 'duplicate', 'export']) assert.equal(daemon.link.forwards(record, docs, name), false, name);
+  for (const name of ['check', 'upload', 'read-captions', 'snapshot', 'share', 'duplicate', 'export', 'coverage']) assert.equal(daemon.link.forwards(record, docs, name), false, name);
   for (const name of ['import', 'insert', 'context', 'open-artifacts.db.read']) assert.equal(daemon.link.forwards(record, docs, name), true, name);
   assert.equal(daemon.link.forwards(record, null, 'insert'), false, 'a type without a server store keeps its own actions');
 

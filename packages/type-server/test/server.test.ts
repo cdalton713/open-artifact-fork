@@ -523,7 +523,7 @@ describe('type server', () => {
     const list = (await (await call('/__open-artifacts/actions')).json()) as { actions: { name: string; schema: { properties: object } }[] };
     assert.deepEqual(
       list.actions.map((a) => a.name),
-      ['check', 'upload', 'context', 'asking', 'snapshot', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'upgrade'],
+      ['check', 'upload', 'context', 'asking', 'snapshot', 'read-captions', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'coverage', 'upgrade'],
     );
     // upgrade is a motion film's alone.
     assert.equal((await call('/__open-artifacts/actions/upgrade', { id: 'x', root, args: { dry_run: true } })).status, 404);
@@ -554,6 +554,13 @@ describe('type server', () => {
     await writeFile(file, '<svg xmlns="http://www.w3.org/2000/svg"/>');
     const upload = (await (await call('/__open-artifacts/actions/upload', { id: 'x', root, args: { file } })).json()) as { upload: { url: string } };
     assert.match(upload.upload.url, /^\/_blob\/[0-9a-f]+/);
+    // Captions are read for every type, from a file on this computer.
+    await writeFile(join(dir, 'a.vtt'), 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello there\n');
+    const read = await call('/__open-artifacts/actions/read-captions', { id: 'x', root, args: { file: join(dir, 'a.vtt'), out: join(dir, 'a.txt') } });
+    assert.equal(((await read.json()) as { words: number }).words, 2);
+    assert.match(await readFile(join(dir, 'a.txt'), 'utf8'), /^\[00:01\] Hello there$/m);
+    const missing = await call('/__open-artifacts/actions/read-captions', { id: 'x', root, args: { file: join(dir, 'none.vtt'), out: join(dir, 'b.txt') } });
+    assert.deepEqual([missing.status, ((await missing.json()) as { code: string }).code], [404, 'not_found']);
     // Design keeps comments (the reserved comments actions answer) but no document store.
     const comments = await call('/__open-artifacts/actions/open-artifacts.comments.read', { id: 'x', root, args: {} });
     assert.equal(comments.status, 200);
@@ -1086,7 +1093,7 @@ describe('actionsOfType', () => {
     assert.deepEqual(actionsOfType('design').map((a) => a.name), [...server, 'show']);
     assert.deepEqual(actionsOfType('sheets').map((a) => a.name), [...server, 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export']);
     // A doc's list starts with duplicate: nothing depends on where one list ends any more.
-    assert.deepEqual(actionsOfType('docs').map((a) => a.name), [...server, 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import']);
+    assert.deepEqual(actionsOfType('docs').map((a) => a.name), [...server, 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'coverage']);
     for (const action of actionsOfType('sheets')) {
       assert.ok(action.effect === 'read' || action.effect === 'write', action.name);
       assert.equal(typeof action.schema, 'object', action.name);

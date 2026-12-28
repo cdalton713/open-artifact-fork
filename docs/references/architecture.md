@@ -1129,6 +1129,15 @@ when its controller is released, another replaces it or the page reloads.
   `browserProblem`, `BrowserMedia` (a `notOnSite` kind state the Settings row shows) and the site route all refuse it
   `unsupported`, and the plugin contract warns when `kinds` lists it. Hourly limits default to the protocol's
   `MEDIA_KIND_DEFAULT_LIMITS` (music 10, video 4, others 30), for a viewer's sources and a plugin's `perHour` alike.
+- **Captions and coverage** (`packages/type-server/src/captions.ts`, `src/docs/coverage.ts`): `read-captions` is one of
+  the type server's own actions (`SERVER_ACTIONS`, so every type but the page kinds has it): `cuesOf` reads `.vtt`,
+  `.srt`, `json3` and timed text into cues without the repeats of rolling captions, `captionsText` writes them under the
+  chapters of yt-dlp's metadata, and `captionTrackOf` picks the one track by `language`, not by the `-orig` ending, which
+  each dub of a video has too. A Docs tab's `coverage` counts the words of each `##` section (`amountOf`: a Han or kana
+  character is one, so is any other word) against the cues of the same minutes. Its floors by pair of scripts
+  (`coverageFloor`) were set on finished transcripts. Both read files of this computer: a hosted site refuses them
+  (`unsupported`, `LINK_REFUSED_ACTIONS`), and the daemon runs them on a link's local copy (`LOCAL_ACTIONS`,
+  `LOCAL_RENDERS`).
 - **Sending an artifact to another service** (the contract in `packages/protocol/src/send.ts`, the service in
   `packages/daemon/src/send/`, for people [Sending a doc](../send.md)): two halves that know nothing of each other. The type
   converts: a target takes an artifact when the `format` enum of the type's `export` action lists the target's format

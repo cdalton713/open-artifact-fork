@@ -15,6 +15,7 @@
  *     open-artifacts-type-server upgrade <dir> [--dry-run] [--json]
  *     open-artifacts-type-server measure <video> <folder> [--from s] [--to s] [--density n]
  *     open-artifacts-type-server measure-compare <folder> <still.png> <second> [--box x,y,w,h]
+ *     open-artifacts-type-server read-captions <file> --out <text file> [--meta <file>] | --meta <file>
  *     open-artifacts-type-server history <dir> [show|restore <n> [path…]] [--json]
  *     open-artifacts-type-server read|update|refresh|batch|widget|export|info <dir> …   (a Sheet's calls)
  *     open-artifacts-type-server share <dir> [--off] [--enable R] [--disable R] [--reset R] [--role G=R] [--remove G] [--json]
@@ -56,6 +57,7 @@ import { ensureGitignore } from './artifact-files.ts';
 import { runCheck } from './project-check.ts';
 import { cmdStills } from './stills-cli.ts';
 import { cmdMeasure, cmdMeasureCompare } from './measure-cli.ts';
+import { CaptionsError, readCaptions } from './captions.ts';
 import { ShowArgsError, dashboardPlaceOf, isDashboardShow, showArgsOf, showPlaceOf, whiteboardPlaceOf } from './show.ts';
 import { cmdUpgrade } from './upgrade-cli.ts';
 import { keepMotionPicture } from './motion-pictures.ts';
@@ -97,7 +99,7 @@ function parseArgs(argv: string[]): Args {
 }
 
 /** Flags that take a value. */
-const VALUE_FLAGS = new Set(['type', 'name', 'title', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio', 'to', 'density', 'box']);
+const VALUE_FLAGS = new Set(['type', 'name', 'title', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio', 'to', 'density', 'box', 'meta']);
 
 const flag = (args: Args, name: string): string | undefined => {
   const value = args.flags.get(name);
@@ -748,6 +750,10 @@ const USAGE = `open-artifacts-type-server <command>
                                 The doc as markdown (on stdout unless --out), Word, PDF or a page to print.
   import <dir> <file> [--name N]
                                 A .md, .docx or .pdf as a new tab, or as the doc when the folder holds none.
+  coverage <dir> <tab> <source> [--skip 31:58-34:30,…] [--floor n]
+                                How much of a recording an edited transcript in the tab kept, per chapter:
+                                source is what read-captions wrote, or the caption file; each ## section says
+                                its start time; --skip leaves out a sponsor's minutes.
                                 A doc's calls go through the running server when it has the doc open;
                                 <call> is JSON, a file or - (stdin); exit 1 when the doc refused it.
                                 read, update, batch and export go to the Sheet or the doc the folder holds.
@@ -789,6 +795,11 @@ const USAGE = `open-artifacts-type-server <command>
                                 Lines and boxes of a still of the rebuilt film that sit more than 2 px off the
                                 recording at that second; --box is where the page sits in the still (else it is
                                 taken as scaled to fit and centred).
+  read-captions <file> --out <text file> [--meta <file>]
+                                A caption file (.vtt, .srt, YouTube json3) or a transcript with times as clean
+                                text under its chapters; prints the words per chapter, when the last ones are
+                                said and where a sponsor may speak. --meta is what yt-dlp --skip-download -J
+                                wrote; given alone, it answers which one caption track to download.
   share <dir> [--off] [--enable R] [--disable R] [--reset R] [--role G=R] [--remove G] [--json]
       Share on the local network (alone: turn it on) and print a link per
       role: editor, commenter, viewer (R: one, a comma list, or all). --off
@@ -798,6 +809,21 @@ const USAGE = `open-artifacts-type-server <command>
   stop                          Stop the local server.
   serve [--type T] [--port N]   Run the server in the foreground.
 `;
+
+/** `read-captions <file> --out <text file> [--meta <file>]`, or `--meta <file>` alone: the `read-captions` action, from here. */
+async function cmdReadCaptions(args: Args): Promise<number> {
+  const [, file] = args.positional;
+  const [meta, out] = [flag(args, 'meta'), flag(args, 'out')];
+  try {
+    const answer = await readCaptions({ ...(file ? { file: resolve(file) } : {}), ...(meta ? { meta: resolve(meta) } : {}), ...(out ? { out: resolve(out) } : {}) });
+    console.log(JSON.stringify(answer, null, 2));
+    return 0;
+  } catch (error) {
+    if (!(error instanceof CaptionsError)) throw error;
+    console.log(JSON.stringify({ ok: false, code: error.code, message: error.message }, null, 2));
+    return 1;
+  }
+}
 
 export async function main(argv: string[]): Promise<number> {
   // A Sheet's and a doc's calls read their own arguments (a payload may be "-", a flag's value a path).
@@ -865,6 +891,8 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdStills(args.positional.slice(1), args.flags);
       case 'upgrade':
         return await cmdUpgrade(args.positional.slice(1), args.flags);
+      case 'read-captions':
+        return await cmdReadCaptions(args);
       case 'measure':
         return await cmdMeasure(args.positional.slice(1), args.flags);
       case 'measure-compare':
