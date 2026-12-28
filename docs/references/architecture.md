@@ -1721,7 +1721,7 @@ when its controller is released, another replaces it or the page reloads.
   `unknownFlag`), shared with the waker below.
 
 - **Waking idle agents in Orca** (`packages/daemon/src/orca-wake.ts`, for a Remote Orca Server, where the Orca
-  plugin cannot run): `open-artifacts hook` adds where in Orca its agent runs to its `hook` body (`orcaPlaceFrom` in
+  plugin cannot run, and for chats anywhere, which the plugin cannot type into): `open-artifacts hook` adds where in Orca its agent runs to its `hook` body (`orcaPlaceFrom` in
   `orca-cli.ts`): `orca: { pane }` when `ORCA_PANE_KEY` is a pane key (`orcaPaneKey`: `<tab id>:<UUID or number>`, at most
   200 characters), else `orca: { chat }` when `ORCA_AGENT_SESSION_ID` is a chat's id (`orcaChatId`: 8 to 128 letters,
   digits, `_` and `-`). Orca gives a chat's agent no pane, and an agent process that several chats share (Codex's app
@@ -1731,8 +1731,9 @@ when its controller is released, another replaces it or the page reloads.
   chat runs one agent at a time).
   `HarnessHub.orcaPlaceOf` answers that place, or for an `orca` session the pane its id is (its MCP server's
   `--session-env ORCA_PANE_KEY`). The `nudge` the daemon gives `WakeRouter` asks `OrcaWaker.claims(target)` first:
-  waking is on (`settings.orca.wakeIdleAgents`: `on`, or `auto`, the default, when `hasScreen` is false or
-  `OrcaKindProbe.known()` says `server`), Orca's
+  waking is on (`settings.orca.wakeIdleAgents`: `on`, or `auto`, the default, for a chat, and for a terminal when
+  `hasScreen` is false or `OrcaKindProbe.known()` says `server`; at a screen the Orca plugin holds the wakes of agents in
+  terminals, and answers `failed` for one in a chat, which has no `terminalId`, so the daemon's turn comes), Orca's
   command line is found (`OPEN_ARTIFACTS_ORCA=off` turns it off), the session has a place and a folder, and its harness
   is not `claude-code` (its plugin's monitor wakes it; the monitor starts once the session has used the skill, so an
   idle Claude Code session that never did is not woken). Claimed, `OrcaWaker.add` replaces the profile's nudge (Codex's
@@ -1755,8 +1756,8 @@ when its controller is released, another replaces it or the page reloads.
   screen, clock, timings) and `DaemonOptions.nudge` are for tests: `orca-wake.test.ts` (fake run and clock),
   `orca-wake-daemon.test.ts` (the hook route, the CLI's pane, the wiring, the settings), `orca-kind.test.ts`
   (`orcaKindOf`, the probe, `sameOrcaPane`, `rowHarness`), `orca-server-daemon.test.ts` (an Orca server with a screen:
-  pages, `auto`, a pane taken over, another kind of agent), `orca-chat-daemon.test.ts` (chats: the CLI's chat id, the
-  wake, a finished task, pages, a chat taken over) and `packages/daemon/test/orca-wake-e2e.test.ts` (a stand-in script). The person's "assign artifact to a session" (`artifacts.assign`) still runs the profile's nudge.
+  pages, `auto` in terminals, a pane taken over, another kind of agent), `orca-chat-daemon.test.ts` (chats: the CLI's chat id, the
+  wake, a finished task, pages, the Orca app, a chat taken over) and `packages/daemon/test/orca-wake-e2e.test.ts` (a stand-in script). The person's "assign artifact to a session" (`artifacts.assign`) still runs the profile's nudge.
 
 - **Where a new artifact goes** (`Tools.place` in `packages/daemon/src/tools.ts`, `project.ts`, `settings.ts`,
   `config.ts`): a `publish` that names no `folder` is placed by `artifactsLocation`, `home`

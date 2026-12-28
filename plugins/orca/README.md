@@ -65,8 +65,8 @@ name and command to `open-artifacts` (the old command works for as long as `@ope
   now. The line is the **Wake line** setting, never text from the page; nothing is typed while the agent works, asks
   or waits. Claude Code is left to its own plugin, whose monitor starts that turn once the session has used the
   `/open-artifacts` skill; a Claude Code session that never did gets the comments with its next turn. The plugin can type
-  only into terminals: for agents in Orca's chats on this computer, `open-artifacts config set orca.wakeIdleAgents on`
-  has the daemon send them the line.
+  only into terminals: agents in Orca's chats get the line from the daemon, as a message in the chat, in Orca 1.4.287
+  and later (`open-artifacts config set orca.wakeIdleAgents off` turns that off).
 - **Sidebar panel.** The artifacts of the workspace in front (it follows when another comes to the front), newest first, with the ones whose messages are waiting
   marked. Open one in Orca or in the system browser, or ask its idle agent to read them. When the daemon is not
   running, the panel starts it. For a workspace on another computer it says so instead (see
@@ -112,7 +112,7 @@ agent you use there, which brings the runtime, or `npm i -g @openartifactsai/cli
   in Orca. A terminal or chat runs one agent at a time: once another agent starts in it, nothing more is sent there for
   the one before, whose messages wait in its inbox for its next turn. Chats whose agent shares one process with other
   chats (Codex, Hermes) are not told which chat they are: their messages wait for the next turn too. On the server, `open-artifacts config set orca.wakeIdleAgents off` turns it off
-  (`auto`, the default, is on where Orca is a server or the computer has no screen; `on` everywhere), and
+  (`auto`, the default, is on in chats, and in terminals where Orca is a server or the computer has no screen; `on` everywhere), and
   `orca.wakeLine` sets the line.
 - **The library.** Open the daemon's address in Orca's browser, in a workspace on the server:
   `http://127.0.0.1:4800/`, or the next free port when 4800 is taken. `open-artifacts daemon status` on the server
@@ -123,7 +123,7 @@ agent you use there, which brings the runtime, or `npm i -g @openartifactsai/cli
 | Setting | Default | Does |
 |---|---|---|
 | Open pages in Orca | on | Show pages in Orca's browser; off: the system browser. |
-| Wake idle agents | on | Type the wake line into a done agent's terminal when page messages wait for it. |
+| Wake idle agents | on | Type the wake line into a done agent's terminal when page messages wait for it. Agents in chats: the daemon's `orca.wakeIdleAgents`. |
 | Wake line | `Open Artifacts: new messages from an artifact page are waiting. Handle them.` | The line typed. One line of printable text, at most 200 characters. |
 | Agents | `claude,codex,cursor,copilot,antigravity` | The Orca agent kinds the plugin speaks for. |
 | Other agents | off | Also speak for agents with no Open Artifacts plugin (see below). |

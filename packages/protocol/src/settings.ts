@@ -201,7 +201,7 @@ export interface OpenArtifactsSettings {
    */
   sharing?: SharingSettings;
   /**
-   * Agents in Orca's terminals and chats on this computer, when no Orca plugin speaks for them (a Remote Orca Server):
+   * Agents in Orca's terminals and chats on this computer, when no Orca plugin wakes them (a Remote Orca Server, any chat):
    * the daemon wakes an idle one by a line typed into its terminal or sent to its chat (`orca-wake.ts`). In an agent session
    * `open-artifacts config set orca.<key>` requires full access.
    */
@@ -209,9 +209,9 @@ export interface OpenArtifactsSettings {
 }
 
 /**
- * {@link OrcaSettings.wakeIdleAgents}: `auto` (the default) where the person is not at this computer's screen: the
- * agents' Orca is a server (a Remote Orca Server, seen from a paired desktop), or the computer has none; `on`
- * everywhere; `off` never.
+ * {@link OrcaSettings.wakeIdleAgents}: `auto` (the default) in Orca's chats, and in its terminals where the person is
+ * not at this computer's screen: the agents' Orca is a server (a Remote Orca Server, seen from a paired desktop), or the
+ * computer has none (elsewhere the Orca plugin types into terminals); `on` everywhere; `off` never.
  */
 export type OrcaWakeMode = 'auto' | 'on' | 'off';
 

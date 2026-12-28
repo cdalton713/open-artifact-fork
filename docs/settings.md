@@ -134,13 +134,13 @@ Its other keys (types, trusted projects, sites, the port, the runtime) have comm
 [Sharing an artifact to the web](sharing.md#settings); the older `share`, `cloud` and `remotes` keys it replaces are still read. An install preset (`preset.json`) is a different thing: it gives a
 computer its site at install time and sets nothing on this page.
 
-`orca` is about agents in Orca's terminals and chats on this computer when no Orca plugin speaks for them, as on a Remote Orca
-Server (see [Remote Orca servers](../plugins/orca/README.md#remote-orca-servers-ssh-and-wsl)). When page messages wait
+`orca` is about agents in Orca's terminals and chats on this computer when no Orca plugin wakes them: those on a Remote Orca
+Server (see [Remote Orca servers](../plugins/orca/README.md#remote-orca-servers-ssh-and-wsl)), and those in chats, as the plugin types into terminals only. When page messages wait
 for such an agent and it is idle, the daemon types one fixed line into its terminal, or sends it to its chat, so its turn starts:
 
 | Key | Default | Means |
 | --- | --- | --- |
-| `orca.wakeIdleAgents` | `auto` | `auto`: where the agent's Orca is a server (`orca serve`, seen from a paired desktop) or this computer has no screen. `on`: everywhere. `off`: never. |
+| `orca.wakeIdleAgents` | `auto` | `auto`: in chats; in terminals where the agent's Orca is a server (`orca serve`, seen from a paired desktop) or this computer has no screen. `on`: everywhere. `off`: never. |
 | `orca.wakeLine` | `Open Artifacts: new messages from an artifact page are waiting. Handle them.` | The line for agents whose Open Artifacts hooks hand them the messages. One line of printable text, at most 200 characters, not starting with `-`. |
 
 The marketplaces Templates (on the home page) and `types search` list types from ([Marketplaces](custom-types.md#marketplaces)):

@@ -1,7 +1,7 @@
 /**
- * Waking an idle agent in an Orca terminal or chat, from the daemon: for the agents of a Remote Orca Server (`orca-ide
- * serve` on a computer without a screen), where no Orca plugin runs to do it (`plugins/orca`, which does the same for
- * terminals on the person's own computer).
+ * Waking an idle agent in an Orca terminal or chat, from the daemon, where no Orca plugin does it: for the agents of a
+ * Remote Orca Server (`orca-ide serve` on a computer without a screen), which runs no plugins, and for chats anywhere
+ * (`plugins/orca` wakes the agents on the person's own computer, but can type into terminals only).
  *
  * A session is in Orca when its hooks said so (`open-artifacts hook` sends the terminal's pane, Orca's `ORCA_PANE_KEY`,
  * or the chat, `ORCA_AGENT_SESSION_ID`; kept with the session in `sessions.json`), or when it is an `orca` session,
@@ -274,12 +274,14 @@ export class OrcaWaker {
   }
 
   /**
-   * Whether waking is on: `orca.wakeIdleAgents` `on`, or `auto` (the default) where the person is not at this computer's
-   * screen: it has none, or the Orca of its terminals is a server, seen from a paired desktop.
+   * Whether waking is on for an agent in `place`: `orca.wakeIdleAgents` `on`, or `auto` (the default) where nothing else
+   * can do it. That is any chat, as the Orca plugin types into terminals only, and a terminal when the person is not at
+   * this computer's screen: it has none, or its Orca is a server, seen from a paired desktop.
    */
-  #mode(): 'on' | 'off' | 'screen' {
+  #mode(place: OrcaPlace): 'on' | 'off' | 'screen' {
     const mode = this.#options.settings()?.wakeIdleAgents ?? 'auto';
     if (mode === 'on' || mode === 'off') return mode;
+    if ('chat' in place) return 'on';
     const screen = this.#options.screen ? this.#options.screen() : hasScreen(process.platform, this.#options.env ?? process.env);
     return !screen || this.#options.server?.() === true ? 'on' : 'screen';
   }
@@ -298,7 +300,7 @@ export class OrcaWaker {
     const key = sessionKeyOf(target);
     const place = this.#options.placeOf(target);
     if (!key || !place) return false;
-    const mode = this.#mode();
+    const mode = this.#mode(place);
     if (mode === 'off') return false;
     const where = `${key} is in an Orca ${'pane' in place ? 'terminal' : 'chat'}`;
     if (mode === 'screen') {
@@ -392,10 +394,9 @@ export class OrcaWaker {
   /** One read of Orca's agents, and a line for each session whose agent is idle. */
   async #tick(): Promise<void> {
     const now = this.#now();
-    const mode = this.#mode();
     for (const entry of [...this.#pending.values()]) {
       const place = this.#options.placeOf(entry.target);
-      if (mode !== 'on') this.#forget(entry, 'is no longer woken there (orca.wakeIdleAgents)');
+      if (this.#mode(place ?? entry.place) !== 'on') this.#forget(entry, 'is no longer woken there (orca.wakeIdleAgents)');
       else if (this.#options.waiting(entry.target) === 0) this.#forget(entry, 'took its messages');
       else if (now - entry.since >= this.#timing.forgetMs) this.#forget(entry, 'waited 24 hours; its messages stay in its inbox');
       else if (!place) this.#forget(entry, 'left Orca; its messages stay in its inbox');

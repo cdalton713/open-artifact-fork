@@ -473,16 +473,38 @@ test('orca wake: an Orca that cannot send to chats is asked three times, says wh
   assert.ok(t.lines.some((l) => l.includes('Update Orca on this computer') && l.includes('not tried again')), t.lines.join('\n'));
 });
 
-test('orca wake: which chats it takes: as for terminals, by the setting, the screen and what wakes the harness', () => {
+test('orca wake: which chats it takes: by the setting and what wakes the harness, and with auto also at a screen, where no plugin reaches a chat', () => {
   assert.equal(setup().waker.claims(inChat), true);
   assert.equal(setup({ settings: { wakeIdleAgents: 'off' } }).waker.claims(inChat), false);
-  assert.equal(setup({ settings: {}, screen: false }).waker.claims(inChat), true);
-  const screened = setup({ settings: {}, screen: true });
-  assert.equal(screened.waker.claims(inChat), false);
-  assert.ok(screened.lines.some((l) => l.includes('is in an Orca chat; not woken there')), screened.lines.join('\n'));
+  for (const settings of [{}, { wakeIdleAgents: 'auto' as const }]) {
+    for (const screen of [true, false]) assert.equal(setup({ settings, screen }).waker.claims(inChat), true, `${JSON.stringify(settings)}, screen ${screen}`);
+  }
   const t = setup();
   t.chats.set('claude-2', CHAT);
   assert.equal(t.waker.claims({ harness: 'claude-code', session: 'claude-2', workspace }), false);
+});
+
+test('orca wake: with auto at a screen, an idle chat gets the line; one whose conversation goes on in a terminal is left to the plugin', async () => {
+  const t = setup({ settings: {}, screen: true });
+  t.orca.send = ok({ status: 'accepted' });
+  t.orca.rows = [chatRow({ state: 'working' })];
+  assert.equal(t.wake(inChat), true);
+  await t.advance(60_000);
+  assert.equal(t.chatSends().length, 0, 'not while it works');
+  t.orca.rows = [chatRow()];
+  await t.advance(60_000);
+  assert.equal(t.chatSends().length, 1);
+
+  const moved = setup({ settings: {}, screen: true });
+  moved.orca.rows = [chatRow({ state: 'working' })];
+  assert.equal(moved.wake(inChat), true);
+  await moved.advance(10_000);
+  moved.chats.delete('chat-1');
+  moved.panes.set('chat-1', PANE_A);
+  moved.orca.rows = [moved.row({ agentType: 'antigravity' })];
+  await moved.advance(60_000);
+  assert.equal(moved.chatSends().length + moved.sends().length, 0);
+  assert.equal(moved.waker.pending.size, 0);
 });
 
 test('orca place: the pane of a terminal or the id of a chat, as Orca gives them to the agent; anything else is none', () => {

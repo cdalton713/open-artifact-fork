@@ -44,8 +44,8 @@ Node.js 进程里以你的用户权限运行，这样才能连上本机的 Open 
   如果这个 agent 处于**已完成**状态（没在工作、没在提问、没在等权限），插件会往它的终端输入一行固定的话并回车，
   让这一轮马上开始。输入的是 **Wake line** 设置里的那一行，绝不是页面上的文字；agent 在工作、提问或等待时一律不输入。
   Claude Code 交给它自己的插件处理：会话用过 `/open-artifacts` 技能后，那边的 monitor 会开始这一轮；没用过的 Claude Code
-  会话在下一轮拿到评论。插件只能往终端里输入：要让本机 Orca 聊天里的 agent 也被唤醒，运行
-  `open-artifacts config set orca.wakeIdleAgents on`，由 daemon 把那一行发给它们。
+  会话在下一轮拿到评论。插件只能往终端里输入：Orca 聊天里的 agent 由 daemon 唤醒，那一行作为一条消息发进聊天，
+  需要 Orca 1.4.287 或更新的版本（`open-artifacts config set orca.wakeIdleAgents off` 关掉它）。
 - **侧边栏面板。** 当前工作区的 artifact（切到别的工作区时跟着换），按更新时间排列，有消息在等的会标出来。可以在 Orca 或系统浏览器里打开，
   也可以让它空闲的 agent 去读消息。daemon 没在运行时，面板可以启动它。工作区在另一台电脑上时，面板改为说明这一点（见
   [远程 Orca 服务器、SSH 和 WSL](#远程-orca-服务器ssh-和-wsl)）。
@@ -80,8 +80,8 @@ Node.js 进程里以你的用户权限运行，这样才能连上本机的 Open 
   这一行代替 profile 自己的 nudge（Codex 的 `codex queue`）。一个终端或聊天同一时间只跑一个 agent：换成另一个 agent 后，
   就不再为前一个往这里发，它的消息留在它的收件箱里，等它下一轮。几个聊天共用一个进程的 agent（Codex、Hermes）不知道
   自己在哪个聊天里，它们的消息也等下一轮。在服务器上，
-  `open-artifacts config set orca.wakeIdleAgents off` 关掉它（默认 `auto`：Orca 是服务器、或电脑没有屏幕时开；`on`：
-  哪里都开），`orca.wakeLine` 设定输入的那一行。
+  `open-artifacts config set orca.wakeIdleAgents off` 关掉它（默认 `auto`：聊天里都开，终端里 Orca 是服务器、或电脑
+  没有屏幕时开；`on`：哪里都开），`orca.wakeLine` 设定输入的那一行。
 - **作品库。** 在 Orca 浏览器里、服务器上的某个工作区中打开 daemon 的地址：`http://127.0.0.1:4800/`，4800 被占用时
   是下一个空闲端口。在服务器上运行 `open-artifacts daemon status` 会打印它（`url`）。
   `open-artifacts config set serverPort <端口>` 换一个端口，daemon 下次启动时生效。
@@ -91,7 +91,7 @@ Node.js 进程里以你的用户权限运行，这样才能连上本机的 Open 
 | 设置 | 默认 | 作用 |
 |---|---|---|
 | Open pages in Orca | 开 | 在 Orca 浏览器里显示页面；关：系统浏览器。 |
-| Wake idle agents | 开 | 页面消息在等一个已完成的 agent 时，往它的终端输入那一行。 |
+| Wake idle agents | 开 | 页面消息在等一个已完成的 agent 时，往它的终端输入那一行。聊天里的 agent 归 daemon 的 `orca.wakeIdleAgents` 管。 |
 | Wake line | `Open Artifacts: new messages from an artifact page are waiting. Handle them.` | 输入的那一行。一行可打印文字，最多 200 个字符。 |
 | Agents | `claude,codex,cursor,copilot,antigravity` | 插件负责的 Orca agent 种类。 |
 | Other agents | 关 | 也负责没有 Open Artifacts 插件的 agent（见下）。 |

@@ -268,6 +268,15 @@ describe('wakes', () => {
     assert.equal(o.sent.length, 0);
   });
 
+  it("a session in one of Orca's chats, which has no terminal: failed, so the daemon wakes it, and nothing is typed anywhere", async () => {
+    const { fake, o } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('antigravity', 'chat-1', null, 'done')] } });
+    await until(() => fake.sessions.has('antigravity:chat-1'));
+    assert.equal((await fake.wake({ session: 'chat-1', artifactId: 'a1', text: 'x' })).status, 'failed');
+    fake.emit({ type: 'wake/state', artifactId: 'a1', via: 'inbox' });
+    await pause(200);
+    assert.equal(o.sent.length, 0);
+  });
+
   it('a long wait is said once, in a notification and the status bar', async () => {
     const { fake, o, worker } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1', 'working')] } }, { timing: { overdueMs: 50 } });
     await until(() => fake.sessions.has('codex:thread-1'));

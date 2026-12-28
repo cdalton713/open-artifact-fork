@@ -2,7 +2,8 @@
  * Agents in Orca's chats (its own chat window, not a terminal), on an Orca server with a screen of its own. Orca gives
  * such an agent no pane (`ORCA_PANE_KEY`) but the chat's id (`ORCA_AGENT_SESSION_ID`), which `open-artifacts hook` sends
  * and the daemon keeps with the session: messages from a page and a finished background task wake the idle chat
- * (`orca agent send`), and its pages open in Orca, as for an agent in one of Orca's terminals.
+ * (`orca agent send`), and its pages open in Orca, as for an agent in one of Orca's terminals. In the Orca app on the
+ * person's own computer the chat is woken too: the Orca plugin there types into terminals only.
  */
 
 import { tempDir, until } from './helpers.ts';
@@ -30,6 +31,10 @@ const nudged: Array<{ target: SessionRef; artifactId?: string }> = [];
 /** What Orca says of the chat, and what it answers to `agent send`. */
 let chat: Record<string, unknown> = {};
 let sent: () => HostRunResult;
+/** What `orca status` says the Orca is. */
+let installMode = 'unsupported-headless-serve';
+/** Moves the clock past the ten minutes the daemon keeps that answer. */
+let skew = 0;
 const ok = (result: unknown): HostRunResult => ({ ok: true, stdout: JSON.stringify({ ok: true, result }) });
 
 before(async () => {
@@ -48,7 +53,7 @@ before(async () => {
       program: () => '/opt/orca',
       run: async (_command, args) => {
         runs.push(args);
-        if (args[0] === 'status') return ok({ app: { running: true }, runtime: { reachable: true, remoteUpdateSupport: { installMode: 'unsupported-headless-serve' } } });
+        if (args[0] === 'status') return ok({ app: { running: true }, runtime: { reachable: true, remoteUpdateSupport: { installMode } } });
         // A chat's row, as Orca 1.4.324 gives it: no `hasLivePty`, no `agentWait`.
         if (args[0] === 'worktree') {
           return ok({
@@ -66,6 +71,7 @@ before(async () => {
       },
       // The server has a virtual display.
       screen: () => true,
+      now: () => Date.now() + skew,
       timing: { firstMs: 20, maxMs: 60, settleMs: 0 },
     },
   });
@@ -76,6 +82,8 @@ after(() => daemon.close());
 
 beforeEach(() => {
   chat = {};
+  installMode = 'unsupported-headless-serve';
+  skew += 11 * 60_000;
   sent = () => ok({ status: 'accepted', receipt: { kind: 'chat', orcaSessionId: CHAT, delivery: 'admitted_submitted' } });
   for (const list of [runs, browsed, shown, nudged]) list.length = 0;
 });
@@ -134,6 +142,25 @@ test('orca chat: an agent page opens in Orca, not in the browser of a server tha
   assert.equal(opened.opened_in, 'orca');
   assert.deepEqual(shown, [{ workspace, url: opened.view_url }]);
   assert.deepEqual(browsed, []);
+});
+
+test('orca chat: in the Orca app on this computer the idle chat is woken as well, with no setting changed; an agent in a terminal is left to the plugin', async () => {
+  installMode = 'interactive';
+  await hook('chat-app', 'SessionStart');
+  await until(() => daemon.orcaKind.known() === 'desktop', 5000);
+  const id = await publish('App board', agent('chat-app'));
+  await ask(id, 'Make the title green');
+  await until(() => messages().length + nudged.length > 0, 5000);
+  assert.equal(nudged.length, 0, "the app's own nudge did not run");
+  assert.deepEqual(messages(), [['agent', 'send', '--id', `orca_session_id:${CHAT}`, '--text', DEFAULT_WAKE_LINE, '--json']]);
+  assert.match(await hook('chat-app', 'PreInvocation'), /Make the title green/);
+
+  await hook('terminal-app', 'SessionStart', { ORCA_PANE_KEY: PANE });
+  const other = await publish('Terminal board', agent('terminal-app'));
+  await ask(other, 'Make the title red');
+  await until(() => nudged.length > 0, 5000);
+  assert.equal(nudged[0]!.target.session, 'terminal-app');
+  assert.equal(messages().length, 1);
 });
 
 test('orca chat: the chat is kept with the session its hook names, passes to the one that has it next, and is dropped when the agent left Orca', async () => {
