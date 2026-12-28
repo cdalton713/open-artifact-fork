@@ -201,6 +201,44 @@ describe(TYPE, { skip: skip() }, () => {
     }
   });
 
+  // A page opened on a workbook only the agent has written in brings it to the person's locale. The agent's reads then
+  // gave `#REF!` for every named range, and for a range whose first row was deleted, though the values were right; and an
+  // agent told to send back what readCells gave would have written it.
+  it('formulas read the same once a person of another locale has opened the Sheet: names, ranges and separators', { ...T, skip: browserOff }, async () => {
+    const root = path.join(tmpDir('sheets-locale'), 'plan');
+    fs.mkdirSync(root, { recursive: true });
+    await ctx.cli.json(['update', root, edits(1, [
+      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Month', 'New'], ['Jan', 10], ['Feb', 20], ['Mar', 30]] },
+      { kind: 'setNamedRange', name: 'Growth', range: 'Sheet1!B2:B4' },
+      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'D1', rows: [['=SUM(Growth)'], ['=ROUND(SUM(B2:B4,1.5),1)']] },
+    ])]);
+    const formulas = async () => {
+      const { rows } = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'D1:D2' })]);
+      return Object.values(rows).map(([cell]) => cell.formula);
+    };
+    const written = ['=SUM(Growth)', '=ROUND(SUM(B2:B4,1.5),1)'];
+    assert.deepEqual(await formulas(), written);
+
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const german = await launch({ args: ['--lang=de-DE', '--accept-lang=de-DE'] });
+    try {
+      const page = await german.load(url, { ready: `${formulaBar}?.value === 'Month'`, settle: 300, ignore: [/\/favicon\.ico$/] });
+      try {
+        assert.ok(await until(async () => (await ctx.cli.json(['read', root])).locale === 'de-DE', 15000), "the page did not bring the Sheet to the person's locale");
+        assert.deepEqual(await formulas(), written);
+        const { revision } = await ctx.cli.json(['read', root]);
+        await ctx.cli.json(['update', root, edits(revision, [{ kind: 'deleteRows', sheet: 'Sheet1', rows: '2' }, { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'E2', rows: [['=ROUND(SUM(B2:B3,1.5),1)']] }])]);
+        const { rows } = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'D1:E2' })]);
+        assert.deepEqual([rows['1'][0].formula, rows['2'][1].formula], ['=SUM(Growth)', '=ROUND(SUM(B2:B3,1.5),1)']);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    } finally {
+      await german.close();
+    }
+  });
+
   it('a chart made with batch is drawn in its sandboxed frame on the open page', T, async () => {
     const code = "export default () => <sheet.Visualize data-component='costs' sources={{rows:{kind:'ref', ref:'input/rows', adapter:{kind:'cells'}}, chartSize:{kind:'data', data:[{width:320, height:200}]}}}>{({rows, chartSize}) => { const {width, height} = chartSize.at(0); const body = rows.slice(1).filter(r => typeof r.at(1).value === 'number'); const most = Math.max(1, ...body.map(r => r.at(1).value)); const band = width / Math.max(1, body.length); return <svg width='320' height='200' viewBox={`0 0 ${width} ${height}`} role='img' aria-label='Costs'>{body.map((r, i) => <Tooltip key={i} content={r.at(0).text} detail={r.at(1).text}><rect x={i * band + 4} y={height - height * r.at(1).value / most} width={band - 8} height={height * r.at(1).value / most} fill='var(--chart-categorical-1)'/></Tooltip>)}</svg>; }}</sheet.Visualize>;";
     const file = path.join(tmpDir('sheets-chart'), 'chart.json');

@@ -4,7 +4,6 @@
  */
 
 import { type Block, columnLetters, parseColumns, parseRange, parseRows } from './addresses.ts';
-import type { Lines } from './cells.ts';
 import { type EngineMessage, isObject } from './engine.ts';
 import { AgentError } from './errors.ts';
 
@@ -136,7 +135,7 @@ export function runsBetween(runs: Run[], from: number, to: number): Run[] {
 }
 
 /** One sheet as the calls see it: its row and column ids, where each id is. */
-export class SheetView implements Lines {
+export class SheetView {
   readonly contents: SheetContents;
   readonly rowIds: string[];
   readonly columnIds: string[];

@@ -66,6 +66,11 @@ enum Request {
         #[serde(default)]
         locale: LocaleIn,
     },
+    ReadFormulaTextFromLocale {
+        text: String,
+        #[serde(default)]
+        locale: LocaleIn,
+    },
     ReadKindOfPattern {
         pattern: String,
     },
@@ -191,6 +196,9 @@ pub fn answer_utility_request_json(request: &str) -> String {
         }
         Request::ReadFormulaTextInLocale { text, locale } => {
             json!({"kind": "formulaTextInLocale", "text": formula_text::in_locale(&text, locale.0)}).to_string()
+        }
+        Request::ReadFormulaTextFromLocale { text, locale } => {
+            json!({"kind": "formulaTextFromLocale", "text": crate::typing::from_locale(&text, locale.0)}).to_string()
         }
         Request::ReadTextsUnderAColumnReading { reading, texts, locale } => {
             column_readings::texts_under_a_column_reading_json(&reading, &texts, locale.0)

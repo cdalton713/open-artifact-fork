@@ -177,6 +177,18 @@ describe('the log', () => {
     assert.deepEqual(read(site.files).edits.at(-1)!.ops, [set(r(2), c(2), 1250)]);
   });
 
+  for (const locale of ['en-US', 'de-DE']) {
+    test(`a formula set two ways is told as each side wrote it, named ranges by name (${locale})`, () => {
+      const base = budget();
+      const sum = (rest: string): Op => ({ kind: 'setCells', sheetId: S, cells: [{ r: r(5), c: c(2), input: { kind: 'formula', formula: { textBetweenReferences: ['=SUM(', rest], references: [{ kind: 'namedRange', namedRangeId: 'nrg_aaaaaaaa.1' }] } } }] });
+      base.edit({ kind: 'setNamedRanges', namedRanges: [{ namedRangeId: 'nrg_aaaaaaaa.1', namedRange: { name: 'Costs', cells: { kind: 'range', sheetId: S, ...corners(2, 2, 3, 2) } } }] }, { kind: 'setLocale', locale }, sum(')'));
+      const three = sides(base);
+      three.mine.edit(sum(',1.5)'));
+      three.site.edit(sum(')*2'));
+      assert.deepEqual(merge(three).conflicts.map(({ words }) => words), [{ base: '=SUM(Costs)', mine: '=SUM(Costs,1.5)', site: '=SUM(Costs)*2' }]);
+    });
+  }
+
   test('the same value on both sides, or one side’s set back to what it was, is no conflict', () => {
     const three = sides();
     three.mine.edit(set(r(2), c(2), 9), set(r(3), c(2), 5)).edit(set(r(3), c(2), 300));
