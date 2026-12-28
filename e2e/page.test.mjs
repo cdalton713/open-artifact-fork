@@ -682,7 +682,8 @@ describe('page comment places', { skip: skip() }, () => {
     const saved = await until(() => threadWith('Keyboard placement'));
     assert.equal(saved?.location.target.id, 'hero');
     assert.equal(threads().filter(t => t.messages.some(m => m.text === 'Keyboard placement')).length, 1);
-    assert.ok(await until(() => inShell(`${deep('[data-comment-card]')}.some(c => c.textContent.includes('Keyboard placement'))`)));
+    // With its number, the post has come back; a card closed before that opens again.
+    assert.ok(await until(() => inShell(`${deep('[data-comment-card]')}.some(c => c.textContent.includes('Keyboard placement') && c.textContent.includes('#${saved.n}'))`)), `the card does not say #${saved.n}`);
     await closeCard();
     await setComments(false);
     assert.ok(await until(() => inPage("getComputedStyle(document.documentElement).cursor === 'help'")));

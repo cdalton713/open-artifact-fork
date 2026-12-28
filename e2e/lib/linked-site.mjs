@@ -20,7 +20,7 @@ const IGNORE = [/favicon\.ico/, /fonts\.g/];
 
 /**
  * A TCP relay on `port` in front of `target`, both on 127.0.0.1. `requests` lists the Link routes asked through it
- * (`manifest`, `files`, `events`…), oldest first, and `paths` the path of every request, a page's included; `streams()`
+ * (`manifest`, `files`, `events`…; `artifacts?sharing=1` asks what is shared), oldest first, and `paths` the path of every request, a page's included; `streams()`
  * counts the event streams of computers open now. `cut()` closes every
  * connection and refuses new ones; `mend()` ends that. `loseAnswer(route)`: the next request of that route reaches the
  * site and is done there, and its connection ends before the answer comes back; resolves when that has happened.
@@ -50,8 +50,8 @@ async function startRelay(port, target) {
     }
     client.on('data', chunk => {
       for (const [, asked] of chunk.toString('latin1').matchAll(/(?:GET|POST|PUT|DELETE) (\/[^\s?]*)[^\r\n]* HTTP\/1\.1\r\n/g)) paths.push(asked);
-      for (const [, route] of chunk.toString('latin1').matchAll(/(?:^|\r\n|\n)?(?:GET|POST|PUT|DELETE) \/api\/open-artifacts\.link\.(\w+)[^\r\n]* HTTP\/1\.1\r\n/g)) {
-        requests.push(route);
+      for (const [, route, sharing = ''] of chunk.toString('latin1').matchAll(/(?:^|\r\n|\n)?(?:GET|POST|PUT|DELETE) \/api\/open-artifacts\.link\.(\w+)(\?sharing=1)?[^\r\n]* HTTP\/1\.1\r\n/g)) {
+        requests.push(route + sharing);
         if (route === 'events') streams.add(client);
         if (losing?.route !== route) continue;
         const { lost } = losing;

@@ -141,7 +141,8 @@ export function localCopyCases(it, ctx) {
     const had = site.relay.requests.length;
     const nothing = await synced(laptop, id);
     assert.deepEqual([nothing.sent, nothing.received, nothing.merged], [[], [], []]);
-    assert.deepEqual(site.relay.requests.slice(had), ['changes'], 'a sync with nothing new costs more than one request');
+    // Not the sync's own: a view of an artifact asks what is shared when the last answer is more than 15 seconds old.
+    assert.deepEqual(site.relay.requests.slice(had).filter(route => route !== 'artifacts?sharing=1'), ['changes'], 'a sync with nothing new costs more than one request');
 
     assert.deepEqual((await synced(desk, id)).sent, [slide('boarding')]);
     assert.deepEqual((await synced(laptop, id)).received, [slide('boarding')]);

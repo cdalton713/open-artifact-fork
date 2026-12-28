@@ -8488,6 +8488,8 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
       const a = await fresh();
       const b = await fresh();
       try {
+        // Opened first, it is behind the other: a tab that is not shown draws nothing, and the mouse waits for that.
+        await a.cdp('Page.bringToFront');
         await pick(a, 'mk');
         await a.press('ArrowRight', { shift: true });
         assert.ok(await b.waitFor(`${bench}.elements(['mk'])[0]?.x === 10`, 10000), 'the other tab sees the nudge');

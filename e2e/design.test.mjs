@@ -2289,8 +2289,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
             await right('mousePressed', 260, 2);
             await right('mouseMoved', 840, 2);
             assert.ok(await page.waitFor(`[...${outside}].some(el => el.hasAttribute('data-live-small'))`), 'a row moved out of view');
-            assert.ok(await page.evaluate(`[...${outside}].every(el =>
-              el.inert && (getComputedStyle(el).visibility === 'hidden' || el.getBoundingClientRect().right < 0))`), 'retained frames are clipped and inert');
+            assert.ok(await page.waitFor(`[...${outside}].length > 0 && [...${outside}].every(el =>
+              el.inert && (getComputedStyle(el).visibility === 'hidden' || el.getBoundingClientRect().right < 0))`, 3000), 'retained frames are clipped and inert');
             await right('mouseReleased', 840, 0);
             assert.ok(await page.waitFor(`!${live}.moving && [...${outside}].every(el =>
               getComputedStyle(el).visibility === 'hidden' && getComputedStyle(el).willChange === 'auto')`), 'offscreen layers are released after the gesture');

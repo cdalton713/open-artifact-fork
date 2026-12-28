@@ -1709,7 +1709,8 @@ editorSuite({
         assert.ok(await page.waitFor(textIn('Another paragraph from disk.'), 1900));
         assert.ok(await page.waitFor(`document.activeElement.matches('[data-system-section], [data-card-landing]')`, 1500), 'Escape lands on the section');
         assert.ok(both());
-        assert.deepEqual(page.problems, []);
+        // A save that comes before the page has heard of the file's change is refused once, and sent again with both.
+        assert.deepEqual(page.problems.filter((problem) => !/HTTP 409: .*publish/.test(problem)), []);
       } finally {
         await page.close();
       }

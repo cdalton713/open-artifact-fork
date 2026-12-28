@@ -1353,7 +1353,8 @@ describe(`${TYPE} in a browser`, { skip: skip() || browserSkip }, () => {
       await page.press('s', mod);
       assert.ok(await until(() => saved().includes('</a> again</p>'), 8500));
       assert.doesNotMatch(saved(), /contenteditable|data-dash-(?:ibeam|words|lift)/);
-      await see(`document.activeElement === ${morning} && !document.querySelector('[aria-busy=true]')`);
+      // While it saves, the page takes no undo; its button says so.
+      await see(`document.activeElement === ${morning} && (button => button && !button.disabled && button.getAttribute('aria-disabled') !== 'true')(${buttonNamed('Undo')})`);
       await page.press('z', mod);
       await see(`!${morning}.textContent.includes('again') && !!${morning}.querySelector('a')`);
       await page.press('z', { ...mod, shift: true });
