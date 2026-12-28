@@ -389,6 +389,14 @@ describe('drawings in a document', () => {
     assert.throws(() => setVisualText(input, 'missing', 'Other'), /No label/);
   });
 
+  it('keeps hover words inside their part, and both names of a computed label', () => {
+    const input = draw(`<g data-anchor="mau-1"><title>January: 8.2</title><circle cx="5" cy="5" r="3" fill="#888"/></g>
+      <text data-text-id="share" data-anchor="share-of-visitors" x="2" y="30">25% of visitors</text>`);
+    const { svg } = renderVisual(input);
+    assert.match(svg, /<g data-anchor="mau-1"><title>January: 8.2<\/title><circle/);
+    assert.match(svg, /<text data-text-id="share" data-anchor="share-of-visitors" x="2" y="30">25% of visitors<\/text>/);
+  });
+
   it('refuses active elements, style, external URLs, invalid markup and ambiguous labels', () => {
     for (const snippet of [
       '<script>run()</script>',

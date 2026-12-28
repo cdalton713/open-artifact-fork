@@ -1,9 +1,13 @@
 import { renderVisual, standaloneSvg } from '@openartifactsai/docs-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { isComposingKey, toast } from '@openartifactsai/ui';
 import { uiText } from '@openartifactsai/ui/language';
 import type { Node as PMNode } from 'prosemirror-model';
 import { NodeSelection, Plugin } from 'prosemirror-state';
 import type { Decoration, EditorView, NodeView } from 'prosemirror-view';
+import { create } from 'zustand';
 import { createStore } from 'zustand/vanilla';
+import { docClient } from '../app/doc-client.ts';
 import { displayOf, useDocs } from '../app/store.ts';
 import { docComments, setActive } from '../comments/store.ts';
 import { currentView } from '../editor/format.ts';
@@ -31,6 +35,46 @@ export interface DrawnPicture {
 
 let serial = 0;
 const partSelector = '[data-text-id], [data-row][data-column], [data-anchor]';
+/**
+ * Words the person may rewrite. A label that also carries data-anchor is worked out from data: it takes comments only,
+ * and keeps its data-text-id so that a runtime from before this rule can still draw it.
+ */
+const OWN_WORDS = '[data-text-id]:not([data-anchor])';
+
+/** The part of a drawing the pointer rests on, for the button that comments on it. */
+export const useVisualHover = create<{ drawing: VisualView | null; element: Element | null; held: boolean }>(() => ({ drawing: null, element: null, held: false }));
+
+/** How long the pointer rests on another part, or stays away, before that button moves or goes. */
+const HOVER_MOVE_MS = 180;
+const HOVER_LEAVE_MS = 350;
+
+/**
+ * A drawing's <title> words become its hover words: the browser's own tooltip comes late and would say them twice. A
+ * native chart says each mark's category and value in its aria-label.
+ */
+function takeHoverWords(root: SVGSVGElement): void {
+  for (const title of [...root.querySelectorAll('title')]) {
+    const part = title.parentElement;
+    const words = title.textContent?.trim();
+    if (part && part !== (root as Element) && words) {
+      part.setAttribute('data-tip', words);
+      if (!part.hasAttribute('aria-label')) part.setAttribute('aria-label', words);
+    }
+    title.remove();
+  }
+  for (const mark of root.querySelectorAll('[data-row][aria-label]:not(text)')) mark.setAttribute('data-tip', mark.getAttribute('aria-label')!);
+}
+
+/** What a comment on a part quotes: its hover words, else its own words, else its name. */
+function partWords(element: Element, part: VisualPart, visual: unknown): string {
+  const said = element.closest('[data-tip]')?.getAttribute('data-tip');
+  if (said && !('text' in part) && !element.matches('text')) return said;
+  const words = [...(element.matches('text') ? [element] : element.querySelectorAll('text'))]
+    .map(text => text.textContent?.trim())
+    .filter(Boolean)
+    .join(' ');
+  return words && (words.length <= 60 || 'text' in part) ? words : visualPartName(part, visual);
+}
 
 function partOf(element: Element): VisualPart | undefined {
   const row = element.getAttribute('data-row');
@@ -70,6 +114,7 @@ function draw(item: Publication): SVGSVGElement | HTMLImageElement {
     }
   }
   root.setAttribute('aria-label', item.description || result.title);
+  takeHoverWords(root);
   return document.importNode(root, true);
 }
 
@@ -98,6 +143,19 @@ export class VisualView implements NodeView {
   readonly store = createStore<Drawing>(() => ({ title: uiText('Widget'), item: null }));
   private readonly frame = document.createElement('div');
   private readonly caption = document.createElement('textarea');
+  /** The rings around the part the pointer is on and the one picked, the hover words, and a label being rewritten. */
+  private readonly hoverRing = document.createElement('div');
+  private readonly pickRing = document.createElement('div');
+  private readonly tip = document.createElement('div');
+  private words: HTMLInputElement | null = null;
+  private hovered: Element | null = null;
+  private picked: Element | null = null;
+  private hoverTimer = 0;
+  /** A page scrolled under a resting pointer leaves the hover words over the wrong place. */
+  private readonly hideTip = () => { this.tip.hidden = true; };
+  private readonly canRewrite: () => boolean;
+  private readonly view: EditorView;
+  private getPos: () => number | undefined = () => undefined;
   private readonly stop: () => void;
   private node: PMNode;
   private request = 0;
@@ -106,6 +164,7 @@ export class VisualView implements NodeView {
 
   constructor(node: PMNode, view: EditorView, getPos: () => number | undefined, decorations: readonly Decoration[]) {
     this.node = node;
+    this.view = view;
     this.deletedPreview = !!view.dom.closest('[data-testid="deleted-tab-preview"]');
     const preview = view.dom.closest<HTMLElement>('[data-visual-tab]')?.dataset;
     const atRev = Number(preview?.visualBefore && blockDropped(decorations) ? preview.visualBefore : preview?.visualRev);
@@ -121,6 +180,7 @@ export class VisualView implements NodeView {
     caption.setAttribute('aria-label', uiText('Chart caption'));
     const canEdit = () => !view.isDestroyed && view === currentView() && view.editable && useDocs.getState().writable &&
       !this.node.attrs.suggestId && !suggestingNow();
+    this.canRewrite = canEdit;
     caption.onfocus = () => { caption.readOnly = !canEdit(); };
     caption.oninput = () => {
       const pos = canEdit() ? getPos() : undefined;
@@ -134,7 +194,19 @@ export class VisualView implements NodeView {
       view.dispatch(view.state.tr.setNodeAttribute(pos, 'data', data));
     };
     caption.onblur = () => { caption.hidden = !caption.value; };
-    this.dom.append(this.frame, caption);
+    this.hoverRing.className = 'doc-visual-ring doc-visual-ring-hover';
+    this.pickRing.className = 'doc-visual-ring doc-visual-ring-picked';
+    this.tip.className = 'doc-visual-tip';
+    this.hoverRing.hidden = this.pickRing.hidden = this.tip.hidden = true;
+    this.hoverRing.setAttribute('aria-hidden', 'true');
+    this.pickRing.setAttribute('aria-hidden', 'true');
+    this.tip.setAttribute('role', 'tooltip');
+    this.dom.append(this.frame, caption, this.hoverRing, this.pickRing, this.tip);
+    const moved = new ResizeObserver(() => this.settle());
+    moved.observe(this.dom);
+    this.frame.onscroll = () => this.settle();
+    this.dom.onpointermove = event => this.point(event);
+    this.dom.onpointerleave = () => this.unpoint();
     views.set(this.dom, this);
     this.update(node);
     const stopProject = useDocs.subscribe((state, before) => {
@@ -142,35 +214,197 @@ export class VisualView implements NodeView {
       if (state.comments !== before.comments) this.highlight();
     });
     const stopThreads = docComments.store.subscribe(() => this.highlight());
-    this.stop = () => { stopProject(); stopThreads(); };
+    this.stop = () => { stopProject(); stopThreads(); moved.disconnect(); };
     this.dom.onmousedown = event => {
-      if (event.target !== caption && view === currentView() && event.button === 0) event.preventDefault();
+      if (event.target !== caption && event.target !== this.words && view === currentView() && event.button === 0) event.preventDefault();
     };
     this.dom.onclick = event => {
-      if (event.target === caption || view !== currentView() || view.isDestroyed) return;
-      const pos = getPos();
-      if (pos === undefined) return;
+      if (event.target === caption || event.target === this.words || view !== currentView() || view.isDestroyed) return;
       const target = event.target instanceof Element ? event.target.closest(partSelector) : null;
-      this.choose(target);
-      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
-      if (view.editable) view.focus();
-      const part = this.store.getState().part;
-      const match = docComments.store.getState().threads.find(thread => {
-        if (thread.status === 'resolved') return false;
-        const anchor = docComments.anchorOf(thread);
-        return anchor.kind === 'block' && anchor.tab === useDocs.getState().activeTab && anchor.block === this.node.attrs.bid && JSON.stringify(anchor.visual) === JSON.stringify(part);
-      });
-      if (useDocs.getState().comments !== 'hidden') setActive(match?.id ?? null);
+      // The button left over another part goes with the click, also when no pointer move came before it.
+      window.clearTimeout(this.hoverTimer);
+      if (useVisualHover.getState().element !== target) useVisualHover.setState({ drawing: null, element: null });
+      if (!this.pick(target)) return;
+      // A label of the person's own words is rewritten where it stands.
+      if (target?.matches(OWN_WORDS) && !event.shiftKey && !event.metaKey && !event.ctrlKey) this.editWords(target);
     };
+    this.getPos = getPos;
     void this.load();
+  }
+
+  /** Selects the widget with `target` picked (none: the whole widget), showing the thread already on it. */
+  pick(target: Element | null): boolean {
+    const { view } = this;
+    const pos = this.getPos();
+    if (pos === undefined || view.isDestroyed) return false;
+    this.choose(target);
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)));
+    if (view.editable) view.focus();
+    const part = this.store.getState().part;
+    const match = docComments.store.getState().threads.find(thread => {
+      if (thread.status === 'resolved') return false;
+      const anchor = docComments.anchorOf(thread);
+      return anchor.kind === 'block' && anchor.tab === useDocs.getState().activeTab && anchor.block === this.node.attrs.bid && JSON.stringify(anchor.visual) === JSON.stringify(part);
+    });
+    if (useDocs.getState().comments !== 'hidden') setActive(match?.id ?? null);
+    return true;
   }
 
   private choose(target: Element | null): void {
     const part = target ? partOf(target) : undefined;
     const { item } = this.store.getState();
-    const label = part && 'text' in part ? target?.textContent ?? '' : part ? visualPartName(part, item?.visual) : undefined;
-    this.store.setState({ part, label });
+    this.store.setState({ part, label: target && part ? partWords(target, part, item?.visual) : undefined });
     this.highlight();
+  }
+
+  /** The picked part as it is drawn now. */
+  get pickedElement(): Element | null {
+    return findPart(this.frame, this.store.getState().part);
+  }
+
+  /** Lays a ring around `element`, in this drawing's own coordinates (a zoomed page scales both). */
+  private ring(ring: HTMLElement, element: Element | null): void {
+    // A label being rewritten has its own box round it.
+    ring.hidden = !element?.isConnected || !this.dom.isConnected || element.hasAttribute('data-rewriting');
+    if (!element || ring.hidden) return;
+    const box = this.dom.getBoundingClientRect();
+    const at = element.getBoundingClientRect();
+    const zoom = box.width / this.dom.offsetWidth || 1;
+    const pad = 3;
+    // On a narrow page the drawing scrolls in its frame: no ring for a part that has scrolled out of it.
+    const frame = this.frame.getBoundingClientRect();
+    if (at.right < frame.left || at.left > frame.right) return void (ring.hidden = true);
+    ring.toggleAttribute('data-words', element.matches(OWN_WORDS));
+    ring.style.left = `${(at.left - box.left) / zoom - pad}px`;
+    ring.style.top = `${(at.top - box.top) / zoom - pad}px`;
+    ring.style.width = `${at.width / zoom + pad * 2}px`;
+    ring.style.height = `${at.height / zoom + pad * 2}px`;
+  }
+
+  /** Puts the rings back after the drawing moved in its frame or changed size. */
+  private settle(): void {
+    this.ring(this.pickRing, this.picked);
+    this.ring(this.hoverRing, this.hovered === this.picked ? null : this.hovered);
+  }
+
+  private point(event: PointerEvent): void {
+    if (event.pointerType === 'touch' || !(event.target instanceof Element) || !this.frame.contains(event.target)) return;
+    const found = event.target.closest(partSelector);
+    const part = found && this.frame.contains(found) ? found : null;
+    this.hovered = part;
+    this.ring(this.hoverRing, part === this.picked ? null : part);
+    if (part?.matches(OWN_WORDS) && this.canRewrite()) this.dom.dataset.pointing = 'words';
+    else if (part) this.dom.dataset.pointing = 'part';
+    else delete this.dom.dataset.pointing;
+
+    const said = event.target.closest('[data-tip]')?.getAttribute('data-tip');
+    this.tip.hidden = !said || !!this.words;
+    if (said && !this.words) {
+      this.tip.textContent = said;
+      window.addEventListener('scroll', this.hideTip, { capture: true, once: true, passive: true });
+      const box = this.dom.getBoundingClientRect();
+      const zoom = box.width / this.dom.offsetWidth || 1;
+      const half = this.tip.offsetWidth / 2;
+      const x = (event.clientX - box.left) / zoom;
+      this.tip.style.left = `${Math.min(Math.max(x, half), Math.max(half, this.dom.offsetWidth - half))}px`;
+      // Under the pointer, clear of the button above the part; over it when the picked part's own buttons are under it.
+      const bar = this.dom.closest('.doc-page')?.querySelector('[data-visual-bar][data-on-part]')?.getBoundingClientRect();
+      const over = !!bar && part === this.picked && bar.top > event.clientY;
+      this.tip.toggleAttribute('data-over', over);
+      this.tip.style.top = `${(event.clientY - box.top) / zoom + (over ? -12 : 20)}px`;
+    }
+
+    if (!part) return;
+    const hover = useVisualHover.getState();
+    window.clearTimeout(this.hoverTimer);
+    if (hover.element === part) return;
+    const show = () => useVisualHover.setState({ drawing: this, element: part });
+    if (hover.drawing === this && hover.element?.isConnected) this.hoverTimer = window.setTimeout(show, HOVER_MOVE_MS);
+    else show();
+  }
+
+  private unpoint(): void {
+    this.hovered = null;
+    this.hoverRing.hidden = this.tip.hidden = true;
+    delete this.dom.dataset.pointing;
+    this.leaveHover();
+  }
+
+  /** Lets the hover button go, unless the pointer has reached it. */
+  leaveHover(): void {
+    window.clearTimeout(this.hoverTimer);
+    this.hoverTimer = window.setTimeout(() => {
+      const hover = useVisualHover.getState();
+      if (hover.drawing === this && !hover.held) useVisualHover.setState({ drawing: null, element: null });
+    }, HOVER_LEAVE_MS);
+  }
+
+  /**
+   * Rewrites one of the drawing's own labels in a box laid over it, saved on Enter or on leaving it. False when this
+   * reader may not, or the part is not such a label.
+   */
+  editWords(element: Element | null = this.pickedElement): boolean {
+    const id = element?.matches(OWN_WORDS) ? element.getAttribute('data-text-id') : null;
+    const { item } = this.store.getState();
+    if (!element || !id || !item || item.visual == null || this.words || !this.canRewrite()) return false;
+    const input = document.createElement('input');
+    input.className = 'doc-visual-words';
+    input.setAttribute('aria-label', uiText('Label text'));
+    input.maxLength = 1024;
+    const before = element.textContent ?? '';
+    input.value = before;
+
+    const box = this.dom.getBoundingClientRect();
+    const zoom = box.width / this.dom.offsetWidth || 1;
+    const at = element.getBoundingClientRect();
+    const svg = element.closest('svg');
+    const drawn = svg?.viewBox.baseVal.width ? svg.getBoundingClientRect().width / svg.viewBox.baseVal.width / zoom : 1;
+    const style = getComputedStyle(element);
+    const along = style.textAnchor === 'middle' ? 0.5 : style.textAnchor === 'end' ? 1 : 0;
+    input.style.fontFamily = style.fontFamily;
+    input.style.fontWeight = style.fontWeight;
+    input.style.fontSize = `${Number.parseFloat(style.fontSize) * drawn}px`;
+    input.style.left = `${(at.left - box.left + at.width * along) / zoom}px`;
+    input.style.top = `${(at.top - box.top + at.height / 2) / zoom}px`;
+    input.style.transform = `translate(${-along * 100}%, -50%)`;
+    input.style.textAlign = along === 0.5 ? 'center' : along === 1 ? 'right' : 'left';
+
+    let done = false;
+    const finish = async (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const value = input.value;
+      this.words = null;
+      input.remove();
+      element.removeAttribute('data-rewriting');
+      this.settle();
+      if (!keep || !value.trim() || value === before) return;
+      element.textContent = value;
+      try {
+        await docClient().call({ member: { verb: 'update', ref: { object: 'node', id: item.id }, engine: 'widget', payload: { kind: 'text', id, value, basePub: item.pub } } });
+        announce(uiText('Label updated'));
+      } catch (reason) {
+        element.textContent = before;
+        toast.add({ title: reason instanceof Error ? reason.message : uiText('Couldn’t update the label.') });
+      }
+      void this.load();
+    };
+    input.onkeydown = event => {
+      event.stopPropagation();
+      if (isComposingKey(event) || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+      event.preventDefault();
+      void finish(event.key === 'Enter');
+      this.view.focus();
+    };
+    input.onblur = () => void finish(true);
+    this.words = input;
+    this.tip.hidden = true;
+    element.setAttribute('data-rewriting', '');
+    this.settle();
+    this.dom.append(input);
+    input.focus({ preventScroll: true });
+    input.select();
+    return true;
   }
 
   private highlight(): void {
@@ -179,7 +413,9 @@ export class VisualView implements NodeView {
     const thread = active && useDocs.getState().comments !== 'hidden' ? threads.find(t => t.id === active) : null;
     const anchor = thread && docComments.anchorOf(thread);
     const part = anchor?.kind === 'block' && anchor.tab === useDocs.getState().activeTab && anchor.block === this.node.attrs.bid ? anchor.visual : this.store.getState().part;
-    findPart(this.frame, part)?.setAttribute('data-pointed', '');
+    this.picked = findPart(this.frame, part);
+    this.picked?.setAttribute('data-pointed', '');
+    this.settle();
   }
 
   async load(): Promise<void> {
@@ -202,6 +438,9 @@ export class VisualView implements NodeView {
       }
       const content = draw(item);
       this.frame.replaceChildren(content);
+      this.hovered = null;
+      this.tip.hidden = true;
+      if (useVisualHover.getState().drawing === this) useVisualHover.setState({ drawing: null, element: null });
       this.frame.style.setProperty('--visual-width', `${naturalWidth(content)}px`);
       const title = content instanceof HTMLImageElement ? content.alt : content.getAttribute('aria-label');
       this.store.setState({ title: title || uiText('Widget'), item });
@@ -280,7 +519,7 @@ export class VisualView implements NodeView {
   ignoreMutation(): boolean { return true; }
 
   stopEvent(event: Event): boolean {
-    return event.target === this.caption || event.type === 'mousedown' || event.type === 'click';
+    return event.target === this.caption || event.target === this.words || event.type === 'mousedown' || event.type === 'click';
   }
 
   selectNode(): void { this.dom.classList.add('doc-selected'); }
@@ -291,6 +530,9 @@ export class VisualView implements NodeView {
   }
   destroy(): void {
     this.request++;
+    window.clearTimeout(this.hoverTimer);
+    window.removeEventListener('scroll', this.hideTip, { capture: true });
+    if (useVisualHover.getState().drawing === this) useVisualHover.setState({ drawing: null, element: null, held: false });
     views.delete(this.dom);
     this.stop();
   }
@@ -303,6 +545,8 @@ export function visualKeys(): Plugin {
         if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
         const { selection } = view.state;
         if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'embed') return false;
+        const dom = view.nodeDOM(selection.from);
+        if (dom instanceof HTMLElement && views.get(dom)?.editWords()) return true;
         const button = view.dom.ownerDocument.querySelector<HTMLButtonElement>('[data-visual-bar] button:not(:disabled)');
         button?.focus();
         return !!button;

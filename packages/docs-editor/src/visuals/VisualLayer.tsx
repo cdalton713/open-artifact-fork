@@ -1,13 +1,13 @@
 import { announce } from '@openartifactsai/editor-kit';
 import { Card, ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu, TipButton, useExportAllowed } from '@openartifactsai/editor-kit/react';
-import { Button, Dialog, isComposingKey, toast } from '@openartifactsai/ui';
+import { isComposingKey, toast } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
-import { AlignCenter, AlignLeft, AlignRight, Copy, Download, Maximize2, MessageSquare, MoreHorizontal, Pencil, Sparkles, Table2, Trash2 } from 'lucide-react';
+import { AlignLeft, Copy, Download, Maximize2, MessageSquare, MoreHorizontal, Sparkles, Table2, Trash2 } from 'lucide-react';
 import { NodeSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { Fragment, type PointerEvent as ReactPointerEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { docClient } from '../app/doc-client.ts';
+import { createStore } from 'zustand/vanilla';
 import { type SelectionActionKey, useSelectionActions } from '../app/selection-actions.ts';
 import { maybeSession, session } from '../app/session.ts';
 import { getDocs, useDocs } from '../app/store.ts';
@@ -29,58 +29,7 @@ import { changeButtonLabel, visualKindOf } from './visual-change.ts';
 import { type Publication, WIDE_WIDGET, isWide } from './model.ts';
 import { type WidgetNoun, widgetNoun } from './noun.ts';
 import { canCopyImages, copyWidgetPicture, downloadWidgetPicture } from './picture.ts';
-import { type VisualView, views } from './view.ts';
-
-interface Label {
-  id: string;
-  text: string;
-  item: Publication;
-}
-
-function EditLabel({ label, close, refresh, writable }: { label: Label; close: () => void; refresh: () => void; writable: boolean }): ReactNode {
-  const [value, setValue] = useState(label.text);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const allowed = writable && !busy && value.trim() && value !== label.text;
-  const save = async () => {
-    if (!allowed) return;
-    setBusy(true);
-    try {
-      await docClient().call({
-        member: {
-          verb: 'update', ref: { object: 'node', id: label.item.id }, engine: 'widget',
-          payload: { kind: 'text', id: label.id, value, basePub: label.item.pub },
-        },
-      });
-      refresh();
-      announce(uiText('Label updated'));
-      close();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : uiText('Couldn’t update the label.'));
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog open title={uiText('Edit text')} description={uiText('Change this label wherever the chart or diagram appears.')} onOpenChange={open => { if (!open) close(); }}
-      footer={<>
-        <Button onClick={close}>{uiText('Cancel')}</Button>
-        <Button variant="primary" disabled={!allowed} onClick={() => void save()}>{uiText('Save')}</Button>
-      </>}>
-      <input autoFocus aria-label={uiText('Label text')} value={value} disabled={busy} maxLength={1024}
-        className="block w-full rounded-control border border-line bg-surface-2 px-2 py-1.5 text-sm text-fg outline-none focus:border-accent"
-        onFocus={event => event.currentTarget.select()}
-        onChange={event => setValue(event.target.value)}
-        onKeyDown={event => {
-          if (event.key !== 'Enter' || isComposingKey(event.nativeEvent)) return;
-          event.preventDefault();
-          void save();
-        }} />
-      {error && <p className="mt-2 text-sm text-danger" role="alert">{error}</p>}
-    </Dialog>
-  );
-}
-
-const icons = { left: AlignLeft, center: AlignCenter, right: AlignRight };
+import { type VisualView, useVisualHover, views } from './view.ts';
 
 const MIN_EMBED_WIDTH = 160;
 const MAX_EMBED_WIDTH = WIDE_WIDGET;
@@ -172,6 +121,8 @@ interface WidgetMenuProps {
   editData: (() => void) | null;
   /** Sizes, for someone editing the text. */
   size: { at: ImageSize | null; wide: boolean; set: (width: ImageSize) => void; toggleWide: () => void } | null;
+  /** Where it sits in the column, for someone editing the text. */
+  align: { at: string; set: (value: string, words: string) => void } | null;
   /** Deletes the widget, for someone who may change the text. */
   remove: (() => void) | null;
   /** Called before an item runs; `keepTrigger` is true only for in-place actions that leave focus to the trigger. */
@@ -182,7 +133,7 @@ interface WidgetMenuProps {
  * The widget's menu, from its More actions button or its dots: Comment and React; Edit data and the picture of it;
  * its size; Delete.
  */
-function WidgetMenuItems({ drawing, noun, anchor, editData, size, remove, onPick }: WidgetMenuProps): ReactNode {
+function WidgetMenuItems({ drawing, noun, anchor, editData, size, align, remove, onPick }: WidgetMenuProps): ReactNode {
   const actions = useSelectionActions(each => each.actions);
   const allowed = useExportAllowed(session().downloads);
   useStore(drawing.store);
@@ -225,7 +176,12 @@ function WidgetMenuItems({ drawing, noun, anchor, editData, size, remove, onPick
             ))}
           </ChromeSubmenu>,
           <ChromeMenuItem key="wide" checked={size.wide} onSelect={() => { onPick?.(false); size.toggleWide(); }}>{uiText('Full page width')}</ChromeMenuItem>,
-        ]
+          align && (
+            <ChromeSubmenu key="align" label={uiText('Align')} icon={<AlignLeft className="size-4" />} mark="data-visual-bar">
+              {IMAGE_ALIGNS.map(row => <ChromeMenuItem key={row.value} checked={align.at === row.value} onSelect={() => { onPick?.(false); align.set(row.value, row.label); }}>{row.label}</ChromeMenuItem>)}
+            </ChromeSubmenu>
+          ),
+        ].filter(Boolean)
       : [],
     remove ? [<ChromeMenuItem key="delete" danger icon={<Trash2 className="size-4" />} onSelect={() => { onPick?.(false); remove(); }}>{noun === 'chart' ? uiText('Delete chart') : uiText('Delete widget')}</ChromeMenuItem>] : [],
   ];
@@ -237,25 +193,101 @@ function WidgetMenuItems({ drawing, noun, anchor, editData, size, remove, onPick
   ));
 }
 
+/** How far a floating button stands from its part: close by, or further out to clear the words beside it. */
+const PART_GAPS = [8, 28];
+
+/** The first of `tops` where a box of `size` at `left` covers none of the drawing's words, else the one covering least. */
+function clearSpot(drawing: VisualView, part: Element, left: number, tops: number[], size: { width: number; height: number }): number {
+  const words = [...drawing.dom.querySelectorAll('svg text')].filter(text => !part.contains(text)).map(text => text.getBoundingClientRect());
+  const covered = (top: number) => words.reduce((sum, box) =>
+    sum + Math.max(0, Math.min(box.right, left + size.width) - Math.max(box.left, left)) * Math.max(0, Math.min(box.bottom, top + size.height) - Math.max(box.top, top)), 0);
+  return tops.reduce((best, top) => (covered(top) < covered(best) ? top : best));
+}
+
+/** Measures again when the drawing or its box changes, and as it scrolls sideways in its frame. */
+function usePlace(measure: () => { left: number; top: number } | null, drawing: VisualView | null, changes: readonly unknown[]): { left: number; top: number } | null {
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const update = () => {
+      const next = measure();
+      setPlace(before => (before?.left === next?.left && before?.top === next?.top ? before : next));
+    };
+    update();
+    drawing?.dom.addEventListener('scroll', update, true);
+    return () => drawing?.dom.removeEventListener('scroll', update, true);
+  }, [drawing, ...changes]);
+  return place;
+}
+
+/** Comment on the part the pointer rests on, above its end, without picking it first. */
+function HoverButton({ view }: { view: EditorView }): ReactNode {
+  const { drawing, element } = useVisualHover();
+  const bar = useRef<HTMLDivElement>(null);
+  const picked = useStore(drawing?.store ?? NO_DRAWING, state => state.part);
+  const selection = useEditor(hold => hold.state?.selection);
+  const isPicked = !!drawing && !!element && selection instanceof NodeSelection && view.nodeDOM(selection.from) === drawing.dom && drawing.pickedElement === element;
+  const place = usePlace(() => {
+    const page = view.dom.closest('.doc-page');
+    if (!page || !drawing || !element?.isConnected) return null;
+    const origin = page.getBoundingClientRect();
+    const at = element.getBoundingClientRect();
+    const size = bar.current?.offsetWidth || 36;
+    const left = Math.min(at.right - size / 2, origin.right - size);
+    const top = clearSpot(drawing, element, left, [2, 18].map(gap => at.top - gap - size), { width: size, height: size });
+    return { left: left - origin.left, top: top - origin.top };
+  }, drawing, [element, picked, selection]);
+  if (!drawing || !element || isPicked || !canComment() || !place) return null;
+  const hold = (held: boolean) => {
+    useVisualHover.setState({ held });
+    if (!held) drawing.leaveHover();
+  };
+  return (
+    <Card ref={bar} data-visual-hover="" className="absolute z-30 p-1" style={place}
+      onPointerEnter={() => hold(true)} onPointerLeave={() => hold(false)} onMouseDown={event => event.preventDefault()}>
+      <TipButton square tip={uiText('Comment')} aria-label={uiText('Comment on this part')}
+        onClick={() => {
+          hold(false);
+          useVisualHover.setState({ drawing: null, element: null });
+          if (drawing.pick(element)) void commentOnSelection();
+        }}>
+        <MessageSquare className="size-4" />
+      </TipButton>
+    </Card>
+  );
+}
+
+const NO_DRAWING = createStore<{ part?: unknown }>(() => ({}));
+
 function Toolbar({ drawing, view, selected, box }: { drawing: VisualView; view: EditorView; selected: NodeSelection; box: MediaBox }): ReactNode {
-  const { item, part, label, title, menuAt } = useStore(drawing.store);
+  const { item, part, title, menuAt } = useStore(drawing.store);
   const writable = useDocs(state => state.writable) && view.editable && !selected.node.attrs.suggestId;
   const editing = !useProposedEdits() && writable;
-  const [edit, setEdit] = useState<Label | null>(null);
   const [editData, setEditData] = useState<Publication | null>(null);
   const [change, setChange] = useState<Publication | null>(null);
   const bar = useRef<HTMLDivElement>(null);
   const keepBarFocus = useRef(true);
+  const actions = useSelectionActions(each => each.actions);
   const ownsSource = editing && maybeSession()?.viewer.role === 'owner';
   const canSample = !!maybeSession()?.sample;
   const changeLabel = changeButtonLabel(visualKindOf(item?.visual));
   const noun = widgetNoun(item?.visual);
   const { data } = selected.node.attrs;
-  const Align = data.align === 'center' ? icons.center : data.align === 'right' ? icons.right : icons.left;
   const wide = isWide(data.width);
   const size = wide ? null : (sizeOf(data.width) ?? 'full');
-  const sourceLabel = part && 'row' in part ? label : null;
   const hasInlineData = useMemo(() => item && publicationData(item).length > 0, [item]);
+  const place = usePlace(() => {
+    const page = view.dom.closest('.doc-page');
+    const element = drawing.pickedElement;
+    if (!page || !element) return null;
+    const size = { width: bar.current?.offsetWidth || 72, height: bar.current?.offsetHeight || 40 };
+    const origin = page.getBoundingClientRect();
+    const at = element.getBoundingClientRect();
+    const left = Math.max(origin.left, Math.min(at.left + at.width / 2 - size.width / 2, origin.right - size.width));
+    const [near, far] = PART_GAPS as [number, number];
+    // Under it first, over it next; further out only when both cover words.
+    const tops = [at.bottom + near, at.top - near - size.height, at.top - far - size.height, at.bottom + far];
+    return { left: left - origin.left, top: clearSpot(drawing, element, left, tops, size) - origin.top };
+  }, drawing, [part, item, box]);
   const toggleWide = () => (wide ? update('width', 'full', uiText('Full page width removed')) : update('width', WIDE_WIDGET, uiText('Widget set to full page width')));
   const update = (key: 'width' | 'height' | 'align', value: string | number, words: string) => {
     const { selection, tr } = view.state;
@@ -286,56 +318,62 @@ function Toolbar({ drawing, view, selected, box }: { drawing: VisualView; view: 
       anchor={anchor}
       editData={ownsSource && item != null && hasInlineData ? () => setEditData(item) : null}
       size={editing ? { at: size, wide, set: width => update('width', width, uiFormat`Size set to ${IMAGE_SIZES.find(row => row.width === width)!.label}`), toggleWide } : null}
+      align={editing ? { at: data.align ?? 'left', set: (value, words) => update('align', value, words) } : null}
       remove={writable ? remove : null}
       onPick={onPick}
     />
   );
+  /** A picked part gets the two things said about it, beside it; the whole widget gets its own at its corner. */
+  const onPart = !!part && !!place;
+  const spot = onPart ? place : { left: box.left + box.width - 6, top: box.top + 6, transform: 'translateX(-100%)' };
   return (
     <>
-      <Card ref={bar} role="toolbar" aria-label={uiText('Widget actions')} data-visual-bar=""
-        className="absolute z-30 flex max-w-[calc(100%-12px)] flex-col items-center gap-1 p-1"
-        style={{ left: `clamp(min(50%, 136px), ${box.left + box.width / 2}px, max(50%, 100% - 136px))`, top: box.top - 8, transform: 'translate(-50%, -100%)' }}
+      <Card ref={bar} role="toolbar" aria-label={uiText('Widget actions')} data-visual-bar="" data-on-part={onPart ? '' : undefined}
+        className="absolute z-30 flex items-center p-1"
+        style={spot}
         onMouseDown={event => event.preventDefault()}
         onKeyDown={event => { if (event.key === 'Escape') view.focus(); }}>
-        {sourceLabel && <div className="max-w-60 truncate px-1 text-xs" title={sourceLabel}>{sourceLabel}</div>}
-        <div className="flex items-center">
-          {editing && item?.visual != null && part && 'text' in part && (
-            <TipButton square tip={uiText('Edit text')} aria-label={uiText('Edit text')} onClick={() => setEdit({ id: part.text, text: label ?? '', item })}>
-              <Pencil className="size-4" />
-            </TipButton>
-          )}
-          {ownsSource && item != null && hasInlineData && (
-            <TipButton square tip={uiText('Edit data')} aria-label={uiText('Edit data')} data-testid="visual-edit-data" onClick={() => setEditData(item)}>
-              <Table2 className="size-4" />
-            </TipButton>
-          )}
-          {ownsSource && item?.code && item.visual != null && canSample && (
-            <TipButton square tip={changeLabel} aria-label={changeLabel} data-testid="visual-change" onClick={() => setChange(item)}>
-              <Sparkles className="size-4 text-chrome-accent" />
-            </TipButton>
-          )}
-          {editing && (
-            <ChromeMenu mark="data-visual-bar" tip={{ label: uiText('Align') }} trigger={<ChromeButton square aria-label={uiText('Align')}><Align className="size-4" /></ChromeButton>}>
-              {IMAGE_ALIGNS.map(row => <ChromeMenuItem key={row.value} checked={(data.align ?? 'left') === row.value} onSelect={() => update('align', row.value, row.label)}>{row.label}</ChromeMenuItem>)}
+        {onPart ? (
+          WIDGET_ACTIONS.toReversed().map(key => {
+            const action = actions[key];
+            if (!action?.available()) return null;
+            const Icon = action.icon;
+            return (
+              <TipButton key={key} square tip={action.label} aria-label={action.label} onClick={() => action.run(bar.current ?? drawing.dom)}>
+                <Icon className="size-4" />
+              </TipButton>
+            );
+          })
+        ) : (
+          <>
+            {ownsSource && item != null && hasInlineData && (
+              <TipButton square tip={uiText('Edit data')} aria-label={uiText('Edit data')} data-testid="visual-edit-data" onClick={() => setEditData(item)}>
+                <Table2 className="size-4" />
+              </TipButton>
+            )}
+            {ownsSource && item?.code && item.visual != null && canSample && (
+              <TipButton square tip={changeLabel} aria-label={changeLabel} data-testid="visual-change" onClick={() => setChange(item)}>
+                <Sparkles className="size-4 text-chrome-accent" />
+              </TipButton>
+            )}
+            {canComment() && <TipButton square tip={uiText('Comment')} aria-label={uiText('Comment')} onClick={() => void commentOnSelection()}><MessageSquare className="size-4" /></TipButton>}
+            <ChromeMenu
+              mark="data-visual-bar"
+              align="end"
+              tip={{ label: uiText('More actions') }}
+              onOpenChange={open => { if (open) keepBarFocus.current = true; }}
+              finalFocus={closeType => {
+                if (!keepBarFocus.current || closeType !== 'keyboard') return false;
+                const doc = view.dom.ownerDocument;
+                const active = doc.activeElement;
+                return active === null || active === doc.body || active.closest('[role="menu"]') !== null;
+              }}
+              trigger={<ChromeButton square aria-label={uiText('More actions')}><MoreHorizontal className="size-4" /></ChromeButton>}
+            >
+              {menu(() => bar.current ?? drawing.dom, keep => { keepBarFocus.current = keep; })}
             </ChromeMenu>
-          )}
-          {canComment() && <TipButton square tip={uiText('Comment')} aria-label={uiText('Comment')} onClick={() => void commentOnSelection()}><MessageSquare className="size-4" /></TipButton>}
-          <ChromeMenu
-            mark="data-visual-bar"
-            align="end"
-            tip={{ label: uiText('More actions') }}
-            onOpenChange={open => { if (open) keepBarFocus.current = true; }}
-            finalFocus={closeType => {
-              if (!keepBarFocus.current || closeType !== 'keyboard') return false;
-              const doc = view.dom.ownerDocument;
-              const active = doc.activeElement;
-              return active === null || active === doc.body || active.closest('[role="menu"]') !== null;
-            }}
-            trigger={<ChromeButton square aria-label={uiText('More actions')}><MoreHorizontal className="size-4" /></ChromeButton>}
-          >
-            {menu(() => bar.current ?? drawing.dom, keep => { keepBarFocus.current = keep; })}
-          </ChromeMenu>
-        </div>
+          </>
+        )}
       </Card>
       {menuAt && (
         <AnchoredMenu left={menuAt.left} top={menuAt.top} open mark="data-visual-bar" label={uiText('More actions')}
@@ -347,7 +385,6 @@ function Toolbar({ drawing, view, selected, box }: { drawing: VisualView; view: 
         </AnchoredMenu>
       )}
       {editing && <EmbedResizeHandles box={box} drawing={drawing} data={data} onResize={update} />}
-      {edit && <EditLabel label={edit} refresh={() => void drawing.load()} close={() => setEdit(null)} writable={editing} />}
       {editData && <EditDataDialog item={editData} title={title} writable={ownsSource} refresh={() => void drawing.load()} close={() => setEditData(null)} />}
       {change && <ChangeVisualDialog item={change} title={title} writable={ownsSource} refresh={() => void drawing.load()} close={() => setChange(null)} />}
     </>
@@ -360,6 +397,11 @@ export function VisualLayer(): ReactNode {
   const selected = selection instanceof NodeSelection && selection.node.type.name === 'embed' ? selection : null;
   const { box, element } = useMediaBox(view, selected?.from ?? null);
   const drawing = element && views.get(element);
-  if (!view || !selected || !box || !drawing) return null;
-  return <Toolbar key={selected.node.attrs.bid} drawing={drawing} view={view} selected={selected} box={box} />;
+  if (!view) return null;
+  return (
+    <>
+      <HoverButton view={view} />
+      {selected && box && drawing && <Toolbar key={selected.node.attrs.bid} drawing={drawing} view={view} selected={selected} box={box} />}
+    </>
+  );
 }

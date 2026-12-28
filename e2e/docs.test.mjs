@@ -2431,7 +2431,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       // The bar over the chart has no View code and no Set size button: the size is in its More actions.
       const bar = `[...document.querySelectorAll('[data-visual-bar] button')].map(button => button.getAttribute('aria-label'))`;
       assert.ok(await page.waitFor(`${bar}.includes('More actions')`, 5000), 'no bar over the chart');
-      assert.deepEqual((await page.evaluateAll(bar)).find(list => list?.length), ['Edit data', 'Align', 'Comment', 'More actions']);
+      assert.deepEqual((await page.evaluateAll(bar)).find(list => list?.length), ['Edit data', 'Comment', 'More actions']);
       await clickInEditor(page, `document.querySelector('[data-visual-bar] button[aria-label="More actions"]')`);
       const item = `[...document.querySelectorAll('[role="menuitemcheckbox"], [role="menuitemradio"], [role="menuitem"]')].find(row => row.textContent.trim() === 'Full page width')`;
       assert.ok(await page.waitFor(`${item} && !${item}.querySelector('.text-chrome-accent')`, 5000), 'More actions has no Full page width');
@@ -2448,7 +2448,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await clickInEditor(page, svg);
       await clickInEditor(page, `document.querySelector('[data-visual-bar] button[aria-label="More actions"]')`);
       const rows = `[...document.querySelector('[role="menu"]')?.querySelectorAll('[role="menuitem"], [role="separator"]') ?? []].map(row => row.getAttribute('role') === 'separator' ? '—' : row.textContent.trim())`;
-      const expected = ['Comment', 'Add a reaction', '—', 'Edit data', 'Copy as image', 'Download as PNG', '—', 'Set chart size', 'Full page width', '—', 'Delete chart'];
+      const expected = ['Comment', 'Add a reaction', '—', 'Edit data', 'Copy as image', 'Download as PNG', '—', 'Set chart size', 'Full page width', 'Align', '—', 'Delete chart'];
       assert.ok(await page.waitFor(`JSON.stringify(${rows}) === ${JSON.stringify(JSON.stringify(expected))}`, 5000), `the More actions menu: ${JSON.stringify(await page.evaluateAll(rows))}`);
       assert.ok(await page.waitFor(`!!${item}?.querySelector('.text-chrome-accent')`, 5000), 'Full page width is not checked');
       await clickInEditor(page, item);
@@ -2461,6 +2461,69 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await clickInEditor(page, remove);
       assert.ok(await until(async () => !fs.readFileSync(path.join(root, 'doc/tabs', `${tab}.json`), 'utf8').includes('"embed"'), 8000), 'the widget was not deleted');
       assert.ok(await until(async () => (await page.evaluateAll(`[...document.querySelectorAll('[aria-live]')].some(e => e.textContent.includes('Chart deleted'))`)).includes(true), 5000), 'the deletion was not said');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
+  it('a part of a drawing says its words, takes a comment beside it, and its own labels are rewritten in place', T, async () => {
+    const root = path.join(tmpDir('docs-drawing-parts'), 'parts');
+    const visual = { svg: '<svg viewBox="0 0 760 200" role="img" aria-label="Users"><text data-text-id="title" x="24" y="32" font-size="16">Users by month</text>' +
+      '<g data-anchor="jan"><title>January: 8.2</title><circle cx="120" cy="110" r="12" fill="#c3c2b7"/></g>' +
+      '<g data-anchor="feb"><title>February: 8.6</title><rect x="300" y="80" width="90" height="60" fill="#2878d6"/></g>' +
+      '<text data-text-id="share-words" data-anchor="share" x="500" y="115" font-size="14">25% of visitors</text></svg>' };
+    const birth = { name: 'Parts', batch: [{ verb: 'create', object: 'node', engine: 'widget', $lid: 'users', payload: { parent: { object: 'file', id: '$lid:f' }, visual } }], doc: { markdown: '# Parts\n\n<?oa block users?>\n\nBelow the drawing.', blocks: { users: { type: 'embed', ref: 'node/$lid:users' } } } };
+    const { users } = (await ctx.cli.json(['create', root, JSON.stringify(birth)])).lids;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ initialStorage: { 'open-artifacts.docs.wide-tip-done': '1' } });
+    const part = selector => `document.querySelector('.doc-embed svg ${selector}')`;
+    const bar = `JSON.stringify([...document.querySelectorAll('[data-visual-bar][data-on-part] button')].map(button => button.getAttribute('aria-label'))) === '["Add a reaction","Comment"]'`;
+    const words = `document.querySelector('input[aria-label="Label text"]')`;
+    const read = async () => (await ctx.cli.json(['read', root, JSON.stringify({ engine: 'widget', ref: { object: 'node', id: users } }), '--json'])).visual.svg;
+    try {
+      const page = await browser.load(url, { ready: part('[data-anchor="jan"]'), ignore: [/\/favicon\.ico$/] });
+      // The drawing's <title> words are shown by the page, not by the browser's own late tooltip.
+      assert.equal(await inEditor(page, `document.querySelectorAll('.doc-embed svg title').length`), 0);
+      await page.hover(...await pointInEditor(page, part('[data-anchor="jan"] circle')));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-visual-tip:not([hidden])')?.textContent === 'January: 8.2'`, 5000), 'no words for the point');
+      assert.ok(await page.waitFor(`!!document.querySelector('.doc-visual-ring-hover:not([hidden])') && !!document.querySelector('[data-visual-hover] button[aria-label="Comment on this part"]')`, 5000), 'no hover ring or button');
+
+      // Picking it: a ring around the point, React and Comment beside it, no words to rewrite and no bar over the widget.
+      await clickInEditor(page, part('[data-anchor="jan"] circle'));
+      assert.ok(await page.waitFor(bar, 5000), 'no buttons beside the point');
+      const beside = await inEditor(page, `(() => {
+        const ring = document.querySelector('.doc-visual-ring-picked:not([hidden])'), pill = document.querySelector('[data-visual-bar][data-on-part]'), point = ${part('[data-anchor="jan"] circle')};
+        if (!ring || !pill || !point) return null;
+        const r = ring.getBoundingClientRect(), p = pill.getBoundingClientRect(), c = point.getBoundingClientRect();
+        return { ringed: Math.abs(r.left + r.width / 2 - c.left - c.width / 2) < 2 && Math.abs(r.top + r.height / 2 - c.top - c.height / 2) < 2,
+          near: Math.min(Math.abs(p.top - c.bottom), Math.abs(c.top - p.bottom)) < 16, typing: !!${words} };
+      })()`);
+      assert.deepEqual(beside, { ringed: true, near: true, typing: false });
+
+      // A computed value is picked, not rewritten.
+      await clickInEditor(page, part('[data-anchor="share"]'));
+      assert.ok(await page.waitFor(`${bar} && !${words}`, 5000));
+
+      // The title is rewritten where it stands: Escape leaves it, Enter saves it.
+      await clickInEditor(page, part('[data-text-id="title"]'));
+      assert.ok(await page.waitFor(`document.activeElement === ${words} && ${words}.value === 'Users by month'`, 5000), 'no box over the title');
+      await page.cdp('Input.insertText', { text: 'Not this' });
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${words} && ${part('[data-text-id="title"]')}.textContent === 'Users by month'`, 5000));
+      await clickInEditor(page, part('[data-text-id="title"]'));
+      assert.ok(await page.waitFor(`document.activeElement === ${words}`, 5000));
+      await page.cdp('Input.insertText', { text: 'Monthly users' });
+      await page.press('Enter');
+      assert.ok(await until(async () => (await read()).includes('>Monthly users</text>'), 8000), 'the title was not saved');
+      assert.ok((await read()).includes('<title>January: 8.2</title>'), 'the words of the point were lost');
+
+      // Comment beside a part starts a thread on that part, quoting its words.
+      await clickInEditor(page, part('[data-anchor="feb"] rect'));
+      assert.ok(await page.waitFor(bar, 5000));
+      await clickInEditor(page, `document.querySelector('[data-visual-bar][data-on-part] button[aria-label="Comment"]')`);
+      assert.ok(await page.waitFor(`document.activeElement?.closest('[data-testid="comment-composer"], [data-comment-composer], form, [role="dialog"]') && document.body.textContent.includes('February: 8.6')`, 5000), 'no comment box for the part');
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
@@ -2638,10 +2701,12 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       const savedChart = () => JSON.parse(fs.readFileSync(path.join(root, 'doc/tabs', tab + '.json'), 'utf8')).blocks.find(block => block.type === 'embed')?.attrs;
       assert.ok(await until(() => savedChart()?.caption === '图 2：团队审核时间', 5000));
       assert.equal(savedChart().ref, 'node/' + hours);
+      // A picked bar says its value above the pointer and gets the two things said about it, beside it.
       await clickInEditor(page, `document.querySelector('.doc-embed rect[data-column="hours"][data-row="0"]')`);
-      assert.ok(await page.waitFor(`document.querySelector('[data-visual-bar]')?.textContent.includes('Row 1 · hours · 12')`, 5000));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-visual-tip:not([hidden])')?.textContent === 'East, hours 12'`, 5000));
+      assert.ok(await page.waitFor(`JSON.stringify([...document.querySelectorAll('[data-visual-bar][data-on-part] button')].map(button => button.getAttribute('aria-label'))) === '["Add a reaction","Comment"]'`, 5000));
+      // The title is the person's own words: a click rewrites it where it stands.
       await clickInEditor(page, title);
-      await clickInEditor(page, `document.querySelector('[data-visual-bar] button[aria-label="Edit text"]')`);
       assert.ok(await page.waitFor(`document.activeElement?.matches('input[aria-label="Label text"]')`, 5000));
       await page.press('a', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
       await page.cdp('Input.insertText', { text: 'Review hours by team' });
@@ -5820,7 +5885,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
 
       // Clicked: the chart is selected and its menu opens below the dots, the same as its More actions.
       await openByDots();
-      assert.deepEqual(await inEditor(page, rows), ['Comment', 'Add a reaction', '—', 'Edit data', 'Copy as image', 'Download as PNG', '—', 'Set chart size', 'Full page width', '—', 'Delete chart']);
+      assert.deepEqual(await inEditor(page, rows), ['Comment', 'Add a reaction', '—', 'Edit data', 'Copy as image', 'Download as PNG', '—', 'Set chart size', 'Full page width', 'Align', '—', 'Delete chart']);
       assert.ok(await page.waitFor("document.querySelector('.doc-text .doc-embed.doc-selected')", 5000), 'the chart is not selected');
       const below = await inEditor(page, `(() => {
         const box = ${dots}.getBoundingClientRect(), popup = (${menu}).getBoundingClientRect();

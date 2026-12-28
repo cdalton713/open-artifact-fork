@@ -20,4 +20,8 @@ Give the outer `svg` its own `aria-label` stating what the diagram conveys, and 
 
 A single line needs its own `data-text-id` on `text`. For several lines within a `text`, use one `tspan` with its own `data-text-id` per line and leave the id off the parent. Give each section a `data-anchor` on its group. Use unique, stable names of 1–64 letters from the Latin alphabet, digits, underscores or hyphens. Keep these names when moving or revising the drawing.
 
+The person clicks a `data-text-id` label and rewrites it on the page. Words worked out from data (a percentage, a total, a value beside a bar) are not theirs to retype: give that `text` or `tspan` a `data-anchor` as well, and they comment on it without retyping it.
+
+A `title` element inside a shape, or inside the group that holds it, is what the page says when the pointer rests there: `<g data-anchor='jan'><title>January: 8.2 thousand</title><circle cx='64' cy='226' r='4' fill='#2878d6'/></g>`. Give one to every point, bar or segment that stands for a value. The page draws it itself, and exported pictures keep it.
+
 Use quoted XML attributes and encode special characters in label text (`&amp;`, `&lt;`). Static shapes include `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon` and `path`. Group them in `g`. Use presentation attributes such as `fill`, `stroke`, `stroke-width`, `fill-opacity`, `font-size` and `text-anchor`. Colours can be hex values, `black`, `white`, `currentColor`, `transparent` or `none`. For an arrowhead, use a local `marker` inside `defs` and a `marker-end` reference like the example. Scripts, event attributes, stylesheets, external images, links, animation and embedded HTML are rejected.

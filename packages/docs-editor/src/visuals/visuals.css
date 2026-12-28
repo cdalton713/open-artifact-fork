@@ -51,9 +51,57 @@
   color: #252525;
   border-radius: 4px;
 }
-.doc-visual-frame :is([data-pointed], [data-text-id]:hover, [data-row]:hover, [data-anchor]:hover) {
-  outline: 2px solid var(--doc-accent);
-  outline-offset: 2px;
+/*
+ * Parts of a drawing: a ring follows the one the pointer is on and the one picked (a browser's outline on a shape is a
+ * hard box, and cannot be rounded), with its words above the pointer.
+ */
+.doc-text .doc-embed[data-visual] { position: relative; }
+.doc-embed[data-pointing="part"] .doc-visual-frame { cursor: pointer; }
+.doc-embed[data-pointing="words"] .doc-visual-frame { cursor: text; }
+.doc-visual-ring {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.doc-visual-ring[hidden], .doc-visual-tip[hidden] { display: none; }
+.doc-visual-ring-hover { border: 1.5px solid color-mix(in srgb, var(--doc-accent) 75%, transparent); }
+.doc-visual-ring-picked { border: 2px solid #1c1c1a; box-shadow: 0 0 0 1.5px #fff, inset 0 0 0 1.5px #fff; }
+.doc-visual-ring-hover[data-words] { border-color: color-mix(in srgb, var(--doc-accent) 45%, transparent); }
+.doc-visual-tip {
+  position: absolute;
+  z-index: 3;
+  width: max-content;
+  max-width: min(100%, 320px);
+  transform: translateX(-50%);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #0b0b0b;
+  color: #fff;
+  font: 400 13px/1.4 var(--doc-sans, system-ui, sans-serif);
+  pointer-events: none;
+}
+.doc-visual-tip[data-over] { transform: translate(-50%, -100%); }
+@media print {
+  .doc-visual-ring, .doc-visual-tip, .doc-visual-words { display: none; }
+}
+.doc-visual-frame [data-rewriting] { visibility: hidden; }
+.doc-visual-words {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  field-sizing: content;
+  min-width: 3em;
+  max-width: 100%;
+  margin: 0;
+  padding: 1px 6px;
+  border: 1.5px solid var(--doc-accent);
+  border-radius: 6px;
+  background: #fff;
+  color: #1c1c1a;
+  line-height: 1.35;
+  outline: none;
 }
 .doc-embed[data-visual].doc-selected { outline: none; }
 .doc-embed[data-visual].doc-selected > .doc-visual-frame { outline: 2px solid var(--doc-accent); outline-offset: 3px; }
