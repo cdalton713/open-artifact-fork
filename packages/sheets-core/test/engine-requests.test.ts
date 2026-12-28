@@ -206,3 +206,15 @@ test('a percent column with figures alone reads them at face value', () => {
   ]);
   assert.deepEqual(answer.numberFormat, { pattern: '0.0%' });
 });
+
+test('a formula written in a locale reads back as its en-US text', () => {
+  const utilities = new UtilityClient(sheetsEngine());
+  const formulas = ['=SUM(Growth)', '=IF(A1>1.5,"a,b;c",{1,2;3,4})', "='Q1, Q2'!A1*2.5", '=COUNTIF(Customers[Id],0.5)', '=ROWS(Customers[[#All],[Id]:[Name]])'];
+  for (const locale of ['de-DE', 'fr-FR', 'en-GB', 'zh-CN'])
+    for (const text of formulas) {
+      const written = utilities.request({ kind: 'readFormulaTextInLocale', text, locale });
+      assert.equal(written.kind, 'formulaTextInLocale', JSON.stringify(written));
+      if (written.kind !== 'formulaTextInLocale') return;
+      assert.deepEqual(utilities.request({ kind: 'readFormulaTextFromLocale', text: written.text, locale }), { kind: 'formulaTextFromLocale', text }, `${locale}: ${written.text}`);
+    }
+});

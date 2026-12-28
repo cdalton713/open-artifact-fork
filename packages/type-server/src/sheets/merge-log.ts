@@ -181,20 +181,25 @@ interface SheetPicture {
   contents: Omit<EngineSheetContents, 'cells'>;
   rows: Axis;
   columns: Axis;
-  cells: Map<string, Input>;
+  /** Each cell's input, and its formula's text as it reads here. */
+  cells: Map<string, { input: Input; formulaText?: string }>;
 }
 
 /** The workbook as an engine session has it. */
 class Picture {
   /** The sheets that are not deleted, in their order. */
   readonly sheets = new Map<SheetId, SheetPicture>();
+  private readonly engine: Engine;
+  private readonly locale: string | undefined;
 
-  constructor(session: EngineSession, cellsOf: (sheetId: SheetId) => readonly CellsSet[]) {
-    const { sheets } = session.answer({ kind: 'readWorkbook' }) as unknown as EngineWorkbookContents;
+  constructor(engine: Engine, session: EngineSession, cellsOf: (sheetId: SheetId) => readonly CellsSet[]) {
+    const { sheets, locale } = session.answer({ kind: 'readWorkbook' }) as unknown as EngineWorkbookContents;
+    this.engine = engine;
+    this.locale = locale;
     for (const { cells, ...contents } of sheets as EngineSheetContents[]) {
       const wanted = cellsOf(contents.sheetId);
-      const held = new Map<string, Input>();
-      if (wanted.length) for (const { r, c, input } of cells) if (wanted.some((set) => set.get(r)?.has(c))) held.set(`${r} ${c}`, input);
+      const held: SheetPicture['cells'] = new Map();
+      if (wanted.length) for (const { r, c, input, formulaText } of cells) if (wanted.some((set) => set.get(r)?.has(c))) held.set(`${r} ${c}`, { input, ...(formulaText !== undefined ? { formulaText } : {}) });
       this.sheets.set(contents.sheetId, { contents, rows: new Axis(contents.rows), columns: new Axis(contents.columns), cells: held });
     }
   }
@@ -216,17 +221,13 @@ class Picture {
   }
 
   input(sheetId: SheetId, r: string, c: string): Input | null {
-    return this.sheets.get(sheetId)?.cells.get(`${r} ${c}`) ?? null;
+    return this.sheets.get(sheetId)?.cells.get(`${r} ${c}`)?.input ?? null;
   }
 
-  /** The text of a cell's formula, with its references where they stand here. */
-  formula(sheetId: SheetId, input: Input | null): string | null {
-    if (input?.kind !== 'formula') return null;
-    return usFormulaText(input.formula, sheetId, (id) => {
-      const sheet = this.sheets.get(id);
-      const place = (axis: Axis, line: string): number | undefined => (axis.position(line) < 0 ? undefined : axis.position(line));
-      return sheet && { name: sheet.contents.name, rowIndex: (r) => place(sheet.rows, r), columnIndex: (c) => place(sheet.columns, c) };
-    });
+  /** The US text of a cell's formula, with its references where they stand here; null where there is no formula. */
+  formula(sheetId: SheetId, r: string, c: string): string | null {
+    const text = this.sheets.get(sheetId)?.cells.get(`${r} ${c}`)?.formulaText;
+    return text === undefined ? null : usFormulaText(text, this.locale, (request) => this.engine.utility(request));
   }
 }
 
@@ -369,7 +370,7 @@ class LogJoin {
   }
 
   private pictureOf(session: EngineSession): Picture {
-    return new Picture(session, (id) => [this.near.sheets.get(id)?.cells, this.far.sheets.get(id)?.cells].filter((cells) => cells !== undefined));
+    return new Picture(this.engine, session, (id) => [this.near.sheets.get(id)?.cells, this.far.sheets.get(id)?.cells].filter((cells) => cells !== undefined));
   }
 
   /** The sheets both sides changed something of. */
@@ -705,7 +706,7 @@ class LogJoin {
     for (const { r, c } of both) {
       const [was, here, there] = [this.was, this.here, this.there].map((picture) => picture.input(sheetId, r, c));
       if (same(there, was) || same(here, there)) continue;
-      const words = () => wordsOf([this.was.formula(sheetId, was), this.here.formula(sheetId, here), this.there.formula(sheetId, there)]);
+      const words = () => wordsOf([this.was, this.here, this.there].map((picture) => picture.formula(sheetId, r, c)));
       if (same(here, was) || this.ask({ path: this.cellPath(sheetId, r, c), kind: 'changed', label: () => this.address(sheetId, [r, r], [c, c]), fields: ['value'], ...words() }) === 'site') this.putCell(sheetId, r, c);
     }
   }

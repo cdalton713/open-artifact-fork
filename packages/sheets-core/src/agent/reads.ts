@@ -90,7 +90,7 @@ export function readWorkbook(payload: unknown, context: ReadContext): EngineMess
       const readings = new Map<SheetView, { reading: CellReading; patterns: Map<string, string> }>();
       const encode = (on: SheetView, cell: EngineMessage) => {
         let known = readings.get(on);
-        if (!known) readings.set(on, (known = { reading: cellReading(on, context, sheets), patterns: patternsOf(on) }));
+        if (!known) readings.set(on, (known = { reading: cellReading(on, context), patterns: patternsOf(on) }));
         const at = `${on.rowIndex(cell.r as string)},${on.columnIndex(cell.c as string)}`;
         return encodeCell(cell, patternFor(cell, known.patterns.get(at), known.reading), known.reading);
       };
@@ -197,12 +197,10 @@ export function patternsOf(view: SheetView): Map<string, string> {
   return out;
 }
 
-function cellReading(view: SheetView, context: { utility(request: EngineMessage): EngineMessage; workbook?: WorkbookContents }, sheets: SheetView[]): CellReading {
+function cellReading(view: SheetView, context: Pick<ReadContext, 'workbook' | 'utility'>): CellReading {
   const kinds = new Map<string, string | null>();
   const options = new Map<string, string>();
   for (const dropdown of view.contents.dropdowns ?? []) for (const option of dropdown.options ?? []) options.set(option.optionId, option.label);
-  const byId = new Map(sheets.map((s) => [s.sheetId, s]));
-  const usLocale = (context.workbook?.locale ?? 'en-US') === 'en-US';
   return {
     kindOf(pattern) {
       if (!kinds.has(pattern)) {
@@ -212,11 +210,7 @@ function cellReading(view: SheetView, context: { utility(request: EngineMessage)
       return kinds.get(pattern)!;
     },
     optionLabel: (id) => options.get(id),
-    formulaText(cell) {
-      if (usLocale && typeof cell.formulaText === 'string') return cell.formulaText;
-      const input = cell.input as EngineMessage;
-      return usFormulaText(input.formula, view.sheetId, (id) => byId.get(id));
-    },
+    formulaText: (cell) => (typeof cell.formulaText === 'string' ? usFormulaText(cell.formulaText, context.workbook.locale, context.utility) : '='),
   };
 }
 
@@ -240,7 +234,7 @@ function readCells(view: SheetView, asked: Block, context: ReadContext, sheets: 
     if (count > MAX_READ_CELLS) {
       throw new AgentError('tooManyCellsInARead', `${blockA1(block)} holds ${count} cells; one read answers at most ${MAX_READ_CELLS}: read some hundreds of rows at a time.`, { cellCount: count });
     }
-    const reading = cellReading(view, context, sheets);
+    const reading = cellReading(view, context);
     const width = right - block.left + 1;
     const rows: Record<string, unknown[]> = {};
     for (const { row, column, cell, spilled } of inside) {
@@ -263,9 +257,9 @@ function readCells(view: SheetView, asked: Block, context: ReadContext, sheets: 
   // What lies over the cells goes as far as the range that was read, blank cells too (a dropdown's C2:C12 over C1:C2).
   const { mergedRanges, ...others } = overlays(view, asked, patterns, context.utility);
   if (mergedRanges) out.mergedRanges = mergedRanges;
-  const pivotTables = pivotTablesMet(view, asked, sheets, context.answer, (on) => ({ reading: cellReading(on, context, sheets), patterns: patternsOf(on) }));
+  const pivotTables = pivotTablesMet(view, asked, sheets, context.answer, (on) => ({ reading: cellReading(on, context), patterns: patternsOf(on) }));
   if (pivotTables.length) out.pivotTables = pivotTables;
-  Object.assign(out, defaultsAndLimits(view, asked, context, cellReading(view, context, sheets), patterns), others);
+  Object.assign(out, defaultsAndLimits(view, asked, context, cellReading(view, context), patterns), others);
   if (JSON.stringify(out).length > MAX_READ_BYTES) {
     throw new AgentError('answerTooLarge', `What ${out.range ?? blockA1(asked)} holds is over ${Math.round(MAX_READ_BYTES / 1000)} KB: read fewer rows at a time.`);
   }

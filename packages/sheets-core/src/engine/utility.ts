@@ -326,6 +326,17 @@ export interface FormulaTextInLocaleAnswer {
   text: string;
 }
 
+/** The en-US text of a formula written in a locale (a cell's `formulaText`): what `readFormulaTextInLocale` undoes. */
+export interface ReadFormulaTextFromLocaleRequest {
+  kind: 'readFormulaTextFromLocale';
+  text: string;
+  locale?: string;
+}
+export interface FormulaTextFromLocaleAnswer {
+  kind: 'formulaTextFromLocale';
+  text: string;
+}
+
 /** The kind of number format a pattern makes. */
 export interface ReadKindOfPatternRequest {
   kind: 'readKindOfPattern';
@@ -410,6 +421,10 @@ export interface UtilityKinds {
   readFormulaTextInLocale: {
     request: ReadFormulaTextInLocaleRequest;
     answer: FormulaTextInLocaleAnswer;
+  };
+  readFormulaTextFromLocale: {
+    request: ReadFormulaTextFromLocaleRequest;
+    answer: FormulaTextFromLocaleAnswer;
   };
   readKindOfPattern: { request: ReadKindOfPatternRequest; answer: KindOfPatternAnswer };
   readTextsUnderAColumnReading: {

@@ -56,6 +56,9 @@ function cells(store: SheetStore, range: string, atRevision?: number): Json[][] 
   return Object.values(read.rows as Record<string, Json[]>);
 }
 
+/** The formulas of a range, as the agent reads them. */
+const formulas = (store: SheetStore, range: string): Json[] => cells(store, range).flat().flatMap((cell) => (isObject(cell) && typeof cell.formula === 'string' ? [cell.formula] : []));
+
 /** The text of each part of a zip file whose path matches, by path. */
 function zippedTexts(bytes: Uint8Array, matching: RegExp): Map<string, string> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -664,4 +667,41 @@ describe('runSheetsCommand', () => {
     const listed = (await runSheetsCommand(root, 'widget', ['list'])) as JsonObject;
     assert.deepEqual(listed.widgets, []);
   });
+});
+
+describe('formulas the agent reads in a workbook of another locale', () => {
+  // A page that opens a workbook only the agent has written in sets the person's locale: every read after it is of
+  // that locale. What a formula says must not depend on it.
+  const FORMULAS = ['=SUM(Growth)', '=SUM(B2:B4,1.5)', '=LET(rate,1.5,SUM(Growth)*rate)', '=SUM({1,2;3,4})', '=COUNTIF(Customers[Id],1.5)', "=Growth+'Q1, Q2'!A1"];
+  function workbook(locale: string): SheetStore {
+    const store = storeIn(folder());
+    const edit = (...edits: JsonObject[]) => store.agentUpdate({ kind: 'applyEdits', base: store.revision, edits });
+    edit({ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['a', 1], ['b', 2], ['c', 3], ['d', 4]] }, { kind: 'setNamedRange', name: 'Growth', range: 'Sheet1!B2:B4' }, { kind: 'addSheet', name: 'Q1, Q2' });
+    edit({ kind: 'addConnectedTable', name: 'Customers', call: { title: 'All', connector: 'Shop', tool: 'list', arguments: {}, transform: '({ answer }) => ({ records: [] })' }, columns: [{ name: 'Id', field: 'id' }] });
+    edit({ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'D7', rows: FORMULAS.map((formula) => [formula]) });
+    if (locale !== 'en-US') edit({ kind: 'setLocale', locale });
+    assert.equal(store.agentRead().locale, locale);
+    return store;
+  }
+
+  for (const locale of ['en-US', 'en-GB', 'de-DE', 'zh-CN']) {
+    it(`${locale}: they read as they were written, named ranges and table columns by name`, () => {
+      const store = workbook(locale);
+      assert.deepEqual(formulas(store, 'D7:D12'), FORMULAS);
+      // What was read, written back, changes no formula.
+      store.agentUpdate({ kind: 'applyEdits', base: store.revision, edits: [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'F7', rows: formulas(store, 'D7:D12').map((formula) => [formula]) }] });
+      assert.deepEqual(formulas(store, 'F7:F12'), FORMULAS);
+    });
+
+    it(`${locale}: a range whose first row is deleted keeps the rows left, and a name a LET takes is its cells`, () => {
+      const store = workbook(locale);
+      const edit = (...edits: JsonObject[]) => store.agentUpdate({ kind: 'applyEdits', base: store.revision, edits });
+      edit({ kind: 'deleteRows', sheet: 'Sheet1', rows: '2' });
+      assert.deepEqual(formulas(store, 'D6:D7'), ['=SUM(Growth)', '=SUM(B2:B3,1.5)']);
+      edit({ kind: 'setNamedRange', name: 'rate', range: 'Sheet1!B2:B3', inPlaceOf: 'Growth' });
+      assert.deepEqual(formulas(store, 'D6:D8'), ['=SUM(rate)', '=SUM(B2:B3,1.5)', '=LET(rate,1.5,SUM($B$2:$B$3)*rate)']);
+      edit({ kind: 'deleteNamedRange', name: 'rate' });
+      assert.deepEqual(formulas(store, 'D6'), ['=SUM(#REF!)']);
+    });
+  }
 });
