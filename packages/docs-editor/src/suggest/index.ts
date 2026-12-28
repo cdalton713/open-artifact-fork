@@ -73,14 +73,17 @@ useDocs.subscribe((state, before) => {
   if (id && id !== before.focusedSuggestion && view) unfoldSuggestion(view, id);
 });
 
-// The cards follow the shown tab as the page holds it: its own writes, others' read in, and the tab shown.
+// The cards follow the shown tab as the page holds it: its own writes and edits (one can take a suggestion's words out),
+// others' read in, and the tab shown.
 let listening = false;
 function listen(): void {
   if (listening || getDocs().phase.kind !== 'ready') return;
   listening = true;
-  docClient().onShadow(tab => {
+  const refresh = (tab: string) => {
     if (tab === useEditor.getState().tab) queueMicrotask(refreshOpenSuggestions);
-  });
+  };
+  docClient().onShadow(refresh);
+  docClient().onEdited(refresh);
   const words = new Map<string, { added: Map<string, Set<string>>; typed: Set<string> }>();
   const client = docClient();
   client.onShadow((tab, doc, cause) => {

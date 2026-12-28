@@ -25,6 +25,13 @@ function shareWithSomeone(root) {
   }));
 }
 
+// The suite runs in two parts side by side (whiteboard-2.test.mjs imports this file with ?part=2), each with a server, a
+// board and a browser of its own: part 1 has the cases of `describe('whiteboard')` itself (`own`), and each group in it
+// says its part.
+const PART = Number(new URL(import.meta.url).searchParams.get('part') ?? 1);
+const own = (...args) => (PART === 1 ? it(...args) : undefined);
+const describePart = (part, ...args) => (PART === part ? describe(...args) : undefined);
+
 const noBrowser = browserOff || !findChrome();
 const pictureId = '0123456789abcdef0123456789abcdef';
 const videoId = 'fedcba9876543210fedcba9876543210';
@@ -34,7 +41,7 @@ const ready = boardShown('document.querySelector(\'[aria-label="Board tools"]\')
 const webCardHref = 'https://example.org/diagram';
 const localArtifactHref = 'open-artifacts://artifact/art_0123456789';
 
-describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
+describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () => {
   let run, root, start, url, browser;
   /**
    * A folder with the board as it was before any case. Never a copy of `root`: the last save of the case before can still
@@ -81,7 +88,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     removeTmp();
   });
 
-  it('checks the board and serves the original image bytes, MIME and ranges', async () => {
+  own('checks the board and serves the original image bytes, MIME and ranges', async () => {
     const check = await run.run(['check', root, '--type', 'whiteboard']);
     assert.equal(check.code, 0, check.stdout + check.stderr);
     const image = new URL('/_blob/' + pictureId, url);
@@ -93,7 +100,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     assert.deepEqual(Buffer.from(await part.arrayBuffer()), bytes.subarray(0, 8));
   });
 
-  it('keeps board text visible and on whole device pixels throughout a pan', { skip: noBrowser }, async () => {
+  own('keeps board text visible and on whole device pixels throughout a pan', { skip: noBrowser }, async () => {
     const entry = new URL(url);
     entry.searchParams.set('open_artifacts_bench', '1');
     const p = await browser.load(entry.href, { ready });
@@ -144,7 +151,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('keeps the card text painted through move and resize previews', { skip: noBrowser }, async () => {
+  own('keeps the card text painted through move and resize previews', { skip: noBrowser }, async () => {
     const entry = new URL(url);
     entry.searchParams.set('open_artifacts_bench', '1');
     const p = await browser.load(entry.href, { ready });
@@ -220,7 +227,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('keeps a resize handle under the pointer while it drags', { skip: noBrowser }, async () => {
+  own('keeps a resize handle under the pointer while it drags', { skip: noBrowser }, async () => {
     // 2026-11-27: the resize added the snapped drag onto the pointer's drag, so a handle ran twice as far as the mouse.
     const p = await browser.load(url, { ready });
     try {
@@ -261,7 +268,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('undoes a drag with repeated positions and a pause in one step', { skip: noBrowser }, async () => {
+  own('undoes a drag with repeated positions and a pause in one step', { skip: noBrowser }, async () => {
     const dragRoot = boardCopy('whiteboard-drag-undo');
     const { url: dragUrl } = await run.json(['open', dragRoot, '--type', 'whiteboard', '--json']);
     const p = await browser.load(dragUrl, { ready });
@@ -319,7 +326,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('follows the agent to new work, stops on Escape, and counts what lands out of view', { skip: noBrowser }, async () => {
+  own('follows the agent to new work, stops on Escape, and counts what lands out of view', { skip: noBrowser }, async () => {
     const followRoot = boardCopy('whiteboard-follow');
     const { url: followUrl } = await run.json(['open', followRoot, '--type', 'whiteboard', '--json']);
     const p = await browser.load(followUrl, { ready });
@@ -339,6 +346,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       await write(note('followB', 20400, -20000));
       assert.ok(await p.waitFor(banner, OUTSIDE_WRITE_MS), 'the banner shows while following');
       assert.ok(await p.waitFor(inView('followB'), 10000), 'the camera brings the new note into view');
+      // The note is in view before the camera has stopped, and Escape on the way would leave it out of view.
+      await stillAt(p, `(() => { const box = document.querySelector('#wb-followB').getBoundingClientRect(); return [box.x, box.y, box.width]; })()`);
       // Another outside write keeps the agent busy, so the next note lands in this run.
       await write({ op: 'update', path: 'elements/followB', data: { text: 'followB again' } });
       await p.press('Escape');
@@ -354,7 +363,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('edits a non-first cell, saves it, and reopens it', { skip: noBrowser }, async () => {
+  own('edits a non-first cell, saves it, and reopens it', { skip: noBrowser }, async () => {
     const p = await browser.load(url, { ready });
     try {
       assert.ok(await p.waitFor(`document.querySelector('${cell}')`));
@@ -373,7 +382,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('refuses an Ask over 8000 UTF-8 bytes: the panel stays open with the draft and nothing is queued', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('refuses an Ask over 8000 UTF-8 bytes: the panel stays open with the draft and nothing is queued', { skip: noBrowser, timeout: 60000 }, async () => {
     const waiting = await run.start(['wait', root, '--timeout', '30'], { firstLine: false });
     const p = await browser.load(url, { ready });
     try {
@@ -398,7 +407,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     }
   });
 
-  it('plays and pauses an imported video from the canvas', { skip: noBrowser }, async () => {
+  own('plays and pauses an imported video from the canvas', { skip: noBrowser }, async () => {
     const p = await browser.load(url, { ready });
     try {
       assert.ok(await p.waitFor("document.querySelector('.wb-layer #wb-overlay')"));
@@ -417,7 +426,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('makes an arrow flow from the Line menu, keeps it after a reload, and stills it with Dashed', { skip: noBrowser }, async () => {
+  own('makes an arrow flow from the Line menu, keeps it after a reload, and stills it with Dashed', { skip: noBrowser }, async () => {
     const flowRoot = tmpDir('whiteboard-flow');
     const elements = {
       s1: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 120, h: 80, color: 'white', text: 'Queue' },
@@ -490,7 +499,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('curves, straightens and routes an arrow from Arrow shape, first on its bar, with Comment last', { skip: noBrowser }, async () => {
+  own('curves, straightens and routes an arrow from Arrow shape, first on its bar, with Comment last', { skip: noBrowser }, async () => {
     const routeRoot = tmpDir('whiteboard-route');
     const elements = {
       s1: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 120, h: 80, color: 'white', text: 'Start' },
@@ -536,7 +545,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('draws an agent arrow around a card in its way, and moves its label off a badge, without saving either', { skip: noBrowser }, async () => {
+  own('draws an agent arrow around a card in its way, and moves its label off a badge, without saving either', { skip: noBrowser }, async () => {
     const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
     try {
       const bench = 'window.__openArtifactsWhiteboard';
@@ -576,7 +585,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('paints a flowing arrow in the PNG exactly like a still dashed one', { skip: noBrowser }, async () => {
+  own('paints a flowing arrow in the PNG exactly like a still dashed one', { skip: noBrowser }, async () => {
     const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
     try {
       const board = flow => JSON.stringify([
@@ -596,7 +605,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('draws arrows by their bow and weight, keeps both through a save, and paints them in the PNG', { skip: noBrowser }, async () => {
+  own('draws arrows by their bow and weight, keeps both through a save, and paints them in the PNG', { skip: noBrowser }, async () => {
     const bowRoot = tmpDir('whiteboard-bow');
     const elements = {
       s1: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 140, h: 80, color: 'white', text: 'From' },
@@ -648,7 +657,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  describe('global frame shell', { skip: noBrowser }, () => {
+  describePart(1, 'global frame shell', { skip: noBrowser }, () => {
     let daemon, shellUrl, downloads, shellRoot, previous;
 
     before(async () => {
@@ -1136,7 +1145,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   });
 
   // 2026-11-20: a board opened while its pane was still narrow kept that zoom once the pane widened, most of it off screen.
-  it('fits the board again when the view widens before anyone uses the page, and not after', { skip: noBrowser }, async () => {
+  own('fits the board again when the view widens before anyone uses the page, and not after', { skip: noBrowser }, async () => {
     const p = await browser.load('about:blank', { ready: 'true' });
     try {
       await p.cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 320, deviceScaleFactor: 1, mobile: false });
@@ -1158,7 +1167,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   // 2026-11-23: in a pane about 660 px wide (an agent app's side pane) the zoom stopped at 60%: "Fit the board" left part
   // of the board cut off, "Zoom out" was disabled and ⌘/ctrl + wheel did not zoom out. Narrow views had a larger minimum.
   // A narrow view still opens close up at 60% on one part of a big board; 60% is no longer a floor.
-  it('fits the whole board in a narrow pane and zooms out past 60% from the menu and the wheel', { skip: noBrowser }, async () => {
+  own('fits the whole board in a narrow pane and zooms out past 60% from the menu and the wheel', { skip: noBrowser }, async () => {
     const p = await browser.load('about:blank', { ready: 'true' });
     try {
       await p.cdp('Emulation.setDeviceMetricsOverride', { width: 660, height: 400, deviceScaleFactor: 1, mobile: false });
@@ -1206,7 +1215,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('says the keys an item takes as Tab reaches it, and resizes and moves an arrow\'s legs with the arrow keys', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('says the keys an item takes as Tab reaches it, and resizes and moves an arrow\'s legs with the arrow keys', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-item-keys');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Item keys', order: ['box', 'left', 'right', 'link'] }));
@@ -1242,7 +1251,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('connects an item from the menu with the keyboard, puts a move back on Escape, and sets a size in the Size and rotation fields', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('connects an item from the menu with the keyboard, puts a move back on Escape, and sets a size in the Size and rotation fields', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-aim');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Aim', order: ['box', 'other', 'grid'] }));
@@ -1324,7 +1333,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('offers the starters on an empty board while the agent waits, and a pick sends one request', { skip: noBrowser, timeout: 90000 }, async () => {
+  own('offers the starters on an empty board while the agent waits, and a pick sends one request', { skip: noBrowser, timeout: 90000 }, async () => {
     const board = tmpDir('whiteboard-starters');
     fs.mkdirSync(path.join(board, 'db/board'), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Empty board', order: [] }));
@@ -1358,7 +1367,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     }
   });
 
-  it('comments on an area chosen with the keys, on an item with two Returns and on an empty spot, and leaves comment mode on Escape', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('comments on an area chosen with the keys, on an item with two Returns and on an empty spot, and leaves comment mode on Escape', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-comment-keys');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Comment keys', order: ['box', 'other'] }));
@@ -1429,7 +1438,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   const commentButton = `document.querySelector('button[aria-label="Comment"]')`;
   const markTool = selector => `document.querySelector('[data-annotate-toolbar]')?.shadowRoot?.querySelector('${selector}')`;
 
-  it('pinching the whiteboard controls and Marks toolbar zooms only the board', { skip: noBrowser }, async () => {
+  own('pinching the whiteboard controls and Marks toolbar zooms only the board', { skip: noBrowser }, async () => {
     const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
     const camera = () => p.evaluate('window.__openArtifactsWhiteboard.state().camera');
     const check = async control => {
@@ -1453,7 +1462,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('leaves the zoom keys and pinching to the browser once "Zoom shortcuts enlarge everything" is on', { skip: noBrowser }, async () => {
+  own('leaves the zoom keys and pinching to the browser once "Zoom shortcuts enlarge everything" is on', { skip: noBrowser }, async () => {
     const p = await browser.load(url + '?open_artifacts_bench=1', { ready });
     const stored = "localStorage.getItem('open-artifacts-whiteboard-page-zoom')";
     try {
@@ -1508,7 +1517,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     }
   });
 
-  it('lists the titled sections under "Go to section" and glides the view to the one picked', { skip: noBrowser }, async () => {
+  own('lists the titled sections under "Go to section" and glides the view to the one picked', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-sections');
     const elements = {
       s1: { type: 'container', x: 0, y: 0, w: 600, h: 300, text: 'Overview' },
@@ -1548,7 +1557,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     }
   });
 
-  it('follows links to elements of the board, goes back, opens at one and keeps them through copy and paste', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('follows links to elements of the board, goes back, opens at one and keeps them through copy and paste', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-element-links');
     const elements = {
       s1: { type: 'container', x: 0, y: 0, w: 600, h: 300, text: 'Overview' },
@@ -1637,7 +1646,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await deep.close(); }
   });
 
-  it('points a pasted link to a copied arrow at the arrow\'s copy', { skip: noBrowser }, async () => {
+  own('points a pasted link to a copied arrow at the arrow\'s copy', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-arrow-links');
     const elements = {
       q: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 120, h: 80, color: 'white', text: 'Queue' },
@@ -1676,7 +1685,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); } // No `stop`: the type server is shared with the rest of the suite.
   });
 
-  it('shows no More tools on a selection bar that fits when a right-click opens the menu', { skip: noBrowser }, async () => {
+  own('shows no More tools on a selection bar that fits when a right-click opens the menu', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-menu-fold');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Menu fold', order: ['box', 'other'] }));
@@ -1713,7 +1722,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } // No `stop`: the type server is shared with the rest of the suite.
   });
 
-  it('recovers after an interrupted load and restores pictures on request', { skip: noBrowser }, async () => {
+  own('recovers after an interrupted load and restores pictures on request', { skip: noBrowser }, async () => {
     const p = await browser.load(url, { ready });
     try {
       // Seed the marker only after the previous healthy load has released ownership. That takes 5 s of frames with no
@@ -1729,7 +1738,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.equal(await p.evaluate('window.recoveredInPlace'), true);
     } finally { await p.close(); }
   });
-  it('pastes a local artifact link as a card and syncs undo and redo to another tab', { skip: noBrowser }, async () => {
+  own('pastes a local artifact link as a card and syncs undo and redo to another tab', { skip: noBrowser }, async () => {
     const writer = await browser.load(url, { ready });
     const reader = await browser.load(url, { ready });
     try {
@@ -1746,7 +1755,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await writer.close(); await reader.close(); }
   });
 
-  it('shares a running and paused timer across two tabs', { skip: noBrowser }, async () => {
+  own('shares a running and paused timer across two tabs', { skip: noBrowser }, async () => {
     const first = await browser.load(url, { ready });
     const second = await browser.load(url, { ready });
     try {
@@ -1761,7 +1770,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await first.close(); await second.close(); }
   });
 
-  it('places a section from the Shapes tray using touch', { skip: noBrowser }, async () => {
+  own('places a section from the Shapes tray using touch', { skip: noBrowser }, async () => {
     const p = await browser.load(url, { ready });
     const tap = async (x, y) => {
       await p.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -1789,7 +1798,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); }
   });
 
-  it('tints table cells by heat map and fill, removes a column heat map from the menu and sets a cell color', { skip: noBrowser }, async () => {
+  own('tints table cells by heat map and fill, removes a column heat map from the menu and sets a cell color', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-tints');
     const table = { type: 'table', x: 0, y: 0, head: true, color: 'white', cols: { c1: { at: 1 }, c2: { at: 2 } },
       rows: { r1: { at: 1, c1: 'Item', c2: 'Cost' }, r2: { at: 2, c1: 'A', c2: '$10' }, r3: { at: 3, c1: 'B', c2: '$30' } }, heat: { cols: { c2: 'blue' } } };
@@ -1831,7 +1840,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('offers nine fill colors painted as the picked items draw them, stores the palette colors and draws notes, shapes and headers in their own shades', { skip: noBrowser }, async () => {
+  own('offers nine fill colors painted as the picked items draw them, stores the palette colors and draws notes, shapes and headers in their own shades', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-fills');
     const elements = {
       n: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'peach', text: 'Note', tilt: 0 },
@@ -1885,7 +1894,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('colors a mixed selection from popovers: halves for a mix, a custom page, a Border color row with None, a line color and thickness of their own', { skip: noBrowser, timeout: 90000 }, async () => {
+  own('colors a mixed selection from popovers: halves for a mix, a custom page, a Border color row with None, a line color and thickness of their own', { skip: noBrowser, timeout: 90000 }, async () => {
     const board = tmpDir('whiteboard-color-popovers');
     const elements = {
       n: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'peach', text: 'Note', tilt: 0 },
@@ -1968,7 +1977,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('offers the plain ink and nine tones for text, painted as the text would draw, and fits inks to what they sit on', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('offers the plain ink and nine tones for text, painted as the text would draw, and fits inks to what they sit on', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-inks');
     const elements = {
       card: { type: 'note', x: 400, y: 0, w: 320, h: 200, color: 'purple', text: '', tilt: 0 },
@@ -2020,7 +2029,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('replaces a picture with a chosen file, fitted into the old frame and centred there', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('replaces a picture with a chosen file, fitted into the old frame and centred there', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-replace');
     const elements = { pic: { type: 'image', x: 350, y: 0, w: 130, h: 120, src: '_blob/' + pictureId, href: 'https://example.org/' } };
     for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
@@ -2064,7 +2073,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     }
   });
 
-  it('gives a picture alt text, keeps it on Escape and finds it; restyles and pins a drawing\'s style', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('gives a picture alt text, keeps it on Escape and finds it; restyles and pins a drawing\'s style', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-alt-style');
     const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 120' stroke='currentColor' fill='none' stroke-width='2.5'><desc>A hill</desc><g id='sky'><rect width='200' height='60' fill='%23bfdbfe'/></g><g id='hill'><path d='M0 120 Q100 30 200 120Z' fill='%2316a34a'/></g></svg>";
     const elements = {
@@ -2125,7 +2134,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('draws a screen sketch with its words, keeps only its markup and width, and says it was deleted', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('draws a screen sketch with its words, keeps only its markup and width, and says it was deleted', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-sketch');
     const signIn = '<main title="Sign in"><h2>Welcome back</h2><input placeholder="Email"><button class="bg-blue-500">Sign in</button></main>';
     const elements = {
@@ -2162,7 +2171,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('picks a part of a screen sketch, moves it with a key, undoes it to the same markup, and hides it', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('picks a part of a screen sketch, moves it with a key, undoes it to the same markup, and hides it', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-sketch-parts');
     const signIn = '<main title="Sign in"><h2>Welcome back</h2><input placeholder="Email"><button class="bg-blue-500">Sign in</button></main>';
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
@@ -2200,7 +2209,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('switches pages, undoes a change on another page there first, and adds a named page', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('switches pages, undoes a change on another page there first, and adds a named page', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-pages');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Pages', order: ['a', 'b'] }));
@@ -2278,7 +2287,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   });
 
   // A board of several pages opened on its first page every time.
-  it('opens again on the page last viewed, and a link to a page wins', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('opens again on the page last viewed, and a link to a page wins', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-last-page');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Last page' }));
@@ -2302,7 +2311,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await run.run(['stop', board]); }
   });
 
-  it('suggests pages after @, shows a link to a page as a mention, moves an item to another page and opens a page from its card', { skip: noBrowser, timeout: 60000 }, async () => {
+  own('suggests pages after @, shows a link to a page as a mention, moves an item to another page and opens a page from its card', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-page-links');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Page links', order: ['words', 'note', 'card'] }));
@@ -2362,7 +2371,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('shows a text\'s placeholder, edits it on one click and saves what is typed', { skip: noBrowser }, async () => {
+  own('shows a text\'s placeholder, edits it on one click and saves what is typed', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-hint');
     const file = path.join(board, 'db/elements/hint.json');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
@@ -2383,7 +2392,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('shows a link\'s card on hover, copies it, opens it after a click and not on a double click', { skip: noBrowser }, async () => {
+  own('shows a link\'s card on hover, copies it, opens it after a click and not on a double click', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-links');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Links', order: ['words'] }));
@@ -2420,7 +2429,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('adds a shape and no arrow from a shape\'s side dot, and gives a text no side dots', { skip: noBrowser }, async () => {
+  own('adds a shape and no arrow from a shape\'s side dot, and gives a text no side dots', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-dots');
     const dir = path.join(board, 'db/elements');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
@@ -2457,7 +2466,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('drops the rest of a double click on a menu row and keeps a typed-into panel open on a press outside', { skip: noBrowser }, async () => {
+  own('drops the rest of a double click on a menu row and keeps a typed-into panel open on a press outside', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-follow-up');
     const dir = path.join(board, 'db/elements');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
@@ -2492,7 +2501,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('moves between the page\'s regions with F6 and cancels a crop with Command-Z', { skip: noBrowser }, async () => {
+  own('moves between the page\'s regions with F6 and cancels a crop with Command-Z', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-keys');
     const dir = path.join(board, 'db/elements');
     for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
@@ -2540,7 +2549,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('crops a picture exactly from the keyboard: Exact crop fields, arrow and plus keys, Return keeps it and Command-Z cancels it', { skip: noBrowser }, async () => {
+  own('crops a picture exactly from the keyboard: Exact crop fields, arrow and plus keys, Return keeps it and Command-Z cancels it', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-exact-crop');
     const dir = path.join(board, 'db/elements');
     for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
@@ -2617,7 +2626,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('folds the selection bar into More tools in a narrow view: the keyboard opens the card, Escape closes it and keeps the selection', { skip: noBrowser }, async () => {
+  own('folds the selection bar into More tools in a narrow view: the keyboard opens the card, Escape closes it and keeps the selection', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-fold');
     for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(board, sub), { recursive: true });
     fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Fold', order: ['box'] }));
@@ -2638,7 +2647,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('shows a viewer a Read-only badge beside the zoom, and a link to the section it right-clicks in', { skip: noBrowser }, async () => {
+  own('shows a viewer a Read-only badge beside the zoom, and a link to the section it right-clicks in', { skip: noBrowser }, async () => {
     const { createTypeServer } = await import('../packages/type-server/src/index.ts');
     const server = createTypeServer({
       secret: 'whiteboard-viewer', idleMs: 0, assetsDir: path.join(typePath('whiteboard'), 'scripts'),
@@ -2698,7 +2707,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await guest?.close(); await server.stop(); }
   });
 
-  it('shows a viewer the pages of a board split into pages, without the controls that change them', { skip: noBrowser }, async () => {
+  own('shows a viewer the pages of a board split into pages, without the controls that change them', { skip: noBrowser }, async () => {
     const { createTypeServer } = await import('../packages/type-server/src/index.ts');
     const server = createTypeServer({
       secret: 'whiteboard-pages-viewer', idleMs: 0, assetsDir: path.join(typePath('whiteboard'), 'scripts'),
@@ -2742,7 +2751,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await guest?.close(); await server.stop(); }
   });
 
-  it('paints a watercolor drawing and draws a draft one unlike a plain one', { skip: noBrowser }, async () => {
+  own('paints a watercolor drawing and draws a draft one unlike a plain one', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-looks');
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120" fill="none" stroke="currentColor" stroke-width="3">'
       + '<rect x="20" y="20" width="90" height="70" rx="8" fill="#60a5fa"/><circle cx="150" cy="60" r="30" fill="#f59e0b"/><path d="M20 105H180"/></svg>';
@@ -2780,7 +2789,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await p.close(); await run.run(['stop', board]); }
   });
 
-  it('shows what changed on disk while its event stream was down, without a reload', { skip: noBrowser }, async () => {
+  own('shows what changed on disk while its event stream was down, without a reload', { skip: noBrowser }, async () => {
     const board = tmpDir('whiteboard-gap');
     const elements = {
       note: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 200, h: 100, color: 'yellow', text: 'Before' },
@@ -2824,7 +2833,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
   // Opt in with the published reference CLI path. The normal suite has no dependency on another checkout.
   const reference = process.env.E2E_WHITEBOARD_REFERENCE;
-  it('exchanges an editable shape in both directions with the reference editor', { skip: noBrowser || !reference }, async t => {
+  own('exchanges an editable shape in both directions with the reference editor', { skip: noBrowser || !reference }, async t => {
     const referenceRoot = tmpDir('whiteboard-reference-board');
     const currentRoot = tmpDir('whiteboard-exchange-board');
     for (const board of [referenceRoot, currentRoot]) {
@@ -2860,7 +2869,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     } finally { await current?.close(); await original?.close(); }
   });
 
-  describe('pen and touch', { skip: noBrowser }, () => {
+  describePart(1, 'pen and touch', { skip: noBrowser }, () => {
     let board, boardUrl;
     const elementsDir = () => path.join(board, 'db/elements');
     const stored = () => fs.readdirSync(elementsDir()).map(n => JSON.parse(fs.readFileSync(path.join(elementsDir(), n))));
@@ -2974,7 +2983,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('text, menus and keys', { skip: noBrowser }, () => {
+  describePart(1, 'text, menus and keys', { skip: noBrowser }, () => {
     let board, boardUrl, entry;
     const longText = 'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen';
     const els = {
@@ -3359,7 +3368,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   });
 
   // A key typed after a click goes into the clicked item; a locked one says so; snap to grid is a board-wide row.
-  describe('typing in, locks and snapping', { skip: noBrowser }, () => {
+  describePart(1, 'typing in, locks and snapping', { skip: noBrowser }, () => {
     let board, entry;
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
     const byId = id => `document.querySelector('#wb-${id}')`;
@@ -3485,7 +3494,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   });
 
   // A selected arrow dragged by its line lets go of its items; a note typed taller rises over what it grows onto; Tidy up keeps rows.
-  describe('arrows lifted, notes growing and tidy rows', { skip: noBrowser }, () => {
+  describePart(1, 'arrows lifted, notes growing and tidy rows', { skip: noBrowser }, () => {
     let board, entry;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const rectOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
@@ -3583,7 +3592,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('link checks and marks over several items', { skip: noBrowser }, () => {
+  describePart(1, 'link checks and marks over several items', { skip: noBrowser }, () => {
     let board, entry;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const rectOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
@@ -3701,7 +3710,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('undo while typing and links from typed addresses', { skip: noBrowser }, () => {
+  describePart(1, 'undo while typing and links from typed addresses', { skip: noBrowser }, () => {
     let board, entry;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const rectOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
@@ -3863,7 +3872,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('copying and cutting with arrows and locks', { skip: noBrowser }, () => {
+  describePart(1, 'copying and cutting with arrows and locks', { skip: noBrowser }, () => {
     let board, entry;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const centreOf = (p, id) => stillAt(p, `(() => { const r = ${byId(id)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
@@ -3986,7 +3995,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('find in page', { skip: noBrowser }, () => {
+  describePart(1, 'find in page', { skip: noBrowser }, () => {
     let board, entry;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
@@ -4085,7 +4094,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('pasting from other apps', { skip: noBrowser }, () => {
+  describePart(1, 'pasting from other apps', { skip: noBrowser }, () => {
     let board, entry, fixed;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const saved = () => Object.fromEntries(fs.readdirSync(path.join(board, 'db/elements')).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), JSON.parse(fs.readFileSync(path.join(board, 'db/elements', f), 'utf8'))]));
@@ -4586,7 +4595,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('drawing layers', { skip: noBrowser }, () => {
+  describePart(1, 'drawing layers', { skip: noBrowser }, () => {
     let board, boardUrl;
     const file = () => path.join(board, 'db/elements/scene.json');
     const svgOf = () => {
@@ -4787,7 +4796,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('embeds that read the board', { skip: noBrowser }, () => {
+  describePart(1, 'embeds that read the board', { skip: noBrowser }, () => {
     let board, entry;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const sorter = `<!doctype html><title>Sorter</title><style>body{margin:0}button{display:block;width:100%;height:100vh}</style><button id=sort type=button>Sort</button><script>
@@ -4861,7 +4870,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('struck and underlined words', { skip: noBrowser }, () => {
+  describePart(1, 'struck and underlined words', { skip: noBrowser }, () => {
     let board, entry;
     const byId = id => `document.querySelector('#wb-${id}')`;
     const rectOf = (p, id) => p.evaluate(`(() => { const r = ${byId(id)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
@@ -5049,7 +5058,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('keys of the board', () => {
+  describePart(1, 'keys of the board', () => {
     // ⌘0 goes to 100% and says the zoom; ⇧ with the wheel pans sideways; ⌘S is the board's; Delete pressed on the
     // selection bar hands focus back to the board; the pill's Undo or redo menu brings the item back; ⇧⌘. steps the text size.
     it('zooms to 100% on Command-0, pans sideways with Shift and the wheel, keeps Command-S, keeps focus on the board after Delete from the selection bar, undoes from the pill and steps the text size', { skip: noBrowser, timeout: 60000 }, async () => {
@@ -5373,7 +5382,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: notes and high contrast', { skip: noBrowser }, () => {
+  describePart(1, 'whiteboard polish: notes and high contrast', { skip: noBrowser }, () => {
     it('draws the drag box as a Highlight frame over nothing in high contrast, and caps a note at the largest item size', { timeout: 60000 }, async () => {
       const board = tmpDir('whiteboard-high-contrast');
       const elements = { n: { type: 'note', x: 0, y: 0, w: 160, h: 160, color: 'yellow', text: 'Note', tilt: 0 } };
@@ -5399,7 +5408,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: undo around edits made elsewhere', { skip: noBrowser }, () => {
+  describePart(1, 'whiteboard polish: undo around edits made elsewhere', { skip: noBrowser }, () => {
     it('leaves text the agent rewrote since out of an undo and says so', { timeout: 60000 }, async () => {
       const board = tmpDir('whiteboard-undo-elsewhere');
       const file = path.join(board, 'db/elements/idea.json');
@@ -5432,7 +5441,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: edits that wait to be saved', { skip: noBrowser }, () => {
+  describePart(1, 'whiteboard polish: edits that wait to be saved', { skip: noBrowser }, () => {
     it('says why edits wait while the store cannot be reached, and saves them once it can', { timeout: 60000 }, async () => {
       const board = tmpDir('whiteboard-save-wait');
       const file = path.join(board, 'db/elements/box.json');
@@ -5459,7 +5468,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: files and media', { skip: noBrowser }, () => {
+  describePart(1, 'whiteboard polish: files and media', { skip: noBrowser }, () => {
     const surface = `document.querySelector('[data-testid="board-surface"]')`;
     const said = text => `[...document.querySelectorAll('[aria-live], [data-toast]')].some(node => node.textContent.includes(${JSON.stringify(text)}))`;
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
@@ -5735,7 +5744,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   // Shapes holds the arrow and opens every shape from its caret; Draw takes up the drawing tools, their sizes kept
   // in this browser (opened from the keyboard, the tray takes the focus); a tool dragged off the bar lands where it is
   // dropped; the agent's pictures are stickers; a narrow window folds the bar.
-  describe('whiteboard polish: toolbar and pens', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: toolbar and pens', { skip: noBrowser }, () => {
     let board, boardUrl;
     const tools = '[aria-label="Board tools"]';
     const stored = () => fs.readdirSync(path.join(board, 'db/elements')).filter(name => name.endsWith('.json') && !name.startsWith('.')).map(name => JSON.parse(fs.readFileSync(path.join(board, 'db/elements', name), 'utf8')));
@@ -5915,7 +5924,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: following and presence', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: following and presence', { skip: noBrowser }, () => {
     const at = selector => `document.querySelector('${selector}')`;
     const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
     /** Keeps every announcement: the next one replaces what the live region says. */
@@ -6096,7 +6105,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: tables', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: tables', { skip: noBrowser }, () => {
     let board, entry;
     const table = {
       type: 'table', x: 100, y: 100, head: true, color: 'white', aligns: { c3: 'right' },
@@ -6455,7 +6464,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: video and embeds', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: video and embeds', { skip: noBrowser }, () => {
     let entry, board;
     before(async () => {
       board = tmpDir('whiteboard-video-icons');
@@ -6490,7 +6499,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: shared fields and notices', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: shared fields and notices', { skip: noBrowser }, () => {
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
     const at = selector => `document.querySelector(${JSON.stringify(selector)})`;
     const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
@@ -6714,7 +6723,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: comments', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: comments', { skip: noBrowser }, () => {
     const at = selector => `document.querySelector('${selector}')`;
     const center = selector => `(() => { const r = ${at(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
     const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -6876,7 +6885,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   // ⌘/ (or Keyboard shortcuts in the zoom menu) shows the board's keys over a board that takes none of them, Escape
   // gives the focus back; a note being typed in keeps its edit under the sheet and ⌘Z there goes to the text; the arrow
   // keys walk the tool bar only once the keyboard brought the focus to it.
-  describe('whiteboard polish: keys, menus and shortcuts', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: keys, menus and shortcuts', { skip: noBrowser }, () => {
     let board, boardUrl;
     const tools = '[aria-label="Board tools"]';
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
@@ -7037,7 +7046,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: export delivery', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: export delivery', { skip: noBrowser }, () => {
     let daemon, downloads, previous;
     const inBoard = expression => `(() => { const found = ${expression}; return found === undefined || found === null ? undefined : found; })()`;
     const read = async (p, expression) => (await p.evaluateAll(inBoard(expression))).find(value => value !== undefined);
@@ -7154,7 +7163,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: board file items', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: board file items', { skip: noBrowser }, () => {
     let board, entry;
     before(async () => {
       board = tmpDir('whiteboard-board-file-items');
@@ -7242,7 +7251,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
   // The undo notice, the note of an ask to follow and the toasts share one place: a column in the end corner, under
   // the bars at the top.
-  describe('whiteboard polish: notices', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: notices', { skip: noBrowser }, () => {
     let entry, board;
     const at = selector => `document.querySelector(${JSON.stringify(selector)})`;
     const box = selector => p => p.evaluate(`(() => { const r = ${at(selector)}?.getBoundingClientRect(); return r ? { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width) } : null; })()`);
@@ -7365,7 +7374,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
-  describe('whiteboard polish: copies and links', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: copies and links', { skip: noBrowser }, () => {
     let entry, board;
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
     const surface = `document.querySelector('[data-testid="board-surface"]')`;
@@ -7588,7 +7597,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: words', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: words', { skip: noBrowser }, () => {
     let board, boardUrl;
     const apple = process.platform === 'darwin';
     const enter = apple ? 'Return' : 'Enter';
@@ -7838,7 +7847,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
 
   // The arrow tray: the shape new arrows take (a curve follows the drag), their own color laid out with Any color, and
   // their thickness; a straight or curved arrow curves with Alt and Up or Down and from the handle at its middle.
-  describe('whiteboard draw tools: arrows', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard draw tools: arrows', { skip: noBrowser }, () => {
     let board, boardUrl;
     const tools = '[aria-label="Board tools"]';
     const tray = '.wb-tray[aria-label="Arrow"]';
@@ -8034,7 +8043,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
-  describe('whiteboard polish: messages', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: messages', { skip: noBrowser }, () => {
     let board, boardUrl;
     const apple = process.platform === 'darwin';
     const enter = apple ? 'Return' : 'Enter';
@@ -8319,6 +8328,8 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         await p.type('About alpha');
         await p.press('Enter');
         assert.ok(await until(() => fs.existsSync(path.join(shown, 'comments.json')) && fs.readFileSync(path.join(shown, 'comments.json'), 'utf8').includes('About alpha')));
+        // The page hears that it was posted a moment after the file has it, and puts its numbered pin on the board.
+        assert.ok(await p.waitFor(`${layer}?.querySelector('[data-comment-number]')`, 5000), 'the comment has no pin');
         await p.evaluate("document.querySelector('[data-comments-button] button[aria-pressed]').click()");
         assert.ok(await p.waitFor("!!document.querySelector('.wb-surface') && !document.querySelector('.wb-surface.wb-commenting')", 5000));
 
@@ -8353,7 +8364,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       }
     });
   });
-  describe('whiteboard draw tools: brush format', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard draw tools: brush format', { skip: noBrowser }, () => {
     let board, boardUrl;
     const recipe = { points: '0,0,1e,0 1jk,0,0,0 0,1jk,0,0', size: 8, seed: 12345, zoom: 1, box: [0, 0, 100, 100], count: 3 };
     const file = rel => path.join(board, 'db', rel + '.json');
@@ -8388,12 +8399,6 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
     after(async () => {
       await run.run(['stop', board]);
-    });
-
-    it('checks brushes, replay recipes and paint documents without a finding', async () => {
-      const out = await run.run(['check', board, '--type', 'whiteboard', '--json']);
-      assert.equal(out.code, 0, out.stdout + out.stderr);
-      assert.deepEqual(out.json.findings.filter(f => /elements|paint/.test(f.file)), []);
     });
 
     it('draws each brush in its own look and reads a recipe from its paint document', async () => {
@@ -8504,7 +8509,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: board entry, pages and pins', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: board entry, pages and pins', { skip: noBrowser }, () => {
     let board, boardUrl;
     const apple = process.platform === 'darwin';
     const enter = apple ? 'Return' : 'Enter';
@@ -8843,7 +8848,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard polish: Shell toasts in the notice corner', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard polish: Shell toasts in the notice corner', { skip: noBrowser }, () => {
     let daemon, previous, board, design;
     const surface = `document.querySelector('[data-testid="board-surface"]')`;
     const near = (a, b) => Math.abs(a - b) <= 1;
@@ -9046,7 +9051,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   // The drawing tools: the case's pens and their options, colors and Any color, the wheel and the bracket keys, the
   // single keys and the Draw button's face, brush strokes, mouse lines that swell, the eraser's two ways, what the tab
   // and the browser keep, and a double click that does nothing while the pen is in hand.
-  describe('whiteboard draw tools: pencil case', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard draw tools: pencil case', { skip: noBrowser }, () => {
     let board, boardUrl;
     const tools = '[aria-label="Board tools"]';
     const draw = `document.querySelector('${tools} button[aria-label="Draw"]')`;
@@ -9393,7 +9398,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard draw tools: wet brushes', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard draw tools: wet brushes', { skip: noBrowser }, () => {
     let board, boardUrl;
     const tools = '[aria-label="Board tools"]';
     const draw = `document.querySelector('${tools} button[aria-label="Draw"]')`;
@@ -9682,7 +9687,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       } finally { await p.close(); }
     });
   });
-  describe('whiteboard draw tools: highlighter', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard draw tools: highlighter', { skip: noBrowser }, () => {
     let board, boardUrl;
     const shots = screenshots();
     const tools = '[aria-label="Board tools"]';
@@ -9935,7 +9940,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
   });
 
-  describe('whiteboard draw tools: paint on drawings', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard draw tools: paint on drawings', { skip: noBrowser }, () => {
     let board, boardUrl;
     const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
     const item = id => `document.querySelector('.wb-layer [data-wb-id="${id}"]')`;
@@ -10256,7 +10261,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
    * with marks, a picture that cannot be taken, what the agent is sent, and marks drawn at 10%, 100% and 400%, panned
    * and on a sharper screen. With E2E_SHOTS set to a folder, it saves screenshots of what it sees there.
    */
-  describe('whiteboard comment marks', { skip: noBrowser }, () => {
+  describePart(2, 'whiteboard comment marks', { skip: noBrowser }, () => {
     const TOOLS = `document.querySelector('[data-annotate-toolbar]')?.shadowRoot`;
     /** Everything matching a selector in the page, inside open shadow roots too. */
     const deep = sel => `((sel) => { const out = []; const walk = r => { for (const el of r.querySelectorAll('*')) { if (el.matches(sel)) out.push(el); if (el.shadowRoot) walk(el.shadowRoot); } }; walk(document); return out; })(${JSON.stringify(sel)})`;
@@ -10918,7 +10923,7 @@ function pixelsLike(png, [r, g, b], within = 40) {
   return box;
 }
 
-describe('whiteboard live cards', { skip: skipFor('whiteboard') || noBrowser }, () => {
+describePart(2, 'whiteboard live cards', { skip: skipFor('whiteboard') || noBrowser }, () => {
   let daemon, chrome, shell, previous, top;
   const item = id => `document.querySelector('#wb-${id}')`;
   const bar = `document.querySelector('[data-card-bar]')`;

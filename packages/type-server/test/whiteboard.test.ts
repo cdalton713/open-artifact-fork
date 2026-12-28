@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createLocalProvider } from '@openartifactsai/runtime';
 import type { DbChangeEvent, RoomMessage } from '@openartifactsai/runtime/capabilities';
@@ -409,6 +409,28 @@ describe('whiteboard type server', () => {
     // The scaffold of an open board is clean.
     const clean = (await (await action('check', {}, join(dir, 'Closed board'))).json()) as { check: { problems: number } };
     assert.equal(clean.check.problems, 0);
+  });
+
+  it('checks brushes, replay recipes and paint documents without a finding', async () => {
+    const board = join(dir, 'Brushes');
+    const recipe = { points: '0,0,1e,0 1jk,0,0,0 0,1jk,0,0', size: 8, seed: 12345, zoom: 1, box: [0, 0, 100, 100], count: 3 };
+    const stroke = { type: 'stroke', x: 0, points: [0, 0, 300, 0], color: 'ink' };
+    const elements = {
+      hl: { ...stroke, y: 0, width: 60, brush: 'highlighter' },
+      pc: { ...stroke, y: 150, width: 8, brush: 'pencil', paint: { k1: true } },
+      wc: { ...stroke, y: 250, color: 'blue', width: 20, brush: 'watercolor', wet: recipe },
+      mk: { ...stroke, y: 350, color: 'red', width: 10, brush: 'marker' },
+    };
+    const docs: Record<string, unknown> = { 'board/meta': { v: 1, title: 'Brushes', order: Object.keys(elements) }, 'paint/pc~k1': { wet: recipe } };
+    for (const [id, element] of Object.entries(elements)) docs[`elements/${id}`] = element;
+    for (const [path, doc] of Object.entries(docs)) {
+      const file = join(board, 'db', ...`${path}.json`.split('/'));
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(doc));
+    }
+    const { check } = (await (await action('check', {}, board)).json()) as { check: { problems: number; findings: unknown[] } };
+    assert.deepEqual(check.findings, []);
+    assert.equal(check.problems, 0);
   });
 
   it('writes and checks drawing styles, placeholders, table tints and ended claims', async () => {

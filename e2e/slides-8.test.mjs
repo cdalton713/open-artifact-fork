@@ -847,6 +847,8 @@ describe('slides shows, live artifacts and saving', { skip: skipFor('slides') ||
       })()`);
       await choose(page, await pages(10), 'report.pdf');
       assert.ok(await until(() => index().order.length === 10 && !index().importing, 20_000), JSON.stringify(index()));
+      // One save writes the deck's index and its slides, one file after another.
+      assert.ok(await until(() => fs.existsSync(path.join(root, 'project/slides/slide-10.html'))), 'the last slide has no file');
       assert.deepEqual(index().order, Array.from({ length: 10 }, (_, i) => `slide-${i + 1}`));
       assert.match(fs.readFileSync(path.join(root, 'project/slides/slide-10.html'), 'utf8'), /Section 10/);
       assert.ok(await page.evaluate('window.saves') >= 4, 'the connection was never away');

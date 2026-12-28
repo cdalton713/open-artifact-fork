@@ -189,6 +189,8 @@ describe('slides file import', { skip: skipFor('slides') || browserOff || !findC
     assert.ok(await tab.waitFor(loaded(3)));
     assert.ok(await until(() => index().order.length === 3));
     const added = index().order.find(id => !deck.order.includes(id));
+    // The index is written before the slide's own file.
+    assert.ok(await until(() => fs.existsSync(path.join(root, 'project/slides', added + '.html'))), 'the new slide has no file');
     assert.match(read('slides/' + added + '.html'), /Quarterly update/);
     assert.deepEqual(await crashes(tab), []);
   });
@@ -449,6 +451,8 @@ describe('slides file import', { skip: skipFor('slides') || browserOff || !findC
     const end = await open(`document.body.innerText.includes('Import the rest')`);
     await choose(end, source);
     assert.ok(await until(() => !index().importing));
+    // One save writes the deck's index and its slides, one file after another.
+    assert.ok(await until(() => fs.existsSync(path.join(root, 'project', 'slides', last + '.html'))), 'the last slide has no file');
     assert.deepEqual(index().order, deck.order);
     assert.match(read('slides/' + last + '.html'), /Review 20/);
   });

@@ -89,14 +89,14 @@ export const buttonNamed = name =>
 export const middleOf = (page, element) =>
   page.evaluate(`(() => { const r = (${element})?.getBoundingClientRect(); return r?.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);
 
-/** The middle of `element` when it is the topmost thing there (nothing covers it), else null. */
+/** The middle of `element` when it is the topmost thing there (nothing covers it), else null. It may be in a shadow root. */
 const hittableMiddleOf = (page, element) =>
   page.evaluate(`(() => {
     const el = (${element});
     const r = el?.getBoundingClientRect();
     if (!r?.width) return null;
     const x = r.x + r.width / 2, y = r.y + r.height / 2;
-    const hit = document.elementFromPoint(x, y);
+    const hit = el.getRootNode().elementFromPoint(x, y);
     return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
   })()`);
 
@@ -108,10 +108,12 @@ export async function settledMiddleOf(page, element, what = element) {
   let at = null;
   const settled = async () => {
     const was = at;
+    // Two looks 50 ms and two frames apart, as in atRest.
+    if (was) await Promise.all([new Promise((resolve) => setTimeout(resolve, 50)), page.evaluate(FRAMES)]);
     at = await hittableMiddleOf(page, element);
     return at && was && at.x === was.x && at.y === was.y;
   };
-  assert.ok(await until(settled, 10000, 100), `no stable pointer target: ${what}`);
+  assert.ok(await until(settled, 10000, 10), `no stable pointer target: ${what}`);
   return at;
 }
 
@@ -135,7 +137,7 @@ const FRAMES = 'new Promise((done) => { setTimeout(done, 250); requestAnimationF
  * fits its view in steps: a place read once can be another by the time of the press, and on a busy computer 50 ms can
  * pass before a menu just added takes its first step. What never rests is taken as it is after `ms`.
  */
-async function atRest(page, read, ms = 3000) {
+export async function atRest(page, read, ms = 3000) {
   let was;
   let now = JSON.stringify(await read());
   const until = Date.now() + ms;
@@ -164,9 +166,10 @@ export async function clickInside(page, button, part, what = part) {
   let at = null;
   assert.ok(await until(async () => {
     const was = at;
+    if (was) await Promise.all([new Promise((resolve) => setTimeout(resolve, 50)), page.evaluate(FRAMES)]);
     at = await page.evaluate(ready);
     return at && was && at.x === was.x && at.y === was.y;
-  }, 10000, 100), `no stable pointer target: ${what}`);
+  }, 10000, 10), `no stable pointer target: ${what}`);
   await page.click(at.x, at.y);
 }
 

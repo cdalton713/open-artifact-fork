@@ -1,23 +1,19 @@
-// End-to-end test of making and sharing templates, on one computer (a daemon from source, in its own temporary home,
-// with a stand-in for GitHub).
+// Making and sharing a template on the home page, in Chrome, against a daemon from source in its own temporary home, with
+// a stand-in for GitHub. Templates' "Make your own template" opens Make a template (Copy prompt off until a sentence is
+// written; the prompt holds the sentence, `/open-artifacts new-template` and the guide's address; "Set it up myself" opens
+// the New type form on a built-in type, whose head line comes back). Settings → Types: Export on the person's own template
+// downloads `<id>-<version>.zip` holding its folder, none on a built-in type; one that fails the share check shows what it
+// lacks and the prompt that fixes it. Its details in Templates export it too. "Install from a file or GitHub…" installs a
+// template from its GitHub folder.
 //
-//  (a) The command line: `types pack` writes `<id>-<version>.zip`; `types install` takes a folder, a zip made by hand
-//      (its files at its top, with Finder's `__MACOSX/` and `.DS_Store`), and a template's folder in a GitHub repository
-//      (`owner/repo/path`, at its newest commit), which `types update` reads again after a new commit; a repository that
-//      is a marketplace is refused with `is_marketplace` and the command that adds it.
-//  (b) The home page, in Chrome: Templates' "Make your own template" opens Make a template (Copy prompt off until a
-//      sentence is written; the prompt holds the sentence, `/open-artifacts new-template` and the guide's address;
-//      "Set it up myself" opens the New type form on a built-in type, whose head line comes back). Settings → Types:
-//      Export on the person's own template downloads `<id>-<version>.zip` holding its folder, none on a built-in type;
-//      one that fails the share check shows what it lacks and the prompt that fixes it. Its details in Templates export
-//      it too. "Install from a file or GitHub…" installs a template from its GitHub folder.
+// The command line (`types pack`, `types install` of a folder, a zip or a GitHub folder, `types update`) is checked
+// without a browser in packages/daemon/test/template-sharing.test.ts.
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { filesIn, nextDownload, zipNames } from './lib/downloads.mjs';
@@ -89,125 +85,17 @@ function stopDaemon(c) {
   });
 }
 
-/** `open-artifacts …` from source in `c`'s working folder: its exit code, output, errors and the output as JSON. */
-const cli = async (c, ...args) => {
-  try {
-    const { stdout, stderr } = await promisify(execFile)(process.execPath, [BIN, ...args], { cwd: c.cwd, env: c.env, timeout: 60000 });
-    let json = null;
-    try {
-      json = JSON.parse(stdout);
-    } catch {}
-    return { code: 0, stdout, stderr, json };
-  } catch (e) {
-    return { code: e.code, stdout: String(e.stdout ?? ''), stderr: String(e.stderr ?? ''), json: null };
-  }
-};
-
-/** A template on docs at `dir` that passes the share check, with `extra` files; answers its uid. */
-function writeTemplate(dir, id, { version = '0.1.0', extra = {}, uid = randomUUID(), name = `Weekly ${id}` } = {}) {
+/** A template on docs at `dir` that passes the share check, with `extra` files. */
+function writeTemplate(dir, id, { name, extra = {} }) {
   const write = (file, text) => {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     fs.writeFileSync(path.join(dir, file), text);
   };
-  write('artifact-type.json', `${JSON.stringify({ slug: id, uid, name, title: name, description: 'A weekly note.', version, skill: 'SKILL.md', base: 'docs', intents: ['weekly note'], when: 'The person asks for a weekly note.', engines: { openArtifacts: '>=1' }, license: 'MIT', author: { name: 'Test' } }, null, 2)}\n`);
+  write('artifact-type.json', `${JSON.stringify({ slug: id, uid: randomUUID(), name, title: name, description: 'A weekly note.', version: '0.1.0', skill: 'SKILL.md', base: 'docs', intents: ['weekly note'], when: 'The person asks for a weekly note.', engines: { openArtifacts: '>=1' }, license: 'MIT', author: { name: 'Test' } }, null, 2)}\n`);
   write('SKILL.md', `---\nname: ${id}\ndescription: A weekly note.\n---\n\n# ${name}\n\n## Flow\n\n1. Ask for the week.\n`);
   write('starter/doc.md', '# This week\n\n- \n');
   for (const [file, text] of Object.entries(extra)) write(file, text);
-  return uid;
 }
-
-describe('templates from the command line', () => {
-  const ctx = {};
-
-  before(async () => {
-    ctx.gh = fakeGitHub();
-    const github = await ctx.gh.listen();
-    ctx.c = await computer(tmpDir('template-sharing-cli'), github);
-    await startDaemon(ctx.c);
-  });
-
-  after(async () => {
-    await stopDaemon(ctx.c);
-    await ctx.gh.close();
-    removeTmp();
-  });
-
-  it('types pack writes <id>-<version>.zip, holding the folder under its id', T, async () => {
-    const c = ctx.c;
-    writeTemplate(path.join(c.types, 'weekly-note'), 'weekly-note');
-    const packed = await cli(c, 'types', 'pack', 'weekly-note');
-    assert.equal(packed.code, 0, packed.stderr);
-    assert.equal(packed.json.file, path.join(c.cwd, 'weekly-note-0.1.0.zip'));
-    const names = zipNames(fs.readFileSync(packed.json.file)).sort();
-    assert.deepEqual(names, ['weekly-note/SKILL.md', 'weekly-note/artifact-type.json', 'weekly-note/starter/doc.md']);
-  });
-
-  it('types install takes a folder, and a zip made by hand with its files at its top and Finder’s extras', T, async () => {
-    const c = ctx.c;
-    const folder = path.join(c.root, 'shared', 'folder-note');
-    writeTemplate(folder, 'folder-note');
-    const fromFolder = await cli(c, 'types', 'install', folder, '--yes');
-    assert.equal(fromFolder.code, 0, fromFolder.stderr);
-    assert.equal(fromFolder.json.id, 'folder-note');
-    assert.ok(fs.existsSync(path.join(c.installed, 'folder-note', 'starter', 'doc.md')));
-
-    // The zip Finder's Compress makes of the folder's files: at its top, with __MACOSX/ and .DS_Store.
-    const { zipBytes } = await import('../packages/server-sdk/src/zip.ts');
-    const flat = path.join(c.root, 'shared', 'flat-note');
-    writeTemplate(flat, 'flat-note');
-    const at = new Date();
-    const entry = (name, text) => ({ name, file: '', data: Buffer.from(text), size: Buffer.byteLength(text), mode: 0o644, mtime: at });
-    const read = file => fs.readFileSync(path.join(flat, file), 'utf8');
-    const zip = path.join(c.root, 'shared', 'flat-note.zip');
-    fs.writeFileSync(zip, await zipBytes([entry('artifact-type.json', read('artifact-type.json')), entry('SKILL.md', read('SKILL.md')), entry('starter/doc.md', read('starter/doc.md')), entry('.DS_Store', 'junk'), entry('__MACOSX/._SKILL.md', 'fork')]));
-    const fromZip = await cli(c, 'types', 'install', zip, '--yes');
-    assert.equal(fromZip.code, 0, fromZip.stderr);
-    assert.equal(fromZip.json.id, 'flat-note');
-    assert.match(fromZip.stderr, /Left out \(a type to share never holds them\): .*__MACOSX/);
-    assert.deepEqual(fs.readdirSync(path.join(c.installed, 'flat-note')).sort(), ['SKILL.md', 'artifact-type.json', 'starter']);
-  });
-
-  it('types install owner/repo/path installs a template’s folder of a GitHub repository; types update reads the newest commit', T, async () => {
-    const c = ctx.c;
-    const repo = path.join(c.root, 'repos', 'templates');
-    const uid = writeTemplate(path.join(repo, 'podcast-digest'), 'podcast-digest');
-    fs.writeFileSync(path.join(repo, 'README.md'), '# Templates\n');
-    const first = ctx.gh.push('jim/templates', repo);
-    const installed = await cli(c, 'types', 'install', 'jim/templates/podcast-digest', '--yes');
-    assert.equal(installed.code, 0, installed.stderr);
-    assert.equal(installed.json.id, 'podcast-digest');
-    assert.match(installed.stderr, new RegExp(`github:jim/templates/podcast-digest`));
-    const listed = (await cli(c, 'types', 'list')).json.find(t => t.id === 'podcast-digest');
-    assert.equal(listed.source, 'installed');
-    assert.equal(listed.installedFrom, 'github:jim/templates/podcast-digest');
-    assert.equal(listed.version, '0.1.0');
-    assert.ok(ctx.gh.requests.some(r => r.path.includes(`/raw/jim/templates/${first}/podcast-digest/artifact-type.json`)), 'read at the commit');
-
-    // A new commit with version 0.2.0: types update reads it there.
-    writeTemplate(path.join(repo, 'podcast-digest'), 'podcast-digest', { version: '0.2.0', uid });
-    ctx.gh.push('jim/templates', repo);
-    const updated = await cli(c, 'types', 'update', 'podcast-digest', '--yes');
-    assert.equal(updated.code, 0, updated.stderr);
-    assert.equal((await cli(c, 'types', 'list')).json.find(t => t.id === 'podcast-digest').version, '0.2.0');
-  });
-
-  it('a repository that is a marketplace is not installed as one template: it says to add it', T, async () => {
-    const c = ctx.c;
-    const market = path.join(c.root, 'repos', 'market');
-    writeTemplate(path.join(market, 'types', 'memo'), 'memo');
-    fs.writeFileSync(path.join(market, 'marketplace.json'), JSON.stringify({ schema: 1, name: 'team', entries: [{ source: './types/memo' }] }));
-    ctx.gh.push('jim/team-market', market);
-    const refused = await cli(c, 'types', 'install', 'jim/team-market', '--yes');
-    assert.notEqual(refused.code, 0);
-    assert.match(refused.stderr, /marketplace/);
-    assert.match(refused.stderr, /open-artifacts marketplace add/);
-    assert.equal(fs.existsSync(path.join(c.installed, 'memo')), false);
-
-    const missing = await cli(c, 'types', 'install', 'jim/no-such-repo', '--yes');
-    assert.notEqual(missing.code, 0);
-    assert.match(missing.stderr, /not there|private/);
-  });
-});
 
 describe('templates on the home page', { skip: browserOff || !findChrome() ? 'no browser (E2E_BROWSER=0 or no Chrome)' : !fs.existsSync(path.join(repoRoot, 'dist', 'daemon', 'home', 'library', 'index.html')) ? 'the home page is not built (npm run build)' : false }, () => {
   const ctx = {};

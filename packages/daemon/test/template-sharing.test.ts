@@ -1,10 +1,14 @@
 import { tempDir } from './helpers.ts';
+import { runTestCli } from './cli-helper.ts';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import { dirname, join, relative, sep } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { LIBRARY_ROUTES, githubTypeSourceText, githubTypeSourceUrl, parseGithubTypeSource, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { zipBytes, zipEntries } from '@openartifactsai/server-sdk/zip';
 import { api, readDaemon } from '../src/client.ts';
@@ -18,10 +22,13 @@ import { loadTypePackage, readTypePackage } from '../src/type-packages.ts';
  * built-in or installed one, or one that does not pass the share check; a zip made by hand (files at its top, Finder's
  * `__MACOSX/` and `.DS_Store`) and a plain folder install as the package they hold; a folder of a GitHub repository
  * installs at its ref's newest commit, and `types update` reads it again; a repository that is a marketplace is
- * refused with the source to add; quickstart's `new-template` points to the guide on this computer.
+ * refused with the source to add; quickstart's `new-template` points to the guide on this computer. The same from the
+ * command line: `types pack`, `types install` and `types update`. The library page's part (Make a template, Export,
+ * Install from a file or GitHub) is `e2e/template-sharing.test.mjs`.
  */
 
 const R = LIBRARY_ROUTES;
+const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 const userTypes = process.env.OPEN_ARTIFACTS_USER_TYPES!;
 const installedRoot = process.env.OPEN_ARTIFACTS_INSTALLED_TYPES!;
 const workspace = tempDir('open-artifacts-share-ws-');
@@ -87,11 +94,14 @@ class FakeGitHub {
   port = 0;
   private readonly refs = new Map<string, string>();
   private readonly snaps = new Map<string, string>();
+  /** The paths asked for. */
+  readonly requests: string[] = [];
   private n = 0;
 
   async start(): Promise<void> {
     this.server = createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://x');
+      this.requests.push(url.pathname);
       const send = (status: number, body: Buffer | string, type = 'application/octet-stream'): void => void res.writeHead(status, { 'Content-Type': type }).end(body);
       let m = /^\/api\/repos\/([^/]+\/[^/]+)\/commits\/(.+)$/.exec(url.pathname);
       if (m) {
@@ -339,6 +349,102 @@ describe('a folder of a GitHub repository', () => {
     assert.equal(r.status, 404);
     assert.match(r.body.message, /private/);
     assert.match(r.body.fix, /\.zip/);
+  });
+});
+
+describe('from the command line', () => {
+  let cwd: string;
+  let shared: string;
+
+  before(() => {
+    cwd = tempDir('open-artifacts-share-cwd-');
+    shared = tempDir('open-artifacts-share-files-');
+  });
+
+  /** `open-artifacts …` in a folder of its own, and its output as JSON. */
+  const cli = async (...args: string[]) => {
+    const run = await runTestCli(args, { cwd });
+    let json: any = null;
+    try {
+      json = JSON.parse(run.stdout);
+    } catch {
+      // not JSON
+    }
+    return { ...run, json };
+  };
+  const listed = async (id: string): Promise<Record<string, unknown>> => (await cli('types', 'list')).json.find((t: { id: string }) => t.id === id);
+
+  test('types pack writes <id>-<version>.zip, holding the folder under its id', async () => {
+    writeTemplate(join(userTypes, 'cli-note'), 'cli-note');
+    // A real process: the zip goes into the folder it runs in.
+    const packed = await promisify(execFile)(process.execPath, [BIN, 'types', 'pack', 'cli-note'], { cwd });
+    const { file } = JSON.parse(packed.stdout) as { file: string };
+    assert.equal(file, join(cwd, 'cli-note-0.1.0.zip'));
+    const names = zipEntries(readFileSync(file)).entries.map((e) => e.name).sort();
+    assert.deepEqual(names, ['cli-note/SKILL.md', 'cli-note/artifact-type.json', 'cli-note/starter/doc.md']);
+  });
+
+  test('types install takes a folder, and a zip made by hand with its files at its top and Finder’s extras', async () => {
+    const folder = join(shared, 'cli-folder-note');
+    writeTemplate(folder, 'cli-folder-note');
+    const fromFolder = await cli('types', 'install', folder, '--yes');
+    assert.equal(fromFolder.code, 0, fromFolder.stderr);
+    assert.equal(fromFolder.json.id, 'cli-folder-note');
+    assert.ok(existsSync(join(installedRoot, 'cli-folder-note', 'starter', 'doc.md')));
+
+    // The zip Finder's Compress makes of the folder's files: at its top, with __MACOSX/ and .DS_Store.
+    const flat = join(shared, 'cli-flat-note');
+    writeTemplate(flat, 'cli-flat-note');
+    const at = new Date();
+    const entry = (name: string, text: string) => ({ name, file: '', data: Buffer.from(text), size: Buffer.byteLength(text), mode: 0o644, mtime: at });
+    const names = ['artifact-type.json', 'SKILL.md', 'starter/doc.md'];
+    const zip = join(shared, 'cli-flat-note.zip');
+    writeFileSync(zip, await zipBytes([...names.map((n) => entry(n, readFileSync(join(flat, n), 'utf8'))), entry('.DS_Store', 'junk'), entry('__MACOSX/._SKILL.md', 'fork')]));
+    const fromZip = await cli('types', 'install', zip, '--yes');
+    assert.equal(fromZip.code, 0, fromZip.stderr);
+    assert.equal(fromZip.json.id, 'cli-flat-note');
+    assert.match(fromZip.stderr, /Left out \(a type to share never holds them\): .*__MACOSX/);
+    assert.deepEqual(readdirSync(join(installedRoot, 'cli-flat-note')).sort(), ['SKILL.md', 'artifact-type.json', 'starter']);
+  });
+
+  test('types install owner/repo/path installs a template’s folder of a GitHub repository; types update reads the newest commit', async () => {
+    const repo = join(shared, 'templates');
+    const uid = writeTemplate(join(repo, 'podcast-digest'), 'podcast-digest');
+    writeFileSync(join(repo, 'README.md'), '# Templates\n');
+    const first = gh.push('jim/templates', 'main', repo);
+    const installed = await cli('types', 'install', 'jim/templates/podcast-digest', '--yes');
+    assert.equal(installed.code, 0, installed.stderr);
+    assert.equal(installed.json.id, 'podcast-digest');
+    assert.match(installed.stderr, /github:jim\/templates\/podcast-digest/);
+    const here = await listed('podcast-digest');
+    assert.equal(here.source, 'installed');
+    assert.equal(here.installedFrom, 'github:jim/templates/podcast-digest');
+    assert.equal(here.version, '0.1.0');
+    assert.ok(gh.requests.some((path) => path.includes(`/raw/jim/templates/${first}/podcast-digest/artifact-type.json`)), 'read at the commit');
+
+    // A new commit with version 0.2.0: types update reads it there.
+    const file = join(repo, 'podcast-digest', 'artifact-type.json');
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), uid, version: '0.2.0' }));
+    gh.push('jim/templates', 'main', repo);
+    const updated = await cli('types', 'update', 'podcast-digest', '--yes');
+    assert.equal(updated.code, 0, updated.stderr);
+    assert.equal((await listed('podcast-digest')).version, '0.2.0');
+  });
+
+  test('a repository that is a marketplace is not installed as one template: it says to add it', async () => {
+    const market = join(shared, 'market');
+    writeTemplate(join(market, 'types', 'memo'), 'memo');
+    writeFileSync(join(market, 'marketplace.json'), JSON.stringify({ schema: 1, name: 'team', entries: [{ source: './types/memo' }] }));
+    gh.push('jim/team-market', 'main', market);
+    const refused = await cli('types', 'install', 'jim/team-market', '--yes');
+    assert.notEqual(refused.code, 0);
+    assert.match(refused.stderr, /marketplace/);
+    assert.match(refused.stderr, /open-artifacts marketplace add/);
+    assert.equal(existsSync(join(installedRoot, 'memo')), false);
+
+    const missing = await cli('types', 'install', 'jim/no-such-repo', '--yes');
+    assert.notEqual(missing.code, 0);
+    assert.match(missing.stderr, /not there|private/);
   });
 });
 

@@ -64,6 +64,7 @@ export class DocClient {
   private readonly opening = new Map<string, Promise<OpenTab>>();
   private readonly open = new Map<string, OpenTab>();
   private readonly shadowListeners = new Set<ShadowListener>();
+  private readonly editedListeners = new Set<(tab: string) => void>();
   private readonly answerListeners = new Set<(tab: string, answer: DocCallAnswer & Json, ops: Json[]) => void>();
   private stopFrames: () => void = () => undefined;
   private calls = 0;
@@ -115,6 +116,12 @@ export class DocClient {
   onShadow(listener: ShadowListener): () => void {
     this.shadowListeners.add(listener);
     return () => this.shadowListeners.delete(listener);
+  }
+
+  /** Hears when what the person typed in a tab is in its shadow, which `onShadow` doesn't tell. */
+  onEdited(listener: (tab: string) => void): () => void {
+    this.editedListeners.add(listener);
+    return () => this.editedListeners.delete(listener);
   }
 
   onAnswer(listener: (tab: string, answer: DocCallAnswer & Json, ops: Json[]) => void): () => void {
@@ -199,6 +206,9 @@ export class DocClient {
           const line = uiText('That isn’t supported yet, so it wasn’t saved.');
           showNotice(line);
           announce(line);
+        },
+        edited: () => {
+          for (const listener of this.editedListeners) listener(id);
         },
       },
     });

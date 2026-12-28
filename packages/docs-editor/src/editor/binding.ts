@@ -142,6 +142,8 @@ export interface BindingEvents {
   failed?(error: unknown): void;
   /** The view changed under the person (another page's write landed): for whatever draws over the text. */
   patched?(): void;
+  /** The person's edit reached the shadow, a moment after the view had it: for whatever reads the shadow. */
+  edited?(): void;
 }
 
 export class TabBinding {
@@ -275,6 +277,7 @@ export class TabBinding {
     } else {
       this.synced = doc;
     }
+    this.events.edited?.();
   }
 
   private patch(shadow: DocState): void {

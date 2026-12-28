@@ -35,6 +35,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after } from 'node:test';
 
+import { saysOnlyAbsent } from './absence.mjs';
+
 /**
  * In a tab's top page, for a press at (x, y): where to press. At once (x, y) itself when no frame of another origin lies
  * under that point: Chrome hit-tests the document as it is now, and the press goes where it was aimed. Over such a
@@ -528,6 +530,7 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
 
   /**
    * Open `url` in a new tab. `ready`: an expression, true in the page or one of its frames once it is up.
+   * `settle`: ms to wait after that, so late problems and layout are in by then.
    * `ignore`: regexps for problems that are expected. `userAgent`: the tab's user agent, in its requests and
    * `navigator.userAgent` (a host browser that is not Chrome). `cache: false`: the tab and its frames and workers
    * take nothing from the HTTP cache, so it fetches every file as a browser that never loaded the page would (built
@@ -782,20 +785,21 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * a click.
      */
     async function evaluateFrames(expression, { timeout, userGesture = false } = {}) {
-      const values = [];
       const detached = [];
       const what = expression.slice(0, 80);
-      for (const { session, id } of [...contexts.values()]) {
+      // All at once, answers in the frames' order: a canvas of twenty artboards is one round trip, not twenty.
+      const answers = await Promise.all([...contexts.values()].map(async ({ session, id }) => {
         try {
           // userGesture: the frame gets transient activation, as from a click (a popup or a top navigation may need it).
           const params = { expression, contextId: id, returnByValue: true, awaitPromise: true, ...(userGesture ? { userGesture: true } : {}) };
           const r = await (session === top ? onTop('Runtime.evaluate', params, what, { timeout }) : call('Runtime.evaluate', params, session, what, { timeout }));
-          if (!r.exceptionDetails) values.push(r.result?.value);
+          if (!r.exceptionDetails) return { value: r.result?.value };
         } catch (e) {
           if (/the frame was detached|Execution context was destroyed|Cannot find context|Session with given id not found|No session with given id/i.test(e.message)) detached.push(e.message);
         }
-      }
-      return { values, detached };
+        return null;
+      }));
+      return { values: answers.filter(Boolean).map(a => a.value), detached };
     }
     /** Evaluate in every frame's main world; one value per frame that answered. */
     async function evaluateAll(expression, options) {
@@ -834,12 +838,18 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
       const at = r?.result?.value;
       return Array.isArray(at) && at.every(Number.isFinite) ? at : [x, y];
     }
-    /** Wait until `expression` is truthy in some frame; false after `ms`. */
+    /**
+     * Wait until `expression` is truthy in some frame; false after `ms`. One that only says that something is not there
+     * (`!document.querySelector('ins')`, see saysOnlyAbsent) must hold in every frame that can answer it: a frame that
+     * never had the thing would end the wait before the one that has it lost it.
+     */
     async function waitFor(expression, ms = timeout) {
+      const everywhere = saysOnlyAbsent(expression);
       const until = Date.now() + ms;
       let delay = 25;
       while (Date.now() < until) {
-        if ((await evaluateAll(`Boolean(${expression})`)).includes(true)) return true;
+        const answers = await evaluateAll(`Boolean(${expression})`);
+        if (answers.includes(true) && !(everywhere && answers.includes(false))) return true;
         await sleep(Math.min(delay, Math.max(1, until - Date.now())));
         delay = Math.min(150, delay * 2);
       }

@@ -25,7 +25,7 @@ import { findChrome, launch as launchBrowser, screenshots, useBrowserPool } from
 useBrowserPool();
 import { enableMotionTools } from './lib/motion.mjs';
 import { cli } from './lib/cli.mjs';
-import { agentIs, buttonNamed, checkCanvasPinch, clickOn, hostPage, middleOf, pinchOver, safariPinch, textIn } from './lib/editor.mjs';
+import { agentIs, buttonNamed, checkCanvasPinch, clickOn, clickStill, hostPage, middleOf, pinchOver, safariPinch, textIn } from './lib/editor.mjs';
 
 // Exercise optional tools with explicit preferences in an isolated browser profile.
 const optionalTools = [
@@ -1428,16 +1428,6 @@ describe(`${TYPE} current format`, { skip: skip() || (browserSkip && 'no Chrome'
     await browser?.close();
     await run?.run(['stop']).catch(() => {});
     removeTmp();
-  });
-
-  it('checks clean, and upgrade finds it current', T, async () => {
-    const checked = await run.run(['check', root, '--json']);
-    assert.equal(checked.code, 0, checked.stdout + checked.stderr);
-    assert.deepEqual(checked.json.findings, []);
-    const upgraded = await run.run(['upgrade', root, '--json']);
-    assert.equal(upgraded.code, 0, upgraded.stdout + upgraded.stderr);
-    assert.equal(upgraded.json.already, true);
-    assert.deepEqual(upgraded.json.wrote, []);
   });
 
   it('keeps the drawing seed, canvas and custom shapes local to a pasted scene', { ...T, timeout: 180_000 }, async () => {
@@ -3820,12 +3810,6 @@ describe(`${TYPE} versions and aspect ratios`, { skip: skip() || (browserSkip &&
     removeTmp();
   });
 
-  it('checks clean, each version through the film rules', T, async () => {
-    const checked = await run.run(['check', root, '--json']);
-    assert.equal(checked.code, 0, checked.stdout + checked.stderr);
-    assert.deepEqual(checked.json.findings, []);
-  });
-
   it('shows each version in each aspect ratio from the strip above the stage, the film laying out each frame', T, async () => {
     assert.ok(await page.waitFor(`document.querySelectorAll('[data-ratio-strip] [data-version-group]').length === 2`, 10_000), 'a group per version');
     const labels = await page.evaluate(`[...document.querySelectorAll('[data-ratio-strip] [role="radio"]')].map((tile) => tile.getAttribute('aria-label'))`);
@@ -5118,7 +5102,9 @@ describe(`${TYPE} a picked drawing's colours`, { skip: skip() || (browserSkip &&
     await page.evaluate(`document.querySelector('button[aria-label="Properties"]').click()`);
     const ROW = `[...document.querySelectorAll('[data-layers-tree] [role="treeitem"]')].find((row) => row.getAttribute('aria-label') === 'Loaf')`;
     assert.ok(await page.waitFor(ROW, 20_000), 'the loaf is listed');
-    await page.evaluate(`${ROW}.click()`);
+    // A press of the mouse, which leaves the focus on the row: Escape there lets the pick go.
+    await page.evaluate(`${ROW}.scrollIntoView({ block: 'nearest' })`);
+    await clickStill(page, `(() => { const r = ${ROW}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
     assert.ok(await page.waitFor(`document.querySelectorAll('[data-picture-swatches] button').length > 0`, 15_000), 'its colours show over it');
     assert.equal(await page.evaluate(`document.querySelector('[data-appearance-kind]')?.textContent`), 'Loaf');
     await page.press('Escape');

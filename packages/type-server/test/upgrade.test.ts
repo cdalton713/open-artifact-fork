@@ -5,12 +5,14 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { actionsOfType, createTypeServer } from '../src/index.ts';
 import { History } from '../src/history.ts';
+import { runCheck } from '../src/project-check.ts';
 import { cmdUpgrade, filmsUnder, upgradeFilm, upgradeText } from '../src/upgrade-cli.ts';
 
 const OLD_SCENES = '{\n  "v": 1,\n  "stage": "final",\n  "scenes": [\n    { "id": "a", "name": "Dawn", "dur": 2 },\n    { "id": "b", "name": "Dusk", "dur": 2, "enter": "fade" }\n  ]\n}\n';
@@ -128,6 +130,27 @@ describe('upgrade', () => {
       const kept = upgradeText(current, false);
       assert.ok(!kept.includes('Still written the older way'), kept);
       assert.match(kept, /\n  Also in this film \(nothing to change\):\n    - /);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  // The films the e2e suite plays: `entrances` in the current format, `bakery` with versions, each checked as a film.
+  it('the films in test-artifacts check clean, and the one in the current format is found current', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'oa-upgrade-'));
+    try {
+      const copy = async (name: string): Promise<string> => {
+        const root = join(base, name);
+        await cp(fileURLToPath(new URL(`../../../test-artifacts/motion/${name}/db/`, import.meta.url)), join(root, 'db'), { recursive: true });
+        return root;
+      };
+      const entrances = await copy('entrances');
+      assert.deepEqual((await runCheck(entrances, 'motion')).findings, []);
+      const upgraded = await run([entrances], [['json', true]]);
+      assert.equal(upgraded.code, 0, upgraded.err);
+      const { already, wrote } = JSON.parse(upgraded.out) as { already: boolean; wrote: string[] };
+      assert.deepEqual([already, wrote], [true, []]);
+      assert.deepEqual((await runCheck(await copy('bakery'), 'motion')).findings, []);
     } finally {
       await rm(base, { recursive: true, force: true });
     }

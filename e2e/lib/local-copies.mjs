@@ -568,7 +568,7 @@ export function localCopyCases(it, ctx) {
       // No Open Artifacts runs on a phone.
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(`matchMedia('(hover: none) and (pointer: coarse)').matches && !!${LIVE}`, 45000), 'the page did not come back as on a phone');
       await openTitle(page);
       assert.ok(await page.waitFor("document.querySelector('[data-work-elsewhere]')", 10000), 'the menu does not say what to do');

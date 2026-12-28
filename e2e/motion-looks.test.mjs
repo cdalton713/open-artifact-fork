@@ -141,7 +141,7 @@ describe(`${TYPE} looks first`, { skip: skip() }, () => {
   });
 
   it('puts the looks away once the film has a script, and brings them back when "again" is raised', { ...T, skip: browserSkip }, async () => {
-    await page.evaluate(`location.reload()`);
+    await page.reload();
     assert.ok(await page.waitFor(looksShown, 30_000), 'the looks show again after a reload');
     const wrote = await run.run(['write-db', root, JSON.stringify([{ op: 'set', path: 'film/script', data: { code: 'window.CUT = [];' } }])]);
     assert.equal(wrote.code, 0, wrote.stdout + wrote.stderr);

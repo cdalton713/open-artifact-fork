@@ -1,12 +1,11 @@
 // End-to-end tests of the docs type's command line and editor: create a doc from markdown, read its tabs
 // and outline, edit a tab and suggest an edit, add and remove tabs and a dropdown list in one batch, export markdown,
-// Word and a page to print (and PDF when Chrome is here), import them back as tabs, archive the folder; open, wait
-// and stop.
+// Word and a page to print (and PDF when Chrome is here), import them back as tabs; open, wait and stop. The zip of a
+// doc and a styled Word file are tested in packages/type-server/test/docs-cli.test.ts.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
 import { after, afterEach, before, describe, it as baseIt } from 'node:test';
 const it = baseIt;
@@ -17,7 +16,7 @@ useBrowserPool();
 import { cli } from './lib/cli.mjs';
 import { png, until } from './lib/http.mjs';
 import { CARET_SET, buttonNamed, checkCanvasPinch, chromeSkip, clickOn, focusTaken, pinchOver, safariPinch, startWait, textIn } from './lib/editor.mjs';
-import { browserOff, install, removeTmp, repoRoot, tmpDir, typePath } from './lib/target.mjs';
+import { browserOff, install, removeTmp, tmpDir, typePath } from './lib/target.mjs';
 import { assertCardPicture, assertClearStart, assertMarkInHeader, drawnAt, pressLandsOn } from './lib/annotate-drawing.mjs';
 import { walkAnnotateKeys } from './lib/annotate-keys.mjs';
 import { exportOptions, exportRow, listExports, pickExport } from './lib/export-panel.mjs';
@@ -176,24 +175,6 @@ describePart(1, TYPE, { skip: skip() }, () => {
     const word = (await tabs(ctx.root)).find(file => file.name === 'From Word');
     const back = await ctx.cli.run(['export', ctx.root, '--tab', word.id]);
     assert.match(back.stdout, /None yet, \*\*so far\*\*\./);
-  });
-
-  it('import makes a quote of a one-cell table ruled down the left, and the title of large first words', T, async () => {
-    const { zipXlsxParts } = await import(pathToFileURL(path.join(repoRoot, 'packages/type-server/src/sheets/files.ts')).href);
-    const word = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
-    const run = (text, size, bold = '') => `<w:p><w:r><w:rPr>${bold}<w:sz w:val="${size}"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`;
-    const side = (name, val) => `<w:${name} w:val="${val}"/>`;
-    const quote = `<w:tbl><w:tr><w:tc><w:tcPr><w:tcBorders>${side('top', 'nil')}${side('left', 'single')}${side('bottom', 'nil')}${side('right', 'nil')}</w:tcBorders></w:tcPr>${run('Quoted from the report.', 22)}</w:tc></w:tr></w:tbl>`;
-    const body = run('The yearly report', 52, '<w:b/>') + run('The rest of the file is set in the smaller size that its body uses.', 22) + quote;
-    const file = path.join(tmpDir('docs-styled-src'), 'mailed.docx');
-    fs.writeFileSync(file, zipXlsxParts([{ path: 'word/document.xml', xml: `<w:document ${word}><w:body>${body}</w:body></w:document>` }]));
-    const root = path.join(tmpDir('docs-styled'), 'report');
-    const made = await ctx.cli.json(['import', root, file]);
-    assert.equal(made.created.name, 'The yearly report');
-    const markdown = (await ctx.cli.run(['export', root])).stdout;
-    assert.match(markdown, /^# The yearly report$/m);
-    assert.match(markdown, /^> Quoted from the report\.$/m);
-    assert.doesNotMatch(markdown, /^\|/m);
   });
 
   it('export prints a PDF with Chrome, and import reads its words back', { ...T, skip: browserOff ? 'E2E_BROWSER=0' : findChrome() ? false : 'no Chrome found' }, async () => {
@@ -843,7 +824,6 @@ describePart(1, TYPE, { skip: skip() }, () => {
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -990,14 +970,6 @@ describePart(1, TYPE, { skip: skip() }, () => {
     }
   });
 
-  it('archive zips the folder beside it', T, async () => {
-    const out = await ctx.cli.json(['archive', ctx.root, '--json']);
-    assert.ok(fs.existsSync(out.file), JSON.stringify(out));
-    const zip = fs.readFileSync(out.file);
-    assert.equal(zip.subarray(0, 2).toString(), 'PK');
-    for (const name of ['doc/.sessions.json', 'doc/.people.json', 'doc/tabs/.deleted/']) assert.ok(zip.includes(Buffer.from(name)), name);
-  });
-
   it('open serves the doc, its calls go through the server, wait ends quietly with nothing sent, stop ends it', T, async () => {
     const opened = await ctx.cli.json(['open', ctx.root, '--json']);
     assert.equal(opened.type, TYPE);
@@ -1044,7 +1016,6 @@ describePart(1, TYPE, { skip: skip() }, () => {
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1146,7 +1117,6 @@ describePart(1, TYPE, { skip: skip() }, () => {
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1271,7 +1241,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         'the docked scrollbar stayed once the foot of the table was in sight');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -1400,7 +1370,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1439,7 +1408,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1494,7 +1462,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1613,7 +1580,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1724,7 +1690,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1788,7 +1753,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1834,7 +1798,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1891,7 +1854,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -1935,7 +1897,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2012,7 +1973,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2061,7 +2021,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual([...first.problems, ...second.problems, ...fresh.problems], []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2120,7 +2079,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2167,7 +2125,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2214,7 +2171,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(other.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2268,7 +2224,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2303,7 +2258,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2333,7 +2287,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2464,7 +2417,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2653,7 +2605,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'doc/doc.json'), 'utf8')).visuals).length, 2);
       assert.deepEqual([...page.problems, ...reopened.problems], []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -2731,7 +2683,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2750,6 +2701,9 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       const listed = JSON.parse((await ctx.cli.run(['read', root, tab, '--suggestions'])).stdout);
       return (Array.isArray(listed) ? listed : listed.suggestions ?? []).length;
     };
+    // The server has the undo a moment before the page is done with it, and until then the page takes no redo keys: what
+    // the page says of it is waited for, as a person would see it.
+    const isBack = page => page.waitFor(`(${notice}).includes('1 suggestion is back')`, 8000);
     const accept = async page => {
       assert.ok(await page.waitFor(`document.querySelector('[data-suggest-card] button[aria-label="Accept suggestion: replace “Monday” with “Tuesday”"]')`, 5000));
       await clickInEditor(page, `document.querySelector('[data-suggest-card] button[aria-label^="Accept suggestion:"]')`);
@@ -2763,13 +2717,14 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await accept(page);
       await page.press('z', mod);
       assert.ok(await until(async () => (await open()) === 1, 8000), 'the undo keys did not bring the suggestion back');
+      assert.ok(await isBack(page), `the page does not say that it is back: ${await page.evaluateAll(notice)}`);
       await page.press('z', { ...mod, shift: true });
       assert.ok(await until(async () => (await open()) === 0, 8000), 'the redo keys did not accept it again');
       assert.match((await ctx.cli.run(['read', root, tab])).stdout, /We meet on Tuesday\./);
       // Written over since: the undo can't be made, and says why.
       await page.press('z', mod);
       assert.ok(await until(async () => (await open()) === 1, 8000), 'the undo keys did not bring it back a second time');
-      await page.waitFor(`!!document.querySelector('[data-suggest-card]')`, 8000);
+      assert.ok(await isBack(page), `the page does not say that it is back a second time: ${await page.evaluateAll(notice)}`);
       await accept(page);
       await ctx.cli.json(['update', root, JSON.stringify({ tab, ops: [{ op: 'replace', target: { kind: 'find', text: 'Tuesday' }, source: { text: 'Friday' } }] })]);
       assert.ok(await page.waitFor(`(${meet})?.textContent.includes('Friday')`, 8000), 'the page did not read the change in');
@@ -2785,7 +2740,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2822,7 +2776,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2890,7 +2843,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2925,7 +2877,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2952,7 +2903,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -2984,7 +2934,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3014,7 +2963,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3041,7 +2989,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3089,7 +3036,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3256,7 +3202,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3335,7 +3280,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3435,7 +3379,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3511,7 +3454,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3550,7 +3492,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3612,7 +3553,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3661,7 +3601,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3703,7 +3642,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3744,7 +3682,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -3801,7 +3738,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.ok(await page.waitFor(`${first} && !document.querySelector('.doc-text [data-colwidth]')`, 5000), 'undo left a set width');
         assert.deepEqual(page.problems, []);
       } finally {
-        await Promise.all([browser.close(), ctx.cli.run(['stop', doc.root])]);
+        await browser.close();
       }
     });
 
@@ -3829,7 +3766,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(await saved(), ['| Cost | Item |', '| 4 | Pens |', '| 9 | Ink |', '| 2 | Tape |']);
         assert.deepEqual(page.problems, []);
       } finally {
-        await Promise.all([browser.close(), ctx.cli.run(['stop', doc.root])]);
+        await browser.close();
       }
     });
 
@@ -3903,7 +3840,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', doc.root]);
       }
     });
 
@@ -3933,7 +3869,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', doc.root]);
       }
     });
 
@@ -3958,7 +3893,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', doc.root]);
       }
     });
 
@@ -3980,7 +3914,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', doc.root]);
       }
     });
   });
@@ -4006,7 +3939,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -4064,7 +3996,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -4135,7 +4066,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(single.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
         await ctx.cli.run(['stop', one.root]);
       }
     });
@@ -4154,7 +4084,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
 
@@ -4191,7 +4120,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
 
@@ -4263,7 +4191,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
 
@@ -4281,7 +4208,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
 
@@ -4317,7 +4243,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
 
@@ -4339,7 +4264,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
 
@@ -4367,7 +4291,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
   });
@@ -4433,7 +4356,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
 
@@ -4456,7 +4378,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
 
@@ -4474,7 +4395,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.deepEqual(page.problems, []);
       } finally {
         await browser.close();
-        await ctx.cli.run(['stop', root]);
       }
     });
   });
@@ -4518,7 +4438,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -4548,7 +4467,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -4604,7 +4522,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -4689,7 +4606,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -4765,7 +4681,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual([fitting.overflow, fitting.clip], [0, null], JSON.stringify(fitting));
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -4863,7 +4779,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await check(phone, text, 'on a phone', 'phone');
       assert.deepEqual(phone.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -4930,7 +4846,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.ok(await until(async () => /```bash\nx\^2 \+ y\^2\n```/.test(await onDisk()), 8000), `the language is not on disk: ${await onDisk()}`);
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -4988,7 +4904,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.ok(await until(async () => !/flowchart LR/.test(await onDisk()), 8000), 'the second Backspace does not delete it');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -5070,7 +4986,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await becomes(page, commented, ['Enable word wrap', true]);
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -5126,7 +5042,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         [true, false, true, ['del Order placed', 'ins Order sent']]);
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -5263,7 +5179,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.ok(await until(async () => await inDoc(phone, `!${VIEW}`), 3000), 'the X does not close it');
       assert.deepEqual(phone.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -5320,7 +5236,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       const { suggestions } = await ctx.cli.json(['read', root, tab, '--suggestions']);
       assert.equal(suggestions.length, 2, 'folding and unfolding changed the suggestions in the file');
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -5349,7 +5265,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.equal(await inEditor(page, "document.querySelector('[data-folded-suggestions]') ? true : null"), null);
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -5467,7 +5383,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.ok(await page.waitFor(`document.activeElement.matches('.doc-text') && getSelection().focusNode.parentElement.closest('h2') === ${heading}`, 5000));
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -5661,7 +5577,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.equal(await inEditor(page, "document.querySelectorAll('.doc-text table').length || null"), 1);
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -5783,7 +5699,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -5999,7 +5914,6 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -6038,7 +5952,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.equal(await inEditor(again, `document.querySelector('[data-testid="table-tip"]') ? true : null`), null, 'the tip showed again');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -6165,7 +6079,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(await inEditor(page, shape), { rows: 4, cols: 4, caret: [3, 0] });
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -7375,6 +7289,8 @@ const contentsByDots = async (page, nth = 0) => {
   assert.ok(await page.waitFor(`document.querySelector('[data-block-dots] button')?.dataset.kind === 'contents'`, 5000), 'no dots beside the table of contents');
   await page.click(...await page.evaluate(contentsPlace(`document.querySelector('[data-block-dots] button')`)));
   assert.ok(await page.waitFor(`document.querySelector('[role="menu"][aria-label="Table of contents actions"]')`, 5000), 'the dots opened no menu');
+  // Closed before it has the keyboard, it has none to give back.
+  assert.ok(await page.waitFor(`document.activeElement?.closest('[role="menu"]')`, 5000), 'the menu did not take the keyboard');
   await page.press('Escape');
   assert.ok(await page.waitFor(`!document.querySelector('[role="menu"]')`, 5000), 'Escape did not close the menu');
   assert.ok(await page.waitFor(`document.activeElement?.classList.contains('ProseMirror')`, 5000), 'the text did not get the keyboard back');
@@ -7471,7 +7387,7 @@ describePart(2, `${TYPE} in Chrome: tables of contents`, { skip: skip() || chrom
       assert.ok(await until(() => said('Table of contents deleted'), 5000), 'taking it out was not announced');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -7563,7 +7479,7 @@ describePart(2, `${TYPE} in Chrome: tables of contents`, { skip: skip() || chrom
       assert.ok(await until(() => said('Table of contents deleted'), 5000), 'taking it out was not announced');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -7627,7 +7543,7 @@ describePart(2, `${TYPE} in Chrome: tables of contents`, { skip: skip() || chrom
       assert.deepEqual(contents, code);
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 });
@@ -7763,7 +7679,7 @@ describePart(3, `${TYPE} in Chrome: a table of contents' bar, and what inserting
       assert.ok(await until(() => said('Inserted Table of contents'), 5000), 'inserting it was not announced');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 });
@@ -8192,7 +8108,7 @@ describePart(3, `${TYPE} in Chrome: word count in the More menu`, { skip: skip()
       assert.ok(await page.waitFor(`document.querySelector('.doc-text[contenteditable="true"]') && !document.querySelector('[data-testid="lock-banner"]')`, 5000), 'unlocking did not restore editing');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 });
@@ -8331,7 +8247,7 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.ok(await page.waitFor(`document.activeElement?.closest('[data-doc-foot]')`, 5000), 'Escape did not reach the foot toolbar');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -8378,7 +8294,6 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.deepEqual([...page.problems, ...again.problems], []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -8573,7 +8488,6 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.deepEqual(page.problems, []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -8688,7 +8602,7 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.equal(published.visual.sources.forecast.data[0].estimate, 490);
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 
@@ -8742,7 +8656,6 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.deepEqual([...page.problems, ...fresh.problems], []);
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -8857,7 +8770,6 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.ok(await page.waitFor(`document.querySelector('.doc-text .doc-suggest-fmt[data-fmt-highlight="red"]')?.textContent.includes('words')`, 5000), 'the red highlight was not suggested');
     } finally {
       await browser.close();
-      await ctx.cli.run(['stop', root]);
     }
   });
 
@@ -8989,7 +8901,7 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       await closeMenus();
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 });
@@ -9048,7 +8960,7 @@ describePart(3, 'docs in Chrome: footnotes', { skip: skip() || chromeSkip() }, (
       assert.ok(await page.waitFor(`${caretIn} === 'Later source.'`, 5000), 'Enter on a number did not go to its note');
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 });
@@ -9108,7 +9020,7 @@ describePart(3, 'docs in Chrome: toggles', { skip: skip() || chromeSkip() }, () 
       );
       assert.deepEqual(page.problems, []);
     } finally {
-      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+      await browser.close();
     }
   });
 });

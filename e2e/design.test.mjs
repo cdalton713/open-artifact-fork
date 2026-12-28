@@ -1,6 +1,7 @@
 // End-to-end tests of the design type: the shared main path (lib/editor.mjs), plus what only a design has: boards
 // in canvas.json, pages, image notes, the "Ask agent to fix" button on a board that throws, and an unreadable
-// canvas.json the editor must leave alone.
+// canvas.json the editor must leave alone. What `check` says of a board or a canvas.json is tested in packages/dc and
+// packages/design-core, `list` in packages/type-server/test/design-system-cli.test.ts.
 //
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -9,7 +10,7 @@ import { createServer } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { buttonNamed, checkCanvasPinch, checkFoldCard, chromeSkip, clickOn, editorSuite, middleOf, pinchOver, publish, safariPinch, settledMiddleOf, startWait, stillAt, textIn, typeInto } from './lib/editor.mjs';
+import { atRest, buttonNamed, checkCanvasPinch, checkFoldCard, chromeSkip, clickOn, editorSuite, middleOf, pinchOver, publish, safariPinch, settledMiddleOf, startWait, stillAt, textIn, typeInto } from './lib/editor.mjs';
 import { launch, screenshots, findChrome, useBrowserPool } from './lib/browser.mjs';
 useBrowserPool();
 import { browserOff, copyFixture, fixtures, install, removeTmp, repoRoot, skipFor, tmpDir, typePath, target } from './lib/target.mjs';
@@ -307,102 +308,6 @@ editorSuite({
       fs.writeFileSync(board, fs.readFileSync(board, 'utf8').replace('>Smoke canvas</h1>', '>Edited on disk</h1>'));
     },
     text: 'Edited on disk',
-  },
-
-  offline(ctx) {
-    it('multi-screen guide matches its working project, and check warns on each reversed import', T, async () => {
-      const guide = fs.readFileSync(path.join(ctx.typeDir, 'reference/prototypes.md'), 'utf8');
-      const blocks = [...guide.matchAll(/^`([\w.]+)`\r?\n\r?\n```(?:json|html)\r?\n([\s\S]*?)^```/gm)];
-      const dir = path.join(fixtures, 'design-prototype/project');
-      assert.deepEqual(blocks.map(([, file]) => file).sort(), fs.readdirSync(dir).sort());
-      for (const [, file, body] of blocks) assert.equal(body, fs.readFileSync(path.join(dir, file), 'utf8'), file);
-      const clean = await ctx.cli.run(['check', path.join(fixtures, 'design-prototype'), '--json']);
-      assert.equal(clean.code, 0, clean.stdout);
-      assert.deepEqual(clean.json.findings, []);
-      const wrapped = await ctx.cli.run(['check', path.join(fixtures, 'design-wrappers'), '--json']);
-      assert.equal(wrapped.code, 0, wrapped.stdout);
-      assert.deepEqual(wrapped.json.findings.map(f => f.file).sort(), ['Cart.dc.html', 'Detail.dc.html', 'Home.dc.html']);
-      for (const finding of wrapped.json.findings) {
-        assert.equal(finding.level, 'warning');
-        assert.match(finding.message, /Main\.dc\.html.*reference\/prototypes\.md/);
-      }
-    });
-
-    it('check names the support.js line a board leaves out', T, async () => {
-      const bad = path.join(tmpDir('design-nosupport'), 'artifact');
-      ctx.spec.broken(ctx, bad);
-      const out = await ctx.cli.run(['check', bad, '--json']);
-      assert.equal(out.code, 1);
-      const error = out.json.findings.find(f => f.level === 'error' && f.file === 'Main.dc.html');
-      assert.ok(error, out.stdout);
-      assert.match(error.message, /<script src="\.\/support\.js"><\/script>/);
-    });
-
-    it('check takes a {{hole}} in a style-hover, and still flags a rule that breaks out', T, async () => {
-      const root = path.join(tmpDir('design-hover-hole'), 'artifact');
-      copyFixture('design', root);
-      const file = path.join(root, BOARD);
-      const source = fs.readFileSync(file, 'utf8');
-      // Before, the braces of the hole read as a way out of the rule, and check failed.
-      fs.writeFileSync(file, source.replace('<h1 style=', '<h1 style-hover="color: {{accent}}; border-color: {{ accent }}" style='));
-      const ok = await ctx.cli.run(['check', root, '--json']);
-      assert.equal(ok.code, 0, ok.stdout);
-      fs.writeFileSync(file, source.replace('<h1 style=', '<h1 style-hover="color: {{accent}} } body {" style='));
-      const bad = await ctx.cli.run(['check', root, '--json']);
-      assert.equal(bad.code, 1, bad.stdout);
-      assert.ok(bad.json.findings.some(f => f.level === 'error' && /style-hover/.test(f.message)), bad.stdout);
-    });
-
-    it('check warns when a design of several artboards launches one of them full window', T, async () => {
-      const root = path.join(tmpDir('design-launch-focused'), 'artifact');
-      copyFixture('design', root);
-      const index = canvasOf(root);
-      index.launch = { view: 'focused', file: 'Main.dc.html' };
-      const write = () => fs.writeFileSync(path.join(root, 'project', 'canvas.json'), JSON.stringify(index));
-      write();
-      // One artboard may open on its own.
-      const alone = await ctx.cli.run(['check', root, '--json']);
-      assert.equal(alone.code, 0, alone.stdout);
-      assert.ok(!alone.json.findings.some(f => /^launch/.test(f.message)), alone.stdout);
-      // With a second one, whoever opens the design (a shared link too) would land in Main instead of the canvas.
-      fs.copyFileSync(path.join(root, BOARD), path.join(root, 'project', 'Second.dc.html'));
-      index.boards['Second.dc.html'] = { ...index.boards['Main.dc.html'], x: index.boards['Main.dc.html'].x + index.boards['Main.dc.html'].w + 80 };
-      index.order.push('Second.dc.html');
-      write();
-      const several = await ctx.cli.run(['check', root, '--json']);
-      assert.equal(several.code, 0, several.stdout);
-      const warning = several.json.findings.find(f => /^launch/.test(f.message));
-      assert.ok(warning, several.stdout);
-      assert.equal(warning.level, 'warning');
-      assert.equal(warning.file, 'canvas.json');
-      assert.match(warning.message, /Main\.dc\.html alone.*2 artboards.*\{"view":"canvas"\}/);
-      index.launch = { view: 'canvas' };
-      write();
-      const canvas = await ctx.cli.run(['check', root, '--json']);
-      assert.ok(!canvas.json.findings.some(f => /^launch/.test(f.message)), canvas.stdout);
-    });
-
-    it('check flags a board that canvas.json does not place', T, async () => {
-      const root = path.join(tmpDir('design-unplaced'), 'artifact');
-      copyFixture('design', root);
-      fs.copyFileSync(path.join(root, BOARD), path.join(root, 'project', 'Loose.dc.html'));
-      const out = await ctx.cli.run(['check', root, '--json']);
-      assert.equal(out.code, 1, out.stdout);
-      assert.ok(out.json.findings.some(f => f.level === 'error' && /Loose\.dc\.html/.test(`${f.file} ${f.message}`)), out.stdout);
-    });
-
-    it('list finds the design systems under the folders given, and none where there are none', T, async () => {
-      const shelf = tmpDir('design-shelf');
-      copyFixture('design-system', path.join(shelf, 'Smoke System'));
-      const found = await ctx.cli.json(['list', shelf]);
-      assert.equal(found.systems.length, 1, JSON.stringify(found));
-      const [system] = found.systems;
-      assert.equal(system.title, 'Smoke System');
-      assert.equal(system.namespace, 'SmokeSystem');
-      assert.equal(system.root, path.join(shelf, 'Smoke System'));
-      const none = await ctx.cli.json(['list', tmpDir('design-noshelf')]);
-      assert.deepEqual(none.systems, []);
-    });
   },
 
   chrome(ctx, it) {
@@ -1439,7 +1344,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         assert.ok(await page.waitFor("location.hash === '#preview-main'"), 'and the address follows as a preview');
         await shots(page, 'design-preview-main.png');
         // Reloaded, Main shows as its link shows it: still (it is not interactive), in the preview.
-        await page.evaluate('location.reload()');
+        await page.reload();
         assert.ok(await page.waitFor(`document.querySelector('[data-design-part="Main.dc.html"]')`, 15000), 'a reload stays in the preview');
         assert.ok(await page.waitFor("location.hash === '#preview-main'"));
         assert.equal(await page.evaluate("Boolean(document.querySelector('header'))"), false, 'reloaded: no Shell bar');
@@ -4029,8 +3934,9 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
           const doc = `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument`;
           assert.ok(await page.waitFor(`${playingShown('Main.dc.html')} && ${doc}?.querySelector('#list')`));
           if (item === 'Prototype view') assert.ok(await page.waitFor(`document.querySelector('[aria-label="Artboard size"] [aria-checked=true]')?.textContent === 'Fit'`));
+          // The wheel goes where the list was read: once the opening artboard has come to rest.
+          const [x, y] = await atRest(page, () => elementAt(page, '#list'));
           const before = await frameBox(page);
-          const [x, y] = await elementAt(page, '#list');
           for (const axis of ['Top', 'Left']) {
             await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: axis === 'Left' ? 96 : 0, deltaY: axis === 'Top' ? 96 : 0 });
             assert.ok(await page.waitFor(`${doc}?.querySelector('#list')?.scroll${axis} > 0`, 3000), `native scroll${axis}`);
@@ -8902,7 +8808,8 @@ class Component extends DCLogic { ${logic} }
         const low = await page.evaluate('innerHeight - 100');
         for (let i = 0; i < 6; i++) await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 720, y: low, deltaX: 0, deltaY: -60, modifiers: 2 });
         assert.ok(await page.waitFor(`${title}.getBoundingClientRect().bottom < 0`, 5000), 'the title scrolled off the top');
-        const zoom = await page.evaluate('window.__openArtifactsCanvas().zoom');
+        // The title is off the screen before the last turn of the wheel has zoomed.
+        const zoom = await stillAt(page, 'window.__openArtifactsCanvas().zoom');
         await page.rightClick(720, 600);
         assert.ok(await page.waitFor(renameItem, 5000), 'the artboard menu offers Rename');
         await clickOn(page, renameItem, 'Rename');
@@ -12499,7 +12406,8 @@ if (PART.index === 1) describe('design: exporting every page', { skip: skipFor('
       await choose(page, 'Every page in one file (.pdf)');
       const cancel = `document.querySelector('[data-testid="cancel-export"]')`;
       assert.ok(await page.waitFor(`!!${cancel}`), 'the dialog shows');
-      assert.equal(await page.evaluate(`${dialog}.contains(document.activeElement) && ${dialog}.querySelector('progress').getAttribute('aria-label')`), 'Export progress');
+      assert.ok(await page.waitFor(`${dialog}?.contains(document.activeElement)`, 3000), 'the dialog has the focus');
+      assert.equal(await page.evaluate(`${dialog}.querySelector('progress').getAttribute('aria-label')`), 'Export progress');
       await page.press('Tab');
       await page.evaluate(`${cancel}.click()`);
       assert.ok(await page.waitFor(`!${dialog} && document.body.innerText.includes('Export cancelled')`, 8000));
@@ -12658,7 +12566,7 @@ if (PART.index === 1) describe('design: views, focus and recovery', { skip: skip
       assert.ok(await page.waitFor(titleButton('expand')));
       await page.evaluate(`${titleButton('expand')}.focus()`);
       await page.press('Enter');
-      assert.ok(await page.waitFor(`!document.querySelector('[data-board-title="Main.dc.html"]')?.checkVisibility()`, 5000), 'the artboard is on its own');
+      assert.ok(await page.waitFor(`!!${buttonNamed('Back to canvas')} && document.activeElement === ${buttonNamed('Back to canvas')}`, 5000), 'the artboard is not on its own, with the keyboard on Back to canvas');
       await page.press('Escape');
       assert.ok(await page.waitFor(`document.activeElement === ${titleButton('expand')}`, 5000), await page.evaluate('document.activeElement?.outerHTML.slice(0, 200)'));
       assert.deepEqual(page.problems, []);

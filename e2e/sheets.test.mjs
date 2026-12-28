@@ -1,6 +1,7 @@
-// End-to-end tests of the sheets type: update and read on a folder with no server (a read there is refused, a
-// first update makes the Sheet), refusals as JSON on stderr, check, export to Excel and CSV, then open: the page shows the workbook, an
-// update sent while it is open reaches it at once, a chart made with batch is drawn in its frame, comments, and stop.
+// End-to-end tests of the sheets type: a first update makes the Sheet in a folder with no server, read, formats, check,
+// export to Excel and CSV, then open: the page shows the workbook, an update sent while it is open reaches it at once, a
+// chart made with batch is drawn in its frame, comments, and stop. What the commands refuse and say is tested in
+// packages/type-server/test/sheets-cli.test.ts.
 // In the page as a person uses it: an interactive tab's controls, its defaults kept and brought back, and the keys in and
 // out of it; a link to cells and a walkthrough from the agent; a page opened again on an edited workbook, a copy, and a
 // value cleared from a drawn row; columns of a table dragged and undone; a pivot table and its aggregate; saved views,
@@ -35,7 +36,6 @@ function skip() {
 }
 
 const edits = (base, list) => JSON.stringify({ kind: 'applyEdits', base, edits: list });
-const refusalOf = out => JSON.parse(out.stderr.trim().split('\n').pop()).data.refusal;
 const formulaBar = `document.querySelector('textarea[aria-label="Formula bar"]')`;
 
 describe(TYPE, { skip: skip() }, () => {
@@ -58,13 +58,6 @@ describe(TYPE, { skip: skip() }, () => {
     removeTmp();
   });
 
-  it('a read on a folder with no Sheet says to start it with an update', T, async () => {
-    const out = await ctx.cli.run(['read', ctx.root]);
-    assert.notEqual(out.code, 0);
-    assert.match(out.stdout + out.stderr, /NOT_A_SHEET/);
-    assert.ok(!fs.existsSync(path.join(ctx.root, 'sheet')));
-  });
-
   it('a first update makes a Sheet of one blank sheet, Sheet1, and applies its edits to it', T, async () => {
     const out = await ctx.cli.json(['update', ctx.root, edits(1, [
       { kind: 'renameSheet', sheet: 'Sheet1', name: 'Budget' },
@@ -84,48 +77,10 @@ describe(TYPE, { skip: skip() }, () => {
     assert.deepEqual(cells.rows['4'], ['Total', { formula: '=SUM(B2:B3)', value: 1500 }]);
   });
 
-  // openartifactsai/open-artifacts#17: the page shows a formula with many words of its own to the person before pasting it
-  // (toBeShownFirst, and more than 50 such texts refuse); an agent's writeCells shows nothing first.
-  it('writeCells takes formulas with many words of their own, in any script, and more than 50 of them at once', T, async () => {
-    const root = path.join(tmpDir('sheets-long-texts'), 'orders');
-    fs.mkdirSync(root, { recursive: true });
-    const summary = '="数据区间 "&TEXT(MIN(A:A),"yyyy-mm-dd")&" 至 "&TEXT(MAX(A:A),"yyyy-mm-dd")&" · 共 "&C1&" 笔订单"';
-    const cjk = '=IF(C1>=40,"高毛利核心产品线","常规需优化产品线")';
-    const ascii = '=IF(C1>=40,"a high margin core product line","a regular line to optimize")';
-    const many = Array.from({ length: 60 }, (_, i) => [`=IF(C1>=40,"第${i + 1}组高毛利核心产品线","常规需优化产品线")`]);
-    const out = await ctx.cli.run(['update', root, edits(1, [
-      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [[{ date: '2026-01-05' }, summary, 42], [{ date: '2026-03-31' }, cjk, null], [null, ascii, null]] },
-      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'E1', rows: many },
-    ])]);
-    assert.equal(out.code, 0, out.stderr);
-    assert.equal(JSON.parse(out.stdout).revision, 2);
-    const cells = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'B1:B3' })]);
-    assert.deepEqual(cells.rows, {
-      1: [{ formula: summary, value: '数据区间 2026-01-05 至 2026-03-31 · 共 42 笔订单' }],
-      2: [{ formula: cjk, value: '高毛利核心产品线' }],
-      3: [{ formula: ascii, value: 'a high margin core product line' }],
-    });
-    const last = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'E60' })]);
-    assert.deepEqual(last.rows, { 60: [{ formula: many[59][0], value: '第60组高毛利核心产品线' }] });
-  });
-
   it('formats go in and read back as formatCells takes them', T, async () => {
     await ctx.cli.json(['update', ctx.root, edits(2, [{ kind: 'formatCells', sheet: 'Budget', ranges: ['B2:B4'], format: { numberFormat: { pattern: '$#,##0.00' } } }])]);
     const read = await ctx.cli.json(['read', ctx.root, JSON.stringify({ kind: 'readCellFormats', sheet: 'Budget', range: 'B2:B4' })]);
     assert.ok(read.formats.some(f => f.format.numberFormat?.pattern === '$#,##0.00'), JSON.stringify(read));
-  });
-
-  it('a stale base, an unknown edit and an unknown key are refused with JSON on stderr, writing nothing', T, async () => {
-    const stale = await ctx.cli.run(['update', ctx.root, edits(1, [{ kind: 'addSheet', name: 'Late' }])]);
-    assert.equal(stale.code, 1);
-    assert.equal(refusalOf(stale), 'baseIsNotTheRevision');
-    const unknown = await ctx.cli.run(['update', ctx.root, edits(3, [{ kind: 'paintCells', sheet: 'Budget' }])]);
-    assert.equal(unknown.code, 1);
-    assert.equal(refusalOf(unknown), 'unreadableEdit');
-    const extra = await ctx.cli.run(['update', ctx.root, edits(3, [{ kind: 'addSheet', name: 'X', color: 'red' }])]);
-    assert.equal(extra.code, 1);
-    const info = await ctx.cli.json(['info', ctx.root, '--json']);
-    assert.equal(info.revision, 3);
   });
 
   it('check passes the Sheet', T, async () => {
@@ -142,37 +97,6 @@ describe(TYPE, { skip: skip() }, () => {
     assert.equal(fs.readFileSync(csv.file, 'utf8').trim().split(/\r?\n/).join('|'), 'Item,Cost|Rent,"$1,200.00"|Food,$300.00|Total,"$1,500.00"');
   });
 
-  // Export of a Sheet with protection and defaults says in words what Excel loses, never the engine's codes; and a name
-  // whose cells were deleted reads with no range (null), not "#REF!", in readSheets.
-  it('export names what a protection and defaults lose in words, and a name of deleted cells has no range', T, async () => {
-    const root = path.join(tmpDir('sheets-names'), 'prices');
-    fs.mkdirSync(root, { recursive: true });
-    await ctx.cli.json(['update', root, edits(1, [
-      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Item', 'Price'], ['Tea', 4], ['Cake', 6]] },
-      { kind: 'setNamedRange', name: 'Prices', range: 'Sheet1!B2:B3' },
-      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'D1', rows: [['=SUM(Prices)']] },
-      { kind: 'saveAsDefaults', sheet: 'Sheet1', ranges: ['B2:B3'] },
-      { kind: 'setLimits', sheet: 'Sheet1', ranges: ['B2:B3'], minimum: 0, maximum: 50 },
-      { kind: 'setProtection', sheet: 'Sheet1', protection: { range: 'A1:B1' } },
-    ])]);
-    const named = await ctx.cli.json(['read', root]);
-    assert.deepEqual(named.namedRanges, [{ name: 'Prices', range: 'Sheet1!B2:B3' }]);
-    const read = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'B2:B3' })]);
-    assert.deepEqual(read.defaults, [{ address: 'B2', default: 4 }, { address: 'B3', default: 6 }]);
-    assert.deepEqual(read.limits, [{ ranges: ['B2:B3'], minimum: 0, maximum: 50 }]);
-    const exported = await ctx.cli.json(['export', root]);
-    assert.ok(exported.notCarriedOver.includes('Cells can’t be reset to their defaults.'), JSON.stringify(exported.notCarriedOver));
-    assert.ok(exported.notCarriedOver.some(words => /anyone who opens the file can unlock them/.test(words)), JSON.stringify(exported.notCarriedOver));
-    for (const words of exported.notCarriedOver) assert.match(words, /\s/, `an engine code reached the agent: ${words}`);
-    const dropPrices = [{ kind: 'deleteColumns', sheet: 'Sheet1', columns: 'B' }];
-    const guarded = await ctx.cli.run(['update', root, edits(2, dropPrices)]);
-    assert.equal(guarded.code, 1);
-    assert.equal(refusalOf(guarded), 'linesProtected');
-    await ctx.cli.json(['update', root, JSON.stringify({ kind: 'applyEdits', base: 2, edits: dropPrices, changesProtectedCells: true })]);
-    const sheets = await ctx.cli.json(['read', root]);
-    assert.deepEqual(sheets.namedRanges, [{ name: 'Prices', range: null }]);
-  });
-
   it('open serves the page, and an update while it is open reaches it at once', T, async () => {
     const opened = await ctx.cli.json(['open', ctx.root, '--json']);
     assert.equal(opened.type, TYPE);
@@ -181,12 +105,14 @@ describe(TYPE, { skip: skip() }, () => {
     const response = await fetch(opened.url);
     assert.equal(response.status, 200);
     assert.match(await response.text(), /__OPEN_ARTIFACTS_BOOT__/);
-    if (browserOff) return;
+    // The cases below count the Sheet's revisions from this update, with or without a browser.
+    const renameItem = () => ctx.cli.json(['update', ctx.root, edits(3, [{ kind: 'writeCells', sheet: 'Budget', topLeft: 'A1', rows: [['Line']] }])]);
+    if (browserOff) return void (await renameItem());
     ctx.browserPromise ??= launch();
     const page = await (await ctx.browserPromise).load(opened.url, { ready: `document.querySelector('[role=grid][aria-label="Budget"]') !== null && ${formulaBar}?.value === 'Item'`, settle: 800, ignore: [/\/favicon\.ico$/] });
     try {
       assert.ok(await page.waitFor(`${formulaBar}?.value === 'Item'`, 1000), 'the page does not show Budget with A1 selected');
-      await ctx.cli.json(['update', ctx.root, edits(3, [{ kind: 'writeCells', sheet: 'Budget', topLeft: 'A1', rows: [['Line']] }])]);
+      await renameItem();
       assert.ok(await page.waitFor(`${formulaBar}?.value === 'Line'`, 10000), 'the open page did not get the update');
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -359,31 +285,6 @@ describe(TYPE, { skip: skip() }, () => {
       await inSheet(`(localStorage.removeItem('sheets-zoom'), true)`).catch(() => {});
       await page.close();
     }
-  });
-
-  it('hands an Excel upload to a listening agent and removes a declined upload', T, async () => {
-    const root = tmpDir('sheets-import');
-    const opened = await ctx.cli.json(['open', root, '--type', 'sheets', '--json']);
-    await ctx.cli.json(['update', root, edits(1, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Costs'], [24]] }])]);
-    const exported = await ctx.cli.json(['export', root]);
-    const bytes = fs.readFileSync(exported.file);
-    const upload = async () => {
-      const response = await fetch(new URL('_api/sheet/import?name=Costs.xlsx', opened.url), { method: 'POST', body: bytes });
-      assert.equal(response.status, 200);
-      return response.json();
-    };
-    const declined = await upload();
-    assert.equal(declined.sentToAgent, false);
-    assert.equal(fs.existsSync(path.join(root, declined.path)), false);
-    const waiter = await ctx.cli.start(['wait', root, '--timeout', '12'], { firstLine: false });
-    try {
-      assert.ok(await until(() => fs.existsSync(path.join(root, '_agent', 'waiting'))));
-      const reply = await upload();
-      assert.equal(reply.sentToAgent, true);
-      assert.deepEqual(fs.readFileSync(path.join(root, reply.path)), bytes);
-      assert.equal((await waiter.exited).code, 0);
-      assert.match(waiter.stdout(), /sheet\/imports\/Costs\.xlsx/);
-    } finally { waiter.child.kill(); }
   });
 
   it('publishes the selected cell to the agent, and follows a guest editing over HTTP', {
@@ -2086,7 +1987,7 @@ describe(TYPE, { skip: skip() }, () => {
         seed(1024, 13, { kind: 'user', name: 'Grace' }),
       ] }));
       await setComments(false);
-      await p.evaluate('location.reload(); 1');
+      await p.reload();
       assert.ok(await p.waitFor(`!!${DOC}?.querySelector('[data-comment-corner="c_seed1024"]')`, 15000), 'the seeded comments are not on the cells');
       // The open card's header: its number.
       await clickOn(corner('c_seed1024'));

@@ -1,8 +1,12 @@
 // Running an installed type's scripts/cli.mjs the way an agent does: `node cli.mjs <command> …`.
 //
+// The first time a suite uses a command it is that: a process of its own. The same command again goes to one process that
+// keeps the installed cli.mjs loaded (cli-host.mjs) and runs it there, when it is one of WARM: a suite opens a folder for
+// every case, and starting Node and reading 5 MB of code each time took longer than the case.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { quietEnv } from './no-browser.mjs';
 
 /**
@@ -99,19 +103,87 @@ export function start(script, args, { cwd = path.dirname(script), env, timeout =
   });
 }
 
+/** The commands that may run in the kept process: they read their arguments, answer and end, and hold nothing open. */
+const WARM = new Set(['open', 'create', 'export', 'stop', 'status', 'check', 'context', 'comments', 'upload', 'list', 'read-db', 'write-db', 'read', 'update', 'batch', 'info']);
+const HOST = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cli-host.mjs');
+
+/** One kept process for `script`: `run(args, {env, cwd, timeout})` answers as `run` above does, one command after another. */
+function warmCli(script) {
+  let child = null;
+  let last = Promise.resolve();
+  /** The process, started when it is first asked for. It never holds the test file open, nor outlives it. */
+  const up = (env) => new Promise((resolve, reject) => {
+    if (child) return resolve(child);
+    const started = fork(HOST, [script], { env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], execArgv: [] });
+    started.once('error', reject);
+    started.once('exit', (code) => {
+      if (child === started) child = null;
+      reject(new Error(`the kept command line of ${script} ended (${code})`));
+    });
+    started.once('message', () => {
+      child = started;
+      started.unref();
+      started.channel?.unref();
+      resolve(started);
+    });
+  });
+  const ask = async (args, { env, cwd, timeout = 60000 }) => {
+    const host = await up(env);
+    return new Promise((resolve, reject) => {
+      const done = (settle, value) => {
+        clearTimeout(timer);
+        host.off('message', answered);
+        host.off('exit', ended);
+        settle(value);
+      };
+      const answered = ({ code, stdout, stderr }) => {
+        let json;
+        try {
+          json = JSON.parse(stdout);
+        } catch {}
+        done(resolve, { code, stdout, stderr, json });
+      };
+      const ended = (code) => done(reject, new Error(`${path.basename(script)} ${args.join(' ')} ended the process it ran in (${code})`));
+      const timer = setTimeout(() => {
+        host.kill('SIGKILL');
+        done(reject, new Error(`${path.basename(script)} ${args.join(' ')}: no answer after ${timeout} ms`));
+      }, timeout);
+      host.on('message', answered);
+      host.once('exit', ended);
+      host.send({ args, env, cwd });
+    });
+  };
+  return {
+    run(args, options) {
+      const answer = last.then(() => ask(args, options));
+      last = answer.catch(() => {});
+      return answer;
+    },
+  };
+}
+
 /** The CLI of an installed type folder, with the suite's own environment (`env`: OPEN_ARTIFACTS_TYPE_SERVER_HOME, HOME). */
 export function cli(typeDir, base = {}) {
   const script = path.join(typeDir, 'scripts', 'cli.mjs');
   const cwd = path.dirname(typeDir);
   const opts = o => ({ cwd, ...o, env: childEnv(base, o?.env) });
+  const warm = warmCli(script);
+  const met = new Set(); // the commands that have run as a process of their own
+  const ask = async (args, o) => {
+    const options = opts(o);
+    if (met.has(args[0]) && options.input === undefined) return warm.run(args, options);
+    const answer = await run(script, args, options);
+    if (WARM.has(args[0])) met.add(args[0]);
+    return answer;
+  };
   return {
     script,
     env: extra => childEnv(base, extra),
-    run: (args, o) => run(script, args, opts(o)),
+    run: ask,
     start: (args, o) => start(script, args, opts(o)),
     /** Run a command that must succeed and print JSON; returns the JSON. */
     async json(args, o) {
-      const r = await run(script, args, opts(o));
+      const r = await ask(args, o);
       assert.equal(r.code, 0, `cli.mjs ${args.join(' ')} exited ${r.code}\n${r.stderr || r.stdout}`);
       assert.ok(r.json !== undefined, `cli.mjs ${args.join(' ')} printed no JSON:\n${r.stdout.slice(0, 500)}`);
       return r.json;

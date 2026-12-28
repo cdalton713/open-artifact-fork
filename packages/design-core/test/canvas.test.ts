@@ -331,6 +331,13 @@ describe('project check', () => {
     assert.deepEqual(of(checkDesignProject(project()), 'error'), []);
   });
 
+  it('names the support.js line an artboard leaves out, and which artboard', () => {
+    const files = project([['Main.dc.html', MAIN.replace('<script src="./support.js"></script>', '')]]);
+    const errors = of(checkDesignProject(files), 'error');
+    assert.deepEqual(errors.map((d) => d.file), ['Main.dc.html']);
+    assert.match(errors[0]!.message, /<script src="\.\/support\.js"><\/script>/);
+  });
+
   it('warns when a design of several artboards launches one of them full window', () => {
     const launches = (boards: number, launch: unknown) => {
       const files = project();

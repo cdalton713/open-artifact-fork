@@ -1,22 +1,20 @@
-// End-to-end test of the types people make, in Chrome: a real daemon (in this process, from source, in a temporary
-// home and user types folder). `open-artifacts types new` (the command line, from source) scaffolds a `page` and a
-// `data` type; an artifact of each opens in the Shell, renders, and uses the capability it declares (the page
-// template saves content.json through `artifact`, the data template adds a record through `db`). Then Settings → Types
-// on the home page (the library page) makes a type from its "New type" dialog and turns a type off and on with its
-// switch.
+// End-to-end test of the types people make, in Chrome: a real daemon (in this process, from source, in a temporary home
+// and user types folder), and a `page` and a `data` type made by `types new`. An artifact of each opens in the Shell,
+// renders, and uses the capability it declares (the page template saves content.json through `artifact`, the data
+// template adds a record through `db`). Then Settings → Types on the home page (the library page) makes a type from its
+// "New type" dialog and turns a type off and on with its switch.
+//
+// `open-artifacts types new`, `check` and `list` are checked without a browser in
+// packages/daemon/test/type-packages-cli.test.ts and type-authoring.test.ts.
 //
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
 import { browserOff, fixtures, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 60000 };
-const BIN = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 const CONTENT = path.join(fixtures, 'custom-types', 'content.json');
 /** In the page's own frame. */
 const IN_PAGE = "location.hostname.endsWith('.frame.localhost')";
@@ -29,37 +27,12 @@ function skip() {
   return false;
 }
 
-/** A TCP port nobody listens on now. */
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
-
 describe('types people make', { skip: skip() }, () => {
   const ctx = {};
   const tool = async args => {
     const out = await ctx.daemon.tools.call('Artifact', args, ctx.caller);
     assert.equal(out.error, undefined, JSON.stringify(out.error));
     return out;
-  };
-  /** `open-artifacts …` from source, as the person's terminal, against this daemon. JSON out, or the failure. */
-  const cli = async (...args) => {
-    try {
-      const { stdout } = await promisify(execFile)(process.execPath, [BIN, ...args], { cwd: ctx.workspace, env: ctx.env, timeout: 30000 });
-      return { code: 0, json: JSON.parse(stdout) };
-    } catch (e) {
-      let json;
-      try {
-        json = JSON.parse(e.stdout);
-      } catch {}
-      return { code: e.code, json, stderr: String(e.stderr ?? '') };
-    }
   };
   /** The page's own frame answers `expression`, or undefined. */
   const inPage = async (page, expression) => (await page.evaluateAll(`${IN_PAGE} ? (${expression}) : undefined`).catch(() => [])).find(v => v !== undefined);
@@ -103,20 +76,19 @@ describe('types people make', { skip: skip() }, () => {
     fs.mkdirSync(ctx.home, { recursive: true });
     fs.writeFileSync(path.join(ctx.home, 'settings.json'), JSON.stringify({ homeWorkspace: path.join(tmp, 'home-workspace') }));
     for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_TRUST_PROJECTS']) delete process.env[name];
-    const port = await freePort();
     Object.assign(process.env, {
       OPEN_ARTIFACTS_HOME: ctx.home,
       OPEN_ARTIFACTS_USER_TYPES: ctx.types,
       OPEN_ARTIFACTS_INSTALLED_TYPES: path.join(tmp, 'installed-types'),
       OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
-      OPEN_ARTIFACTS_PORT: String(port),
     });
-    ctx.env = { ...process.env };
-    delete ctx.env.NODE_TEST_CONTEXT;
-    delete ctx.env.NODE_OPTIONS;
     const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
-    ctx.daemon = await startDaemon({ port, idleMs: 0, quiet: true, browse: null });
+    ctx.daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, browse: null });
     ctx.caller = { harness: 'dsh', session: 'e2e-custom-types', workspace: ctx.workspace };
+    for (const type of [{ id: 'trip-notes', name: 'Trip notes' }, { id: 'chores', template: 'data' }]) {
+      const r = await fetch(`${ctx.daemon.origin}/api/open-artifacts.types.new`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ctx.daemon.token}` }, body: JSON.stringify(type) });
+      assert.ok(r.ok, await r.text());
+    }
     ctx.browser = await launch({ width: 1100, height: 800 });
   });
 
@@ -124,31 +96,6 @@ describe('types people make', { skip: skip() }, () => {
     await ctx.browser?.close();
     await ctx.daemon?.close();
     removeTmp();
-  });
-
-  it('types new scaffolds both templates into the user folder, and both pass types check', T, async () => {
-    const notes = await cli('types', 'new', 'trip-notes', '--name', 'Trip notes');
-    assert.equal(notes.code, 0, notes.stderr);
-    assert.equal(notes.json.scope, 'user');
-    assert.equal(notes.json.dir, path.join(ctx.types, 'trip-notes'));
-    assert.equal(notes.json.check.ok, true, JSON.stringify(notes.json.check.errors));
-    assert.deepEqual(notes.json.check.warnings, []);
-    const todo = await cli('types', 'new', 'chores', '--template', 'data');
-    assert.equal(todo.code, 0, todo.stderr);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(todo.json.dir, 'artifact-type.json'), 'utf8')).openArtifacts.store, 'db');
-    const checked = await cli('types', 'check', 'chores');
-    assert.equal(checked.code, 0, checked.stderr);
-    assert.equal(checked.json.ok, true);
-    assert.deepEqual(checked.json.capabilities.backed, ['db']);
-    const listed = (await cli('types', 'list')).json.filter(t => t.source === 'local').map(t => [t.id, t.runtime, t.runnable, t.version]);
-    assert.deepEqual(listed.sort(), [
-      ['chores', 'frame', true, '0.1.0'],
-      ['trip-notes', 'frame', true, '0.1.0'],
-    ]);
-    const again = await cli('types', 'new', 'trip-notes');
-    assert.notEqual(again.code, 0, 'an existing folder is refused');
-    const builtin = await cli('types', 'new', 'slides');
-    assert.notEqual(builtin.code, 0, 'a built-in id is refused');
   });
 
   it('a page-template artifact renders its content.json and saves the person\'s edit through artifact', T, async () => {

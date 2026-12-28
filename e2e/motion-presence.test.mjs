@@ -113,7 +113,11 @@ describe(`${TYPE} the agent's presence on the stage and timeline`, { skip: skip(
     assert.ok(await page.waitFor(`${shows('[data-presence="stage"]')} === 'reveal'`, 15_000), 'the change is revealed');
     const box = JSON.parse(await page.evaluate(`JSON.stringify(document.querySelector('[data-video-stage]').getBoundingClientRect())`));
     await page.click(box.x + box.width / 2, box.y + box.height / 2);
-    assert.ok(await page.waitFor(`!['held', 'reveal', 'landed'].includes(${shows('[data-presence="stage"]')})`, 1_500), 'the reveal ends at once');
+    // Put away, the canvas keeps the name of what it showed last.
+    assert.ok(await page.waitFor(`(() => {
+      const stage = document.querySelector('[data-presence="stage"]');
+      return stage !== null && (stage.style.display === 'none' || !['held', 'reveal', 'landed'].includes(stage.dataset.shows));
+    })()`, 1_500), 'the reveal ends at once');
     await pauseAtStart();
   });
 

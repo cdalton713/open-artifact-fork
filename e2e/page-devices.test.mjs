@@ -146,13 +146,14 @@ describe("a page's devices", { skip: skip() }, () => {
     await clickOn(ctx.page, "document.querySelector('[data-device-deny]')", 'Decline');
     await until('window.__out.at(-1)', 'microphone: NotAllowedError', 'the call is refused');
     await until(states + '.then(s => s.microphone)', 'denied', 'and remembered');
+    assert.ok(await ctx.page.waitFor("!document.querySelector('[data-device-ask]')", 5000), 'the question is still over the page');
     await clickInPage('#mic');
     await until('window.__out.length', 3, 'refused at once');
     assert.equal(await ctx.page.evaluate("!!document.querySelector('[data-device-ask]')"), false);
   });
 
   it('keeps the decisions over a reload, and the Permissions panel changes them', T, async () => {
-    await ctx.page.evaluate('(window.__before = true, location.reload(), true)');
+    await ctx.page.evaluate('(window.__before = true, setTimeout(() => location.reload(), 0), true)');
     assert.ok(await ctx.page.waitFor("!window.__before && !!document.querySelector('header')", 20000));
     await ready();
     await until(allows, ['camera', 'display-capture'], 'allowed as before');

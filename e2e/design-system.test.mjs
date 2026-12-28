@@ -1,6 +1,7 @@
 // End-to-end tests of the design-system type: the shared main path (lib/editor.mjs), plus what only a design
-// system has: `generate`, uploads into an asset group, `list`, the Welcome page of an empty system, and files dropped
-// on an asset group.
+// system has: the Welcome page of an empty system, and files dropped on an asset group. `generate`, what `upload
+// --group` prints and refuses, `list` and what the server gives for assets and saved mail are tested in
+// packages/type-server/test/design-system-cli.test.ts.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ import { launch, screenshots, useBrowserPool } from './lib/browser.mjs';
 useBrowserPool();
 import { cli } from './lib/cli.mjs';
 import { blockFont } from './lib/font.mjs';
-import { buttonNamed, clickOn, editorSuite, serverRecord, startWait, textIn, typeInto } from './lib/editor.mjs';
+import { buttonNamed, clickOn, editorSuite, startWait, textIn, typeInto } from './lib/editor.mjs';
 import { png, until } from './lib/http.mjs';
 import { browserOff, copyFixture, install, removeTmp, skipFor, tmpDir, typePath } from './lib/target.mjs';
 import { assertMarkInHeader, clearDrag, drawnAt, pressLandsOn } from './lib/annotate-drawing.mjs';
@@ -47,144 +48,6 @@ editorSuite({
   diskEdit: {
     apply: ctx => fs.appendFileSync(path.join(ctx.root, README), '\nEdited on disk, shown on the overview.\n'),
     text: 'Edited on disk, shown on the overview.',
-  },
-
-  offline(ctx) {
-    it('check refuses a namespace that is no JavaScript name, and design-system.json that is no JSON', T, async () => {
-      const bad = path.join(tmpDir('ds-namespace'), 'artifact');
-      ctx.spec.broken(ctx, bad);
-      const out = await ctx.cli.run(['check', bad, '--json']);
-      assert.equal(out.code, 1);
-      assert.ok(out.json.findings.some(f => f.level === 'error' && /namespace/i.test(f.message)), out.stdout);
-      fs.writeFileSync(path.join(bad, 'project', 'design-system.json'), '{ not json');
-      const json = await ctx.cli.run(['check', bad]);
-      assert.equal(json.code, 1, json.stdout);
-    });
-
-    it('generate writes the generated files, then finds them up to date', T, async () => {
-      const root = path.join(tmpDir('ds-generate'), 'artifact');
-      copyFixture('design-system', root);
-      const first = await ctx.cli.run(['generate', root]);
-      assert.equal(first.code, 0, first.stderr);
-      assert.match(first.stdout, /^wrote {3}project\/tokens\.css$/m, first.stdout);
-      assert.ok(fs.existsSync(path.join(root, 'project', 'tokens.css')));
-      const again = await ctx.cli.run(['generate', root]);
-      assert.equal(again.code, 0);
-      assert.equal(again.stdout.trim(), 'Generated files are up to date.');
-    });
-
-    it('upload --group prints the record for an asset group, which the index then takes', T, async () => {
-      const root = path.join(tmpDir('ds-upload'), 'artifact');
-      copyFixture('design-system', root);
-      const file = path.join(tmpDir('ds-upload-src'), 'Mark.png');
-      fs.writeFileSync(file, png([9, 8, 7]));
-      const out = await ctx.cli.json(['upload', root, file, '--group', 'Logos']);
-      assert.equal(out.record.name, 'Mark.png');
-      assert.match(out.url, /^\/_blob\/[0-9a-f]{32}$/);
-      assert.equal(out.record.type, 'image/png');
-      assert.deepEqual(out.indexPath.slice(0, 3), ['assetGroups', 'Logos', 'files']);
-      assert.equal(out.shownAs, 'assets/Logos/Mark.png');
-      assert.ok(fs.readdirSync(path.join(root, '_blobs')).some(f => f.startsWith(out.record.blob)), 'nothing under _blobs/');
-      // As `next` says, the agent writes the record into the index.
-      const index = indexOf(root);
-      index.assetGroups.Logos.files[out.indexPath[3]] = out.record;
-      index.assetGroups.Logos.order.push(out.record.name);
-      fs.writeFileSync(path.join(root, 'project', 'design-system.json'), JSON.stringify(index, null, 2));
-      const check = await ctx.cli.run(['check', root]);
-      assert.equal(check.code, 0, check.stdout);
-      const noGroup = await ctx.cli.run(['upload', root, file]);
-      assert.notEqual(noGroup.code, 0);
-      assert.match(noGroup.stderr + noGroup.stdout, /MISSING_GROUP/);
-      const slash = await ctx.cli.run(['upload', root, file, '--group', 'a/b']);
-      assert.equal(slash.code, 1, slash.stdout);
-    });
-
-    it('list finds the design system', T, async () => {
-      const found = await ctx.cli.json(['list', path.dirname(ctx.root)]);
-      assert.equal(found.systems.length, 1, JSON.stringify(found));
-      assert.equal(found.systems[0].namespace, 'SmokeSystem');
-      assert.equal(found.systems[0].root, ctx.root);
-    });
-  },
-
-  online(ctx) {
-    it('keeps saved mail bytes and type in the project and in older versions', T, async () => {
-      const name = 'project/assets/Inbox/Brief.MSG';
-      const bytes = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 1, 2, 3]);
-      const { url, root } = await ctx.openNew('saved-mail', (ctx, root) => {
-        ctx.spec.make(ctx, root);
-        fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-        fs.writeFileSync(path.join(root, name), bytes);
-      });
-      const verify = async (route) => {
-        const res = await fetch(new URL(route, url));
-        assert.equal(res.status, 200);
-        assert.equal(res.headers.get('content-type'), 'application/vnd.ms-outlook');
-        assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes);
-      };
-      await verify(name);
-      const { versions } = await (await fetch(new URL('_api/history', url))).json();
-      fs.appendFileSync(path.join(root, name), Buffer.from([4]));
-      await verify(`_api/history/file?n=${versions[0].n}&path=${encodeURIComponent(name)}`);
-    });
-
-    it('recognizes an unnamed saved message in current and versioned reads', T, async () => {
-      const name = 'project/brief';
-      const bytes = Buffer.alloc(1024);
-      Buffer.from('d0cf11e0a1b11ae1', 'hex').copy(bytes);
-      bytes.set([3, 0, 254, 255, 9, 0], 26);
-      bytes[512 + 66] = 5;
-      Buffer.from('0b0d020000000000c000000000000046', 'hex').copy(bytes, 512 + 80);
-      const { url, root } = await ctx.openNew('mail-kind', (ctx, root) => {
-        ctx.spec.make(ctx, root);
-        fs.writeFileSync(path.join(root, name), bytes);
-      });
-      const { versions } = await (await fetch(new URL('_api/history', url))).json();
-      for (const route of [name, `_api/file?path=${encodeURIComponent(name)}`,
-        `_api/history/file?n=${versions[0].n}&path=${encodeURIComponent(name)}`]) {
-        const response = await fetch(new URL(route, url));
-        assert.equal(response.headers.get('content-type'), 'application/vnd.ms-outlook');
-        assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
-      }
-      bytes[512 + 80] = 0;
-      fs.writeFileSync(path.join(root, name), bytes);
-      const other = await fetch(new URL(name, url));
-      assert.equal(other.headers.get('content-type'), 'application/octet-stream');
-    });
-
-    it('the host and CLI agree on encoded groups and imported blobs resolve by logical path', T, async () => {
-      const { root, url } = await ctx.openNew('unicode');
-      const { secret } = serverRecord(ctx);
-      const file = path.join(tmpDir('ds-unicode'), '标记 1.png');
-      const bytes = png([4, 6, 8]);
-      fs.writeFileSync(file, bytes);
-      const group = '品牌 A';
-      const groupKey = '~e5~93~81~e7~89~8c~20A';
-      const cli = await ctx.cli.json(['upload', root, file, '--group', group]);
-      assert.equal(cli.indexPath[1], groupKey);
-      const action = await fetch(new URL('/__open-artifacts/actions/upload', url), {
-        method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
-        body: JSON.stringify({ root, args: { group, file } }),
-      });
-      assert.equal(action.status, 200);
-      const { upload } = await action.json();
-      assert.deepEqual(upload.indexPath, cli.indexPath);
-      assert.deepEqual(upload.record, cli.record);
-      const index = indexOf(root);
-      index.assetGroups[groupKey] = { name: group, files: { [cli.indexPath[3]]: cli.record } };
-      fs.writeFileSync(path.join(root, 'project/design-system.json'), JSON.stringify(index));
-      fs.renameSync(path.join(root, '_blobs'), path.join(root, 'project/_blobs'));
-      const logical = new URL('project/assets/' + encodeURIComponent(group) + '/' + encodeURIComponent(cli.record.name), url);
-      for (const target of [logical, new URL(cli.url, url)]) {
-        const response = await fetch(target);
-        assert.equal(response.status, 200, target.href);
-        assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
-      }
-      fs.mkdirSync(path.join(root, 'project/assets', group), { recursive: true });
-      const replacement = png([6, 8, 1]);
-      fs.writeFileSync(path.join(root, 'project/assets', group, cli.record.name), replacement);
-      assert.deepEqual(Buffer.from(await (await fetch(logical)).arrayBuffer()), replacement);
-    });
   },
 
   chrome(ctx) {
@@ -2108,6 +1971,9 @@ editorSuite({
         })()`);
         const dir = path.join(root, 'project/assets');
         assert.ok(await until(() => fs.existsSync(path.join(dir, '目标/second.png')), 8000));
+        // The files are there a moment before the page is done: it then gives the focus to a moved tile, which would
+        // take it from the name field.
+        assert.ok(await page.waitFor(`document.activeElement?.matches('figure[id^="ds-asset-"]') && ${textIn('Moved to 目标')}`, 8000), 'the page does not say that the files moved');
         await page.evaluate(`document.querySelector('[aria-label="Rename group 目标"]').click()`);
         await page.evaluate(`document.querySelector('[aria-label="Group name"]').select()`);
         await page.type('Library');
@@ -4713,7 +4579,7 @@ describe('design-system comment marks', { skip: skipFor('design-system') || (bro
     fs.writeFileSync(path.join(root, 'comments.json'), JSON.stringify({ version: 1, next: 1025, threads: seeded }));
     try {
       const origin = await p.evaluate('performance.timeOrigin');
-      await p.evaluate('location.reload()');
+      await p.reload();
       assert.ok(await p.waitFor(`performance.timeOrigin !== ${origin} && !!document.querySelector('#ds-token-ink [data-token-cell]')`, 15000), 'no reload');
       await bring('#ds-token-ink');
       await setComments(true);

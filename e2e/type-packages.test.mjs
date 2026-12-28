@@ -1,11 +1,13 @@
-// End-to-end test of sharing a type between two computers, in Chrome: two daemons (each its own process, from source,
-// with its own temporary home, user and installed types folders, home workspace and port). On A, `open-artifacts types
-// new` scaffolds a page type that declares one network origin, `types check --for-share` passes and `types pack`
-// writes the package. On B, `types install <file> --yes` installs it (source: installed), an artifact of it opens in
-// the Shell, renders, and saves through the `artifact` capability; its page may reach the declared origin and is
-// stopped (Content-Security-Policy) from reaching another. B's home page (Settings → Types) installs the same package
-// again from its address, under another id, through the Install dialog that shows the SKILL.md in full. Then B's artifact is zipped
-// and `open-artifacts import` brings it into A, where it opens with A's own type of the same uid.
+// End-to-end test of a type shared between two computers, in Chrome: two daemons (each its own process, from source,
+// with its own temporary home, user and installed types folders, home workspace and port). A's page type declares one
+// network origin; B has it installed from its package. On B an artifact of it opens in the Shell, renders, and saves
+// through the `artifact` capability; its page may reach the declared origin and is stopped (Content-Security-Policy) from
+// reaching another. B's home page (Settings → Types) installs the same package again from its address, under another id,
+// through the Install dialog that shows the SKILL.md in full, and uninstalls it. Then B's artifact is zipped and
+// `open-artifacts import` brings it into A, where it opens with A's own type of the same uid.
+//
+// The command line itself (`types new`, `check --for-share`, `pack`, `install`, `uninstall`, `import`: what they say and
+// record) is checked without a browser in packages/daemon/test/type-packages-cli.test.ts.
 //
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -104,6 +106,12 @@ const cli = async (c, ...args) => {
     return { code: e.code, json, stderr: String(e.stderr ?? '') };
   }
 };
+/** The JSON of a command that has to work. */
+const ok = async (c, ...args) => {
+  const run = await cli(c, ...args);
+  assert.equal(run.code, 0, `${args.join(' ')}: ${run.stderr}`);
+  return run.json;
+};
 const call = async (c, name, body) => {
   const r = await fetch(`${c.state.url}/api/open-artifacts.${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.state.token}` }, body: JSON.stringify(body) });
   return r.json();
@@ -146,6 +154,16 @@ describe('a type shared between two computers', { skip: skip() }, () => {
     ctx.a = await computer(tmpDir('type-packages-a'), agents);
     ctx.b = await computer(tmpDir('type-packages-b'), agents);
     await Promise.all([startDaemon(ctx.a), startDaemon(ctx.b)]);
+    // A's type, packed, and installed on B.
+    const { dir } = await ok(ctx.a, 'types', 'new', 'trip-kit', '--name', 'Trip kit');
+    const manifestFile = path.join(dir, 'artifact-type.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, openArtifacts: { ...manifest.openArtifacts, network: [DECLARED] } }));
+    ctx.skill = fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8');
+    const packed = await ok(ctx.a, 'types', 'pack', 'trip-kit');
+    ctx.packageFile = packed.file;
+    ctx.sha256 = packed.sha256;
+    await ok(ctx.b, 'types', 'install', ctx.packageFile, '--yes');
     ctx.browser = await launch({ width: 1100, height: 800 });
   });
 
@@ -156,52 +174,8 @@ describe('a type shared between two computers', { skip: skip() }, () => {
     removeTmp();
   });
 
-  it('A: types new, types check --for-share, types pack', T, async () => {
-    const made = await cli(ctx.a, 'types', 'new', 'trip-kit', '--name', 'Trip kit');
-    assert.equal(made.code, 0, made.stderr);
-    const manifestFile = path.join(made.json.dir, 'artifact-type.json');
-    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-    manifest.openArtifacts = { ...manifest.openArtifacts, network: [DECLARED] };
-    fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
-    ctx.uid = manifest.uid;
-    ctx.skill = fs.readFileSync(path.join(made.json.dir, 'SKILL.md'), 'utf8');
-    const checked = await cli(ctx.a, 'types', 'check', 'trip-kit', '--for-share');
-    assert.equal(checked.code, 0, checked.stderr);
-    assert.equal(checked.json.ok, true, JSON.stringify(checked.json.errors));
-    const packed = await cli(ctx.a, 'types', 'pack', 'trip-kit');
-    assert.equal(packed.code, 0, packed.stderr);
-    assert.equal(packed.json.file, path.join(ctx.a.cwd, 'trip-kit-0.1.0.zip'));
-    assert.match(packed.json.sha256, /^[0-9a-f]{64}$/);
-    ctx.packageFile = packed.json.file;
-    ctx.sha256 = packed.json.sha256;
-  });
-
-  it('B: types install --yes; it lists as installed, with its sha256 recorded', T, async () => {
-    // Without --yes and no terminal to ask at, nothing is installed.
-    const asked = await cli(ctx.b, 'types', 'install', ctx.packageFile);
-    assert.notEqual(asked.code, 0);
-    assert.match(asked.stderr, /no terminal to ask at/);
-    assert.match(asked.stderr, /capabilities: artifact, downloads/);
-    assert.match(asked.stderr, new RegExp(`network: +${DECLARED.replace(/[.]/g, '\\.')}`));
-    assert.equal(fs.existsSync(path.join(ctx.b.installed, 'trip-kit')), false);
-
-    const installed = await cli(ctx.b, 'types', 'install', ctx.packageFile, '--yes');
-    assert.equal(installed.code, 0, installed.stderr);
-    assert.equal(installed.json.id, 'trip-kit');
-    assert.equal(installed.json.sha256, ctx.sha256);
-    assert.equal(installed.json.dir, path.join(ctx.b.installed, 'trip-kit'));
-    const index = JSON.parse(fs.readFileSync(path.join(ctx.b.home, 'types.json'), 'utf8'));
-    assert.equal(index.types['trip-kit'].sha256, ctx.sha256);
-    assert.equal(index.types['trip-kit'].uid, ctx.uid);
-    const listed = (await cli(ctx.b, 'types', 'list')).json.find(t => t.id === 'trip-kit');
-    assert.equal(listed.source, 'installed');
-    assert.equal(listed.installedFrom, ctx.packageFile);
-  });
-
   it("B: an artifact of it renders, saves through artifact, and its page reaches only the declared origin", T, async () => {
     const made = await tool(ctx.b, { action: 'publish', type_url: 'open-artifacts://type/trip-kit', title: 'Porto', open: 'never' });
-    assert.equal(made.source, 'installed');
-    assert.match(made.third_party_notice, /written by the type's publisher/);
     await tool(ctx.b, { action: 'publish', url: made.url, files: { 'content.json': fs.readFileSync(CONTENT, 'utf8') } });
     ctx.bArtifact = made;
     const page = await ctx.browser.load(`${ctx.b.state.url}/a/${idOf(made.url)}`, { ready: `${IN_PAGE} && document.querySelectorAll('#sections section').length === 2`, ignore: [/favicon\.ico/, /Content Security Policy|Refused to connect|ERR_NAME_NOT_RESOLVED|Failed to fetch/i] });
@@ -283,34 +257,14 @@ describe('a type shared between two computers', { skip: skip() }, () => {
     assert.equal(r.status, 200);
     const zip = path.join(ctx.a.cwd, 'porto.zip');
     fs.writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
-    const imported = await cli(ctx.a, 'import', zip);
-    assert.equal(imported.code, 0, imported.stderr);
-    assert.equal(imported.json.type, 'trip-kit');
-    assert.ok(imported.json.root.startsWith(ctx.a.workspace), imported.json.root);
-    const marker = JSON.parse(fs.readFileSync(path.join(imported.json.root, '.artifact.json'), 'utf8'));
-    assert.equal(marker.typeUid, ctx.uid);
-    assert.equal(marker.typeSource, 'trip-kit-0.1.0.zip', 'where B got the type, by the package name');
-    const page = await ctx.browser.load(`${ctx.a.state.url}/a/${imported.json.id}`, { ready: `${IN_PAGE} && document.querySelectorAll('#sections section').length === 2`, ignore: [/favicon\.ico/] });
+    const imported = await ok(ctx.a, 'import', zip);
+    const page = await ctx.browser.load(`${ctx.a.state.url}/a/${imported.id}`, { ready: `${IN_PAGE} && document.querySelectorAll('#sections section').length === 2`, ignore: [/favicon\.ico/] });
     try {
       assert.deepEqual(page.problems, []);
       assert.equal(await inPage(page, "document.getElementById('title').textContent"), 'Porto, edited');
     } finally {
       await page.close();
     }
-  });
-
-  it('B: uninstall; the archive then has no type on B to open with (type_missing), and nothing is left', T, async () => {
-    const removed = await cli(ctx.b, 'types', 'uninstall', 'trip-kit');
-    assert.equal(removed.code, 0, removed.stderr);
-    const removedWeb = await cli(ctx.b, 'types', 'uninstall', 'trip-kit-web');
-    assert.notEqual(removedWeb.code, 0, 'the home page uninstalled it already');
-    assert.deepEqual(fs.readdirSync(ctx.b.installed), []);
-    const before = fs.readdirSync(ctx.b.workspace).sort();
-    const missing = await cli(ctx.b, 'import', path.join(ctx.a.cwd, 'porto.zip'));
-    assert.notEqual(missing.code, 0);
-    assert.match(missing.stderr, /trip-kit/);
-    assert.match(missing.stderr, new RegExp(ctx.uid));
-    assert.deepEqual(fs.readdirSync(ctx.b.workspace).sort(), before);
   });
 });
 

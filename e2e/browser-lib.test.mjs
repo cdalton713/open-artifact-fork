@@ -294,3 +294,45 @@ describe('the Chrome harness speaks English whatever Chrome speaks by itself', {
     assert.deepEqual(await languages(['--lang=pt-BR', '--accept-lang=pt-BR']), { language: 'pt-BR', header: 'pt-BR' });
   });
 });
+
+// A thing in a frame that goes after a moment, in a page that never had it.
+const LEAVING = `<!doctype html><title>leaving</title><body><iframe srcdoc="<ins>here</ins><script>onmessage = () => setTimeout(() => document.querySelector('ins').remove(), 400)</script>"></iframe></body>`;
+
+describe('waiting in a page with frames', { skip }, () => {
+  const ctx = {};
+
+  before(async () => {
+    ctx.server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(LEAVING);
+    });
+    await new Promise(resolve => ctx.server.listen(0, '127.0.0.1', resolve));
+    ctx.url = `http://127.0.0.1:${ctx.server.address().port}/`;
+    ctx.browser = await launch({ width: 800, height: 600 });
+  });
+
+  after(async () => {
+    await ctx.browser?.close();
+    ctx.server?.closeAllConnections?.();
+    ctx.server?.close();
+  });
+
+  it('takes a thing as gone when no frame has it, not when some frame never did', T, async () => {
+    const page = await ctx.browser.load(ctx.url, { ready: "document.querySelector('ins')", ignore: [/favicon/] });
+    try {
+      const inFrame = "document.querySelector('iframe').contentDocument.querySelector('ins')";
+      assert.equal(await page.waitFor("!document.querySelector('ins')", 300), false, 'the page around the frame answered for it');
+      await page.evaluate("document.querySelector('iframe').contentWindow.postMessage('go', '*')");
+      assert.equal(await page.evaluate(`Boolean(${inFrame})`), true);
+      assert.equal(await page.waitFor("!document.querySelector('ins')", 5000), true);
+      assert.equal(await page.evaluate(`Boolean(${inFrame})`), false);
+      // A frame that cannot answer (its expression throws) is not asked for a yes.
+      assert.equal(await page.waitFor("!document.querySelector('iframe').hidden", 2000), true);
+      // Beside something that must be there, one frame answers for both.
+      assert.equal(await page.waitFor("!document.querySelector('iframe') && document.querySelector('script')", 2000), true);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+});

@@ -18,8 +18,19 @@ it('warns once per screen that only mounts the entry, even under containers', ()
   assert.deepEqual(findings.map(f => f.file).sort(), ['Cart.dc.html', 'Detail.dc.html', 'Home.dc.html']);
   for (const { file, level, message } of findings) {
     assert.equal(level, 'warning');
-    assert.ok(message.includes(file) && message.includes('Main.dc.html') && message.includes('reference/prototypes.md'), message);
+    assert.ok(message.includes(file), message);
+    assert.match(message, /Main\.dc\.html.*reference\/prototypes\.md/);
   }
+});
+
+it('the multi-screen guide shows every file of its working project, as it is', () => {
+  // One kind of line ending: a checkout on Windows may give these files CRLF.
+  const lines = (text: string) => text.replace(/\r\n/g, '\n');
+  const guide = readFileSync(new URL('../../../artifact-types/design/reference/prototypes.md', import.meta.url), 'utf8');
+  const shown = [...lines(guide).matchAll(/^`([\w.]+)`\n\n```(?:json|html)\n([\s\S]*?)^```/gm)].map(([, file, body]) => [file!, body!] as const);
+  const files = project('prototype');
+  assert.deepEqual(shown.map(([file]) => file).sort(), [...files.keys()].sort());
+  for (const [file, body] of shown) assert.equal(body, lines(files.get(file)!), file);
 });
 
 it('ignores comments and layout boxes but leaves a screen with its own content alone', () => {

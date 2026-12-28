@@ -535,7 +535,8 @@ at a file that exists in this repository.
   restarts. The daemon dispatches authenticated editor requests by internal name with port `0`, through the same
   control-path filter as local named requests. The type server receives `ownerOrigins` on open. Its Shell allowlist
   is separate from local requests. The frame host gets the outer Shell, inner shell and content origins for that
-  artifact. Browser tests live in `e2e/owner-access.test.mjs`.
+  artifact. The HTTPS surface is tested in `packages/daemon/test/owner-access.test.ts`; browser tests live in
+  `e2e/owner-access.test.mjs`.
 - The global `agentAccess` setting defaults to `protected`. `agentMay` in `agent-session.ts` applies to the CLI and
   daemon. `sharing` delegates artifact and folder shares. `full` also delegates CLI administration. Neither grants
   control of delegation, HTTPS access or browser-only consents. `access.status` reads the agent permission and
@@ -2663,7 +2664,7 @@ never written: `copyPlan` (`web-share-flatten.ts`) makes a page flattened from a
 `copyTypeFinder` finds a type of its uid here (its page's files left out), else a page with `flattenedFrom` and the
 capabilities a copied page may have, the copy's `notes` saying which type and how to install it; a `template` goes into
 the marker. Tests: `packages/daemon/test/share-copy.test.ts` (a copy-link service of its own on `127.0.0.1`),
-`e2e/share-copy.test.mjs` (the fake, a deck shared by the CLI and copied by the CLI and over `/mcp`) and
+`packages/daemon/test/share-copy-cli.test.ts` (the fake, a deck shared by the CLI and copied by the CLI and over `/mcp`; `e2e/share-copy.test.mjs` opens the copy in Chrome) and
 `e2e/share-flatten.test.mjs` (a frame type's artifact shared as a page and copied back both ways).
 
 **A copy of a design canvas, a slide deck, a design system or a page shared on claude.ai**

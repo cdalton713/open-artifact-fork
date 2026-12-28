@@ -25,7 +25,7 @@ interface Editor {
 describe('an editor view kept in step with its tab', () => {
   let doc: DocServer;
 
-  async function openEditor(label: string, options: { writable?: boolean; plugins?: Plugin[] } = {}): Promise<Editor> {
+  async function openEditor(label: string, options: { writable?: boolean; plugins?: Plugin[]; edited?: () => void } = {}): Promise<Editor> {
     let calls = 0;
     const editor = {} as Editor;
     const counting = (base: DocTransport): DocTransport => ({
@@ -36,7 +36,7 @@ describe('an editor view kept in step with its tab', () => {
       },
     });
     const page = await doc.open(label, { transport: counting, onShadow: shadow => editor.binding.showShadow(shadow) });
-    const binding = new TabBinding(page.sync, { writable: options.writable ?? true });
+    const binding = new TabBinding(page.sync, { writable: options.writable ?? true, events: { edited: options.edited } });
     const view = {
       composing: false,
       dispatches: 0,
@@ -89,6 +89,26 @@ describe('an editor view kept in step with its tab', () => {
     assert.equal(b.calls(), 0, 'a page shown a remote write writes nothing back');
     // Every block of the view carries its id.
     a.view.state.doc.forEach(node => assert.ok(node.attrs.bid, `${node.type} has an id`));
+    await Promise.all([a.stop(), b.stop()]);
+  });
+
+  it('says when an edit is in the shadow, and only for the person’s own', async () => {
+    const heard: string[][] = [];
+    const a: Editor = await openEditor('a', { edited: () => heard.push(texts(a.binding.shadow)) });
+    const b = await openEditor('b');
+    const was = texts(a.binding.shadow);
+    a.run(state => state.tr.insertText('Now ', a.at(1, 0)));
+    assert.equal(heard.length, 1);
+    assert.equal(heard[0]![1], `Now ${was[1]}`, 'the shadow has the edit by the time it is told');
+    b.run(state => state.tr.insertText('Then ', b.at(0, 0)));
+    await settle(a, b);
+    assert.equal(texts(a.binding.shadow)[0], `Then ${was[0]}`);
+    assert.equal(heard.length, 1, 'another page’s write is told by the shadow, not here');
+    // The other cases start from the doc as it was.
+    a.run(state => state.tr.delete(a.at(1, 0), a.at(1, 4)));
+    a.run(state => state.tr.delete(a.at(0, 0), a.at(0, 5)));
+    await settle(a, b);
+    assert.deepEqual(await doc.serverTexts(), was);
     await Promise.all([a.stop(), b.stop()]);
   });
 

@@ -1,7 +1,7 @@
-// End-to-end tests of the data type's command line: the fixture dashboard (fixtures/data) is written through write-db
-// and passes check, also with the token names of claude.ai's dashboards; a broken copy of each kind fails it with the
-// finding the page would show; write-db refuses what the page would drop and writes nothing; history leaves out
-// dash/settings; upload, read-db --text and delete-asset; open, wait and stop. In a browser: what a guest's page may
+// End-to-end tests of the data type's command line: the fixture dashboard (fixtures/data) is written through upload and
+// write-db and passes check, a broken copy fails it, read-db lists saved rows; open, wait and stop. What check names,
+// what write-db refuses, history, uploads and deletions are tested in packages/type-server/test/data-cli.test.ts, on
+// the same dashboard. In a browser: what a guest's page may
 // save (a commenter only their own folder), the read-only embedded view of a dashboard another page frames through the
 // Shell, the empty dashboard's format picker and file import, and claude.ai's token names drawing as the dashboard's
 // own tokens in light, dark and under a look.
@@ -23,9 +23,9 @@ import { inflateSync } from 'node:zlib';
 import { findChrome, launch, screenshots, useBrowserPool } from './lib/browser.mjs';
 useBrowserPool();
 import { cli, run } from './lib/cli.mjs';
-import { OUTSIDE_WRITE_MS, buttonNamed, clickOn, hostPage, middleOf } from './lib/editor.mjs';
+import { OUTSIDE_WRITE_MS, buttonNamed, clickOn, hostPage, middleOf, settledMiddleOf } from './lib/editor.mjs';
 import { until } from './lib/http.mjs';
-import { browserOff, fixtures, install, removeTmp, tmpDir, typePath } from './lib/target.mjs';
+import { browserOff, copyFixture, fixtures, install, removeTmp, tmpDir, typePath } from './lib/target.mjs';
 import { writeTestConnectors } from '../test-artifacts/test-connectors.mjs';
 import { assertMarkInHeader, clearDrag, drawnAt, pressLandsOn } from './lib/annotate-drawing.mjs';
 import { walkAnnotateKeys } from './lib/annotate-keys.mjs';
@@ -63,13 +63,13 @@ describe(TYPE, { skip: skip() }, () => {
   before(async () => {
     const { dir } = install(typePath(TYPE), TYPE);
     const home = tmpDir('data-home');
-    ctx.connectors = path.join(home, 'connectors.json');
-    fs.writeFileSync(ctx.connectors, JSON.stringify({ mcpServers: { sales: { command: 'true' } } }));
+    const connectors = path.join(home, 'connectors.json');
+    fs.writeFileSync(connectors, JSON.stringify({ mcpServers: { sales: { command: 'true' } } }));
     ctx.cli = cli(dir, {
       OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmpDir('data-state'), 'state'),
       HOME: home,
       OPEN_ARTIFACTS_USER: 'E2E',
-      OPEN_ARTIFACTS_CONNECTORS: ctx.connectors,
+      OPEN_ARTIFACTS_CONNECTORS: connectors,
     });
     ctx.root = path.join(tmpDir('data-root'), 'dashboard');
     const load = await run(path.join(fixtures, 'data', 'load.mjs'), [ctx.cli.script, ctx.root], { env: ctx.cli.env() });
@@ -88,66 +88,14 @@ describe(TYPE, { skip: skip() }, () => {
     assert.deepEqual(findingsOf(out), ['warning datasets/unused nothing on the page names it; Sources labels it "Unused".']);
   });
 
-  it('check passes a page written with the token names of the dashboards on claude.ai', T, async () => {
-    const root = copy('claude-tokens');
-    const css = readDoc(root, 'files/app.css');
-    css.text += '\n.claude { padding: var(--cds-pad-lg); gap: var(--cds-gap-md); border-radius: var(--cds-radius); font-family: var(--font-anthropic-serif); color: var(--cds-chart-status-critical); }';
-    writeDoc(root, 'files/app.css', css);
+  it('check fails a dataset file without updated, naming it', T, async () => {
+    const root = copy('no-updated');
+    const signups = readDoc(root, 'datasets/signups');
+    delete signups.updated;
+    writeDoc(root, 'datasets/signups', signups);
     const out = await ctx.cli.run(['check', root, '--json']);
-    assert.equal(out.code, 0, out.stdout);
-    assert.deepEqual(findingsOf(out), ['warning datasets/unused nothing on the page names it; Sources labels it "Unused".']);
-  });
-
-  it('check says when a live query names a connector the owner has not set up', T, async () => {
-    const out = await ctx.cli.run(['check', ctx.root, '--json'], { env: { OPEN_ARTIFACTS_CONNECTORS: path.join(path.dirname(ctx.connectors), 'none.json') } });
-    assert.equal(out.code, 0, out.stdout);
-    const warnings = findingsOf(out).filter(line => line.includes('there is no connectors.json'));
-    assert.deepEqual(warnings.map(line => line.split(' ')[1]), ['datasets/broken', 'datasets/orders', 'datasets/tickets']);
-  });
-
-  const broken = {
-    'a file without updated': [root => { const d = readDoc(root, 'datasets/signups'); delete d.updated; writeDoc(root, 'datasets/signups', d); }, 'error datasets/signups needs updated'],
-    'an old rows dataset': [root => writeDoc(root, 'datasets/old', { title: 'Old', source: { kind: 'rows', rows: [] } }), 'error datasets/old is an old rows dataset'],
-    'a url that is no upload': [root => { const d = readDoc(root, 'datasets/signups'); d.source.url = 'https://example.com/a.csv'; writeDoc(root, 'datasets/signups', d); }, 'error datasets/signups source.url "https://example.com/a.csv" isn’t an attached file'],
-    'a filter with no rule': [root => { const d = readDoc(root, 'datasets/orders'); delete d.source.rules; writeDoc(root, 'datasets/orders', d); }, 'error datasets/orders {{region}} is written into the query’s text with no rule'],
-    'a rule with a word it does not know': [root => { const d = readDoc(root, 'datasets/orders'); d.source.rules.region.bogus = 1; writeDoc(root, 'datasets/orders', d); }, 'error datasets/orders source.rules are refused'],
-    'a look with no set': [root => writeDoc(root, 'dash/look', { corners: '8px' }), 'error dash/look has no set the dashboard can use'],
-    'a file named without its format': [root => { const d = readDoc(root, 'datasets/signups'); d.source.name = 'signups'; delete d.source.format; writeDoc(root, 'datasets/signups', d); }, 'warning datasets/signups source.format is left out'],
-    'a mark of no dataset': [root => { const d = readDoc(root, 'files/index.html'); d.text += '\n<b data-source="nosuch" data-field="x">1</b>'; writeDoc(root, 'files/index.html', d); }, 'error files/index.html <b>: data-source="nosuch" names no dataset or dash.calc'],
-    'a dataset read but not marked': [root => { const d = readDoc(root, 'files/app.js'); d.text += '\ndash.data("unused");'; writeDoc(root, 'files/app.js', d); }, 'error datasets/unused files/app.js reads it, but no element is marked'],
-    'a token that does not exist': [root => { const d = readDoc(root, 'files/app.css'); d.text += '\n.x { color: var(--dash-nope); }'; writeDoc(root, 'files/app.css', d); }, 'error files/index.html var(--dash-nope) is no token of the dashboard'],
-    'a claude.ai token with nothing behind it here': [root => { const d = readDoc(root, 'files/app.css'); d.text += '\n.x { color: var(--cds-text-accent); }'; writeDoc(root, 'files/app.css', d); }, 'error files/index.html var(--cds-text-accent) is no token of the dashboard: of the claude.ai names'],
-    'no dash/meta': [root => fs.rmSync(docPath(root, 'dash/meta')), 'error dash/meta is missing'],
-    'saved rows kept outside data/': [root => writeDoc(root, 'datasets/notes', { title: 'Notes', source: { kind: 'store', path: 'notes/all' } }), 'error datasets/notes source.path "notes/all" isn’t under data/'],
-    'saved rows in a person’s own reports': [root => writeDoc(root, 'datasets/notes', { title: 'Notes', source: { kind: 'store', path: 'data/users/me/check' } }), 'error datasets/notes source.path "data/users/me/check" is one of the page’s own reports'],
-    'a page that failed in the owner’s browser': [
-      root => writeDoc(root, 'data/users/owner/check', { v: 1, status: 'failed', at: Date.now(), page: [{ kind: 'error', name: 'TypeError', message: 'x', file: 'app.js', count: 1 }] }),
-      'error data/users/owner/check the page\'s code threw: TypeError in app.js',
-    ],
-  };
-  for (const [name, [edit, expected]] of Object.entries(broken))
-    it(`check names ${name}`, T, async () => {
-      const root = copy(name.replace(/[^a-z]+/gi, '-'));
-      edit(root);
-      const out = await ctx.cli.run(['check', root, '--json']);
-      assert.ok(out.json, out.stdout + out.stderr);
-      assert.equal(out.code, expected.startsWith('error') ? 1 : 0, out.stdout);
-      assert.ok(findingsOf(out).some(line => line.startsWith(expected)), `${expected}\nnot in:\n${findingsOf(out).join('\n')}`);
-    });
-
-  it('check passes saved rows read and marked by the page before any row exists, and a form that saves them', T, async () => {
-    const root = copy('saved-rows');
-    writeDoc(root, 'datasets/notes', { title: 'Notes', source: { kind: 'store', path: 'data/users/me/notes/items' } });
-    const page = readDoc(root, 'files/index.html');
-    page.text += '\n<form id="note-form"><input name="text"><button>Save</button></form>\n<ul id="notes" data-source="notes"></ul>';
-    writeDoc(root, 'files/index.html', page);
-    const app = readDoc(root, 'files/app.js');
-    app.text += '\ndash.onData(() => { const notes = dash.data("notes"); document.getElementById("notes").textContent = String(notes.rows.length); });';
-    writeDoc(root, 'files/app.js', app);
-    const out = await ctx.cli.run(['check', root, '--json']);
-    assert.equal(out.code, 0, out.stdout);
-    const about = findingsOf(out).filter(line => line.includes('notes') || line.includes('form'));
-    assert.deepEqual(about, [], about.join('\n'));
+    assert.equal(out.code, 1, out.stdout + out.stderr);
+    assert.ok(findingsOf(out).some(line => line.startsWith('error datasets/signups needs updated')), findingsOf(out).join('\n'));
   });
 
   it('write-db keeps shared saved rows and read-db lists them', T, async () => {
@@ -158,76 +106,22 @@ describe(TYPE, { skip: skip() }, () => {
     assert.ok(JSON.stringify(listed).includes('"hi"'), JSON.stringify(listed));
   });
 
-  const refused = {
-    'a person’s own document': [[{ op: 'set', path: 'data/users/owner/check', data: {} }], 'READ_ONLY_PATH'],
-    'a dataset id the page ignores': [[{ op: 'set', path: 'dash/params', data: { region: 'North' } }, { op: 'set', path: 'datasets/a.b', data: { title: 'x' } }], 'REFUSED'],
-    'a page file without its text': [[{ op: 'set', path: 'files/extra.js', data: { body: '' } }], 'REFUSED'],
-    'a page file over 256 KB': [[{ op: 'set', path: 'files/extra.js', data: { text: 'x'.repeat(300 * 1024) } }], 'TOO_LARGE'],
-  };
-  for (const [name, [writes, code]] of Object.entries(refused))
-    it(`write-db refuses ${name} and writes nothing`, T, async () => {
-      const root = copy('refused');
-      const before = fs.readFileSync(docPath(root, 'dash/params'), 'utf8');
-      const out = await ctx.cli.run(['write-db', root, JSON.stringify(writes)]);
-      assert.equal(out.code, 1, out.stdout);
-      assert.equal(out.json?.error, code, out.stdout);
-      assert.match(out.json.message, /Nothing was written\.$/);
-      assert.equal(fs.readFileSync(docPath(root, 'dash/params'), 'utf8'), before);
-      assert.ok(!fs.existsSync(docPath(root, 'files/extra.js')) && !fs.existsSync(docPath(root, 'data/users/owner/check')));
-    });
-
-  it('write-db starts a dashboard in an empty folder from its dash/meta, and update removes a key with __delete__', T, async () => {
-    const root = path.join(tmpDir('data-new'), 'dashboard');
-    const first = await ctx.cli.json(['write-db', root, JSON.stringify([{ op: 'set', path: 'dash/meta', data: { title: 'New' } }])]);
-    assert.equal(first.writes[0].created, true);
-    const refusedRoot = path.join(tmpDir('data-none'), 'dashboard');
-    const none = await ctx.cli.run(['write-db', refusedRoot, JSON.stringify([{ op: 'set', path: 'notes/a', data: {} }])]);
-    assert.equal(none.code, 1);
-    assert.match(none.stderr, /not a db-backed artifact/);
-    await ctx.cli.json(['write-db', root, JSON.stringify([{ op: 'update', path: 'dash/meta', data: { title: { __delete__: true }, lang: 'en' } }])]);
-    assert.deepEqual(readDoc(root, 'dash/meta'), { lang: 'en' });
-  });
-
-  it('history keeps no version for a change to dash/settings alone, and one for dash/meta', T, async () => {
-    const root = copy('history');
-    const paths = out => out.versions.flatMap(version => version.files.map(file => file.path));
-    const before = await ctx.cli.json(['history', root, '--json']);
-    assert.ok(fs.existsSync(docPath(root, 'dash/settings')), 'the fixture writes dash/settings');
-    assert.ok(!paths(before).some(p => p.includes('dash/settings')), paths(before).join(', '));
-    await ctx.cli.json(['write-db', root, JSON.stringify([{ op: 'set', path: 'dash/settings', data: { updates: 'day' } }])]);
-    const settings = await ctx.cli.json(['history', root, '--json']);
-    assert.deepEqual(settings.versions.map(version => version.n), before.versions.map(version => version.n));
-    await ctx.cli.json(['write-db', root, JSON.stringify([{ op: 'update', path: 'dash/meta', data: { title: 'Renamed' } }])]);
-    const meta = await ctx.cli.json(['history', root, '--json']);
-    assert.equal(meta.versions.length, before.versions.length + 1);
-    assert.deepEqual(meta.versions[0].files.map(file => file.path), ['db/dash/meta']);
-  });
-
-  it('upload stores a file under a name, read-db --text prints a page file, delete-asset refuses an upload in use', T, async () => {
-    const root = copy('uploads');
-    const src = path.join(tmpDir('data-src'), 'rows');
-    fs.writeFileSync(src, 'a,b\n1,2\n');
-    const up = await ctx.cli.run(['upload', root, src, '--name', 'rows.csv']);
-    assert.equal(up.code, 0, up.stderr);
-    const [url, type, size, name] = up.stdout.trim().split('\t');
-    assert.match(url, /^\/_blob\/[0-9a-f]{32}$/);
-    assert.deepEqual([type, size, name], ['text/csv', '8', 'rows.csv']);
-    const missing = await ctx.cli.run(['upload', root, `${src}.gone`]);
-    assert.equal(missing.code, 1);
-    assert.match(missing.stderr, /No such file/);
-
-    const text = await ctx.cli.run(['read-db', root, 'files/index.html', '--text']);
-    assert.equal(text.code, 0, text.stderr);
-    assert.equal(text.stdout, readDoc(root, 'files/index.html').text);
-    const notText = await ctx.cli.run(['read-db', root, 'dash/meta', '--text']);
-    assert.equal(notText.code, 1);
-
-    const signups = readDoc(root, 'datasets/signups').source.url;
-    const inUse = await ctx.cli.run(['delete-asset', root, signups]);
-    assert.equal(inUse.code, 1);
-    assert.equal(inUse.json?.error, 'IN_USE', inUse.stdout);
-    const gone = await ctx.cli.json(['delete-asset', root, url]);
-    assert.equal(gone.deleted, url);
+  it('archive, delete-asset, list and upgrade run from the installed command line', T, async () => {
+    // What they refuse and say is tested from source, in npm test; here, that the built file has what each needs.
+    const root = copy('commands');
+    const { file } = await ctx.cli.json(['archive', root, '--json']);
+    assert.equal(fs.readFileSync(file).subarray(0, 2).toString(), 'PK');
+    const rows = path.join(tmpDir('data-rows'), 'rows.csv');
+    fs.writeFileSync(rows, 'a,b\n1,2\n');
+    const url = (await ctx.cli.run(['upload', root, rows])).stdout.split('\t')[0];
+    assert.equal((await ctx.cli.json(['delete-asset', root, url])).deleted, url);
+    const systems = path.join(tmpDir('data-systems'), 'smoke');
+    copyFixture('design-system', systems);
+    assert.deepEqual((await ctx.cli.json(['list', path.dirname(systems)])).systems.map(system => system.root), [systems]);
+    const film = path.join(tmpDir('data-film'), 'bakery');
+    fs.cpSync(path.resolve(fixtures, '../../test-artifacts/motion/bakery'), film, { recursive: true });
+    const upgraded = await ctx.cli.run(['upgrade', film, '--dry-run']);
+    assert.equal(upgraded.code, 0, upgraded.stderr);
   });
 
   it('open serves the dashboard, wait (and comments --wait) ends quietly with nothing sent, stop ends the server', T, async () => {
@@ -1925,7 +1819,7 @@ describe(`${TYPE} in a browser`, { skip: skip() || browserSkip }, () => {
       assert.deepEqual((await framed.evaluateAll(`Boolean(${dot})`)).filter(Boolean), [], 'the corner speaks while all is well');
 
       await framed.cdp('Network.setBlockedURLs', { urls: ['*/_api/db/list*'] });
-      await framed.evaluate('location.reload()');
+      await framed.reload();
       assert.ok(await framed.waitFor(`${inPage} && Boolean(${dot})`, 60000), 'the frame does not say it could not sync');
       await framed.cdp('Network.setBlockedURLs', { urls: [] });
       await framed.evaluateAll(`${dot}?.click()`);
@@ -3345,14 +3239,14 @@ dash.draw('no-filter', el => { const d = dash.data('signups_count'); el.textCont
       // Once they have access, trying again brings the rows: under the two columns asked for, with no total.
       answers('ok');
       await synced();
-      await page.evaluate('location.reload()');
+      await page.reload();
       await see(`document.getElementById('left')?.textContent === 'Lamp 14, Chair 6'`);
       assert.ok(await page.evaluate(`!document.body.innerText.includes(${JSON.stringify(refusal)})`));
 
       // Retry is busy while the source loads again, and the notice stays: until it loads, when focus goes to Sources.
       answers('large');
       await synced();
-      await page.evaluate('location.reload()');
+      await page.reload();
       const notice = `document.querySelector('[data-dash-sources-notice]')`;
       const retry = `[...${notice}?.querySelectorAll('button') ?? []].find(button => button.textContent === 'Retry')`;
       await see(retry);
@@ -3400,7 +3294,7 @@ dash.draw('no-filter', el => { const d = dash.data('signups_count'); el.textCont
 
       // The documents do not load: Retry, pressed once they can, says the content is in and leaves focus in it.
       await page.cdp('Network.setBlockedURLs', { urls: ['*/_api/db/list*'] });
-      await page.evaluate('location.reload()');
+      await page.reload();
       const failed = `document.querySelector('[data-dash-load-failed]')`;
       const retry = `${failed}?.querySelector('button')`;
       assert.ok(await page.waitFor(retry, 30000), 'a load that failed offers no Retry');
@@ -3482,21 +3376,11 @@ describe(`${TYPE} comment marks`, { skip: skip() || browserSkip }, () => {
   const boxOn = sel => p.evaluate(`(() => { const o = document.getElementById('dash-root').getBoundingClientRect(); const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }; })()`);
   /**
    * Clicks an element where it rests: found again at each look (a pin or a card may be drawn again as the page takes an
-   * edit), and in the same place on two looks 50 ms apart, within 4 s.
+   * edit), in the same place on two looks, and with nothing over it (a toast can lie over a card's Close for a while).
    */
   const click = async el => {
-    const where = `(() => { const e = ${el}; if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`;
-    const end = Date.now() + 4000;
-    let at = await p.evaluate(where);
-    for (;;) {
-      if (Date.now() > end) break;
-      await new Promise(resolve => setTimeout(resolve, 50));
-      const now = await p.evaluate(where);
-      if (now && at && now[0] === at[0] && now[1] === at[1]) break;
-      at = now ?? at;
-    }
-    assert.ok(at && await p.evaluate(`!!(${el})`), `nothing to click: ${el.slice(0, 160)}`);
-    await p.click(...at);
+    const at = await settledMiddleOf(p, el, el.slice(0, 160));
+    await p.click(at.x, at.y);
   };
   /** A pointer drag in small steps, as a mouse moves. */
   const drag = async (from, to) => {
@@ -3838,23 +3722,12 @@ describe(`${TYPE} comment marks`, { skip: skip() || browserSkip }, () => {
       await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     }
     await closeCard();
-    // The chart taken out of the page: its pin opens a card with the picture as it was posted, and says so.
+    // The chart taken out of the page while the thread is open: its card shows the picture as it was posted, and says so.
+    await click(pin(boxThread.n));
+    assert.ok(await p.waitFor(`${deep('[data-comment-card]')}.some(card => card.textContent.includes('Round the chart'))`, 6000), 'the thread did not open from its pin');
     await writePage(text => text.replace(/<div data-source="bikes">[\s\S]*?<\/div>/, ''));
     try {
       assert.ok(await p.waitFor(`!document.querySelector('#traffic [data-source="bikes"]')`, OUTSIDE_WRITE_MS), 'the chart is still on the page');
-      await setComments(true);
-      if (await p.evaluate(`!!${pin(boxThread.n)}`)) await click(pin(boxThread.n));
-      else {
-        // An orphaned thread has no pin on the page: All comments opens it.
-        const tools = `document.querySelector('[data-comments-button]')?.shadowRoot`;
-        await p.evaluate(`${tools}.querySelector('button[aria-label="More comment options"]').click()`);
-        const show = `[...(${tools}?.querySelectorAll('[role=menuitem]') ?? [])].find(el => el.textContent.includes('Show all comments'))`;
-        assert.ok(await p.waitFor(show, 4000));
-        await p.evaluate(`${show}.click()`);
-        const row = `[...(document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelectorAll('article') ?? [])].find(el => el.textContent.includes('Round the chart'))`;
-        assert.ok(await p.waitFor(row, 6000), 'the thread is not in the list');
-      }
-      // The picture may be visible before the page has finished locating the missing chart.
       const figures = deep(`[data-annotation-picture][data-message-id="${boxThread.messages[0].id}"]`);
       assert.ok(await p.waitFor(`${figures}.some(f => f.querySelector('img') && /changed/.test(f.querySelector('figcaption')?.textContent))`, 6000),
         `the missing chart should have a picture and a caption saying the page changed: ${await p.evaluate(`JSON.stringify({ pin: !!${pin(boxThread.n)}, cards: ${deep('[data-comment-card]')}.map(card => card.textContent.slice(0, 120)), figures: ${figures}.map(f => [!!f.querySelector('img'), f.textContent]), list: !!document.querySelector('[data-comments-panel-layer]') })`)}`);
@@ -4166,7 +4039,7 @@ describe(`${TYPE} comment marks`, { skip: skip() || browserSkip }, () => {
     const before = JSON.parse(fs.readFileSync(path.join(root, 'comments.json'), 'utf8'));
     fs.writeFileSync(path.join(root, 'comments.json'), JSON.stringify({ version: 1, next: 1025, threads: seeded }));
     try {
-      await p.evaluate('location.reload()');
+      await p.reload();
       assert.ok(await p.waitFor("document.querySelector('#counts tbody')?.textContent.includes('468')", 15000));
       const numbers = `${deep('[data-comment-number]')}.map(el => el.getAttribute('data-comment-number')).filter(Boolean)`;
       assert.ok(await p.waitFor(`['7', '128', '1024'].every(n => ${numbers}.includes(n))`, 8000), `pins: ${await p.evaluate(numbers)}`);

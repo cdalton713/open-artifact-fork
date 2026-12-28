@@ -188,14 +188,14 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     try {
       // The browser keeps what was seen per origin: start as a person who never opened the changelog.
       await page.evaluate("localStorage.removeItem('open-artifacts.changelog.seen')");
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(`${news} === 'true' && !!${DOT}`, 20000), `no dot: ${await page.evaluate("document.querySelector('.oa-heading')?.outerHTML")}`);
       assert.equal(await page.evaluate("document.querySelectorAll('.oa-page .oau-panel').length"), 0, 'nothing at the top of the page announces the version');
       await clickOn(page, '[data-testid=open-artifacts-version]');
       assert.ok(await page.waitFor("!!document.querySelector('.oa-changelog .oa-release')", 10000), 'the changelog opens');
       await clickOn(page, '.oa-dialog-actions button[data-primary=true]');
       assert.ok(await page.waitFor(`!document.querySelector('.oa-changelog') && ${news} === 'false' && !${DOT}`, 10000), 'the dot is gone once the changelog was opened');
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(`${news} === 'false'`, 20000), 'still gone after a reload');
       assert.deepEqual(page.problems, []);
     } finally {
@@ -1201,13 +1201,13 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // The person closes it: it stays closed on the next load.
       await clickOn(page, 'aside button[aria-label="Hide"]');
       assert.ok(await page.waitFor(`!(${PANE})`, 5000), 'the pane did not close');
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(EMPTY, 30000));
       assert.equal(await page.evaluate(PANE), false, 'the pane opened again after the person closed it');
       // Opened again by the person (the bar's button): the message box takes the focus, and it opens by itself again.
       await clickOn(page, 'header button[aria-expanded="false"][title^="Message"]');
       assert.ok(await page.waitFor(`${PANE} && document.activeElement === document.querySelector('aside form textarea')`, 5000), 'the bar\'s button did not open the pane with the focus in it');
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(`${EMPTY} && ${PANE}`, 30000), 'the pane did not open by itself after the person opened it again');
       // ?ask=0 keeps it closed (a host with its own conversation beside the page).
       await page.evaluate(`location.replace(${JSON.stringify(`${ctx.daemon.origin}/a/${id}?ask=0`)})`);
@@ -1239,7 +1239,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.equal(result.messages?.length, 1);
       assert.ok(await page.waitFor(`${SENT_STATE}.endsWith('delivered')`, 10000), `the pane says ${await page.evaluate(SENT_STATE)}`);
       // A reload keeps it.
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(`!!document.querySelector('aside ol li') && ${SENT_STATE}.endsWith('delivered')`, 15000), `after a reload, the pane says ${await page.evaluate(SENT_STATE).catch(() => '?')}`);
     } finally {
       await page.close();
