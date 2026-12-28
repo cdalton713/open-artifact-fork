@@ -13,12 +13,16 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isSharedHome } from '@openartifactsai/harness-kit/legacy';
 import {
   EMBEDDING_HOST_DIRS,
+  hostBases,
   hostMarketplaces,
   marketplaceSourceText,
   OFFICIAL_MARKETPLACE,
   OpenArtifactsError,
   parseMarketplaceSource,
   readEmbeddingHost,
+  starterFolderOf,
+  templateBases,
+  type ArtifactTypeManifest,
   type EmbeddingHost,
   type MarketplaceSetting,
   type MarketplaceSource,
@@ -140,9 +144,13 @@ export function withHost(settings: OpenArtifactsSettings, saved: Partial<OpenArt
 
 // ---- whether a template brings code ----------------------------------------------------------------------------------
 
-/** Bases whose artifacts are code: a page is HTML that runs, a film is a program that draws it. */
+/**
+ * Bases whose artifacts are code: a page is HTML that runs, a film is a program that draws it. A starter for one is code
+ * whatever its files look like (a film's program is plain text in its JSON); a template without a starter brings none.
+ */
 const CODE_BASES: readonly string[] = ['page', 'motion'];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|wasm)$/i;
+const MEDIA_FILE = /\.(?:png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|wav|m4a|ogg|mp4|webm|mov|csv|tsv|parquet)$/i;
 const MARKUP_FILE = /\.(?:x?html?|svg|xml|json|md|mdx|txt|css)$/i;
 /** An element that runs or frames something (also with an XML prefix), an event handler, a style sheet that is a program. */
 const CODE_IN_MARKUP = /<(?:[\w.-]+:)?(?:script|iframe|frame|object|embed)\b|[\s"'/]on[a-z]+\s*=|<\?xml-stylesheet\b/i;
@@ -181,35 +189,57 @@ function runs(path: string, text: string): boolean {
   return CODE_IN_MARKUP.test(markup) || CODE_IN_MARKUP.test(plain) || /javascript:/i.test(plain.replace(/[\u0000-\u0020]+/g, ''));
 }
 
+/** What a template has to start an artifact of one base: its files, relative to the template's folder with `/`. */
+export interface StarterOfBase {
+  base: string;
+  files: readonly string[];
+}
+
+type StarterManifest = Pick<ArtifactTypeManifest, 'base' | 'starter'>;
+
 /**
- * Whether a template's starter files bring code that would run, judged by its files alone and on the side of yes: a file
- * of an unknown kind counts, unless it is a picture, a font or other media.
+ * Of a template's files (`paths`), those that start an artifact of each base the host offers. What it has for another base
+ * is left out, as nothing is ever made of it here ({@link hostBases}).
  */
-export function bringsCode(base: readonly string[], starter: readonly string[], read: (path: string) => string): boolean {
-  if (base.some((id) => CODE_BASES.includes(id))) return true;
-  return starter.some((path) => {
-    if (CODE_FILE.test(path)) return true;
-    if (/\.(?:png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|wav|m4a|ogg|mp4|webm|mov|csv|tsv|parquet)$/i.test(path)) return false;
-    if (!MARKUP_FILE.test(path)) return true;
-    try {
-      return runs(path, read(path));
-    } catch {
-      return true;
-    }
+export function offeredStarters(host: EmbeddingHost | null, manifest: StarterManifest, paths: readonly string[]): StarterOfBase[] {
+  return hostBases(host, templateBases(manifest)).map((base) => {
+    const folder = `${starterFolderOf(manifest, base)}/`;
+    return { base, files: paths.filter((path) => path.startsWith(folder)) };
   });
 }
 
-/** {@link bringsCode} for a template's folder; `starters` are its starter folders, relative to it. */
-export function folderBringsCode(dir: string, base: readonly string[], starters: readonly string[]): boolean {
-  const paths: string[] = [];
-  for (const starter of starters) {
+/**
+ * Whether a template's starter files bring code that would run, judged by its files alone and on the side of yes: a file
+ * of an unknown kind counts, and so does any file of a starter for a base that is code, unless it is a picture, a font or
+ * other media.
+ */
+export function bringsCode(starters: readonly StarterOfBase[], read: (path: string) => string): boolean {
+  return starters.some(({ base, files }) =>
+    files.some((path) => {
+      if (CODE_FILE.test(path)) return true;
+      if (MEDIA_FILE.test(path)) return false;
+      if (CODE_BASES.includes(base) || !MARKUP_FILE.test(path)) return true;
+      try {
+        return runs(path, read(path));
+      } catch {
+        return true;
+      }
+    }),
+  );
+}
+
+/** {@link bringsCode} for a template's folder, with the starters of the bases the host offers. */
+export function folderBringsCode(host: EmbeddingHost | null, dir: string, manifest: StarterManifest): boolean {
+  const starters = hostBases(host, templateBases(manifest)).map((base): StarterOfBase => {
+    const files: string[] = [];
     try {
-      for (const item of readdirSync(join(dir, starter), { recursive: true, withFileTypes: true })) {
-        if (!item.isDirectory()) paths.push(relative(dir, join(item.parentPath, item.name)).split(sep).join('/'));
+      for (const item of readdirSync(join(dir, starterFolderOf(manifest, base)), { recursive: true, withFileTypes: true })) {
+        if (!item.isDirectory()) files.push(relative(dir, join(item.parentPath, item.name)).split(sep).join('/'));
       }
     } catch {
       // It has no starter for this base.
     }
-  }
-  return bringsCode(base, [...new Set(paths)], (path) => readFileSync(join(dir, path), 'utf8'));
+    return { base, files };
+  });
+  return bringsCode(starters, (path) => readFileSync(join(dir, path), 'utf8'));
 }

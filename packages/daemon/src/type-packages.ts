@@ -46,7 +46,7 @@ import {
 } from '@openartifactsai/protocol';
 import { checkTypePackage, leftOutOfPackage, type CheckedTypePackage } from '@openartifactsai/server-sdk/type-package';
 import { moveIntoPlace, unpackZip, unpackZipFile, zipBytes, ZipRefusal, type ArchiveEntry, type CheckedZipFile } from '@openartifactsai/server-sdk/zip';
-import { bringsCode, currentHost } from './embedding-host.ts';
+import { bringsCode, currentHost, offeredStarters } from './embedding-host.ts';
 import { ensureDir, files, readJson, writeFileAtomic } from './paths.ts';
 import { checkType, packageFolderEntries } from './type-authoring.ts';
 import { folderFacts, packageDigest, typeChanges } from './type-changes.ts';
@@ -180,12 +180,12 @@ async function packageRefusal(bytes: Uint8Array, pkg: CheckedTypePackage, entry:
   const base = isTemplateManifest(pkg.manifest) ? templateBases(pkg.manifest) : [];
   let scripts: boolean | undefined;
   if (host.types?.thirdParty === 'scriptless' && base.length) {
-    const folders = base.map((b) => `${starterFolderOf(pkg.manifest, b)}/`);
-    const starter = pkg.files.filter((f) => folders.some((folder) => f.path.startsWith(folder)));
+    const starters = offeredStarters(host, pkg.manifest, pkg.files.map((f) => f.path));
+    const counted = new Set(starters.flatMap((s) => s.files));
     const text = new Map<string, string>();
     // Only what could hold a script is unpacked; `bringsCode` goes by the name of the rest.
-    for (const f of starter) if (f.entry.size <= SCRIPT_READ_MAX) text.set(f.path, (await unpackZipFile(bytes, f)).toString('utf8'));
-    scripts = bringsCode(base, starter.map((f) => f.path), (path) => {
+    for (const f of pkg.files) if (counted.has(f.path) && f.entry.size <= SCRIPT_READ_MAX) text.set(f.path, (await unpackZipFile(bytes, f)).toString('utf8'));
+    scripts = bringsCode(starters, (path) => {
       const found = text.get(path);
       if (found === undefined) throw new Error('not read');
       return found;

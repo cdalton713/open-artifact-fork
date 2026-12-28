@@ -6,12 +6,15 @@
 // by itself and the doc opens beside the chat, live. They say no to another one and are not asked again. They fill in
 // a template's form with a file, and the doc opens. They install a third one with a click. Then the same app with
 // another word (a new title, one built-in type more) starts again: the kit replaces the running daemon, which goes by
-// it, and what the person uninstalled stays away; of a marketplace whose templates are kept elsewhere nothing is fetched. Last, `embedLibrary({ view: 'templates' })`: only our Templates view
-// in the app's frame, no library, no tabs, no way to add a marketplace, and no "Official" anywhere.
+// it, and what the person uninstalled stays away; of a marketplace whose templates are kept elsewhere nothing is fetched. `embedLibrary({ view: 'templates' })`: only our Templates view
+// in the app's frame, no library, no tabs, no way to add a marketplace, and no "Official" anywhere. Last, the app offers
+// only templates without code: one on Docs and Page installs and makes a doc where pages are left out, though its page
+// starter has a script; one on Motion without a starter installs and makes a film; one with a frame in its doc does not.
 //
 // OA_E2E_SHOTS=<folder> saves screenshots (host-app-1-start.png …).
 //
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -162,5 +165,53 @@ describe('an app that carries Open Artifacts', { skip }, () => {
     assert.equal(state.types.length, 3);
     assert.deepEqual(await app.oa.templates.entries('far', { refresh: true }), []);
     assert.deepEqual(heard, [], 'reading its list asked nobody else');
+  });
+
+  it('with only templates without code: what they bring for a type it leaves out does not count', T, async () => {
+    await app.close();
+    const plain = path.join(data, 'plain');
+    const template = (id, name, base, files = {}) => {
+      const all = {
+        'artifact-type.json': JSON.stringify({ slug: id, uid: randomUUID(), name, title: name, description: `Makes a ${name}.`, version: '1.0.0', skill: 'SKILL.md', intents: [id], base }),
+        'SKILL.md': `---\nname: ${id}\ndescription: Makes a ${name}.\n---\n\n# ${name}\n\nKeep it short.\n`,
+        ...files,
+      };
+      for (const [file, text] of Object.entries(all)) {
+        fs.mkdirSync(path.dirname(path.join(plain, 'types', id, file)), { recursive: true });
+        fs.writeFileSync(path.join(plain, 'types', id, file), text);
+      }
+      return { source: `./types/${id}` };
+    };
+    const entries = [
+      template('reading-list', 'Reading list', ['docs', 'page'], { 'starter/docs/doc.md': '# Worth reading\n', 'starter/page/index.html': '<!doctype html><title>List</title><script src="list.js"></script>\n', 'starter/page/list.js': 'document.title;\n' }),
+      template('short-film', 'Short film', ['motion']),
+      template('framed-note', 'Framed note', ['docs'], { 'starter/doc.md': '# Note\n\n<iframe src="https://example.com"></iframe>\n' }),
+    ];
+    fs.writeFileSync(path.join(plain, 'marketplace.json'), JSON.stringify({ schema: 1, name: 'plain', entries }));
+    app = await startApp({
+      home,
+      workspace,
+      runtime: undefined,
+      host: { ...declaration, types: { ...declaration.types, thirdParty: 'scriptless', builtins: ['docs', 'motion'] }, marketplaces: { ...declaration.marketplaces, default: [{ name: 'plain', source: plain }] }, preinstall: [] },
+    });
+    page = await browser.load(app.url, { ready: `!!${button('Reading list', 'Install')} && !!${button('Short film', 'Install')}` });
+
+    await assert.rejects(app.oa.templates.install('framed-note@plain'), /My App offers only templates without code of their own, and framed-note brings some/);
+    for (const name of ['Reading list', 'Short film']) {
+      await clickOn(page, button(name, 'Install'), 'Install');
+      assert.ok(await page.waitFor(`!!${button(name, 'Use')}`, 15000), `${name} is installed`);
+    }
+    const start = async name => {
+      await clickOn(page, button(name, 'Use'), 'Use');
+      assert.ok(await page.waitFor(`document.querySelector('form.start strong')?.textContent === ${JSON.stringify(name)}`, 10000), 'the form');
+      await clickOn(page, "document.querySelector('form.start button')", 'Start');
+      await until(async () => (await app.calls.state()).shown?.title === name, `${name} beside the chat`);
+    };
+    await start('Short film');
+    await start('Reading list');
+    await docShows('Worth reading');
+    await shots(page, 'host-app-5-without-code.png');
+    const made = (await app.oa.templates.installed()).filter(t => t.scope === 'installed' && t.enabled).map(t => [t.id, t.base]);
+    assert.deepEqual(made.filter(([id]) => entries.some(e => e.source.endsWith(`/${id}`))).sort(), [['reading-list', ['docs']], ['short-film', ['motion']]]);
   });
 });

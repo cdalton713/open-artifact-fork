@@ -94,7 +94,7 @@ import {
 } from '@openartifactsai/protocol';
 import { checkTypePackage, type CheckedTypePackage } from '@openartifactsai/server-sdk/type-package';
 import { unpackZipFile, zipBytes } from '@openartifactsai/server-sdk/zip';
-import { agentInstallMarketplaces, bringsCode, currentHost, isHostMarketplace, sameSourceOnly } from './embedding-host.ts';
+import { agentInstallMarketplaces, bringsCode, currentHost, isHostMarketplace, offeredStarters, sameSourceOnly } from './embedding-host.ts';
 import { expandHome, files, readJson, writeFileAtomic, writeJson } from './paths.ts';
 import { marketplaceNotice, oursOnly, personStep } from './person-step.ts';
 import { loadSettings, saveSettings } from './settings.ts';
@@ -1015,11 +1015,13 @@ interface DirectRead {
 
 /**
  * Why the host of this home does not offer an entry, by what its index says of it. Whether a template brings code shows
- * in its files, which are read when it is installed: here only what its bases or its files' names tell.
+ * in its files, which are read when it is installed: here only what its files' names tell, where the index gives them.
  */
 function entryBlocked(e: Pick<CachedEntry, 'ref' | 'slug' | 'base' | 'files'>): HostRefusal | null {
+  const host = currentHost();
   const base = e.base ?? [];
-  return hostRefusal(currentHost(), { id: e.slug, scope: 'installed', base, elsewhere: isElsewhere(e.ref), scripts: bringsCode(base, (e.files ?? []).map((f) => f.path).filter((p) => p.startsWith('starter')), () => '') });
+  const starters = offeredStarters(host, { base }, (e.files ?? []).map((f) => f.path));
+  return hostRefusal(host, { id: e.slug, scope: 'installed', base, elsewhere: isElsewhere(e.ref), scripts: bringsCode(starters, () => '') });
 }
 
 /** An entry as the host of this home offers it: what every list, search and answer shows of it. */

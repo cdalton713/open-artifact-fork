@@ -2021,6 +2021,7 @@ suite becomes a source and the first dialog has none.
 - The app's own start form makes an artifact with a file the person added; another template installs with one click.
 - `embedLibrary` with `view: 'templates'` in a frame: the app's marketplace under its own title, no heading, no tabs, no way to add or remove a marketplace or make a template, and no folder of the app's.
 - A new declaration at the next start replaces the daemon: a type it now offers is no longer marked, and the preinstalled template the person uninstalled stays away. With `sameSourceOnly`, a marketplace whose entries are in another repository and at an address lists none of them, and that address hears nothing.
+- With `thirdParty: 'scriptless'` and only Docs and Motion offered: a template on Docs and Page, with a script in its page starter, installs with a click and makes a doc; a template on Motion without a starter installs and makes a film; one with a frame in its doc is refused, with the reason.
 
 **Marketplaces from the command line** (`marketplaces.test.mjs`, no browser)
 

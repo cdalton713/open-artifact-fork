@@ -46,7 +46,6 @@ import {
   inputsOf,
   isMediaKind,
   isTemplateManifest,
-  starterFolderOf,
   templateBases,
   type EmbeddingHost,
   type HostRefusal,
@@ -605,7 +604,7 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
   private blockedBy(host: EmbeddingHost | null, type: TypeInfo): HostRefusal | null {
     if (!host) return null;
     const asks = host.types?.thirdParty === 'scriptless' && type.scope === 'installed' && type.base.length > 0;
-    const scripts = asks ? folderBringsCode(type.dir, type.base, type.base.map((b) => starterFolderOf({ base: type.declaredBase, ...(type.starter ? { starter: type.starter } : {}) }, b))) : undefined;
+    const scripts = asks ? folderBringsCode(host, type.dir, { base: type.declaredBase, ...(type.starter ? { starter: type.starter } : {}) }) : undefined;
     return hostRefusal(host, { id: type.id, scope: type.scope, base: type.base, ...(scripts === undefined ? {} : { scripts }) });
   }
 

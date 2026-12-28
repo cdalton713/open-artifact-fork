@@ -192,7 +192,7 @@ export interface AdmissionSubject {
   scope: TypeScope;
   /** A template's bases; empty for a type with a page of its own. */
   base: readonly string[];
-  /** It brings code of its own that would run (only asked under `scriptless`; not known counts as yes). */
+  /** Its starter for a base the host offers brings code that would run (only asked under `scriptless`; not known counts as yes). */
   scripts?: boolean;
   /** A marketplace's entry whose files are not in the marketplace's own folder. */
   elsewhere?: boolean;

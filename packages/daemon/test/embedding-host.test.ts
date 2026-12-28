@@ -1,19 +1,23 @@
 import { TEST_HOME, tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, test } from 'node:test';
+import { afterEach, before, describe, test } from 'node:test';
 import { isSharedHome } from '@openartifactsai/harness-kit/legacy';
 import { OpenArtifactsError, type EmbeddingHost, type ReplicaStatus } from '@openartifactsai/protocol';
 import { agentInstallMarketplaces, bringsCode, embeddingHost, isHostMarketplace } from '../src/embedding-host.ts';
 import { personOnlyRefusal } from '../src/agent-session.ts';
 import { InstallRequests, type InstallRequestsOptions } from '../src/install-requests.ts';
+import { marketplaceBuild } from '../src/marketplace-build.ts';
+import { Marketplaces } from '../src/marketplaces.ts';
 import { files, homeRootProblem } from '../src/paths.ts';
 import { marketplaceNotice, oursOnly, personDecides, personStep, placeName } from '../src/person-step.ts';
 import { localCopyNote, syncFix } from '../src/replica-text.ts';
 import { loadSettings } from '../src/settings.ts';
 import { starterFiles } from '../src/template-files.ts';
+import { readTypePackage } from '../src/type-packages.ts';
 import { TypeRegistry } from '../src/types.ts';
 
 /** The app that carries Open Artifacts in this home (`host.json`): folders, marketplaces, and what the registry offers. */
@@ -136,6 +140,71 @@ describe('what the registry offers', () => {
     setHost({ types: { thirdParty: 'scriptless' } });
     assert.deepEqual(['widget', 'plain', 'coded'].map((id) => find(id).blocked?.code ?? null), ['custom-type', null, 'scripts']);
   });
+
+  test('without code: a base that is not offered brings none, and one that is code brings what its starter has', () => {
+    const codes = (...ids: string[]) => ids.map((id) => find(id).blocked?.code ?? null);
+    type(installed, 'both', { base: ['page', 'docs'] }, { 'starter/docs/doc.md': '# Both\n', 'starter/page/index.html': '<script>1</script>', 'starter/page/run.js': '1' });
+    type(installed, 'coded', { base: ['page', 'docs'] }, { 'starter/docs/doc.md': 'Hi <script>1</script>\n' });
+    type(installed, 'film', { base: 'motion' }, { 'reference/looks.md': '# Looks\n' });
+    type(installed, 'site', { base: 'page' });
+    // A film's program is text in its JSON, which nothing tells from words.
+    type(installed, 'drawn', { base: 'motion' }, { 'starter/db/film/script.json': '{"code":"window.CUT = 1;"}' });
+    type(installed, 'logo', { base: 'motion' }, { 'starter/logo.png': 'png' });
+    setHost({ types: { thirdParty: 'scriptless', builtins: ['docs', 'motion'] } });
+    assert.deepEqual(codes('both', 'coded', 'film', 'site', 'drawn', 'logo'), [null, 'scripts', null, 'base', 'scripts', null]);
+    assert.deepEqual([find('both').enabled, find('both').base], [true, ['docs']]);
+    // The same template where pages are offered too: now its page would run.
+    setHost({ types: { thirdParty: 'scriptless' } });
+    assert.deepEqual(codes('both', 'coded', 'film', 'site'), ['scripts', 'scripts', null, null]);
+  });
+});
+
+describe('templates without code, from a marketplace', () => {
+  const shop = tempDir('my-app-shop-');
+  const entry = (id: string, base: string[], extra: Record<string, string>): void =>
+    type(join(shop, 'types'), id, { slug: id, uid: randomUUID(), description: `Makes ${id}.`, version: '1.0.0', skill: 'SKILL.md', intents: [id], base }, { 'SKILL.md': `---\nname: ${id}\ndescription: Makes ${id}.\n---\n\n# ${id}\n\nWrite it.\n`, ...extra });
+
+  before(async () => {
+    entry('both', ['docs', 'page'], { 'starter/docs/doc.md': '# Both\n', 'starter/page/index.html': '<!doctype html><title>Both</title><script src="run.js"></script>\n', 'starter/page/run.js': '1;\n' });
+    entry('film', ['motion'], {});
+    entry('site', ['page'], { 'starter/index.html': '<!doctype html><title>Site</title><p>Hi</p>\n' });
+    entry('coded', ['docs'], { 'starter/doc.md': '# Coded\n\n<iframe src="x"></iframe>\n' });
+    writeFileSync(join(shop, 'marketplace.json'), JSON.stringify({ schema: 1, name: 'shop', entries: ['both', 'film', 'site', 'coded'].map((id) => ({ source: `./types/${id}` })) }));
+  });
+
+  for (const locked of [false, true]) {
+    test(`${locked ? 'with' : 'without'} a lock, its list and its packages go by the bases offered`, async () => {
+      rmSync(files.marketplaces(), { recursive: true, force: true });
+      if (locked) {
+        const registry = new TypeRegistry(loadSettings);
+        await marketplaceBuild(shop, { settings: loadSettings(), registry, check: false });
+        registry.close();
+      }
+      const market = new Marketplaces({ settings: loadSettings });
+      const offer = (builtins: string[]): void => setHost({ types: { thirdParty: 'scriptless', builtins }, marketplaces: { default: [{ name: 'shop', source: shop }] } });
+      const listed = async () => Object.fromEntries((await market.entries('shop', true)).entries.map((e) => [e.slug, e.blocked ?? null]));
+      const read = async (id: string): Promise<string> =>
+        readTypePackage((await market.entryPackage(`${id}@shop`)).bytes, id, { entry: `${id}@shop` }).then((p) => `ok: ${p.preview.template!.base.join()}`, (error: Error & { code?: string }) => `${error.code}: ${error.message}`);
+      const code = /offers only templates without code of their own/;
+
+      offer(['docs', 'motion']);
+      const some = await listed();
+      assert.deepEqual([some.both, some.film], [null, null]);
+      assert.match(some.site!, /makes page artifacts, which My App does not offer/);
+      assert.deepEqual([await read('both'), await read('film')], ['ok: docs', 'ok: motion']);
+      assert.match(await read('site'), /^unsupported: site makes page artifacts/);
+      // What is written in a file shows only once it is read.
+      assert.equal(some.coded, null);
+      assert.match(await read('coded'), code);
+
+      offer(['docs', 'motion', 'page']);
+      const all = await listed();
+      assert.equal(all.film, null);
+      // Only a lock names an entry's files.
+      for (const id of ['both', 'site']) locked ? assert.match(all[id]!, code) : assert.equal(all[id], null);
+      for (const id of ['both', 'site']) assert.match(await read(id), code);
+    });
+  }
 });
 
 describe('where the person does something', () => {
@@ -215,7 +284,7 @@ describe('install requests kept on disk', () => {
 });
 
 test('code is found where it hides, and an unknown file counts as code', () => {
-  const at = (path: string, text = '', base = ['slides']) => bringsCode(base, [path], () => text);
+  const at = (path: string, text = '', base = 'slides') => bringsCode([{ base, files: [path] }], () => text);
   assert.equal(at('a.json', '{"text":"plain words"}'), false);
   assert.equal(at('photo.png'), false);
   assert.equal(at('a.json', String.raw`{"html":"\u003cscript\u003e1\u003c/script\u003e"}`), true);
@@ -223,7 +292,10 @@ test('code is found where it hides, and an unknown file counts as code', () => {
   assert.equal(at('a.svg', '<svg onload="go()"/>'), true);
   assert.equal(at('run.mjs'), true);
   assert.equal(at('thing.bin'), true);
-  assert.equal(at('a.md', '', ['page']), true);
+  assert.equal(at('a.md', '', 'page'), true);
+  assert.equal(at('script.json', '{"code":"window.CUT = 1;"}', 'motion'), true);
+  assert.equal(at('photo.png', '', 'motion'), false);
+  assert.equal(bringsCode([{ base: 'motion', files: [] }, { base: 'page', files: [] }], () => ''), false);
   // As a browser reads markup, not as people write it.
   for (const markup of [
     '<svg/onload=go()>',

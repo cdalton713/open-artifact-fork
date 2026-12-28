@@ -1977,7 +1977,8 @@ when its controller is released, another replaces it or the page reloads.
   package, so no file, address or marketplace passes by. `hostTemplate` is the other half: every list, preview and
   update shows a template with the bases the app offers and without the start prompts of the others (`TypeRegistry.list`,
   `asOffered` in `marketplaces.ts`, `offeredManifest` in `type-packages.ts`), while `declaredBase` keeps what the
-  manifest names, for its starter folders.
+  manifest names, for its starter folders. Under `scriptless`, `bringsCode` judges only the starters of the bases the app
+  offers (`offeredStarters` for a list and a package, `folderBringsCode` for an installed one).
   `sameSourceOnly` is asked where something would be fetched: `entriesOf` (reading a list), `entryPlace` (pictures and
   packages), `fetchLimited` (redirects), `Statistics.installs`. `DaemonState.host` is the file's sha256: `servesHost` in the
   kit replaces a daemon of another file and does not use one that leaves it out.
