@@ -601,6 +601,15 @@ when its controller is released, another replaces it or the page reloads.
     `allowedMarketplaces`) and automatically verifies and installs an exact match (`Daemon.installOfficialType`,
     deduplicated per slug, refusing local id clashes and read-only sessions, broadcasting `types/changed`, auditing, and
     counting anonymous statistics only when the person was already told), returning `installed_template` and a note.
+    One that is here goes through `Tools.upToDate` instead (`resolveType` with `autoInstall`, and quickstart's exact
+    match): `TemplateUpdates.latest` (`template-updates.ts`) reads the official list again when it is older than
+    `MARKET_STALE_MS` (`Marketplaces.latestOfficial`), compares the entry's digest and version with `types.json`, and
+    installs the entry's package over it. It answers `held` instead when `folderDigest` is not the digest recorded at the
+    install (files changed here), or the list or then the package asks for a capability or site the folder's manifest
+    does not (`typeChanges`); `publish` turns that into a note. Types without a `base`, other marketplaces, disabled
+    types and sessions that may not create are left alone. A call waits 5 s for the list and 15 s for the package; a
+    package that comes later is kept for the next call and never installed behind an answer. Updates are audited and
+    not counted in the statistics.
     Partial matches or ties return `type_missing` with official candidates in `current.available`; `read {type_url}`
     stays read-only. For a non-official marketplace entry not installed here, `missingType` answers `type_missing` with
     `current.entry`, `install_url` (`homeUrl` + `#templates/<entry>`, the template's details) and, when listed,
@@ -2054,7 +2063,7 @@ when its controller is released, another replaces it or the page reloads.
   even in `protected` mode when `officialMarketplaceAllowed` holds, while third-party installs, updates, uninstalls and
   `marketplace add | update | remove` still require full access. When no installed type matches an open-ended
   `quickstart` intent (including ties), `ToolsOptions.officialQuickstart` (`Marketplaces.officialQuickstart`) ensures
-  the official marketplace is read (`ensureOfficial`, with 24 h stale / 5 min miss / 60 s error cooldowns; third-party
+  the official marketplace is read (`ensureOfficial`, with 1 h stale (`MARKET_STALE_MS`) / 5 min miss / 60 s error cooldowns; third-party
   marketplaces are never fetched), surfacing uninstalled official lines in `official_templates` and high-precision
   official matches alongside exact cached matches in `available` (three slots: exact entry keys and slugs before titles
   and intents, original spelling then official marketplace on ties). `marketplace
@@ -2097,7 +2106,13 @@ when its controller is released, another replaces it or the page reloads.
   Templates (`gallery`), the new tiles are the built-in types only; under them, the home page's Templates shelf
   (`gallery/HomeTemplates.tsx`) lists the installed templates by the last `PageArtifact.template` use, then the official
   marketplace's `marketplaces.entries` not installed (`templateShelf` in `gallery/logic.ts`; an installed one that is an
-  official entry is one card, keyed by its card, else `local:<id>`, which `cardAt` resolves). The shelf is one row that
+  official entry is one card, keyed by its card, else `local:<id>`, which `cardAt` resolves). `useOfficialTemplates`
+  shows the entries as last read, then asks with `refresh=1` when `marketStale` (`MARKET_STALE_MS`), also on
+  `visibilitychange`. A card's version is `cardVersion`: the folder's own when the type is here (`siteTypeStanding`'s
+  `local.version`), with the listed one as `newer`. In a start form `newer` is a link (`updateLink`): `here` runs
+  `types.preview` and `types.update`, then the store's `templateUpdated` opens the new version's form with what was
+  filled in (`carryStartForm`); `details`, or a preview that is not a `plainUpdate` (it asks for more, or
+  `changes.edited`: the installed files' digest is not the one recorded), opens the details. The shelf is one row that
   scrolls sideways, as many columns as fit at 240 px (`rowColumns`), with ‹ › paging a row's width and an end card to
   Templates; narrow, it is the first four as rows. With no template at all the shelf is left out and the tiles end with
   Browse templates…. A card is one button that starts its template, on the shelf and in Templates (`TemplateCard.tsx`,

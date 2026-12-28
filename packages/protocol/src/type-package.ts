@@ -164,6 +164,8 @@ export interface TypeUpdateChanges {
   base?: { from: string[]; to: string[] };
   /** A template's line in the always-on prompt ({@link TypePackagePreview.promptLine}), when it changed (null: none). */
   promptLine?: { from: string | null; to: string | null };
+  /** The installed files were changed on this computer since the install: the update replaces those changes. */
+  edited?: true;
 }
 
 /** A type (or template) that is a folder of a GitHub repository: the repository, the folder in it, the ref. */

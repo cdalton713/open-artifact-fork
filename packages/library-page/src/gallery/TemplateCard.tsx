@@ -21,7 +21,7 @@ import { Icon, ICON, isKnownType, TypeIcon, typeStyle } from '../look.tsx';
 import { usePage } from '../store.ts';
 import { GalleryImage, useLoadedPictures } from './GalleryImage.tsx';
 import { installsText, installsTitle } from '../statistics-view.ts';
-import { licenseView, pageUnder, type GalleryCard, type LicenseView, type TemplateCardView } from './logic.ts';
+import { cardVersion, licenseView, pageUnder, type GalleryCard, type LicenseView, type TemplateCardView } from './logic.ts';
 import { agentCanUse, cardPromptUrl, templatePrompt } from './template-prompt.ts';
 
 /** How many templates, in the page's words ("1 template", "3 templates"). */
@@ -124,14 +124,30 @@ export function LicenseMark({ license, t }: { license: LicenseView; t: Translate
   );
 }
 
+/** A card's version in words: the one on this computer when it is here, with the newer one there is ({@link cardVersion}). */
+export function versionText(card: GalleryCard, t: Translate): string {
+  const { version, newer } = cardVersion(card);
+  return version && newer ? t('gallery.versionNewer', { version, newer }) : (version ?? '');
+}
+
 /**
  * Under a template's name where it is about to be used: Official (`marked`: unless its name's own bar says so), the
- * types it makes, its version, license and installs.
+ * types it makes, its version, license and installs. With `onUpdate`, a newer version is a link that brings it.
  */
-export function TemplateTags({ card, base, marked = true, t }: { card: GalleryCard | null; base: readonly string[] | null; marked?: boolean; t: Translate }) {
+export function TemplateTags({ card, base, marked = true, onUpdate, updating = false, t }: {
+  card: GalleryCard | null;
+  base: readonly string[] | null;
+  marked?: boolean;
+  onUpdate?: () => void;
+  updating?: boolean;
+  t: Translate;
+}) {
   const license = licenseView(card?.entry?.license);
   const official = marked && card?.source.kind === 'marketplace' && card.source.official;
-  if (!official && !base?.length && !card?.version) return null;
+  const { version: here, newer } = card ? cardVersion(card) : { version: null, newer: null };
+  const linked = !!newer && !!onUpdate;
+  const version = card && (linked ? here : versionText(card, t));
+  if (!official && !base?.length && !version) return null;
   return (
     <div className="oa-gtags" data-testid="template-tags">
       {(official || !!base?.length) && (
@@ -141,7 +157,14 @@ export function TemplateTags({ card, base, marked = true, t }: { card: GalleryCa
         </span>
       )}
       <span className="oa-gtags-more">
-        {card?.version && <span data-testid="template-version">{card.version}</span>}
+        {version && <span data-testid="template-version">{version}</span>}
+        {linked && (
+          <span>
+            <button type="button" className="oa-link" data-testid="template-update" aria-busy={updating || undefined} disabled={updating} onClick={onUpdate}>
+              {updating ? t('gallery.updating') : t('gallery.updateTo', { version: newer })}
+            </button>
+          </span>
+        )}
         {license && <LicenseMark license={license} t={t} />}
         <InstallCount installs={card?.installs} t={t} />
       </span>

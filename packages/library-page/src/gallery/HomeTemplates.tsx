@@ -14,9 +14,10 @@
  * something on it; otherwise the new tiles keep their Browse templates… tile.
  *
  * It reads the marketplaces, then the official one's entries as last read (the daemon reads it from GitHub the first
- * time). A read that listed nothing is not tried again until the page is shown again; one that worked is read again (no
- * fetch) when the library's types change or a template dialog installs something, so the cards say how they stand. The
- * installed templates show at once, before that read.
+ * time); a list that is old by then (`marketStale`) is fetched again while its cards are on screen, also on coming back
+ * to a page left open. A read that listed nothing is not tried again until the page is shown again; one that worked is
+ * read again (no fetch) when the library's types change or a template dialog installs something, so the cards say how
+ * they stand. The installed templates show at once, before that read.
  *
  * On a narrow page (a side panel) the same templates are a list of rows instead (`HomeTemplateRows`): a picture, the
  * name with Official, its line, and Use.
@@ -31,7 +32,7 @@ import { installsText } from '../statistics-view.ts';
 import { needsStartForm } from '../start-form.ts';
 import { usePage } from '../store.ts';
 import { GalleryImage } from './GalleryImage.tsx';
-import { cardStarts, entriesAnswerOf, marketplacesOf, officialCards, rowColumns, type GalleryCard, type ShelfItem } from './logic.ts';
+import { cardStarts, entriesAnswerOf, marketplacesOf, marketStale, officialCards, rowColumns, type GalleryCard, type ShelfItem } from './logic.ts';
 import { basedOnText, InstallCount, OfficialMark } from './TemplateCard.tsx';
 
 /** The official marketplace's cards for the home page; null while unread, and when there are none to show. */
@@ -42,6 +43,13 @@ export function useOfficialTemplates(api: SettingsApi | undefined, enabled: bool
   const [read, setRead] = useState<{ markets: MarketplaceView[]; marketplace: MarketplaceView | null; entries: GalleryEntry[] } | null>(null);
   const [failed, setFailed] = useState(false);
   const run = useRef(0);
+  /** How often the page was come back to: a tab, or Desktop's window, left open looks at how old the list is again. */
+  const [returns, setReturns] = useState(0);
+  useEffect(() => {
+    const again = () => document.visibilityState === 'visible' && setReturns((n) => n + 1);
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, []);
 
   // Away from the home page (Templates, Settings, a folder): a read that failed is tried again on coming back.
   useEffect(() => {
@@ -57,17 +65,23 @@ export function useOfficialTemplates(api: SettingsApi | undefined, enabled: bool
         const markets = marketplacesOf(await api.call<unknown>('marketplaces'));
         const official = markets.find((m) => m.official);
         if (!official) return now === run.current && setRead({ markets, marketplace: null, entries: [] });
-        const answer = entriesAnswerOf(await api.call<unknown>('marketplaces.entries', { query: { name: official.name } }));
+        const ask = async (fetched: boolean) => entriesAnswerOf(await api.call<unknown>('marketplaces.entries', { query: { name: official.name, ...(fetched ? { refresh: '1' } : {}) } }));
+        const show = (answer: Awaited<ReturnType<typeof ask>>) => setRead({ markets, marketplace: answer.marketplace, entries: answer.entries });
+        const answer = await ask(false);
         if (now !== run.current) return;
         // With nothing read before, a read that failed is not tried again while the page stays: each try would ask
         // GitHub again. What was read before is shown, whatever the last read said.
         if (answer.marketplace?.error && !answer.entries.length) return fail();
-        setRead({ markets, marketplace: answer.marketplace, entries: answer.entries });
+        show(answer);
+        if (!answer.marketplace || !marketStale(answer.marketplace)) return;
+        // Old: these cards stay until the ones there are now have come, or for good when they cannot be read.
+        const fresh = await ask(true).catch(() => null);
+        if (now === run.current && fresh?.entries.length) show(fresh);
       } catch {
         fail();
       }
     })();
-  }, [api, enabled, failed, typesKey, templateChanges]);
+  }, [api, enabled, failed, typesKey, templateChanges, returns]);
 
   const cards = useMemo(() => (enabled && read ? officialCards(read.markets, read, lang) : null), [enabled, read, lang]);
   return { cards, title: read?.marketplace?.title ?? null };

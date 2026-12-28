@@ -41,7 +41,7 @@ function Fact({ label, children, testId }: { label: string; children: ReactNode;
  * removed, a template's new bases and its changed line in every agent session's prompt, and the lines of its SKILL.md
  * that changed.
  */
-export function Changes({ changes, t }: { changes: TypeUpdateChanges; t: Translate }) {
+export function Changes({ changes, editedSaid, t }: { changes: TypeUpdateChanges; editedSaid?: boolean; t: Translate }) {
   const lists: Array<[Key, string[]]> = [
     ['gallery.changesCapAdded', changes.capabilities.added],
     ['gallery.changesCapRemoved', changes.capabilities.removed],
@@ -52,6 +52,11 @@ export function Changes({ changes, t }: { changes: TypeUpdateChanges; t: Transla
   return (
     <div data-testid="type-preview-changes" className="oa-set-changes">
       <p className="oa-set-preview-name">{t('gallery.changes')}</p>
+      {changes.edited && !editedSaid && (
+        <SettingsNote tone="warning" data-change="Edited">
+          {t('gallery.changesEdited')}
+        </SettingsNote>
+      )}
       {moved.length ? (
         moved.map(([key, list]) => (
           <SettingsNote key={key} tone={key.endsWith('Added') ? 'warning' : 'info'} data-change={key.slice('gallery.changes'.length)}>

@@ -156,7 +156,8 @@ reads it again. The repository must be public; for a private one, share the `.zi
 
 A marketplace is a repository that lists several templates. People add it once and install its templates from the
 home page's **Templates**. See [Make a marketplace](custom-types.md#make-a-marketplace). A template you add later shows
-up for them once they press **Refresh** there; only the official marketplace is also read again by itself.
+up for them once they press **Refresh** there, and a new version is installed when they update it. Only the official
+marketplace is read again by itself, and only its templates are [updated by themselves](custom-types.md#updates).
 
 ### On your site
 
@@ -184,6 +185,9 @@ The official templates show how often each was installed, on the home page's she
 not on your computer yet adds one to that count: the dialog and the command line say so first, and only its name and
 version are sent. Templates from anywhere else are never counted. See [Anonymous statistics](statistics.md), which also
 says how to turn it off.
+
+An official template is brought to its newest version before each use, unless the new one asks for more or you changed
+its files; any other template changes when you update it. See [Updates](custom-types.md#updates).
 
 A template someone else made can do less than one of your own: see
 [Install someone else's type](custom-types.md#install-someone-elses-type).

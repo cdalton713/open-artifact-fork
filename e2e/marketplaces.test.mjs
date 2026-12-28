@@ -8,7 +8,9 @@
 // local server stands in for GitHub (its API and raw files): a marketplace without a lock is added from owner/repo
 // (its files listed by git/trees) and one of its entries installed, with no credentials sent. While its API answers 403
 // (its hourly limit), a computer that never read the official marketplace reads it and installs from it all the same; and
-// while GitHub gives no list at all, it reads the copy our website has (a stand-in too).
+// while GitHub gives no list at all, it reads the copy our website has (a stand-in too). An agent about to use an
+// installed official template gets its newest version first, once the list is an hour old; not when the new version
+// reaches another site or its files were changed here, and never another marketplace's.
 //
 // Then, on the home page in Chrome (another computer, GitHub's stand-in holding the official marketplace and a few
 // third parties' repositories): Templates has a chip for each source with its count (the official one is Official),
@@ -19,8 +21,11 @@
 // Types), not allowed by this computer's settings (`allowedMarketplaces`, in the daemon's words), added already (Show
 // it), a name taken (which source has it, a free name to use; also when the daemon refuses one the page did not know),
 // and that GitHub is slow (after 8 s, with Stop reading). Below 720 px wide nothing spills sideways. A page in Chinese
-// says it in Chinese. Opening Templates fetches the official list again only when it was read more than a day ago;
+// says it in Chinese. Opening Templates fetches the official list again only when it was read more than an hour ago;
 // the Refresh button by the search fetches it at once; a fetch that fails keeps the cards, on Templates and at home.
+// The home page fetches an old list too, when it opens and on coming back to it, and a template's start form links to the
+// newer version beside the one on this computer: in place, with what was typed kept, or in the details when it asks for
+// more or the template was changed here.
 // The first time Templates opens, on another computer, GitHub's API answers 429: the official cards are there.
 //
 // - `OA_E2E_SHOTS=<folder>`: Templates with the official marketplace, the add dialog's preview, its failures and a page
@@ -301,6 +306,50 @@ describe('marketplaces from the command line', () => {
     for (const r of asked) assert.deepEqual([r.headers.cookie, r.headers.authorization], [undefined, undefined]);
   });
 
+  it("an agent's use of an installed official template updates it first; what asks for more, was changed here or is another marketplace's stays", T, async () => {
+    const c = ctx.c;
+    const uid = randomUUID();
+    const version = async id => json(await cli(c, ['types', 'list'])).find(t => t.id === id).version;
+    const recap = (v, extra = {}) => ({ slug: 'recap', base: 'docs', name: 'Recap', extra: { uid, version: v, ...extra } });
+    await pushOfficial(c, ctx.gh, [recap('1.0.0')]);
+    json(await cli(c, ['marketplace', 'update', 'open-artifacts', '--json']));
+    json(await cli(c, ['types', 'install', 'recap@open-artifacts', '--yes']));
+
+    await pushOfficial(c, ctx.gh, [recap('1.1.0')]);
+    readAgo(c, 59);
+    assert.doesNotMatch(notesOf(await publishWith(c, 'recap')), /recap@open-artifacts/);
+    assert.equal(await version('recap'), '1.0.0', 'its list was read less than an hour ago');
+    readAgo(c, 61);
+    assert.match(notesOf(await publishWith(c, 'recap')), /Updated the official template recap@open-artifacts from 1\.0\.0 to 1\.1\.0 before using it/);
+    assert.equal(await version('recap'), '1.1.0');
+
+    const site = { openArtifacts: { network: ['https://api.example.com'] } };
+    await pushOfficial(c, ctx.gh, [recap('1.2.0', site)]);
+    readAgo(c, 61);
+    assert.match(notesOf(await publishWith(c, 'recap')), /newer version \(1\.2\.0\).*asks for more than the installed one \(https:\/\/api\.example\.com\)/);
+    assert.equal(await version('recap'), '1.1.0');
+    assert.equal((await cli(c, ['types', 'update', 'recap', '--yes'])).code, 0);
+    assert.equal(await version('recap'), '1.2.0');
+
+    await pushOfficial(c, ctx.gh, [recap('1.3.0', site)]);
+    fs.appendFileSync(path.join(c.installed, 'recap', 'SKILL.md'), '\nMy own rule.\n');
+    readAgo(c, 61);
+    assert.match(notesOf(await publishWith(c, 'recap')), /newer version \(1\.3\.0\).*its files were changed on this computer/);
+    assert.match(fs.readFileSync(path.join(c.installed, 'recap', 'SKILL.md'), 'utf8'), /My own rule\./);
+
+    const crew = path.join(c.root, 'crew-market');
+    const briefUid = randomUUID();
+    const brief = v => writeMarket(crew, { name: 'crew', title: 'Crew', entries: [{ slug: 'brief', base: 'docs', name: 'Brief', extra: { uid: briefUid, version: v } }] });
+    brief('1.0.0');
+    json(await cli(c, ['marketplace', 'add', crew, '--json']));
+    json(await cli(c, ['types', 'install', 'brief@crew', '--yes']));
+    brief('2.0.0');
+    json(await cli(c, ['marketplace', 'update', 'crew', '--json']));
+    assert.equal(json(await cli(c, ['types', 'search', 'brief', '--json'])).entries[0].standing, 'update');
+    await publishWith(c, 'brief');
+    assert.equal(await version('brief'), '1.0.0');
+  });
+
   it("the first list comes from our website's copy when GitHub gives none, and installs are checked by its lock", T, async () => {
     const NOBODY = 'http://127.0.0.1:9';
     const c = await computer(tmpDir('marketplaces-copy'), ctx.agents, ctx.github);
@@ -339,6 +388,28 @@ describe('marketplaces from the command line', () => {
     }
   });
 });
+
+/** Says the official list was last read `minutes` ago on the computer `c`. */
+function readAgo(c, minutes) {
+  for (const name of ['state.json', 'read.json']) {
+    const file = path.join(c.home, 'marketplaces', 'open-artifacts', name);
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), readAt: new Date(Date.now() - minutes * 60000).toISOString() }));
+  }
+}
+
+/** What an agent's Artifact call answers on the computer `c`. */
+async function artifactCall(c, args) {
+  const r = await fetch(`${c.state.url}/api/open-artifacts.tools.call`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.state.token}` },
+    body: JSON.stringify({ name: 'Artifact', arguments: args, caller: { harness: 'dsh', session: 'e2e-marketplaces', workspace: c.workspace } }),
+  });
+  const out = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(out));
+  return out;
+}
+const publishWith = (c, type) => artifactCall(c, { action: 'publish', type_url: `open-artifacts://type/${type}`, title: 'E2E', open: 'never' });
+const notesOf = out => (out.notes ?? []).join('\n');
 
 /** A template on `base` at `dir`: its manifest (with `extra`) and its SKILL.md. */
 function writeTemplate(dir, { slug, base, name, extra = {} }) {
@@ -717,7 +788,7 @@ describe('marketplaces on the home page', { skip: browserOff || !findChrome() ? 
     }
   });
 
-  it('opening Templates reads a day-old official list again; Refresh reads it at once; a failed read keeps the cards', T, async () => {
+  it('opening Templates reads an hour-old official list again; Refresh reads it at once; a failed read keeps the cards', T, async () => {
     const OFFICIAL = [{ slug: 'one-pager', base: 'docs', name: 'One-pager' }, { slug: 'talk', base: 'slides', name: 'Talk' }];
     /** The official repository's next commit, listing `more` besides its first two templates. */
     const publish = (...more) => {
@@ -725,34 +796,27 @@ describe('marketplaces on the home page', { skip: browserOff || !findChrome() ? 
       writeMarket(dir, { name: 'open-artifacts', title: 'Open Artifacts', entries: [...OFFICIAL, ...more] });
       ctx.gh.push(OFFICIAL_REPO, dir);
     };
-    /** Says the official list was last read `hours` ago. */
-    const readAgo = hours => {
-      for (const name of ['state.json', 'read.json']) {
-        const file = path.join(ctx.c.home, 'marketplaces', 'open-artifacts', name);
-        fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), readAt: new Date(Date.now() - hours * 3600000).toISOString() }));
-      }
-    };
     const asked = () => ctx.gh.requests.filter(r => r.path.startsWith(`/api/repos/${OFFICIAL_REPO}/commits/`)).length;
     const settled = "document.querySelector('[data-testid=gallery-refresh]')?.disabled === false";
     const has = key => `!!document.querySelector('${card(key)}')`;
     const explainer = { slug: 'explainer', base: 'motion', name: 'Explainer' };
 
     publish(explainer);
-    readAgo(23);
+    readAgo(ctx.c, 50);
     const before = asked();
     let page = await open();
     try {
       assert.ok(await page.waitFor(settled, 20000));
-      assert.equal(await page.evaluate(has('explainer@open-artifacts')), false, 'read less than a day ago: not read again');
+      assert.equal(await page.evaluate(has('explainer@open-artifacts')), false, 'read less than an hour ago: not read again');
       assert.equal(asked(), before);
     } finally {
       await page.close();
     }
 
-    readAgo(25);
+    readAgo(ctx.c, 61);
     page = await open();
     try {
-      assert.ok(await page.waitFor(has('explainer@open-artifacts'), 20000), 'a day-old list is read again by itself');
+      assert.ok(await page.waitFor(has('explainer@open-artifacts'), 20000), 'an hour-old list is read again by itself');
       assert.ok(await page.waitFor(settled, 20000));
       assert.equal(asked(), before + 1);
 
@@ -772,7 +836,7 @@ describe('marketplaces on the home page', { skip: browserOff || !findChrome() ? 
     fs.mkdirSync(broken, { recursive: true });
     fs.writeFileSync(path.join(broken, 'marketplace.json'), '{');
     ctx.gh.push(OFFICIAL_REPO, broken);
-    readAgo(25);
+    readAgo(ctx.c, 61);
     page = await open();
     try {
       const line = '[data-gallery-market-row=open-artifacts] [data-testid=market-row-line]';
@@ -783,6 +847,95 @@ describe('marketplaces on the home page', { skip: browserOff || !findChrome() ? 
     }
     const home = await ctx.browser.load(`${ctx.c.state.url}/`, { ready: `!!document.querySelector('[data-testid=home-templates] ${card('one-pager@open-artifacts')}')`, ignore: IGNORE });
     await home.close();
+  });
+
+  it('the home page reads an old official list again, on opening and on coming back; the start form updates the template by its link', T, async () => {
+    const uid = randomUUID();
+    const c = ctx.c;
+    const topic = { id: 'topic', label: 'Topic', type: 'text' };
+    const site = { openArtifacts: { network: ['https://api.example.com'] } };
+    const others = [];
+    const publish = async (extra, ...more) => {
+      others.push(...more);
+      await pushOfficial(c, ctx.gh, [{ slug: 'recap', base: 'docs', name: 'Recap', extra: { uid, inputs: [topic], ...extra } }, ...others]);
+    };
+    const shelf = key => `!!document.querySelector('[data-testid=home-templates] ${card(key)}')`;
+    const here = () => JSON.parse(fs.readFileSync(path.join(c.installed, 'recap', 'artifact-type.json'), 'utf8')).version;
+    const FORM = '[data-testid=start-dialog]';
+    const DETAIL = '[data-testid=gallery-detail]';
+    /** The home page, once it lists `key`, with Recap's start form open. */
+    const openForm = async key => {
+      const page = await ctx.browser.load(`${c.state.url}/`, { ready: shelf('recap@open-artifacts'), ignore: IGNORE });
+      assert.ok(await page.waitFor(shelf(key), 20000), 'the home page reads an hour-old list again');
+      await clickOn(page, `[data-testid=home-templates] ${card('recap@open-artifacts')}`);
+      assert.ok(await page.waitFor(`!!document.querySelector('${FORM} [data-testid=template-version]')`, 10000), 'the start form did not open');
+      return page;
+    };
+    await publish({ version: '1.0.0' });
+    json(await cli(c, ['marketplace', 'update', 'open-artifacts', '--json']));
+    json(await cli(c, ['types', 'install', 'recap@open-artifacts', '--yes']));
+
+    // Nothing more asked: updated in place, the form now the new version's, with what was typed.
+    await publish({ version: '1.1.0', inputs: [topic, { id: 'audience', label: 'Audience', type: 'text' }] }, { slug: 'minutes', base: 'docs', name: 'Minutes' });
+    readAgo(c, 61);
+    let page = await openForm('minutes@open-artifacts');
+    try {
+      assert.equal(await text(page, `${FORM} [data-testid=template-version]`), '1.0.0');
+      assert.equal(await text(page, `${FORM} [data-testid=template-update]`), 'Update to 1.1.0');
+      await fill(page, `${FORM} [data-input=topic]`, 'Rivers');
+      await shots(page, 'marketplaces-version.png');
+      await clickOn(page, `${FORM} [data-testid=template-update]`);
+      assert.ok(await page.waitFor(`!!document.querySelector('${FORM} [data-input=audience]')`, 20000), `not the new version's form: ${await text(page, FORM)}`);
+      assert.equal(await text(page, `${FORM} [data-testid=template-version]`), '1.1.0');
+      assert.equal(await text(page, `${FORM} [data-testid=template-update]`), null);
+      assert.equal(await page.evaluate(`document.querySelector('${FORM} [data-input=topic]').value`), 'Rivers', 'what was typed stays');
+      assert.equal(here(), '1.1.0');
+      await shots(page, 'marketplaces-version-updated.png');
+      await page.press('Escape');
+
+      // Left open for an hour, then come back to.
+      await publish({ version: '1.1.0', inputs: [topic, { id: 'audience', label: 'Audience', type: 'text' }] }, { slug: 'agenda', base: 'docs', name: 'Agenda' });
+      readAgo(c, 61);
+      await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+      assert.ok(await page.waitFor(shelf('agenda@open-artifacts'), 20000), 'coming back reads it again');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+
+    // It reaches another site: the link opens the details, which say so, and Update there brings it.
+    await publish({ version: '1.2.0', ...site }, { slug: 'notes', base: 'docs', name: 'Notes' });
+    readAgo(c, 61);
+    page = await openForm('notes@open-artifacts');
+    try {
+      await clickOn(page, `${FORM} [data-testid=template-update]`);
+      assert.ok(await page.waitFor(`!!document.querySelector('${DETAIL} [data-change=NetAdded]')`, 20000), 'the details do not say what it asks for');
+      assert.match(await text(page, `${DETAIL} [data-change=NetAdded]`), /https:\/\/api\.example\.com/);
+      assert.equal(await text(page, `${DETAIL} [data-testid=gallery-update-asks]`), 'The new version asks for more: https://api.example.com', 'said by the button too');
+      assert.equal(here(), '1.1.0', 'nothing is updated before the person has seen it');
+      await clickOn(page, `${DETAIL} [data-testid=gallery-update]`);
+      assert.ok(await page.waitFor(`!document.querySelector('${DETAIL} [data-testid=gallery-update]')`, 20000));
+      assert.equal(here(), '1.2.0');
+    } finally {
+      await page.close();
+    }
+
+    // Changed on this computer: the same, and the details say that an update replaces the changes.
+    await publish({ version: '1.3.0', ...site }, { slug: 'digest', base: 'docs', name: 'Digest' });
+    fs.appendFileSync(path.join(c.installed, 'recap', 'SKILL.md'), '\nMy own rule.\n');
+    readAgo(c, 61);
+    page = await openForm('digest@open-artifacts');
+    try {
+      await clickOn(page, `${FORM} [data-testid=template-update]`);
+      assert.ok(await page.waitFor(`!!document.querySelector('${DETAIL} [data-testid=gallery-update-edited]')`, 20000), 'the details do not say the changes are replaced');
+      const seen = await page.evaluate(`(() => { const r = document.querySelector('${DETAIL} [data-testid=gallery-update-edited]').getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.dataset.testid; })()`);
+      assert.equal(seen, 'gallery-update-edited', 'in sight with the button, without scrolling');
+      assert.equal(here(), '1.2.0');
+      await shots(page, 'marketplaces-version-edited.png');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
   });
 
   it("Templates opened for the first time while GitHub's API answers 429 shows the official templates", T, async () => {

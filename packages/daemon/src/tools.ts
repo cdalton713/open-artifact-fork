@@ -134,6 +134,7 @@ import { installedEntry, installedLookup, markerSourceOf, typeSourceOf } from '.
 import { AVAILABLE_MAX, availableFields, entriesShown, type AvailableEntry, type EntryLookup, type DirectQuickstartResult, type DirectTypeLookup } from './marketplaces.ts';
 import { chosenTemplateNote, lastUsedByType, promptTypes, quickstartCandidates } from './template-discovery.ts';
 import { AUTHORING_GUIDE_URL, authoringGuide } from './template-authoring.ts';
+import type { TemplateUpdate } from './template-updates.ts';
 import { mcpPublishCheck } from './page-mcp.ts';
 import { conflictAnswersOf, conflictNext, conflictWords, localCopyNote, modeText, shortened, syncFix, syncText, syncUnsettled } from './replica-text.ts';
 import { isSomeoneElses, ownerOf, ownersOnly } from './replica/mode.ts';
@@ -592,6 +593,11 @@ export interface ToolsOptions {
    * Fetches, verifies and installs an entry (`<slug>@<marketplace>`) of one of those marketplaces.
    */
   installDirect?: (entry: string, caller: SessionRef) => Promise<InstalledDirectTemplate & { alreadyInstalled?: boolean }>;
+  /**
+   * Brings an installed template of the official marketplace to its newest version before it is used
+   * (`TemplateUpdates.latest`). Null: nothing to say (it is current, or another marketplace's). Absent: never done.
+   */
+  updateTemplate?: (id: string) => Promise<TemplateUpdate | null>;
   /** The templates of those marketplaces that are not here yet, for an open-ended `quickstart` (`Marketplaces.directQuickstart`). */
   directQuickstart?: (intent: string) => Promise<DirectQuickstartResult>;
   /**
@@ -1134,19 +1140,30 @@ export class Tools {
   }
 
   /**
+   * `type` about to be used for a new artifact: a template installed from the official marketplace is brought to its
+   * newest version first, in a session that may create artifacts. `update` says what became of a newer version.
+   */
+  private async upToDate(type: ListedType, caller: SessionRef, lookup: typeof installedEntry): Promise<{ type: ListedType; update: TemplateUpdate | null }> {
+    if (!this.o.updateTemplate || type.scope !== 'installed' || !type.enabled || !type.base.length || !this.mayCreate(caller)) return { type, update: null };
+    if (lookup(type.id)?.marketplace?.name !== OFFICIAL_MARKETPLACE.name) return { type, update: null };
+    const update = await this.o.updateTemplate(type.id);
+    return { type: (update?.state === 'updated' && this.o.types.get(type.id, caller.workspace)) || type, update };
+  }
+
+  /**
    * Resolves `typeId` locally, or when missing, searches the marketplaces an agent may install from by itself and
    * installs an exact match if `autoInstall` is true and the session may create artifacts. Throws `type_missing` with
-   * candidates or install guidance otherwise.
+   * candidates or install guidance otherwise. With `autoInstall`, one that is here is brought up to date ({@link upToDate}).
    */
   private async resolveType(
     typeId: string,
     caller: SessionRef,
     fix: string,
     o: { lookup?: typeof installedEntry; autoInstall?: boolean } = {},
-  ): Promise<{ type: ListedType; installed: InstalledDirectTemplate | null }> {
+  ): Promise<{ type: ListedType; installed: InstalledDirectTemplate | null; update?: TemplateUpdate | null }> {
     const lookup = o.lookup ?? installedLookup();
     const existing = this.typeNamed(typeId, caller.workspace, lookup);
-    if (existing) return { type: existing, installed: null };
+    if (existing) return { ...(o.autoInstall ? await this.upToDate(existing, caller, lookup) : { type: existing }), installed: null };
     const key = parseEntryKey(typeId);
     if (BUILTIN_TYPE_IDS.includes(typeId) || !this.o.resolveDirect) throw this.missingType(typeId, fix, caller);
     const found = await this.o.resolveDirect(typeId);
@@ -1257,6 +1274,22 @@ export class Tools {
     return `Installed the ${installed.official ? 'official ' : ''}template ${installed.entry}${installed.version ? ` (${installed.version})` : ''} automatically. Mention in one line of your reply that you installed it from ${marketplaceWords(installed.marketplace)}.`;
   }
 
+  /** Remark added when a template was brought up to date for this call; none for one that could not be ({@link heldUpdateNote}). */
+  private updatedNote(update: TemplateUpdate | null | undefined): string[] {
+    if (update?.state !== 'updated') return [];
+    const how = update.from === update.to ? `to its newest files (${update.to})` : `from ${update.from} to ${update.to}`;
+    return [`Updated the official template ${update.entry} ${how} before using it. Mention it in one line of your reply.`];
+  }
+
+  /** Remark added to `publish` when the template has a newer version that only the person may put in: why, and where. */
+  private heldUpdateNote(update: TemplateUpdate | null | undefined): string[] {
+    if (update?.state !== 'held') return [];
+    const why = update.why === 'edited' ? 'its files were changed on this computer, and an update replaces them' : `the new version asks for more than the installed one (${update.more.join(', ')})`;
+    const home = oursOnly(this.o.homeUrl?.());
+    const where = personStep('templates', 'update it', `They can read what changes and update it in Templates on the home page${home ? `: ${home}#templates/${encodeURIComponent(update.entry)}` : ''}.`);
+    return [`The official template ${update.entry} has a newer version (${update.to}). This artifact uses the installed ${update.from}: ${why}. Tell the person in one line of your reply. ${where}`];
+  }
+
   private async quickstart(args: ArtifactArgs, caller: SessionRef): Promise<ToolCallResult> {
     let lookup = installedLookup();
     // The type already chosen (named, or picked from the catalog): its create call and steps.
@@ -1276,17 +1309,19 @@ export class Tools {
           current: { guide, guide_url: AUTHORING_GUIDE_URL[guideName] },
         });
       }
-      const { type, installed } = await this.resolveType(typeId, caller, 'Artifact {action: "list", scope: "types"} lists what is; or leave type out and quickstart recommends one.', { lookup, autoInstall: true });
-      if (installed) lookup = installedLookup();
+      const { type, installed, update } = await this.resolveType(typeId, caller, 'Artifact {action: "list", scope: "types"} lists what is; or leave type out and quickstart recommends one.', { lookup, autoInstall: true });
+      if (installed || update?.state === 'updated') lookup = installedLookup();
       if (!type.enabled) throw turnedOff(type, typeId);
       if (!type.runnable) throw new OpenArtifactsError('type_not_runnable', type.problems.join(' ') || `${typeId} cannot run.`);
       const related = args.related !== false ? this.relatedTo(type, caller, args) : [];
       const harness = this.forHarness(type, args, caller);
+      const notes = [...(installed ? [this.autoInstallNote(installed)] : []), ...this.updatedNote(update)];
       return {
         recommended: this.typeSummary(type, lookup),
         create: { action: 'publish', type_url: typeUrl(type.id), title: '<name>', open: 'after_first_write' },
         ...(related.length ? { related } : {}),
-        ...(installed ? { installed_template: installed, notes: [this.autoInstallNote(installed)] } : {}),
+        ...(installed ? { installed_template: installed } : {}),
+        ...(notes.length ? { notes } : {}),
         next: [this.quickstartNext(type, related, harness), chosenTemplateNote(type, lookup)].filter(Boolean).join(' '),
         note: TYPE_TEXT_NOTE,
         ...harness,
@@ -1299,8 +1334,11 @@ export class Tools {
     const intent = String(args.intent ?? args.query ?? '').trim();
     const candidates = quickstartCandidates(types, () => lastUsedByType(this.o.store.list()), lookup);
     const found = exactMatch(intent, candidates);
-    const top = found.pick ? types.find((t) => t.id === found.pick!.id) : undefined;
-    if (top) {
+    const picked = found.pick ? types.find((t) => t.id === found.pick!.id) : undefined;
+    if (picked) {
+      const { type: top, update } = await this.upToDate(picked, caller, lookup);
+      if (update?.state === 'updated') lookup = installedLookup();
+      const notes = this.updatedNote(update);
       const related = args.related !== false ? this.relatedTo(top, caller, args) : [];
       // A built-in type the intent named: the person's templates built on it stay in sight, one line each.
       const onIt = top.scope === 'builtin' ? candidates.filter((c) => c.source !== 'builtin' && (c.base ?? []).includes(top.id)) : [];
@@ -1312,6 +1350,7 @@ export class Tools {
         create: { action: 'publish', type_url: typeUrl(top.id), title: '<name>', open: 'after_first_write' },
         ...(related.length ? { related } : {}),
         ...(built ? { catalog: { templates: built.catalog.templates } } : {}),
+        ...(notes.length ? { notes } : {}),
         next: [this.quickstartNext(top, related, harness), built ? templatesOnTypeNext(top.id) : null, chosenTemplateNote(top, lookup)].filter(Boolean).join(' '),
         note: built ? `${TYPE_TEXT_NOTE} ${catalogNoteOf({ more: built.more })}` : TYPE_TEXT_NOTE,
         ...harness,
@@ -1897,7 +1936,7 @@ export class Tools {
         fix: 'Call Artifact {action: "quickstart", intent} first; it returns the type_url.',
       });
     }
-    const { type: named, installed: autoInstalled } = await this.resolveType(typeId, caller, 'Artifact {action: "list", scope: "types"} lists what is.', { autoInstall: true });
+    const { type: named, installed: autoInstalled, update } = await this.resolveType(typeId, caller, 'Artifact {action: "list", scope: "types"} lists what is.', { autoInstall: true });
     if (!named.enabled) throw turnedOff(named, typeId);
     if (!named.runnable) throw new OpenArtifactsError('type_not_runnable', named.problems.join(' ') || `${typeId} cannot run.`);
     if (args.open !== undefined && args.open !== 'after_first_write' && args.open !== 'now' && args.open !== 'never') {
@@ -1956,6 +1995,8 @@ export class Tools {
     const openEarly = type.openArtifacts?.openEarly === true;
     const notes = [
       ...(autoInstalled ? [this.autoInstallNote(autoInstalled)] : []),
+      ...this.updatedNote(update),
+      ...this.heldUpdateNote(update),
       ...(!owner && harnessProfile(caller.harness).hookDialect
         ? ['No session could be identified. Check the returned root. Comments wait until a session takes over the artifact.']
         : []),

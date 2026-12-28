@@ -317,6 +317,11 @@ export interface PageActions {
    * shows ({@link PageState.startCard}). Answers as {@link start}.
    */
   startInstalled(id: string, filled?: { view: StartFormView; state: StartFormState; request: string; to?: StartTo; choice?: StartChoice }, card?: GalleryCard): Promise<string>;
+  /**
+   * The template of the open start form was updated (`card`, as it stands now): the form becomes its new version's, with
+   * what was filled in in the old one (`filled`, asked once the new one is read) as far as it goes.
+   */
+  templateUpdated(card: GalleryCard, filled: () => { view: StartFormView; state: StartFormState; choice?: StartChoice }): Promise<void>;
   /** A template dialog installed something: the cards read how they stand again. */
   templatesChanged(): void;
   /** The anonymous statistics were read, or changed: the notice opens when the person was not told yet. */
@@ -963,6 +968,18 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       // Told meanwhile (this page said so itself): the notice stays until it is answered. Off: there is nothing to tell.
       setStatistics: (view) => set({ statistics: view, statisticsNotice: view?.reason === 'notice' || (get().statisticsNotice && view?.on === true) }),
       closeStatisticsNotice: () => set({ statisticsNotice: false }),
+
+      async templateUpdated(card, filled) {
+        const id = card.local?.id;
+        // A read under way may have started before the update: the next one has the new version's form.
+        if (loading) await loading;
+        await get().reload();
+        get().templatesChanged();
+        const tile = get().types.find((one) => one.id === id);
+        if (!tile || get().starting?.id !== id) return;
+        const { view, state, choice } = filled();
+        set({ starting: tile, startFill: carryStartForm(view, state, startFormView(tile, t('time.locale'))), startCard: card, startChoice: choice ?? null });
+      },
 
       async startInstalled(id, filled, card) {
         // A read under way may have started before the install: the next one lists it.

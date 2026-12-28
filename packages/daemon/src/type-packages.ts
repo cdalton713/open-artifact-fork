@@ -49,7 +49,7 @@ import { moveIntoPlace, unpackZip, unpackZipFile, zipBytes, ZipRefusal, type Arc
 import { bringsCode, currentHost, offeredStarters } from './embedding-host.ts';
 import { ensureDir, files, readJson, writeFileAtomic } from './paths.ts';
 import { checkType, packageFolderEntries } from './type-authoring.ts';
-import { folderFacts, packageDigest, typeChanges } from './type-changes.ts';
+import { folderFacts, listingDigest, packageDigest, typeChanges } from './type-changes.ts';
 import { previewPromptLine } from './template-discovery.ts';
 import { SCRIPTED_BASES } from './restriction.ts';
 import type { TypeInfo, TypeRegistry } from './types.ts';
@@ -242,7 +242,12 @@ export async function readTypePackage(bytes: Uint8Array, source: string, o: { as
   // A template's line in every session's prompt: shown as it is, and marked when an update changes it.
   const promptLine = previewPromptLine(manifest, { id, skill: skillText, entry: o.entry ?? null });
   const linedBefore = before && known ? previewPromptLine(before.manifest, { id, skill: before.skill, entry: known.marketplace ? `${known.marketplace.slug}@${known.marketplace.name}` : null }) : null;
-  const changes = changed && linedBefore !== promptLine ? { ...changed, promptLine: { from: linedBefore, to: promptLine } } : changed;
+  const edited = !!known?.digest && existsSync(folder) && folderDigest(folder) !== known.digest;
+  const changes = changed && {
+    ...changed,
+    ...(linedBefore !== promptLine ? { promptLine: { from: linedBefore, to: promptLine } } : {}),
+    ...(edited ? { edited: true as const } : {}),
+  };
   const digest = await packageDigest(bytes, pkg.files);
   return {
     preview: {
@@ -327,6 +332,7 @@ function marketplaceLines(p: TypePackagePreview): string[] {
   if (!c) return lines;
   const both = (d: { added: string[]; removed: string[] }): string =>
     d.added.length || d.removed.length ? [...d.added.map((x) => `+ ${x}`), ...d.removed.map((x) => `- ${x}`)].join(', ') : 'unchanged';
+  if (c.edited) lines.push('  edited here:  its files were changed on this computer; installing this replaces those changes');
   lines.push(`  changes:      capabilities ${both(c.capabilities)}`);
   lines.push(`                network ${both(c.network)}`);
   if (c.base) lines.push(`                base ${c.base.from.join(', ') || 'none'} -> ${c.base.to.join(', ') || 'none'}`);
@@ -466,6 +472,15 @@ export async function folderPackageBytes(dir: string): Promise<Uint8Array> {
     entries.push({ name: `${top}/${e.path}`, file, size: st.size, mode: 0o644, mtime: st.mtime });
   }
   return zipBytes(entries);
+}
+
+/**
+ * The content digest of a type folder as it is now, over the files a package of it would hold: the one `types.json`
+ * recorded at the install, until someone changes a file. A link counts as a change.
+ */
+export function folderDigest(dir: string): string {
+  const files = packageFolderEntries(dir).filter((e) => e.kind !== 'dir' && !leftOutOfPackage(e.path));
+  return listingDigest(files.map((e) => ({ path: e.path, sha256: e.kind === 'file' ? sha256(readFileSync(join(dir, ...e.path.split('/')))) : e.kind })));
 }
 
 /** Names in one line: the first few, then how many more. */
@@ -723,6 +738,7 @@ export function typeMismatch(record: Pick<ArtifactRecord, 'id' | 'title' | 'type
  * own folders with its uid (`published-here`); installed with its uid and the same package (`installed`) or another
  * (`update`); another type holding its id, of another uid or none (`clash`); else `new`. `locals` are the types this
  * computer lists (every root, shadowed ones too); `installed` is `types.json`, which keeps each install's sha256.
+ * The version is the one in the folder, which someone may have changed since the install.
  */
 export function siteTypeStanding(
   site: { id: string; uid: string; sha256: string },
@@ -734,7 +750,8 @@ export function siteTypeStanding(
   const installs = Object.values(installed).filter((e) => e.uid === site.uid);
   const same = installs.find((e) => !!site.sha256 && e.sha256 === site.sha256);
   const match = same ?? installs[0];
-  if (match) return { standing: same ? 'installed' : 'update', local: { id: match.id, version: match.version, scope: 'installed', sha256: match.sha256, installedFrom: match.source } };
+  const version = match && (locals.find((t) => t.scope === 'installed' && t.id === match.id)?.version ?? match.version);
+  if (match) return { standing: same ? 'installed' : 'update', local: { id: match.id, version: version!, scope: 'installed', sha256: match.sha256, installedFrom: match.source } };
   const held = entryIn(installed, site.id);
   const holder = locals.find((t) => t.id === site.id && t.uid !== site.uid) ?? (held && held.uid !== site.uid ? { id: site.id, version: held.version, scope: 'installed' as const } : null);
   if (holder) return { standing: 'clash', local: { id: holder.id, version: holder.version, scope: holder.scope } };

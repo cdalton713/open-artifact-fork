@@ -316,6 +316,7 @@ import { startPromptBaseOf, startRequestFor, templateViewFields, typeViewTemplat
 import { PageMetaCache, type PageMeta, type PageThumbnail } from './page-meta.ts';
 import { checkType, newType, setProjectTrusted, setTypeEnabled, typeFromPage, typeFromSaved } from './type-authoring.ts';
 import { basesOf, newTemplate, templateFromArtifact, templateFromSkill } from './template-authoring.ts';
+import { TemplateUpdates } from './template-updates.ts';
 import { WakeRouter, type WakeItem, type WakeResult } from './wake.ts';
 import { askAttachments, markAskAttachmentsSent, saveAskAttachment } from './ask-attachments.ts';
 import { acceptWebSocket, type WebSocketConnection } from '@openartifactsai/server-sdk/ws';
@@ -873,6 +874,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   readonly types: TypeRegistry;
   /** The marketplaces the gallery lists types from (`marketplaces.ts`): read only when asked, kept for later. */
   readonly marketplaces: Marketplaces;
+  private readonly templateUpdates: TemplateUpdates;
   /** Anonymous statistics (`statistics.ts`): what is counted here and what is sent of it, once the person was told. */
   readonly statistics: Statistics;
   readonly store: ArtifactStore;
@@ -1031,6 +1033,13 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       changed: () => (this.settings = loadSettings(this.preset)),
       locals: () => this.localTypes(),
       installs: { kept: () => this.statistics.kept(), read: () => this.statistics.installs() },
+    });
+    this.templateUpdates = new TemplateUpdates({
+      marketplaces: this.marketplaces,
+      registry: () => this.types,
+      release: (id) => this.servers.release(id),
+      changed: () => this.typesChanged(),
+      log: (line) => this.log(line),
     });
     this.workspaceFoldersOnly = options.workspaceFoldersOnly === true;
     this.store = new ArtifactStore(this.workspaceFoldersOnly);
@@ -1445,6 +1454,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         await Promise.race([this.preinstalling, new Promise((done) => setTimeout(done, PREINSTALL_WAIT_MS).unref())]);
         return this.marketplaces.resolveDirect(typeId);
       },
+      updateTemplate: (id) => this.templateUpdates.latest(id),
       installDirect: (entry, caller) => this.installEntry(entry, { by: sessionKeyOf(caller) ?? caller.harness, workspace: caller.workspace, agent: true }),
       requestInstall: (entry, caller) => this.installRequests.ask(entry, caller),
       asksInstall: (caller) => this.installRequests.asks(caller),

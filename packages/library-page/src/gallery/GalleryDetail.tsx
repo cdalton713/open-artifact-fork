@@ -48,7 +48,7 @@ import { DetailAsks, DetailFacts, DetailStarts } from './DetailFacts.tsx';
 import { askedOf, cardOffer, cardStartView, isInstalledCard, previewBody, removalOf, startsOf, templateFlow, wholeDescription, type GalleryCard } from './logic.ts';
 import { Pictures } from './Pictures.tsx';
 import { agentCanUse, cardPromptUrl } from './template-prompt.ts';
-import { CardArt, filesText, InstallCount, OfficialMark, standingText, TypeChips } from './TemplateCard.tsx';
+import { CardArt, filesText, InstallCount, OfficialMark, standingText, TypeChips, versionText } from './TemplateCard.tsx';
 import type { MarketState } from './useGallery.ts';
 
 export { builtinName, standingText } from './TemplateCard.tsx';
@@ -362,10 +362,7 @@ export function GalleryDetail({
         ? t('gallery.fromMarket', { name: cardFrom(card, t), source: market.view.sourceText, at: market.view.at })
         : t('gallery.sourceMarket', { name: cardFrom(card, t), source: market?.view.sourceText ?? card.source.name })
       : undefined;
-  const version =
-    card.version && now.local?.version && now.local.version !== card.version && now.standing !== 'clash'
-      ? t('gallery.versionHere', { version: card.version, local: now.local.version })
-      : card.version;
+  const version = versionText(now, t);
   // Use: not for one whose id is another type's here; one on this computer once the library lists it, or installed here.
   const startable = canCreate && flow !== 'details' && (flow !== 'begin' || tile !== undefined || (installedHere !== null && installedHere === now.local?.id));
   const preview = skill.status === 'ready' ? skill.preview : null;
@@ -375,6 +372,9 @@ export function GalleryDetail({
   const network = staged?.network ?? card.network;
   // An update: what it changes from the copy installed here, as the package read says.
   const updating = (offer === 'update' || offer === 'reinstall') && preview ? preview : null;
+  // Why it did not update by itself is said beside the button that updates it, not only among the changes further down.
+  const changes = updating?.changes;
+  const asksMore = changes ? [...changes.capabilities.added, ...changes.network.added] : [];
   // Its size: as its marketplace lists it, else as read now; never "0 files".
   const files = card.files ?? (preview && preview.files > 0 ? { count: preview.files, bytes: preview.bytes } : null);
   const quiet = !network.length && !capabilities.length;
@@ -523,6 +523,16 @@ export function GalleryDetail({
                 <InstallCount installs={card.installs} t={t} />
               </div>
               {!narrow && failure}
+              {changes?.edited && (
+                <SettingsNote tone="warning" data-testid="gallery-update-edited">
+                  {t('gallery.changesEdited')}
+                </SettingsNote>
+              )}
+              {asksMore.length > 0 && (
+                <SettingsNote tone="warning" data-testid="gallery-update-asks">
+                  {t('gallery.updateAsks', { list: asksMore.join(', ') })}
+                </SettingsNote>
+              )}
             </div>
             {promptUrl && (
               <div className="oa-gdetail-prompt">
@@ -609,7 +619,7 @@ export function GalleryDetail({
                 {skillText}
               </pre>
             )}
-            {updating?.changes && <Changes changes={updating.changes} t={t} />}
+            {changes && <Changes changes={changes} editedSaid t={t} />}
             {(staged ?? updating)?.warnings.map((warning) => (
               <SettingsNote key={warning} tone="warning" data-testid="gallery-detail-warning">
                 {warning}

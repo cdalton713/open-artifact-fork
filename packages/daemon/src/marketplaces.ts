@@ -21,8 +21,9 @@
  * computer), without cookies or credentials, with limits on size and time; its words are cut and kept as plain text.
  * What was read is kept under `<OPEN_ARTIFACTS_HOME>/marketplaces/<name>/` (its entries, its state, the pictures the
  * gallery asked for), so the gallery and quickstart read it without the network. The daemon reads nothing on a timer:
- * only when the person adds, updates or opens a marketplace, searches it, installs from it, or opens Templates while the
- * official one's list is old (the page asks for it).
+ * only when the person adds, updates or opens a marketplace, searches it, installs from it, or, while the official one's
+ * list is old, is shown the home page or Templates (the page asks for it) or has an agent use one of its templates
+ * (`template-updates.ts`).
  *
  * Adding a marketplace does not trust it: an entry becomes a package (a zip of its files, the folder named by its slug)
  * and goes through the same preview, checks and confirm as any `types install`.
@@ -40,6 +41,7 @@ import {
   MARKETPLACE_LIMITS,
   MARKETPLACE_LOCK_FILE,
   MARKETPLACE_NAME,
+  MARKET_STALE_MS,
   OFFICIAL_LIST_PATH,
   OFFICIAL_MARKETPLACE,
   OpenArtifactsError,
@@ -107,6 +109,7 @@ import { officialSiteUrl } from './sites.ts';
 import { packageFolderEntries } from './type-authoring.ts';
 import { listingDigest, packageDigest } from './type-changes.ts';
 import { PACKAGE_DOWNLOAD_MAX, fetchTypePackage, installedIndex, siteTypeStanding } from './type-packages.ts';
+import { within } from './wait.ts';
 
 // ---- where GitHub is, limits ----------------------------------------------------------------------------------------
 
@@ -142,8 +145,6 @@ const FETCHES_AT_ONCE = 4;
 const PACKED_AT = new Date(Date.UTC(2020, 0, 1));
 /** At most this many entries in quickstart's `available`. */
 export const AVAILABLE_MAX = 3;
-/** How long the cached list of a marketplace agents install from stands before an on-demand lookup reads it again. */
-export const DIRECT_STALE_MS = 24 * 60 * 60_000;
 /** How old that list must be before an explicit type lookup miss refreshes it. */
 export const DIRECT_MISS_REFRESH_MS = 5 * 60_000;
 /** Cooldown after a failed read of it so offline calls do not stall repeatedly. */
@@ -1495,7 +1496,7 @@ export class Marketplaces {
   }
 
   /**
-   * Reads one of {@link direct}'s indexes when it has to be: never read yet, older than {@link DIRECT_STALE_MS}, or (with
+   * Reads one of {@link direct}'s indexes when it has to be: never read yet, older than {@link MARKET_STALE_MS}, or (with
    * `miss: true`) older than {@link DIRECT_MISS_REFRESH_MS}. After a failure it waits {@link DIRECT_RETRY_MS}, and what
    * was read before stands in.
    */
@@ -1507,7 +1508,7 @@ export class Marketplaces {
     if (state?.error && Number.isFinite(stateAt) && now - stateAt < DIRECT_RETRY_MS) return cached;
     const readAt = cached?.readAt ? Date.parse(cached.readAt) : NaN;
     const age = Number.isFinite(readAt) ? now - readAt : Infinity;
-    if (cached && age < DIRECT_STALE_MS && !(miss && age >= DIRECT_MISS_REFRESH_MS)) return cached;
+    if (cached && age < MARKET_STALE_MS && !(miss && age >= DIRECT_MISS_REFRESH_MS)) return cached;
     try {
       return await this.refresh(name);
     } catch {
@@ -1519,6 +1520,21 @@ export class Marketplaces {
   private async directReads(marketplaces: ReadonlyArray<{ name: string; setting: MarketplaceSetting }>, miss: boolean): Promise<DirectRead[]> {
     const reads = await Promise.all(marketplaces.map(async (m) => ({ m, read: await this.ensureRead(m, miss) })));
     return reads.flatMap(({ m, read }) => (read ? [{ name: m.name, official: isOfficial(m.name, m.setting.source), read, entries: read.entries.filter((e) => !entryBlocked(e)).map(asOffered) }] : []));
+  }
+
+  /**
+   * What the official marketplace lists for a template installed from it, its list read again first when it is old
+   * ({@link ensureRead}). A read is waited for `waitMs` at most: a slower one goes on, and what was read before stands
+   * in. Null: not installed from there, not read here (`allowedMarketplaces`, an app that takes templates from
+   * elsewhere), or no longer listed.
+   */
+  async latestOfficial(known: Pick<InstalledTypeEntry, 'uid' | 'marketplace'>, waitMs: number): Promise<{ at: string; entry: CachedEntry } | null> {
+    const from = known.marketplace;
+    const market = from && this.officialInstall(from) ? this.direct().find((m) => m.name === from.name) : undefined;
+    if (!from || !market) return null;
+    const read = (await within(this.ensureRead(market, false), waitMs)) ?? cachedRead(market.name, market.setting.source);
+    const entry = read?.entries.find((e) => e.slug === from.slug && e.uid === known.uid);
+    return read && entry && !entryBlocked(entry) ? { at: read.at, entry } : null;
   }
 
   /**

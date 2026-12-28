@@ -62,6 +62,7 @@ import { isSomeoneElses, ownersOnly } from './replica/mode.ts';
 import type { Replicas } from './replica/types.ts';
 import type { SiteEntry, SiteRegistry } from './sites.ts';
 import type { ArtifactStore } from './store.ts';
+import { within } from './wait.ts';
 import type { WebShareHub } from './web-share.ts';
 
 /** The artifact's sharing on this computer's network, through its type server. */
@@ -131,16 +132,6 @@ function liveAccessOf(view: ShareView): Pick<ShareTarget, 'access' | 'role' | 'l
 /** On a new share, spell out the other switches too: some sites create every link turned on. */
 function initialLinks(role: ShareRole, offered: readonly ShareRole[] = SHARE_ROLES_WIDEST_FIRST): Partial<Record<ShareRole, boolean>> {
   return Object.fromEntries(offered.map((key) => [key, key === role]));
-}
-
-/** Waits up to `ms` for `work`; `undefined` when it has not answered by then (it goes on). */
-async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), ms)))]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 const message = (error: unknown): string => (error as Error)?.message ?? String(error);

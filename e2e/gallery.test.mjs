@@ -486,7 +486,7 @@ describe("the daemon's home page: Templates", { skip: skip() }, () => {
       await clickOn(page, card('poll@team'));
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=gallery-update]')", 10000));
       assert.match(await text(page, '[data-testid=gallery-update]'), /1\.1\.0/);
-      assert.match(await text(page, '[data-testid=gallery-detail-version]'), /1\.1\.0.*1\.0\.0/);
+      assert.match(await text(page, '[data-testid=gallery-detail-version]'), /^1\.0\.0 \(1\.1\.0 is out\)$/);
       // What it changes from the installed copy is in the details, before any click.
       assert.ok(await page.waitFor("!!document.querySelector('[data-step=info] [data-testid=type-preview-changes]')", 20000), `no changes: ${await text(page, '[data-testid=gallery-detail]')}`);
       assert.match(await text(page, '[data-testid=type-preview-changes]'), /https:\/\/api\.example\.com/);

@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { LIBRARY_ROUTES, TEMPLATE_LIMITS, type GalleryEntry, type MarketplaceView, type TypePackagePreview, type TypesSite, type TypeView } from '@openartifactsai/protocol';
+import { LIBRARY_ROUTES, MARKET_STALE_MS, TEMPLATE_LIMITS, type GalleryEntry, type MarketplaceView, type TypePackagePreview, type TypesSite, type TypeView } from '@openartifactsai/protocol';
 import type { PageApi } from '../src/api.ts';
 import {
   addAnswerOf,
@@ -20,6 +20,7 @@ import {
   cardOffer,
   cardStarts,
   cardStartView,
+  cardVersion,
   confirmFacts,
   creditView,
   categoriesOf,
@@ -36,8 +37,6 @@ import {
   lastUsed,
   licenseView,
   localCard,
-  MARKET_RETRY_MS,
-  MARKET_STALE_MS,
   marketStale,
   mayAddMarkets,
   mayMakeTemplates,
@@ -45,6 +44,7 @@ import {
   officialCards,
   pageUnder,
   plainBlock,
+  plainUpdate,
   plainText,
   previewBody,
   recentTemplates,
@@ -60,6 +60,7 @@ import {
   tileRow,
   tileSummary,
   tileTitle,
+  updateLink,
   wholeDescription,
   type GalleryCard,
 } from '../src/gallery/logic.ts';
@@ -758,14 +759,52 @@ describe('templates: the card, the home page’s shelf, Use', () => {
     assert.deepEqual([rowColumns(0), rowColumns(239), rowColumns(499), rowColumns(500), rowColumns(1019), rowColumns(1020), rowColumns(Number.NaN)], [1, 1, 1, 2, 3, 4, 1]);
   });
 
-  it('opening Templates reads the official list again after a day, an hour after a read that failed; no other marketplace', () => {
+  it("a card's version is the one on this computer, with the newer one its marketplace lists", () => {
+    const card = (standing: GalleryCard['standing'], listed: string | null, here: string | null): Pick<GalleryCard, 'standing' | 'local' | 'version'> => ({
+      standing,
+      version: listed,
+      local: here === null ? null : { id: 'podcast-digest', version: here, scope: standing === 'published-here' ? 'user' : 'installed' },
+    });
+    assert.deepEqual(cardVersion(card('new', '2.9.0', null)), { version: '2.9.0', newer: null });
+    assert.deepEqual(cardVersion(card('installed', '2.9.0', '2.9.0')), { version: '2.9.0', newer: null });
+    assert.deepEqual(cardVersion(card('update', '2.9.0', '2.7.0')), { version: '2.7.0', newer: '2.9.0' });
+    assert.deepEqual(cardVersion(card('update', '2.9.0', '2.9.0')), { version: '2.9.0', newer: null }, 'other files under the same number');
+    // The person's own copy is what is used, ahead of the list or behind it.
+    assert.deepEqual(cardVersion(card('published-here', '2.7.0', '2.9.0')), { version: '2.9.0', newer: null });
+    assert.deepEqual(cardVersion(card('published-here', '2.10.0', '2.9.0')), { version: '2.9.0', newer: '2.10.0' });
+    // Another type has its id here: that one's version says nothing of this card.
+    assert.deepEqual(cardVersion(card('clash', '2.9.0', '1.0.0')), { version: '2.9.0', newer: null });
+  });
+
+  it('a newer version is a link: an official template updates in place, any other in its details; none for a copy of the person\'s own', () => {
+    const from = (name: string, official: boolean, more: Partial<GalleryEntry> = {}): GalleryCard =>
+      galleryCards({
+        markets: [{ view: { official }, entries: [{ ...entry('recap', { version: '1.1.0', standing: 'update', local: { id: 'recap', version: '1.0.0', scope: 'installed', installedFrom: `${name}:recap@${'a'.repeat(40)}` }, ...more }), key: `recap@${name}`, marketplace: name }] }],
+        sites: [],
+        locals: [],
+      })[0]!;
+    assert.equal(updateLink(from('open-artifacts', true)), 'here');
+    assert.equal(updateLink(from('team', false)), 'details');
+    assert.equal(updateLink(from('open-artifacts', true, { local: { id: 'recap', version: '1.0.0', scope: 'installed', installedFrom: '/a/recap.zip' } })), 'details', 'it came from elsewhere');
+    assert.equal(updateLink(from('open-artifacts', true, { standing: 'installed', local: { id: 'recap', version: '1.1.0', scope: 'installed' } })), null);
+    assert.equal(updateLink(from('open-artifacts', true, { standing: 'published-here', local: { id: 'recap', version: '1.0.0', scope: 'user' } })), null, 'an update never replaces it');
+
+    const same = { capabilities: { added: [], removed: ['db'] }, network: { added: [], removed: [] }, skill: { changed: true, lines: ['+ x'] } };
+    assert.equal(plainUpdate(same), true);
+    assert.equal(plainUpdate({ ...same, network: { added: ['https://api.example.com'], removed: [] } }), false);
+    assert.equal(plainUpdate({ ...same, capabilities: { added: ['db'], removed: [] } }), false);
+    assert.equal(plainUpdate({ ...same, edited: true }), false);
+    assert.equal(plainUpdate(undefined), false, 'not known what it changes');
+  });
+
+  it('the official list is read again an hour after it was read, or after a read that failed; no other marketplace', () => {
     const now = Date.parse('2026-12-21T12:00:00Z');
     const ago = (ms: number) => new Date(now - ms).toISOString();
     const official = (more: Partial<MarketplaceView>) => view('open-artifacts', { official: true, ...more });
     assert.equal(marketStale(official({ readAt: ago(MARKET_STALE_MS) }), now), true);
     assert.equal(marketStale(official({ readAt: ago(MARKET_STALE_MS - 1) }), now), false);
-    assert.equal(marketStale(official({ readAt: ago(MARKET_RETRY_MS), error: 'GitHub could not be reached.' }), now), true);
-    assert.equal(marketStale(official({ readAt: ago(MARKET_RETRY_MS - 1), error: 'GitHub could not be reached.' }), now), false);
+    assert.equal(marketStale(official({ readAt: ago(MARKET_STALE_MS), error: 'GitHub could not be reached.' }), now), true);
+    assert.equal(marketStale(official({ readAt: ago(MARKET_STALE_MS - 1), error: 'GitHub could not be reached.' }), now), false);
     assert.equal(marketStale(official({ readAt: null }), now), false, 'never read: asking for its entries reads it');
     assert.equal(marketStale(view('team', { readAt: ago(30 * MARKET_STALE_MS) }), now), false, 'another marketplace is read only when asked');
   });
@@ -1042,6 +1081,30 @@ describe('templates: Use in the store', () => {
     assert.equal(page.getState().starting?.id, 'deck');
     assert.equal(page.getState().startFill, null);
     assert.equal(made.length, 0);
+  });
+
+  it('updated while its form is open: the form is the new version\'s, with what was filled in by then; a form closed meanwhile stays closed', async () => {
+    let listed: TypeTile[] = [tile];
+    const { page, made } = make(() => listed);
+    await page.getState().reload();
+    const card = (version: string) => galleryCards({ markets: [{ view: { official: true }, entries: [deckEntry({ standing: 'installed', local: { id: 'deck', version, scope: 'installed' } })] }], sites: [], locals: [] })[0]!;
+    page.getState().startTemplate(card('1.0.0'));
+    const view = startFormView(tile, 'en');
+    let topic = 'Rivers';
+    const filled = () => ({ view, state: { ...initialStartForm(view), values: { topic } } });
+    listed = [{ ...tile, inputs: [...tile.inputs!, { id: 'audience', label: 'Audience', type: 'text' }] }];
+    const updated = page.getState().templateUpdated(card('1.1.0'), filled);
+    topic = 'Rivers of Europe';
+    await updated;
+    assert.deepEqual(page.getState().startFill?.values, { topic: 'Rivers of Europe', audience: '' });
+    assert.equal(page.getState().starting?.inputs?.length, 2);
+    assert.equal(page.getState().startCard?.local?.version, '1.1.0');
+    assert.equal(made.length, 0);
+
+    const again = page.getState().templateUpdated(card('1.2.0'), filled);
+    page.getState().endStart();
+    await again;
+    assert.equal(page.getState().starting, null);
   });
 
   it('after an install: made at once with what was filled in when the installed type asks the same, else its form with what still applies', async () => {

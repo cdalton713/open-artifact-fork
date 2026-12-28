@@ -14,8 +14,9 @@ import { marketplaceBuild } from '../src/marketplace-build.ts';
 import { fetchLimited, lockEntryOf, Marketplaces, sameMarketplace } from '../src/marketplaces.ts';
 import { files } from '../src/paths.ts';
 import { loadSettings } from '../src/settings.ts';
+import { TemplateUpdates, type TemplateUpdatesOptions } from '../src/template-updates.ts';
 import { starterFiles } from '../src/type-authoring.ts';
-import { packType, previewText } from '../src/type-packages.ts';
+import { folderDigest, packType, previewText } from '../src/type-packages.ts';
 import { TypeRegistry } from '../src/types.ts';
 
 /**
@@ -24,7 +25,8 @@ import { TypeRegistry } from '../src/types.ts';
  * list of files comes from `git/trees`; an index at an address; a folder); the lock `marketplace build` writes and
  * `--check`; an entry installed as `<slug>@<marketplace>` (its files checked against the lock) and what `types.json`
  * records; an update's `changes`; `types search` and how each entry stands; `marketplaces.image`; quickstart's
- * `available` (read from the cache only); and what only the person may do.
+ * `available` (read from the cache only); what only the person may do; and the official marketplace's templates, installed
+ * by an agent that needs one and brought to their newest version before each use.
  */
 
 const R = LIBRARY_ROUTES;
@@ -1480,5 +1482,245 @@ describe('official marketplace: automatic search and install', () => {
     assert.equal(officialCli.code, 0, officialCli.stderr);
     assert.equal(JSON.parse(officialCli.stdout).id, 'cli-kit');
     assert.ok(existsSync(join(installedRoot, 'cli-kit', 'artifact-type.json')));
+  });
+
+  describe('an installed one is brought up to date before it is used', () => {
+    const KEY = 'translate@open-artifacts';
+    const installedSkill = join(installedRoot, 'translate', 'SKILL.md');
+    const versionHere = (id = 'translate'): string => (JSON.parse(readFileSync(join(installedRoot, id, 'artifact-type.json'), 'utf8')) as { version: string }).version;
+    /** The official repository's next commit: translate at `version`, its SKILL.md naming it. */
+    const release = async (version: string, extra: Record<string, unknown> = {}): Promise<void> => {
+      writeOfficialTemplate('translate', OFFICIAL_TRANSLATE_UID, { name: 'Translate', title: 'Translate', intents: ['translate', 'translation'], version, ...extra });
+      writeFileSync(join(officialDir, 'types', 'translate', 'SKILL.md'), `---\nname: translate\ndescription: Official.\n---\n\n# translate\n\nRules of ${version}.\n`);
+      await build(officialDir);
+      gh.push('openartifactsai/open-artifacts-templates', 'main', officialDir);
+    };
+    /** Says the official list was last read `minutes` ago. */
+    const readAgo = (minutes: number): void => {
+      for (const name of ['state.json', 'read.json']) {
+        const file = join(files.marketplaces(), OFFICIAL_MARKETPLACE.name, name);
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), readAt: new Date(Date.now() - minutes * 60_000).toISOString() }));
+      }
+    };
+    const publish = (type: string) => tool({ action: 'publish', type_url: `open-artifacts://type/${type}`, title: 'A translation', open: 'never' });
+    const notes = (r: Record<string, any>): string => (r.notes ?? []).join('\n');
+
+    test('quickstart, by id, entry or intent, and publish update it once the list is an hour old', async () => {
+      assert.equal(versionHere(), '1.0.0');
+      assert.equal(folderDigest(join(installedRoot, 'translate')), typesIndex().translate.digest, 'as it was installed');
+      await release('1.1.0');
+      readAgo(59);
+      assert.equal(notes(await tool({ action: 'quickstart', type: 'translate' })), '');
+      assert.equal(versionHere(), '1.0.0', 'read less than an hour ago');
+
+      readAgo(61);
+      const quick = await tool({ action: 'quickstart', type: 'translate' });
+      assert.match(notes(quick), /^Updated the official template translate@open-artifacts from 1\.0\.0 to 1\.1\.0 before using it\./);
+      assert.equal(quick.installed_template, undefined, 'an update is not an install');
+      assert.equal(versionHere(), '1.1.0');
+      assert.equal(typesIndex().translate.version, '1.1.0');
+      assert.match(readFileSync(files.daemonLog(), 'utf8'), /audit: automatically updated the official template translate from 1\.0\.0 to 1\.1\.0/);
+      const made = await publish('translate');
+      assert.match(String(made.instructions), /Rules of 1\.1\.0\./);
+      assert.equal(notes(made).includes('translate@open-artifacts'), false, 'nothing more to say');
+
+      await release('1.2.0');
+      readAgo(61);
+      const exact = await tool({ action: 'quickstart', intent: 'translation' });
+      assert.equal(exact.recommended.id, 'translate');
+      assert.match(notes(exact), /from 1\.1\.0 to 1\.2\.0/);
+
+      await release('1.3.0');
+      readAgo(61);
+      const direct = await publish(KEY);
+      assert.match(notes(direct), /from 1\.2\.0 to 1\.3\.0/);
+      assert.match(String(direct.instructions), /Rules of 1\.3\.0\./);
+    });
+
+    test('new files under the same number too; reading its instructions, a session that may not create, and one turned off change nothing', async () => {
+      await release('1.3.0', { summary: 'Other words.' });
+      readAgo(61);
+      const ro = { harness: 'dsh', session: 'market-ro', workspace };
+      daemon.harnesses.pollAttach({ ...ro, may: { create: false } });
+      const before = typesIndex().translate.digest;
+      await tool({ action: 'read', type_url: 'open-artifacts://type/translate' });
+      await post('tools.call', { name: 'Artifact', arguments: { action: 'quickstart', type: 'translate' }, caller: ro });
+      assert.equal((await post(R.typesDisable, { id: 'translate' })).status, 200);
+      await failing({ action: 'quickstart', type: 'translate' });
+      assert.equal((await post(R.typesEnable, { id: 'translate' })).status, 200);
+      assert.equal(typesIndex().translate.digest, before);
+      assert.match(notes(await tool({ action: 'quickstart', type: 'translate' })), /to its newest files \(1\.3\.0\)/);
+      assert.notEqual(typesIndex().translate.digest, before);
+    });
+
+    test('files changed on this computer are kept, and publish says why and where to update', async () => {
+      const original = readFileSync(installedSkill, 'utf8');
+      writeFileSync(installedSkill, `${original}\nMy own rule.\n`);
+      // Finder's own file is not a change.
+      await release('1.4.0');
+      readAgo(61);
+      assert.equal(notes(await tool({ action: 'quickstart', type: 'translate' })), '', 'said once, when the artifact is made');
+      const made = await publish('translate');
+      assert.match(notes(made), /translate@open-artifacts has a newer version \(1\.4\.0\)\. This artifact uses the installed 1\.3\.0: its files were changed on this computer/);
+      assert.match(notes(made), /update it in Templates on the home page/);
+      assert.match(readFileSync(installedSkill, 'utf8'), /My own rule\./);
+      const preview = await post(R.typesPreview, { entry: KEY, as: 'translate' });
+      assert.equal(preview.body.changes.edited, true, 'the update they may do by hand says what it replaces');
+      assert.match(previewText(preview.body as never), /edited here: {2}its files were changed on this computer/);
+
+      writeFileSync(installedSkill, original);
+      assert.equal('edited' in (await post(R.typesPreview, { entry: KEY, as: 'translate' })).body.changes, false);
+      writeFileSync(join(installedRoot, 'translate', '.DS_Store'), 'x');
+      assert.match(notes(await publish('translate')), /from 1\.3\.0 to 1\.4\.0/);
+    });
+
+    test('a version that asks for more waits for the person, who updates it; one that asks for no more than that goes in', async () => {
+      const network = { openArtifacts: { network: ['https://api.example.com'] } };
+      await release('1.5.0', network);
+      readAgo(61);
+      const asked = gh.requests.length;
+      const made = await publish('translate');
+      assert.match(notes(made), /newer version \(1\.5\.0\).*installed 1\.4\.0: the new version asks for more than the installed one \(https:\/\/api\.example\.com\)/);
+      assert.equal(versionHere(), '1.4.0');
+      assert.equal(gh.requests.slice(asked).some((r) => r.path.endsWith('/types/translate/SKILL.md')), false, 'told from the list: its files are not fetched');
+
+      const preview = await post(R.typesUpdate, { id: 'translate' });
+      assert.equal((await post(R.typesUpdate, { id: 'translate', sha256: preview.body.sha256 })).status, 200);
+      assert.equal(versionHere(), '1.5.0');
+      await release('1.6.0', network);
+      readAgo(61);
+      assert.match(notes(await publish('translate')), /from 1\.5\.0 to 1\.6\.0/);
+    });
+
+    test('a list or files that do not come leave the installed copy in use; an older list takes nothing back', async () => {
+      await release('1.7.0', { openArtifacts: { network: ['https://api.example.com'] } });
+      const api = process.env.OPEN_ARTIFACTS_GITHUB_API;
+      readAgo(61);
+      try {
+        process.env.OPEN_ARTIFACTS_GITHUB_API = 'http://127.0.0.1:1/api';
+        assert.equal(notes(await publish('translate')).includes('translate@open-artifacts'), false);
+        assert.equal(versionHere(), '1.6.0');
+      } finally {
+        process.env.OPEN_ARTIFACTS_GITHUB_API = api;
+      }
+
+      readAgo(61);
+      const registry = new TypeRegistry(() => loadSettings());
+      const log: string[] = [];
+      let changed = 0;
+      const updates = (o: Partial<TemplateUpdatesOptions>): TemplateUpdates =>
+        new TemplateUpdates({ marketplaces: daemon.marketplaces, registry: () => registry, release: async () => {}, changed: () => void changed++, log: (line) => log.push(line), ...o });
+      try {
+        // Its files take longer than the call waits: they are there for the next one, and never replace the folder by themselves.
+        let fetches = 0;
+        let arrived: Promise<unknown> = Promise.resolve();
+        const slow = updates({
+          waits: { list: 5000, package: 20 },
+          marketplaces: {
+            latestOfficial: (known, ms) => daemon.marketplaces.latestOfficial(known, ms),
+            entryPackage: (key) => {
+              fetches++;
+              const got = new Promise((done) => setTimeout(done, 150)).then(() => daemon.marketplaces.entryPackage(key));
+              arrived = got;
+              return got;
+            },
+          },
+        });
+        assert.equal(await slow.latest('translate'), null);
+        assert.match(log.join('\n'), /translate@open-artifacts 1\.7\.0 did not come in time; 1\.6\.0 is used/);
+        await arrived;
+        assert.equal(versionHere(), '1.6.0');
+        assert.equal(changed, 0);
+        const [one, two] = await Promise.all([slow.latest('translate'), slow.latest('translate')]);
+        assert.deepEqual(one, { entry: KEY, from: '1.6.0', to: '1.7.0', state: 'updated' });
+        assert.equal(two, one, 'two at once share one');
+        assert.equal(fetches, 1);
+        assert.equal(changed, 1);
+
+        // The list leaves out a site the package asks for: the package decides.
+        await release('1.8.0', { openArtifacts: { network: ['https://api.example.com', 'https://more.example.com'] } });
+        readAgo(61);
+        const short = updates({
+          marketplaces: {
+            latestOfficial: async (known, ms) => {
+              const listed = await daemon.marketplaces.latestOfficial(known, ms);
+              return listed && { ...listed, entry: { ...listed.entry, network: ['https://api.example.com'] } };
+            },
+            entryPackage: (key) => daemon.marketplaces.entryPackage(key),
+          },
+        });
+        assert.deepEqual(await short.latest('translate'), { entry: KEY, from: '1.7.0', to: '1.8.0', state: 'held', why: 'asks-more', more: ['https://more.example.com'] });
+        assert.equal(versionHere(), '1.7.0');
+
+        // A file changed while the new version was on its way is kept, and so is an uninstall.
+        await release('1.8.0', { openArtifacts: { network: ['https://api.example.com'] } });
+        readAgo(61);
+        const meanwhile = (act: () => unknown): TemplateUpdates =>
+          updates({
+            marketplaces: {
+              latestOfficial: (known, ms) => daemon.marketplaces.latestOfficial(known, ms),
+              entryPackage: async (key) => {
+                const got = await daemon.marketplaces.entryPackage(key);
+                await act();
+                return got;
+              },
+            },
+          });
+        const original = readFileSync(installedSkill, 'utf8');
+        assert.deepEqual(await meanwhile(() => writeFileSync(installedSkill, `${original}\nJust now.\n`)).latest('translate'), { entry: KEY, from: '1.7.0', to: '1.8.0', state: 'held', why: 'edited' });
+        assert.match(readFileSync(installedSkill, 'utf8'), /Just now\./);
+        writeFileSync(installedSkill, original);
+        assert.equal(await meanwhile(async () => assert.equal((await post(R.typesUninstall, { id: 'translate' })).status, 200)).latest('translate'), null);
+        assert.equal(existsSync(join(installedRoot, 'translate')), false, 'not put back');
+        await installEntry(KEY);
+        assert.equal(versionHere(), '1.8.0');
+
+        // A list from before the install.
+        await release('1.2.0', { openArtifacts: { network: ['https://api.example.com'] } });
+        readAgo(61);
+        assert.equal(await updates({}).latest('translate'), null);
+        assert.equal(versionHere(), '1.8.0');
+      } finally {
+        registry.close();
+      }
+    });
+
+    test("another marketplace's template, and an official type with a page of its own, change only when the person updates them", async () => {
+      const briefUid = randomUUID();
+      const brief = async (version: string): Promise<void> => {
+        const dir = join(ghMarket, 'types', 'brief');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ slug: 'brief', uid: briefUid, name: 'Brief', title: 'Brief', description: 'A brief.', version, skill: 'SKILL.md', base: 'docs' }));
+        writeFileSync(join(dir, 'SKILL.md'), `---\nname: brief\ndescription: A brief.\n---\n\n# Brief\n\nRules of ${version}.\n`);
+        writeIndex(ghMarket, 'baoyu', [{ source: './types/translate' }, { source: './types/zebra' }, { source: './types/brief' }]);
+        await build(ghMarket);
+        gh.push('jim/templates', 'main', ghRepo);
+      };
+      await brief('1.0.0');
+      assert.equal((await post(R.marketplacesAdd, { source: 'jim/templates/gallery#main' })).status, 200);
+      await installEntry('brief@baoyu');
+      await brief('2.0.0');
+      await daemon.marketplaces.refresh('baoyu');
+      const listed = (await daemon.marketplaces.entries('baoyu', false)).entries.find((e) => e.slug === 'brief')!;
+      assert.deepEqual([listed.standing, listed.version], ['update', '2.0.0']);
+      const made = await publish('brief@baoyu');
+      assert.match(String(made.instructions), /Rules of 1\.0\.0\./);
+      assert.equal(notes(made).includes('newer version'), false);
+      assert.equal(versionHere('brief'), '1.0.0');
+
+      const posterUid = randomUUID();
+      const poster = async (version: string): Promise<void> => {
+        writeEntry(join(officialDir, 'types', 'poster'), { slug: 'poster', uid: posterUid, version, skill: skillText('poster', `\nRules of ${version}.\n`) });
+        writeIndex(officialDir, OFFICIAL_MARKETPLACE.name, [{ source: './types/translate' }, { source: './types/poster' }], { title: 'Open Artifacts Official' });
+        await build(officialDir);
+        gh.push('openartifactsai/open-artifacts-templates', 'main', officialDir);
+        await daemon.marketplaces.refresh(OFFICIAL_MARKETPLACE.name);
+      };
+      await poster('1.0.0');
+      await installEntry('poster@open-artifacts');
+      await poster('2.0.0');
+      assert.equal(notes(await publish('poster')).includes('newer version'), false);
+      assert.equal(versionHere('poster'), '1.0.0');
+    });
   });
 });

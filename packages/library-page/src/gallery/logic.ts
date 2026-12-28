@@ -15,6 +15,7 @@ import {
   i18nFor,
   inputsOf,
   isAutoPrompt,
+  MARKET_STALE_MS,
   MARKETPLACE_ERROR_REASONS,
   MARKETPLACE_NAME,
   parseEntryKey,
@@ -40,6 +41,7 @@ import {
   type TypesSite,
   type TypePackagePreview,
   type TypesSiteType,
+  type TypeUpdateChanges,
   type TypeView,
 } from '@openartifactsai/protocol';
 import { errorCode, errorReason, type PageArtifact, type TypeTile } from '../library/routes.ts';
@@ -580,6 +582,17 @@ export type GalleryTab = 'all' | 'installed' | `market:${string}` | `site:${stri
 export const isInstalledCard = (card: Pick<GalleryCard, 'standing' | 'local'>): boolean =>
   card.local !== null && (card.standing === 'installed' || card.standing === 'update' || card.standing === 'published-here');
 
+/**
+ * The version a card is about: the one on this computer when it is here, whatever its marketplace lists. `newer`: the
+ * listed one, when it is newer than that (for the person's own copy, by its number: nothing else says which is).
+ */
+export function cardVersion(card: Pick<GalleryCard, 'standing' | 'local' | 'version'>): { version: string | null; newer: string | null } {
+  const here = isInstalledCard(card) ? card.local?.version : null;
+  if (!here || here === card.version) return { version: card.version, newer: null };
+  const newer = card.standing === 'update' || (card.standing === 'published-here' && !!card.version && card.version.localeCompare(here, 'en', { numeric: true }) > 0);
+  return { version: here, newer: newer ? card.version : null };
+}
+
 /** Whether a card is under a source tab. */
 export function inTab(card: GalleryCard, tab: GalleryTab): boolean {
   if (tab === 'all') return true;
@@ -687,6 +700,20 @@ export function cardOffer(card: Pick<GalleryCard, 'standing' | 'local' | 'source
       return 'none';
   }
 }
+
+/**
+ * What the update link beside a card's version does (a start form's): `here`, updates it in place, for an official
+ * template installed from there; `details`, opens the details, where the person sees what changes first; null, no link.
+ */
+export function updateLink(card: Pick<GalleryCard, 'standing' | 'local' | 'source' | 'id' | 'site' | 'blocked' | 'version'>): 'here' | 'details' | null {
+  const offer = cardOffer(card);
+  if (!cardVersion(card).newer || (offer !== 'update' && offer !== 'reinstall')) return null;
+  return offer === 'update' && card.source.kind === 'marketplace' && card.source.official ? 'here' : 'details';
+}
+
+/** Whether an update brings nothing the person has to look at first: it asks for no more, and replaces no change of theirs. */
+export const plainUpdate = (changes: TypeUpdateChanges | undefined): boolean =>
+  !!changes && !changes.edited && !changes.capabilities.added.length && !changes.network.added.length;
 
 /** What Uninstall does for a card: the type it takes (`types.uninstall {id}`), and whether it is a folder of the person's own. */
 export interface Removal {
@@ -799,15 +826,9 @@ export function cardStarts(card: Pick<GalleryCard, 'standing' | 'local' | 'sourc
   return flow === 'begin' ? needsStartForm(tile ?? card) : flow !== 'details';
 }
 
-/** How long the official marketplace's list stands before opening Templates reads it again. */
-export const MARKET_STALE_MS = 24 * 60 * 60_000;
-/** The same after a read that failed. */
-export const MARKET_RETRY_MS = 60 * 60_000;
-
-/** Whether opening Templates reads `view` again by itself: the official marketplace only, last read long enough ago. */
+/** Whether showing `view` reads it again by itself: the official marketplace only, last read (or tried) long enough ago. */
 export function marketStale(view: MarketplaceView, now = Date.now()): boolean {
-  if (!view.official || !view.readAt) return false;
-  return now - Date.parse(view.readAt) >= (view.error ? MARKET_RETRY_MS : MARKET_STALE_MS);
+  return view.official && !!view.readAt && now - Date.parse(view.readAt) >= MARKET_STALE_MS;
 }
 
 /**

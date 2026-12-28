@@ -1063,6 +1063,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const starting = usePage((s) => s.starting);
   const startFill = usePage((s) => s.startFill);
   const startChoice = usePage((s) => s.startChoice);
+  const startCard = usePage((s) => s.startCard);
   const start = usePage((s) => s.start);
   const templateDialogs = useTemplateDialogs();
   const error = usePage((s) => s.error);
@@ -2287,7 +2288,8 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       {hasGallery && <TemplateUseDialog canCreate={canCreate} />}
       {starting && (
         <StartDialog
-          key={starting.id}
+          // Updated while open: the new version's form, with what was filled in.
+          key={`${starting.id} ${startCard?.local?.version ?? ''}`}
           tile={starting}
           initial={startFill}
           choice={startChoice}

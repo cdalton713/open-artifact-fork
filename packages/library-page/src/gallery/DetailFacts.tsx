@@ -25,7 +25,7 @@ function Out({ link, children, testId }: { link: WebLink; children?: ReactNode; 
 
 export function DetailFacts({ card, version, source, sourceTitle, t }: {
   card: GalleryCard;
-  /** Its version, with the one installed here when that is another. */
+  /** Its version: the one on this computer when it is here, with the newer one there is (`versionText`). */
   version: string | null;
   /** Where it comes from, and the whole of it on hover. */
   source: string;

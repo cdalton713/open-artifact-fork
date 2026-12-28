@@ -10,10 +10,15 @@
  * `begin` instead of making the artifact at once. An official template that is not installed yet starts from the same
  * form in the same frame, drawn from the marketplace's listing (gallery/TemplateUse.tsx).
  *
+ * A template with a newer version has a link that updates it (`updateLink`): an official one in place, the form then its
+ * new version's with what was typed; one that asks for more, was changed here, or is a third party's, in its details,
+ * which say what changes first.
+ *
  * What went wrong before the artifact was made stays here, with what was typed. Once it is made, its own page says how
  * the hand-over went.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { TypePackagePreview } from '@openartifactsai/protocol';
 import { lastStartFrom } from '../last-start.ts';
 import type { StartChoice, StartTo } from '../start-target.ts';
 import type { StartRequest } from '../store.ts';
@@ -21,8 +26,10 @@ import type { TypeTile } from '../library/routes.ts';
 import { usePageEnv } from '../env.tsx';
 import { Doodle, TypeIcon, typeStyle } from '../look.tsx';
 import { usePage } from '../store.ts';
+import { plainUpdate, previewBody, updateLink } from '../gallery/logic.ts';
 import { OfficialMark, TemplateCover, TemplateTags } from '../gallery/TemplateCard.tsx';
 import { cardTypeUrl, tileTypeUrl } from '../gallery/template-prompt.ts';
+import { errorText } from '../settings/shared.tsx';
 import { startFormView, startRequestOf, type StartFormState } from '../start-form.ts';
 import { useStartForm } from './StartFields.tsx';
 import { StartFrame } from './StartFrame.tsx';
@@ -43,7 +50,7 @@ export interface StartDialogProps {
 
 /** The form itself. */
 export function StartDialog({ tile, initial, choice, details, onStart, onClose }: StartDialogProps) {
-  const { t } = usePageEnv();
+  const { t, settings } = usePageEnv();
   const lang = t('time.locale');
   const view = useMemo(() => startFormView(tile, lang), [tile, lang]);
   const card = usePage((s) => (s.startCard?.local?.id === tile.id || s.startCard?.id === tile.id ? s.startCard : null));
@@ -55,11 +62,45 @@ export function StartDialog({ tile, initial, choice, details, onStart, onClose }
   const root = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const showToast = usePage((s) => s.showToast);
+  const templateUpdated = usePage((s) => s.templateUpdated);
+  const [updating, setUpdating] = useState(false);
+  // What is filled in when the update is done, not when it was asked for; and whether the form is still open by then.
+  const filled = useRef({ view, state: form.state, choice: to?.choice() });
+  filled.current = { view, state: form.state, choice: to?.choice() };
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => void (open.current = false);
+  }, []);
+  const link = card && details ? updateLink(card) : null;
   const official = card?.source.kind === 'marketplace' && card.source.official;
   const art = tile.base?.find((id) => id) ?? tile.id;
 
+  const update = async () => {
+    if (!card?.local || busy || updating) return;
+    const body = previewBody(card, card.local.id);
+    if (link === 'details' || !settings || !body) return openGallery(card.key);
+    const { id } = card.local;
+    setUpdating(true);
+    setError('');
+    let step: 'couldNotReadPackage' | 'couldNotInstall' = 'couldNotReadPackage';
+    try {
+      const preview = await settings.call<TypePackagePreview>('types.preview', { body });
+      if (!open.current) return;
+      if (!plainUpdate(preview.changes)) return openGallery(card.key);
+      step = 'couldNotInstall';
+      await settings.call('types.update', { body: { id, sha256: preview.sha256 } });
+      showToast(t('typeUpdated', { type: preview.name, version: preview.version }));
+      await templateUpdated({ ...card, version: preview.version, standing: 'installed', local: { ...card.local, version: preview.version } }, () => filled.current);
+    } catch (failure) {
+      setError(t(step, { error: errorText(failure) }));
+    }
+    setUpdating(false);
+  };
+
   const start = async () => {
-    if (busy || !form.send(root.current)) return;
+    if (busy || updating || !form.send(root.current)) return;
     setBusy(true);
     setError('');
     to?.keep();
@@ -80,7 +121,7 @@ export function StartDialog({ tile, initial, choice, details, onStart, onClose }
       submitId="start-submit"
       root={root}
       name={view.name}
-      tags={(marked) => <TemplateTags card={card} base={tile.base ?? null} marked={marked} t={t} />}
+      tags={(marked) => <TemplateTags card={card} base={tile.base ?? null} marked={marked} onUpdate={link ? () => void update() : undefined} updating={updating} t={t} />}
       mark={official ? <OfficialMark t={t} /> : null}
       picture={(size) =>
         card && card.images.length > 0 ? (
@@ -93,7 +134,7 @@ export function StartDialog({ tile, initial, choice, details, onStart, onClose }
         )
       }
       onDetails={card || details ? () => openGallery(card?.key ?? `local:${tile.id}`) : undefined}
-      busy={busy ? t('start.starting') : ''}
+      busy={busy ? t('start.starting') : updating ? t('gallery.updating') : ''}
       error={
         error && (
           <p className="oa-field-error" role="alert" data-testid="start-error">

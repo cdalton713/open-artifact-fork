@@ -115,7 +115,7 @@ Click a template on the home page's shelf or in **Templates**, or pick it under 
 its start (as any type may), a form opens.
 
 **On the left is the template:** its picture (its pages turn as you move the pointer across it), the types it makes, its
-version and license, **Give it** (what to bring), **You get** (what it makes) and **About this template**, which opens its details in place of the form (what you filled in is not kept). Under them, **Or say it in any conversation** is one line to
+version (with **Update to <version>** when there is a newer one: [Updates](custom-types.md#updates)) and license, **Give it** (what to bring), **You get** (what it makes) and **About this template**, which opens its details in place of the form (what you filled in is not kept). Under them, **Or say it in any conversation** is one line to
 paste into any agent's chat instead of using the form, such as `/open-artifacts podcast-digest@open-artifacts <link>`. It follows the
 form as you fill it in, and leaves files behind: attach them in the chat.
 

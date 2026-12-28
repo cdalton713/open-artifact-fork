@@ -70,6 +70,12 @@ export type MarketplaceSource =
   | { source: 'url'; url: string }
   | { source: 'directory'; path: string };
 
+/**
+ * How long the list of the official marketplace (or another that agents install from) stands before it is read again:
+ * when the home page or Templates is shown, and when an agent uses or looks for one of its templates.
+ */
+export const MARKET_STALE_MS = 60 * 60_000;
+
 /** One marketplace in `settings.json`'s `marketplaces`, by its name. */
 export interface MarketplaceSetting {
   source: MarketplaceSource;
