@@ -15,7 +15,7 @@ import { type PageSide, columnWidths, fitTable, tableLead, tableLimit, tableRoom
 import { type CellTarget, caretIn, cellSelectionHas, refOf, repeatTableInsert, selectionCell, targetOf } from './table-menu.ts';
 import { type MoveKind, type RowSpan, THEMED_CELL_FILLS, isHexColor } from './table-ops.ts';
 import { openContextMenu, pagePoint } from './store.ts';
-import { contentWidth, drawnWidths, tableZoom } from './widths.ts';
+import { atTextWidth, contentWidth, drawnWidths, tableZoom } from './widths.ts';
 
 /** The widths a table's columns keep while the caret is in it. */
 interface Lock {
@@ -228,8 +228,8 @@ function clipTracker(view: EditorView): { sync(): void; destroy(): void } {
 }
 
 /**
- * Keeps a table's columns while the caret is in it and it fills its room, so typing does not move them: they are
- * measured as drawn and held; let go when the caret leaves, a column is dragged, or the room changes (and then
+ * Keeps a table's columns while the caret is in it and it fills the text or its room, so typing does not move them: they
+ * are measured as drawn and held; let go when the caret leaves, a column is dragged, or the room changes (and then
  * measured again).
  */
 function lockKeeper(view: EditorView): { update(): void; destroy(): void } {
@@ -268,7 +268,8 @@ function lockKeeper(view: EditorView): { update(): void; destroy(): void } {
     }
     const drawn = tableDOM(view, table.pos);
     if (lock?.pos === table.pos) return watch(drawn?.wrapper ?? null);
-    if (!drawn || drawn.table.getBoundingClientRect().width / tableZoom(view) < contentWidth(drawn.wrapper) - 1.5) {
+    const fills = drawn && (atTextWidth(view, drawn.table) || drawn.table.getBoundingClientRect().width / tableZoom(view) >= contentWidth(drawn.wrapper) - 1.5);
+    if (!fills) {
       watch(null);
       return release();
     }

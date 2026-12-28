@@ -4,7 +4,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, type Transaction } from 'prosemirror-state';
 import { schema } from '../src/editor/schema.ts';
 import { type FindTable, type LookContext, type TableHost, tableLookRows } from '../src/tables/table-look.ts';
-import { fullTableEdge, tradeWidths } from '../src/tables/full-resize.ts';
+import { fullTableEdge, tradeWidths, wholeWidths } from '../src/tables/full-resize.ts';
 import { fullColumns } from '../src/tables/view.ts';
 
 const { nodes } = schema;
@@ -40,6 +40,25 @@ describe('table look rows', () => {
     assert.deepEqual(labels(host({ align: 'full', borders: 'none' })), ['Full page width ✓', 'Table borders: All borders', 'Row lines only', 'No borders ✓']);
     assert.equal(labels(host(), { topLevel: false })[0], 'Table alignment: Table left ✓');
     assert.equal(labels(host(), { startsRight: true })[3], 'Table right ✓');
+  });
+
+  it('offer an alignment, none ticked, on a table that fills the text for want of one, and set the one chosen', () => {
+    const stretched = { stretched: true };
+    assert.deepEqual(labels(host(), stretched).slice(1, 4), ['Table alignment: Table left', 'Table center', 'Table right']);
+    const view = host();
+    const said: string[] = [];
+    rowsOf(view, stretched, said).find(row => row.key === 'align-left')!.run(view);
+    assert.equal(view.state.doc.firstChild!.attrs.align, 'left');
+    assert.deepEqual(said, ['Table aligned left']);
+    assert.equal(labels(view)[1], 'Table alignment: Table left ✓');
+  });
+
+  it('fit a table to the text by taking off its alignment, except inside other blocks', () => {
+    for (const [topLevel, align] of [[true, null], [false, 'center']] as const) {
+      const view = host({ align: 'center' });
+      rowsOf(view, { topLevel, canFitToText: true }).find(row => row.key === 'fit-to-text')!.run(view);
+      assert.equal(view.state.doc.firstChild!.attrs.align, align);
+    }
   });
 
   it('set the table and say so only when the change lands', () => {
@@ -87,6 +106,13 @@ describe('the column edges of a table across the page', () => {
     assert.deepEqual(tradeWidths([200, 300, 100], 1, 80), [200, 352, 48]);
     assert.deepEqual(tradeWidths([200, 300, 100], 0, -400), [48, 452, 100]);
     assert.deepEqual(tradeWidths([200, 300], 1, 40), [200, 300]);
+  });
+
+  it('saves whole pixels that add up to the table, what rounding leaves going to one column', () => {
+    // As drawn they are a pixel less than the table's 672.
+    assert.deepEqual(wholeWidths([274.6, 88.9, 307.5], 672, 0), [275, 89, 308]);
+    assert.deepEqual(wholeWidths([274.4, 88.4, 308.2], 672, 0), [276, 88, 308]);
+    assert.deepEqual(wholeWidths([48, 48.4], 95, 1), [48, 48]);
   });
 
   it('are found only on a table across the page, each with its column', () => {

@@ -1,6 +1,7 @@
 /**
  * Dragging a divider holds the other columns still and sets the width of the column before it. A table across the
- * page keeps its total width, so the two columns beside the divider trade space and the last edge does not move.
+ * page keeps its total width, so the two columns beside the divider trade space and the last edge does not move. One as
+ * wide as the text keeps it too, except that its last edge moves; every column is then set, so it stays as dragged.
  */
 import type { EditorState, Transaction } from 'prosemirror-state';
 import { Plugin } from 'prosemirror-state';
@@ -9,7 +10,7 @@ import type { EditorView } from 'prosemirror-view';
 import { isTable } from '../editor/schema.ts';
 import { AUTO_COLUMN } from './fit.ts';
 import { setColumnWidths } from './table-ops.ts';
-import { commitWidths, drawnWidths, previewWidths, tableZoom } from './widths.ts';
+import { atTextWidth, commitWidths, drawnWidths, previewWidths, tableZoom } from './widths.ts';
 
 interface Edge {
   /** The table's position. */
@@ -57,6 +58,16 @@ export function resizeColumn(widths: readonly number[], column: number, delta: n
   return widths.map((width, index) => index === column ? Math.max(AUTO_COLUMN, Math.min(4000, width + delta)) : width);
 }
 
+/**
+ * `widths` in whole pixels, `total` in all; the column `rest` takes what rounding leaves. (The columns as drawn add up to
+ * a pixel less than their table, whose collapsed border takes it: saved as they are, each drag would narrow the table.)
+ */
+export function wholeWidths(widths: readonly number[], total: number, rest: number): number[] {
+  const whole = widths.map(Math.round);
+  whole[rest] = Math.max(AUTO_COLUMN, whole[rest]! + Math.round(total) - whole.reduce((sum, width) => sum + width, 0));
+  return whole;
+}
+
 interface DividerDrag {
   controller: AbortController;
   current(): boolean;
@@ -69,8 +80,11 @@ function startDrag(view: EditorView, edge: Edge, event: MouseEvent): DividerDrag
   const start = node && table ? drawnWidths(view, edge.pos, node) : null;
   if (!table || !node || !start || start.length !== edge.columns) return null;
   const full = node.attrs.align === 'full';
-  if (full && edge.column === edge.columns - 1) return null;
+  const last = edge.column === edge.columns - 1;
+  if (full && last) return null;
+  const filled = atTextWidth(view, table);
   const zoom = tableZoom(view);
+  const width = table.getBoundingClientRect().width / zoom;
   const preview = previewWidths(table, true);
   const controller = new AbortController();
   const { signal } = controller;
@@ -80,14 +94,19 @@ function startDrag(view: EditorView, edge: Edge, event: MouseEvent): DividerDrag
   // Keep ProseMirror's active handle on the original divider throughout the drag.
   const dragging = { startX: event.clientX, startWidth: start[edge.column]! };
   view.dispatch(view.state.tr.setMeta(columnResizingPluginKey, { setDragging: dragging }));
-  const widthsAt = (x: number) => (full ? tradeWidths : resizeColumn)(start, edge.column, (x - event.clientX) / zoom);
+  const widthsAt = (x: number) => (full || (filled && !last) ? tradeWidths : resizeColumn)(start, edge.column, (x - event.clientX) / zoom);
   const stop = (up?: MouseEvent) => {
     controller.abort();
     if (view.isDestroyed) return;
     if (up && current()) {
-      const widths = widthsAt(up.clientX).map(Math.round);
+      const moved = widthsAt(up.clientX);
+      const widths = moved.map(Math.round);
       if (widths[edge.column] !== Math.round(dragging.startWidth)) {
         if (full) commitWidths(view, edge.pos, widths);
+        else if (filled) {
+          const rest = last || moved[edge.column]! >= moved[edge.column + 1]! ? edge.column : edge.column + 1;
+          commitWidths(view, edge.pos, wholeWidths(moved, last ? width + moved[edge.column]! - dragging.startWidth : width, rest));
+        }
         else {
           const tr = view.state.tr;
           if (setColumnWidths(tr, edge.pos, [edge.column], widths[edge.column]!)) view.dispatch(tr);

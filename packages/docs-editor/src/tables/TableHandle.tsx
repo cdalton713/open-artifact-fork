@@ -27,6 +27,7 @@ import type { TableControlProps } from './place.ts';
 import { AnchoredMenu } from './AnchoredMenu.tsx';
 import { type FindTable, type LookContext, tableLookRows } from './table-look.ts';
 import { tableMarkdown } from './table-markdown.ts';
+import { stretchedToText } from './widths.ts';
 
 /** The handle's side, as tables.css draws it. */
 const HANDLE = 26;
@@ -93,12 +94,16 @@ function lookContext(view: EditorView, table: { node: PMNode; pos: number }): Lo
     return !node.isTextblock;
   });
   const cols = TableMap.get(table.node).width;
+  const { align } = table.node.attrs;
+  const topLevel = view.state.doc.resolve(table.pos).depth === 0;
+  const stretched = !!element && stretchedToText(view, element);
   return {
     suggesting: suggestingNow(),
-    topLevel: view.state.doc.resolve(table.pos).depth === 0,
-    fillsText: text > 0 && width >= text - 2,
+    topLevel,
+    fillsText: text > 0 && width >= text - 2 && !stretched,
+    stretched,
     startsRight: !!element && getComputedStyle(element).direction === 'rtl',
-    canFitToText: hasExplicitWidths || table.node.attrs.align === 'full' || (text > 0 && width > text + 2),
+    canFitToText: hasExplicitWidths || align === 'full' || (text > 0 && (width > text + 2 || (topLevel && !!align && width < text - 2))),
     tooWideToFit: text > 0 && cols * 52 > text,
   };
 }

@@ -36,9 +36,11 @@ export interface LookContext {
   topLevel: boolean;
   /** The table is as wide as the text or wider, so aligning it would do nothing. */
   fillsText: boolean;
+  /** It is as wide as the text only because it has no alignment: with one it would be as wide as its contents ask. */
+  stretched?: boolean;
   /** The table's text runs right to left, so it starts on the right. */
   startsRight: boolean;
-  /** The table has explicit column widths or overflows the text width, so "Fit to text" is offered. */
+  /** The table has explicit column widths, overflows the text or is aligned beside it, so "Fit to text" is offered. */
   canFitToText?: boolean;
   /** True when the table's minimum content width exceeds the text width and cannot fit. */
   tooWideToFit?: boolean;
@@ -128,7 +130,7 @@ export function tableLookRows(node: PMNode, find: FindTable, context: LookContex
             const width = TableMap.get(now.node).width;
             const cols = Array.from({ length: width }, (_, index) => index);
             const tr = view.state.tr;
-            if (now.node.attrs.align === 'full') tr.setNodeAttribute(now.pos, 'align', null);
+            if (now.node.attrs.align === 'full' || (context.topLevel && now.node.attrs.align)) tr.setNodeAttribute(now.pos, 'align', null);
             setColumnWidths(tr, now.pos, cols, null);
             const before = view.state.doc;
             if (tr.docChanged) view.dispatch(tr);
@@ -140,7 +142,8 @@ export function tableLookRows(node: PMNode, find: FindTable, context: LookContex
     );
   }
   if (!full && !context.fillsText) {
-    const current = tableAlign(node, context.startsRight);
+    const alignOf = (table: PMNode) => (context.stretched && !table.attrs.align ? null : tableAlign(table, context.startsRight));
+    const current = alignOf(node);
     ALIGN_ROWS.forEach((item, index) => {
       const checked = current === item.value;
       rows.push(
@@ -153,7 +156,7 @@ export function tableLookRows(node: PMNode, find: FindTable, context: LookContex
             run: view => {
               const now = find(view);
               if (!now) return;
-              if (tableAlign(now.node, context.startsRight) === item.value ? !checked : layTable(view, find, 'align', item.value)) say(item.done);
+              if (alignOf(now.node) === item.value ? !checked : layTable(view, find, 'align', item.value)) say(item.done);
             },
           },
           LOOK_WORDS.alignRefused,

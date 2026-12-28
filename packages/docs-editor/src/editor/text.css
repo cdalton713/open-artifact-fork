@@ -844,7 +844,8 @@
 
 /*
  * Columns share the room by what their cells hold (tables/fit.ts): a least width from the longest line, short cells
- * on one line, short words kept whole. While the caret is in a table that fills its room, its columns keep their widths.
+ * on one line, short words kept whole. While the caret is in a table that fills the text or its room, its columns keep
+ * their widths.
  */
 @media screen {
   .doc-text :is(.tableWrapper:is([data-fit], [data-fit-lock="cursor"]) > table, table[data-fit]) {
@@ -856,6 +857,14 @@
     max-width: var(--table-limit, 100%);
   }
 
+  /*
+   * With no alignment, a table of its own is never narrower than the text, unless every column has a set width
+   * (`data-sized`, tables/view.ts). `data-natural`: measured for a moment as wide as its contents ask (tables/widths.ts).
+   */
+  .doc-text > .tableWrapper:is([data-fit], [data-fit-lock]) > table:not([data-align], [data-sized], [data-resizing], [data-natural]) {
+    min-width: var(--table-text, 100%) !important;
+  }
+
   .doc-text .tableWrapper:is([data-fit], [data-fit-lock]) > table[style*="width:"]:not([style*="min-width:"]):has(> colgroup):not(:has([colspan])) {
     max-width: max-content;
   }
@@ -864,7 +873,7 @@
     min-width: max(var(--fit-min, 0px), clamp(48px, calc(var(--fit-chars, 0) * 0.42ch + 21px), 144px));
   }
 
-  .doc-text .tableWrapper[data-fit-lock] > table > tbody > tr > :is(td, th) {
+  .doc-text .tableWrapper[data-fit-lock] > table:where(:not([data-natural])) > tbody > tr > :is(td, th) {
     min-width: var(--fit-lock, 48px);
     max-width: var(--fit-lock, 42ch);
   }

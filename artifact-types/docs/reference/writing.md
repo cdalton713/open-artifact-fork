@@ -141,11 +141,14 @@ to change words only, use `text`, which keeps them.
 
 ## Tables
 
-The page fits a table to its contents, using the margins if needed. Wider tables scroll sideways.
+A table is as wide as the text, however short its words. One that needs more room uses the margins, and a wider one
+scrolls sideways. Give a table an `align` (`left`, `center`, `right`) to make it only as wide as its contents, or set
+every column's `colwidth` to choose its width.
 Point at a cell and drag the handle above its column or beside its row to reorder it. The round **+** below
-the table adds a row and the one on the right adds a column. Drag a divider to resize one column. With
-**Full page width** on, the two adjacent columns share the same total width. With default or left alignment
-and two or more columns, drag the vertical handle on the right edge to resize all columns in proportion.
+the table adds a row and the one on the right adds a column. Drag a divider to resize one column. In a table as
+wide as the text, or with **Full page width** on, the two adjacent columns share the same total width. With default
+or left alignment and two or more columns, drag the vertical handle on the right edge to resize all columns in
+proportion.
 
 Click the dots at the top left of the table to copy it. **Copy as Markdown** uses the first row as the header
 and puts a merged cell's text only in its top-left position. **Copy as image** keeps the layout and styling

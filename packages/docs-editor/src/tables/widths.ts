@@ -17,6 +17,22 @@ export function tableZoom(view: EditorView): number {
   return width ? view.dom.getBoundingClientRect().width / width || 1 : 1;
 }
 
+/** Whether a table of its own, with no alignment, is drawn as wide as the text. */
+export function atTextWidth(view: EditorView, table: HTMLElement): boolean {
+  if (table.dataset.align || table.parentElement?.parentElement !== view.dom) return false;
+  return Math.abs(table.getBoundingClientRect().width / tableZoom(view) - contentWidth(view.dom)) <= 2;
+}
+
+/** Whether a table is as wide as the text only because it fills it: with an alignment it would be narrower. */
+export function stretchedToText(view: EditorView, table: HTMLElement): boolean {
+  if (!atTextWidth(view, table)) return false;
+  const drawn = table.offsetWidth;
+  table.setAttribute('data-natural', '');
+  const own = table.offsetWidth;
+  table.removeAttribute('data-natural');
+  return own < drawn - 2;
+}
+
 /** Each column's width in document pixels. Apply the minimum after accounting for zoom. */
 export function drawnWidths(view: EditorView, pos: number, node: PMNode): number[] | null {
   const zoom = tableZoom(view);

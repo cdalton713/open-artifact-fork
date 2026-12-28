@@ -25,13 +25,18 @@ export class FitTableView extends TableView {
     return (record.type === 'attributes' && record.target === this.dom && record.attributeName === 'data-clip') || super.ignoreMutation(record);
   }
 
-  /** The table's own alignment and borders, which its styles key on; across the whole page, its columns' shares. */
+  /**
+   * The table's own alignment and borders, and whether every column has a set width (`data-sized`), which its styles key
+   * on; across the whole page, its columns' shares.
+   */
   private placeTable(node: PMNode): void {
     for (const [name, value] of Object.entries(tableDom(node.attrs))) {
       if (value === null) this.table.removeAttribute(name);
       else this.table.setAttribute(name, value);
     }
-    if (node.attrs.align === 'full') shareColumns(this.table, columnWidths(node));
+    const widths = columnWidths(node);
+    this.table.toggleAttribute('data-sized', widths.every(width => width > 0));
+    if (node.attrs.align === 'full') shareColumns(this.table, widths);
     else this.table.style.removeProperty('--table-columns');
   }
 }

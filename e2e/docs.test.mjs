@@ -3706,7 +3706,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
     };
     const TABLE = '# Plan\n\nAbove the table.\n\n| Item | Cost |\n| --- | --- |\n| Pens | 4 |\n| Ink | 9 |\n| Tape | 2 |\n';
 
-    it('dragging a divider at 150% sets just that column in document pixels and undoes in one step', T, async () => {
+    it('dragging a divider at 150% trades width with the next column, in document pixels, and undoes in one step', T, async () => {
       const doc = await start('drag-divider', TABLE);
       const browser = await launch();
       const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
@@ -3727,7 +3727,10 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
         assert.ok(await page.waitFor(`${first}?.dataset.colwidth`, 5000), 'the divider did not move');
         const set = await inEditor(page, `${first} && ${widths}`);
         assert.ok(Math.abs(set[0][0] - (original + 60) / 1.5) <= 1, `the first column went from ${original} screen pixels to ${set[0][0]} document pixels`);
-        assert.deepEqual(set, Array(4).fill([set[0][0], null]));
+        // The table is as wide as the text and stays so: the second column gives what the first one takes.
+        const text = await inEditor(page, "document.querySelector('.doc-text')?.clientWidth");
+        assert.ok(Math.abs(set[0][0] + set[0][1] - text) <= 2, `the columns ${set[0]} do not add up to the text's ${text}`);
+        assert.deepEqual(set, Array(4).fill(set[0]));
         await page.click(...await page.evaluate(placeOf(cell('Pens'))));
         await page.press('z', mod);
         assert.ok(await page.waitFor(`${first} && !document.querySelector('.doc-text [data-colwidth]')`, 5000), 'undo left a set width');
@@ -5441,6 +5444,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.deepEqual(placed, { label: 'More actions', gap: 6, level: true, inPage: true });
 
       // A click opens the table's menu: what can be done to the whole table, how it looks, and deleting it.
+      // It fills the text because it has no alignment, so none is ticked.
       const tableMenu = `[...document.querySelectorAll('[role="menu"]')].find(menu => menu.textContent.includes('Delete table'))`;
       const rows = `(list => list.length ? list : null)([...(${tableMenu})?.querySelectorAll('[role^="menuitem"]') ?? []].map(item => item.textContent.trim() + (item.querySelector('svg.lucide-check') ? ' ✓' : '') + (item.getAttribute('aria-describedby') ? ' — ' + document.getElementById(item.getAttribute('aria-describedby'))?.textContent : '')))`;
       const row = words => `[...(${tableMenu})?.querySelectorAll('[role^="menuitem"]') ?? []].find(item => item.textContent.trim() === ${JSON.stringify(words)})`;
@@ -5455,7 +5459,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await page.click(...await page.evaluate(placeOf(handle)));
       assert.ok(await page.waitFor(`!!${row('Delete table')}`, 5000), 'the click did not open the table menu');
       const copyRows = ['Copy as Markdown', 'Copy as image'];
-      assert.deepEqual(await inEditor(page, rows), ['Comment', 'Add a reaction', ...copyRows, 'Full page width', 'Table left \u2713', 'Table center', 'Table right',
+      assert.deepEqual(await inEditor(page, rows), ['Comment', 'Add a reaction', ...copyRows, 'Full page width', 'Table left', 'Table center', 'Table right',
         'All borders ✓', 'Row lines only', 'No borders', 'Delete table']);
       assert.match(await inEditor(page, `(${tableMenu})?.textContent`), /Full page width\s*Table alignment\s*Table left.*Table right\s*Table borders\s*All borders/);
 
@@ -6094,6 +6098,107 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await clickInEditor(page, append('row'));
       assert.ok(await until(async () => (await inEditor(page, shape))?.rows === 4, 5000), `no row added: ${JSON.stringify(await inEditor(page, shape))}`);
       assert.deepEqual(await inEditor(page, shape), { rows: 4, cols: 4, caret: [3, 0] });
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
+    }
+  });
+
+  it('a table of short words is as wide as the text, and typing, its dividers and its alignment keep to that', T, async () => {
+    // 2026-12-28: a table was only as wide as its words, so a table of short ones stopped halfway across the text.
+    const root = path.join(tmpDir('docs-table-width'), 'width');
+    const source = path.join(tmpDir('docs-table-width-src'), 'width.md');
+    fs.writeFileSync(source, ['# Shapes', '', 'Above the table.', '', '| Shape | Chart | Example |', '| --- | --- | --- |',
+      '| Over time | Line | Visits |', '| Groups | Bars | Sign-ups |', '', 'Below the table.', '', '- An item', '', '  | A | B |', '  | --- | --- |', '  | 1 | 2 |', ''].join('\n'));
+    const tab = (await ctx.cli.json(['create', root, '--markdown', source, '--name', 'Shapes'])).lids.f;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const own = "document.querySelector('.doc-text > .tableWrapper > table')";
+    const cell = text => `[...document.querySelectorAll('.doc-text td p, .doc-text th p')].find(p => p.textContent === ${JSON.stringify(text)})`;
+    const paragraph = text => `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === ${JSON.stringify(text)})`;
+    // The table against the text around it: how far each edge is from the text's, its columns as drawn and as set.
+    const sizes = `(table => { const text = document.querySelector('.doc-text'); if (!table) return null;
+      const box = table.getBoundingClientRect(), line = text.getBoundingClientRect(), cells = [...table.rows[0].cells];
+      return { width: Math.round(box.width), text: text.clientWidth, left: Math.round(box.left - line.left), right: Math.round(line.right - box.right),
+        drawn: cells.map(c => Math.round(c.getBoundingClientRect().width)), set: cells.map(c => Number(c.getAttribute('data-colwidth')) || null) }; })(${own})`;
+    const fills = size => Math.abs(size.width - size.text) <= 2 && Math.abs(size.left) <= 1;
+    const read = () => inEditor(page, sizes);
+    const reaches = async (check, why) => assert.ok(await until(async () => check(await read()), 5000), `${why}: ${JSON.stringify(await read())}`);
+    // The divider at the right of column `i`, taken with the real mouse and moved by `dx`: in the first row, clear of the
+    // handle halfway down the right edge that scales the whole table.
+    const drag = async (i, dx) => {
+      const [x, y] = await page.evaluate(placeOf(`${own}.rows[0].cells[${i}]`, 'rect.width - 2'));
+      await page.hover(x, y);
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text .column-resize-handle')`, 5000), `no handle at the divider of column ${i}`);
+      await page.dragMouse([x, y], [x + dx, y], { steps: 6 });
+    };
+    let page;
+    try {
+      page = await browser.load(url, { ready: textIn('Below the table.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
+      await reaches(fills, 'the table is not as wide as the text');
+      const nested = await inEditor(page, "document.querySelector('.doc-text li table')?.getBoundingClientRect().width ?? null");
+      assert.ok(nested > 0 && nested < 300, `the table in the list was stretched too: ${nested}`);
+
+      // Typed in, the columns stay where they are.
+      await clickInEditor(page, cell('Visits'));
+      await sleep(300);
+      const before = await read();
+      await page.type(' and more');
+      assert.ok(await page.waitFor(`${own}.textContent.includes('and more')`, 5000), 'nothing was typed');
+      assert.deepEqual(await read(), before, 'the columns moved while typing');
+      await clickInEditor(page, paragraph('Below the table.'));
+
+      // An inner divider: the two columns beside it trade width, and the table stays as wide as the text.
+      const start = await read();
+      await drag(0, 60);
+      await reaches(size => size.set.every(Boolean), 'the columns were not set');
+      const traded = await read();
+      assert.ok(fills(traded), `the table did not stay as wide as the text: ${JSON.stringify(traded)}`);
+      assert.ok(Math.abs(traded.drawn[0] - start.drawn[0] - 60) <= 2 && Math.abs(start.drawn[1] - traded.drawn[1] - 60) <= 2 && Math.abs(traded.drawn[2] - start.drawn[2]) <= 2,
+        `${start.drawn} → ${traded.drawn}`);
+      // Dragged again and again it loses no pixel.
+      const widths = [start.width, traded.width];
+      for (const dx of [-30, 30, -30, 30]) {
+        const last = await read();
+        await drag(0, dx);
+        await reaches(size => Math.abs(size.drawn[0] - last.drawn[0] - dx) <= 1, `the first divider did not move by ${dx}`);
+        widths.push((await read()).width);
+      }
+      assert.deepEqual(widths, Array(6).fill(start.width), 'the table changed width while its columns traded');
+
+      // The last one: the table follows the pointer. All undone, it fills the text with nothing set.
+      await drag(2, -100);
+      await reaches(size => Math.abs(traded.width - 100 - size.width) <= 2, 'the last divider did not make the table narrower');
+      const { drawn } = await read();
+      assert.ok(Math.abs(drawn[0] - traded.drawn[0]) <= 1 && Math.abs(drawn[1] - traded.drawn[1]) <= 1, `the last divider moved the other columns: ${traded.drawn} → ${drawn}`);
+      await clickInEditor(page, paragraph('Below the table.'));
+      await page.press('z', mod);
+      await reaches(size => size.width === traded.width, 'the first undo');
+      for (let i = 0; i < 5; i++) await page.press('z', mod);
+      await reaches(size => fills(size) && size.set.every(width => width === null), 'the last undo');
+
+      // With an alignment it is as wide as its words; "Fit to text" fills the text again.
+      const menu = `[...document.querySelectorAll('[role="menu"]')].find(menu => menu.textContent.includes('Delete table'))`;
+      const row = words => `[...(${menu})?.querySelectorAll('[role^="menuitem"]') ?? []].find(item => item.textContent.trim() === ${JSON.stringify(words)})`;
+      const pick = async words => {
+        await page.hover(...await page.evaluate(placeOf(cell('Line'))));
+        await clickInEditor(page, "document.querySelector('[data-table-handle] button')");
+        assert.ok(await page.waitFor(`!!${row(words)}`, 5000), `no "${words}" in the table's menu`);
+        await clickInEditor(page, row(words));
+      };
+      // The caret in the table holds its columns, and an alignment is offered all the same.
+      await clickInEditor(page, cell('Line'));
+      await pick('Table center');
+      await reaches(size => size.width < size.text - 100 && Math.abs(size.left - size.right) <= 2, 'centered, the table is not as wide as its words');
+      await pick('Fit to text');
+      await reaches(fills, '"Fit to text" did not fill the text');
+      assert.ok(await until(async () => !/<table[^>]* align=/.test((await ctx.cli.run(['read', root, tab])).stdout), 10000), 'the alignment stayed');
+
+      // On a phone's width it fills the text too, with nothing to scroll sideways.
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+      await reaches(size => size.text < 390 && fills(size), 'the table does not fill a narrow page');
+      assert.ok(await inEditor(page, `(wrap => wrap.scrollWidth - wrap.clientWidth <= 1)(${own}.parentElement)`), 'the table scrolls sideways on a narrow page');
       assert.deepEqual(page.problems, []);
     } finally {
       await Promise.all([browser.close(), ctx.cli.run(['stop', root])]);
