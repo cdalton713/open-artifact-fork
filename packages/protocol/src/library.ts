@@ -1412,6 +1412,15 @@ export function hasScreen(platform: string, env: Record<string, string | undefin
   return platform === 'darwin' || platform === 'win32' || !!env.DISPLAY || !!env.WAYLAND_DISPLAY;
 }
 
+/**
+ * Whether `$OPEN_ARTIFACTS_BROWSER` says that no page opens by itself (`none`, `off`, `0` or `false`). Every program of
+ * ours that opens a link in the computer's browser asks this first, a command that was told to open it (`--browser`) too:
+ * tests, and people who want no window, count on it.
+ */
+export function browserOff(env: Record<string, string | undefined>): boolean {
+  return /^(none|off|0|false)$/i.test((env.OPEN_ARTIFACTS_BROWSER ?? '').trim());
+}
+
 /** {@link ShellBoot.computer} of a process on `platform` with the environment `env`. */
 export function shellComputer(platform: string, env: Record<string, string | undefined>): ShellComputer {
   const asked = (env[DOWNLOADS_ENV] ?? '').trim().toLowerCase();

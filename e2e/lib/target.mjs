@@ -8,6 +8,7 @@
 // OPEN_ARTIFACTS_HOME_WORKSPACE, OPEN_ARTIFACTS_APP_HOME  empty temporary folders unless you set them: see below
 // OPEN_ARTIFACTS_PASEO, OPEN_ARTIFACTS_ORCA, OPEN_ARTIFACTS_APP_LINKS, OPEN_ARTIFACTS_RELEASE_NOTES  `off` unless you set them: see below
 // OPEN_ARTIFACTS_STATISTICS  always `off`: see below
+// OPEN_ARTIFACTS_BROWSER, OPEN_ARTIFACTS_DESKTOP_LAUNCH  always `none` and `off`: nothing opens on your screen (no-browser.mjs)
 //
 // These are set here, which every suite imports, rather than in run.mjs: a suite run by hand
 // (`node --test e2e/<suite>.test.mjs`) is kept from this computer's own folders, apps and the web as one run there is.
@@ -23,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { alive } from './http.mjs';
+import './no-browser.mjs';
 
 export const e2eRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const repoRoot = path.dirname(e2eRoot);

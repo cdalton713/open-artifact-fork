@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marsh field notes</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #ecebdf; color: #26301f; font: 18px/1.6 Georgia, "Times New Roman", serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 72px; }
+  h1 { font-size: clamp(34px, 7vw, 54px); font-weight: 400; line-height: 1.05; margin: 0 0 14px; }
+  .when { margin: 0 0 28px; color: #5c6850; font-style: italic; }
+  h2 { font-size: 24px; font-weight: 400; margin: 40px 0 10px; border-top: 1px solid #a9ad94; padding-top: 14px; }
+  p { margin: 0 0 16px; max-width: 62ch; }
+  figure { margin: 28px 0; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { font-size: 15px; color: #5c6850; margin-top: 8px; }
+  svg text { font: 13px Georgia, serif; fill: #26301f; }
+  svg rect { fill: #7c8c56; }
+  svg rect.peak { fill: #b4532a; }
+  table { width: 100%; border-collapse: collapse; font-size: 17px; }
+  th, td { text-align: left; padding: 8px 8px 8px 0; border-bottom: 1px solid #c8c9b3; }
+  th button { font: inherit; font-weight: 700; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
+  th:nth-child(2), td:nth-child(2) { text-align: right; padding-right: 24px; font-variant-numeric: tabular-nums; }
+  blockquote { margin: 28px 0 0; font-size: 22px; line-height: 1.45; font-style: italic; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Marsh field notes</h1>
+  <p class="when">Sluice hide, east bank. 05:50 to 09:20, fog until seven, wind light from the west.</p>
+  <p>The fog kept everything on the water and close. Forty minutes of nothing but wing sounds, then the bank lifted all at once and the whole north pool was full. Most of the day’s count was made in the half hour after that.</p>
+
+  <figure>
+    <svg viewBox="0 0 700 210" role="img" aria-label="Birds counted each half hour, highest at seven">
+      <rect x="20" y="164" width="76" height="16"/><rect x="116" y="150" width="76" height="30"/><rect class="peak" x="212" y="30" width="76" height="150"/><rect x="308" y="62" width="76" height="118"/><rect x="404" y="96" width="76" height="84"/><rect x="500" y="118" width="76" height="62"/><rect x="596" y="138" width="76" height="42"/>
+      <g text-anchor="middle"><text x="58" y="200">6:00</text><text x="154" y="200">6:30</text><text x="250" y="200">7:00</text><text x="346" y="200">7:30</text><text x="442" y="200">8:00</text><text x="538" y="200">8:30</text><text x="634" y="200">9:00</text><text x="250" y="22">75</text></g>
+    </svg>
+    <figcaption>Birds counted in each half hour. The fog lifted at seven.</figcaption>
+  </figure>
+
+  <h2>What was there</h2>
+  <table>
+    <thead><tr><th><button type="button" data-by="0">Bird</button></th><th><button type="button" data-by="1">Count</button></th><th>Doing</th></tr></thead>
+    <tbody>
+      <tr><td>Teal</td><td>112</td><td>feeding in the shallows</td></tr>
+      <tr><td>Lapwing</td><td>64</td><td>up twice, no hawk seen</td></tr>
+      <tr><td>Grey heron</td><td>3</td><td>standing, one fishing</td></tr>
+      <tr><td>Snipe</td><td>9</td><td>flushed from the reeds</td></tr>
+      <tr><td>Marsh harrier</td><td>1</td><td>one pass, 08:12</td></tr>
+    </tbody>
+  </table>
+  <blockquote>The heron did not move for fifty minutes, and then it had a fish.</blockquote>
+</main>
+<script>
+  const body = document.querySelector('tbody');
+  for (const button of document.querySelectorAll('th button')) button.addEventListener('click', () => {
+    const by = Number(button.dataset.by);
+    const cell = row => row.cells[by].textContent;
+    body.append(...[...body.rows].sort((a, b) => (by ? cell(b) - cell(a) : cell(a).localeCompare(cell(b)))));
+  });
+</script>
+</body>
+</html>

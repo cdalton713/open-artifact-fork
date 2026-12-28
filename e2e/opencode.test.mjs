@@ -45,6 +45,7 @@ import { after, before, describe, it } from 'node:test';
 import { api, readDaemon } from '@openartifactsai/harness-kit';
 import { TOOL_DEFINITIONS, toolCallContent } from '@openartifactsai/protocol';
 import { until } from './lib/http.mjs';
+import { writeNoteType } from './lib/sample-pages.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
@@ -339,10 +340,7 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
     const dirs = { config: path.join(xdg, 'config'), data: path.join(xdg, 'data'), state: path.join(xdg, 'state'), cache: path.join(xdg, 'cache') };
     for (const dir of [ctx.userHome, ctx.workspace, builtin, types, path.join(root, 'tmp'), path.join(root, 'oa-workspace'), ...Object.values(dirs), path.join(dirs.config, 'opencode')]) fs.mkdirSync(dir, { recursive: true });
     // A local type the conformance script and (e) make their artifacts of.
-    const note = path.join(types, 'note');
-    fs.mkdirSync(note);
-    fs.writeFileSync(path.join(note, 'artifact-type.json'), JSON.stringify({ name: 'Note', description: 'A one-page note as a local HTML file.', when: 'The person wants a short note.' }));
-    fs.writeFileSync(path.join(note, 'index.html'), '<!doctype html><meta charset="utf-8"><title>note</title><h1>A note</h1>\n');
+    writeNoteType(types, 'workshop');
     // A local type with a server of its own, (f)'s: it asks the daemon's Type API with its token, as a page's call does.
     const sampler = path.join(types, 'sampler');
     fs.mkdirSync(sampler);

@@ -26,6 +26,7 @@ import { after, before, describe, it } from 'node:test';
 import { api, readDaemon } from '@openartifactsai/harness-kit';
 import { TOOL_DEFINITIONS } from '@openartifactsai/protocol';
 import { until } from './lib/http.mjs';
+import { writeNoteType } from './lib/sample-pages.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
@@ -141,10 +142,7 @@ describe('pi: the extension in the real pi against a real daemon', { skip }, () 
     const types = path.join(root, 'types');
     for (const dir of [ctx.agentDir, ctx.workspace, builtin, types]) fs.mkdirSync(dir, { recursive: true });
     // A local type the conformance script can make its test artifact of.
-    const note = path.join(types, 'note');
-    fs.mkdirSync(note);
-    fs.writeFileSync(path.join(note, 'artifact-type.json'), JSON.stringify({ name: 'Note', description: 'A one-page note as a local HTML file.', when: 'The person wants a short note.' }));
-    fs.writeFileSync(path.join(note, 'index.html'), '<!doctype html><meta charset="utf-8"><title>note</title><h1>A note</h1>\n');
+    writeNoteType(types, 'garden');
 
     // The model's script: each case says what its prompt asks for.
     ctx.seen = [];

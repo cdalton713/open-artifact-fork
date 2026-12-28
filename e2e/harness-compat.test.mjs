@@ -46,6 +46,7 @@ import { requestBubbles, wakeHandler } from '../examples/harness-node/wakes.mjs'
 import { findChrome, launch, useBrowserPool } from './lib/browser.mjs';
 useBrowserPool();
 import { until } from './lib/http.mjs';
+import { writeNoteType } from './lib/sample-pages.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
@@ -185,10 +186,7 @@ describe('harness compatibility: the reference host against a real daemon', () =
     });
     ctx.stub = stub.server;
     ctx.stubPort = stub.port;
-    const note = path.join(types, 'note');
-    fs.mkdirSync(note);
-    fs.writeFileSync(path.join(note, 'artifact-type.json'), JSON.stringify({ name: 'Note', description: 'A one-page note as a local HTML file.', when: 'The person wants a short note.' }));
-    fs.writeFileSync(path.join(note, 'index.html'), '<!doctype html><meta charset="utf-8"><title>note</title><h1>A note</h1>\n');
+    writeNoteType(types, 'field-notes');
     const far = path.join(types, 'farstub');
     fs.mkdirSync(far);
     fs.writeFileSync(path.join(far, 'artifact-type.json'), JSON.stringify({ name: 'Far stub', description: 'A URL type served by another computer.', entry: { url: `http://0.0.0.0:${stub.port}/far/{id}` } }));

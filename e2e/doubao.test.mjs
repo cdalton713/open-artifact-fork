@@ -33,6 +33,7 @@ import { unpackEntrySync, zipEntries } from '../packages/server-sdk/src/zip.ts';
 import { run } from './lib/cli.mjs';
 import { alive, until } from './lib/http.mjs';
 import { freePort, packRuntime, startRegistry } from './lib/npm-registry.mjs';
+import { writeNoteType } from './lib/sample-pages.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 300000 };
@@ -74,9 +75,7 @@ describe('Doubao Work plugin: the ZIP, the launcher and the runtime it downloads
     ctx.launcher = path.join(ctx.skill, 'scripts', 'open-artifacts.mjs');
     // A static user type, so making an artifact needs no type server.
     const types = path.join(root, 'types');
-    fs.mkdirSync(path.join(types, 'note'), { recursive: true });
-    fs.writeFileSync(path.join(types, 'note', 'artifact-type.json'), JSON.stringify({ name: 'Note', description: 'A one-page note as a local HTML file.', when: 'The person wants a short note.' }));
-    fs.writeFileSync(path.join(types, 'note', 'index.html'), '<!doctype html><meta charset="utf-8"><title>note</title><h1>A note</h1>\n');
+    writeNoteType(types, 'recipe');
 
     ctx.zip = path.join(root, DOUBAO_ZIP_NAME);
     ctx.written = await writeDoubaoZip(BUILT, ctx.zip);

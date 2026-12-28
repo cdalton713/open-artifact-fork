@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>番茄炖牛腩</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff8f1; color: #3a1f16; font: 17px/1.75 "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif; }
+  header { background: #c93a22; color: #fff6ec; padding: 44px 20px 36px; }
+  header > div, main { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: clamp(34px, 8vw, 58px); line-height: 1.15; margin: 0; letter-spacing: .02em; }
+  header p { margin: 10px 0 0; max-width: 34em; }
+  .facts { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 0; margin: 20px 0 0; list-style: none; font-size: 15px; }
+  .facts b { font-size: 21px; margin-right: 4px; }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 40px; padding: 36px 20px 64px; }
+  h2 { font-size: 21px; margin: 0 0 12px; }
+  .people { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .people button { width: 40px; height: 40px; border: 2px solid #c93a22; border-radius: 50%; background: none; color: #c93a22; font: 700 20px/1 system-ui, sans-serif; cursor: pointer; }
+  .people button:hover { background: #c93a22; color: #fff; }
+  .people button:focus-visible { outline: 3px solid #f2a65a; outline-offset: 2px; }
+  .people output { min-width: 5em; text-align: center; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 7px 0; border-bottom: 1px dashed #e6c5b0; }
+  td + td { text-align: right; font-variant-numeric: tabular-nums; }
+  ol { margin: 0; padding-left: 1.6em; }
+  li { margin-bottom: 14px; padding-left: .3em; }
+  li::marker { color: #c93a22; font-weight: 700; }
+  mark { background: #ffe0a8; color: inherit; padding: 0 .25em; border-radius: 4px; }
+  aside { grid-column: 1 / -1; background: #ffe9d2; border-radius: 12px; padding: 18px 22px; }
+  aside p { margin: 0; }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; gap: 28px; } }
+</style>
+</head>
+<body>
+<header><div>
+  <h1>番茄炖牛腩</h1>
+  <p>汤汁浓、肉不柴。关键只有两步：番茄分两次下，盐最后放。</p>
+  <ul class="facts"><li><b>25</b>分钟备料</li><li><b>90</b>分钟小火</li><li><b>1</b>口厚底锅</li></ul>
+</div></header>
+<main>
+  <section>
+    <h2>用料</h2>
+    <div class="people"><button type="button" id="less" aria-label="少一人">−</button><output id="people">4 人份</output><button type="button" id="more" aria-label="多一人">+</button></div>
+    <table>
+      <tr><td>牛腩</td><td data-per="200" data-unit="克"></td></tr>
+      <tr><td>番茄</td><td data-per="1.5" data-unit="个"></td></tr>
+      <tr><td>洋葱</td><td data-per="0.25" data-unit="个"></td></tr>
+      <tr><td>番茄膏</td><td data-per="0.5" data-unit="汤匙"></td></tr>
+      <tr><td>热水</td><td data-per="250" data-unit="毫升"></td></tr>
+      <tr><td>八角</td><td>1 颗</td></tr>
+    </table>
+  </section>
+  <section>
+    <h2>做法</h2>
+    <ol>
+      <li>牛腩切 3 厘米见方，冷水下锅，煮开后撇沫，捞出用<mark>温水</mark>冲净。冷水一激，肉就紧了。</li>
+      <li>番茄去皮切块。一半先下锅，中火炒 8 分钟，炒到看不出块。</li>
+      <li>下洋葱和番茄膏，炒到油变红，再放牛腩翻匀。</li>
+      <li>加热水和八角，水要没过肉。煮开转小火，<mark>盖盖 70 分钟</mark>。</li>
+      <li>放剩下的番茄，再炖 20 分钟，出锅前加盐。</li>
+    </ol>
+  </section>
+  <aside><p><strong>隔夜更好吃。</strong>放凉后冷藏，第二天撇掉表面凝住的油，小火热透即可。</p></aside>
+</main>
+<script>
+  let people = 4;
+  const show = () => {
+    document.getElementById('people').textContent = `${people} 人份`;
+    for (const cell of document.querySelectorAll('[data-per]')) cell.textContent = `${Number((cell.dataset.per * people).toFixed(2))} ${cell.dataset.unit}`;
+  };
+  document.getElementById('less').addEventListener('click', () => { people = Math.max(1, people - 1); show(); });
+  document.getElementById('more').addEventListener('click', () => { people = Math.min(12, people + 1); show(); });
+  show();
+</script>
+</body>
+</html>

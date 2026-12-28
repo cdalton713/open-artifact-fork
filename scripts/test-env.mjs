@@ -33,6 +33,10 @@ process.env.OPEN_ARTIFACTS_PASEO ??= 'off';
 process.env.OPEN_ARTIFACTS_ORCA ??= 'off';
 // `OPEN_ARTIFACTS_APP_LINKS`: opening the agent apps installed here by their links (`claude://…`, `codex://…`).
 process.env.OPEN_ARTIFACTS_APP_LINKS ??= 'off';
+// `OPEN_ARTIFACTS_BROWSER`, `OPEN_ARTIFACTS_DESKTOP_LAUNCH`: no test opens a page in the browser of the person who runs
+// it, or starts their Desktop. Set, not defaulted: a test of opening sets them itself.
+process.env.OPEN_ARTIFACTS_BROWSER = 'none';
+process.env.OPEN_ARTIFACTS_DESKTOP_LAUNCH = 'off';
 // Tests never fetch release notes from the web unless a test sets its own source.
 process.env.OPEN_ARTIFACTS_RELEASE_NOTES ??= 'off';
 

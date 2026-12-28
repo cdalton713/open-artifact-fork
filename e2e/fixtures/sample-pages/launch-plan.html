@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My App 2.0 launch plan</title>
+<style>
+  :root { color-scheme: dark; --bg: #12131a; --row: #1b1d27; --line: #2e3140; --ink: #eceef6; --soft: #9ba1b8; --go: #7ee0a3; --wait: #f5c86a; --stop: #ff8d84; --bar: #6f8bff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 36px 20px 64px; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px 32px; margin-bottom: 28px; }
+  h1 { font-size: clamp(26px, 5vw, 36px); line-height: 1.15; margin: 0; letter-spacing: -.015em; }
+  header p { margin: 6px 0 0; color: var(--soft); }
+  .left { font: 600 15px ui-monospace, Menlo, Consolas, monospace; }
+  .left b { font-size: 34px; color: var(--go); }
+  h2 { font-size: 16px; margin: 32px 0 12px; }
+  .weeks { display: grid; grid-template-columns: 104px repeat(6, 1fr); gap: 8px 0; align-items: center; background: linear-gradient(var(--line), var(--line)) 104px 28px / calc(100% - 104px) 1px no-repeat; }
+  .weeks span { color: var(--soft); font-size: 13px; }
+  .weeks i { height: 20px; border-radius: 5px; background: var(--bar); }
+  .weeks i.done { background: var(--go); }
+  .weeks i.risk { background: var(--wait); }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; min-width: 560px; border-collapse: collapse; background: var(--row); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+  th { color: var(--soft); font-weight: 550; font-size: 13px; }
+  tr:last-child td { border-bottom: 0; }
+  button { font: 600 13px system-ui, sans-serif; border: 1px solid currentColor; background: none; border-radius: 6px; padding: 5px 10px; min-width: 92px; cursor: pointer; color: var(--soft); }
+  button[data-state="Done"] { color: var(--go); }
+  button[data-state="Waiting"] { color: var(--wait); }
+  button[data-state="Blocked"] { color: var(--stop); }
+  button:focus-visible { outline: 2px solid var(--bar); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>My App 2.0 launch plan</h1><p>Go or no-go on Thursday at 10:00. The list below is what decides it.</p></div>
+    <div class="left"><b id="done">0</b> of <span id="all">0</span> done</div>
+  </header>
+
+  <h2>Six weeks</h2>
+  <div class="weeks">
+    <span></span><span>W1</span><span>W2</span><span>W3</span><span>W4</span><span>W5</span><span>W6</span>
+    <span>Beta</span><i class="done" style="grid-column: 2 / span 3"></i><span style="grid-column: 5 / span 3"></span>
+    <span>Migration</span><i class="risk" style="grid-column: 3 / span 3"></i><span style="grid-column: 6 / span 2"></span>
+    <span>Store page</span><i style="grid-column: 5 / span 2"></i><span></span>
+    <span>Launch day</span><i style="grid-column: 7"></i>
+  </div>
+
+  <h2>Before Thursday</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>What</th><th>Who</th><th>Due</th><th>State</th></tr></thead>
+    <tbody>
+      <tr><td>Old accounts open in 2.0 without a new sign-in</td><td>Accounts</td><td>Mon</td><td><button type="button" data-state="Done">Done</button></td></tr>
+      <tr><td>Rollback tried on a copy of real data</td><td>Platform</td><td>Tue</td><td><button type="button" data-state="Waiting">Waiting</button></td></tr>
+      <tr><td>Store pictures in five languages</td><td>Design</td><td>Tue</td><td><button type="button" data-state="Done">Done</button></td></tr>
+      <tr><td>Status page text agreed with support</td><td>Support</td><td>Wed</td><td><button type="button" data-state="Waiting">Waiting</button></td></tr>
+      <tr><td>Crash rate under 0.3% for three days</td><td>Platform</td><td>Wed</td><td><button type="button" data-state="Blocked">Blocked</button></td></tr>
+    </tbody>
+  </table></div>
+</main>
+<script>
+  const states = ['Waiting', 'Blocked', 'Done'];
+  const buttons = [...document.querySelectorAll('tbody button')];
+  const count = () => {
+    document.getElementById('done').textContent = buttons.filter(button => button.dataset.state === 'Done').length;
+    document.getElementById('all').textContent = buttons.length;
+  };
+  for (const button of buttons) button.addEventListener('click', () => {
+    button.dataset.state = button.textContent = states[(states.indexOf(button.dataset.state) + 1) % states.length];
+    count();
+  });
+  count();
+</script>
+</body>
+</html>

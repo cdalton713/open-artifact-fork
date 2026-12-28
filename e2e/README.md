@@ -46,6 +46,10 @@ It points `OPEN_ARTIFACTS_HOME_WORKSPACE` at a temporary folder: an artifact a s
 
 No suite meets the agent apps installed or running on your machine. `lib/target.mjs` points `OPEN_ARTIFACTS_APP_HOME` at an empty temporary folder. That is the folder `~/` stands for in a profile's `nudge` and `start`, where the daemon looks for an app's program and the files the app writes while it runs (Antigravity's hub file under `~/.gemini`), so a suite's daemon never offers "New session in Antigravity", nor starts or wakes a session there, beside the app the suite connects itself. It also sets `OPEN_ARTIFACTS_PASEO` and `OPEN_ARTIFACTS_ORCA` to `off`, so the daemon does not look for Paseo's or Orca's command line either. A suite that needs an app gives its daemon a stand-in: an app home of its own, or the variable pointed at a script.
 
+No suite opens anything on your screen: no tab in your browser, no app. The pages a suite looks at are in the headless Chrome it starts and closes itself. `lib/target.mjs` imports `lib/no-browser.mjs`, which always sets `OPEN_ARTIFACTS_BROWSER=none` and `OPEN_ARTIFACTS_DESKTOP_LAUNCH=off`, and puts `lib/opener/` first on `PATH`: its `open` and `xdg-open` open nothing and write down what they were asked to open. When something did ask, the suite fails as it ends, although its cases passed, and names the link (`e2e: this suite would have opened on the screen of the person running it`): a path of the product does not heed the variable. (On Windows the opener is part of `cmd`, so there the variable alone holds.) A suite that gives a process an environment of its own, rather than this process's, adds `quietEnv` to it and `OPENER_DIR` before the system's folders on its `PATH`.
+
+An artifact that only has to be there is one of the pages in `fixtures/sample-pages/` (`lib/sample-pages.mjs`): a trip, a recipe in Chinese, a launch plan, field notes, a garden, a workshop, a reading log, each with its own look and something to press, and nothing asked for outside itself. `writeNoteType(types, name)` writes a static user type `note` that starts as one of them, for a suite that needs no type server; `samplePage(name)` is its HTML. Suites use different ones. A new page is a file there and its line in `PRESS` in `sample-pages.test.mjs`.
+
 When Chrome stops a frame's renderer (Chrome shows the frame as gone and the page around it carries on), the harness says so: the page gets a `renderer crashed: <frame>` problem, and a `waitFor` that times out or an `inFrame` that finds no framed page fails with that line, not with a plain timeout. Nothing is retried. Chrome keeps the crash's minidump in its own Crashpad folder (`~/Library/Application Support/Google/Chrome/Crashpad/completed` on a Mac).
 
 The harness asks its questions (`waitFor`, `evaluateAll`, `load`'s `ready`) in a tab's page and frames only, never in a worker: workers are attached so their errors and exits are seen, and that is all. Chrome 157 stops the renderer when `location` is read in a module worker whose script has not all arrived, and the suites' questions start with `location.hostname…`. That was the `renderer crashed: iframe …/whiteboard/…` the Cloudflare suites showed on about one first load in four (the whiteboard starts its `whiteboard-looks` worker while the test waits for the board). `browser-lib.test.mjs` holds the case.
@@ -1063,7 +1067,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - (a) The ZIP has no problem by `grokBotZipProblems`, holds six files, and its SKILL.md gives one command line (npx, this version, `--harness grok-bot --session-env CURSOR_CONVERSATION_ID`) and no launcher path. `dist/plugins/open-artifacts-grok-bot.zip` is checked too when it is there.
 - (b) The first command, as SKILL.md writes it: npx downloads this version, the types answer, and the daemon it starts outlives the command; the second finds the same daemon and downloads nothing.
 - (c) `quickstart` gives the same command line in its steps, with Grok Bot's rules.
-- (d) An artifact made from the home folder (its JSON from `--file`) goes in the Open Artifacts folder, in the folder named after the home folder, with nothing else left in the home folder, owned by `grok-bot:<CURSOR_CONVERSATION_ID>`; `open <its url> --browser`, the command the rules join to the first write, answers with its page's address; another chat's `list` shows that owner and `mine: false`. With no chat id one is still made.
+- (d) An artifact made from the home folder (its JSON from `--file`) goes in the Open Artifacts folder, in the folder named after the home folder, with nothing else left in the home folder, owned by `grok-bot:<CURSOR_CONVERSATION_ID>`; `open <its url> --browser`, the command the rules join to the first write, answers with its page's address and, `OPEN_ARTIFACTS_BROWSER` being `none`, opens nothing and says so; another chat's `list` shows that owner and `mine: false`. With no chat id one is still made.
 - (e) `remote add` is refused as in an agent session, with Grok Bot's own variable and without it (`--harness` alone).
 - The profile, `cli`, the ZIP's checks and the plugin the build writes are unit tests in `packages/daemon/test/grok-bot-package.test.ts`; the options before the command in `packages/daemon/test/leading-harness.test.ts` and `launcher.test.ts`.
 
@@ -1113,6 +1117,18 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - (d) A type change (the manifest touched, `builtin/.changed` written) stops the docs server through its `SIGTERM` handler (`--- exit 0` in its log); the next call starts a new thread.
 - (e) `SIGTERM` to the daemon: it waits for its threads and exits 0, `daemon.log` has `daemon <version> stopped (SIGTERM)` once, every server log ends with `--- exit 0`, `daemon.json` and the lock are gone, the ports refuse connections and no process is left.
 - Not covered here: a real Electron utility process (it was checked by hand, see `docs/integrating/runtime.md` and `examples/harness-electron/README.md`, the stop on quit included) and the other six built-in types in threads.
+
+**Nothing opens on the person's screen** (`quiet.test.mjs`, no browser; skipped, and says why, on Windows or before `npm run build`)
+
+- The system's opener is stood in for (`lib/opener/`), and each case has a daemon of its own. Three things open a page in the computer's browser: `Artifact {action: "open"}` for an app whose profile does (claude-code), the launcher's `open <url> --browser` for one with no profile, and a type's `cli.mjs open <folder> --browser`.
+- (a) With `OPEN_ARTIFACTS_BROWSER` unset, the opener is asked for exactly the three pages, and the first two answer `opened: true`.
+- (b) With `none` it is asked for nothing, and they answer `opened: false` with the link and what to do with it.
+- (c) A suite that opens something ends with exit code 1 and names the link, although its case passed; the same suite without it ends with 0.
+- The launcher alone, with each value of the variable and with no screen, is a unit test in `packages/daemon/test/launcher.test.ts`.
+
+**The sample pages** (`sample-pages.test.mjs`, in Chrome; skipped, and says why, with `--no-browser`)
+
+- Each page of `fixtures/sample-pages/`: a title no other has, one heading, nothing off the side at 375 and 1280 pixels, no request outside itself, no problem in the page, and a real click on what it has to press changes what it says. `OA_E2E_SHOTS=<folder>` saves a picture of each.
 
 **Where new artifacts go** (`artifacts-location.test.mjs`; (i) in Chrome)
 

@@ -28,6 +28,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
+import { writeNoteType } from './lib/sample-pages.mjs';
 import { browserOff, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
@@ -101,11 +102,8 @@ describe('where new artifacts go: the Open Artifacts folder, the workspace, and 
     ctx.userHome = path.join(root, 'user-home');
     ctx.openArtifacts = path.join(ctx.userHome, 'OpenArtifacts');
     const types = path.join(root, 'types');
-    const note = path.join(types, 'note');
-    fs.mkdirSync(note, { recursive: true });
     fs.mkdirSync(ctx.userHome);
-    fs.writeFileSync(path.join(note, 'artifact-type.json'), JSON.stringify({ name: 'Note', description: 'A one-page note as a local HTML file.', when: 'The person wants a short note.' }));
-    fs.writeFileSync(path.join(note, 'index.html'), '<!doctype html><meta charset="utf-8"><title>note</title><h1>A note</h1>\n');
+    writeNoteType(types, 'trip');
 
     ctx.port = await freePort();
     ctx.env = {

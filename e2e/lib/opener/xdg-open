@@ -1,0 +1,3 @@
+#!/bin/sh
+# The same on Linux: see `open` beside this file.
+exec "$(dirname "$0")/open" "$@"

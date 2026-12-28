@@ -5,9 +5,9 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 
 const launcher = resolve(import.meta.dirname, '..', '..', '..', 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs');
@@ -145,6 +145,36 @@ test('launcher: `open` works after them too', () => {
     encoding: 'utf8',
   });
   assert.deepEqual(JSON.parse(out), { harness: 'grok-bot', session: 'chat-1', plugin: null });
+});
+
+test('launcher: `open --browser` opens nothing where OPEN_ARTIFACTS_BROWSER turns opening off, and says so', async () => {
+  // A daemon that shows the page nowhere itself, and stand-ins for the system's opener that write down what they open.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'oa-launcher-open-')));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const name of ['scripts', 'vendor', 'bin']) mkdirSync(join(dir, name));
+  copyFileSync(launcher, join(dir, 'scripts', 'open-artifacts.mjs'));
+  const view = 'http://127.0.0.1:4800/a/art_1';
+  const next = 'Give the person this link to open it in a browser.';
+  writeFileSync(join(dir, 'vendor', 'open-artifacts.mjs'), `process.stdout.write(${JSON.stringify(JSON.stringify({ opened: false, view_url: view, next }))});\n`);
+  const log = join(dir, 'opened.log');
+  for (const name of ['open', 'xdg-open']) writeFileSync(join(dir, 'bin', name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 });
+  const open = (vars: Record<string, string>, ...flags: string[]) =>
+    JSON.parse(
+      execFileSync(process.execPath, [join(dir, 'scripts', 'open-artifacts.mjs'), 'open', 'art_1', ...flags], {
+        env: { PATH: [join(dir, 'bin'), process.env.PATH ?? ''].join(delimiter), OPEN_ARTIFACTS_HOME: home, DISPLAY: ':0', ...vars },
+        encoding: 'utf8',
+      }),
+    );
+  const shut = { opened: false, view_url: view, next };
+  for (const value of ['none', 'off', '0', 'False', ' none ']) assert.deepEqual(open({ OPEN_ARTIFACTS_BROWSER: value }, '--browser'), shut, value);
+  // Not on Windows from here: `start` is part of cmd, so nothing can stand in for it.
+  if (process.platform === 'win32') return;
+  if (process.platform !== 'darwin') assert.deepEqual(open({ DISPLAY: '' }, '--browser'), shut, 'no screen');
+  assert.deepEqual(open({}), shut, 'not asked to');
+  // Last, so its line would come after any the calls above had written.
+  assert.deepEqual(open({}, '--browser'), { opened: true, view_url: view, opened_in: 'system browser' });
+  for (let i = 0; i < 100 && !existsSync(log); i++) await new Promise((done) => setTimeout(done, 50));
+  assert.equal(readFileSync(log, 'utf8'), `${view}\n`);
 });
 
 test('launcher: names the plugin it came in, whose folder is never the workspace', () => {

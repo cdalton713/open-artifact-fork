@@ -33,6 +33,7 @@ import { after, before, describe, it } from 'node:test';
 import { MINIMAX_HOOK_VARIABLES, MINIMAX_MANIFEST, miniMaxPluginProblems } from '../packages/daemon/src/minimax-package.ts';
 import { run } from './lib/cli.mjs';
 import { alive, until } from './lib/http.mjs';
+import { quietEnv } from './lib/no-browser.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 300000 };
@@ -155,6 +156,8 @@ describe('MiniMax Code plugin: loaded, its hooks and its MCP server run as MiniM
     for (const name of MINIMAX_HOOK_VARIABLES) if (process.env[name] !== undefined) base[name] = process.env[name];
     Object.assign(base, { HOME: ctx.userHome, USERPROFILE: ctx.userHome, PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ''}` });
     for (const name of Object.keys(base)) if (/^(MINIMAX|CLAUDE|CODEX)_|^PLUGIN_/.test(name)) delete base[name];
+    // Not MiniMax's: this profile opens pages in the computer's browser, and no suite does that.
+    Object.assign(base, quietEnv);
     // A hook runs from a read-only copy of the plugin MiniMax keeps by its content (`<data>/v2/plugin-hook-cache/`),
     // with a data folder of its own: that, and the copy's and the session's folders.
     ctx.hookRoot = path.join(ctx.userHome, '.minimax', 'v2', 'plugin-hook-cache', 'sha256-tree-v1-e2e');

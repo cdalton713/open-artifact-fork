@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { quietEnv } from './no-browser.mjs';
 
 /**
  * The environment the CLI sees: none of node:test's own variables, no daemon (OPEN_ARTIFACTS_*, or OPEN_ARTIFACT_*, their
  * names before 0.23, which the CLI still reads), no design systems from this machine, and the state folder and HOME the
- * suite gave it.
+ * suite gave it. What keeps pages off the person's screen stays (no-browser.mjs).
  */
 function childEnv(base, extra = {}) {
   const env = { ...process.env, ...base, ...extra };
@@ -15,7 +16,7 @@ function childEnv(base, extra = {}) {
   delete env.NODE_OPTIONS;
   delete env.OPEN_ARTIFACTS_DESIGN_SYSTEMS;
   delete env.OPEN_ARTIFACTS_ASSETS;
-  for (const key of Object.keys(env)) if (/^OPEN_ARTIFACTS?_/.test(key) && !(key in base) && !(key in extra)) delete env[key];
+  for (const key of Object.keys(env)) if (/^OPEN_ARTIFACTS?_/.test(key) && !(key in base) && !(key in extra) && !(key in quietEnv)) delete env[key];
   return env;
 }
 

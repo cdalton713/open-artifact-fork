@@ -1688,7 +1688,9 @@ when its controller is released, another replaces it or the page reloads.
   `app.desktopWindowStatus` `available`/`blocked`; a known answer holds 10 minutes, none 30 s, and the hook route reads
   it as soon as a hook names a pane, so a server with a screen is told apart from the app),
   `DaemonOptions.openInOrca` (default `openPageInOrca`; `null` never) gets the session's `workspace` and the
-  `view_url`. Nothing runs when `OPEN_ARTIFACTS_BROWSER` is `none`/`off`/`0`/`false`, for an address that is not
+  `view_url`. Nothing runs when `OPEN_ARTIFACTS_BROWSER` is `none`/`off`/`0`/`false` (`browserOff` in `packages/protocol`,
+  which every opener of ours asks: `systemBrowse`, the type servers' `open --browser` and, in its own words, the
+  launcher's), for an address that is not
   http(s), a workspace that is not an absolute folder, or no command line (`hostProgram('orca')`). It runs Orca's
   command line without a shell, in the workspace, with `ORCA_CLI_CWD`, `ORCA_WORKTREE_ID`, `ORCA_WORKSPACE_ID`,
   `ORCA_TERMINAL_HANDLE`, `ORCA_PANE_KEY`, `ORCA_TAB_ID` and `ORCA_ENVIRONMENT` left out of its environment (the daemon

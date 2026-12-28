@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for the system's opener while the e2e suites run (see e2e/lib/no-browser.mjs): it opens nothing, and writes
+# what it was asked to open to $OA_E2E_OPENED, one line a call.
+[ -n "$OA_E2E_OPENED" ] && printf '%s\n' "$*" >> "$OA_E2E_OPENED"
+exit 0

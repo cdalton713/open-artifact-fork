@@ -207,6 +207,12 @@ absolute path or on `PATH` (Codex's `nudge`) is not looked for under it. `helper
 the preload when running a daemon test file by hand. `session-starter.test.ts` checks that the variable hides an app
 running in the person's home.
 
+No test opens anything on the screen of the person who runs it. `scripts/test-env.mjs` and `e2e/lib/no-browser.mjs`
+(which `e2e/lib/target.mjs` imports) always set `OPEN_ARTIFACTS_BROWSER=none` and `OPEN_ARTIFACTS_DESKTOP_LAUNCH=off`;
+a test of opening sets them itself, with a stand-in for the opener. The e2e suites also have stand-ins for `open` and
+`xdg-open` first on `PATH`: a suite in which something asks to open a page all the same fails and names the link (see
+`e2e/README.md`).
+
 `scripts/test-env.mjs` also sets `OPEN_ARTIFACTS_PASEO`, `OPEN_ARTIFACTS_ORCA`, `OPEN_ARTIFACTS_APP_LINKS` (the apps
 opened by their links: `app-links.ts`) and `OPEN_ARTIFACTS_RELEASE_NOTES` to `off` unless they are set, and so does `e2e/lib/target.mjs` (`helpers.ts` always sets Paseo and Orca): a
 daemon under test does not look for the command lines of Paseo and Orca, apps that host several agents, so it never

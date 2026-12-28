@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workshop: from sketch to page</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: #111; font: 17px/1.5 "Helvetica Neue", Arial, system-ui, sans-serif; }
+  main { display: grid; grid-template-columns: minmax(240px, 340px) 1fr; min-height: 100vh; }
+  .side { background: #2436d9; color: #fff; padding: 40px 28px; }
+  h1 { font-size: clamp(34px, 5vw, 52px); line-height: 1; letter-spacing: -.03em; margin: 0 0 24px; }
+  .side p { margin: 0 0 12px; }
+  .side label { display: block; margin-top: 28px; font-weight: 600; }
+  .side input { width: 100%; accent-color: #ffd84d; margin: 10px 0 4px; }
+  .agenda { padding: 40px 28px 56px; }
+  details { border-bottom: 2px solid #111; }
+  details:first-of-type { border-top: 2px solid #111; }
+  summary { display: grid; grid-template-columns: 74px 1fr auto; gap: 14px; align-items: baseline; padding: 14px 0; cursor: pointer; list-style: none; font-size: 20px; font-weight: 700; }
+  summary::-webkit-details-marker { display: none; }
+  summary:focus-visible { outline: 3px solid #2436d9; outline-offset: 2px; }
+  summary time, summary span { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  summary span { color: #555; }
+  details p, details ul { margin: 0 0 16px 88px; max-width: 56ch; }
+  details ul { padding-left: 1.1em; }
+  code { font: 15px ui-monospace, Menlo, Consolas, monospace; background: #eef0ff; padding: 1px 5px; border-radius: 4px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } details p, details ul { margin-left: 0; } summary { grid-template-columns: 58px 1fr auto; font-size: 18px; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="side">
+    <h1>From sketch to page</h1>
+    <p>A half-day workshop for twelve people who can draw a box and have never shipped one.</p>
+    <p>Room 4, second floor. Laptops charged.</p>
+    <label for="start">Start time</label>
+    <input id="start" type="range" min="8" max="14" step="0.5" value="9">
+    <output id="ends"></output>
+  </div>
+  <div class="agenda">
+    <details open data-min="20"><summary><time></time>Hello, and one drawing each<span>20 min</span></summary><p>Everyone draws the page they open first in the morning, from memory. No talking about it yet.</p></details>
+    <details data-min="50"><summary><time></time>Boxes, then words<span>50 min</span></summary><ul><li>Swap drawings with the person on your left.</li><li>Write the words that go in each box. Real ones.</li><li>Cross out one box in three.</li></ul></details>
+    <details data-min="15"><summary><time></time>Break<span>15 min</span></summary><p>Coffee is downstairs. The lift is slow, so take the stairs.</p></details>
+    <details data-min="75"><summary><time></time>Build it<span>75 min</span></summary><p>One file, <code>index.html</code>. Start with a <code>&lt;main&gt;</code> and a heading, and look at it after every change.</p></details>
+    <details data-min="30"><summary><time></time>Show and leave<span>30 min</span></summary><p>Two minutes each. Say what you cut, not what you kept.</p></details>
+  </div>
+</main>
+<script>
+  const clock = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  const start = document.getElementById('start');
+  const lay = () => {
+    let at = start.value * 60;
+    for (const part of document.querySelectorAll('details')) {
+      part.querySelector('time').textContent = clock(at);
+      at += Number(part.dataset.min);
+    }
+    document.getElementById('ends').textContent = `${clock(start.value * 60)} to ${clock(at)}`;
+  };
+  start.addEventListener('input', lay);
+  lay();
+</script>
+</body>
+</html>

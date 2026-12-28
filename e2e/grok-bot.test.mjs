@@ -28,6 +28,8 @@ import { GROK_BOT_LIMITS, GROK_BOT_ZIP_NAME, grokBotZipProblems, writeGrokBotZip
 import { unpackEntrySync, zipEntries } from '../packages/server-sdk/src/zip.ts';
 import { alive, until } from './lib/http.mjs';
 import { freePort, packRuntime, startRegistry } from './lib/npm-registry.mjs';
+import { OPENER_DIR } from './lib/no-browser.mjs';
+import { writeNoteType } from './lib/sample-pages.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 300000 };
@@ -88,9 +90,7 @@ describe('Grok Bot plugin: the ZIP, and its command line through npx', { skip },
     fs.mkdirSync(ctx.userHome, { recursive: true });
     // A static user type, so making an artifact needs no type server.
     const types = path.join(root, 'types');
-    fs.mkdirSync(path.join(types, 'note'), { recursive: true });
-    fs.writeFileSync(path.join(types, 'note', 'artifact-type.json'), JSON.stringify({ name: 'Note', description: 'A one-page note as a local HTML file.', when: 'The person wants a short note.' }));
-    fs.writeFileSync(path.join(types, 'note', 'index.html'), '<!doctype html><meta charset="utf-8"><title>note</title><h1>A note</h1>\n');
+    writeNoteType(types, 'launch-plan');
 
     ctx.zip = path.join(root, GROK_BOT_ZIP_NAME);
     await writeGrokBotZip(BUILT, ctx.zip);
@@ -103,7 +103,7 @@ describe('Grok Bot plugin: the ZIP, and its command line through npx', { skip },
     ctx.env = {
       ...env,
       HOME: ctx.userHome,
-      PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter),
+      PATH: [path.dirname(process.execPath), OPENER_DIR, '/usr/bin', '/bin'].join(path.delimiter),
       npm_config_registry: ctx.registry.url,
       npm_config_cache: path.join(root, 'npm-cache'),
       npm_config_update_notifier: 'false',
@@ -184,7 +184,8 @@ describe('Grok Bot plugin: the ZIP, and its command line through npx', { skip },
     // What the rules join at the end of the first write: the artifact's address, not its page's.
     const shown = await shell(`${COMMAND} open ${made.url} --browser`);
     assert.equal(shown.code, 0, shown.stderr);
-    assert.equal(shown.json.view_url, made.view_url);
+    // OPEN_ARTIFACTS_BROWSER is `none` here: no tab opens in the browser of the person at this computer, and it says so.
+    assert.deepEqual(shown.json, { opened: false, view_url: made.view_url, next: 'Give the person this link to open it in a browser.' });
     const mine = (await artifact({ action: 'list' })).artifacts.find(a => a.url === made.url);
     assert.deepEqual([mine?.owner, mine?.mine], ['grok-bot:chat-e2e-1', true]);
     const other = (await artifact({ action: 'list' }, { CURSOR_CONVERSATION_ID: 'chat-e2e-2' })).artifacts.find(a => a.url === made.url);

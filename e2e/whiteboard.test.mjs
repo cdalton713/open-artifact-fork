@@ -7379,7 +7379,11 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       assert.ok(await p.evaluate(all), `select all did not take every item: ${await p.evaluate(`JSON.stringify(${bench}.state().selection)`)}, focus on ${await p.evaluate('document.activeElement?.outerHTML.slice(0, 120)')}`);
       await p.press('c', { ...mod, commands: ['copy'] });
     };
-    /** The clipboard's flavors, and its HTML, read once a PNG is among them or after `ms`. */
+    /**
+     * The clipboard's flavors, and its HTML, read once a PNG is among them or after `ms`. A copy is written twice: its
+     * words at once, then the words with the picture. A read the second write falls into fails ("Clipboard data has
+     * changed") and is made again.
+     */
     const clipboardAfter = async (p, ms) => {
       const read = `navigator.clipboard.read().then(async items => {
         const types = items.flatMap(item => item.types);
@@ -7389,12 +7393,17 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
         const text = items.find(item => item.types.includes('text/plain'));
         return { types, html: html ? await (await html.getType('text/html')).text() : '', text: text ? await (await text.getType('text/plain')).text() : '', size };
       })`;
+      const look = () => p.evaluate(read).catch(error => {
+        if (/Clipboard data has changed/.test(error.message)) return null;
+        throw error;
+      });
       const until = Date.now() + ms;
-      let seen = await p.evaluate(read);
-      while (!seen.types.includes('image/png') && Date.now() < until) {
+      let seen = await look();
+      while (!seen?.types.includes('image/png') && Date.now() < until) {
         await new Promise(resolve => setTimeout(resolve, 150));
-        seen = await p.evaluate(read);
+        seen = await look();
       }
+      assert.ok(seen, `the clipboard still changed after ${ms} ms`);
       return seen;
     };
 

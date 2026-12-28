@@ -83,6 +83,7 @@ import { unpackEntrySync, zipEntries } from '../packages/server-sdk/src/zip.ts';
 import { run } from './lib/cli.mjs';
 import { approveDbxSignIn, clickKimiInstall, readDbxState } from './lib/fake-agent-apps.mjs';
 import { freePort } from './lib/npm-registry.mjs';
+import { OPENER_DIR, quietEnv } from './lib/no-browser.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
@@ -175,7 +176,8 @@ describe('open-artifacts agents', { skip }, () => {
     // Only what the suite gives: no agent session, no real home, no login shell, no /Applications.
     env = {
       HOME: home,
-      PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter),
+      PATH: [bin, path.dirname(process.execPath), OPENER_DIR, '/usr/bin', '/bin'].join(path.delimiter),
+      ...quietEnv,
       TMPDIR: process.env.TMPDIR ?? '/tmp',
       OPEN_ARTIFACTS_HOME: oaHome,
       OPEN_ARTIFACTS_PORT: '47391',
