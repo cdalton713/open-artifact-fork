@@ -4146,6 +4146,42 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       }
     });
 
+    // 0.40.1 read the window's width without its scrollbar, so one showing on the window counted as a turn, which put
+    // the place read before back over whatever else had just scrolled the doc (the website's Docs replay ended there).
+    it('leaves the doc where it was put when a scrollbar shows on the window', T, async () => {
+      const root = path.join(tmpDir('docs-scrollbar'), 'scrollbar');
+      await ctx.cli.json(['create', root, JSON.stringify({ name: 'Handbook', doc: { markdown: LONG } })]);
+      const { url } = await ctx.cli.json(['open', root, '--json']);
+      const browser = await launch();
+      const at = `Math.round(document.querySelector('[data-doc-scroll]').scrollTop)`;
+      try {
+        const page = await browser.load(url, { ready: textIn('Intro paragraph 1.'), ignore: [/\/favicon\.ico$/] });
+        // Where a person reads: their own hand moves the place kept.
+        await look(page, `(() => {
+          const pane = document.querySelector('[data-doc-scroll]');
+          pane.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+          pane.scrollTop = 600;
+        })()`);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        // The app scrolls elsewhere as something below the window gives the window a scrollbar.
+        const bar = await look(page, `(() => {
+          document.documentElement.style.overflowY = 'scroll';
+          document.querySelector('[data-doc-scroll]').scrollTop = 1200;
+          return innerWidth - document.documentElement.clientWidth;
+        })()`);
+        assert.ok(bar > 0, 'this browser draws no scrollbar, so nothing is tested');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        assert.equal(await look(page, at), 1200, 'the scrollbar put the place read before back');
+        await look(page, `void (document.documentElement.style.overflowY = '')`);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        assert.equal(await look(page, at), 1200, 'the scrollbar going put the place read before back');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+
     // GitHub issue #220: a phone had no way to turn Viewing on, so a doc could only be read with its text open to a stray tap.
     it('a phone picks the mode at the foot of the page, and reads by the outline in Viewing', T, async () => {
       const { root, url } = await book('viewing-phone');

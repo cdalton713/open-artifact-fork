@@ -487,6 +487,11 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - The second page shows the first person's caret at the end of the words they just suggested, before it takes some of them out. Before, the server could put an earlier place back while it wrote what the owner has on screen, and the caret stayed inside the words until they moved it. `packages/type-server/test/server.test.ts` holds that write back and checks the place that is kept.
 
+**Docs: where a doc is read** (`docs.test.mjs`, the "unfolded, folded and turned" and "a scrollbar shows on the window" cases, Chrome only)
+
+- On a phone that unfolds, folds and turns, in Editing and in Viewing, the words at the top of the window stay the same ones (issue #220).
+- On a desktop, the window gets a scrollbar while something else scrolls the doc: the doc stays where it was put, also when the scrollbar goes. 0.40.1 read the window's width without its scrollbar, took this for a turn and put the place read before back.
+
 **Docs: a link the page may not open** (`docs.test.mjs`, one case, Chrome only)
 
 - An agent's `update` writes `[the bad one](javascript:…)` and `[the good one](https://example.com/a)`; the stored doc keeps both addresses (`read --markdown`). The editor draws the first as an `<a>` with no `href` and the second with its address, and no link on the page starts with `javascript`. Before the fix for PR #36, the editor and its read-only views (a version, a deleted tab) drew any stored address as the link's `href`.

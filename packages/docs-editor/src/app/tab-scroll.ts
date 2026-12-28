@@ -72,7 +72,8 @@ function topOf(scroller: HTMLElement, place: readonly Anchor[]): number | null {
   return null;
 }
 
-const windowWidth = () => document.documentElement.clientWidth;
+/** With its scrollbar: one that shows or goes on the window narrows the text a little, but the screen is the same. */
+const windowWidth = () => window.innerWidth;
 
 /**
  * Safari (27.2) holds on to the scroll position it had through a change of the window's size: it sets it again at every
