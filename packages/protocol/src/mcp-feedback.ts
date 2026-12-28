@@ -94,7 +94,7 @@ export function feedbackPayloadSchema(options: { session: boolean; root: boolean
         required: ['kind'],
         properties: { kind: { type: 'string', enum: ['owner', 'collaborator', 'system'] }, name: { type: 'string' }, role: { type: 'string' } },
       },
-      summary: { type: 'string', description: 'One line, at most 120 characters.' },
+      summary: { type: 'string', description: "One line, at most 120 characters: the words the person wrote, else the button they pressed, else the artifact's title." },
       text: { type: 'string', description: 'The whole message to the agent, as a tool result would carry it.' },
       threads: {
         type: 'array',

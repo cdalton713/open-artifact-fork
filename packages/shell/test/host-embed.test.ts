@@ -36,6 +36,14 @@ describe('host handshake', () => {
     assert.equal(hostOf('host_hello', 'app://host', true), null);
   });
 
+  it('takes the language the host says, and none that is not a language', () => {
+    assert.equal(hostOf(hello({ language: 'zh-Hans' }), 'app://host', true)!.language, 'zh-Hans');
+    assert.equal(hostOf(hello({ language: 'pt_BR' }), 'app://host', false)!.language, 'pt-BR');
+    for (const no of [undefined, '', 7, 'x', 'zh Hans', '<b>', 'en-'.repeat(20)]) assert.equal(hostOf(hello({ language: no }), 'app://host', true)!.language, null, String(no));
+    assert.equal(homeHostOf(hello({ language: 'ja' }), 'app://host', true)!.language, 'ja');
+    assert.equal(homeHostOf(hello(), 'app://host', true)!.language, null);
+  });
+
   it('takes the host\'s sidebar, shown or hidden, and passes the page\'s ask to show or hide it', () => {
     assert.equal(hostOf(hello({ sidebar: false }), 'app://host', true)!.sidebar, false);
     assert.equal(hostOf(hello({ sidebar: true }), 'app://host', false)!.sidebar, true);
@@ -98,6 +106,8 @@ describe('host handshake', () => {
     assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1#page=Old', '#page=Sheet2'), 'http://127.0.0.1:4800/a/art_1#page=Sheet2', 'the place the page reported wins');
     assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1#page=Sheet2', null), 'http://127.0.0.1:4800/a/art_1#page=Sheet2', 'else the address keeps its own');
     assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1?oa_view=t1&x=1', '#slide=3'), 'http://127.0.0.1:4800/a/art_1?x=1#slide=3', 'the one-time ticket stays out');
+    assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1?lang=zh-Hans&x=1', null, true), 'http://127.0.0.1:4800/a/art_1?x=1', 'the app said its language for its own view');
+    assert.equal(browserAddress('http://127.0.0.1:4800/a/art_1?lang=zh-Hans', null), 'http://127.0.0.1:4800/a/art_1?lang=zh-Hans', 'the person’s own address stays as it is');
   });
 
   it('a top-level view host is the adapter itself: declared', () => {
@@ -183,7 +193,7 @@ describe('home page host', () => {
 
   it('reads host_hello with its library filter and artifacts cap', () => {
     const host = homeHostOf({ openArtifacts: 'host_hello', caps: { artifacts: true, sessions: true }, harness: 'myagent', library: { harness: 'myagent', workspace: '/w/proj', bad: 1 } }, 'app://host', true)!;
-    assert.deepEqual(host, { origin: 'app://host', caps: { sessions: true, artifacts: true }, harness: 'myagent', agentName: null, declared: true, library: { harness: 'myagent', workspace: '/w/proj' } });
+    assert.deepEqual(host, { origin: 'app://host', caps: { sessions: true, artifacts: true }, harness: 'myagent', agentName: null, declared: true, library: { harness: 'myagent', workspace: '/w/proj' }, language: null });
   });
 
   it('lists only the harness and workspace the host asked for', () => {

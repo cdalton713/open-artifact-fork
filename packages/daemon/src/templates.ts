@@ -34,6 +34,7 @@ import {
   type StartValues,
   TEMPLATE_LIMITS,
   templateI18nOf,
+  templateNamesOf,
   type TypeView,
 } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
@@ -384,12 +385,14 @@ export function laterTemplateText(types: Pick<TypeRegistry, 'list'>, record: Pic
 
 /**
  * What the lists show of an artifact made with a template ({@link ArtifactView}'s `template` and `restricted`): the
- * template it recorded, its name and whether one of its uid is here now; and a page's restriction.
+ * template it recorded, its name (and its names in other languages) and whether one of its uid is here now; and a
+ * page's restriction.
  */
 export function templateViewFields(types: Pick<TypeRegistry, 'list'>, record: Pick<ArtifactRecord, 'template' | 'restricted' | 'owner'>): Pick<ArtifactView, 'template' | 'restricted'> {
   const here = record.template ? templateOf(types, record.template, record.owner?.workspace ?? null) : null;
+  const names = here ? templateNamesOf(here.i18n) : {};
   return {
-    ...(record.template ? { template: { ...record.template, name: here?.name ?? null, installed: !!here } } : {}),
+    ...(record.template ? { template: { ...record.template, name: here?.name ?? null, ...(Object.keys(names).length ? { names } : {}), installed: !!here } } : {}),
     ...(record.restricted ? { restricted: record.restricted } : {}),
   };
 }

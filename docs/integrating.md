@@ -395,12 +395,18 @@ From [`examples/harness-node/artifacts.mjs`](../examples/harness-node/artifacts.
 keyed by the `open-artifacts://` link:
 
 ```js
-export function cardOf(report) {
+export function cardOf(report, language = 'en') {
   if (report.change === 'removed') return null;
   const { artifact } = report;
-  return { url: artifact.url, title: artifact.title, type: artifact.type, thumbnail: artifact.thumbnail, updatedAt: artifact.updatedAt };
+  const madeWith = artifact.template && templateNameIn(artifact.template, language);
+  return { url: artifact.url, title: artifact.title, type: artifact.type, madeWith, thumbnail: artifact.thumbnail, updatedAt: artifact.updatedAt };
 }
 ```
+
+`artifact.typeTitle` is the type's name in English, and `artifact.template` the template it was made with (`null` for
+none): `templateNameIn(template, language)` from the kit gives its name in the language your app shows, when the
+template has one, so a card can say "播客精华" and not "Doc". An older daemon sends no other languages: the name is then
+the template's own.
 
 `on('artifact')` reports each artifact that is `created`, `updated` or `removed` in the library, with who changed it and
 which files. `session` and `workspace` are set when one of your harness's sessions owns it; a `removed` report carries

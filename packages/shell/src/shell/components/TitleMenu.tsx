@@ -39,11 +39,12 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { templateNameIn } from '@openartifactsai/protocol';
 import { ConfirmDialog, Menu, MenuItem, MenuLabel, MenuSeparator, MenuSubmenu, TextInput, cn, isComposingKey } from '@openartifactsai/ui';
 import { hasPermissions, openDevicePanel } from '../device-shell.ts';
 import { ago, bytesText } from '../../lib/format.ts';
 import { goToSite } from '../../lib/portal.ts';
-import { t } from '../../lib/i18n.ts';
+import { locale, t } from '../../lib/i18n.ts';
 import { command, openExternal, openInBrowser, reloadPage, runAction } from '../bridge.ts';
 import {
   copyShellLink,
@@ -328,7 +329,7 @@ export function TitleMenu() {
           <MenuLabel>
             <span data-testid="made-with-template" className="flex max-w-72 items-start gap-2 [overflow-wrap:anywhere]">
               <LayoutTemplate className="mt-0.5 size-3.5 shrink-0" />
-              {t(artifact.template.installed ? 'madeWithTemplate' : 'madeWithTemplateGone', { name: artifact.template.name || artifact.template.slug })}
+              {t(artifact.template.installed ? 'madeWithTemplate' : 'madeWithTemplateGone', { name: templateNameIn(artifact.template, locale) })}
             </span>
           </MenuLabel>
         ) : null}

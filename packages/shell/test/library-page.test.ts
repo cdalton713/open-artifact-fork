@@ -36,6 +36,7 @@ import {
   type SettingsStore,
 } from '../src/home/library/page.ts';
 import { PAGE_TOKENS, TOKEN_CSS } from '../src/home/library/tokens.ts';
+import { SAID_LANGUAGE_KEY } from '../src/lib/language.ts';
 
 type Call = { url: string; init?: RequestInit };
 
@@ -80,7 +81,7 @@ function hostEnv(fetcher: typeof fetch, app: LibraryHostApp | null) {
   return { env, sent, went, failures };
 }
 
-const APP: LibraryHostApp = { origin: 'https://app.example', caps: { artifacts: true }, harness: '', library: null, theme: 'dark' };
+const APP: LibraryHostApp = { origin: 'https://app.example', caps: { artifacts: true }, harness: '', library: null, language: null, theme: 'dark' };
 
 /** An artifact of the Library API, owned by a session of `harness` (none: by nobody). */
 const artifact = (id: string, harness?: string, workspace = '/work/a') =>
@@ -279,6 +280,19 @@ describe('library page: daemon API', () => {
     // A choice that was not kept leaves the page as it is, with the reason.
     await assert.rejects(daemonSettings(fakeFetch({}).fetcher, undefined, () => void loads++).language!.choose('pt-BR'), { message: 'no config.set' });
     assert.equal(loads, 2);
+  });
+
+  it('offers no choice of language while the app that shows the page says its own', () => {
+    const settings = daemonSettings(fakeFetch({}).fetcher);
+    const kept = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (key: string) => (key === SAID_LANGUAGE_KEY ? 'ja' : null) } });
+    try {
+      assert.equal(settings.language, undefined);
+    } finally {
+      if (kept) Object.defineProperty(globalThis, 'sessionStorage', kept);
+      else delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+    }
+    assert.notEqual(settings.language, undefined);
   });
 
   it("loads the gallery's pictures from the daemon's own origin: the route is the picture's address", () => {
@@ -604,14 +618,16 @@ describe('library page: host', () => {
       harness: '',
       library: null,
       theme: 'dark',
+      language: null,
     });
     assert.deepEqual(
       appOf(
         { openArtifacts: 'host_hello', protocol: 1, caps: { sessions: true }, harness: 'dsh', library: { harness: 'dsh', workspace: '/work/a', other: 1 } },
         'https://app.example',
       ),
-      { origin: 'https://app.example', caps: { sessions: true }, harness: 'dsh', library: { harness: 'dsh', workspace: '/work/a' }, theme: null },
+      { origin: 'https://app.example', caps: { sessions: true }, harness: 'dsh', library: { harness: 'dsh', workspace: '/work/a' }, theme: null, language: null },
     );
+    assert.equal(appOf({ openArtifacts: 'host_hello', protocol: 1, caps: {}, language: 'zh_Hans' }, 'https://app.example')?.language, 'zh-Hans');
     assert.equal(appOf({ openArtifacts: 'home_ready' }, 'https://app.example'), null);
     // An app on an older harness-kit keys its hello `openArtifact` only.
     assert.deepEqual(appOf({ openArtifacts: 'host_hello', protocol: 1, caps: { artifacts: true, message: true } }, 'https://app.example')?.caps, { artifacts: true, message: true });

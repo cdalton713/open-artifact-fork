@@ -19,8 +19,12 @@ and Traditional Chinese, Portuguese and nine others. Docs and Sheets include Sim
 
 To use another language than the browser's, choose it in **Settings → Language**: English, Simplified Chinese,
 Brazilian Portuguese or Korean, for the home page, the toolbar and the editors. On your computer it is also `open-artifacts config
-set language zh-CN` (`config unset language` follows the browser again); on a site, the browser remembers it. To give
-one artifact's editor any language it has, add `?lang=ja-JP` to its address. Your content stays as written.
+set language zh-CN` (`config unset language` follows the browser again); on a site, the browser remembers it. To open
+one artifact in any language its editor has, add `?lang=ja-JP` to its address: the toolbar follows it too, in English
+when it has no words in that language. Your content stays as written.
+
+In an app that shows these pages and has a language of its own, they follow the app's language, over this setting and the
+browser's. Settings then has no **Language**: switch it in the app.
 
 ## What a folder is
 

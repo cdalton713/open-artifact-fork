@@ -57,5 +57,5 @@ export function latestLoads(): LatestLoads {
 export function homeHostOf(message: unknown, origin: string, declared: boolean): HomeHost | null {
   const hello = hostToShellOf(message);
   if (!hello || hello.openArtifacts !== 'host_hello') return null;
-  return { origin, caps: hello.caps, harness: hello.harness ?? null, agentName: hello.agentName ?? null, declared, library: hello.library ?? null };
+  return { origin, caps: hello.caps, harness: hello.harness ?? null, agentName: hello.agentName ?? null, declared, library: hello.library ?? null, language: hello.language ?? null };
 }

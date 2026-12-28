@@ -21,6 +21,7 @@ import { withLegacyEnvelope, type HomeToHost } from '@openartifactsai/protocol';
 import { StrictMode, useMemo, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { offerUndo } from '../../lib/trash-notice.ts';
+import { followHomeLanguage, keepSaidLanguage } from '../../lib/host-language.ts';
 import { hostsForHellos } from '../../lib/host-origins.ts';
 import { libraryText, locale, t as homeWords, type MessageKey } from '../../lib/i18n.ts';
 import { registerPwaServiceWorker } from '../../lib/pwa.ts';
@@ -44,6 +45,7 @@ import { TOKEN_CSS } from './tokens.ts';
 
 const t: Translate = (key, params) => libraryText(locale, key, params);
 document.documentElement.lang = locale;
+keepSaidLanguage();
 registerPwaServiceWorker();
 
 /** The app that frames the page, and the listeners of its changes (the theme it says). */
@@ -141,6 +143,7 @@ window.addEventListener('message', (event) => {
     }
     setApp(next);
     window.parent.postMessage(withLegacyEnvelope({ openArtifacts: 'home_ready' } satisfies HomeToHost), event.origin);
+    followHomeLanguage(next.language);
   });
 });
 if (framed) window.parent.postMessage(withLegacyEnvelope({ openArtifacts: 'home_hello' } satisfies HomeToHost), '*');

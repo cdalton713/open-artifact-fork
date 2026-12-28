@@ -58,6 +58,7 @@ function addType(id: string, files: Record<string, string>): void {
 before(async () => {
   typePort = await fakeServer();
   addType('slow', { 'artifact-type.json': JSON.stringify({ name: 'slow', description: 'A type whose page takes a while to open.', entry: { url: `http://127.0.0.1:${typePort}/slow/{id}`, open: true } }) });
+  addType('spoken', { 'artifact-type.json': JSON.stringify({ name: 'spoken', description: 'A page that is told the language.', entry: { url: `http://127.0.0.1:${typePort}/spoken/{lang}/{id}` } }) });
   addType('plainpage', { 'index.html': '<!doctype html><title>plain</title><p>static page</p>' });
   const shellDir = tempDir('open-artifacts-shell-');
   writeFileSync(join(shellDir, 'index.html'), `<!doctype html><title>shell</title><script>window.__OPEN_ARTIFACTS_BOOT__ = ${BOOT_PLACEHOLDER};</script>`);
@@ -213,4 +214,37 @@ test("a static entry's framed address visited as a page goes to the Shell", asyn
   assert.equal((await frameGet(id, framed)).status, 200, 'no Sec-Fetch-Dest: served as before');
   const bare = await frameGet(id, '/', { 'Sec-Fetch-Dest': 'document' });
   assert.equal(bare.status, 200, 'the page without the Shell (page_url) stays');
+});
+
+test('a page of a URL type is told the language on the Shell’s address, over the browser’s', async () => {
+  const id = await create('spoken', 'Told');
+  const framed = async (query: string): Promise<string> => {
+    const response = await fetch(`${state.url}/api/open-artifacts.artifacts.boot?id=${id}${query}`, { headers: { 'accept-language': 'de-DE,de;q=0.9' } });
+    assert.equal(response.status, 200);
+    return ((await response.json()) as ShellBoot).page!;
+  };
+  assert.match(await framed(''), /\/spoken\/de-DE\//);
+  assert.match(await framed('&lang=zh_Hans'), /\/spoken\/zh-Hans\//);
+  assert.match(await framed('&lang=%3Cb%3E'), /\/spoken\/de-DE\//);
+});
+
+test('a boot in another language than its page asked in opens again in it, and in the same one does not', async () => {
+  const id = await create('slow', 'Goes on in the app’s language');
+  const pageIn = (query: string): Promise<Response> => fetch(`${state.url}/a/${id}${query}`, { headers: { 'accept-language': 'en-US' } });
+  const bootIn = async (query: string): Promise<ShellBoot> => (await (await fetch(`${state.url}/api/open-artifacts.artifacts.boot?id=${id}${query}`, { headers: { 'accept-language': 'en-US' } })).json()) as ShellBoot;
+  const start = opens.length;
+  // The app's language on the page's address, as embedArtifact puts it there: one open.
+  await pageIn('?lang=zh-Hans');
+  await until(() => opens.length === start + 1);
+  await settle();
+  assert.match(String((await bootIn('&lang=zh-Hans')).page), new RegExp(`n=${start + 1}$`));
+  assert.deepEqual(opens.slice(start).map((o) => o.lang), ['zh-Hans']);
+  // The view went on to this artifact: only the boot knows the app's language.
+  await pageIn('');
+  await until(() => opens.length === start + 2);
+  await settle();
+  const boot = await bootIn('&lang=zh-Hans');
+  assert.equal(boot.problem, null);
+  assert.match(String(boot.page), new RegExp(`n=${start + 3}$`));
+  assert.deepEqual(opens.slice(start).map((o) => o.lang), ['zh-Hans', 'en-US', 'zh-Hans']);
 });

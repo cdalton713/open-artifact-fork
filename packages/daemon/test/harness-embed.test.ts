@@ -244,6 +244,8 @@ test('message shapes: saved carries a known save state (or null) and leaveLosesW
   assert.equal(shellEventOf({ openArtifacts: 'saved', state: 3 }), null);
   assert.equal(shellEventOf({ openArtifacts: 'some_future_message' }), null, 'a message a reader does not know is dropped: how an older host takes saved');
   assert.deepEqual(hostCommandOf({ openArtifacts: 'host_hello', caps: { switcher: true, toolbar: 'yes' } }), { openArtifacts: 'host_hello', caps: { switcher: true } });
+  assert.deepEqual(hostCommandOf({ openArtifacts: 'host_hello', caps: {}, language: 'zh_Hans' }), { openArtifacts: 'host_hello', caps: {}, language: 'zh-Hans' }, 'the language the app says goes along');
+  assert.deepEqual(hostCommandOf({ openArtifacts: 'host_hello', caps: {}, language: '<b>' }), { openArtifacts: 'host_hello', caps: {} });
 });
 
 test('localArtifactIdOf: open-artifacts:// and the daemon\'s own /a/<id> only', () => {

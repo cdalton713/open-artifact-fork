@@ -16,7 +16,7 @@ import {
   type WakeDeliverParams,
   type WakeSource,
 } from '@openartifactsai/protocol';
-import { HarnessClient, createHarness, readDaemon, type ArtifactReport, type Harness, type HarnessOptions } from '../src/index.ts';
+import { HarnessClient, createHarness, readDaemon, templateNameIn, type ArtifactReport, type Harness, type HarnessOptions } from '../src/index.ts';
 import { hostDigest, readHost, servesHost } from '../src/host.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
 
@@ -534,6 +534,7 @@ test("on('artifact'): created, updated and removed, with the owning session of t
     type: 'slides',
     thumbnail: 'v7',
     owner: { harness: 'test-app', session: 's1', workspace: '/w', live: true, status: 'idle' },
+    template: { slug: 'deck-kit', uid: 'u-1', version: '1.0.0', source: 'marketplace', name: 'Deck kit', names: { 'zh-CN': '演示套件' }, installed: true },
   });
   daemon.setArtifact({ id: 'old', title: 'Old', createdAt: '2020-01-01T00:00:00.000Z', owner: { harness: 'other-app', session: 'x', workspace: '/w', live: true, status: 'idle' } });
 
@@ -547,6 +548,11 @@ test("on('artifact'): created, updated and removed, with the owning session of t
   assert.equal(reports[0]!.artifact.url, artifactUrl('a1'));
   assert.equal(reports[0]!.artifact.viewUrl, `${daemon.url}/a/a1`);
   assert.equal(reports[0]!.artifact.thumbnail, `${daemon.url}/api/open-artifacts.artifacts.thumbnail?id=a1&v=v7`);
+  // What a card says it is: its type's name, and the template it was made with, in the app's language.
+  assert.equal(reports[0]!.artifact.typeTitle, 'Slides');
+  assert.deepEqual(reports[0]!.artifact.template, { slug: 'deck-kit', uid: 'u-1', name: 'Deck kit', names: { 'zh-CN': '演示套件' } });
+  assert.equal(templateNameIn(reports[0]!.artifact.template!, 'zh-Hans'), '演示套件');
+  assert.equal(templateNameIn(reports[0]!.artifact.template!, 'fr'), 'Deck kit');
 
   daemon.emit({ type: 'artifacts/changed', id: 'a1' });
   await until(() => reports.length === 2);
@@ -556,12 +562,14 @@ test("on('artifact'): created, updated and removed, with the owning session of t
   await until(() => reports.length === 3);
   assert.equal(reports[2]!.change, 'updated', 'made before the kit followed: not a creation');
   assert.equal(reports[2]!.session, null, 'not one of this harness’s sessions');
+  assert.equal(reports[2]!.artifact.template, null, 'made without a template');
 
   daemon.removeArtifact('a1');
   daemon.emit({ type: 'artifacts/changed', id: 'a1', removed: true });
   await until(() => reports.length === 4);
   assert.equal(reports[3]!.change, 'removed');
   assert.equal(reports[3]!.artifact.title, 'Deck');
+  assert.equal(reports[3]!.artifact.template?.slug, 'deck-kit');
   assert.equal(reports[3]!.artifact.viewUrl, null);
 
   stop();

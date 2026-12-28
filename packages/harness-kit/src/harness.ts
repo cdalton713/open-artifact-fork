@@ -99,6 +99,13 @@ export interface HarnessArtifact {
   title: string;
   /** The type id. */
   type: string;
+  /** The type's name, in English (`Slides`); the id while the type is not installed. */
+  typeTitle: string;
+  /**
+   * The template it was made with, or `null`: its id, its uid, its name (`null` when it is no longer installed) and its
+   * names in other languages, when it has any. `templateNameIn(template, language)` picks the one to show.
+   */
+  template: { slug: string; uid: string | null; name: string | null; names?: Record<string, string> } | null;
   /** The local Shell page (also when it is published: the person's own copy); `null` once removed. */
   viewUrl: string | null;
   /** Its address on the site it is published to, or `null` when it is not published. */
@@ -518,6 +525,12 @@ function remotePageOf(remote: HostOpenParams['remote'] | undefined): RemotePage 
 /** How many views are kept to say which ended with a connection. */
 const MAX_OPEN_VIEWS = 200;
 
+/** An artifact's template as a report says it: only what a card shows, from whatever the daemon sent. */
+function templateFields(template: ArtifactDetail['template']): HarnessArtifact['template'] {
+  if (!template || typeof template.slug !== 'string' || !template.slug) return null;
+  return { slug: template.slug, uid: template.uid ?? null, name: template.name ?? null, ...(template.names ? { names: template.names } : {}) };
+}
+
 /** What the `open` callback (and `view`) gets for a `host.open` (or `view.open`) answer. */
 function openRequestOf(params: Omit<HostOpenParams, 'session'> & { session?: string | null }, remote: RemotePage | undefined): OpenRequest {
   return {
@@ -785,6 +798,8 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       id: record.id,
       title: record.title,
       type: record.type,
+      typeTitle: record.typeTitle || record.type,
+      template: templateFields(record.template),
       // The local Shell, also for a published artifact (its site's address is `publicUrl`).
       viewUrl: base ? `${base}/a/${encodeURIComponent(record.id)}` : record.view_url || null,
       publicUrl: record.remote?.url || null,
@@ -801,7 +816,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     if (item.removed) {
       const last = known.get(id);
       known.delete(id);
-      const artifact: HarnessArtifact = last ? { ...last, viewUrl: null, publicUrl: null } : { url: artifactUrl(id), id, title: '', type: '', viewUrl: null, publicUrl: null, thumbnail: null, updatedAt: new Date().toISOString() };
+      const artifact: HarnessArtifact = last ? { ...last, viewUrl: null, publicUrl: null } : { url: artifactUrl(id), id, title: '', type: '', typeTitle: '', template: null, viewUrl: null, publicUrl: null, thumbnail: null, updatedAt: new Date().toISOString() };
       emit('artifact', { session: null, workspace: null, artifact, change: 'removed', ...extra });
       return;
     }

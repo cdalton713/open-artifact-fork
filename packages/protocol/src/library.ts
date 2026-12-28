@@ -249,10 +249,11 @@ export interface ArtifactView {
   /** The type is not installed any more. */
   typeMissing: boolean;
   /**
-   * Set by the daemon: the template it was made with ({@link ArtifactRecord.template}), with that template's name and
+   * Set by the daemon: the template it was made with ({@link ArtifactRecord.template}), with that template's name, its
+   * names by language tag when its manifest has any (`templateNameIn` picks one; an older daemon leaves them out), and
    * whether a template of its uid is here now. A cloud host leaves it out.
    */
-  template?: (ArtifactTemplateRef & { name: string | null; installed: boolean }) | null;
+  template?: (ArtifactTemplateRef & { name: string | null; names?: Record<string, string>; installed: boolean }) | null;
   /** Set by the daemon: {@link ArtifactRecord.restricted}. A cloud host leaves it out. */
   restricted?: { by: 'template' | 'person'; network: string[]; capabilities: string[] } | null;
   root: string;

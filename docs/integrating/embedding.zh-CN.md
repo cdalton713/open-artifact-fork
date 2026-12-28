@@ -136,9 +136,18 @@ Shell 发来的是人做的事。提示是人对 Agent 说的话，绝不是给�
 
 你的应用隐藏 Shell 顶栏时（`?toolbar=0`、内嵌视图；只声明 `toolbar: true` 不会隐藏它），顶栏上的 AI 标记、以及页面没问就开始用模型的提示都显示不出来。已声明宿主改为收到消息：每次模型调用开始和结束时的 `model_use`（来源名字、正在进行的调用数、今天的调用数和 token 数、是否有估算的 token 数），以及页面因为类型许可或「以后都允许」没弹对话框就开始用模型时的 `model_notice`。`embedArtifact` 把它们交给 `onModelUse` 和 `onModelNotice`（顶层视图经它的传输通道以 `shell.event` 收到）。用你自己的方式显示，要改许可时把人带到 Shell 页面。没有已声明宿主时，Shell 在页面顶部显示这条提示。字段见 [Embed 参考](../spec/embed.zh-CN.md#shell--宿主)。
 
-## 主题和目的地
+## 主题、语言和目的地
 
 `theme: { scheme: 'light' | 'dark', accent: '#rrggbb' }` 让 Shell 和页面跟随你的应用。主题变化时调用 `setTheme(theme)`；kit 会再发一次 `host_hello`。不带 `accent` 的主题会收回之前主题设的 accent，Shell 和页面上都是。
+
+`language: 'zh-Hans'`（BCP 47 语言标签）让页面用你的应用的语言显示：工具栏、编辑器和提示都跟着变，优先于用户在 Open Artifacts 里的设置和浏览器语言。哪一部分没有这种语言的文字，那一部分就显示英文。用户切换语言时调用 `setLanguage(language)`；kit 会再发一次 `host_hello`，等页面里没有未保存的内容、也没有全屏时，页面在原来的位置用新语言重新加载。在 iframe 里，kit 还会把 `lang` 写到地址上，第一次加载就是这种语言。独立视图（Electron 的 `WebContentsView`）加载的是你给它的地址，要自己写上：
+
+```js
+import { embedArtifact, withLanguage } from '@openartifactsai/harness-kit/embed';
+view.webContents.loadURL(withLanguage(embedUrl, app.getLocale()));
+```
+
+`url()` 和 `onOpenBrowser` 给你的地址都不带语言：在浏览器里，页面用用户自己的语言。不传 `language` 时一切照旧：先看用户的设置，再看浏览器。支持它的运行时会列出功能 `embed.language`；旧的运行时会忽略 `language`，地址上的 `lang` 只对它的编辑器有效。
 
 `destinations: [{ id, label }]`（最多 8 个）在导出页里增加去处（“保存到项目文件”）。选中一个会给 Agent 发一个写明该目的地的页面请求。只有已声明宿主的目的地会显示。
 
@@ -160,7 +169,7 @@ Shell 发来的是人做的事。提示是人对 Agent 说的话，绝不是给�
 
 直接嵌入同源的 Data 编辑器时，宿主也可以在 iframe 元素上设置 `data-embed-mode="view"` 来请求只读模式。
 要让已有编辑权限的人在框内编辑，用 `data-embed-mode="edit"` 和不带片段的编辑器地址。框内的会话存储独立，
-评论关闭。工具栏在指针进入或框内获得焦点时显示，有待保存的更改时保持可见。页面可用 `?lang=zh-Hans` 指定编辑器语言。
+评论关闭。工具栏在指针进入或框内获得焦点时显示，有待保存的更改时保持可见。用 `?lang=zh-Hans` 指定它的语言。
 详见[位置与命令](../spec/embed.zh-CN.md)。
 
 ## 设计画布的位置与嵌入
@@ -200,6 +209,8 @@ if (oa.features.includes('view.context')) {
 页面开在一个对话旁边时，再传 `onMessage(message, artifact)`。模板的开始表单这时只有一个按钮，**在这个对话里开始**：页面建好作品，先调 `onOpenArtifact`，再调 `onMessage`，内容是请 Agent 接手这件作品的话，由你以用户的名义发进那个对话。旁边没有对话时不要传 `onMessage`，表单会让用户自己选交给谁。
 
 传 `view: 'templates'` 时只显示“模板”（浏览、安装、开始表单），不带首页的标题、标签页和作品库；`template: '<slug>@<marketplace>'` 让它直接打开某个模板（[把 Open Artifacts 做进你的产品](host-app.zh-CN.md#在框架里用我们的模板页)）。不认识它的旧运行时会显示整个首页，停在“模板”。`embedLibrary` 的选项只增不减。
+
+`language` 和 `setLanguage(language)` 与 [`embedArtifact`](#主题语言和目的地) 里的一样。你的应用说了语言时，页面的设置里不再有**语言**一项：用户在你的应用里切换。
 
 ## 给持有链接者看的只读快照
 

@@ -252,7 +252,7 @@ describe('MCP events on the host: on', () => {
     assert.deepEqual(event.data.from, { kind: 'owner' });
     assert.deepEqual(event.data.threads, [{ id: 'th_1', where: 'Slide 3, heading', text: 'Make it bigger' }]);
     assert.match(event.data.text, /Make it bigger/);
-    assert.match(event.data.summary, /^Comment on "Deck": Make it bigger/);
+    assert.equal(event.data.summary, 'Make it bigger');
     assert.equal(got.body.result.truncated, false);
     const cursor = got.body.result.cursor as string;
     assert.ok(parseEventCursor(cursor));

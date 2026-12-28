@@ -294,7 +294,11 @@ export interface WakeSource {
   requests: WakeSourceRequest[];
   /** For a {@link TASK_HEADER} message: the task, its action and whether it succeeded. */
   task?: { id: string; action: string; ok: boolean };
-  /** One line, at most 120 characters, for notifications and titles. */
+  /**
+   * One line, at most 120 characters, for notifications and titles: the words the person wrote (the first, when several
+   * comments come at once), else the name of the button they pressed, else the artifact's title. For a task, what
+   * finished. An older daemon begins it with `Comment on "<title>": ` and may go on with what the request tells the agent.
+   */
   summary: string;
   /**
    * Why the session is woken: comments (`comment`), a page request (`request`), or a background action that finished
@@ -652,6 +656,21 @@ export function withHandOffLine(text: string, line: string): string {
   return `${line}\n\n${text.replace(OLD_NO_OWNER_LINE, '')}`;
 }
 
+/** The longest {@link WakeSource.summary}. */
+const SUMMARY_MAX = 120;
+
+/**
+ * {@link WakeSource.summary}: the first words someone wrote, else the button they pressed, else the artifact's title. A
+ * request's `text` never stands in for their words: it is written for the agent, and what a page not trusted to say what
+ * they typed put in it is no word of theirs.
+ */
+function wakeSummary(artifact: WakeArtifact, threads: readonly WakeThread[], requests: readonly WakeRequestItem[]): string {
+  const said = [...threads.map(personText), ...requests.map((r) => r.userText ?? ''), ...requests.map((r) => r.label ?? ''), artifact.title];
+  const line = said.map((words) => words.replace(/\s+/g, ' ').trim()).find(Boolean) ?? '';
+  // Not cut through a character that takes two units.
+  return line.length <= SUMMARY_MAX ? line : `${line.slice(0, SUMMARY_MAX - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…`;
+}
+
 /** Renders merged threads and requests as one message and its structured copy. */
 export function wakeMessage(
   artifact: WakeArtifact,
@@ -675,16 +694,6 @@ export function wakeMessage(
   ].filter((line): line is string => line !== null);
   const parts = [blocks.join('\n\n'), '', footer.join('\n')];
 
-  const first = threads[0];
-  const firstRequest = requests[0];
-  const summary = (
-    first
-      ? `Comment on "${artifact.title}": ${personText(first)}`
-      : `${firstRequest?.label || 'Request'} on "${artifact.title}": ${firstRequest?.text ?? ''}`
-  )
-    .replace(/\s+/g, ' ')
-    .slice(0, 120);
-
   return {
     text: parts.join('\n'),
     source: {
@@ -704,7 +713,7 @@ export function wakeMessage(
         ...(r.comment && typeof r.comment === 'object' ? sourceComment(r.comment) : {}),
         ...(r.attachments?.length ? { attachments: r.attachments } : {}),
       })),
-      summary,
+      summary: wakeSummary(artifact, threads, requests),
       reason: threads.length ? 'comment' : 'request',
       from: wakeFrom([...threads.map((t) => t.from), ...requests.map((r) => r.from)]),
     },

@@ -99,6 +99,7 @@ export * from './mcp-modern.ts';
 export * from './mcp-events.ts';
 export * from './mcp-feedback.ts';
 export * from './network.ts';
+export * from './language.ts';
 export * from './title-from.ts';
 export * from './page-capabilities.ts';
 export * from './sample.ts';

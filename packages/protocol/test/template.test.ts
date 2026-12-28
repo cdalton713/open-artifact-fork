@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   i18nFor,
+  templateNameIn,
   localizedInputs,
   localizedStartPrompts,
   templateI18nOf,
@@ -210,4 +211,15 @@ test("a type's translations: kept only for what it declares, picked by the page'
   assert.deepEqual(i18nFor(i18n, 'fr'), {});
   assert.equal(localizedInputs(inputsOf(manifest), i18nFor(i18n, 'fr'))[0]!.label, 'Level');
   assert.deepEqual(templateI18nOf({ i18n: [] as never }), {});
+});
+
+test('templateNameIn: the name in the language asked for, else its own name, else its id', () => {
+  const template = { slug: 'podcast-digest', name: 'Podcast digest', names: { 'zh-CN': '播客精华', ja: 'ポッドキャスト' } };
+  assert.equal(templateNameIn(template, 'zh-CN'), '播客精华');
+  assert.equal(templateNameIn(template, 'zh-Hans'), '播客精华', 'the same language, another tag');
+  assert.equal(templateNameIn(template, 'ja-JP'), 'ポッドキャスト');
+  assert.equal(templateNameIn(template, 'fr'), 'Podcast digest');
+  assert.equal(templateNameIn(template, undefined), 'Podcast digest');
+  assert.equal(templateNameIn({ slug: 'podcast-digest', name: null }, 'zh-CN'), 'podcast-digest', 'not installed any more');
+  assert.equal(templateNameIn({ slug: 'podcast-digest', name: 'Podcast digest', names: { 'zh-CN': '' } }, 'zh-CN'), 'Podcast digest');
 });

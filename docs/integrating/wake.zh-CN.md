@@ -105,7 +105,9 @@ Artifact root: <folder>. View it: <view url>.
 
 线程有编号时才有 `Comment: #<n>` 这一行（评论存储里的线程都有编号，见[评论编号和标注](#评论编号和标注n、annotation-和-picture)）。没有编号、位置和标注的线程，读起来和以前完全一样。
 
-`source` 给你的界面用（用 `summary` 做通知，用 `reason` 做标记），`text` 交给 Agent。
+`source` 给你的界面用（用 `title` 和 `summary` 做通知，用 `reason` 做标记），`text` 交给 Agent。
+
+`summary` 是用户写的话，排成一行：取 `threads[].text` 和 `requests[].userText` 里的第一句，最多 120 个字符。没有人写字时（按了页面上的按钮），是按钮的名字，再没有就是作品标题；任务的通知则写完成了什么。里面不会有写给 Agent 的文字，可以直接拿来做任务名或会话名。旧版 daemon 的 `summary` 以 `Comment on "<title>": ` 开头，后面可能接着给 Agent 的文字：遇到旧版，请自己从 `threads[].text` 和 `requests[].userText` 取。
 
 ## 用户打的字和选中的内容：`userText` 与 `selectionSnapshot`
 

@@ -193,6 +193,13 @@ describe('wakeMessage', () => {
     assert.notEqual(wakeMessage({ text: 'x' }).id, message.id);
   });
 
+  it('names the artifact in the summary, which is the person’s words alone', () => {
+    const of = (summary: string) => wakeMessage({ text: 'x', source: source({ title: 'Deck', summary }) }).source.summary;
+    assert.equal(of('Make it bigger'), 'Deck: Make it bigger');
+    assert.equal(of('Comment on "Deck": Make it bigger'), 'Comment on "Deck": Make it bigger', 'an older daemon names it already');
+    assert.equal(of('Deck'), 'Deck');
+  });
+
   it('summarises by the first line that is not a bracketed header when the source has no summary', () => {
     const message = wakeMessage({ text: '[Open Artifacts]\n\nPlease fix the header\nmore', source: null });
     assert.equal(message.source.summary, 'Please fix the header');

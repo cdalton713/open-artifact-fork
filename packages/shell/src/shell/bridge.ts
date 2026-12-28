@@ -73,11 +73,13 @@ import type {
   ShellToHost,
   ShellToPage,
 } from '@openartifactsai/protocol';
-import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, hostToShellOf, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
+import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, hostToShellOf, isShellMessage, withLanguage, withLegacyEnvelope } from '@openartifactsai/protocol';
 import { toast } from '@openartifactsai/ui';
 import { mayComment, roleOf } from '../lib/cloud.ts';
+import { createLanguageFollower, insideArtifact } from '../lib/host-language.ts';
 import { hostsForHellos } from '../lib/host-origins.ts';
 import { t } from '../lib/i18n.ts';
+import { appLanguage, viewerLanguage } from '../lib/language.ts';
 import { portalTargets } from '../lib/portal.ts';
 import { call as brokerCall, setPageEndedListener, setPageNotOpenListener, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
@@ -93,11 +95,12 @@ import { pageBehindDialog } from './page-inert.ts';
 import { acceptsAnchor, gotoCommand, placeOf } from './place.ts';
 import { onDevices } from './device-shell.ts';
 import { onSamplePermission } from './sample-permission.ts';
+import { nothingUnsaved } from './saved.ts';
 import { onSampleCall } from './site-sample.ts';
 import { onMediaCall } from './site-media.ts';
 import { useShell } from './store.ts';
 import { onTranslateStatus, onTranslateText, resetTranslation, startProbing } from './translate.ts';
-import { startViewChannel, viewSend } from './view-channel.ts';
+import { holdsView, startViewChannel, viewSend } from './view-channel.ts';
 
 /** The `saved` message the host last got (JSON), so it hears only changes; `null` after a new `host_hello`. */
 let lastSaved: string | null = null;
@@ -442,7 +445,7 @@ export function openExternal(url: string): void {
  * (`caps.browser`); without such a host, a new browser tab.
  */
 export function openInBrowser(): void {
-  const url = browserAddress(location.href, place);
+  const url = browserAddress(location.href, place, appLanguage() !== null);
   if (toHost({ openArtifacts: 'open_browser', url })) return;
   window.open(url, '_blank', 'noopener');
 }
@@ -451,6 +454,29 @@ export function openInBrowser(): void {
 function applyTheme(host: HostInfo): void {
   pinHostTheme(document.documentElement, host.theme);
 }
+
+/** The page speaks the language the host says: in another one it loads again, once nothing in it would be lost. */
+const followLanguage = createLanguageFollower({
+  told: viewerLanguage(),
+  // A deck being presented is not taken away under its audience.
+  free: () => nothingUnsaved() && !document.fullscreenElement,
+  onChange: (listener) => {
+    const stop = useShell.subscribe(listener);
+    document.addEventListener('fullscreenchange', listener);
+    return () => {
+      stop();
+      document.removeEventListener('fullscreenchange', listener);
+    };
+  },
+  load: (language) => {
+    const boot = useShell.getState().boot;
+    // A view that could not keep its key would lose its host by loading again.
+    if (!boot || (viaView && !holdsView(boot.id))) return;
+    const url = new URL(withLanguage(location.href, language));
+    if (place) url.hash = place;
+    location.replace(url);
+  },
+});
 
 /** A `host_hello` was taken: the Shell answers `shell_ready` and its place. */
 function acceptHost(host: HostInfo): void {
@@ -467,6 +493,7 @@ function acceptHost(host: HostInfo): void {
   tellPlace();
   lastSaved = null;
   tellSaved();
+  if (!insideArtifact(window)) followLanguage(host.language);
 }
 
 /** Tells the host the page's save state, when it changed since the host last heard it. */

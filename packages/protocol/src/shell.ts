@@ -38,6 +38,7 @@
 import type { SampleStreamEvent } from './sample.ts';
 import type { SiteMediaEvent } from './media-site.ts';
 import type { DeviceCapability, DeviceStates } from './page-capabilities.ts';
+import { languageTagOf } from './language.ts';
 import { adoptLegacyEnvelope } from './legacy-wire.ts';
 import { ARTIFACT_ID } from './refs.ts';
 
@@ -971,6 +972,12 @@ export type HostToShell =
        * opens or closes. A host that says it gets `sidebar` messages.
        */
       sidebar?: boolean;
+      /**
+       * The language the host speaks (a BCP 47 tag, `zh-Hans`): the page follows it, over the person's setting and the
+       * browser's. Send `host_hello` again when the person switches; the page loads again in it once nothing is unsaved.
+       * Left out: the host has no opinion. Put it on the page's address too (`?lang=`), so its first load is in it.
+       */
+      language?: string;
     }
   /** Show this place of the artifact (a fragment from `place`, or a link's own); the Shell answers with `place`. */
   | { openArtifacts: 'goto'; hash: string }
@@ -1335,6 +1342,8 @@ export function hostToShellOf(received: unknown): HostToShell | null {
     if (library.harness || library.workspace) hello.library = library;
   }
   if (typeof value.sidebar === 'boolean') hello.sidebar = value.sidebar;
+  const language = languageTagOf(value.language);
+  if (language) hello.language = language;
   return hello;
 }
 

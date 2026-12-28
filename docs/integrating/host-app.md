@@ -178,7 +178,7 @@ embedLibrary(iframe, { url, view: 'templates', harness: 'my-app', onOpenArtifact
 
 `template: '<slug>@<marketplace>'` opens it on one template. It shows your marketplaces under their own titles, leaves
 out what your app does not offer (adding a marketplace, making a template), and otherwise behaves as
-[the library page](embedding.md#the-library-page) does. `embedLibrary`'s options, like `oa.templates`, are only ever
+[the library page](embedding.md#the-library-page) does: pass `language` to show it in your app's. `embedLibrary`'s options, like `oa.templates`, are only ever
 added to.
 
 ## When an agent needs a template

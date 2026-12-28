@@ -10,7 +10,7 @@ import { Button, cn } from '@openartifactsai/ui';
 import { OwnerBadge, StatusDot } from '../../components/OwnerBadge.tsx';
 import { copyText } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
-import { chosenLanguage, viewerLanguage } from '../../lib/language.ts';
+import { chosenLanguage, saidLanguage, viewerLanguage } from '../../lib/language.ts';
 import { attachEmbedLayer, attachFrame, embedded, frameLoaded, passFocus } from '../bridge.ts';
 import { ask, checkWritten, frameShown, markPhase, newSession, openOwnerSession, retryBoot, startBlank } from '../actions.ts';
 import { placeToastsOver } from '../frame-toasts.ts';
@@ -66,7 +66,7 @@ export function PageFrame() {
   const behind = useShell(pageBehindDialog);
   const [covered, setCovered] = useState(true);
   // Computed once: the `comment` thread moves from the Shell's address to the page's.
-  const src = useMemo(() => pageAddress(boot, location.href, embedded, viewerLanguage(), chosenLanguage() !== null), [boot]);
+  const src = useMemo(() => pageAddress(boot, location.href, embedded, viewerLanguage(), saidLanguage() !== null || chosenLanguage() !== null), [boot]);
   useEffect(() => {
     const rest = addressWithoutThread(location.href);
     if (rest) history.replaceState(history.state, '', rest);

@@ -1,13 +1,18 @@
 // End-to-end test of the language the editors come up in, in Chrome: a real daemon (in this process, from source, in a
 // temporary home) with a design, a whiteboard, a doc and a Sheet. The Shell speaks the browser's language; the editors
 // in its frame have words of their own, and the Shell says which to use. A language chosen in Settings → Language goes
-// over the browser's, on the home page too.
+// over the browser's, on the home page too. An app that shows the pages (harness-kit's embed module: in a frame of a page
+// on another origin, and in a top-level view) says its own language, and switches it.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { createHarness } from '@openartifactsai/harness-kit';
+import { embedArtifact, withLanguage } from '@openartifactsai/harness-kit/embed';
+import { buildSync } from 'esbuild';
 import { findChrome, launch } from './lib/browser.mjs';
 import { cli } from './lib/cli.mjs';
 import { browserOff, fixtures, removeTmp, repoRoot, tmpDir, typePath } from './lib/target.mjs';
@@ -79,6 +84,8 @@ describe('the editors’ language', { skip: skip() }, () => {
   });
 
   after(async () => {
+    ctx.host?.close();
+    ctx.app?.close();
     await ctx.daemon?.close();
     removeTmp();
   });
@@ -89,7 +96,7 @@ describe('the editors’ language', { skip: skip() }, () => {
     try {
       const open = (id, query = '') => browser.load(`${ctx.daemon.origin}/a/${id}${query}`, { ready: "!!document.querySelector('iframe[name]')", ignore: IGNORE });
       const home = () => browser.load(`${ctx.daemon.origin}/#settings/language`, { ready: "!!document.querySelector('#oa-set-language')", ignore: IGNORE });
-      await check(open, home);
+      await check(open, home, browser);
     } finally {
       await browser.close();
     }
@@ -142,6 +149,8 @@ describe('the editors’ language', { skip: skip() }, () => {
     const board = await open(ctx.board, '?lang=ja-JP');
     assert.ok(await board.waitFor("location.pathname.startsWith('/whiteboard/') && document.documentElement.lang === 'ja-JP'", 20000), 'the whiteboard editor is in Japanese');
     assert.equal(await address(board), 'ja-JP');
+    // The toolbar follows the address too, and has no words in Japanese.
+    assert.equal(await board.evaluate('document.documentElement.lang'), 'en');
   }));
 
   it('stays in English, with no language in its address, in an English browser', T, () => inBrowser('en-US', async open => {
@@ -209,4 +218,110 @@ describe('the editors’ language', { skip: skip() }, () => {
       await choose(settings, '', 'zh-CN');
     });
   });
+
+  /** Opens a page of an app, on an origin of its own, that runs `script` with the embed module as `kit` over its frame `f`. */
+  async function inApp(browser, script) {
+    const kit = buildSync({ stdin: { contents: "export * from '@openartifactsai/harness-kit/embed';", resolveDir: repoRoot, loader: 'js' }, bundle: true, format: 'iife', globalName: 'kit', write: false }).outputFiles[0].text;
+    ctx.app?.close();
+    ctx.app = http.createServer((_req, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html><title>app</title><body style="margin:0"><iframe id="f" style="display:block;width:100vw;height:100vh;border:0"></iframe><script>${kit}</script><script>window.f = document.getElementById('f'); ${script}</script>`));
+    await new Promise(done => ctx.app.listen(0, '127.0.0.1', done));
+    return browser.load(`http://127.0.0.1:${ctx.app.address().port}/`, { ready: 'window.ready === true', ignore: IGNORE });
+  }
+  /** True in the app's Shell once it speaks `lang`. */
+  const SHELL = lang => `location.pathname.startsWith('/a/') && document.documentElement.lang === '${lang}'`;
+  const board = () => `${ctx.daemon.origin}/a/${ctx.board}`;
+
+  it('speaks the language of the app that shows it, and follows when the app switches', T, () => inBrowser('en-US', async (open, home, browser) => {
+    const app = await inApp(browser, `window.view = kit.embedArtifact(f, { url: ${JSON.stringify(board())}, toolbar: true, language: 'zh-Hans' }); view.ready.then(() => (window.ready = true));`);
+    assert.ok(await app.waitFor(SHELL('zh-CN'), 20000), 'the toolbar is in Chinese');
+    assert.ok(await app.waitFor(EDITOR('whiteboard', 'zh-Hans', '白板工具'), 20000), 'the whiteboard editor is in Chinese');
+    assert.equal(await app.evaluate('view.url()'), board(), 'the address to pass on names no language');
+
+    // The same language under another name loads nothing again.
+    await app.evaluateAll("location.pathname.startsWith('/a/') ? (window.__same = true) : undefined");
+    await app.evaluate("view.setLanguage('zh-CN')");
+    await new Promise(done => setTimeout(done, 500));
+    assert.ok((await app.evaluateAll("location.pathname.startsWith('/a/') ? window.__same === true : undefined")).includes(true), 'the page was loaded again for zh-CN');
+
+    await app.evaluate("view.setLanguage('ko')");
+    assert.ok(await app.waitFor(SHELL('ko'), 20000), 'the toolbar is in Korean');
+    assert.ok(await app.waitFor(`location.pathname.startsWith('/whiteboard/') && document.documentElement.lang.startsWith('ko')`, 20000), 'the whiteboard editor is in Korean');
+    await app.evaluate("view.setLanguage('en')");
+    assert.ok(await app.waitFor(SHELL('en'), 20000), 'the toolbar is in English');
+    assert.ok(await app.waitFor(EDITOR('whiteboard', 'en', 'Board tools'), 20000), 'the whiteboard editor is in English');
+    assert.deepEqual(app.problems, []);
+
+    // The person's own tab keeps their own language.
+    const own = await open(ctx.board);
+    assert.equal(await own.evaluate('document.documentElement.lang'), 'en');
+    assert.equal(await address(own), null);
+  }));
+
+  it('switches only once what was typed is saved', T, () => inBrowser('en-US', async (_open, _home, browser) => {
+    const app = await inApp(browser, `window.view = kit.embedArtifact(f, { url: ${JSON.stringify(board())}, toolbar: true, language: 'en' }); view.ready.then(() => (window.ready = true));`);
+    assert.ok(await app.waitFor(EDITOR('whiteboard', 'en', 'Board tools'), 20000), 'the whiteboard editor is in English');
+    // The board's writes fail for now; then a note is put on it.
+    const inBoard = async expression => (await app.evaluateAll(`location.pathname.startsWith('/whiteboard/') ? (${expression}) : undefined`)).find(v => v !== undefined && v !== null);
+    const blocked = urls => app.cdpFrames('Network.setBlockedURLs', { urls });
+    await blocked(['*/_api/db/write*']);
+    await inBoard('(window.__same = true)');
+    const top = await app.evaluateAll("location.pathname.startsWith('/a/') ? (() => { const r = document.querySelector('iframe[name]').getBoundingClientRect(); return [r.x, r.y]; })() : undefined");
+    const [fx, fy] = top.find(Array.isArray);
+    const [x, y] = await inBoard(`(() => { const r = document.querySelector('[data-wb-drags="note"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await app.click(fx + x, fy + y);
+    await app.click(640, 260);
+    await app.type('Not saved yet');
+    await app.press('Escape');
+    assert.ok(await app.waitFor('["saving", "waiting", "unsaved"].includes(window.view?.saved?.state)', 15000), `the app is told of the unsaved note: ${JSON.stringify(await app.evaluate('window.view.saved ?? null'))}`);
+
+    await app.evaluate("view.setLanguage('zh-Hans')");
+    await new Promise(done => setTimeout(done, 1500));
+    assert.equal(await inBoard('window.__same === true'), true, 'the board was loaded again over an unsaved note');
+    assert.equal((await app.evaluateAll("location.pathname.startsWith('/a/') ? document.documentElement.lang : undefined")).find(Boolean), 'en');
+    await blocked([]);
+    assert.ok(await app.waitFor(SHELL('zh-CN'), 30000), 'the toolbar is in Chinese once the note is saved');
+    assert.ok(await app.waitFor(`location.pathname.startsWith('/whiteboard/') && document.body.innerText.includes('Not saved yet')`, 20000), 'the note is on the board');
+  }));
+
+  it('follows an app’s switch in a top-level view, which stays the app’s', T, () => inBrowser('en-US', async (_open, _home, browser) => {
+    const host = (ctx.host = await createHarness({
+      harness: 'language-e2e', agentName: 'Linguist', home: process.env.OPEN_ARTIFACTS_HOME, autoStart: false,
+      caps: { tools: 'native', library: 'own', open: { embed: 'view', origins: ['http://127.0.0.1:1'] } }, open: () => true,
+    }));
+    await host.ready();
+    const opened = await host.view(`open-artifacts://artifact/${ctx.board}`);
+    const embedded = embedArtifact(
+      { send: command => host.shellCommand(opened.view, command), onEvent: listener => host.on('shell', e => e.view === opened.view && listener(e.event)) },
+      { url: opened.embedUrl, toolbar: true, language: 'zh-Hans' },
+    );
+    const page = await browser.load(withLanguage(opened.embedUrl, 'zh-Hans'), { ready: "document.querySelector('iframe[name]')", ignore: IGNORE });
+    await embedded.ready;
+    assert.equal(await page.evaluate('document.documentElement.lang'), 'zh-CN');
+    assert.ok(await page.waitFor(EDITOR('whiteboard', 'zh-Hans', '白板工具'), 20000), 'the whiteboard editor is in Chinese');
+
+    embedded.setLanguage('ko');
+    assert.ok(await page.waitFor(SHELL('ko'), 20000), 'the toolbar is in Korean');
+    // The view is the app's still: what it says arrives.
+    await page.waitFor("document.querySelector('iframe[name]')", 20000);
+    embedded.setTheme({ scheme: 'dark' });
+    assert.ok(await page.waitFor(`${SHELL('ko')} && document.documentElement.dataset.theme === 'dark'`, 20000), 'the page still hears its app');
+    assert.deepEqual(page.problems, []);
+    embedded.destroy();
+    // An app that declared an origin is the only one the pages listen to while it is connected.
+    host.close();
+  }));
+
+  it('shows an app’s library in its language, with no choice of another in Settings', T, () => inBrowser('en-US', async (_open, home, browser) => {
+    const app = await inApp(browser, `window.lib = kit.embedLibrary(f, { url: ${JSON.stringify(`${ctx.daemon.origin}/#settings/about`)}, language: 'zh-Hans', onReady: () => (window.ready = true) });`);
+    const HOME = (lang, words) => `parent !== window && document.documentElement.lang === '${lang}' && document.body.innerText.includes('${words}')`;
+    assert.ok(await app.waitFor(HOME('zh-CN', '关于'), 20000), 'the page is in Chinese');
+    const sections = async () => (await app.evaluateAll("parent !== window ? document.body.innerText : undefined")).find(Boolean);
+    assert.doesNotMatch(await sections(), /语言/, 'Settings offers a language of its own');
+    await app.evaluate("lib.setLanguage('en')");
+    assert.ok(await app.waitFor(HOME('en', 'About'), 20000), 'the page is in English');
+    assert.doesNotMatch(await sections(), /Language/);
+    assert.deepEqual(app.problems, []);
+    // The person's own tab still has it.
+    assert.ok(await home());
+  }));
 });

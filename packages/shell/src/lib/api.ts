@@ -89,6 +89,7 @@ import {
 import { BOOT_TIMEOUT_MS } from '../shell/preboot.ts';
 import type { CloudInfo, ConnectStart, ConnectWait, PublishResult, RemoteInfo, RemotesAnswer } from './publish.ts';
 import { siteTakesEventSocket } from './cloud.ts';
+import { saidLanguage } from './language.ts';
 import { pageStreamEnv, sharedStream, type SourceLike, type StreamEnv } from './shared-events.ts';
 import { openEvents, socketUrlOf } from './socket-source.ts';
 
@@ -550,7 +551,11 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
       }
     },
     open: (id) => call<OpenResult>(LIBRARY_ROUTES.open, { body: { id, host: false } }),
-    boot: (id, options) => call<ShellBoot>(LIBRARY_ROUTES.boot, { query: options?.fresh ? { id, fresh: '1' } : { id }, timeoutMs: BOOT_TIMEOUT_MS }),
+    boot: (id, options) => {
+      // A page of a URL type hears the language in its address: the one said for this page, else the browser's own header.
+      const lang = saidLanguage();
+      return call<ShellBoot>(LIBRARY_ROUTES.boot, { query: { id, ...(options?.fresh ? { fresh: '1' } : {}), ...(lang ? { lang } : {}) }, timeoutMs: BOOT_TIMEOUT_MS });
+    },
     async remotes() {
       const out = await call<{ remotes?: RemoteInfo[]; cloud?: CloudInfo }>('remotes');
       const cloud = out.cloud && typeof out.cloud === 'object' && Array.isArray(out.cloud.pending) ? out.cloud : null;

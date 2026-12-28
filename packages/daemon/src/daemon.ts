@@ -32,6 +32,7 @@ import {
   LEGACY_SHELL_PARAMS,
   adoptLegacyRequest,
   currentArtifactsUrl,
+  languageTagOf,
   withLegacyMarker,
   LIBRARY_ROUTES,
   MCP_MODERN_ERRORS,
@@ -568,9 +569,10 @@ function pictureChrome(): string {
   return chrome;
 }
 
-/** The first language the browser asks for, as a `{lang}` placeholder takes it. */
+/** The language a request names (`?lang=`, as the Shell's own address has it), else the first the browser asks for: what a `{lang}` placeholder takes. */
 const langOf = (req: IncomingMessage | undefined): string | undefined =>
-  String(req?.headers['accept-language'] ?? '').split(',')[0]!.split(';')[0]!.trim() || undefined;
+  languageTagOf(new URLSearchParams(req?.url?.split('?')[1] ?? '').get('lang')) ??
+  (String(req?.headers['accept-language'] ?? '').split(',')[0]!.split(';')[0]!.trim() || undefined);
 
 const isLoopback = (address: string | undefined): boolean => address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
 
@@ -827,6 +829,8 @@ interface ShellOpen {
 interface ShellOpening {
   /** The Shell origin the open was for (the page registers it with its server). */
   shell: string | undefined;
+  /** The language it was asked in (a page may be told it). */
+  lang: string | undefined;
   done: Promise<ShellOpen>;
   at: number | null;
   taken: boolean;
@@ -2702,25 +2706,28 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
 
   /**
    * Opens the artifact's page for the Shell, as the browser at `req` reaches the daemon. An open in flight is joined,
-   * never started twice. With `reuse`, one that settled less than {@link BOOT_REUSE_MS} ago is taken too, once: the
+   * never started twice for one Shell in one language. With `reuse`, one that settled less than {@link BOOT_REUSE_MS} ago is taken too, once: the
    * boot request that follows the page that started it (so a failure is not kept past that pair, and a reload retries).
    */
   private openForShell(record: ArtifactRecord, req: IncomingMessage | undefined, reuse: boolean): Promise<ShellOpen> {
     const shell = req && this.ownerRequests.has(req) ? this.ownerAccess.origin : req?.headers.host ? `http://${req.headers.host}` : undefined;
     const context = { lang: langOf(req), ...(shell ? { shell } : {}) };
     // The server registers the Shell that asked (its broker's origin, where a stale address goes back to): an open
-    // for a Shell on another origin (another port of a forward) is its own.
-    const have = this.shellOpens.get(record.id);
-    if (have && have.shell === context.shell && have.at === null) {
+    // for a Shell on another origin (another port of a forward) is its own. So is one in another language, which a type
+    // is told: an app's view that went on to this artifact says it only in its boot request, not on the page's address.
+    const last = this.shellOpens.get(record.id);
+    const have = last && last.shell === context.shell && last.lang === context.lang ? last : undefined;
+    if (have && have.at === null) {
       if (reuse) have.taken = true;
       return have.done;
     }
-    if (have && have.shell === context.shell && reuse && !have.taken && Date.now() - have.at! < BOOT_REUSE_MS) {
+    if (have && reuse && !have.taken && Date.now() - have.at! < BOOT_REUSE_MS) {
       this.shellOpens.delete(record.id);
       return have.done;
     }
     const opening: ShellOpening = {
       shell: context.shell,
+      lang: context.lang,
       at: null,
       taken: false,
       done: this.openPage(record, context).then(

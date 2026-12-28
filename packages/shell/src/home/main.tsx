@@ -9,6 +9,7 @@ import { injectStyles, PAGE_CSS } from '@openartifactsai/library-page';
 import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Toaster, TooltipProvider } from '@openartifactsai/ui';
+import { keepSaidLanguage } from '../lib/host-language.ts';
 import { locale } from '../lib/i18n.ts';
 import { registerPwaServiceWorker } from '../lib/pwa.ts';
 import { siteName, SiteHome, SITE_CSS, startSiteLibrary } from './components/SiteHome.tsx';
@@ -19,6 +20,7 @@ import { TOKEN_CSS } from './library/tokens.ts';
 import '../styles.css';
 
 document.documentElement.lang = locale;
+keepSaidLanguage();
 registerPwaServiceWorker();
 // The site's own name (its plugins' brand, else `OA_SITE_NAME`) in the tab's title.
 if (siteName) document.title = siteName;

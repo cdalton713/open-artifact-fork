@@ -34,6 +34,10 @@
  *
  * A top-level view ends with the daemon connection it was opened on (the daemon started again): `onViewEnded` hears it
  * once the adapter is connected again, so the host can ask for a new view (`harness.view(url)`) at the same place.
+ *
+ * Language: `language` shows the page in the app's language and `setLanguage` follows a switch (the page loads again in
+ * it once nothing is unsaved). A frame's address gets it by itself; an address the app opens in a view of its own gets it
+ * with {@link withLanguage}, so that its first load is in that language.
  */
 
 import {
@@ -41,7 +45,9 @@ import {
   MAX_HOST_DESTINATIONS,
   adoptLegacyEnvelope,
   currentArtifactsUrl,
+  languageTagOf,
   shellToHostOf,
+  withLanguage,
   withLegacyEnvelope,
   type ChromeSaved,
   type HostCaps,
@@ -52,6 +58,7 @@ import {
   type ShellToHost,
 } from '@openartifactsai/protocol';
 
+export { withLanguage };
 export type { ChromeSaved, HostDestination, HostTheme, HostToShell, ShellToHost };
 
 /** The page's save state as the Shell reports it (`saved`): `state` is `null` before the page said one. */
@@ -169,6 +176,13 @@ export interface EmbedArtifactOptions {
    * {@link EmbeddedArtifact.setSidebar}; the page may ask to show or hide it ({@link EmbedArtifactOptions.onSidebar}).
    */
   sidebar?: boolean;
+  /**
+   * The language the app speaks (a BCP 47 tag, `zh-Hans`): the toolbar, the editor and the notices follow it, over the
+   * person's Open Artifacts setting and the browser's; where they have no words in it they are in English. Left out:
+   * the page keeps its own. Tell a switch with {@link EmbeddedArtifact.setLanguage}. A runtime that knows it lists the
+   * feature `embed.language`; an older one shows only the editor in it, in a frame.
+   */
+  language?: string;
   /** The page asked to show (`true`) or hide the host's sidebar (a motion film's ⌘\). Only with `sidebar` set. */
   onSidebar?(show: boolean): void;
   /** The Shell said hello and took the host's answer. */
@@ -230,6 +244,11 @@ export interface EmbeddedArtifact {
   setTheme(theme: HostTheme): void;
   /** The host's sidebar opened (`true`) or closed (sends `host_hello` again when it changed). */
   setSidebar(shown: boolean): void;
+  /**
+   * The person switched the app's language (sends `host_hello` again when it changed): the page loads again in it, at
+   * its place, once nothing in it is unsaved.
+   */
+  setLanguage(language: string): void;
   /** The Shell's address with the place last reported (without a view ticket), or `null` when unknown. */
   url(): string | null;
   /** Stops listening (and leaves the iframe as it is). */
@@ -279,7 +298,8 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
   const win = options.window ?? defaultWindow();
   const frame = isFrame(target) ? target : null;
   const transport = frame ? null : (target as EmbedTransport);
-  if (frame && options.url && frame.src !== options.url) frame.src = options.url;
+  const first = options.url && withLanguage(options.url, options.language);
+  if (frame && first && frame.src !== first) frame.src = first;
   const shellUrl = options.url ?? frame?.src;
   const shellOrigin = frame ? originOf(shellUrl) : null;
   if (frame && !shellOrigin) throw new Error('embedArtifact: the Shell address (options.url or the iframe src) is not an http(s) address.');
@@ -287,6 +307,7 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
 
   let theme = options.theme;
   let sidebar = options.sidebar;
+  let language = languageTagOf(options.language);
   let info: EmbedReadyInfo | null = null;
   let place: string | null = null;
   let saved: EmbedSavedState | null = null;
@@ -337,6 +358,7 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
       ...(theme ? { theme } : {}),
       ...(options.destinations?.length ? { destinations: options.destinations.slice(0, MAX_HOST_DESTINATIONS).map((d) => ({ id: d.id, label: d.label })) } : {}),
       ...(typeof sidebar === 'boolean' ? { sidebar } : {}),
+      ...(language ? { language } : {}),
     };
   };
 
@@ -473,6 +495,12 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
       sidebar = shown;
       if (helloed) send(hello());
     },
+    setLanguage(next) {
+      const tag = languageTagOf(next);
+      if (!tag || tag === language) return;
+      language = tag;
+      if (helloed) send(hello());
+    },
     url: () => addressOf(shellUrl, place),
     destroy() {
       if (stopped) return;
@@ -510,6 +538,8 @@ export interface EmbedLibraryOptions {
   workspace?: string;
   agentName?: string;
   theme?: HostTheme;
+  /** The language the app speaks, as {@link EmbedArtifactOptions.language}; the page's Settings then offer no language of their own. */
+  language?: string;
   /** Show this artifact (sets caps `artifacts`: the page sends it instead of navigating). */
   onOpenArtifact?(artifact: LibraryArtifact): void;
   /**
@@ -530,6 +560,8 @@ export interface EmbedLibraryOptions {
 export interface EmbeddedLibrary {
   /** Follows a new colour scheme or accent. */
   setTheme(theme: HostTheme): void;
+  /** The person switched the app's language: the page loads again in it. */
+  setLanguage(language: string): void;
   destroy(): void;
 }
 
@@ -551,11 +583,13 @@ const text = (value: unknown, max: number): string => (typeof value === 'string'
 export function embedLibrary(iframe: EmbedFrame, options: EmbedLibraryOptions = {}): EmbeddedLibrary {
   const win = options.window ?? defaultWindow();
   if (!win) throw new Error('embedLibrary: no window to listen on.');
-  const address = options.view === 'templates' ? templatesAddress(options.url ?? iframe.src, options.template) : options.url;
+  const home = options.view === 'templates' ? templatesAddress(options.url ?? iframe.src, options.template) : options.url;
+  const address = home && withLanguage(home, options.language);
   if (address && iframe.src !== address) iframe.src = address;
   const origin = originOf(address ?? iframe.src);
   if (!origin) throw new Error('embedLibrary: the home page address (options.url or the iframe src) is not an http(s) address.');
   let theme = options.theme;
+  let language = languageTagOf(options.language);
   let helloed = false;
   let stopped = false;
 
@@ -575,6 +609,7 @@ export function embedLibrary(iframe: EmbedFrame, options: EmbedLibraryOptions = 
       ...(options.agentName ? { agentName: options.agentName } : {}),
       ...(theme ? { theme } : {}),
       ...(library.harness || library.workspace ? { library } : {}),
+      ...(language ? { language } : {}),
     };
   };
   const send = (message: HostToShell): void => {
@@ -627,6 +662,12 @@ export function embedLibrary(iframe: EmbedFrame, options: EmbedLibraryOptions = 
   return {
     setTheme(next) {
       theme = next;
+      if (helloed) send(hello());
+    },
+    setLanguage(next) {
+      const tag = languageTagOf(next);
+      if (!tag || tag === language) return;
+      language = tag;
       if (helloed) send(hello());
     },
     destroy() {

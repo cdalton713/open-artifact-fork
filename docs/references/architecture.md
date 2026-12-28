@@ -2042,6 +2042,13 @@ when its controller is released, another replaces it or the page reloads.
   (`install.request`, `caps.installs`, only the harness `host.json` names), takes `install.answer`, and tells the
   sessions with `WakeRouter.send` (reason `task`). Every sentence that would name our home page or a terminal goes
   through `personStep`, `personDecides`, `placeName` or `oursOnly` in `person-step.ts`: a new one must too.
+- **The language of a page** (`viewerLanguage` in `packages/shell/src/lib/language.ts`): what the address says (`lang`),
+  then what the app said (kept in the tab's session storage, so a reload keeps it), then the person's setting, then the
+  browser. An app says it in `host_hello.language` (feature `embed.language`), read by `languageTagOf`; `host-language.ts`
+  loads the page again at its place when `sameLanguage` says the words would change, and waits while something is unsaved
+  or the page fills the screen. Only the outermost Shell takes it: one inside another artifact follows its address.
+  `boot` carries `lang` when the address or the app said one (`langOf` in `daemon.ts`), for a type whose entry has
+  `{lang}`. The address the title menu hands to the browser leaves the app's language out.
 - **Marketplaces** (`packages/protocol/src/marketplace.ts` for the shapes, `packages/daemon/src/marketplaces.ts`,
   `marketplace-build.ts`, `cli-marketplace.ts`): `settings.marketplaces` (the official `open-artifacts` by default: `OFFICIAL_MARKETPLACE`, the repository
   openartifactsai/open-artifacts-templates)

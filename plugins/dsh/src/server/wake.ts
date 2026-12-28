@@ -24,10 +24,14 @@ export interface WakeInput {
   source?: Partial<WakeSource> | null;
 }
 
-/** The wake as a frozen DSH user message, with the structured copy as its source (`form: notice`). */
+/**
+ * The wake as a frozen DSH user message, with the structured copy as its source (`form: notice`). DSH shows the summary
+ * alone, so it names the artifact too; an older daemon's, and a task's, already do.
+ */
 export function wakeMessage({ text, source }: WakeInput): DshUserMessage {
   const firstLine = text.split('\n').find((line) => line !== '' && !line.startsWith('['));
-  const summary = String(source?.summary ?? firstLine ?? text).slice(0, 200);
+  const said = String(source?.summary ?? firstLine ?? text);
+  const summary = (source?.summary && source.title && !said.includes(source.title) ? `${source.title}: ${said}` : said).slice(0, 200);
   const extra = source && typeof source === 'object' ? source : {};
   return Object.freeze({
     role: 'user' as const,

@@ -12,7 +12,7 @@
  * the lines only.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { TypesFromResponse } from '@openartifactsai/protocol';
+import { templateNameIn, type TypesFromResponse } from '@openartifactsai/protocol';
 import type { PageArtifact } from '../library/routes.ts';
 import { usePageEnv } from '../env.tsx';
 import { isKey, type Translate } from '../i18n.ts';
@@ -55,7 +55,7 @@ export function TemplateMenuItems({ artifact, t, onSave, onLift }: { artifact: P
   const save = settings !== undefined && canSaveAsTemplate(artifact);
   const lift = settings !== undefined && artifact.restricted !== undefined && artifact.role === undefined && artifact.published?.owner === undefined;
   if (!artifact.template && !artifact.restricted && !save) return null;
-  const name = artifact.template ? artifact.template.name || artifact.template.slug : '';
+  const name = artifact.template ? templateNameIn(artifact.template, t('time.locale')) : '';
   return (
     <>
       <div className="oa-menu-rule" role="separator" />
@@ -228,7 +228,7 @@ function LiftRestrictionDialog({ artifact, returnFocus, onClose }: { artifact: P
     <Dialog label={title} onClose={onClose} returnFocus={returnFocus} testId="unrestrict-dialog">
       <h2>{title}</h2>
       <p>{restrictionText(t, artifact, restricted)}</p>
-      {artifact.template && <p>{t('restricted.from', { name: artifact.template.name || artifact.template.slug })}</p>}
+      {artifact.template && <p>{t('restricted.from', { name: templateNameIn(artifact.template, t('time.locale')) })}</p>}
       <p>{t('restricted.confirmBody')}</p>
       {error && (
         <p className="oa-field-error" role="alert">

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { after, describe, it, test } from 'node:test';
 import { HOST_PROTOCOL, MAX_HOST_DESTINATIONS, artifactUrl } from '@openartifactsai/protocol';
 import { CONTEXT_HEADER, MAX_CONTEXT_CHARS, contextBlock, createHarness, type Harness } from '../src/index.ts';
-import { embedArtifact, embedLibrary, type EmbedFrame, type EmbedWindow } from '../src/embed/index.ts';
+import { embedArtifact, embedLibrary, withLanguage, type EmbedFrame, type EmbedWindow } from '../src/embed/index.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
 
 const SHELL = 'http://127.0.0.1:47321';
@@ -140,6 +140,41 @@ describe('embedArtifact in a frame', () => {
     assert.equal('sidebar' in plain.sent[0]!.message, false, 'a host without a sidebar says nothing of one');
     win.dispatch({ openArtifacts: 'sidebar', show: false }, SHELL, plain.contentWindow);
     assert.deepEqual(quiet, []);
+  });
+
+  it('shows the Shell in the app\'s language from its first load, and says it again when the person switches', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const view = embedArtifact(frame, { url: `${SHELL}/a/art_aaaaaaaaaa?toolbar=0`, window: win, language: 'zh_Hans' });
+    assert.equal(frame.src, `${SHELL}/a/art_aaaaaaaaaa?toolbar=0&lang=zh-Hans`);
+    assert.equal(view.url(), `${SHELL}/a/art_aaaaaaaaaa?toolbar=0`, 'a link the person takes away is in their own language');
+    view.setLanguage('zh-Hans');
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.equal(frame.sent.length, 1);
+    assert.equal(frame.sent[0]!.message.language, 'zh-Hans');
+    view.setLanguage('zh-Hans');
+    assert.equal(frame.sent.length, 1, 'no change: nothing sent');
+    view.setLanguage('ja');
+    assert.equal(frame.sent[1]!.message.language, 'ja');
+    view.setTheme({ scheme: 'dark' });
+    assert.equal(frame.sent[2]!.message.language, 'ja', 'every hello says it');
+    assert.equal(frame.src, `${SHELL}/a/art_aaaaaaaaaa?toolbar=0&lang=zh-Hans`, 'the Shell loads itself again, once nothing is unsaved');
+    // It loaded again, and greets the app anew.
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[3]!.message.language, 'ja');
+
+    const plain = fakeFrame();
+    embedArtifact(plain, { url: `${SHELL}/a/art_aaaaaaaaaa`, window: win }).setLanguage('not a language');
+    win.dispatch(shellHello, SHELL, plain.contentWindow);
+    assert.equal(plain.src, `${SHELL}/a/art_aaaaaaaaaa`);
+    assert.equal('language' in plain.sent[0]!.message, false, 'an app that names none leaves the page as it is');
+  });
+
+  it('puts a language on an address the app opens by itself', () => {
+    assert.equal(withLanguage(`${SHELL}/a/art_aaaaaaaaaa?oa_view=t1#slide-2`, 'pt-BR'), `${SHELL}/a/art_aaaaaaaaaa?oa_view=t1&lang=pt-BR#slide-2`);
+    assert.equal(withLanguage(`${SHELL}/a/art_aaaaaaaaaa?lang=en`, 'ko'), `${SHELL}/a/art_aaaaaaaaaa?lang=ko`);
+    for (const none of [undefined, '', '<b>']) assert.equal(withLanguage(`${SHELL}/a/x?lang=en`, none), `${SHELL}/a/x?lang=en`);
+    assert.equal(withLanguage('not an address', 'ko'), 'not an address');
   });
 
   it('turns links, saved files, comments and close into callbacks; opens links itself without onOpenExternal', () => {
@@ -338,6 +373,19 @@ describe('embedLibrary', () => {
     embedLibrary(alone, { url: `${SHELL}/`, window: win, onMessage: () => {} });
     win.dispatch({ openArtifacts: 'home_hello' }, SHELL, alone.contentWindow);
     assert.deepEqual(alone.sent[0]!.message.caps, {});
+  });
+
+  it('shows the home page in the app\'s language, and says it again when the person switches', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const library = embedLibrary(frame, { url: `${SHELL}/`, view: 'templates', window: win, language: 'zh-Hant' });
+    assert.equal(frame.src, `${SHELL}/?view=templates&lang=zh-Hant#templates`);
+    win.dispatch({ openArtifacts: 'home_hello' }, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[0]!.message.language, 'zh-Hant');
+    library.setLanguage('zh-Hant');
+    assert.equal(frame.sent.length, 1);
+    library.setLanguage('en');
+    assert.equal(frame.sent[1]!.message.language, 'en');
   });
 
   it('view templates: the address of the Templates view alone, on one template when it is named', () => {

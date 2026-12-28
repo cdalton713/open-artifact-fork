@@ -146,6 +146,7 @@ before(async () => {
     starter: { 'project/deck.json': '{"title":"Starter deck"}\n', 'project/slides/intro.html': '<section id="intro"><h1>Hello</h1></section>\n', '.secret': 'never copied' },
     manifest: {
       name: 'Deck kit',
+      i18n: { 'zh-CN': { name: '演示套件', title: '演示套件（全）' }, ja: { title: 'no name of its own' }, 'not a tag!': { name: 'dropped' } },
       inputs: [
         { id: 'topic', label: 'Topic', type: 'text', required: true },
         { id: 'tone', label: 'Tone', type: 'select', options: ['plain', 'bold'] },
@@ -275,6 +276,8 @@ describe('making an artifact with a template', () => {
     assert.equal(shown.template?.slug, 'deck-kit');
     assert.equal(shown.template?.name, 'Deck kit');
     assert.equal(shown.template?.installed, true);
+    // Its name in the languages its manifest gives one in, for an app that shows the artifact in its own language.
+    assert.deepEqual(shown.template?.names, { 'zh-CN': '演示套件' });
   });
 
   test('base: one the template lists; refused for another, and for a type that is not a template', async () => {

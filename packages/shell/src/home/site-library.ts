@@ -13,8 +13,9 @@ import { deleteAnswer, folderList, pageView, RouteError, type PageArtifact, type
 import type { Key } from '@openartifactsai/library-page/words';
 import { LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent } from '@openartifactsai/protocol';
 import type { MediaDescribeRequest, MediaDescribeResult, MediaListResponse, MediaSetRequest, MediaTestRequest, MediaTestResult, UsageSummaryResponse } from '@openartifactsai/protocol';
+import { loadInChoice } from '../lib/host-language.ts';
 import { libraryText, type Locale, type MessageKey } from '../lib/i18n.ts';
-import { chosenLanguage, keepLanguage } from '../lib/language.ts';
+import { appLanguage, chosenLanguage, keepLanguage } from '../lib/language.ts';
 import type { ModelsApi } from '../lib/models-backend.ts';
 import type { HomeHost } from './host.ts';
 import { pathOfFolder } from './folder-address.ts';
@@ -253,14 +254,18 @@ export interface SiteMediaRoutes {
  */
 export function siteSettings(models: SiteModelRoutes | null, endpoints?: readonly string[], media: SiteMediaRoutes | null = null): SettingsApi {
   const refuse = (route: string) => Promise.reject(new Error(`${route} is not offered on a site.`));
+  // The choice of language is this browser's: every page of the site reads it there.
+  const language: NonNullable<SettingsApi['language']> = {
+    current: chosenLanguage(),
+    async choose(choice) {
+      keepLanguage(choice);
+      loadInChoice();
+    },
+  };
   return {
-    // The choice of language is this browser's: every page of the site reads it there.
-    language: {
-      current: chosenLanguage(),
-      async choose(language) {
-        keepLanguage(language);
-        location.reload();
-      },
+    // As on the daemon's page: none while an app says its own.
+    get language() {
+      return appLanguage() === null ? language : undefined;
     },
     ...(models || media ? { browserKeys: endpoints?.length ? { endpoints } : {} } : {}),
     ...(media ? { browserMedia: models ? {} : { only: true } } : {}),

@@ -57,8 +57,9 @@ import {
   type TypeView,
 } from '@openartifactsai/protocol';
 import { listenLibraryStream, type LibraryStreamOptions } from '../../lib/api.ts';
+import { loadInChoice } from '../../lib/host-language.ts';
 import type { MessageKey } from '../../lib/i18n.ts';
-import { chosenLanguage } from '../../lib/language.ts';
+import { appLanguage, chosenLanguage } from '../../lib/language.ts';
 import { syncFolderAddress, type FolderAddress, type FolderStore } from '../folder-address.ts';
 import { forHost } from '../model.ts';
 import type { StartNote } from '../start-note.ts';
@@ -205,16 +206,20 @@ function folderOf(answer: { folder?: FolderView }): PageFolder {
 export function daemonSettings(
   fetcher: typeof fetch = (...args) => fetch(...args),
   onRuntimeStatus?: (status: RuntimeStatus, checked: boolean) => void,
-  reload: () => void = () => location.reload(),
+  reload: () => void = loadInChoice,
 ): SettingsApi {
+  // The daemon writes its `language` setting on the pages it serves: keep it there and load the page again.
+  const language: NonNullable<SettingsApi['language']> = {
+    current: chosenLanguage(),
+    async choose(choice) {
+      await libraryCall(fetcher, LIBRARY_ROUTES.configSet, { body: { key: 'language', value: choice } });
+      reload();
+    },
+  };
   return {
-    // The daemon writes its `language` setting on the pages it serves: keep it there and load the page again.
-    language: {
-      current: chosenLanguage(),
-      async choose(language) {
-        await libraryCall(fetcher, LIBRARY_ROUTES.configSet, { body: { key: 'language', value: language } });
-        reload();
-      },
+    // An app that says its language for the pages it shows is where the person switches it: a choice here would not show.
+    get language() {
+      return appLanguage() === null ? language : undefined;
     },
     async call<T>(route: SettingsRoute, init?: SettingsCall): Promise<T> {
       // The type keeps the view to the table; this keeps a caller that got around it there too.
@@ -258,6 +263,8 @@ export interface LibraryHostApp {
   /** Only these artifacts (null: all of them). */
   library: HostLibraryFilter | null;
   theme: 'light' | 'dark' | null;
+  /** The language the app speaks, which the page follows (null: it did not say). */
+  language: string | null;
 }
 
 /** What {@link libraryHost} needs from the browser; replaceable in tests. */
@@ -440,7 +447,7 @@ export function appOf(received: unknown, origin: string): LibraryHostApp | null 
   if (!isShellMessage(message) || message.openArtifacts !== 'host_hello') return null;
   const hello = hostToShellOf(message);
   if (!hello || hello.openArtifacts !== 'host_hello') return null;
-  return { origin, caps: hello.caps, harness: hello.harness ?? '', library: hello.library ?? null, theme: hello.theme?.scheme ?? null };
+  return { origin, caps: hello.caps, harness: hello.harness ?? '', library: hello.library ?? null, theme: hello.theme?.scheme ?? null, language: hello.language ?? null };
 }
 
 /** The daemon's runtime update, as the shared page's update panel and version dialog draw it. */

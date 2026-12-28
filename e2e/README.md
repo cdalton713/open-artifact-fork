@@ -761,7 +761,11 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - A real daemon, started in the test's own process from source in a temporary home, with a design and a whiteboard.
 - In a Chrome set to `zh-CN` the frame's address carries `lang=zh-CN`, and the design editor and the whiteboard show their tools' names in Simplified Chinese.
-- `?lang=ja-JP` on the artifact's address overrides the browser's language; in an English Chrome the frame's address has no `lang` and the editor stays English.
+- `?lang=ja-JP` on the artifact's address overrides the browser's language for the editor and the toolbar (which has no Japanese, so it is in English); in an English Chrome the frame's address has no `lang` and the editor stays English.
+- An app's page (`embedArtifact` in a frame, `language: 'zh-Hans'`) shows the toolbar and the board in Chinese in an English Chrome, and `setLanguage('en')` loads them again in English. `zh-CN` after `zh-Hans` loads nothing again, `url()` names no language, and a tab of the person's own stays English.
+- With the board's writes blocked, a language switch waits: the board keeps its document and its unsaved note, and loads in the new language once the write goes through, with the note on it.
+- A top-level view opened with a ticket follows the app's switch to Korean and stays the app's view: a theme the app then sends still arrives.
+- `embedLibrary` with `language` shows the home page in the app's language, and its Settings have no **Language**.
 - In an English Chrome, choosing 简体中文 in the home page's Settings → Language reloads it in Chinese, and a whiteboard then opens in Chinese with `lang=zh-CN`; choosing **Same as the browser** brings both back to English.
 
 **The Shell's comments button over a page that annotates** (`shell-comments-button.test.mjs`, Chrome only)

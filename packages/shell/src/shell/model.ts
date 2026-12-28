@@ -101,6 +101,8 @@ export interface HostInfo {
   destinations: HostDestination[];
   /** The host's sidebar beside the artifact: shown or hidden; `null` when it has none or did not say. */
   sidebar: boolean | null;
+  /** The language the host speaks, which the pages follow; `null` when it did not say. */
+  language: string | null;
 }
 
 /**
@@ -130,6 +132,7 @@ export function hostOf(message: unknown, origin: string, declared: boolean, via:
     theme: hello.theme ?? null,
     destinations: declared ? (hello.destinations ?? []) : [],
     sidebar: hello.sidebar ?? null,
+    language: hello.language ?? null,
   };
 }
 
@@ -173,11 +176,13 @@ export function offersBrowser(host: Pick<HostInfo, 'caps'> | null): boolean {
 
 /**
  * What "Open in browser" opens: the Shell's address without a view ticket, at `place` (the page's last reported place)
- * when there is one, else at the address's own fragment.
+ * when there is one, else at the address's own fragment. `inApp`: the app that shows the Shell said its language, so the
+ * one on the address is the app's, and the browser's tab speaks the person's own.
  */
-export function browserAddress(href: string, place: string | null): string {
+export function browserAddress(href: string, place: string | null, inApp = false): string {
   const url = new URL(href);
   url.searchParams.delete(VIEW_TICKET_PARAM);
+  if (inApp) url.searchParams.delete('lang');
   if (place) url.hash = place;
   return url.href;
 }
@@ -415,8 +420,9 @@ const EDITORS_TOLD_A_LANGUAGE: ReadonlySet<string> = new Set(['data', 'design', 
  * and the `comment` thread taken from the Shell's own address. `null` when
  * there is no page.
  *
- * An editor speaks the `lang` the Shell's address names, else `viewer`, the language of the person's choice or the
- * browser's. English is every editor's own default, so an English browser adds nothing; `chosen` English does.
+ * An editor speaks the `lang` the Shell's address names, else `viewer`: the language the app around the Shell said, the
+ * person chose or the browser asks for. English is every editor's own default, so an English browser adds nothing;
+ * English that was said or `chosen` does.
  */
 export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<ShellBoot, 'type' | 'typeServer'>>, shellHref: string, embedded = false, viewer = '', chosen = false): string | null {
   if (!boot.page) return null;

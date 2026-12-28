@@ -290,7 +290,7 @@ describe('a view without the bar: the host hears about model use', () => {
   });
 
   it('only a declared host hears it, and only while the bar is hidden; else the notice shows in the page', () => {
-    const host = (declared: boolean) => ({ origin: 'app://x', caps: {}, agentName: null, declared, via: 'frame' as const, theme: null, destinations: [], sidebar: null });
+    const host = (declared: boolean) => ({ origin: 'app://x', caps: {}, agentName: null, declared, via: 'frame' as const, theme: null, destinations: [], sidebar: null, language: null });
     const use = modelUseMessage(used());
     assert.deepEqual(toHostMessage(host(true), use), use);
     assert.equal(toHostMessage(host(false), use), null);

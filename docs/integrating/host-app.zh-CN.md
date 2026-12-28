@@ -132,7 +132,7 @@ import { embedLibrary } from '@openartifactsai/harness-kit/embed';
 embedLibrary(iframe, { url, view: 'templates', harness: 'my-app', onOpenArtifact, onMessage });
 ```
 
-传 `template: '<slug>@<marketplace>'` 时直接打开那个模板。它用市场自己的标题显示你的市场，去掉你的应用不提供的操作（添加市场、制作模板），其余和[作品库页面](embedding.zh-CN.md#作品库页面)一样。`embedLibrary` 的选项和 `oa.templates` 一样，只增不减。
+传 `template: '<slug>@<marketplace>'` 时直接打开那个模板。它用市场自己的标题显示你的市场，去掉你的应用不提供的操作（添加市场、制作模板），其余和[作品库页面](embedding.zh-CN.md#作品库页面)一样：传 `language` 让它用你应用的语言显示。`embedLibrary` 的选项和 `oa.templates` 一样，只增不减。
 
 ## Agent 需要模板时
 

@@ -8,9 +8,10 @@
  */
 import { ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
+import { templateNameIn } from '@openartifactsai/protocol';
 import { Button, ConfirmDialog } from '@openartifactsai/ui';
 import { api, errorText } from '../../lib/api.ts';
-import { t } from '../../lib/i18n.ts';
+import { locale, t } from '../../lib/i18n.ts';
 import { refreshArtifact, retryBoot } from '../actions.ts';
 import { useRole } from '../hooks.ts';
 import { useBoot, useShell } from '../store.ts';
@@ -38,7 +39,7 @@ export function RestrictedNotice() {
   const sites = [...(artifact.type === 'page' ? [] : ['Google Fonts']), ...hostsOf(restricted.network)];
   const liftable = !boot.cloud && !boot.typeServer && !boot.snapshot && role === 'owner' && !artifact.remote?.owner;
   const shared = restricted.by === 'person';
-  const name = artifact.template?.name || artifact.template?.slug || '';
+  const name = artifact.template ? templateNameIn(artifact.template, locale) : '';
   return (
     <div role="status" data-testid="restricted-notice" className="m-0 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line bg-surface-2 px-4 py-2 text-xs text-fg-muted">
       <ShieldAlert className="size-3.5 shrink-0 text-warning" />

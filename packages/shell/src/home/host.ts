@@ -8,6 +8,7 @@
 
 import { adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope, type HomeToHost, type HostCaps, type HostLibraryFilter } from '@openartifactsai/protocol';
 import { HOME_BOOT_GLOBAL, homeBootOf, type HomeBootRead } from '../lib/cloud.ts';
+import { followHomeLanguage } from '../lib/host-language.ts';
 import { hostsForHellos } from '../lib/host-origins.ts';
 import { setSiteModels } from '../lib/models-backend.ts';
 import { siteModelsOf } from '../lib/site-models.ts';
@@ -39,6 +40,8 @@ export interface HomeHost {
   declared: boolean;
   /** What the host asked the list to show (its harness's, its workspace's), or `null` for all. */
   library: HostLibraryFilter | null;
+  /** The language the host speaks, which the page follows; `null` when it did not say. */
+  language: string | null;
 }
 
 const embedded = window.parent !== window;
@@ -68,6 +71,7 @@ function onMessage(event: MessageEvent): void {
     if (!host) return;
     useHome.getState().setHost(host);
     window.parent.postMessage(withLegacyEnvelope({ openArtifacts: 'home_ready' } satisfies HomeToHost), origin);
+    followHomeLanguage(host.language);
   });
 }
 

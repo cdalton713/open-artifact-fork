@@ -29,7 +29,7 @@ artifact as `open-artifact://artifact/<id>`.
 
 | Message | Fields | |
 | --- | --- | --- |
-| `host_hello` | `caps` (`sessions?`, `toolbar?`, `artifacts?`, `message?`, `switcher?`, `home?`, `browser?`), `agentName?`, `harness?`, `protocol?`, `theme?` (`scheme`, `accent?`), `destinations?` (`id`, `label`; at most 8), `library?` (`harness?`, `workspace?`), `sidebar?` (`true` shown, `false` hidden) | the answer to `shell_hello` or `home_hello`; send it again when the theme changes (a theme without `accent` takes back the accent an earlier one set) or your sidebar opens or closes |
+| `host_hello` | `caps` (`sessions?`, `toolbar?`, `artifacts?`, `message?`, `switcher?`, `home?`, `browser?`), `agentName?`, `harness?`, `protocol?`, `theme?` (`scheme`, `accent?`), `destinations?` (`id`, `label`; at most 8), `library?` (`harness?`, `workspace?`), `sidebar?` (`true` shown, `false` hidden), `language?` (a BCP 47 tag; what is none is left out) | the answer to `shell_hello` or `home_hello`; send it again when the theme changes (a theme without `accent` takes back the accent an earlier one set), your sidebar opens or closes, or the person switches your app's language |
 | `goto` | `hash` | show this place; the Shell answers with `place` |
 
 `caps.sessions`: you can start and open sessions. `caps.toolbar`: you draw your own toolbar, so the Shell hides its
@@ -270,7 +270,7 @@ A Shell framed at a port the daemon no longer uses cannot be helped from inside:
 | Option | |
 | --- | --- |
 | `url` | `viewUrl` (frame) or `embed_url` (view); set as the iframe's `src` when it differs |
-| `agentName`, `harness`, `toolbar`, `switcher`, `home`, `theme`, `destinations`, `sidebar` | what `host_hello` says |
+| `agentName`, `harness`, `toolbar`, `switcher`, `home`, `theme`, `destinations`, `sidebar`, `language` | what `host_hello` says; in a frame `language` also goes on the address (`lang`) |
 | `onReady(info)` | `info`: `artifact`, `id`, `title`, `type`, `version`, `protocol` |
 | `onOpenSession({ session, harness, artifact })` | sets `caps.sessions` |
 | `onNewSession({ prompt, artifact })` | sets `caps.sessions` |
@@ -289,16 +289,21 @@ A Shell framed at a port the daemon no longer uses cannot be helped from inside:
 | `onError(error)` | a callback or a thumbnail failed |
 | `window` | the window to listen on |
 
-Returns `{ artifact, place, ready, saved, goto(hash), setTheme(theme), setSidebar(shown), url(), destroy() }`. `setSidebar` sends `host_hello`
-again when the sidebar's state changed. `url()` is the Shell's address with
-the last place and without a ticket.
+Returns `{ artifact, place, ready, saved, goto(hash), setTheme(theme), setSidebar(shown), setLanguage(language), url(), destroy() }`. `setSidebar`
+and `setLanguage` send `host_hello` again when what they say changed. `url()` is the Shell's address with
+the last place and without a ticket or the app's language.
 
 ## `embedLibrary(iframe, options)`
 
 Options: `url`, `view` (`templates`: the Templates view alone, at `?view=templates#templates`), `template` (with it: open
-on `<slug>@<marketplace>`), `harness`, `workspace`, `agentName`, `theme`, `onOpenArtifact(artifact)` (sets `caps.artifacts`),
+on `<slug>@<marketplace>`), `harness`, `workspace`, `agentName`, `theme`, `language`, `onOpenArtifact(artifact)` (sets `caps.artifacts`),
 `onOpenSession({ session, harness })`, `onNewSession({ prompt, artifact })`, `onReady()`, `onError`, `window`. Returns
-`{ setTheme(theme), destroy() }`.
+`{ setTheme(theme), setLanguage(language), destroy() }`.
+
+## `withLanguage(url, language)`
+
+The address with `lang` set to the language, over the one it has; for a view that loads the address you give it. An
+address that does not parse, or a language that is none, comes back as it was.
 
 ## Snapshot view
 

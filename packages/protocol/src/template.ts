@@ -279,6 +279,20 @@ export function i18nFor(i18n: ManifestI18n | null | undefined, lang: string | nu
   return same ? (i18n[same] ?? {}) : {};
 }
 
+/** The names a manifest's `i18n` gives a type, by language tag: what an artifact's `template.names` carries. */
+export function templateNamesOf(i18n: ManifestI18n | null | undefined): Record<string, string> {
+  return Object.fromEntries(Object.entries(templateI18nOf({ i18n: i18n ?? undefined })).flatMap(([lang, words]) => (words.name ? [[lang, words.name]] : [])));
+}
+
+/**
+ * What to call the template an artifact was made with in `lang` (a language tag, such as `zh-CN`): its name in that
+ * language, else its own name, else its id (a template no longer installed has no name). Plain text, never HTML.
+ */
+export function templateNameIn(template: { slug: string; name?: string | null; names?: Record<string, string> }, lang: string | null | undefined): string {
+  const names = Object.fromEntries(Object.entries(template.names ?? {}).map(([tag, name]) => [tag, { name }]));
+  return i18nFor(names, lang).name || template.name || template.slug;
+}
+
 /** A type's inputs in `words` ({@link i18nFor}): labels, placeholders, help and option names; ids and kinds kept. */
 export function localizedInputs(inputs: readonly ManifestInput[], words: ManifestI18n[string]): Array<ManifestInput & { optionNames?: Record<string, string> }> {
   return inputs.map((input) => {
