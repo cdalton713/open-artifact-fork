@@ -5,7 +5,11 @@
  * on it. The site's Shell keeps both in the browser, takes them off the address, and goes back with them when the
  * person picks a local copy: the daemon's own page there does the switch, by itself with the key, else after a press.
  * The key is good for one artifact and for as long as that daemon runs, and only ever means "a local copy".
+ *
+ * A page opened by the site's own address, in a browser that came from no daemon yet, has neither. It can offer the
+ * address a daemon usually has ({@link USUAL_HERE}); the daemon there asks before it switches.
  */
+import { DEFAULT_SETTINGS } from './settings.ts';
 import { shellPath } from './shell.ts';
 
 export const WORK_HERE_PARAMS = {
@@ -24,6 +28,9 @@ export interface WorkHere {
   origin: string;
   key: string;
 }
+
+/** Where a daemon on this computer is, unless its settings name another port or this one was taken. It asks, without a key. */
+export const USUAL_HERE: WorkHere = { origin: `http://127.0.0.1:${DEFAULT_SETTINGS.serverPort}`, key: '' };
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 

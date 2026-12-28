@@ -1,5 +1,6 @@
 /**
- * The title button and the artifact's menu under it (Switch artifact,
+ * The title button, with the icon of live work in it, and the artifact's menu under it (Switch artifact, how the person
+ * works on a published one (`WorkMode.tsx`),
  * Share, Export, AI models, the page's own actions, Pin, Rename, Edit thumbnail, Duplicate, Version
  * history, Open in new tab or, for a host that opens pages in the browser, Open in browser, Storage, Delete…), or the
  * rename field in its place.
@@ -68,6 +69,7 @@ import { DocCopyDialog } from './DocCopyDialog.tsx';
 import { openSessionLabel } from './OwnerSession.tsx';
 import { useDetailsRights } from './ShareDetails.tsx';
 import { useTitleFolder } from './TitleFolder.tsx';
+import { LiveIcon, useLiveMark, WorkItems } from './WorkMode.tsx';
 
 /** Icons of the built-in page actions. */
 const ACTION_ICON: Record<string, ReactNode> = {
@@ -203,6 +205,7 @@ export function TitleMenu() {
   const canRename = mayEdit(role);
   const details = useDetailsRights();
   const folder = useTitleFolder();
+  const live = useLiveMark();
   const canPin = local || !!cloudInfo?.user;
   const canDelete = !boot.typeServer && !boot.snapshot && (local || (ownsOnSite(boot) && (artifact?.role ?? role) === 'owner'));
   const pageActions = menuActions(report).filter(action => boot.type !== 'docs' || (action.id !== 'rename_doc' && action.id !== 'open_page_list'));
@@ -286,15 +289,18 @@ export function TitleMenu() {
         open={open}
         onOpenChange={onOpenChange}
         align="start"
+        scrolls
         trigger={
           <button
             type="button"
             ref={folder.trigger}
-            title={`${title} · ${boot.typeTitle}`}
+            title={`${title} · ${boot.typeTitle}${live ? `\n${live.says}` : ''}`}
             aria-label={t('artifactOptions')}
+            aria-description={live?.says}
             className="inline-flex h-8 min-w-0 max-w-full items-center gap-1 rounded-control px-2.5 text-sm font-medium text-fg outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent data-[popup-open]:bg-hover"
           >
             <span className="truncate">{title}</span>
+            {live ? <LiveIcon mark={live} /> : null}
             <ChevronDown className="size-3.5 shrink-0 text-fg-muted" />
           </button>
         }
@@ -327,6 +333,7 @@ export function TitleMenu() {
           </MenuLabel>
         ) : null}
         <MenuSeparator />
+        <WorkItems after={<MenuSeparator />} />
         <MenuItem icon={<Share className="size-3.5" />} onSelect={() => store.openShare('share')}>
           {t('share')}
         </MenuItem>
@@ -440,6 +447,7 @@ export function TitleMenu() {
           </>
         ) : null}
       </Menu>
+      <span role="status" className="sr-only">{live?.busy ? live.says : ''}</span>
       {folder.dialog}
       {copying && <DocCopyDialog title={title} close={() => setCopying(false)} />}
       {confirm}

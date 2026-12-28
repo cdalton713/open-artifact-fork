@@ -341,7 +341,9 @@ export function localCopyCases(it, ctx) {
     assert.deepEqual(filesOf(folder), before, 'a file changed while the conflict waits');
     // Chosen on the page: it shows what each side has there, and picks neither.
     const asks = await ctx.owner.load(`${desk.url}/a/${id}`, { ready: "document.querySelector('[data-shell-copy=conflict]')", timeout: 45000, ignore: IGNORE });
-    await clickOn(asks, "document.querySelector('[data-copy-sync]')", 'the conflict');
+    // Nothing in the bar says so: a message does, once, and leads there.
+    assert.ok(await asks.waitFor("/1 conflict to settle/.test(document.querySelector('[data-toast]')?.textContent)", 10000), 'the conflict is not told');
+    await clickOn(asks, "[...document.querySelectorAll('[data-toast] button')].find(b => b.textContent === 'Settle')", 'the conflict');
     const row = `document.querySelector('[data-conflict]')`;
     await clickOn(asks, `${row}?.querySelector('button[aria-expanded]')`, 'compare');
     const versions = () => asks.evaluate(`[...document.querySelectorAll('[data-conflict-versions] figure')].map(e => e.textContent).join('|')`);
@@ -403,48 +405,68 @@ export function localCopyCases(it, ctx) {
     await page.close();
   });
 
-  /** The mark beside the title: how the person works on it, and its words. */
-  const MARK = "document.querySelector('[data-shell-copy-mode]')";
-  const marked = page => page.evaluate(`(e => e && { mode: e.dataset.shellCopyMode, site: 'shellSiteMode' in e.dataset, says: e.querySelector('button').getAttribute('aria-label') })(${MARK})`);
-  /** Picks a way of working in the mark's menu. */
+  /** The title's menu says how the person works on it; beside the title only live work shows, as an icon. */
+  const TITLE = `document.querySelector('header button[aria-label="Artifact options"]')`;
+  const LIVE = "document.querySelector('header [data-shell-live=on]')";
+  const COPY = "document.querySelector('[data-shell-copy-mode=local]')";
+  const HEAD = "document.querySelector('[role=menu] [data-work-head]')";
+  const openTitle = async page => {
+    await clickOn(page, TITLE, 'the title');
+    assert.ok(await page.waitFor(HEAD, 10000), 'the menu does not say how one works on it');
+    await sleep(200); // it fades in
+  };
+  /** What the open menu says: its first line, the steps under it, and what the title's button has beside its words. */
+  const menuSays = page => page.evaluate(`({ head: ${HEAD}.textContent, work: [...document.querySelectorAll('[role=menu] [data-work]')].map(e => e.dataset.work), live: !!document.querySelector('header [data-shell-live]') })`);
+  /** Picks the other way of working in the title's menu. */
   const pick = async (page, mode) => {
-    await clickOn(page, `${MARK}?.querySelector('button')`, 'the mark beside the title');
-    await clickOn(page, `document.querySelectorAll('[role=menuitemradio]')[${mode === 'local' ? 0 : 1}]`, `${mode} in the menu`);
+    await openTitle(page);
+    await clickOn(page, `document.querySelector('[role=menu] [data-work=${mode}]')`, `${mode} in the menu`);
   };
   const modeOf = async (computer, id) => (await computer.view(id)).remote.mode;
 
-  it("the mark beside the title says how one works on it: Sync sends what changed here, the menu goes live on the site and comes back to the local copy, at the same place", T, async () => {
+  it("the title's menu says how one works on it and syncs, goes live on the site and comes back to the local copy, at the same place; only live work has an icon beside the title", T, async () => {
     const { desk, owner } = ctx;
     const { id, folder } = await desk.adopt(sample('slides', 'ferry'), 'slides', 'switched-deck');
+    // Never published, it is on this computer only: the menu says nothing of copies and sites.
+    const own = await owner.load(`${desk.url}/a/${id}`, { ready: TITLE, timeout: 45000, ignore: IGNORE });
+    await clickOn(own, TITLE, 'the title');
+    assert.ok(await own.waitFor("[...document.querySelectorAll('[role=menu] [role=menuitem]')].some(e => e.textContent === 'Share')", 10000), 'the menu did not open');
+    assert.deepEqual(await own.evaluate(`[!!${HEAD}, !!document.querySelector('[role=menu] [data-work], [role=menu] [data-copy-step]'), !!document.querySelector('header [data-shell-live]')]`), [false, false, false]);
+    await own.close();
     await desk.ok(['publish', folder]);
     await synced(desk, id);
     const here = `${desk.url}/a/${id}`;
     const page = await owner.load(`${here}#slide-~timetable`, { ready: "document.querySelector('[data-shell-copy=synced]')", timeout: 45000, ignore: IGNORE });
-    const local = await marked(page);
-    assert.deepEqual([local.mode, local.site], ['local', false]);
-    assert.match(local.says, /^Local copy · /);
-    await shots(page, 'mode-local.png');
+    await openTitle(page);
+    const local = await menuSays(page);
+    assert.match(local.head, /^Local copy · synced /);
+    assert.deepEqual([local.work, local.live], [['live'], false]);
+    // Nothing in the bar speaks of the copy.
+    assert.equal(await page.evaluate(`/local copy|sync/i.test(document.querySelector('header').innerText)`), false);
+    await shots(page, 'title-local.png');
 
+    // A change made while the menu is open shows there, and so does the sync, which leaves it open.
     edit(folder, slide('boarding'), 'Meet at the blue gate', 'Meet at the green gate');
-    assert.ok(await page.waitFor("document.querySelector('[data-shell-copy=changed]')", 20000), `the change is not said: ${JSON.stringify(await marked(page))}`);
-    assert.match((await marked(page)).says, /1 change/);
-    await shots(page, 'mode-local-changed.png');
-    await clickOn(page, "document.querySelector('[data-copy-sync]')", 'Sync');
-    assert.ok(await page.waitFor("document.querySelector('[data-shell-copy=synced]')", 30000), `not synced: ${JSON.stringify(await marked(page))}`);
+    assert.ok(await page.waitFor(`/1 change not synced/.test(${HEAD}?.textContent)`, 20000), `the change is not said: ${JSON.stringify(await menuSays(page))}`);
+    await shots(page, 'title-local-changed.png');
+    await clickOn(page, "document.querySelector('[role=menu] [data-copy-step=sync]')", 'Sync now');
+    assert.ok(await page.waitFor(`document.querySelector('[data-shell-copy=synced]') && /^Local copy · synced /.test(${HEAD}?.textContent)`, 30000), `not synced: ${await page.evaluate(`${HEAD}?.textContent`)}`);
+    assert.equal(await page.evaluate("document.querySelectorAll('[data-toast]').length"), 0, 'a sync that went well needs no message');
+    await page.press('Escape');
 
-    // Live: this tab goes to the site's page, which says so in the same place, and has nothing of this computer in its address.
+    // Live: this tab goes to the site's page, which has the icon, and nothing of this computer in its address.
     await pick(page, 'live');
-    assert.ok(await page.waitFor(`location.origin === ${JSON.stringify(ctx.site.app)} && !!document.querySelector('[data-shell-site-mode]')`, 45000), `not on the site: ${await page.evaluate('location.href')}`);
+    assert.ok(await page.waitFor(`location.origin === ${JSON.stringify(ctx.site.app)} && !!${LIVE}`, 45000), `not on the site: ${await page.evaluate('location.href')}`);
     assert.equal(await modeOf(desk, id), 'live');
     assert.equal(await page.evaluate('location.href'), `${url(id)}#slide-~timetable`);
-    const live = await marked(page);
-    assert.deepEqual([live.mode, live.site], ['live', true]);
-    assert.match(live.says, /^Live editing · /);
+    assert.match(await page.evaluate(`${TITLE}.getAttribute('aria-description')`), /^Live editing · connected to /);
     assert.ok(await shows(page, 'Meet at the green gate'), 'the synced words are not on the site');
-    await shots(page, 'mode-live-site.png');
-    await clickOn(page, `${MARK}.querySelector('button')`, 'the mark');
-    assert.ok(await page.waitFor("document.querySelectorAll('[role=menuitemradio]').length === 2", 10000), 'the menu has no two ways');
-    await shots(page, 'mode-live-site-menu.png');
+    await shots(page, 'title-live.png');
+    await openTitle(page);
+    const live = await menuSays(page);
+    assert.match(live.head, /^Live editing · connected to /);
+    assert.deepEqual([live.work, live.live], [['local'], true]);
+    await shots(page, 'title-live-menu.png');
     await page.press('Escape');
 
     // Back: what was changed on the site a moment ago is there.
@@ -455,10 +477,16 @@ export function localCopyCases(it, ctx) {
     assert.equal(await modeOf(desk, id), 'local');
 
     // The site's page opened by its own address knows the way too. From a copy already local, it is synced and opens.
-    const direct = await owner.load(url(id), { ready: "document.querySelector('[data-shell-site-mode]')", timeout: 45000, ignore: IGNORE });
+    const direct = await owner.load(url(id), { ready: LIVE, timeout: 45000, ignore: IGNORE });
     await pick(direct, 'local');
-    assert.ok(await direct.waitFor(`location.href.split('#')[0] === ${JSON.stringify(here)} && !!document.querySelector('[data-shell-copy-mode=local]')`, 45000), `not back from the site's own address: ${await direct.evaluate('location.href')}`);
+    assert.ok(await direct.waitFor(`location.href.split('#')[0] === ${JSON.stringify(here)} && !!${COPY}`, 45000), `not back from the site's own address: ${await direct.evaluate('location.href')}`);
     await direct.close();
+
+    // In a low window the menu scrolls to its last row.
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1000, height: 420, deviceScaleFactor: 1, mobile: false });
+    await openTitle(page);
+    const fits = await page.evaluate(`(() => { const menu = document.querySelector('[role=menu]'); const last = [...menu.querySelectorAll('[role=menuitem]')].at(-1); last.scrollIntoView({ block: 'nearest' }); return { menu: menu.getBoundingClientRect().bottom, last: last.getBoundingClientRect().bottom, window: innerHeight }; })()`);
+    assert.ok(fits.menu <= fits.window && fits.last <= fits.window, `the menu goes out of the window: ${JSON.stringify(fits)}`);
     await page.close();
   });
 
@@ -480,17 +508,76 @@ export function localCopyCases(it, ctx) {
     assert.ok(await page.waitFor(`${state} === 'failed' && /could not be brought to this computer/.test(document.querySelector('p').textContent) && document.querySelector('small').textContent.length > 10`, 60000), `no reason is given: ${await page.evaluate('document.body.innerText')}`);
     assert.equal(await modeOf(desk, id), 'live');
     await shots(page, 'mode-switch-failed.png');
+    // Its page on the computer is still live work: the icon says that something is wrong, and the menu what.
+    const away = await owner.load(`${desk.url}/a/${id}`, { ready: "document.querySelector('header [data-shell-live=wrong]')", timeout: 45000, ignore: IGNORE });
+    await openTitle(away);
+    const said = await menuSays(away);
+    assert.match(said.head, /^Live editing · /);
+    assert.deepEqual([said.work, await away.evaluate("!!document.querySelector('[role=menu] [data-work-refusal]')")], [[], true], 'it can be switched while the site is away');
+    await shots(away, 'title-live-away.png');
+    await away.close();
     site.relay.mend();
     // The daemon tries the site again after a moment.
     assert.ok(
       await until(async () => {
         if ((await page.evaluate(state)) === 'failed') await clickOn(page, "document.querySelector('button.again')", 'Try again').catch(() => {});
-        return page.waitFor(`location.href === ${JSON.stringify(`${desk.url}/a/${id}#slide-~timetable`)} && !!document.querySelector('[data-shell-copy-mode=local]')`, 5000);
+        return page.waitFor(`location.href === ${JSON.stringify(`${desk.url}/a/${id}#slide-~timetable`)} && !!${COPY}`, 5000);
       }, 60000, 1000),
       `not switched: ${await page.evaluate("location.href + ' ' + document.body.innerText.slice(0, 400)")}`,
     );
     assert.equal(await modeOf(desk, id), 'local');
     await page.close();
+  });
+
+  it('the site’s page in a browser that never came from the computer opens it on this computer, which asks before it makes a local copy; a phone has only words', T, async () => {
+    const { desk, site } = ctx;
+    const { id, folder } = await desk.adopt(sample('slides', 'ferry'), 'slides', 'found-deck');
+    await desk.ok(['publish', folder]);
+    await synced(desk, id);
+    await desk.ok(['sync', id, '--live']);
+    // The address a daemon usually has is this one's in this browser: never the one of whoever runs the tests.
+    const browser = await launch({ width: 1280, height: 860, args: [`--host-resolver-rules=MAP *:4800 127.0.0.1:${new URL(desk.url).port}`] });
+    try {
+      await site.signIn(browser);
+      const page = await browser.load(`${url(id)}#slide-~timetable`, { ready: LIVE, timeout: 45000, ignore: IGNORE });
+      const link = "[...document.querySelectorAll('[role=menu] a')].find(a => a.textContent.startsWith('Open on this computer'))";
+      await openTitle(page);
+      assert.ok(await page.waitFor(link, 10000), 'the menu does not lead to this computer');
+      assert.deepEqual(
+        await page.evaluate(`(a => [a.href, a.target, a.rel, document.querySelectorAll('[role=menu] [data-work]').length])(${link})`),
+        [`http://127.0.0.1:4800/a/${id}?open_artifacts_work=local#slide-~timetable`, '_blank', 'noopener noreferrer', 0],
+      );
+      await shots(page, 'title-live-elsewhere.png');
+      await clickOn(page, link, 'Open on this computer');
+      const targets = async () => (await page.cdp('Target.getTargets')).targetInfos.filter(t => t.type === 'page' && t.url.startsWith('http://127.0.0.1:4800/'));
+      assert.ok(await until(async () => (await targets()).length === 1, 15000), 'no tab opened on this computer');
+      const [{ targetId, url: opened }] = await targets();
+      assert.equal(await page.evaluate('location.href'), `${url(id)}#slide-~timetable`, 'the site’s page went away');
+      await page.cdp('Target.closeTarget', { targetId });
+
+      // The tab it opened, where the test can press.
+      const state = "document.querySelector('main')?.dataset.state";
+      const asks = await browser.load(opened, { ready: `${state} === 'asks'`, timeout: 30000, ignore: IGNORE });
+      await sleep(1500);
+      assert.deepEqual([await asks.evaluate(state), await modeOf(desk, id)], ['asks', 'live'], 'the link switched it by itself');
+      await clickOn(asks, "document.querySelector('button.go')", 'Use a local copy');
+      assert.ok(await asks.waitFor(`location.href === ${JSON.stringify(`http://127.0.0.1:4800/a/${id}#slide-~timetable`)} && !!${COPY}`, 45000), `not switched: ${await asks.evaluate("location.href + ' ' + document.body.innerText.slice(0, 400)")}`);
+      assert.equal(await modeOf(desk, id), 'local');
+      await asks.close();
+
+      // No Open Artifacts runs on a phone.
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await page.evaluate('location.reload()');
+      assert.ok(await page.waitFor(`matchMedia('(hover: none) and (pointer: coarse)').matches && !!${LIVE}`, 45000), 'the page did not come back as on a phone');
+      await openTitle(page);
+      assert.ok(await page.waitFor("document.querySelector('[data-work-elsewhere]')", 10000), 'the menu does not say what to do');
+      assert.equal(await page.evaluate("document.querySelectorAll('[role=menu] a').length"), 0);
+      await shots(page, 'title-live-phone.png');
+      await page.close();
+    } finally {
+      await browser.close();
+    }
   });
 
   it('words typed in a doc on the site come home with the next sync, beside the ones written here', T, async () => {

@@ -12,10 +12,10 @@ import {
   choicesOf,
   conflictName,
   conflictSaid,
-  copyCount,
   copyLine,
   copyNote,
   copyProblem,
+  copyTrouble,
   EMPTY_COPY,
   fieldsInWords,
   isPlace,
@@ -83,11 +83,13 @@ test('a sync the person asked for shows at once, before the daemon says so', () 
   assert.equal(line({ state: 'changed', changes: 2 }, 'sync'), 'Syncing…');
 });
 
-test('a narrow bar keeps the number: conflicts first, then changes that wait, and none for live work', () => {
-  assert.equal(copyCount(status()), null);
-  assert.equal(copyCount(status({ state: 'changed', changes: 3 })), 3);
-  assert.equal(copyCount(status({ state: 'conflict', changes: 3, conflicts: [conflict('a.html')] })), 1);
-  assert.equal(copyCount(status({ mode: 'live', state: 'changed', changes: 3 })), null);
+test('only what waits for the person is told: conflicts, a sign-in and a failed sync of a local copy', () => {
+  for (const state of ['conflict', 'signed_out', 'failed'] as const) {
+    assert.equal(copyTrouble(status({ state })), state);
+    assert.equal(copyTrouble(status({ mode: 'live', state })), null, 'live work says it on its icon');
+  }
+  // An offline copy tries again by itself.
+  for (const state of ['synced', 'changed', 'behind', 'syncing', 'offline', 'read_only'] as const) assert.equal(copyTrouble(status({ state })), null, state);
 });
 
 test('live work says it is connected, or what is wrong; never a number of changes', () => {

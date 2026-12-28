@@ -3,7 +3,7 @@
  * to a local copy there: the daemon's address and a key per artifact, in this browser, for the person signed in. Pure
  * but for the storage it is given.
  */
-import { hereOrigin, type WorkHere } from '@openartifactsai/protocol';
+import { hereOrigin, USUAL_HERE, workLocalAddress, type WorkHere } from '@openartifactsai/protocol';
 
 export const HERE_KEY = 'open-artifacts.here';
 /** Keys kept, the oldest dropped first: one that is gone costs the person a press on the daemon's page. */
@@ -45,4 +45,20 @@ export function hereFor(storage: Store, user: string, id: string): WorkHere | nu
   if (!was) return null;
   const key = Object.hasOwn(was.keys, id) ? was.keys[id] : '';
   return { origin: was.origin, key: typeof key === 'string' ? key : '' };
+}
+
+/** What {@link usualWayHere} asks of the window. */
+export interface HereView {
+  readonly top: unknown;
+  matchMedia(query: string): { readonly matches: boolean };
+}
+
+/**
+ * The way to a local copy for a page that does not know this computer: the page a daemon has for artifact `id` at its
+ * usual address, for a tab of its own. Whether one runs there cannot be known here. `null` where none does: on a phone or
+ * a tablet, and in a frame, which other pages show.
+ */
+export function usualWayHere(view: HereView, id: string, hash = ''): string | null {
+  if (view.top !== view || view.matchMedia('(hover: none) and (pointer: coarse)').matches) return null;
+  return workLocalAddress(id, USUAL_HERE, hash);
 }

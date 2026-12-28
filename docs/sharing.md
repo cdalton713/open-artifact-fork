@@ -322,25 +322,32 @@ its menu on the [library page](library.md#local-copies).
 connection breaks, for example when the computer slept. The page then says that it was open for too long and no longer
 gets updates. Press **Reload** in that line to see the latest and go on. Nothing is loaded again by itself.
 
-**Where you see it.** Beside the title, at the same place on both pages: **Local copy** on the page of your computer,
-**Live editing** on the page of the site. The site's page says it to you only, as the owner, and only when a computer of
-yours is connected to the site or the page was opened from one.
+**Where you see it.** Click the title. The menu says **Local copy** on the page of your computer and **Live editing** on
+the page of the site, and how it stands. While you work live, an icon beside the title says so without opening the menu;
+a local copy, the usual way, shows nothing there. The site's page says it to you only, as the owner, and only when a
+computer of yours is connected to the site or the page was opened from one. An artifact that is not shared live has none
+of this in its menu.
 
-**To switch**, click it and choose the other way.
+**To switch**, choose the other way in the title's menu.
 
-- **To live:** what you changed is synced first, then the same tab goes to the site's page. A conflict has to be settled
-  before.
+- **To live** (**Work live**): what you changed is synced first, then the same tab goes to the site's page. A conflict
+  has to be settled before.
 - **Back to the local copy:** on the site's page, choose **Work on a local copy**. The page waits until everything is
   saved, then the same tab goes to your computer, which brings the newest version there and opens it at the same place.
-  Open Artifacts has to run on that computer. On a computer the page does not know, the menu says to open the artifact
-  on your computer. When you get there another way than from the site's page, one button asks first. When the switch
-  fails, the page says why, with **Try again** and the way back to the site.
+  Open Artifacts has to run on that computer. When you get there another way than from the site's page, one button asks
+  first. When the switch fails, the page says why, with **Try again** and the way back to the site.
+- **When the menu has Open on this computer instead:** you opened the site's page by its link, in a browser that has not
+  come to the site from your computer yet, so the page does not know where your Open Artifacts is. Choose it. A new tab
+  opens the artifact there, at the same place, and asks **Use a local copy?** before it switches. It needs Open
+  Artifacts 0.39 or later running on this computer, on its usual port (4800). If nothing opens, or the site opens again,
+  choose **Work on a local copy** in the artifact's menu on the [library page](library.md#local-copies) there. On a
+  phone the menu only says to open the artifact on your computer.
 
-While the site cannot be reached, an artifact you work on live opens on your computer, still as **Live editing**, with a
-warning. It can be made a local copy once the site is back. In a doc or a sheet the warning says that what you write
-meanwhile is not sent.
+While the site cannot be reached, an artifact you work on live opens on your computer, still as **Live editing**, with
+the icon in the color of a warning. It can be made a local copy once the site is back. In a doc or a sheet the menu says
+that what you write meanwhile is not sent.
 
-**Local copy** also says how the sync stands:
+After **Local copy** the menu says how the sync stands:
 
 | It says | It means |
 | --- | --- |
@@ -349,12 +356,15 @@ meanwhile is not sent.
 | **newer version on** the site | Someone changed it there; a sync brings it here. |
 | **3 conflicts to settle** | Both sides changed the same thing ([below](#when-both-sides-changed-the-same-thing)). |
 | **can't reach** the site | Your changes are kept here, and it tries again by itself. |
-| **sign in to sync** | This computer is signed out of the site. The button signs it in again. |
+| **sign in to sync** | This computer is signed out of the site. The menu's next row signs it in again. |
 | **last sync failed** | The menu says why, and what to do. |
 
-**Sync**, the button beside it, syncs now; it stands out when there is something to send or bring. It becomes **Settle**
-or **Sign in** when that is the next step. The menu has the same step, and **Open on** the site. The two ways to work on
-it are also on the site's card in the Share panel, as **On this computer**.
+**Sync now** under it syncs, and the menu stays open to show how it goes. It becomes **Settle conflicts** or **Sign in**
+when that is the next step. **Open on** the site is there too. The two ways to work on it are also on the site's card in
+the Share panel, as **On this computer**.
+
+When a local copy cannot go on without you (a conflict, a sign-in, or a sync that failed), a message on the page says so
+once, with the step to take. It stays until you close it or it is settled.
 
 **When it syncs.** By itself: when you open the artifact or come back to its page, when your agent has finished its
 turn, when you close the page, and two minutes after the last change. While nothing changes and nobody opens it, it asks
@@ -375,7 +385,7 @@ when it is certain what belongs where. When both sides changed the same thing, f
 same cell, or one side deleted a paragraph the other wrote in, it is a conflict: nothing of the artifact is sent until you say what to keep. You can go on working meanwhile, and your
 other artifacts still sync.
 
-**Settle** (the button beside **Local copy**, or **Settle conflicts** in the Share panel) lists each one by its name,
+**Settle conflicts** (in the title's menu and in the Share panel; **Settle** in the message) lists each one by its name,
 with what happened on each side and the settings both changed. **Compare** shows the text here, on the site, and as it
 was at the last sync, with the changed lines marked. For each one, choose:
 

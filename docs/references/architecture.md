@@ -715,10 +715,12 @@ when its controller is released, another replaces it or the page reloads.
   `remote` alone does not mean "edited on the site": code that asks this asks `mode !== 'local'` (the view address, the
   redirect of `/a/<id>`, forwarded tool calls, comments, titles, data refresh, history), while sharing uses the remote in
   both modes and the address for other people is always the site's.
-  - *Which one the person sees* (`shell/components/ModeMark.tsx`): one mark beside the title with one menu, drawn by
-    `CopyStatus.tsx` on the daemon's page and by `SiteMode.tsx` on the site's (the owner's, with a computer linked or a
-    way back). A live artifact whose site is away says `offline` in its status and stays live; `notSent` says that Docs
-    and Sheets keep nothing written meanwhile.
+  - *Which one the person sees* (`shell/components/WorkMode.tsx`): rows in the title's menu (`TitleMenu.tsx`), with the
+    state, the next step and the other way of working, on the daemon's page and on the site's (the owner's, with a
+    computer linked or a way back). In the bar only live work shows, as an icon in the title's button; a local copy shows
+    nothing, so `CopyStatus.tsx` tells a copy that waits for the person (`copyTrouble`: a conflict, a sign-in, a failed
+    sync) once in a toast with the step to take. A live artifact whose site is away says `offline` in its status and
+    stays live; `notSent` says that Docs and Sheets keep nothing written meanwhile.
   - *The way back from the site's page* (`WORK_HERE_PARAMS`, protocol `work-here.ts`): the redirect of `/a/<id>` adds
     the daemon's loopback origin and a key (`WorkHereKeys`: an HMAC with a secret of this run) to the site's address,
     for the person's own artifact, a loopback `Host`, and a site whose `hello` says `features.here`. An Electron view
@@ -728,7 +730,11 @@ when its controller is released, another replaces it or the page reloads.
     `/a/<id>?open_artifacts_work=local&open_artifacts_here_key=<key>` on this computer: a small page
     (`packages/daemon/src/work-here.ts`, never in a frame) that posts `artifacts.sync.mode`, says how it goes, and opens
     the artifact. It starts by itself only with the right key, or in an app whose view ticket came with it; else it has
-    a button, as any web page can write such a link. The site never calls the daemon.
+    a button, as any web page can write such a link. The site never calls the daemon. A page that was told of no
+    computer (opened by its link, in a browser that never came from one) has a plain link instead, to the same page at
+    the default port with no key (`USUAL_HERE`, `usualWayHere`), in a new tab since nothing may answer there; the daemon
+    then asks. A daemon before 0.39 takes no such link and sends it back to the site, which the menu says. On a phone,
+    and in a frame, there is only the sentence.
   - *Service* (`packages/daemon/src/replica/`, `Replicas` in `types.ts`): keeps the copy, decides when it syncs and
     syncs it. Everything else only calls it. `refusal` says why an artifact cannot be local: `site`, for a type whose files
     only its type server writes (`store: "doc"` or `"workbook"`: Docs, Sheets) on a site whose last `hello` did not say

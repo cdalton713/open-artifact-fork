@@ -15,10 +15,14 @@ import { preventRepeatedActivation } from './keys.ts';
 export const POPUP_CLASS =
   'rounded-lg bg-surface p-1 text-[13px] text-fg shadow-popup outline-none origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0';
 
+/** A popup that scrolls what does not fit; its height is the caller's. */
+export const SCROLLING_POPUP =
+  'overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--color-fg)_22%,transparent)_transparent]';
+
 /** Shared look of a menu's rows. */
 export const MENU_ITEM_CLASS =
   'flex h-7 min-w-40 cursor-default select-none items-center gap-2 rounded-md px-2 outline-none data-[highlighted]:bg-hover data-[disabled]:opacity-40';
-/** A row with a check mark: its label takes up to two lines, the mark stays by the first. */
+/** A row with a check mark, or with a note under its name: it takes more than one line, the mark stays by the first. */
 const CHECK_ITEM_CLASS =
   'flex min-h-7 min-w-40 cursor-default select-none items-start gap-2 rounded-md px-2 py-1 leading-5 outline-none data-[highlighted]:bg-hover data-[disabled]:opacity-40';
 
@@ -82,6 +86,8 @@ export interface MenuProps {
   at?: { x: number; y: number; width?: number; height?: number };
   /** A wheel turned over the open menu. */
   onPopupWheel?: (event: WheelEvent<HTMLDivElement>) => void;
+  /** Keeps a long menu in the window: it scrolls where it does not fit. */
+  scrolls?: boolean;
 }
 
 /** The spot or box at `at`, for the menu to open from. */
@@ -94,7 +100,7 @@ function pointAnchor(at: { x: number; y: number; width: number; height: number }
  * Space typed mid-search is part of the search). A held Enter or Space
  * presses the trigger and each row once.
  */
-export function Menu({ trigger, children, side = 'bottom', align = 'start', open, onOpenChange, finalFocus, modal, at, onPopupWheel }: MenuProps) {
+export function Menu({ trigger, children, side = 'bottom', align = 'start', open, onOpenChange, finalFocus, modal, at, onPopupWheel, scrolls = false }: MenuProps) {
   const handoffRef = useEscapeHandoffRef();
   const { tree, popupProps } = useMenuShortcutPopup();
   const x = at?.x;
@@ -118,7 +124,7 @@ export function Menu({ trigger, children, side = 'bottom', align = 'start', open
           <BaseMenu.Popup
             ref={handoffRef}
             finalFocus={finalFocus}
-            className={POPUP_CLASS}
+            className={scrolls ? cn(POPUP_CLASS, SCROLLING_POPUP, 'max-h-[var(--available-height)]') : POPUP_CLASS}
             {...popupProps}
             onFocus={(event) => landing.focused(event.currentTarget, event.target, event.relatedTarget)}
             {...(onPopupWheel === undefined ? {} : { onWheel: onPopupWheel })}
@@ -154,14 +160,26 @@ export interface MenuItemProps {
   current?: boolean;
   /** `data-*` attributes it carries. */
   data?: Readonly<Record<`data-${string}`, string>>;
+  /** What it means, in small under its name. */
+  note?: string;
 }
 
+/** A row's icon, beside the first line of a name with a note. */
+const rowIcon = (icon: ReactNode, note: string | undefined) => <span className={cn('flex items-center justify-center text-fg-muted', note ? 'h-5 w-4 shrink-0' : 'size-4')}>{icon}</span>;
+/** A row's name, and the note under it. */
+const rowName = (name: ReactNode, note: string | undefined) => (
+  <span className={cn('min-w-0 flex-1', note && 'max-w-64')}>
+    {name}
+    {note ? <span className="block text-xs leading-4 text-fg-muted">{note}</span> : null}
+  </span>
+);
+
 /** One action row. The rest of a double click on it does not reach what the closed menu uncovers. */
-export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, disabled, danger, title, description, stays = false, current, data }: MenuItemProps) {
+export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, disabled, danger, title, description, stays = false, current, data, note }: MenuItemProps) {
   const chord = menuChordParts(keys, hintOnly);
   return (
     <BaseMenu.Item
-      className={cn(MENU_ITEM_CLASS, danger && 'text-danger', current && 'bg-accent-soft')}
+      className={cn(note ? CHECK_ITEM_CLASS : MENU_ITEM_CLASS, danger && 'text-danger', current && 'bg-accent-soft')}
       disabled={disabled}
       title={title}
       aria-description={description}
@@ -177,8 +195,8 @@ export function MenuItem({ children, onSelect, icon, shortcut, keys, hintOnly, d
       {...data}
       {...chord?.rowProps}
     >
-      <span className="flex size-4 items-center justify-center text-fg-muted">{icon}</span>
-      <span className="min-w-0 flex-1">{children}</span>
+      {rowIcon(icon, note)}
+      {rowName(children, note)}
       {chord ? (
         <span className="ml-4 text-xs text-fg-subtle">
           <span aria-hidden="true">{chord.label}</span>
@@ -253,14 +271,16 @@ export interface MenuLinkItemProps {
   target?: string;
   /** The link's `rel` (e.g. `noopener noreferrer nofollow` for another site's address). */
   rel?: string;
+  /** What it means, in small under its name. */
+  note?: string;
 }
 
 /** One row that is a link (an `<a>`: it opens, middle-clicks and copies as a link does). The menu closes on it. */
-export function MenuLinkItem({ children, href, icon, target, rel }: MenuLinkItemProps) {
+export function MenuLinkItem({ children, href, icon, target, rel, note }: MenuLinkItemProps) {
   return (
-    <BaseMenu.LinkItem className={MENU_ITEM_CLASS} href={href} target={target} rel={rel} closeOnClick>
-      <span className="flex size-4 items-center justify-center text-fg-muted">{icon}</span>
-      <span className="min-w-0 flex-1">{children}</span>
+    <BaseMenu.LinkItem className={note ? CHECK_ITEM_CLASS : MENU_ITEM_CLASS} href={href} target={target} rel={rel} closeOnClick>
+      {rowIcon(icon, note)}
+      {rowName(children, note)}
     </BaseMenu.LinkItem>
   );
 }

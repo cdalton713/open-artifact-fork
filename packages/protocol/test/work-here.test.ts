@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hereOrigin, withoutWorkHere, withWorkHere, workHereOf, workLocalAddress } from '../src/index.ts';
+import { DEFAULT_SETTINGS, hereOrigin, USUAL_HERE, withoutWorkHere, withWorkHere, workHereOf, workLocalAddress } from '../src/index.ts';
 
 const HERE = { origin: 'http://127.0.0.1:4800', key: 'k_e-y1' };
 
@@ -25,4 +25,10 @@ test('the way back goes on a site’s address, is read there, and comes off it w
 test('back on the computer: the artifact’s own address there, with the key when there is one, at the same place', () => {
   assert.equal(workLocalAddress('art_1', HERE, '#s=2'), 'http://127.0.0.1:4800/a/art_1?open_artifacts_work=local&open_artifacts_here_key=k_e-y1#s=2');
   assert.equal(workLocalAddress('art_1', { ...HERE, key: '' }), 'http://127.0.0.1:4800/a/art_1?open_artifacts_work=local');
+});
+
+test('where a daemon usually is: the port of the default settings on this computer, with no key, so that it asks', () => {
+  assert.equal(hereOrigin(USUAL_HERE.origin), USUAL_HERE.origin);
+  assert.equal(new URL(USUAL_HERE.origin).port, String(DEFAULT_SETTINGS.serverPort));
+  assert.equal(new URL(workLocalAddress('art_1', USUAL_HERE)).search, '?open_artifacts_work=local');
 });

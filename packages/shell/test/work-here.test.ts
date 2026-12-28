@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HERE_KEY, hereFor, keepHere } from '../src/lib/work-here.ts';
+import { HERE_KEY, hereFor, keepHere, usualWayHere, type HereView } from '../src/lib/work-here.ts';
 
 const HERE = { origin: 'http://127.0.0.1:4800', key: 'one' };
 
@@ -39,4 +39,15 @@ test('it does not grow without end', () => {
   assert.equal(Object.keys(JSON.parse(store.getItem(HERE_KEY)!).keys).length, 50);
   assert.equal(hereFor(store, 'ann', 'art_79')?.key, 'k79');
   assert.equal(hereFor(store, 'ann', 'art_0')?.key, '');
+});
+
+test('a page that does not know the computer offers the usual address there, but not on a phone or in a frame', () => {
+  const view = (touch: boolean, framed = false): HereView => {
+    const it = { top: null as unknown, matchMedia: (query: string) => ({ matches: touch && query === '(hover: none) and (pointer: coarse)' }) };
+    it.top = framed ? {} : it;
+    return it;
+  };
+  assert.equal(usualWayHere(view(false), 'art_1', '#slide-2'), 'http://127.0.0.1:4800/a/art_1?open_artifacts_work=local#slide-2');
+  assert.equal(usualWayHere(view(true), 'art_1'), null, 'no daemon runs on a phone');
+  assert.equal(usualWayHere(view(false, true), 'art_1'), null, 'another page shows this one');
 });

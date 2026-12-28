@@ -68,19 +68,10 @@ export function withAnswer(copy: LocalCopyState, status: ReplicaStatus, since: n
 /** The state to show: `syncing` as soon as the person asks for it, before the daemon says so. */
 export const shownState = (copy: Pick<LocalCopyState, 'status' | 'running'>): ReplicaState | null => (!copy.status ? null : copy.running ? 'syncing' : copy.status.state);
 
-/**
- * The number a narrow bar keeps of the state, where the words do not fit: the conflicts to settle, else the changes that
- * wait. `null` when nothing waits, and for live work, whose changes go out at once.
- */
-export function copyCount(status: ReplicaStatus): number | null {
-  if (status.mode === 'live') return null;
-  return status.conflicts.length || status.changes || null;
-}
-
 /** "Waiting for you", "something is here to send", or nothing to say aloud. */
 export type CopyTone = 'quiet' | 'attention' | 'danger';
 
-/** The line's parts, the one that matters most first: a narrow bar leaves out the others. */
+/** The line's parts, the one that matters most first. */
 export interface CopyLine {
   main: CopySaid;
   /** Whether a sync is worth a press now. */
@@ -154,6 +145,12 @@ export function copyProblem(status: ReplicaStatus): CopySaid | null {
     default:
       return { key: 'localCopyWhyFailed', vars: { error: error?.message ?? '' } };
   }
+}
+
+/** What keeps a local copy from syncing until the person does something; `null` when it is well, or goes on by itself. */
+export function copyTrouble(status: ReplicaStatus): 'conflict' | 'signed_out' | 'failed' | null {
+  const { mode, state } = status;
+  return mode === 'local' && (state === 'conflict' || state === 'signed_out' || state === 'failed') ? state : null;
 }
 
 /** What a screen reader hears as a sync the person asked for ends. */
