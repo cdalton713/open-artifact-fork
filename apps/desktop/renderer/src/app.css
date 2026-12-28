@@ -1,5 +1,14 @@
 /* The window's look: the home page's tokens (--oa-page-*, the package's README lists them), the sidebar, the tab bar
    and the new-artifact dialog. Light and dark follow the system (the main process sets data-theme on the root). */
+
+/* The page's zoom as the main process says it (App.tsx). A number by registration: anything else counts as 1, where an
+   unregistered one would void the whole width it is used in (`.traffic-room`). */
+@property --page-zoom {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
 :root {
   --bar-height: 40px;
   --sidebar-width: 240px;
@@ -191,7 +200,7 @@ button {
 /* The macOS window buttons keep their size when the page is zoomed, so their room does too: what follows starts 80
    points into the window at every zoom (8px of padding before it, 4px of gap after it). */
 .traffic-room {
-  width: calc(76px / var(--page-zoom, 1) - 8px);
+  width: calc(76px / var(--page-zoom) - 8px);
   flex: none;
 }
 .icon-button {

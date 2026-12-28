@@ -306,6 +306,17 @@ describe('the menu bar', () => {
       await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
     }
     await clear('back at its actual size');
+    // A development run updates the page at once and the main process only at a restart: a page newer than its main
+    // process was told no zoom, and drew its buttons under the system's.
+    const zoom = await app.chrome.evaluate<string>("document.documentElement.style.getPropertyValue('--page-zoom')");
+    try {
+      for (const said of ['undefined', 'NaN', '']) {
+        await app.chrome.evaluate(`document.documentElement.style.setProperty('--page-zoom', ${JSON.stringify(said)})`);
+        await clear(`told the zoom is "${said}"`);
+      }
+    } finally {
+      await app.chrome.evaluate(`document.documentElement.style.setProperty('--page-zoom', ${JSON.stringify(zoom)})`);
+    }
   });
 
   it("Show in Finder shows the artifact's folder (only logged in test mode)", T, async () => {
