@@ -188,8 +188,10 @@ button {
   gap: 4px;
   flex: none;
 }
+/* The macOS window buttons keep their size when the page is zoomed, so their room does too: what follows starts 80
+   points into the window at every zoom (8px of padding before it, 4px of gap after it). */
 .traffic-room {
-  width: 68px;
+  width: calc(76px / var(--page-zoom, 1) - 8px);
   flex: none;
 }
 .icon-button {

@@ -102,14 +102,17 @@ import { CAPTURE_PARTITION, Photographer, registerThumbnailScheme, serveThumbnai
 // The bundle is out/main.mjs: the window's page is out/renderer/, the resources are beside out/.
 const here = import.meta.dirname;
 const appRoot = join(here, '..');
-/** The height of the tab bar (renderer `--bar-height`). */
+/** The height of the tab bar (renderer `--bar-height`), with the window's page at its actual size. */
 const BAR_HEIGHT = 40;
-/** The sidebar's width when it is open (renderer `--sidebar-width`). */
+/** The sidebar's width when it is open (renderer `--sidebar-width`), with the window's page at its actual size. */
 const SIDEBAR_WIDTH = 240;
 /** How long a close or a quit waits for unsaved work to be saved before it asks, ms. */
 const SAVE_WAIT_MS = 3000;
 /** The largest thumbnail the page may hand back to save (the daemon takes up to 4 MiB). */
 const JPEG_MAX = 4 << 20;
+
+/** Where the macOS window buttons go: in the middle of the bar at the page's zoom (they are 14 points high at any). */
+const windowButtons = (zoom: number) => ({ x: 14, y: Math.max(0, Math.round((BAR_HEIGHT * zoom) / 2) - 7) });
 
 const log = (line: string) => console.log(`[desktop] ${line}`);
 
@@ -392,7 +395,7 @@ async function start() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     // The title bar's and the taskbar's icon on Windows and Linux (Electron's own otherwise); macOS takes the package's.
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { icon: join(here, 'icon.png') }),
+    ...(process.platform === 'darwin' ? { trafficLightPosition: windowButtons(1) } : { icon: join(here, 'icon.png') }),
     webPreferences: {
       preload: join(here, 'preload.cjs'),
       sandbox: true,
@@ -426,6 +429,11 @@ async function start() {
   });
   // The page first (it waits for this process's answers), so the window is not empty while the daemon starts.
   await window.loadURL(page.url);
+  /** The macOS window buttons in the middle of the page's bar, whose height follows the page's zoom (kept between runs). */
+  const placeWindowButtons = () => {
+    if (process.platform === 'darwin') window.setWindowButtonPosition(windowButtons(window.webContents.getZoomFactor()));
+  };
+  placeWindowButtons();
 
   const allowlist = new OriginAllowlist();
   const t = wordsFor(locale, process.platform);
@@ -551,6 +559,7 @@ async function start() {
     canBack: history.canBack,
     canForward: history.canForward,
     sidebarCollapsed: settings.get('sidebarCollapsed'),
+    zoom: window.webContents.getZoomFactor(),
     look: look(),
     settings: settingsView(),
     /** The service's state word (the status button's): running, reconnecting, stopped, elsewhere, failed. */
@@ -582,8 +591,10 @@ async function start() {
       ...(process.platform === 'darwin' && !profile.testMode ? { system: (media: 'camera' | 'microphone') => systemPreferences.askForMediaAccess(media) } : {}),
       log,
     }),
-    topInset: () => BAR_HEIGHT,
-    leftInset: () => (settings.get('sidebarCollapsed') ? 0 : SIDEBAR_WIDTH),
+    // The window's page draws both, larger or smaller when the person zoomed it (with the Library in front; kept
+    // between runs). A view's bounds are in the window's points, which no zoom changes.
+    topInset: () => Math.round(BAR_HEIGHT * window.webContents.getZoomFactor()),
+    leftInset: () => (settings.get('sidebarCollapsed') ? 0 : Math.round(SIDEBAR_WIDTH * window.webContents.getZoomFactor())),
     sidebarShown: () => !settings.get('sidebarCollapsed'),
     showSidebar: (show) => {
       if (settings.get('sidebarCollapsed') === !show) return;
@@ -1288,6 +1299,12 @@ async function start() {
     const level = by === 0 ? 0 : Math.max(-5, Math.min(5, contents.getZoomLevel() + by));
     contents.setZoomLevel(level);
     log(`zoom ${level}`);
+    // The window's page: its sidebar and tab bar changed size, and the views go beside and under them.
+    if (contents === window.webContents) {
+      placeWindowButtons();
+      tabs.layout();
+      send();
+    }
     return level;
   };
   const edit = (method: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'pasteAndMatchStyle' | 'delete' | 'selectAll') => () => {

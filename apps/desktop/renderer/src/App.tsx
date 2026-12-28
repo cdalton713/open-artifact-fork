@@ -295,6 +295,8 @@ export function App({ initial }: { initial: DesktopState }) {
     root.dataset.platform = platform;
     root.lang = locale === 'zh' ? 'zh-CN' : 'en';
   }, [theme, platform, locale]);
+  // The page's zoom, for what stands beside something the system draws (the macOS window buttons).
+  useEffect(() => document.documentElement.style.setProperty('--page-zoom', String(state.zoom)), [state.zoom]);
 
   // The window's title follows the tab in front.
   useEffect(() => {

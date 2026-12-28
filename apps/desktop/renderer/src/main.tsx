@@ -25,5 +25,6 @@ async function firstState(): Promise<DesktopState> {
 void firstState().then((initial) => {
   document.documentElement.dataset.theme = initial.look.theme;
   document.documentElement.dataset.platform = initial.look.platform;
+  document.documentElement.style.setProperty('--page-zoom', String(initial.zoom));
   createRoot(document.getElementById('root')!).render(<App initial={initial} />);
 });

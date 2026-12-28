@@ -47,6 +47,8 @@ export interface DesktopState extends TabsSnapshot {
   canBack: boolean;
   canForward: boolean;
   sidebarCollapsed: boolean;
+  /** The zoom of the window's own page (1: its actual size): what must match something the system draws undoes it. */
+  zoom: number;
   look: { theme: 'light' | 'dark'; platform: NodeJS.Platform; locale: 'en' | 'zh' };
   settings: SettingsSnapshot;
   service: ServiceView['state'];

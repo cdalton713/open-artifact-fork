@@ -1,3 +1,4 @@
+import type { TabInfo } from '../src/contracts.ts';
 import type { MenuSnapshot } from '../src/menu.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
 import { present } from './lib/assertions.ts';
@@ -226,6 +227,85 @@ describe('the menu bar', () => {
     assert.equal(await run('zoom-reset'), 0);
     assert.equal(await run('fullscreen'), false, 'test mode: never full screen');
     assert.ok(app.lines.some((line) => line.includes('full screen (test mode: not done)')));
+  });
+
+  it('zooming the Library keeps the artifact beside the sidebar and under the tab bar', T, async () => {
+    /** Where the window's own page ends its sidebar and its tab bar, and where the artifact's view is, in the window's points. */
+    const edges = async () => {
+      const page = await app.chrome.evaluate<{ inner: number; sidebar: number; bar: number }>(`({
+        inner: innerWidth,
+        sidebar: document.querySelector('.sidebar')?.getBoundingClientRect().right ?? 0,
+        bar: document.querySelector('.tab-bar').getBoundingClientRect().bottom,
+      })`);
+      const { bounds, content } = present(await app.chrome.evaluate<TabInfo | null>(`desktop.test.tabInfo(${JSON.stringify(doc)})`));
+      const zoom = content.width / page.inner;
+      return { zoom, sidebar: page.sidebar * zoom, bar: page.bar * zoom, bounds, content };
+    };
+    const beside = async (what: string) => {
+      const got = await edges();
+      const said = `${what}: ${JSON.stringify(got)}`;
+      assert.ok(Math.abs(got.bounds.x - got.sidebar) <= 1, said);
+      assert.ok(Math.abs(got.bounds.y - got.bar) <= 1, said);
+      assert.equal(got.bounds.x + got.bounds.width, got.content.width, said);
+      assert.equal(got.bounds.y + got.bounds.height, got.content.height, said);
+      return got.zoom;
+    };
+    /** Zoom presses with the Library in front, then the artifact in front again. */
+    const zoomLibrary = async (...names: ('zoom-in' | 'zoom-out' | 'zoom-reset')[]) => {
+      const inner = await app.chrome.evaluate<number>('innerWidth');
+      await app.chrome.evaluate("desktop.select('home')");
+      for (const name of names) await run(name);
+      await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+      assert.ok(await until(async () => (await app.chrome.evaluate<number>('innerWidth')) !== inner, 5_000), `${names.join()}: the page kept its size`);
+    };
+    await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+    assert.equal(await beside('at first'), 1);
+    try {
+      await zoomLibrary('zoom-in', 'zoom-in');
+      assert.ok((await beside('zoomed in')) > 1.15);
+      await run('toggle-sidebar');
+      assert.ok(await until(async () => (await edges()).sidebar === 0, 5_000), 'the sidebar did not collapse');
+      await beside('zoomed in, no sidebar');
+      await run('toggle-sidebar');
+      assert.ok(await until(async () => (await edges()).sidebar > 0, 5_000), 'the sidebar did not come back');
+      await beside('zoomed in, the sidebar back');
+      await zoomLibrary('zoom-reset', 'zoom-out', 'zoom-out');
+      assert.ok((await beside('zoomed out')) < 0.9);
+    } finally {
+      await app.chrome.evaluate("desktop.select('home')");
+      await run('zoom-reset');
+      await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+    }
+    await beside('back at its actual size');
+  });
+
+  it('zooming the Library keeps the sidebar button clear of the macOS window buttons', { ...T, skip: MAC ? false : 'the title bar has its own buttons' }, async () => {
+    /** Where the first of the page's own controls starts, in the window's points: the system's buttons end at 74. */
+    const starts = async () => {
+      const page = await app.chrome.evaluate<{ inner: number; left: number }>(
+        `({ inner: innerWidth, left: document.querySelector('[data-testid=toggle-sidebar]').getBoundingClientRect().left })`,
+      );
+      const { content } = present(await app.chrome.evaluate<TabInfo | null>(`desktop.test.tabInfo(${JSON.stringify(doc)})`));
+      return (page.left * content.width) / page.inner;
+    };
+    const clear = async (what: string) =>
+      assert.ok(await until(async () => Math.abs((await starts()) - 79) <= 3, 5_000), `${what}: the sidebar button starts at ${await starts()}`);
+    await clear('at first');
+    await app.chrome.evaluate("desktop.select('home')");
+    try {
+      for (const name of ['zoom-out', 'zoom-out', 'zoom-out'] as const) await run(name);
+      await clear('zoomed out');
+      await run('toggle-sidebar');
+      await clear('zoomed out, no sidebar');
+      await run('toggle-sidebar');
+      await run('zoom-reset');
+      for (const name of ['zoom-in', 'zoom-in'] as const) await run(name);
+      await clear('zoomed in');
+    } finally {
+      await run('zoom-reset');
+      await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+    }
+    await clear('back at its actual size');
   });
 
   it("Show in Finder shows the artifact's folder (only logged in test mode)", T, async () => {
