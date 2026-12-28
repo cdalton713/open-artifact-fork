@@ -69,6 +69,10 @@
 .doc-visual-ring-hover { border: 1.5px solid color-mix(in srgb, var(--doc-accent) 75%, transparent); }
 .doc-visual-ring-picked { border: 2px solid #1c1c1a; box-shadow: 0 0 0 1.5px #fff, inset 0 0 0 1.5px #fff; }
 .doc-visual-ring-hover[data-words] { border-color: color-mix(in srgb, var(--doc-accent) 45%, transparent); }
+/* A line, a sector or a group of connectors: the same marks, following its shapes. */
+.doc-visual-frame .doc-visual-halo { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: none; pointer-events: none; }
+.doc-visual-frame .doc-visual-halo-hover { stroke: var(--doc-accent); stroke-opacity: .35; }
+.doc-visual-frame .doc-visual-halo-picked { stroke: #1c1c1a; }
 .doc-visual-tip {
   position: absolute;
   z-index: 3;
@@ -84,7 +88,7 @@
 }
 .doc-visual-tip[data-over] { transform: translate(-50%, -100%); }
 @media print {
-  .doc-visual-ring, .doc-visual-tip, .doc-visual-words { display: none; }
+  .doc-visual-ring, .doc-visual-halo, .doc-visual-tip, .doc-visual-words { display: none; }
 }
 .doc-visual-frame [data-rewriting] { visibility: hidden; }
 .doc-visual-words {

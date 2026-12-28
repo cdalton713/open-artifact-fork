@@ -2491,6 +2491,62 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
     }
   });
 
+  it('a part a rectangle would not say is outlined along its shapes, and a chart’s plot is no part', T, async () => {
+    const root = path.join(tmpDir('docs-outlined-parts'), 'outlines');
+    const visuals = {
+      flow: { svg: '<svg viewBox="0 0 760 160" role="img" aria-label="Flow"><g data-anchor="connectors" fill="none" stroke="#c3c2bc" stroke-width="2"><path d="M180 60H330"/><path d="M405 84V120H105V84"/></g>' +
+        '<g data-anchor="build"><rect x="30" y="36" width="150" height="48" fill="#fff" stroke="#c3c2bc"/><text data-text-id="build-words" x="105" y="79" text-anchor="middle" font-size="12">Build</text></g></svg>' },
+      signups: { definition: { kind: 'chart', source: 'rows', title: 'Signups rose', axes: { x: [{ type: 'time', column: 'month', period: 'month', format: { kind: 'time', spec: '%b' } }], y: [{ title: 'People' }] }, marks: [{ type: 'line', y: 'signups', title: 'Signups' }] },
+        sources: { rows: { kind: 'data', data: [{ month: '2026-01-01', signups: 120 }, { month: '2026-02-01', signups: 160 }, { month: '2026-03-01', signups: 240 }] } } },
+    };
+    const batch = Object.entries(visuals).map(([name, visual]) => ({ verb: 'create', object: 'node', engine: 'widget', $lid: name, payload: { parent: { object: 'file', id: '$lid:f' }, visual } }));
+    const doc = { markdown: '# Outlines\n\n<?oa block flow?>\n\n<?oa block signups?>\n\nBelow.', blocks: { flow: { type: 'embed', ref: 'node/$lid:flow' }, signups: { type: 'embed', ref: 'node/$lid:signups' } } };
+    const { signups } = (await ctx.cli.json(['create', root, JSON.stringify({ name: 'Outlines', batch, doc })])).lids;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ initialStorage: { 'open-artifacts.docs.wide-tip-done': '1' } });
+    const drawing = i => `document.querySelectorAll('.doc-embed[data-visual]')[${i}]`;
+    const part = (i, selector) => `${drawing(i)}.querySelector('svg ${selector}')`;
+    const marks = i => `(() => { const host = ${drawing(i)}; return [host.querySelectorAll('.doc-visual-halo-hover').length, host.querySelectorAll('.doc-visual-halo-picked').length, !host.querySelector('.doc-visual-ring-hover').hidden, !host.querySelector('.doc-visual-ring-picked').hidden]; })()`;
+    const picked = `!!document.querySelector('[data-visual-bar][data-on-part]')`;
+    try {
+      const page = await browser.load(url, { ready: part(1, 'circle'), ignore: [/\/favicon\.ico$/] });
+      // The middle of the first connector: two paths outlined, no rectangle across the boxes.
+      const connector = await pointInEditor(page, part(0, '[data-anchor="connectors"] path'));
+      await page.hover(...connector);
+      assert.ok(await page.waitFor(`JSON.stringify(${marks(0)}) === '[2,0,false,false]'`, 5000), 'the connectors are not outlined under the pointer');
+      await page.click(...connector);
+      assert.ok(await page.waitFor(`JSON.stringify(${marks(0)}) === '[0,2,false,false]' && ${picked}`, 5000), 'the picked connectors are not outlined');
+      // A box is ringed as before, and the outline goes.
+      await clickInEditor(page, part(0, '[data-anchor="build"] rect'));
+      assert.ok(await page.waitFor(`JSON.stringify(${marks(0)}) === '[0,0,false,true]'`, 5000), 'the box is not ringed');
+
+      // A mark says its month and series as the axis writes them.
+      await page.hover(...await pointInEditor(page, part(1, 'circle')));
+      assert.ok(await page.waitFor(`${drawing(1)}.querySelector('.doc-visual-tip:not([hidden])')?.textContent === 'Jan, Signups 120'`, 5000), 'the mark does not say its words');
+      // Off the mark onto the plot, its comment button goes.
+      assert.ok(await page.waitFor(`!!document.querySelector('[data-visual-hover]')`, 5000), 'no comment button for the mark');
+      await page.hover(...await pointInEditor(page, `${drawing(1)}.querySelectorAll('svg [data-backdrop] > line')[0]`));
+      assert.ok(await page.waitFor(`!document.querySelector('[data-visual-hover]')`, 5000), 'the comment button stays over the plot');
+      // A grid line is the chart's backdrop: a click there picks the widget, not a part of it.
+      await clickInEditor(page, `${drawing(1)}.querySelectorAll('svg [data-backdrop] > line')[0]`);
+      assert.ok(await page.waitFor(`!!document.querySelector('[data-visual-bar]:not([data-on-part])')`, 5000), 'the chart is not selected');
+      assert.deepEqual(await inEditor(page, `[...${marks(1)}, ${picked}]`), [0, 0, false, false, false]);
+
+      // The axis's own title is rewritten in place, on a chart from rows too.
+      const words = `document.querySelector('input[aria-label="Label text"]')`;
+      await clickInEditor(page, part(1, '[data-text-id="y-title"]'));
+      assert.ok(await page.waitFor(`document.activeElement === ${words} && ${words}.value === 'People'`, 5000), 'no box over the axis title');
+      await page.cdp('Input.insertText', { text: 'Accounts' });
+      await page.press('Enter');
+      const title = async () => (await ctx.cli.json(['read', root, JSON.stringify({ engine: 'widget', ref: { object: 'node', id: signups } }), '--json'])).visual.definition.axes.y[0].title;
+      assert.ok(await until(async () => (await title()) === 'Accounts', 8000), 'the axis title was not saved');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('a chart in Chinese keeps its legend names apart, its ticks round and the words of a bubble off it', T, async () => {
     const root = path.join(tmpDir('docs-chart-words'), 'charts');
     const months = ['一月', '二月', '三月', '四月', '五月', '六月'];

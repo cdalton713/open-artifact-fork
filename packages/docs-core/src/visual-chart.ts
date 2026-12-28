@@ -446,6 +446,25 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
         false,
         x.type === 'time' ? undefined : Math.min(6, Math.max(1, Math.floor(w / 70))),
       );
+  /** What a mark says under the pointer: where it is along x, its series and its value, as the axes write them. */
+  function markWords(mark: VisualMark, d: Datum, p: Point, key: string): string {
+    const axis = ys[mark.axis ?? 0];
+    const along = formatted(value(d, x.column), x.format);
+    const amount = (n: VisualRow[string]) => formatted(n, axis?.format);
+    const split = mark.group ?? mark.stack;
+    const series = split ? category(d, split.by) : mark.title;
+    const spread = p.whisker ? ` (${p.whisker.map(amount).join('–')})` : '';
+    if (mark.type === 'tile') return `${along}, ${category(d, String(mark.y))}: ${amount(value(d, key))}`;
+    // A point of a scatter plot has no category: its name, when it carries one, and each of its measures.
+    if (mark.type === 'point' && !band) {
+      const named = mark.labels?.find(l => l.kind === 'column');
+      const measures = [`${x.title ?? x.column} ${along}`, `${axis?.title ?? key} ${amount(value(d, key))}`, ...(mark.size ? [`${mark.size} ${formatted(value(d, mark.size))}`] : [])].join(', ');
+      return (named ? `${formatted(value(d, named.column), named.format)}: ${measures}` : measures) + spread;
+    }
+    const measure = Array.isArray(mark.y) ? mark.y.map(column => amount(value(d, column))).join('–') : amount(value(d, key));
+    const of = series ?? (Array.isArray(mark.y) ? '' : key);
+    return `${along}, ${of ? `${of} ` : ''}${measure}${spread}`;
+  }
   const offset = (out.size ? legendY + 16 : 0) + (facet ? 30 : 0) + (ys.some(a => a.title) ? 22 : 0) + (x.side ? 32 : 0) + 15;
   const rowHeight = panelHeight + 84;
   const height = offset + Math.ceil(panels.length / wrap) * rowHeight - 20;
@@ -476,8 +495,9 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
     const span = (horizontal ? h : w) / names.length;
     const along = (n: number) => (horizontal ? top : left) + (xScale ? w * xScale.pos(n) : span * (n + 0.5));
     const up = (n: number, i = 0) => (horizontal ? left + w * scales[i]!.pos(n) : bottom - h * scales[i]!.pos(n));
-    out.push(`<g data-anchor="panel-${panel}">`);
-    if (facet) out.push(label(left, top - 22 - (ys.some(a => a.title) ? 20 : 0) - (x.side ? 30 : 0), fit(name, w)));
+    // The backdrop: not picked by a click on a grid line or a tick, and still found by a comment made on it before.
+    out.push(`<g data-anchor="panel-${panel}" data-backdrop="">`);
+    if (facet) out.push(label(left, top - 22 - (ys.some(a => a.title) ? 20 : 0) - (x.side ? 30 : 0), fit(name, w), 'start', 13, INK, attribute('data-anchor', `panel-${panel}-name`)));
     const tickCount = Math.max(1, Math.floor((horizontal ? h : w) / (horizontal ? 22 : 70)));
     if (band || x.type === 'time') {
       const step = Math.ceil(names.length / tickCount);
@@ -516,12 +536,14 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
       const vertical = (item.axis === 'x') !== horizontal;
       const [a, b] = values.map(v => (item.axis === 'x' ? along(v) : up(v)));
       const attr = location(d, columns[0]!);
+      const at = columns.map(column => formatted(value(d, column), item.axis === 'x' ? x.format : ys[0]?.format)).join('–');
+      const said = attribute('aria-label', `${item.labels ? notes(d, item.labels) : columns[0]}: ${at}`);
       if (b === undefined)
-        out.push(line(vertical ? a! : left, vertical ? top : a!, vertical ? a! : right, vertical ? bottom : a!, MUTED, attr + ' stroke-dasharray="5 3"'));
+        out.push(line(vertical ? a! : left, vertical ? top : a!, vertical ? a! : right, vertical ? bottom : a!, MUTED, attr + said + ' stroke-dasharray="5 3"'));
       else {
         const lo = Math.min(a!, b),
           size = Math.abs(a! - b);
-        out.push(rect(vertical ? lo : left, vertical ? top : lo, vertical ? size : w, vertical ? h : size, MUTED, attr + ' opacity="0.12"'));
+        out.push(rect(vertical ? lo : left, vertical ? top : lo, vertical ? size : w, vertical ? h : size, MUTED, attr + said + ' opacity="0.12"'));
       }
       if (item.labels)
         out.push(label(vertical ? a! + 5 : right, vertical ? top + 15 : a! - 6, notes(d, item.labels), vertical ? 'start' : 'end', 12, MUTED, attr));
@@ -534,7 +556,7 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
         const { d, group, y, key } = p;
         const r = mark.size ? 13 * Math.sqrt(number(d, mark.size) / radius) : mark.type === 'point' ? 4 : 2.7;
         const fill = color(d, key, mark.tone, colors[group]!);
-        const attr = location(d, key) + attribute('aria-label', category(d, x.column) + ', ' + key + ' ' + formatted(value(d, key), ys[axis]?.format));
+        const attr = location(d, key) + attribute('aria-label', markWords(mark, d, p, key));
         let a = along(p.slot);
         let b = up(y, axis);
         const base = up(p.from ?? scales[axis]!.base, axis);
@@ -591,10 +613,13 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
           const c = l.kind === 'text' ? key : l.column;
           const ink = l.kind === 'column' ? color(d, c, l.tone) : INK;
           const words = notes(d, [l], c === key ? ys[axis]?.format : undefined);
+          // Past the end of its whisker, which would otherwise be drawn through it.
+          const ends = p.whisker ? [b, ...p.whisker.map(v => up(v, axis))] : [b];
+          const end = horizontal ? Math.max(...ends) : Math.min(...ends);
           out.push(
             label(
-              horizontal ? b + Math.max(6, r + 4) : a,
-              horizontal ? a + 4 + 14 * i : mark.type === 'tile' ? b + 4 : b - Math.max(8, r + 4) - 14 * i,
+              horizontal ? end + Math.max(6, r + 4) : a,
+              horizontal ? a + 4 + 14 * i : mark.type === 'tile' ? b + 4 : end - Math.max(8, r + 4) - 14 * i,
               words,
               horizontal ? 'start' : 'middle',
               12,

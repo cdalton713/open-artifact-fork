@@ -40,6 +40,7 @@ const partSelector = '[data-text-id], [data-row][data-column], [data-anchor]';
  * and keeps its data-text-id so that a runtime from before this rule can still draw it.
  */
 const OWN_WORDS = '[data-text-id]:not([data-anchor])';
+const SHAPES = 'path, line, polyline, polygon, rect, circle, ellipse';
 
 /** The part of a drawing the pointer rests on, for the button that comments on it. */
 export const useVisualHover = create<{ drawing: VisualView | null; element: Element | null; held: boolean }>(() => ({ drawing: null, element: null, held: false }));
@@ -85,6 +86,46 @@ function partOf(element: Element): VisualPart | undefined {
     row: row === null ? null : Number(row),
     column: element.getAttribute('data-column'),
   });
+}
+
+/** The part under the pointer. A group the chart marks as its backdrop is not one: a click there is on the widget. */
+function partAt(target: EventTarget | null): Element | null {
+  const part = target instanceof Element ? target.closest(partSelector) : null;
+  return part?.matches('[data-backdrop]') ? null : part;
+}
+
+/** Whether two elements are the same part: a bar and its whisker are one row's cell. */
+const samePart = (a: Element | null, b: Element | null) => !!a && !!b && JSON.stringify(partOf(a)) === JSON.stringify(partOf(b));
+
+/**
+ * Whether a rectangle says which part is meant: words, a box, a bar or a point, and a group with a box or a point as large
+ * as itself. Round a line, a sector or a group of connectors it would take in much that is not the part.
+ */
+function boxed(element: Element): boolean {
+  if (element.matches('text, rect, circle, ellipse')) return true;
+  const shapes = element.matches(SHAPES) ? [element] : [...element.querySelectorAll(SHAPES)];
+  if (!shapes.length) return true;
+  const all = element.getBoundingClientRect();
+  return shapes.some(shape => {
+    if (!shape.matches('rect, circle, ellipse')) return false;
+    const box = shape.getBoundingClientRect();
+    return box.width >= all.width * 0.9 && box.height >= all.height * 0.9;
+  });
+}
+
+/** Outlines a part's own shapes, with a wider copy of each behind it. */
+function outline(element: Element, kind: 'hover' | 'picked'): void {
+  for (const shape of element.matches(SHAPES) ? [element] : element.querySelectorAll(SHAPES)) {
+    if (shape.matches('[pointer-events="none"]') || shape.closest('defs, marker')) continue;
+    const drawn = getComputedStyle(shape);
+    const own = drawn.stroke !== 'none' ? Number.parseFloat(drawn.strokeWidth) || 0 : 0;
+    const copy = shape.cloneNode(false) as SVGElement;
+    for (const { name } of [...copy.attributes]) if (/^(data-|marker-|aria-|fill|stroke|opacity$|id$|style$)/.test(name)) copy.removeAttribute(name);
+    copy.setAttribute('class', `doc-visual-halo doc-visual-halo-${kind}`);
+    copy.setAttribute('aria-hidden', 'true');
+    copy.style.strokeWidth = String(own + (kind === 'picked' ? 5 : 8));
+    shape.before(copy);
+  }
 }
 
 function findPart(root: HTMLElement, part?: VisualPart): Element | null {
@@ -149,6 +190,7 @@ export class VisualView implements NodeView {
   private readonly tip = document.createElement('div');
   private words: HTMLInputElement | null = null;
   private hovered: Element | null = null;
+  private pointer = { x: 0, y: 0 };
   private picked: Element | null = null;
   private hoverTimer = 0;
   /** A page scrolled under a resting pointer leaves the hover words over the wrong place. */
@@ -220,7 +262,7 @@ export class VisualView implements NodeView {
     };
     this.dom.onclick = event => {
       if (event.target === caption || event.target === this.words || view !== currentView() || view.isDestroyed) return;
-      const target = event.target instanceof Element ? event.target.closest(partSelector) : null;
+      const target = partAt(event.target);
       // The button left over another part goes with the click, also when no pointer move came before it.
       window.clearTimeout(this.hoverTimer);
       if (useVisualHover.getState().element !== target) useVisualHover.setState({ drawing: null, element: null });
@@ -257,16 +299,28 @@ export class VisualView implements NodeView {
     this.highlight();
   }
 
+  /** Whether `element` is (a shape of) the picked part. */
+  isPicked(element: Element): boolean {
+    return JSON.stringify(partOf(element)) === JSON.stringify(this.store.getState().part);
+  }
+
   /** The picked part as it is drawn now. */
   get pickedElement(): Element | null {
     return findPart(this.frame, this.store.getState().part);
   }
 
-  /** Lays a ring around `element`, in this drawing's own coordinates (a zoomed page scales both). */
+  /**
+   * Marks `element`: a ring around it, in this drawing's own coordinates (a zoomed page scales both), or for a part a
+   * rectangle would not say, an outline of its shapes.
+   */
   private ring(ring: HTMLElement, element: Element | null): void {
+    const kind = ring === this.pickRing ? 'picked' : 'hover';
+    for (const copy of this.frame.querySelectorAll(`.doc-visual-halo-${kind}`)) copy.remove();
+    ring.hidden = true;
     // A label being rewritten has its own box round it.
-    ring.hidden = !element?.isConnected || !this.dom.isConnected || element.hasAttribute('data-rewriting');
-    if (!element || ring.hidden) return;
+    if (!element?.isConnected || !this.dom.isConnected || element.hasAttribute('data-rewriting')) return;
+    if (!boxed(element)) return outline(element, kind);
+    ring.hidden = false;
     const box = this.dom.getBoundingClientRect();
     const at = element.getBoundingClientRect();
     const zoom = box.width / this.dom.offsetWidth || 1;
@@ -284,15 +338,16 @@ export class VisualView implements NodeView {
   /** Puts the rings back after the drawing moved in its frame or changed size. */
   private settle(): void {
     this.ring(this.pickRing, this.picked);
-    this.ring(this.hoverRing, this.hovered === this.picked ? null : this.hovered);
+    this.ring(this.hoverRing, samePart(this.hovered, this.picked) ? null : this.hovered);
   }
 
   private point(event: PointerEvent): void {
     if (event.pointerType === 'touch' || !(event.target instanceof Element) || !this.frame.contains(event.target)) return;
-    const found = event.target.closest(partSelector);
+    const found = partAt(event.target);
     const part = found && this.frame.contains(found) ? found : null;
+    const left = !part && !!this.hovered;
     this.hovered = part;
-    this.ring(this.hoverRing, part === this.picked ? null : part);
+    this.ring(this.hoverRing, samePart(part, this.picked) ? null : part);
     if (part?.matches(OWN_WORDS) && this.canRewrite()) this.dom.dataset.pointing = 'words';
     else if (part) this.dom.dataset.pointing = 'part';
     else delete this.dom.dataset.pointing;
@@ -302,19 +357,12 @@ export class VisualView implements NodeView {
     if (said && !this.words) {
       this.tip.textContent = said;
       window.addEventListener('scroll', this.hideTip, { capture: true, once: true, passive: true });
-      const box = this.dom.getBoundingClientRect();
-      const zoom = box.width / this.dom.offsetWidth || 1;
-      const half = this.tip.offsetWidth / 2;
-      const x = (event.clientX - box.left) / zoom;
-      this.tip.style.left = `${Math.min(Math.max(x, half), Math.max(half, this.dom.offsetWidth - half))}px`;
-      // Under the pointer, clear of the button above the part; over it when the picked part's own buttons are under it.
-      const bar = this.dom.closest('.doc-page')?.querySelector('[data-visual-bar][data-on-part]')?.getBoundingClientRect();
-      const over = !!bar && part === this.picked && bar.top > event.clientY;
-      this.tip.toggleAttribute('data-over', over);
-      this.tip.style.top = `${(event.clientY - box.top) / zoom + (over ? -12 : 20)}px`;
+      this.pointer = { x: event.clientX, y: event.clientY };
+      this.placeTip();
     }
 
-    if (!part) return;
+    // Off every part: the button stays long enough to be reached, then goes.
+    if (!part) return left ? this.leaveHover() : undefined;
     const hover = useVisualHover.getState();
     window.clearTimeout(this.hoverTimer);
     if (hover.element === part) return;
@@ -323,9 +371,28 @@ export class VisualView implements NodeView {
     else show();
   }
 
+  /**
+   * Puts the hover words under the pointer, clear of the button above the part; over it when the picked part's own
+   * buttons are there.
+   */
+  placeTip(): void {
+    if (this.tip.hidden) return;
+    const { x, y } = this.pointer;
+    const box = this.dom.getBoundingClientRect();
+    const zoom = box.width / this.dom.offsetWidth || 1;
+    const half = this.tip.offsetWidth / 2;
+    const bar = this.dom.closest('.doc-page')?.querySelector('[data-visual-bar][data-on-part]')?.getBoundingClientRect();
+    const under = y + 20 * zoom;
+    const over = !!bar && bar.top < under + this.tip.offsetHeight * zoom && bar.bottom > under && bar.left < x + half * zoom && bar.right > x - half * zoom;
+    this.tip.toggleAttribute('data-over', over);
+    this.tip.style.left = `${Math.min(Math.max((x - box.left) / zoom, half), Math.max(half, this.dom.offsetWidth - half))}px`;
+    this.tip.style.top = `${(y - box.top) / zoom + (over ? -12 : 20)}px`;
+  }
+
   private unpoint(): void {
     this.hovered = null;
-    this.hoverRing.hidden = this.tip.hidden = true;
+    this.ring(this.hoverRing, null);
+    this.tip.hidden = true;
     delete this.dom.dataset.pointing;
     this.leaveHover();
   }

@@ -370,6 +370,34 @@ describe('drawings in a document', () => {
     assert.equal(circles(plain)[0]![1] - named(plain)[0]!.y, 8);
   });
 
+  it('says each mark as the axes write it: where it is, its series and its value', () => {
+    const said = (svg: string) => [...svg.matchAll(/aria-label="([^"]*)"/g)].slice(1).map(m => m[1]!);
+    const month = { type: 'time' as const, column: 'week', period: 'month' as const, format: { kind: 'time' as const, spec: '%b' } };
+    const rows = [{ week: '2026-01-01', amount: 120, cost: 90, region: 'East' }];
+    assert.deepEqual(said(renderVisual(graph([{ type: 'line', y: 'amount', title: 'Signups' }], { axes: { x: [month] } }, rows)).svg), ['Jan, Signups 120']);
+    assert.deepEqual(said(renderVisual(graph([{ ...bar, group: { by: 'region' } }], {}, rows)).svg), ['2026-01-01, East 120']);
+    assert.deepEqual(said(renderVisual(graph([{ type: 'bar', y: ['cost', 'amount'] }], {}, rows)).svg), ['2026-01-01, 90–120']);
+    assert.deepEqual(said(renderVisual(graph([{ type: 'tile', y: 'region', shade: 'amount' }], {}, rows)).svg), ['2026-01-01, East: 120']);
+    const bubble = graph([{ type: 'point', y: 'amount', size: 'cost', labels: [{ kind: 'column', column: 'region' }] }], { axes: { x: [{ type: 'linear', column: 'cost', title: 'Effort' }] } }, rows);
+    assert.deepEqual(said(renderVisual(bubble).svg), ['East: Effort 90, amount 120, cost 90']);
+    const goal = graph([bar], { axes: { x: [month] }, annotations: [{ kind: 'rule', axis: 'y', value: 'amount', labels: [{ kind: 'text', text: 'Goal' }] }, { kind: 'rule', axis: 'x', value: 'week' }] }, rows);
+    assert.deepEqual(said(renderVisual(goal).svg).slice(0, 2), ['Goal: 120', 'week: Jan']);
+  });
+
+  it('leaves a whisker clear of its label, and the plot itself no part to pick', () => {
+    const rows = [{ week: 'East', amount: 12, low: 10, high: 14, region: 'North' }];
+    const marks: VisualMark[] = [{ type: 'bar', y: 'amount', whisker: ['low', 'high'], labels: [{ kind: 'column', column: 'amount' }] }];
+    const end = (svg: string) => [...svg.matchAll(/<line x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)" stroke="#[0-9a-f]+" data-source/g)].map(m => m.slice(1).map(Number))[0]!;
+    const number = (svg: string) => words(svg).find(w => w.text === '12' && w.size === 12 && w.anchor !== 'end')!;
+    const sideways = renderVisual(graph(marks, { orient: 'horizontal' }, rows)).svg;
+    assert.ok(number(sideways).x > Math.max(end(sideways)[0]!, end(sideways)[2]!));
+    const upright = renderVisual(graph(marks, {}, rows)).svg;
+    assert.ok(number(upright).y < Math.min(end(upright)[1]!, end(upright)[3]!));
+    assert.match(upright, /<g data-anchor="panel-0" data-backdrop="">/);
+    // In small multiples a panel's name is a part of its own.
+    assert.match(renderVisual(graph([bar], { columns: [{ by: 'region' }] }, rows)).svg, /<text [^>]*data-anchor="panel-0-name">North</);
+  });
+
   it('prints a diagram from checked geometry, local arrows and editable lines', () => {
     const input = draw(`<defs><marker id="arrow" orient="auto" markerWidth="5" markerHeight="5"><path d="M0 0L5 5L0 5z"/></marker></defs>
       <g data-anchor="work" transform="translate(3, 9)"><rect x="5" y="0" width="10" height="8" fill="#eee"/>

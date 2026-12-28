@@ -225,7 +225,7 @@ function HoverButton({ view }: { view: EditorView }): ReactNode {
   const bar = useRef<HTMLDivElement>(null);
   const picked = useStore(drawing?.store ?? NO_DRAWING, state => state.part);
   const selection = useEditor(hold => hold.state?.selection);
-  const isPicked = !!drawing && !!element && selection instanceof NodeSelection && view.nodeDOM(selection.from) === drawing.dom && drawing.pickedElement === element;
+  const isPicked = !!drawing && !!element && selection instanceof NodeSelection && view.nodeDOM(selection.from) === drawing.dom && drawing.isPicked(element);
   const place = usePlace(() => {
     const page = view.dom.closest('.doc-page');
     if (!page || !drawing || !element?.isConnected) return null;
@@ -288,6 +288,8 @@ function Toolbar({ drawing, view, selected, box }: { drawing: VisualView; view: 
     const tops = [at.bottom + near, at.top - near - size.height, at.top - far - size.height, at.bottom + far];
     return { left: left - origin.left, top: clearSpot(drawing, element, left, tops, size) - origin.top };
   }, drawing, [part, item, box]);
+  // The buttons come after the pick: hover words already under the pointer move clear of them.
+  useLayoutEffect(() => drawing.placeTip(), [drawing, place]);
   const toggleWide = () => (wide ? update('width', 'full', uiText('Full page width removed')) : update('width', WIDE_WIDGET, uiText('Widget set to full page width')));
   const update = (key: 'width' | 'height' | 'align', value: string | number, words: string) => {
     const { selection, tr } = view.state;
