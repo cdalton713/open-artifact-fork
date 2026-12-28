@@ -745,9 +745,10 @@ A secret is never an argument, where other programs could see it. `--secret-stdi
 it. `--secret-env NAME` keeps only the name: the value is read from the environment of the daemon each time. A changed
 address or app ID drops the kept secret, so that it never goes to a new place by itself: give it again.
 
-**Let agents send here** (`--agent-may-send`) is off for each target until you turn it on. It lets an agent send there when
-you ask it to, at every [level](#agent-permissions). It goes when the target is changed to another account or program. A
-WeChat target has no such switch: an agent may always put a draft there, as nothing is published
+When an agent reads a local doc, it can see which targets accept it and whether it may send there. A target stays
+visible even when **Let agents send here** (`--agent-may-send`) is off, the default. Turn it on to let agents send
+there on request at any [access level](#agent-permissions). Changing accounts or programs turns it off again.
+WeChat has no such switch. Agents can always save drafts there, and only you can publish them
 ([Ask your agent to send it](send.md#ask-your-agent-to-send-it)).
 
 `--set` takes `appId` and `apiBase` for `wechat`, `region`, `appId` and `folder` for `feishu`, `clientId` for `google`, and any

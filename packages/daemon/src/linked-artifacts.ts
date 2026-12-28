@@ -17,7 +17,7 @@ function bare(address: string): string {
 }
 
 /** The id in a page address on this computer (`/a/<id>`), or null. */
-function localPageId(link: string): string | null {
+export function localPageId(link: string): string | null {
   let url: URL;
   try {
     url = new URL(link);

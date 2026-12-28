@@ -356,13 +356,18 @@ export class SendService {
 
   // ---- an artifact's form -------------------------------------------------------------------------------------------
 
+  /** Match the type's formats using local settings and any program descriptions already in memory. */
+  targetsFor(formats: readonly SendFormat[], targets = readSend(this.#o.files?.targets).targets): SendTargetView[] {
+    return Object.entries(targets).map(([name, target]) => this.#look(name, target).view).filter((view) => formats.includes(view.format));
+  }
+
   /** What a form for one artifact (and one of its parts) shows. */
   async facts(artifact: string, tab?: string): Promise<SendFactsResponse> {
     const source = await this.#source(artifact);
     const { facts, part } = await this.#factsOf(source, tab);
     const config = readSend(this.#o.files?.targets);
     await this.#describeAll(config.targets);
-    const targets = Object.entries(config.targets).map(([name, target]) => this.#look(name, target).view).filter((view) => source.formats.includes(view.format));
+    const targets = this.targetsFor(source.formats, config.targets);
     const last: SendFactsResponse['last'] = {};
     const runs: SendFactsResponse['runs'] = {};
     for (const { name } of targets) {

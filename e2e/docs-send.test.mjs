@@ -6,7 +6,7 @@
 // (`lib/docs-rig.mjs`). It goes the way a person sends it, from the command line, twice over: from an ordinary daemon,
 // and from one confined to its workspace, whose type server may write nowhere else.
 //
-//  (a) `send <id>` lists what the doc has and the account, ready.
+//  (a) The agent finds the account in the MCP tool description and the first read. `send <id>` shows the doc's facts.
 //  (b) `send <id> --to official` makes a draft titled as the doc: all four pictures are there, each at an address the
 //      account gave and a PNG or JPEG, no SVG and no placeholder left; the link's address is in the notes at the end;
 //      the cover is the first picture; nothing is published.
@@ -49,6 +49,7 @@ for (const [where, env] of [
       ctx.wechat = ctx.services.wechat;
       ctx.daemon = await startDocsDaemon({ root: path.join(root, 'daemon'), work: path.dirname(ctx.doc), env: { ...ctx.services.env, ...env } });
       ctx.id = await ctx.daemon.adopt(ctx.doc);
+      ctx.server = JSON.parse(fs.readFileSync(path.join(ctx.daemon.home, 'daemon.json'), 'utf8'));
       const record = fs.readFileSync(path.join(ctx.daemon.home, 'artifacts', `${ctx.id}.json`), 'utf8');
       assert.equal('workspaceDirectory' in JSON.parse(record), !!env.OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY, record);
       ctx.said = [await ctx.daemon.command(['send', 'targets', 'add', 'official', '--provider', 'wechat', '--set', `appId=${ctx.wechat.appId}`, '--set', `apiBase=${ctx.wechat.origin}`, '--secret-stdin'], ctx.wechat.appSecret)];
@@ -67,6 +68,47 @@ for (const [where, env] of [
       return said;
     };
     const pictures = html => [...html.matchAll(/<img\b[^>]*>/g)].map(([tag]) => ({ src: /\bsrc="([^"]*)"/.exec(tag)[1].replaceAll('&amp;', '&'), alt: /\balt="([^"]*)"/.exec(tag)?.[1] }));
+
+    // Use the daemon of this test only. The connected account's name is not its provider id.
+    const rpc = async (method, params) => {
+      const { url, token } = ctx.server;
+      const headers = {
+        'Content-Type': 'application/json', Authorization: `Bearer ${token}`,
+        'X-Open-Artifacts-Harness': 'dsh', 'X-Open-Artifacts-Session': 'docs-send',
+        'X-Open-Artifacts-Workspace': encodeURIComponent(path.dirname(ctx.doc)),
+      };
+      const response = await fetch(`${url}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+      const { result, error } = await response.json();
+      assert.equal(error, undefined, error?.message);
+      return result;
+    };
+    const artifact = async args => {
+      const answer = await rpc('tools/call', { name: 'Artifact', arguments: args });
+      const said = answer.content[0].text;
+      ctx.said.push(said);
+      assert.equal(answer.isError, false, said);
+      return JSON.parse(said);
+    };
+
+    it('帮我配一张图，然后发到微信公众号 — discover the draft destination before opening the doc', T, async () => {
+      const { tools } = await rpc('tools/list', {});
+      const description = tools.find(tool => tool.name === 'Artifact').description;
+      assert.match(description, /微信公众号草稿箱/);
+      assert.match(description, /send_targets/);
+      const [tab] = Object.keys(JSON.parse(fs.readFileSync(path.join(ctx.doc, 'doc/doc.json'), 'utf8')).tabs);
+      const record = await artifact({ action: 'read', url: `${ctx.server.url}/a/${ctx.id}#${tab}` });
+      assert.equal(record.url, `open-artifacts://artifact/${ctx.id}`);
+      ctx.url = record.url;
+      assert.equal(record.actions, undefined, 'a read started the docs server');
+      assert.match(record.send_hint, /name: "send", args: \{\}/);
+      const accounts = record.send_targets.filter(target => target.provider === 'wechat');
+      assert.equal(accounts.length, 1);
+      const [account] = accounts;
+      assert.deepEqual([account.ready, account.allowed, account.leaves], [true, true, 'draft']);
+      assert.ok(account.supports.includes('cover'));
+      assert.equal(ctx.wechat.requests.length, 0);
+      ctx.account = account;
+    });
 
     it('lists the doc’s facts and the account', T, async () => {
       const facts = JSON.parse(await send('--json'));
@@ -128,19 +170,16 @@ for (const [where, env] of [
     });
 
     it('puts it in the drafts for an agent nobody gave more leave, with the cover, author and comments it says', T, async () => {
-      const call = async args => {
-        const said = await ctx.daemon.command(['artifact', JSON.stringify({ action: 'call', url: `open-artifacts://artifact/${ctx.id}`, name: 'send', args })]);
-        ctx.said.push(said);
-        return JSON.parse(said);
-      };
+      const call = args => artifact({ action: 'call', url: ctx.url, name: 'send', args });
       assert.equal(JSON.parse(fs.readFileSync(path.join(ctx.daemon.home, 'settings.json'), 'utf8')).agentAccess, undefined, 'the person allowed something');
       const where = await call({});
-      const target = where.targets.find(one => one.to === 'official');
+      const target = where.targets.find(one => one.to === ctx.account.to);
+      assert.deepEqual(target.fields.map(field => field.name), ctx.account.supports);
       assert.deepEqual([target.ready, target.allowed, target.leaves], [true, true, 'draft']);
       assert.match(where.pictures[0].ref, /^blob\/[0-9a-f]{32}$/);
       const cover = path.join(path.dirname(ctx.doc), 'cover.png');
       fs.writeFileSync(cover, png([20, 90, 160], { width: 900, height: 383 }));
-      const sent = await call({ to: 'official', mode: 'new', title: 'By the agent', fields: { author: 'Lin', digest: 'In short.', cover, fansOnly: true } });
+      const sent = await call({ to: target.to, mode: 'new', title: 'By the agent', fields: { author: 'Lin', digest: 'In short.', cover, fansOnly: true } });
       assert.deepEqual([sent.error, sent.state], [undefined, 'draft']);
       const [id, draft] = [...ctx.wechat.drafts].find(([key]) => key !== ctx.draft);
       assert.deepEqual([draft.title, draft.author, draft.digest, draft.need_open_comment, draft.only_fans_can_comment], ['By the agent', 'Lin', 'In short.', 1, 1]);
@@ -148,7 +187,7 @@ for (const [where, env] of [
       assert.equal(pictures(draft.content).length, 4);
       assert.deepEqual(ctx.wechat.requests.filter(({ path: asked }) => /publish|sendall|mass/.test(asked)), [], 'something was published');
       // A picture of the doc as the cover, into the same draft; the author stays.
-      assert.equal((await call({ to: 'official', fields: { cover: where.pictures[0].ref, comments: false } })).state, 'draft');
+      assert.equal((await call({ to: target.to, fields: { cover: where.pictures[0].ref, comments: false } })).state, 'draft');
       const now = ctx.wechat.drafts.get(id);
       assert.deepEqual([now.author, now.need_open_comment, now.only_fans_can_comment], ['Lin', 0, 0]);
       assert.deepEqual(ctx.wechat.materials.get(now.thumb_media_id).bytes, png([194, 86, 43], { width: 200, height: 200 }));

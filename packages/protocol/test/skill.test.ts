@@ -67,6 +67,21 @@ test('skill: {{command}} and the agent name reach every place', () => {
   assert.ok(!/\{\{\w+\}\}/.test(text), 'no token left');
 });
 
+test('existing doc delivery is discoverable before choosing a tool or starting a new artifact', () => {
+  const tool = mcpTool(TOOL_DEFINITIONS.find((tool) => tool.name === 'Artifact')!);
+  const intro = String(tool.description).split('\n')[0]!.slice(0, 1024);
+  for (const text of [intro, skillDescription()]) {
+    for (const term of ['WeChat', '微信公众号草稿箱', 'Feishu', '飞书', 'Google Docs']) assert.ok(text.includes(term), term);
+  }
+  const routes = [intro, renderSkillBody({}, 'entry'), renderSkillBody({}, 'full')];
+  for (const text of routes) {
+    const beforeCreation = text.split('quickstart')[0]!;
+    assert.ok(beforeCreation.includes('send_targets'));
+    assert.ok(beforeCreation.includes('name: "send", args: {}'));
+    assert.match(beforeCreation, /draft/i);
+  }
+});
+
 test('skill: tools decide how calls are described', () => {
   const native = renderSkillBody({ tools: 'native' });
   assert.ok(native.includes('Use the `Artifact`, `ArtifactData` and `ArtifactComments` tools.'));

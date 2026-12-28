@@ -517,7 +517,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
       type: 'string',
       description: 'import: the copy link of an artifact shared to the web (https://<host>/a/<id>/copy), or its share page link (https://<host>/a/<id>); or the address of an artifact on a site the person is signed in to (https://<site>/a/art_…); or the link of a design canvas, a slide deck, a design system or a page shared on claude.ai (https://claude.ai/artifact/<id>).',
     },
-    url: { type: 'string', description: 'An artifact: open-artifacts://artifact/<id>, as publish returned it.' },
+    url: { type: 'string', description: 'An artifact: open-artifacts://artifact/<id>, as publish returned it. A local read also accepts a loopback page URL (/a/art_…#…). Use the returned url for subsequent calls.' },
     files: {
       type: 'object',
       additionalProperties: true,
@@ -643,7 +643,7 @@ export const TOOL_SCHEMAS: Record<ToolName, ToolInputSchema> = {
 /** The tools' descriptions: what each action does and when to use it. Argument details are in the schemas. */
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   Artifact: [
-    'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export. Actions:',
+    'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export. To send an existing local doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs, check send_targets from read {url} first. Use call {url, name: "send", args: {}} for fields and permissions. WeChat saves drafts only. Actions:',
     '- quickstart {intent, type?}: call first for a new artifact. With type (or an intent that names a type exactly) it returns the call that creates it, the steps for this app and similar artifacts that already exist — and if type is not installed locally, searches the official marketplace (open-artifacts) and installs an exact match automatically. With any other intent it returns the catalog of installed templates and types plus uninstalled official_templates: choose one and call quickstart again with its type.',
     '- list {scope: "mine" | "all" | "types" | "folders", type?, query?}: find existing artifacts (each with its library_folder when it is in one), the installed types, or the person\'s library folders.',
     "- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own. A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.",

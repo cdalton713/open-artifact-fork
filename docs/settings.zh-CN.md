@@ -608,8 +608,9 @@ open-artifacts send targets remove mp
 密钥从不写成参数，那样别的程序看得到。`--secret-stdin` 从标准输入读取并保存；`--secret-env 名字` 只保存名字，每次用时从 daemon 的
 环境变量里读。改了地址或应用 ID，保存的密钥会一起清掉，免得它自己跑到新地方去：需要重新填。
 
-**允许 Agent 发到这里**（`--agent-may-send`）每个目标默认都是关着的。打开后，不管 [Agent 权限](#agent-权限)是哪一档，你让 Agent 发到
-那里时它都可以直接发。把目标改成另一个账号或程序，它会自动关掉。公众号没有这个开关：Agent 总是可以往那里存草稿，因为不会发布
+Agent 读取本地文档时，能看到哪些目标接收这种文档、有没有权限发送。**允许 Agent 发到这里**（`--agent-may-send`）默认关闭，目标仍然可见。
+打开后，不管 [Agent 权限](#agent-权限)是哪一档，Agent 都能按你的要求发到那里。换账号或程序会自动关掉这个开关。
+公众号没有这个开关。Agent 总能把文档存进草稿箱，只有你能发布
 （见[让 Agent 替你发](send.zh-CN.md#让-agent-替你发)）。
 
 `--set` 的名字：`wechat` 有 `appId` 和 `apiBase`，`feishu` 有 `region`、`appId` 和 `folder`，`google` 有 `clientId`；你自己的程序用什么名字都行

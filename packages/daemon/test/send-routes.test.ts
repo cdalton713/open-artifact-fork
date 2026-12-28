@@ -144,6 +144,41 @@ async function send(request: Record<string, unknown>, who: keyof typeof WHO = 'p
   return ended(started.body.id);
 }
 
+test('reading a record discovers compatible targets without exporting, running a program or contacting a service', async () => {
+  const read = () => tool({ action: 'read', url: urlOf(letter) });
+  assert.deepEqual((await read()).send_targets, []);
+  const page = `${state.url}/a/${letter}`;
+  assert.equal((await tool({ action: 'read', url: `${page}?panel=export#part` })).url, urlOf(letter));
+  for (const url of [`https://example.org/a/${letter}`, `${page}/copy`]) {
+    assert.equal((await tool({ action: 'read', url })).error?.code, 'not_found');
+  }
+  assert.equal((await tool({ action: 'call', url: page, name: 'send', args: {} })).error?.code, 'not_found');
+  const dump = join(tempDir('open-artifacts-send-read-'), 'program.json');
+  const before = [exported.length, services.wechat.requests.length];
+  // A fresh daemon has no description of this program. Asking it would write the dump.
+  const config = { mp: wechat().target, gdocs: google().target, pdf: { ...program({ dump }).target, format: 'pdf' } };
+  writeFileSync(files.send(), JSON.stringify({ targets: config }));
+  try {
+    const record = await read();
+    assert.deepEqual(record.send_targets, [
+      { to: 'mp', provider: 'wechat', label: 'Our account', ready: true, allowed: true, leaves: 'draft', supports: ['author', 'digest', 'cover', 'sourceUrl', 'comments', 'fansOnly'] },
+      { to: 'gdocs', provider: 'google', label: 'Google Docs', ready: false, allowed: false, leaves: 'document', supports: [] },
+    ]);
+    assert.match(String(record.send_hint), /name: "send", args: \{\}/);
+    assert.match(String(record.send_hint), /Let agents send here/);
+    assert.equal((await tool({ action: 'read', url: urlOf(make('mute')) })).send_targets, undefined);
+    assert.equal((await tool({ action: 'read', url: urlOf(letter), paths: ['missing'] })).send_targets, undefined);
+    await allow('sharing');
+    const changed = await read();
+    assert.equal((changed.send_targets as { to: string; allowed: boolean }[]).find((target) => target.to === 'gdocs')?.allowed, true);
+    assert.doesNotMatch(String(changed.send_hint), /Let agents send here/);
+    assert.deepEqual([exported.length, services.wechat.requests.length], before);
+    assert.equal(existsSync(dump), false);
+  } finally {
+    writeFileSync(files.send(), JSON.stringify({ targets: {} }));
+  }
+});
+
 test('a person sets an account up from the page, tests it, and sends a letter to its drafts', async () => {
   const set = await call<SendListResponse>(S.sendSet, { ...wechat(), add: true }, 'page');
   assert.equal(set.status, 200, JSON.stringify(set.body));
@@ -167,6 +202,23 @@ test('a person sets an account up from the page, tests it, and sends a letter to
   const again = await call<SendFactsResponse>(`${S.sendFacts}?artifact=${letter}`, undefined, 'page');
   assert.equal(again.body.last.mp!.title, 'A letter');
   assert.ok(existsSync(join(files.sendRecords(), `${letter}.json`)));
+});
+
+test('a read-only session sees the draft target and the same restriction at each step', async () => {
+  await call(S.sendSet, wechat());
+  const reviewer = { ...caller, session: 'read-only' };
+  daemon.harnesses.pollAttach({ ...reviewer, may: { modify: false } });
+  const ask = (args?: Record<string, unknown>) => api<ToolCallResult>(state, 'tools.call', {
+    name: 'Artifact', caller: reviewer, arguments: { url: urlOf(letter), ...(args ? { action: 'call', name: 'send', args } : { action: 'read' }) },
+  });
+  const record = await ask();
+  const form = await ask({});
+  for (const list of [record.send_targets, form.targets]) {
+    assert.equal((list as { to: string; allowed: boolean }[]).find((target) => target.to === 'mp')?.allowed, false);
+  }
+  assert.match(String(record.send_hint), /session cannot send/);
+  assert.equal(form.note, record.send_hint);
+  assert.equal((await ask({ to: 'mp' })).error?.code, 'not_granted');
 });
 
 test('setting targets up is refused to an agent at every access level, and nothing changes', async () => {
@@ -371,6 +423,8 @@ test('the agent’s action: where it can go; refused until the person allows it;
   assert.equal(await reaches(), false);
   const read = await tool({ action: 'read', url: urlOf(letter) });
   assert.equal(JSON.stringify(read).includes('Not this one'), false, 'a type’s own action of that name is not listed');
+  const blogSummary = (read.send_targets as { to: string }[]).find((target) => target.to === 'blog');
+  assert.deepEqual(blogSummary, { to: 'blog', label: 'A folder', ready: true, allowed: false, leaves: 'document', supports: ['section', 'digest', 'cover', 'draft'] });
 
   const where = await askSend({});
   assert.equal(where.error, undefined, JSON.stringify(where.error));

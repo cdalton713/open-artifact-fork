@@ -1181,6 +1181,11 @@ when its controller is released, another replaces it or the page reloads.
     line. The Shell asks `send.facts` of every artifact with `probe=1`: one that cannot be sent is then answered
     `{unsupported}`, not refused, so its console stays clean. The streams get `send/progress` and `send/changed`. A running send keeps the daemon from idling out or switching
     runtimes.
+  - The `Artifact` description and the unified skill direct agents to `Artifact read {url}` for an existing local doc.
+    Its `send_targets` summarizes compatible targets, including those that need permission, with `send_hint` for the
+    next step. Both the summary and the form check the session's `modify` permission as well as the target's grant.
+    Reading does no export and runs no target program. `Artifact call send` with empty arguments gets
+    the full fields and can refresh program descriptions.
   - `Artifact call send` (`Tools.sendOp`) is the daemon's own action, as `media` is, and `open-artifacts send`
     (`cli-send.ts`) the command line. Both keep the fields of the send they replace when they leave them out. A site
     answers `unsupported`. Artifact's `openWorldHint` is set when there is a target agents may send to.

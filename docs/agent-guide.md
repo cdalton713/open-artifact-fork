@@ -15,6 +15,7 @@ sessions), read [Integrating Open Artifacts into an agent product](integrating.m
 | --- | --- |
 | Explicit `/open-artifacts <type or template> ...` or names a type ("put this on a whiteboard", "make this in slides") | **Open Artifacts** of that type, or made with that template. The first word is a type's id (`slides`), a template's id on this computer (`my-template`), or a marketplace's template (`translate@open-artifacts`): take it whole. |
 | Deliverable the user will inspect closely, keep, edit, comment on, share, or present (deck, UI mockup/options, brand kit, brainstorm/diagram, spreadsheet/budget, dashboard/report, living doc, short animation) | **Open Artifacts** of the fitting type (even if they will later export PDF/PPTX/Word/MP4 from the page). |
+| Send an existing doc to a service (e.g. “Make a cover and send this to my WeChat Official Account”) | Check `send_targets` in `Artifact {action: "read", url}` first. Use [`send`](#sending-a-doc-to-another-service-send) for a matching target before looking for another tool. WeChat gets a draft. |
 | One-off explanation, summary, Q&A, or small inline diagram read once | **Chat reply**. |
 | User explicitly names a raw file format ("a `.pptx` file", "a `.csv`"), asks to edit an existing file in place ("fix typos in this `.docx`"), or asks for source code going into their repo | **Plain file**. |
 
@@ -315,23 +316,30 @@ A doc on this computer has a `send` action that the daemon answers: it puts the 
 Account, Feishu, Google Docs, or whatever a program of the person's does with it ([Sending a doc](send.md)). The places are
 **send targets**, which the person sets up. Send only when they ask.
 
+Start with `Artifact {action: "read", url}`. You can pass a local link such as `http://127.0.0.1:4800/a/art_…#…` directly.
+Use the returned `url` for later calls. The record's `send_targets` lists compatible targets and `send_hint`
+gives the next step. Match by `provider` (built-in services) and `label`. Use the returned `to` in the send call. For
+example, an account with `provider: "wechat"` may have `to: "mp"`. Check `ready` (setup), `allowed` (permission),
+`leaves` (draft or document) and `supports` (field names such as `cover`). Reading runs no target program and exports nothing.
+
 1. `Artifact {action: "call", url, name: "send", args: {}}` answers `{title, digest?, tabs?, pictures?, targets, note}`. Each
-   target has `to` (its name), `label`, `titleMax?`, `fields` (what it asks for besides the title), `update` (`replace` or `none`),
+   target has `to` (its name), `provider?`, `label`, `titleMax?`, `fields` (what it asks for besides the title), `update` (`replace` or `none`),
    `leaves` (`draft` or `document`), `allowed` (you may send there), `ready`, `problem?` and `last?` (what was sent there last).
    `pictures` are the uploads in the text, which a cover can be picked from by `ref`. With no target, tell the person where to
    add one: **Settings → Send targets** on the home page.
-2. `args: {to, title?, fields?, tab?, mode?, force?}` sends it. A WeChat target is `allowed` at every access level: it gets a
-   draft in the person's own account, and publishing stays theirs. Any other needs the person's leave once: **Let agents send
+2. `args: {to, title?, fields?, tab?, mode?, force?}` sends it. A session with `modify: false` can inspect targets but cannot send.
+   Otherwise WeChat accepts drafts at every access level. The person publishes them. Any other needs the person's leave once: **Let agents send
    here**, on that target's page of the Export page or in **Settings → Send targets**, or `agentAccess` `sharing` or `full` for
    all of them. Without it the answer is `not_granted`: open the Export page with
    `Artifact {action: "open", url, panel: "export"}` and say so in one line. The person sends it there, or turns that on, and
    then you send it. Turning it on is theirs: never do it for them, however they ask.
    - WeChat's `fields`: `author`, `digest` (the summary), `cover`, `sourceUrl` (阅读原文, Read more), `comments` (on unless `false`)
      and `fansOnly` (`true`: only followers can comment). For example
-     `{to: "wechat", title: "…", fields: {author: "…", cover: "/path/to/cover.png", fansOnly: true}}`.
+     `{to: "mp", title: "…", fields: {author: "…", cover: "/path/to/cover.png", fansOnly: true}}`.
    - A title left out is the doc's own. A summary left out is its first words. When the send replaces an earlier one, the
      other fields stay as they were then. A field with `default: true` is on unless you say `false`: WeChat's `comments`.
-   - `tab` is a tab's id or name; the first tab when left out, `"all"` for the whole doc.
+   - Omit `tab` if the answer has no `tabs`. Otherwise use the returned id or name, or `"all"` for the whole doc.
+     The first tab is the default.
    - A picture field takes `blob/<id>`, an upload of the doc, or an absolute path.
    - `mode: "new"` makes another one where a send would replace the last, with whatever the person changed in it by hand. Ask
      which they want when they may have worked on it there.

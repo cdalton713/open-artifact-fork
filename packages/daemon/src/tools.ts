@@ -98,6 +98,8 @@ import {
   blobFileNames,
   MEDIA_ACTION,
   SEND_ACTION,
+  SEND_FORMATS,
+  type SendTargetView,
   isSendFormat,
   type SendError,
   FRAME_MEDIA_STORE_ACTION,
@@ -121,6 +123,7 @@ import type { HarnessHub } from './harness.ts';
 import { agentMediaOf, harnessProfile } from './harness-profiles.ts';
 import { cliOf, commentRouteOf, harnessSkillOptions } from './harness-skill.ts';
 import type { Inbox } from './inbox.ts';
+import { localPageId } from './linked-artifacts.ts';
 import { isFeedback } from './mcp-events.ts';
 import { HOME_HARNESS, type Ownership } from './ownership.ts';
 import { inside, openArtifactsHome, realInside, scriptRunner, shellWord } from './paths.ts';
@@ -215,6 +218,28 @@ function ownMediaApp(caller: SessionRef | undefined): MediaOwnApp | null {
   return kinds.length ? { name: caller.harness, title: profile.title, kinds } : null;
 }
 
+/** The export schema is the common contract for discovery and delivery. */
+function sendCapabilities(actions: TypeAction[] | null) {
+  const found = actions?.find((action) => action.name === 'export');
+  const properties = found?.schema?.properties;
+  const props = (properties && typeof properties === 'object' ? properties : {}) as Record<string, { enum?: unknown } | undefined>;
+  const listed = props.format?.enum;
+  const formats = Array.isArray(listed) ? listed.filter(isSendFormat) : [];
+  return { formats, facts: 'facts' in props || formats.includes('article') };
+}
+
+const SEND_READ_ONLY = 'This session cannot send. The person can send from the Export page.';
+
+/** Settings, commands and sign-in details stay out of tool answers. */
+const agentTarget = (target: SendTargetView, mayModify: boolean) => ({
+  to: target.name,
+  ...(target.provider ? { provider: target.provider } : {}),
+  label: target.label,
+  ready: target.ready,
+  allowed: mayModify && target.agent !== undefined && target.agent !== 'refused',
+  leaves: target.leaves,
+});
+
 /** A send that failed, as the tool answers it: its `data` says which field, how much fits, which address. */
 const sendErrorResult = (error: SendError): ToolCallResult => ({ error });
 
@@ -231,7 +256,7 @@ const sendFromPanel = (): string =>
 
 /** How an agent sends, once it may. */
 const SEND_HOW =
-  'Send only when the person asks: args {to, title?, fields?, tab?, mode?: "new" | "update", force?}. It replaces the last one sent there, with whatever was changed in it by hand; mode "new" makes another. A title left out is the document\'s own; a field left out stays as it was last sent there. A picture field takes a ref of pictures, any other upload of the artifact (blob/<id>), or the absolute path of a file. leaves "draft": nothing is published, so say that the person checks and publishes it there.';
+  'Send only when the person asks: args {to, title?, fields?, tab?, mode?: "new" | "update", force?}. It replaces the last one sent there, with whatever was changed in it by hand; mode "new" makes another. A title left out is the document\'s own; a field left out stays as it was last sent there. Omit tab unless tabs is listed. A picture field takes a ref of pictures, any other upload of the artifact (blob/<id>), or the absolute path of a file. leaves "draft": nothing is published, so say that the person checks and publishes it there.';
 /** How many of a document's pictures an agent is told of, to pick a cover from. */
 const SEND_PICTURES_SHOWN = 30;
 
@@ -883,30 +908,20 @@ export class Tools {
     return { types: this.o.types.list(workspace), offers: [...(offers ?? [])], agentAccess };
   }
 
-  /**
-   * Refuses a call the calling session may not make (design 6.2): what `session.attach` said (`may`), over its role's
-   * defaults in the harness's `policy.roles`. A session the daemon did not see attach may do everything; reads are
-   * never refused.
-   */
-  private allow(caller: SessionRef, need: keyof SessionMay, what: string): void {
+  /** A session's explicit permissions take precedence over its role. Unattached sessions have no restrictions. */
+  private sessionMay(caller: SessionRef): SessionMay {
     const key = sessionKeyOf(caller);
     const live = key ? this.o.harnesses().sessions.get(key) : undefined;
-    if (!live || (!live.may && !live.role)) return;
-    const byRole = live.role ? harnessProfile(caller.harness).policy?.roles?.[live.role] : undefined;
-    const may: SessionMay = { ...(byRole ?? {}), ...(live.may ?? {}) };
-    if (may[need] !== false) return;
-    const who = live.role ? `A ${live.role} session` : 'This session';
-    throw new OpenArtifactsError('not_granted', `${who} may not ${MAY_WORDS[need]} here (${what}).`, { fix: MAY_FIX[need] });
+    const byRole = live?.role ? harnessProfile(caller.harness).policy?.roles?.[live.role] : undefined;
+    return { ...byRole, ...live?.may };
   }
 
-  /** Whether `caller` is permitted to create artifacts (and thus trigger automatic official template installs). */
-  private mayCreate(caller: SessionRef): boolean {
+  private allow(caller: SessionRef, need: keyof SessionMay, what: string): void {
+    if (this.sessionMay(caller)[need] !== false) return;
     const key = sessionKeyOf(caller);
-    const live = key ? this.o.harnesses().sessions.get(key) : undefined;
-    if (!live || (!live.may && !live.role)) return true;
-    const byRole = live.role ? harnessProfile(caller.harness).policy?.roles?.[live.role] : undefined;
-    const may: SessionMay = { ...(byRole ?? {}), ...(live.may ?? {}) };
-    return may.create !== false;
+    const role = key ? this.o.harnesses().sessions.get(key)?.role : undefined;
+    const who = role ? `A ${role} session` : 'This session';
+    throw new OpenArtifactsError('not_granted', `${who} may not ${MAY_WORDS[need]} here (${what}).`, { fix: MAY_FIX[need] });
   }
 
   /**
@@ -1144,7 +1159,7 @@ export class Tools {
    * newest version first, in a session that may create artifacts. `update` says what became of a newer version.
    */
   private async upToDate(type: ListedType, caller: SessionRef, lookup: typeof installedEntry): Promise<{ type: ListedType; update: TemplateUpdate | null }> {
-    if (!this.o.updateTemplate || type.scope !== 'installed' || !type.enabled || !type.base.length || !this.mayCreate(caller)) return { type, update: null };
+    if (!this.o.updateTemplate || type.scope !== 'installed' || !type.enabled || !type.base.length || this.sessionMay(caller).create === false) return { type, update: null };
     if (lookup(type.id)?.marketplace?.name !== OFFICIAL_MARKETPLACE.name) return { type, update: null };
     const update = await this.o.updateTemplate(type.id);
     return { type: (update?.state === 'updated' && this.o.types.get(type.id, caller.workspace)) || type, update };
@@ -1200,7 +1215,7 @@ export class Tools {
           current,
         });
       }
-      if (!this.mayCreate(caller)) {
+      if (this.sessionMay(caller).create === false) {
         throw new OpenArtifactsError('type_missing', `The ${template} is not installed on this computer, and this session cannot install templates or create artifacts.`, {
           fix: personStep('templates', `install ${entry}`, link ? `Give the person this link: ${link}.` : `Ask the person to install ${entry} from Templates on the home page.`),
           current,
@@ -2309,7 +2324,9 @@ export class Tools {
       if (args.type_url) return args.path === undefined ? this.readType(args.type_url, caller) : this.readTypeFile(args.type_url, args.path, caller);
       throw new OpenArtifactsError('invalid_argument', 'read needs url (an artifact) or type_url (a type).');
     }
-    const record = this.o.store.require(args.url);
+    // Resolve a pasted local page link only for reads. Subsequent calls use the canonical url in the answer.
+    const pageId = typeof args.url === 'string' && /^https?:\/\//i.test(args.url) ? localPageId(args.url) : null;
+    const record = this.o.store.require(pageId ?? args.url);
     if (args.at !== undefined) return this.readAt(record, args, caller);
     const directory = this.artifactFiles(record, caller);
     const changed = changedFiles(record);
@@ -2348,6 +2365,7 @@ export class Tools {
       // notice: the type's, then the page content's, in the one field).
       ...(type ? { type_title: type.title, ...typeLocationFields(type), ...this.sourceFields(type) } : {}),
       ...(type && !type.trusted ? { third_party_notice: `${restrictedTypeNotice(type)} ${PAGE_CONTENT_NOTICE}` } : this.pageContentFields(record)),
+      ...(type ? this.sendReadFields(record, type, actions, caller) : {}),
       ...this.templateReadFields(record, caller),
       ...this.listFiles(record.root, true, directory, page),
       ...(actions ? { actions } : {}),
@@ -3042,6 +3060,33 @@ export class Tools {
     }
   }
 
+  private sendRestriction(record: ArtifactRecord, type: TypeInfo): string | null {
+    const location = typeLocation(type);
+    if (location.remote) return `${type.title || type.id} runs on another computer (${location.origin}): its documents are not sent from here.`;
+    if (!this.local(record) && this.o.link?.forwards(record, type, 'export')) return 'This artifact is kept on its site: it is not sent from here.';
+    return null;
+  }
+
+  /** A record read neither starts the type server nor runs a target's program to discover its fields. */
+  private sendReadFields(record: ArtifactRecord, type: TypeInfo, actions: TypeAction[] | null, caller: SessionRef): ToolCallResult {
+    if (!this.o.send || this.sendRestriction(record, type)) return {};
+    // Before the first action list is cached, built-in Docs can already offer all the send formats.
+    const formats = !actions && type.scope === 'builtin' && type.id === 'docs' ? SEND_FORMATS : sendCapabilities(actions).formats;
+    if (!formats.length) return {};
+    const mayModify = this.sessionMay(caller).modify !== false;
+    const targets = this.o.send.targetsFor(formats).map((target) => ({
+      ...agentTarget(target, mayModify),
+      supports: target.fields.map((field) => field.name),
+    }));
+    return {
+      send_targets: targets,
+      send_hint: !mayModify ? SEND_READ_ONLY : [
+        'When asked to send, check Artifact {action: "call", url, name: "send", args: {}} for fields, tabs and previous sends. Pass the returned url and the target’s "to" value. A draft is not published.',
+        ...(targets.some((target) => !target.allowed) ? ['For allowed: false, the person can turn on "Let agents send here" on that target’s Export page.'] : []),
+      ].join(' '),
+    };
+  }
+
   /**
    * An artifact as the send service asks for it: what its type's `export` action writes, that action (run like any call
    * of it, a published doc brought up to date first), and its uploads. Refused where the document is not on this
@@ -3051,19 +3096,15 @@ export class Tools {
     const record = this.o.store.require(id);
     const type = this.o.types.get(record.type, record.owner?.workspace ?? undefined);
     if (!type) throw new OpenArtifactsError('type_missing', `The type ${record.type} is not installed.`);
-    const location = typeLocation(type);
-    if (location.remote) throw new SendFailure('unsupported', `${type.title || type.id} runs on another computer (${location.origin}): its documents are not sent from here.`);
-    if (!this.local(record) && this.o.link?.forwards(record, type, 'export')) throw new SendFailure('unsupported', 'This artifact is kept on its site: it is not sent from here.');
-    const found = (await this.knownActions(type, true))?.find((action) => action.name === 'export');
-    const props = (found?.schema?.properties ?? {}) as Record<string, { enum?: unknown } | undefined>;
-    const listed = props.format?.enum;
-    const formats = Array.isArray(listed) ? listed.filter(isSendFormat) : [];
+    const restriction = this.sendRestriction(record, type);
+    if (restriction) throw new SendFailure('unsupported', restriction);
+    const { formats, facts } = sendCapabilities(await this.knownActions(type, true));
     return {
       title: record.title,
       formats,
       // Its type's server refuses to write outside the workspace the artifact was made in.
       ...(record.workspaceDirectory ? { folder: join(this.o.store.authorizedRoot(record), 'exports') } : {}),
-      facts: 'facts' in props || formats.includes('article'),
+      facts,
       export: async (args) => {
         const answer = await this.action(record, 'export', args, undefined, undefined, SEND_EXPORT_MS);
         // A type may answer a failure instead of throwing it; what the daemon adds to its notes is a text.
@@ -3094,25 +3135,23 @@ export class Tools {
     try {
       if (args.to === undefined) {
         const { facts, targets, last } = await send.facts(record.id, typeof args.tab === 'string' ? args.tab : undefined);
-        const allowed = targets.filter((target) => target.agent !== undefined && target.agent !== 'refused');
+        const mayModify = this.sessionMay(caller).modify !== false;
+        const places = targets.map((target) => ({
+          ...agentTarget(target, mayModify),
+          ...(target.titleMax ? { titleMax: target.titleMax } : {}),
+          fields: target.fields,
+          update: target.update,
+          ...(target.problem ? { problem: target.problem } : {}),
+          ...(last[target.name] ? { last: last[target.name] } : {}),
+        }));
+        const allowed = places.filter((target) => target.allowed);
         return {
           title: facts.title,
           ...(facts.digest ? { digest: facts.digest } : {}),
           ...(facts.tabs.length ? { tabs: facts.tabs } : {}),
           ...(facts.pictures.length ? { pictures: facts.pictures.slice(0, SEND_PICTURES_SHOWN) } : {}),
-          targets: targets.map((target) => ({
-            to: target.name,
-            label: target.label,
-            ...(target.titleMax ? { titleMax: target.titleMax } : {}),
-            fields: target.fields,
-            update: target.update,
-            leaves: target.leaves,
-            allowed: allowed.includes(target),
-            ready: target.ready,
-            ...(target.problem ? { problem: target.problem } : {}),
-            ...(last[target.name] ? { last: last[target.name] } : {}),
-          })),
-          note: !targets.length
+          targets: places,
+          note: !mayModify ? SEND_READ_ONLY : !targets.length
             ? `Nothing is set up to send this to. ${sendSetup()}`
             : [
                 ...(allowed.length ? [SEND_HOW] : []),
