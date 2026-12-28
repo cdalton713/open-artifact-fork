@@ -50,13 +50,14 @@ import {
   wakeSourceOf,
   type InstallAnswer,
   type InstallRequest,
+  hostBuiltins,
 } from '@openartifactsai/protocol';
 import { HarnessClient, NO_REPLY, type HarnessConnectionState } from './client.ts';
-import { api, ensureDaemon, readDaemon, restartDaemon, stopDaemon, type EnsureDaemonOptions } from './daemon.ts';
+import { api, ensureDaemon, openArtifactsHome, readDaemon, restartDaemon, stopDaemon, type EnsureDaemonOptions } from './daemon.ts';
 import { declareHost, type HostDeclaration } from './host.ts';
 import { harnessTemplates, type HarnessTemplates } from './templates.ts';
-import { realOrResolved } from './runtimes.ts';
-import { envValue } from './legacy.ts';
+import { ownTypes, realOrResolved } from './runtimes.ts';
+import { envValue, isSharedHome } from './legacy.ts';
 import { commands, keepSkillInstalled, type InstallSkillOptions, type InstallSkillResult } from './skill.ts';
 import { contextBlock, readContext, type ArtifactContext } from './context.ts';
 import { remoteGate, remotePolicyOf, type AllowRemote, type RemotePage, type RemotePagePolicy } from './embed/remote.ts';
@@ -583,6 +584,11 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     // Once: when another version of the app says something else later, a reconnect goes by the file as it is then.
     declareHost(daemon.home ?? envValue(daemon.env, 'OPEN_ARTIFACTS_HOME') ?? undefined, options.harness, declaration);
   }
+  // A runtime packaged with some of the types is this app's alone: the home that the person's agent apps share does not
+  // start it, and is not told of it (a daemon from before `runtime pack` would keep it as a whole one).
+  const packaged = ownTypes(daemon.own);
+  const notHere = !!packaged && isSharedHome(openArtifactsHome(daemon.home ?? envValue(daemon.env, 'OPEN_ARTIFACTS_HOME') ?? undefined));
+  const builtins = hostBuiltins(options.host ? { schema: 1, harness: options.harness, ...options.host } : null, notHere ? undefined : packaged);
 
   const listeners = {
     artifact: new Set<(report: ArtifactReport) => void>(),
@@ -847,7 +853,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   const client = new HarnessClient({
     harness: options.harness,
     caps,
-    hello: { kit: { ...KIT }, ...(profile ? { profile } : {}), ...(options.runtime ? { runtime: options.runtime } : {}) },
+    hello: { kit: { ...KIT }, ...(profile ? { profile } : {}), ...(options.runtime && !notHere ? { runtime: options.runtime } : {}) },
     daemon,
     ...(options.autoStart !== undefined ? { autoStart: options.autoStart } : {}),
     reconnect: { minMs: options.reconnect?.minMs ?? 1000, maxMs: options.reconnect?.maxMs ?? 30_000 },
@@ -1018,7 +1024,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
           log(`open-artifacts tools.list: ${(error as Error)?.message ?? error}`);
         }
       }
-      return toolDefinitions(undefined, options.host?.types?.builtins);
+      return toolDefinitions(undefined, builtins);
     },
     async call(name, args, caller) {
       // What an older daemon could not take back goes along, as the daemon adds what waited in the inbox.
@@ -1099,7 +1105,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     async installSkill(opts) {
       // With an `open` handler the app shows pages itself: the kit's own rendering says so, as the daemon's does.
       const own: InstallSkillOptions = {
-        ...(options.host?.types?.builtins ? { builtins: options.host.types.builtins } : {}),
+        ...(builtins ? { builtins } : {}),
         ...(caps.library === 'cards' ? { cards: true } : {}),
         ...opts,
         ...(options.open && opts.opens === undefined ? { opens: 'host' as const } : {}),

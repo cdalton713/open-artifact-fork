@@ -238,6 +238,8 @@ export interface RuntimeSource {
   version: string;
   /** The Harness API versions it speaks. */
   protocols: ProtocolRange;
+  /** The built-in types it was packaged with (`runtime pack`); absent: all of them. */
+  types?: string[];
   /** The harness that registered it. */
   harness?: string;
 }

@@ -26,6 +26,9 @@ const oa = await createHarness({
 brought into the shared folder `<home>/runtime/<version>/`, so uninstalling your app does not take the computer back to
 an older daemon. A registered folder that is gone is skipped.
 
+The whole package is about 114 MB on disk, 39 MB compressed (December 2026). An app with a home of its own can carry
+[only the types it offers](#only-the-types-you-offer).
+
 The examples find the runtime they carry with `hostRuntime()` in
 [`examples/harness-node/harness.mjs`](../../examples/harness-node/harness.mjs): the installed `@openartifactsai/cli`
 package, or in this repository the built skill, read for its version. It returns nothing when
@@ -34,6 +37,61 @@ package, or in this repository the built skill, read for its version. It returns
 With no `runtime`, the kit chooses among the runtimes other apps registered and the shared ones.
 `OPEN_ARTIFACTS_DAEMON_BIN` (an `open-artifacts` entry file) skips the choice. When there is nothing to start it throws `no_daemon`, fix line: `Set OPEN_ARTIFACTS_DAEMON_BIN to the open-artifacts entry, or pass bin (createHarness:
 runtime.dir).`
+
+## Only the types you offer
+
+An app that [carries Open Artifacts as its own](host-app.md) and offers some of the built-in types can leave the others
+out of its package. Make the folder to ship from the npm package, in your app's build:
+
+```bash
+npx @openartifactsai/cli runtime pack resources/open-artifacts --types docs,slides
+```
+
+You list what goes in, so a type a later release adds stays out until you name it. The command says what it made:
+the types, those that went in because a listed one uses them (`slides`, `design`, `data` and `motion` use
+`design-system`), what was left out, and the size.
+
+| Types | On disk | Compressed |
+| --- | --- | --- |
+| all nine | 114 MB | 39 MB |
+| all but `motion` | 97 MB | 32 MB |
+| `docs`, `slides` (with `design-system`) | 52 MB | 17 MB |
+| `docs` | 34 MB | 12 MB |
+
+(December 2026, measured with `tar` and gzip.) To add types later, name only the new ones. The folder keeps those it has:
+
+```bash
+npx @openartifactsai/cli runtime pack resources/open-artifacts --add sheets
+```
+
+`--from <folder>` takes the runtime from another folder than the command's own. `--json` prints
+`{ dir, version, types, added, left, files, bytes, sourceBytes }`. The folder must be new, empty, or one this command
+made; that one is replaced as a whole. From a build script in JavaScript, the kit does the same:
+
+```js
+import { packRuntime } from '@openartifactsai/harness-kit';
+
+packRuntime({ from: 'node_modules/@openartifactsai/cli', to: 'resources/open-artifacts', types: ['docs', 'slides'] });
+```
+
+**What the app's users see.** The folder is a runtime like any other: pass it as `runtime.dir`. Its
+`vendor/runtime.json` says which types it has.
+
+- Agents and the template lists have those types only. `types.builtins` can offer fewer; it cannot offer one that is not
+  in the folder, and `<home>/logs/daemon.log` names those it lists and the folder lacks.
+- An artifact of another type stays in the library. Opening it says "My App was packaged without motion artifacts.", and
+  its files are untouched. Nothing is downloaded at that moment.
+- When the next version of your app carries more types, the kit replaces the daemon that runs, also when the version of
+  Open Artifacts is the same, and those artifacts open. A daemon that already has all your types is left running, so a
+  version with fewer types counts from the daemon's next start.
+
+**It is for a home of your own.** A folder with some of the types does not start in the home the person's agent apps
+share, where it would take the other types away from them: its daemon stops with a message that says so. It is never
+registered or copied there. In your home, its copy is `<home>/runtime/<version>+types.<hash>/`, so two lists of types
+never share a folder.
+
+**Updates bring the whole package.** An update from npm installs all types. To keep only yours, declare the runtime
+`update: 'bundled'` and update it with your app.
 
 ## Which one starts
 
@@ -288,6 +346,7 @@ server's first start, which has 10 minutes in MiniMax Code) has downloaded the r
 | `open-artifacts runtime update [--version <x.y.z>]` | installs the newest compatible runtime, or that version |
 | `open-artifacts runtime pin <range> \| --clear` | keeps the runtime within a range |
 | `open-artifacts runtime policy [auto\|prompt\|bundled\|default] [--json]` | prints or sets the person's policy |
+| `open-artifacts runtime pack <folder> --types <type,…> [--from <folder>] [--json]` | makes a runtime folder with [only those built-in types](#only-the-types-you-offer), for an app's package; `--add <type,…>` instead of `--types` adds to the one that is there |
 | `open-artifacts daemon restart` | stops the running daemon, waits for its process to exit, and starts another (a start when none runs) |
 
 `update`, `pin`, changing `policy` and `daemon restart` require [full access](../settings.md#agent-permissions) in an agent session.

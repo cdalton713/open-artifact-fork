@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hostBases, hostMarketplaces, hostPlace, hostRefusal, hostTemplate, readEmbeddingHost, type AdmissionSubject, type EmbeddingHost } from '../src/index.ts';
+import { hostBases, hostBuiltins, hostMarketplaces, hostPlace, hostRefusal, hostTemplate, readEmbeddingHost, type AdmissionSubject, type EmbeddingHost } from '../src/index.ts';
 
 const host = (more: Partial<EmbeddingHost> = {}): EmbeddingHost => ({ schema: 1, harness: 'my-app', title: 'My App', ...more });
 const subject = (more: Partial<AdmissionSubject> = {}): AdmissionSubject => ({ id: 'brief', scope: 'installed', base: ['docs'], scripts: false, ...more });
@@ -80,6 +80,30 @@ test('a template is given as the host offers it: its bases, and the start prompt
   for (const same of [{ ...both, base: ['docs'] }, { ...both, base: ['page'] }, { ...both, base: null }]) assert.equal(hostTemplate(h, same), same);
   assert.equal(hostTemplate(null, both), both);
   assert.equal(hostTemplate(host(), both), both);
+});
+
+test('a type the runtime was packaged without is refused, with a host and without one', () => {
+  const packaged = ['docs', 'slides'];
+  const builtin = (id: string) => subject({ id, scope: 'builtin', base: [] });
+  assert.equal(hostRefusal(null, builtin('docs'), packaged), null);
+  assert.deepEqual(hostRefusal(null, builtin('motion'), packaged), { code: 'package', reason: 'This copy of Open Artifacts was packaged without motion artifacts.' });
+  assert.deepEqual(hostRefusal(host(), builtin('motion'), packaged), { code: 'package', reason: 'My App was packaged without motion artifacts.' });
+  // What the app itself leaves out is its own choice, packaged or not.
+  const h = host({ types: { builtins: ['docs', 'motion'] } });
+  assert.equal(hostRefusal(h, builtin('slides'), packaged)?.code, 'builtin');
+  assert.equal(hostRefusal(h, builtin('motion'), packaged)?.code, 'package');
+  assert.deepEqual(hostBuiltins(h, packaged), ['docs']);
+  assert.deepEqual(hostBuiltins(null, packaged), packaged);
+  assert.equal(hostBuiltins(null), undefined);
+  assert.equal(hostBuiltins(host()), undefined);
+  // A template follows its bases, as with a host's list.
+  assert.equal(hostRefusal(null, subject({ base: ['motion', 'docs'] }), packaged), null);
+  assert.equal(hostRefusal(null, subject({ base: ['motion'] }), packaged)?.reason, 'brief makes motion artifacts, which this copy of Open Artifacts does not offer.');
+  assert.deepEqual(hostBases(null, ['motion', 'docs'], packaged), ['docs']);
+  const both = { base: ['motion', 'docs'], templates: [{ id: 'a', name: 'a', prompt: 'a', base: 'motion' }] };
+  assert.deepEqual(hostTemplate(null, both, packaged), { base: ['docs'], templates: [] });
+  // The person's own types and those of others stay as they are.
+  for (const s of [subject({ base: [] }), subject({ scope: 'user', base: [] })]) assert.equal(hostRefusal(null, s, packaged), null);
 });
 
 test('an entry kept outside its marketplace is refused only where the app says so', () => {

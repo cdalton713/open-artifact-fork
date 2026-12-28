@@ -10,13 +10,14 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-/** Makes a runtime folder: package.json, the launcher and the vendored daemon. */
-export function makeRuntime(dir: string, version: string, protocols: { min: number; max: number } = { min: 1, max: 1 }): string {
+/** Makes a runtime folder: package.json, the launcher and the vendored daemon; with `types`, one packaged with those only. */
+export function makeRuntime(dir: string, version: string, protocols: { min: number; max: number } = { min: 1, max: 1 }, types?: string[]): string {
   mkdirSync(join(dir, 'scripts'), { recursive: true });
   mkdirSync(join(dir, 'vendor'), { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@openartifactsai/cli', version, openArtifacts: { protocols } }));
   writeFileSync(join(dir, 'scripts', 'open-artifacts.mjs'), `#!/usr/bin/env node\nconsole.log('runtime ${version}');\n`);
   writeFileSync(join(dir, 'vendor', 'open-artifacts.mjs'), `// daemon ${version}\n`);
+  if (types) writeFileSync(join(dir, 'vendor', 'runtime.json'), JSON.stringify({ version, protocols, packed: true, types }));
   return dir;
 }
 

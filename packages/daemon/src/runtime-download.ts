@@ -22,7 +22,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { LEGACY_RUNTIME, RUNTIME_ENTRY, publishFolder, runtimeInfo, sharedRuntimesOf, stagingFolder } from '@openartifactsai/harness-kit';
+import { LEGACY_RUNTIME, RUNTIME_ENTRY, publishFolder, sharedCopyOf, sharedRuntimesOf, stagingFolder } from '@openartifactsai/harness-kit';
 import { OpenArtifactsError, type RuntimeCheck } from '@openartifactsai/protocol';
 import { legacyMachinePolicyFile, newOrLegacy } from './legacy.ts';
 
@@ -450,8 +450,8 @@ export interface InstallOptions {
  */
 export async function installVersion(manifest: PackageVersion, registry: string, options: InstallOptions): Promise<string> {
   const version = manifest.version;
-  const existing = join(sharedRuntimesOf(options.home), version);
-  if (runtimeInfo(existing)) return existing;
+  const existing = sharedCopyOf(options.home, version);
+  if (existing) return existing;
   const tarball = manifest.dist?.tarball;
   if (!tarball) throw new OpenArtifactsError('not_found', `${RUNTIME_PACKAGE}@${version} has no tarball in ${registry}.`);
   const response = await get(tarball, 'application/octet-stream', options.timeoutMs ?? 120_000);

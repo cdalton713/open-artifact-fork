@@ -201,7 +201,6 @@ import {
   parseGithubTypeSource,
   type GithubTypeSource,
   type InstalledDirectTemplate,
-  hostRefusal,
   hostTitle,
   parseEntryKey,
 } from '@openartifactsai/protocol';
@@ -266,7 +265,8 @@ import {
   installedLookup,
   siteTypeStanding,
 } from './type-packages.ts';
-import { currentHost, embeddingHost, hostWarning } from './embedding-host.ts';
+import { packagedTypes } from './builtin-types.ts';
+import { currentHost, embeddingHost, hostWarning, packagedNotes, refusalHere } from './embedding-host.ts';
 import { InstallRequests } from './install-requests.ts';
 import { githubTypePackage, marketplaceReason, Marketplaces } from './marketplaces.ts';
 import { oursOnly, personDecides, personStep, productName } from './person-step.ts';
@@ -1007,6 +1007,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     this.preset = readPreset();
     // Read again for each daemon: a limit that does not read stops the start (`embedding-host.ts`).
     const host = embeddingHost({ fresh: true });
+    const packaged = packagedNotes();
     this.settings = loadSettings(this.preset);
     this.wantPort = options.port ?? this.settings.serverPort;
     this.idleMs = options.idleMs ?? Number(process.env.OPEN_ARTIFACTS_IDLE_MS ?? 30 * 60_000);
@@ -1019,6 +1020,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     if (host) log(`this home belongs to ${hostTitle(host.host)} (${host.host.harness}): ${files.host()}, sha256 ${host.digest}`);
     const unread = hostWarning();
     if (unread) log(unread);
+    packaged.forEach(log);
     this.types = new TypeRegistry(() => this.settings, options.builtinTypesDir !== undefined ? { builtinDir: options.builtinTypesDir } : {});
     this.statistics = new Statistics({
       settings: () => loadSettings(this.preset),
@@ -1833,7 +1835,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       }
     }
     this.hosts = new Set([`127.0.0.1:${this.port}`, `localhost:${this.port}`, `[::1]:${this.port}`]);
-    const state: DaemonState = { url: this.origin, port: this.port, pid: process.pid, token: this.token, version: VERSION, startedAt: new Date().toISOString(), ...((host) => (host ? { host: host.digest } : {}))(embeddingHost()) };
+    const state: DaemonState = { url: this.origin, port: this.port, pid: process.pid, token: this.token, version: VERSION, startedAt: new Date().toISOString(), ...((host) => (host ? { host: host.digest } : {}))(embeddingHost()), ...((types) => (types ? { types } : {}))(packagedTypes()) };
     if (!this.workspaceFoldersOnly) await this.ownerAccess.restore();
     writeJson(files.daemon(), state, 0o600);
     this.timer = setInterval(() => this.tick(), 30_000);
@@ -3502,11 +3504,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     const changed = (): void => this.typesChanged();
     const R = LIBRARY_ROUTES;
     if (name === R.typesNew || name === R.typesFrom) {
-      const host = currentHost();
       // A template from an artifact is on that artifact's type unless it says another.
       const made = body.asTemplate === true && !body.base ? this.store.require(body.artifact).type : null;
       const from = made && BUILTIN_TYPE_IDS.includes(made) ? made : body.base;
-      const refused = host && hostRefusal(host, { id: String(body.id ?? 'new'), scope: 'user', base: from ? basesOf(from) : [] });
+      const refused = refusalHere({ id: String(body.id ?? 'new'), scope: 'user', base: from ? basesOf(from) : [] });
       if (refused) throw new OpenArtifactsError('unsupported', refused.reason, { status: 403 });
     }
     switch (name) {

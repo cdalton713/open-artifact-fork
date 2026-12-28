@@ -35,7 +35,7 @@ import {
   type TypeSummary,
 } from '@openartifactsai/protocol';
 import pkg from '../package.json' with { type: 'json' };
-import { currentHost } from './embedding-host.ts';
+import { builtinsHere } from './embedding-host.ts';
 import { harnessProfile } from './harness-profiles.ts';
 import { scriptRunner, shellWord } from './paths.ts';
 import { marketplaceEntryOf } from './template-discovery.ts';
@@ -109,10 +109,10 @@ export const showsCards = (harness: string, caps?: AdapterCaps): boolean => caps
 
 /**
  * The built-in types offered here, for the texts an agent gets (`offeredText`): those that are on and can run, of the
- * ones the app that carries Open Artifacts offers. Undefined: all of them.
+ * ones the app that carries Open Artifacts offers and packaged. Undefined: all of them.
  */
 export function builtinsOf(types: readonly ListedType[]): string[] | undefined {
-  if (currentHost()?.types?.builtins?.length === 0) return [];
+  if (builtinsHere()?.length === 0) return [];
   return offeredBuiltins(types.filter((type) => type.enabled && type.runnable));
 }
 
@@ -201,7 +201,7 @@ export function skillFor(params: Partial<SkillParams>, context: SkillCallContext
     ...harnessSkillOptions(context.harness, context.caps, params),
     cli: context.cli ?? cliOf(context.harness),
     agentAccess: catalog?.agentAccess,
-    builtins: catalog ? builtinsOf(catalog.types) : currentHost()?.types?.builtins,
+    builtins: catalog ? builtinsOf(catalog.types) : builtinsHere(),
   };
   const body = `${renderSkillBody(options, form)}\n\n${skillTypesSection(catalog ? catalog.types.map((t) => ({ id: t.id, title: t.title, description: t.description })) : null)}`;
   const description = skillDescription(options);

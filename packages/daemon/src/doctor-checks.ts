@@ -115,7 +115,7 @@ const runtime: DoctorCheck = {
     const status = runtimeStatus({ running: state?.version ?? null, own: ownRuntime() });
     const found: Array<{ status: 'ok' | 'warn' | 'fail'; message: string; fix?: string }> = [];
     if (!status.selected) found.push({ status: 'fail', message: 'No runtime compatible with this command was found', fix: 'Reinstall the agent app plugin, or run: npx @openartifactsai/cli daemon ensure.' });
-    else found.push({ status: 'ok', message: `Runtime ${status.selected.version} starts the daemon (${status.selected.source}${status.selected.dir ? `, ${status.selected.dir}` : ''})${status.pin ? `, pinned to ${status.pin}` : ''}` });
+    else found.push({ status: 'ok', message: `Runtime ${status.selected.version} starts the daemon (${status.selected.source}${status.selected.dir ? `, ${status.selected.dir}` : ''})${status.selected.types ? `, packaged with ${status.selected.types.join(', ')}` : ''}${status.pin ? `, pinned to ${status.pin}` : ''}` });
     if (status.pending) found.push({ status: 'warn', message: `Runtime ${status.pending} is installed; the daemon (${status.running}) switches to it once idle`, fix: 'Nothing to do; close open artifact pages to switch sooner, or run open-artifacts daemon stop.' });
     for (const gone of status.missing) found.push({ status: 'warn', message: `${gone.harness ?? 'A host'} registered runtime ${gone.version} at ${gone.dir}, which is gone`, fix: 'Nothing to do if that app was uninstalled; it is skipped.' });
     const policy = status.policy;

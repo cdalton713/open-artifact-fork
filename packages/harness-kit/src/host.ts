@@ -38,15 +38,15 @@ export function hostDigest(home: string): string | null {
 /** Whether a running daemon goes by the home's `host.json` as it is now (or there is none, and it has none). */
 export const servesHost = (state: Pick<DaemonState, 'host'>, home: string): boolean => (state.host ?? null) === hostDigest(home);
 
-/** What is wrong with the home's `host.json`, in one text; null when it reads or there is none. */
-export function hostProblem(home: string): string | null {
+/** The home's `host.json` as a daemon reads it: the app, or what is wrong with it in one text; neither when there is none. */
+export function readHost(home: string): { host: EmbeddingHost | null; problem: string | null } {
   try {
     const bytes = isSharedHome(home) ? null : hostBytes(home);
-    if (!bytes) return null;
-    const { problems } = readEmbeddingHost(JSON.parse(bytes.toString('utf8')));
-    return problems.length ? `${pathOf(home)}: ${problems.join(' ')}` : null;
+    if (!bytes) return { host: null, problem: null };
+    const { host, problems } = readEmbeddingHost(JSON.parse(bytes.toString('utf8')));
+    return { host, problem: problems.length ? `${pathOf(home)}: ${problems.join(' ')}` : null };
   } catch (error) {
-    return error instanceof OpenArtifactsError ? error.message : `${pathOf(home)} is not JSON: ${(error as Error).message}`;
+    return { host: null, problem: error instanceof OpenArtifactsError ? error.message : `${pathOf(home)} is not JSON: ${(error as Error).message}` };
   }
 }
 

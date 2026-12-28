@@ -14,7 +14,10 @@ import { isSharedHome } from '@openartifactsai/harness-kit/legacy';
 import {
   EMBEDDING_HOST_DIRS,
   hostBases,
+  hostBuiltins,
   hostMarketplaces,
+  hostRefusal,
+  hostTemplate,
   marketplaceSourceText,
   OFFICIAL_MARKETPLACE,
   OpenArtifactsError,
@@ -22,12 +25,15 @@ import {
   readEmbeddingHost,
   starterFolderOf,
   templateBases,
+  type AdmissionSubject,
   type ArtifactTypeManifest,
   type EmbeddingHost,
+  type HostRefusal,
   type MarketplaceSetting,
   type MarketplaceSource,
   type OpenArtifactsSettings,
 } from '@openartifactsai/protocol';
+import { packagedTypes } from './builtin-types.ts';
 import { expandHome, files, openArtifactsHome } from './paths.ts';
 
 /** The host in effect, and the sha256 of the file it was read from (`DaemonState.host`). */
@@ -54,11 +60,41 @@ export function embeddingHost(o: { fresh?: boolean } = {}): LoadedHost | null {
 /** The host alone ({@link embeddingHost}), as most callers want it. */
 export const currentHost = (): EmbeddingHost | null => embeddingHost()?.host ?? null;
 
+// What there is here goes by two things: what the app said (`host.json`), and the built-in types its copy of Open
+// Artifacts was packaged with (`builtin-types.ts`).
+
+/** The built-in types there are here ({@link hostBuiltins}); undefined: all of them. */
+export const builtinsHere = (): string[] | undefined => hostBuiltins(currentHost(), packagedTypes());
+
+/** Why a type is not offered here ({@link hostRefusal}), or null. */
+export const refusalHere = (type: AdmissionSubject): HostRefusal | null => hostRefusal(currentHost(), type, packagedTypes());
+
+/** A template as it is offered here ({@link hostTemplate}). */
+export const templateHere = <T extends Parameters<typeof hostTemplate>[1]>(type: T): T => hostTemplate(currentHost(), type, packagedTypes());
+
 /** What the daemon's log says of a `host.json` that is not read. */
 export function hostWarning(): string | null {
   return isSharedHome(openArtifactsHome()) && existsSync(files.host())
     ? `${files.host()} is not read: this is the person's own Open Artifacts folder, and an app that carries Open Artifacts needs a folder of its own.`
     : null;
+}
+
+/**
+ * What the daemon's log says of a runtime packaged with some built-in types. Throws (`unsupported`) in the person's shared
+ * home: the agent apps there expect every type, and a daemon with a few would answer them all.
+ */
+export function packagedNotes(types = packagedTypes()): string[] {
+  if (!types) return [];
+  const home = openArtifactsHome();
+  if (isSharedHome(home))
+    throw new OpenArtifactsError('unsupported', `This copy of Open Artifacts was packaged with ${types.join(', ')} only, for one app: it does not start in ${home}, which the agent apps on this computer share.`, {
+      fix: 'The app that carries it uses a folder of its own (OPEN_ARTIFACTS_HOME, `home` in createHarness), or carries the whole package.',
+    });
+  const missing = (currentHost()?.types?.builtins ?? []).filter((id) => !types.includes(id));
+  return [
+    `this copy of Open Artifacts was packaged with ${types.join(', ')}`,
+    ...(missing.length ? [`${files.host()} offers ${missing.join(', ')}, which this copy does not have: add ${missing.length > 1 ? 'them' : 'it'} with open-artifacts runtime pack`] : []),
+  ];
 }
 
 function readHostFile(file: string): LoadedHost | null {
@@ -201,8 +237,8 @@ type StarterManifest = Pick<ArtifactTypeManifest, 'base' | 'starter'>;
  * Of a template's files (`paths`), those that start an artifact of each base the host offers. What it has for another base
  * is left out, as nothing is ever made of it here ({@link hostBases}).
  */
-export function offeredStarters(host: EmbeddingHost | null, manifest: StarterManifest, paths: readonly string[]): StarterOfBase[] {
-  return hostBases(host, templateBases(manifest)).map((base) => {
+export function offeredStarters(host: EmbeddingHost | null, manifest: StarterManifest, paths: readonly string[], included: readonly string[] | undefined = packagedTypes()): StarterOfBase[] {
+  return hostBases(host, templateBases(manifest), included).map((base) => {
     const folder = `${starterFolderOf(manifest, base)}/`;
     return { base, files: paths.filter((path) => path.startsWith(folder)) };
   });
@@ -229,8 +265,8 @@ export function bringsCode(starters: readonly StarterOfBase[], read: (path: stri
 }
 
 /** {@link bringsCode} for a template's folder, with the starters of the bases the host offers. */
-export function folderBringsCode(host: EmbeddingHost | null, dir: string, manifest: StarterManifest): boolean {
-  const starters = hostBases(host, templateBases(manifest)).map((base): StarterOfBase => {
+export function folderBringsCode(host: EmbeddingHost | null, dir: string, manifest: StarterManifest, included: readonly string[] | undefined = packagedTypes()): boolean {
+  const starters = hostBases(host, templateBases(manifest), included).map((base): StarterOfBase => {
     const files: string[] = [];
     try {
       for (const item of readdirSync(join(dir, starterFolderOf(manifest, base)), { recursive: true, withFileTypes: true })) {

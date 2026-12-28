@@ -71,7 +71,8 @@ const REQUIRED = [
   'vendor/type-server/motion-tools.html',
   'vendor/type-server/pdf-reader.mjs',
   'vendor/type-server/pdf-cmaps',
-  'vendor/type-server/shell/index.html',
+  // Where the files several editors have, and the Shell, are kept once (scripts/vendor-types.mjs).
+  'vendor/type-server/files.json',
   ...SERVER_TYPES.map((type) => `vendor/type-server/editors/${type}/index.html`),
   'vendor/type-server/editors/docs/draw.html',
   ...BUILTIN_TYPE_IDS.map((type) => `vendor/artifact-types/${type}/artifact-type.json`),

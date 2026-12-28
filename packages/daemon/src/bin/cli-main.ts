@@ -223,6 +223,10 @@ open-artifacts runtime update [--version <x.y.z>]     install the newest compati
 open-artifacts runtime pin <range> | --clear          keep the runtime within a version range, e.g. ^0.14
 open-artifacts runtime policy [auto|prompt|bundled|default]   the update policy in effect and where it comes from; a word
                                                      sets yours (default removes it)
+open-artifacts runtime pack <folder> --types <type,…> [--from <runtime folder>] [--json]
+                                                     for an app that carries Open Artifacts, in its own build: a copy of
+                                                     the runtime with only these built-in types; --add <type,…> in place
+                                                     of --types puts more in a copy made earlier
 open-artifacts agents list [--json]                  the agent apps here and their Open Artifacts plugin: found or not,
                                                      its state (absent, current, outdated, newer, legacy, broken, dev),
                                                      what can be done; the copies of the skill; node

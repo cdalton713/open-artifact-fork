@@ -96,6 +96,7 @@ import { HISTORY_AGENT, HistoryHost, personOf } from './history-host.ts';
 import { applyStore, isStoreAction, runStoreAction, storeTakes, type StoreTarget } from './store-sync.ts';
 import { isHistoryAction, keptVersion, runHistoryAction, writeVersionCopy, type HistoryTarget } from './history-agent.ts';
 import { findChrome, snapshotPage, snapshotPreview, type SnapshotRequest } from './snapshot.ts';
+import { readPageFile } from './page-files.ts';
 import { previewData } from './preview-data.ts';
 import { placeAt, previewPlaces } from './preview-pages.ts';
 import { previewSlide } from './preview-slides.ts';
@@ -1900,11 +1901,16 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
   /* Static files                                                           */
   /* ---------------------------------------------------------------------- */
 
+  const assetsDir = resolve(options.assetsDir);
+
+  /** The bytes of a built editor's or the Shell's file, wherever this installation keeps it (`page-files.ts`). */
+  const pageFile = (file: string): Promise<Buffer> => readPageFile(assetsDir, relative(assetsDir, file));
+
   /** A static file from the built editor or shell. */
   const serveFile = async (res: ServerResponse, file: string, headers: Record<string, string> = {}): Promise<void> => {
     let bytes: Buffer;
     try {
-      bytes = await readFile(file);
+      bytes = await pageFile(file);
     } catch {
       throw new HttpError(404, 'not_found', 'Not found.');
     }
@@ -1918,7 +1924,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     return target;
   };
 
-  const editorDir = (type: TypeName): string => resolve(options.assetsDir, 'editors', type);
+  const editorDir = (type: TypeName): string => join(assetsDir, 'editors', type);
 
   /* ---------------------------------------------------------------------- */
   /* Page API                                                               */
@@ -3338,11 +3344,11 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
 
     if (url.pathname.startsWith('/_open-artifacts/shell/assets/')) {
       const file = segments.slice(3).join('/');
-      return serveFile(res, inside(resolve(options.assetsDir, 'shell/assets'), file), { ...assetHeaders(file), ...NOT_FRAMED });
+      return serveFile(res, inside(join(assetsDir, 'shell', 'assets'), file), { ...assetHeaders(file), ...NOT_FRAMED });
     }
     // The icon the Shell's page declares for a phone's home screen.
     if (url.pathname.startsWith('/_open-artifacts/shell/pwa/')) {
-      return serveFile(res, inside(resolve(options.assetsDir, 'shell/pwa'), segments.slice(3).join('/')), NOT_FRAMED);
+      return serveFile(res, inside(join(assetsDir, 'shell', 'pwa'), segments.slice(3).join('/')), NOT_FRAMED);
     }
     // An editor's built files: public code, the same for every artifact (its page links them here, `withStableAssets`).
     if (segments[0] === '_open-artifacts' && segments[1] === 'editors' && segments[3] === 'assets') {
@@ -3350,7 +3356,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       if (!isTypeName(type) || !hosted.has(type)) throw new HttpError(404, 'not_found', 'Not found.');
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'invalid', 'GET required.');
       const file = segments.slice(4).join('/');
-      return serveFile(res, inside(resolve(editorDir(type), 'assets'), file), { ...assetHeaders(file), ...NOT_FRAMED });
+      return serveFile(res, inside(join(editorDir(type), 'assets'), file), { ...assetHeaders(file), ...NOT_FRAMED });
     }
     if (segments[0] === '__open-artifacts') {
       addPolicy(res, NO_PAGE_CSP);
@@ -3485,7 +3491,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     }
     if (rel.startsWith('_api/')) return handleApi(artifact, rel, req, res, url, who);
 
-    if (rest[rest.length - 1] === 'support.js') return serveFile(res, resolve(options.assetsDir, 'support.js'));
+    if (rest[rest.length - 1] === 'support.js') return serveFile(res, join(assetsDir, 'support.js'));
 
     if (rest[0] === PROJECT_DIR) {
       const { bytes, sha256: hash } = await artifact.store.read(rel).catch(async (error: unknown) => {
@@ -3512,7 +3518,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     // The public canvas or deck URL and LAN invites land in the same frame Shell as /a/<id>.
     // Daemon frames, explicit editor pages and internal snapshots load the editor directly.
     if (OWN_SHELL_TYPES.has(artifact.type) && !rel && !url.searchParams.has(SHELL_PARAMS.shell) && !snapshot) {
-      const template = await readFile(resolve(options.assetsDir, 'shell/index.html'), 'utf8');
+      const template = (await pageFile(join(assetsDir, 'shell', 'index.html'))).toString('utf8');
       const page = hosting
         ? new URL(`${artifact.type}/${encodeURIComponent(token!)}/index.html`, hosting.pageBase(artifact.id)).href
         : new URL('./index.html', (req.headers.host?.endsWith(':0') && artifact.ownerProxy ? artifact.ownerProxy.editor : 'http://' + req.headers.host) + url.pathname).href;
@@ -3538,7 +3544,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     const dir = editorDir(artifact.type);
     if (file === 'index.html') {
       const indexFile = inside(dir, file);
-      const html = await readFile(indexFile, 'utf8').catch(() => null);
+      const html = await pageFile(indexFile).then((bytes) => bytes.toString('utf8'), () => null);
       if (html === null) {
         log(`missing editor page for ${artifact.type}: ${indexFile}`);
         throw new HttpError(

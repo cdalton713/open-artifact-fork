@@ -2056,6 +2056,13 @@ suite becomes a source and the first dialog has none.
 - A new declaration at the next start replaces the daemon: a type it now offers is no longer marked, and the preinstalled template the person uninstalled stays away. With `sameSourceOnly`, a marketplace whose entries are in another repository and at an address lists none of them, and that address hears nothing.
 - With `thirdParty: 'scriptless'` and only Docs and Motion offered: a template on Docs and Page, with a script in its page starter, installs with a click and makes a doc; a template on Motion without a starter installs and makes a film; one with a frame in its doc is refused, with the reason.
 
+**A runtime with some of the types** (`runtime-pack.test.mjs`; the first case needs no browser; skipped, and says why, before `npm run build` and `node scripts/build-skill.mjs`)
+
+- The real package, `skills/open-artifacts`, and its own command, `open-artifacts runtime pack`. Packed with each built-in type alone, the copy has every file that type's page has in the whole package, nothing in `shared/` that nobody asks for, and only the manifest of the types it leaves out.
+- An app in a home of its own packs Docs, Sheets and Whiteboard and starts them with the kit. A sample of each (`test-artifacts/`) opens in the Shell and is drawn, with no failed request. Making a deck is refused ("My App was packaged without slides artifacts"), and the agent's catalog does not name one.
+- The app's next version adds Slides, Design, Data and Page (`--add`) at the same version of Open Artifacts: the daemon is replaced, the doc still opens, and so do a deck, a canvas, a design system, a dashboard and a page. Motion is still refused. Each list has a copy of its own in the home's `runtime/`.
+- A later version with Docs only: the deck's page says that the app was packaged without slides artifacts, its files are as they were, and the doc opens.
+
 **Marketplaces from the command line** (`marketplaces.test.mjs`, no browser)
 
 - A daemon from source with its own home; `OPEN_ARTIFACTS_GITHUB_API`, `OPEN_ARTIFACTS_GITHUB_RAW` and `OPEN_ARTIFACTS_GITHUB_GIT` point at a local stand-in for GitHub (`lib/fake-github.mjs`), so the real one is never read.

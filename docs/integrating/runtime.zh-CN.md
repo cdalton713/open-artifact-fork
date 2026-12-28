@@ -21,9 +21,52 @@ const oa = await createHarness({
 
 `hello` 会把它登记到 daemon（记在 `<home>/runtimes.json`），daemon 会把宿主带来的最新运行时复制到共享目录 `<home>/runtime/<version>/`，这样卸载你的应用不会让电脑退回到旧的 daemon。已登记但目录已不存在的运行时会被跳过。
 
+完整的包在磁盘上约 114 MB，压缩后 39 MB（2026 年 12 月）。有自己主目录的应用可以[只带它提供的类型](#只带你提供的类型)。
+
 示例用 [`examples/harness-node/harness.mjs`](../../examples/harness-node/harness.mjs) 里的 `hostRuntime()` 找到自己附带的运行时：已安装的 `@openartifactsai/cli` 包，在本仓库里则是构建好的 skill，并读出它的版本。设置了 `OPEN_ARTIFACTS_DAEMON_BIN` 时它什么都不返回；找不到运行时时它抛出错误。
 
 不传 `runtime` 时，kit 在其他应用登记的运行时和共享运行时中选择。`OPEN_ARTIFACTS_DAEMON_BIN`（一个 `open-artifacts` 入口文件）会跳过选择。没有可启动的东西时，它抛出 `no_daemon`，修复提示是：`Set OPEN_ARTIFACTS_DAEMON_BIN to the open-artifacts entry, or pass bin (createHarness: runtime.dir).`
+
+## 只带你提供的类型
+
+[把 Open Artifacts 做进自己产品](host-app.zh-CN.md)的应用，如果只提供一部分内置类型，可以不把其余的打进安装包。在应用的构建里，用 npm 包生成要发布的目录：
+
+```bash
+npx @openartifactsai/cli runtime pack resources/open-artifacts --types docs,slides
+```
+
+你列出的是要放进去的类型，所以以后版本新增的类型，在你写上名字之前不会进来。命令会说明它做了什么：有哪些类型、哪些是因为列出的类型要用到才一起放进去的（`slides`、`design`、`data`、`motion` 会用到 `design-system`）、留下了哪些、多大。
+
+| 类型 | 磁盘上 | 压缩后 |
+| --- | --- | --- |
+| 全部九种 | 114 MB | 39 MB |
+| 除 `motion` 外全部 | 97 MB | 32 MB |
+| `docs`、`slides`（带上 `design-system`） | 52 MB | 17 MB |
+| `docs` | 34 MB | 12 MB |
+
+（2026 年 12 月，用 `tar` 加 gzip 测得。）以后要加类型时，只写新的，目录里已有的会保留：
+
+```bash
+npx @openartifactsai/cli runtime pack resources/open-artifacts --add sheets
+```
+
+`--from <folder>` 指定从另一个目录取运行时，不用命令自己所在的那份。`--json` 打印 `{ dir, version, types, added, left, files, bytes, sourceBytes }`。目标目录必须是新的、空的，或由这个命令生成的；最后一种会被整个替换。构建脚本是 JavaScript 时，用 kit 做同样的事：
+
+```js
+import { packRuntime } from '@openartifactsai/harness-kit';
+
+packRuntime({ from: 'node_modules/@openartifactsai/cli', to: 'resources/open-artifacts', types: ['docs', 'slides'] });
+```
+
+**应用的用户看到什么。** 这个目录和别的运行时一样用：作为 `runtime.dir` 传入。它的 `vendor/runtime.json` 写明有哪些类型。
+
+- 智能体和模板列表里只有这些类型。`types.builtins` 可以提供得更少，但不能提供目录里没有的类型；它列了而目录里没有的，会写进 `<home>/logs/daemon.log`。
+- 其他类型的作品仍留在作品库里。打开时会说明「My App was packaged without motion artifacts.」，它的文件不受影响，当时也不会下载任何东西。
+- 应用的下一个版本带了更多类型时，kit 会换掉正在运行的 daemon，Open Artifacts 的版本没变也会换，那些作品就能打开了。已经包含你全部类型的 daemon 会继续运行，所以类型变少的版本要等 daemon 下次启动才生效。
+
+**它只用于你自己的主目录。** 只有部分类型的目录不会在用户各个智能体应用共用的主目录里启动，否则会让那些应用失去其余的类型：它的 daemon 会停下并说明原因，也不会被登记或复制到那里。在你的主目录里，它的副本放在 `<home>/runtime/<version>+types.<hash>/`，两份不同的类型清单不会共用一个目录。
+
+**更新会带来完整的包。** 从 npm 更新时装的是全部类型。想一直只保留你选的，就把运行时声明为 `update: 'bundled'`，随应用一起更新。
 
 ## 哪一份会启动
 
@@ -190,6 +233,7 @@ daemon 沿用它启动时的环境，而且由电脑上的所有应用共用。�
 | `open-artifacts runtime update [--version <x.y.z>]` | 安装最新的兼容运行时，或指定版本 |
 | `open-artifacts runtime pin <range> \| --clear` | 把运行时限制在一个版本范围内 |
 | `open-artifacts runtime policy [auto\|prompt\|bundled\|default] [--json]` | 打印或设置人的策略 |
+| `open-artifacts runtime pack <folder> --types <type,…> [--from <folder>] [--json]` | 生成[只带这些内置类型](#只带你提供的类型)的运行时目录，放进应用的安装包；把 `--types` 换成 `--add <type,…>`，就在已有的那份上增加 |
 | `open-artifacts daemon restart` | 停下正在运行的 daemon，等它的进程退出，再启动一个（没有在运行的就只是启动） |
 
 在 Agent 会话里，`update`、`pin`、更改 `policy` 和 `daemon restart` 需要[完整访问](../settings.zh-CN.md#agent-权限)。

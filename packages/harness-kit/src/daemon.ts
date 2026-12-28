@@ -12,12 +12,12 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { OpenArtifactsError, PROTOCOL_MAX, PROTOCOL_MIN, type DaemonHealth, type DaemonState, type ProtocolRange } from '@openartifactsai/protocol';
+import { OpenArtifactsError, PROTOCOL_MAX, PROTOCOL_MIN, hostBuiltins, type DaemonHealth, type DaemonState, type ProtocolRange } from '@openartifactsai/protocol';
 import { fetchCurrentOrLegacy, legacyUrl, markerOf, withLegacyHeaderNames, type PeerNames } from '@openartifactsai/protocol/legacy-wire';
-import { hostDigest, hostProblem, servesHost } from './host.ts';
-import { adoptLegacyEnv, homeFromEnv, resolveHome, withLegacyEnv } from './legacy.ts';
+import { hostDigest, readHost, servesHost } from './host.ts';
+import { adoptLegacyEnv, homeFromEnv, isSharedHome, resolveHome, withLegacyEnv } from './legacy.ts';
 import { isWholeRuntime, keepRuntimeCopy } from './runtime-copy.ts';
-import { compareVersions, rankRuntimes, readRuntimePin, realOrResolved, runtimeCandidates, runtimeEnv, within, type OwnRuntime, type RuntimeCandidate } from './runtimes.ts';
+import { compareVersions, coversTypes, ownTypes, rankRuntimes, readRuntimePin, realOrResolved, runtimeCandidates, runtimeEnv, within, type OwnRuntime, type RuntimeCandidate } from './runtimes.ts';
 
 /**
  * The Open Artifacts home: `home` when given, else `$OPEN_ARTIFACTS_HOME`, else `~/.agents/open-artifacts`. A leading `~`
@@ -155,8 +155,9 @@ export interface EnsureDaemonOptions {
   version?: string;
   /**
    * The caller's own runtime (`createHarness`: `runtime.dir`): one candidate among the registered and shared ones, the
-   * newest compatible of which starts. A running daemon older than it is replaced. With `copy`, it starts from its copy
-   * in `<home>/runtime/<version>/`, made first when there is none.
+   * newest compatible of which starts. A running daemon older than it is replaced, and so is one packaged without a
+   * built-in type this one has (`runtime pack`). With `copy`, it starts from its copy in `<home>/runtime/<version>/`,
+   * made first when there is none.
    */
   own?: OwnRuntime;
   /** The Harness API versions the caller speaks (default this kit's): a runtime that speaks none of them is not started. */
@@ -230,6 +231,19 @@ function envOverride(env: NodeJS.ProcessEnv, own: OwnRuntime | undefined): strin
   return named;
 }
 
+/** Whether the caller's own runtime has only some of the types, in the home the person's agent apps share. */
+const notHere = (home: string, own: OwnRuntime | undefined): boolean => !!ownTypes(own) && isSharedHome(home);
+
+/**
+ * Whether a running daemon has the built-in types the caller's own runtime brings, as far as the home's app offers them.
+ * It also stays when what would start in its place is older: a type less is no reason to go back.
+ */
+function hasTypes(running: DaemonState, plan: DaemonStartPlan, home: string, own: OwnRuntime | undefined): boolean {
+  if (plan.override || !own || coversTypes(running.types, hostBuiltins(readHost(home).host, ownTypes(own)))) return true;
+  const next = plan.tries[0]?.version;
+  return !next || isOlderVersion(next, running.version ?? '0.0.0');
+}
+
 /**
  * What {@link ensureDaemon} starts for these options: the override when there is one, else the compatible runtimes
  * of the home, newest first (`runtimes.ts`).
@@ -244,7 +258,8 @@ export function daemonStartPlan(options: EnsureDaemonOptions = {}): DaemonStartP
   }
   const candidates = runtimeCandidates(home, options.own);
   const ranked = rankRuntimes(candidates, { protocols: options.protocols ?? { min: PROTOCOL_MIN, max: PROTOCOL_MAX }, pin: readRuntimePin(home) });
-  const floor = options.own?.version ?? options.version;
+  // One that cannot start here asks for no replacement either.
+  const floor = notHere(home, options.own) ? undefined : (options.own?.version ?? options.version);
   return {
     tries: ranked.slice(0, 3).map((candidate) => ({ bin: candidate.bin, version: candidate.version, env: runtimeEnv(env, candidate, candidates), candidate })),
     ...(floor ? { floor } : {}),
@@ -317,7 +332,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   const home = options.home ?? env.OPEN_ARTIFACTS_HOME ?? undefined;
   const running = await readDaemon(home);
   let plan = daemonStartPlan({ ...options, env });
-  if (running && (!plan.floor || !isOlderVersion(running.version ?? '0.0.0', plan.floor)) && servesHost(running, openArtifactsHome(home))) return running;
+  if (running && (!plan.floor || !isOlderVersion(running.version ?? '0.0.0', plan.floor)) && servesHost(running, openArtifactsHome(home)) && hasTypes(running, plan, openArtifactsHome(home), options.own)) return running;
   if (running?.pid === process.pid) {
     // Not one to replace: it ends with this process. Its newer runtime can wait; the app's limits cannot.
     if (servesHost(running, openArtifactsHome(home))) return running;
@@ -335,6 +350,11 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
     } catch (error) {
       startLog(home, `open-artifacts: could not copy ${first.dir} to the shared runtimes (${(error as Error)?.message ?? error}); starting it where it is`);
     }
+  }
+  if (!plan.tries.length && notHere(openArtifactsHome(home), options.own)) {
+    throw new OpenArtifactsError('no_daemon', `${options.own!.dir} was packaged with ${ownTypes(options.own)!.join(', ')} only, and ${openArtifactsHome(home)} is the home the person's agent apps share: it takes a whole runtime.`, {
+      fix: 'Give the app a home of its own (createHarness: home), or carry the whole @openartifactsai/cli.',
+    });
   }
   if (!plan.tries.length) {
     throw new OpenArtifactsError('no_daemon', 'No open-artifacts daemon is running, and there is no runtime to start one.', {
@@ -390,7 +410,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
       fix: 'Carry a newer @openartifactsai/cli in the app (createHarness: runtime).',
     });
   }
-  const problem = hostProblem(openArtifactsHome(home));
+  const { problem } = readHost(openArtifactsHome(home));
   if (problem) throw new OpenArtifactsError('invalid_host', `The open-artifacts daemon did not start: ${problem}`);
   const why = thrown.length ? ` The host's start failed: ${thrown.join('; ')}.` : '';
   throw new OpenArtifactsError('daemon_failed', `The open-artifacts daemon did not start; see ${logFile}.${why}`);

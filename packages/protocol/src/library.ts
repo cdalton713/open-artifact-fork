@@ -1543,6 +1543,8 @@ export interface DaemonState {
    * it out where the file is there is older than the file and applies none of its limits: the kit does not use it.
    */
   host?: string;
+  /** The built-in types this daemon's runtime was packaged with (`runtime pack`); absent: all of them. */
+  types?: string[];
 }
 
 /** `GET /__open-artifacts/health` on the daemon. */

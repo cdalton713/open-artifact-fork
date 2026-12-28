@@ -17,8 +17,10 @@ export {
   LEGACY_RUNTIME_VARIABLES,
   RUNTIME_ENTRY,
   compareVersions,
+  coversTypes,
   isPrerelease,
   missingRuntimes,
+  ownTypes,
   packageProtocols,
   parseVersion,
   protocolRangeOf,
@@ -28,6 +30,7 @@ export {
   readRuntimesFile,
   runtimeCandidates,
   runtimeEnv,
+  runtimeFolderName,
   runtimeInfo,
   runtimesFileOf,
   satisfies,
@@ -40,7 +43,8 @@ export {
   type RuntimeRecord,
   type RuntimesFile,
 } from './runtimes.ts';
-export { copiedFromRuntime, isWholeRuntime, keepRuntimeCopy, publishFolder, sharedCopyOf, stagingFolder } from './runtime-copy.ts';
+export { TRASH_PREFIX, copiedFromRuntime, isWholeRuntime, keepRuntimeCopy, publishFolder, sharedCopyOf, stagingFolder, trashFolder } from './runtime-copy.ts';
+export { packRuntime, type PackRuntimeOptions, type PackedRuntime } from './runtime-pack.ts';
 export {
   DEFAULT_HOME,
   DEFAULT_HOME_WORKSPACE,

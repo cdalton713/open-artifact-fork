@@ -234,7 +234,8 @@ It answers `skill.get` (the protocol's template for your caps) and `commands.lis
 ## Entry points
 
 - `.`: `createHarness`, `HarnessClient`, `NO_REPLY`, `SAMPLE_REFUSAL_CODES`, `MCP_REFUSAL_CODES`, `MEDIA_REFUSAL_CODES`, `mediaCapsOf`, `ensureDaemon`, `readDaemon`, `daemonHealth`, `restartDaemon`, `stopDaemon`, `api`, `declareHost`, `hostDigest`, `isOlderVersion`, `openArtifactsHome`,
-  the runtime choice (`selectRuntime`, `rankRuntimes`, `runtimeCandidates`, …) and copies (`keepRuntimeCopy`), `remoteGate`, `contextBlock`,
+  the runtime choice (`selectRuntime`, `rankRuntimes`, `runtimeCandidates`, …) and copies (`keepRuntimeCopy`), `packRuntime` (a runtime folder with only the built-in types you name, for your app's
+  package: [runtime guide](../../docs/integrating/runtime.md#only-the-types-you-offer)), `remoteGate`, `contextBlock`,
   `installSkill`, `renderSkill`, `commands`.
 - `./testing`: `startFakeDaemon` (with `sample()` and `sampleDeltas` for `sample.create`, `mcpCall()` for `mcp.callTool`, `media()` and `mediaProgress` for `media.create` (`{ files: 'url' }` hands only addresses), `installRequest()` for `install.request` (with the option `host`), `startSession()` for `session.start`, and `sessionModels()` for `session.models`).
 - `./embed`: browser code with no Node imports, for the app's renderer: `embedArtifact` (a Shell page in an iframe or a

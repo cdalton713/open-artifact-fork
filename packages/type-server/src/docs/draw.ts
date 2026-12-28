@@ -7,10 +7,10 @@
  * that leads nowhere, and every other request it makes fails.
  */
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Block, type DrawnCode, type DrawnKind, drawnScale, type DrawnPage, isDrawn, leftToDraw, type LineLook, type LineSheet, liveKind, pageToDraw, placeDrawings, walk } from '@openartifactsai/docs-core';
+import { readPageFile } from '../page-files.ts';
 import { type Browser, findChrome, launchChrome, oneAtATime, type Page, within } from './chrome.ts';
 
 const PAGE = 'draw.html';
@@ -39,7 +39,7 @@ async function fileFor(dir: string, address: string): Promise<{ type: string; bo
   const name = pathname.slice(1);
   const type = TYPES[path.posix.extname(name)];
   if (origin !== ORIGIN || !type || !/^(?:assets\/)?[\w.-]+$/.test(name)) return null;
-  return readFile(path.join(dir, name)).then(body => ({ type, body }), () => null);
+  return readPageFile(path.resolve(dir, '../..'), `editors/docs/${name}`).then(body => ({ type, body }), () => null);
 }
 
 async function openDrawingPage(browser: Browser): Promise<Page> {

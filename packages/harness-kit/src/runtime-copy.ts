@@ -9,13 +9,24 @@
  *
  * A copy is written to a staging folder beside the target and renamed into place, so nobody sees half a runtime; when
  * two processes copy the same version at once, the first rename wins and the other drops its own.
+ *
+ * A runtime packaged with some of the built-in types only is copied to a folder that says so (`runtimeFolderName`): the
+ * folder named by the version alone is a whole runtime.
  */
 
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
-import { LEGACY_RUNTIME, runtimeInfo, sharedRuntimesOf } from './runtimes.ts';
+import { LEGACY_RUNTIME, coversTypes, runtimeFolderName, runtimeInfo, sharedRuntimesOf } from './runtimes.ts';
+
+/** What a runtime's folder is called once it is on its way out: no version's name, so nobody starts half of one. */
+export const TRASH_PREFIX = '.trash-';
+
+/** A new name in the shared folder for a runtime to be removed: renamed first, then deleted. */
+export function trashFolder(home: string, name: string): string {
+  return join(sharedRuntimesOf(home), `${TRASH_PREFIX}${name}-${process.pid}-${randomBytes(4).toString('hex')}`);
+}
 
 /** A new staging folder in the shared folder (same file system as the target, so the rename is atomic). */
 export function stagingFolder(home: string, version: string): string {
@@ -24,16 +35,34 @@ export function stagingFolder(home: string, version: string): string {
   return join(root, `.staging-${version}-${process.pid}-${randomBytes(4).toString('hex')}`);
 }
 
-/** Moves a finished staging folder to `<home>/runtime/<version>`; an existing one wins (another process made it). */
+/**
+ * Moves a finished staging folder to its place in the shared folder (`<home>/runtime/<version>`). The same runtime there
+ * already wins (another process made it); a folder of that name that is not it makes room.
+ */
 export function publishFolder(home: string, staging: string, version: string): string {
-  const target = join(sharedRuntimesOf(home), version);
+  const types = runtimeInfo(staging)?.types;
+  const name = runtimeFolderName(version, types);
+  const target = join(sharedRuntimesOf(home), name);
   try {
     renameSync(staging, target);
+    return target;
   } catch (error) {
+    if (!sharedCopyOf(home, version, types) && existsSync(target)) {
+      const aside = trashFolder(home, name);
+      try {
+        renameSync(target, aside);
+        renameSync(staging, target);
+        return target;
+      } catch {
+        // In use and not movable (Windows), or another process was first.
+      } finally {
+        rmSync(aside, { recursive: true, force: true });
+      }
+    }
     rmSync(staging, { recursive: true, force: true });
-    if (!runtimeInfo(target)) throw error;
+    if (!sharedCopyOf(home, version, types)) throw error;
+    return target;
   }
-  return target;
 }
 
 /** Whether a folder is a whole runtime: its entry and the daemon beside it (or the bundle of a 0.22 runtime). */
@@ -41,11 +70,11 @@ export function isWholeRuntime(dir: string): boolean {
   return !!runtimeInfo(dir) && [join('vendor', 'open-artifacts.mjs'), LEGACY_RUNTIME.bundle].some((bundle) => existsSync(join(dir, bundle)));
 }
 
-/** The copy of `version` in the shared folder, when there is one and it is that version. */
-export function sharedCopyOf(home: string, version: string): string | null {
-  const dir = join(sharedRuntimesOf(home), version);
+/** The copy of `version` with the built-in types `types` (default all) in the shared folder, when it is there. */
+export function sharedCopyOf(home: string, version: string, types?: readonly string[]): string | null {
+  const dir = join(sharedRuntimesOf(home), runtimeFolderName(version, types));
   const info = runtimeInfo(dir);
-  return info && (!info.version || info.version === version) ? dir : null;
+  return info && (!info.version || info.version === version) && coversTypes(info.types, types) && coversTypes(types, info.types) ? dir : null;
 }
 
 /**
@@ -57,11 +86,11 @@ export function copiedFromRuntime(root: string, path: string): boolean {
 }
 
 /**
- * Copies the runtime folder `dir` (without the `node_modules` inside it) to `<home>/runtime/<version>/` and returns that
+ * Copies the runtime folder `dir` (without the `node_modules` inside it) to its place in `<home>/runtime/` and returns that
  * folder. A copy already there is kept. Throws when the copy cannot be made, leaving nothing behind.
  */
 export async function keepRuntimeCopy(home: string, dir: string, version: string): Promise<string> {
-  const kept = sharedCopyOf(home, version);
+  const kept = sharedCopyOf(home, version, runtimeInfo(dir)?.types);
   if (kept) return kept;
   const staging = stagingFolder(home, version);
   try {

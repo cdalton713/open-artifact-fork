@@ -68,6 +68,9 @@ Listing, installing, creating, importing and opening all ask the same question, 
   daemon and from the kit while no daemon answers (`installSkill`, `tools()`), so there is nothing to cut out of them
   yourself. Naming the type anyway is refused, with the reason: "My App does not offer page artifacts."
 - In a list for people it is marked, never hidden: `blocked` on the entry says why.
+- `builtins` limits what is offered, not what your app carries. To leave types out of its package as well, make the
+  runtime you ship with [`open-artifacts runtime pack`](runtime.md#only-the-types-you-offer). A type that is not in it is
+  treated like one you do not offer, and the reason says so: "My App was packaged without motion artifacts."
 - A template with several bases keeps those you offer, and is refused only when none is left. An artifact is made on one
   base, so the others are simply not a choice: lists, previews, forms and agents see neither them nor the start prompts
   that make them, and an update that adds one goes through. The template's files decide, not the marketplace's list: an
@@ -247,6 +250,6 @@ Write `<home>/host.json` yourself before you start the daemon, with the same fie
 
 ## See also
 
-- [Runtime and updates](runtime.md): carrying the runtime, and stopping it with your app
+- [Runtime and updates](runtime.md): carrying the runtime, with only the types you offer, and stopping it with your app
 - [Embedding](embedding.md): showing an artifact's page
 - [Testing](testing.md): the fake daemon and `doctor`

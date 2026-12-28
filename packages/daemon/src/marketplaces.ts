@@ -94,14 +94,12 @@ import {
   type TypeScope,
   githubTypeSourceText,
   type GithubTypeSource,
-  hostRefusal,
-  hostTemplate,
   hostTitle,
   type HostRefusal,
 } from '@openartifactsai/protocol';
 import { checkTypePackage, type CheckedTypePackage } from '@openartifactsai/server-sdk/type-package';
 import { unpackZipFile, zipBytes } from '@openartifactsai/server-sdk/zip';
-import { agentInstallMarketplaces, bringsCode, currentHost, isHostMarketplace, offeredStarters, sameSourceOnly } from './embedding-host.ts';
+import { agentInstallMarketplaces, bringsCode, currentHost, isHostMarketplace, offeredStarters, refusalHere, sameSourceOnly, templateHere } from './embedding-host.ts';
 import { expandHome, files, readJson, writeFileAtomic, writeJson } from './paths.ts';
 import { marketplaceNotice, oursOnly, personStep } from './person-step.ts';
 import { loadSettings, saveSettings } from './settings.ts';
@@ -1115,14 +1113,13 @@ interface DirectRead {
  * in its files, which are read when it is installed: here only what its files' names tell, where the index gives them.
  */
 function entryBlocked(e: Pick<CachedEntry, 'ref' | 'slug' | 'base' | 'files'>): HostRefusal | null {
-  const host = currentHost();
   const base = e.base ?? [];
-  const starters = offeredStarters(host, { base }, (e.files ?? []).map((f) => f.path));
-  return hostRefusal(host, { id: e.slug, scope: 'installed', base, elsewhere: isElsewhere(e.ref), scripts: bringsCode(starters, () => '') });
+  const starters = offeredStarters(currentHost(), { base }, (e.files ?? []).map((f) => f.path));
+  return refusalHere({ id: e.slug, scope: 'installed', base, elsewhere: isElsewhere(e.ref), scripts: bringsCode(starters, () => '') });
 }
 
 /** An entry as the host of this home offers it: what every list, search and answer shows of it. */
-const asOffered = (e: CachedEntry): CachedEntry => hostTemplate(currentHost(), e);
+const asOffered = (e: CachedEntry): CachedEntry => templateHere(e);
 
 /**
  * Entries as an agent reads them: `direct` is said only where it says something `official` does not, and only when true

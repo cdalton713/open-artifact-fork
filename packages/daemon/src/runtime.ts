@@ -33,19 +33,21 @@
  * (`runtime/update`); `auto` also downloads; `bundled` never checks.
  */
 
-import { randomBytes } from 'node:crypto';
 import { appendFileSync, cpSync } from 'node:fs';
 import fsp from 'node:fs/promises';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import {
   LEGACY_PROTOCOLS,
   RUNTIME_ENTRY,
+  TRASH_PREFIX,
   compareVersions,
   copiedFromRuntime,
+  coversTypes,
   isPrerelease,
   isWholeRuntime,
   keepRuntimeCopy,
   missingRuntimes,
+  ownTypes,
   packageProtocols,
   parseVersion,
   protocolRangeOf,
@@ -55,17 +57,20 @@ import {
   readRuntimesFile,
   runtimeCandidates,
   runtimeEnv,
+  runtimeFolderName,
   runtimeInfo,
   runtimesFileOf,
   satisfies,
   sharedRuntimes,
   sharedRuntimesOf,
+  trashFolder,
   validRange,
   type OwnRuntime,
   type RuntimeCandidate,
   type RuntimeRecord,
   type RuntimesFile,
 } from '@openartifactsai/harness-kit';
+import { isSharedHome } from '@openartifactsai/harness-kit/legacy';
 import {
   OpenArtifactsError,
   PROTOCOL_MAX,
@@ -290,16 +295,18 @@ export function installFromRegistry(manifest: PackageVersion, registry: string):
   return installVersion(manifest, registry, { home: openArtifactsHome(), log: runtimeLog });
 }
 
-/** A removed runtime's folder is called this until it is gone: no name of a version, so nobody starts half of one. */
-const TRASH = '.trash-';
-/** A copy being made is called this (`stagingFolder` in the kit); one older than an hour was left behind. */
+/** A copy being made is called this (`stagingFolder` in the kit). */
 const STAGING = '.staging-';
-const STAGING_MAX_AGE_MS = 60 * 60_000;
+/** What is younger may be somebody's who is about to use it: a copy being made, or one just made to start a daemon from. */
+const FRESH_MS = 60 * 60_000;
+const isFresh = async (dir: string): Promise<boolean> => Date.now() - ((await fsp.stat(dir).catch(() => null))?.mtimeMs ?? Date.now()) <= FRESH_MS;
 
 /** What {@link pruneShared} goes by. */
 export interface PruneOptions {
   /** The version of the daemon that runs. */
   running?: string | null;
+  /** What a copy of the runtime it runs is called (`runtimeFolderName`); left out: every copy of its version stays. */
+  runningName?: string;
   /** Versions that stay whatever their age. */
   keep?: readonly string[];
   /** The home belongs to one app (`host.json`): nobody else starts the older versions. */
@@ -310,6 +317,9 @@ export interface PruneOptions {
  * Removes the old shared runtimes and returns their versions, newest first. The newest {@link KEEP_SHARED} stay; in the
  * home of one app, once its daemon runs, only what is not older than that daemon. What stays anywhere: the version that
  * runs and every newer one (the daemon switches to it), `keep`, and the one the person's pin chooses.
+ *
+ * An app that packages its runtime may change which built-in types are in it and not its version: in its home, a copy of
+ * the version that runs with other types is an old one too, unless it was made just now (to start the next daemon from).
  *
  * A folder is renamed first and then deleted, because an entry that is there makes it a runtime. One that cannot be
  * renamed (on Windows, while a process works in it) stays whole until the next time.
@@ -325,9 +335,12 @@ export async function pruneShared(options: PruneOptions = {}): Promise<string[]>
   const gone = new Set<string>();
   for (const runtime of shared.slice(options.oneApp && running ? 0 : KEEP_SHARED)) {
     const { version } = runtime;
-    if (version === pinned || options.keep?.includes(version) || (running && compareVersions(version, running) >= 0)) continue;
+    if (version === pinned || options.keep?.includes(version)) continue;
+    const order = running ? compareVersions(version, running) : -1;
+    const otherTypes = order === 0 && options.oneApp && !!options.runningName && basename(runtime.dir!) !== options.runningName && !(await isFresh(runtime.dir!));
+    if (order >= 0 && !otherTypes) continue;
     try {
-      await fsp.rename(runtime.dir!, join(root, `${TRASH}${version}-${process.pid}-${randomBytes(4).toString('hex')}`));
+      await fsp.rename(runtime.dir!, trashFolder(home, basename(runtime.dir!)));
     } catch {
       continue;
     }
@@ -341,7 +354,7 @@ export async function pruneShared(options: PruneOptions = {}): Promise<string[]>
   }
   for (const name of await fsp.readdir(root).catch(() => [] as string[])) {
     const dir = join(root, name);
-    const left = name.startsWith(TRASH) || (name.startsWith(STAGING) && Date.now() - ((await fsp.stat(dir).catch(() => null))?.mtimeMs ?? Date.now()) > STAGING_MAX_AGE_MS);
+    const left = name.startsWith(TRASH_PREFIX) || (name.startsWith(STAGING) && !(await isFresh(dir)));
     // One that is not all gone is no runtime any more: the next time takes the rest.
     if (left) await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
   }
@@ -415,7 +428,7 @@ export async function updateRuntime(options: { version?: string; own?: OwnRuntim
 
 // ---- status ---------------------------------------------------------------------------------------------------------
 
-const sourceOf = (c: RuntimeCandidate): RuntimeSource => ({ source: c.source, dir: c.dir, version: c.version, protocols: c.protocols, ...(c.harness ? { harness: c.harness } : {}) });
+const sourceOf = (c: RuntimeCandidate): RuntimeSource => ({ source: c.source, dir: c.dir, version: c.version, protocols: c.protocols, ...(c.types ? { types: c.types } : {}), ...(c.harness ? { harness: c.harness } : {}) });
 
 /** The runtimes, the policy and the last check, as `runtime status` shows them. */
 export function runtimeStatus(options: { running: string | null; own?: OwnRuntime; pending?: string | null }): RuntimeStatus {
@@ -444,7 +457,7 @@ export function runtimeStatusText(status: RuntimeStatus): string {
   lines.push(status.selected ? `Starts: ${status.selected.version} (${status.selected.source}${status.selected.dir ? `, ${status.selected.dir}` : ''})` : 'Starts: no runtime found');
   if (status.pending) lines.push(`Pending: ${status.pending}, once the daemon is idle (no open page, no tool call running)`);
   lines.push('Runtimes:');
-  for (const r of status.runtimes) lines.push(`  ${r.version.padEnd(12)} ${r.source.padEnd(10)} protocol ${r.protocols.min}–${r.protocols.max}  ${r.dir ?? '(this command)'}${r.harness ? `  [${r.harness}]` : ''}`);
+  for (const r of status.runtimes) lines.push(`  ${r.version.padEnd(12)} ${r.source.padEnd(10)} protocol ${r.protocols.min}–${r.protocols.max}  ${r.dir ?? '(this command)'}${r.harness ? `  [${r.harness}]` : ''}${r.types ? `  only ${r.types.join(', ')}` : ''}`);
   for (const m of status.missing) lines.push(`  ${m.version.padEnd(12)} gone       ${m.dir}${m.harness ? `  [${m.harness}]` : ''} (skipped)`);
   const policy = status.policy.update === 'off' ? 'off for this computer' : status.policy.update;
   lines.push(`Updates: ${policy} (${status.policy.source})${status.pin ? `, pinned to ${status.pin}` : ''}, from ${status.registry}`);
@@ -530,6 +543,7 @@ export class RuntimeManager {
     const info = runtimeInfo(runtime.dir);
     if (!info) return this.options.log(`runtime: ${harness}'s runtime ${runtime.dir} has no ${RUNTIME_ENTRY.split(sep).join('/')}; not recorded`);
     if (info.version && info.version !== runtime.version) return this.options.log(`runtime: ${harness} says ${runtime.version} but ${runtime.dir} is ${info.version}; not recorded`);
+    if (info.types && isSharedHome(openArtifactsHome())) return this.options.log(`runtime: ${harness}'s runtime ${runtime.dir} was packaged with ${info.types.join(', ')} only, and this home is for every agent app here; not recorded`);
     this.register({ ...runtime, harness });
   }
 
@@ -542,16 +556,16 @@ export class RuntimeManager {
   }
 
   /**
-   * Copies a registered runtime into `<home>/runtime/<version>/` when it is newer than every shared one and is a whole
-   * runtime (`vendor/open-artifacts.mjs` beside the entry, or the old bundle of a 0.22 runtime), so the machine keeps it
-   * after its host is gone.
+   * Copies a registered runtime into `<home>/runtime/<version>/` when it is newer than every shared one with its built-in
+   * types and is complete (`vendor/open-artifacts.mjs` beside the entry, or the old bundle of a 0.22 runtime), so the
+   * machine keeps it after its host is gone.
    */
   private adopt(record: RuntimeRecord): void {
     const home = openArtifactsHome();
     if (this.copying || !isWholeRuntime(record.dir)) return;
     if (resolve(record.dir).startsWith(resolve(sharedRuntimesOf(home)) + sep)) return;
-    const newest = sharedRuntimes(home)[0]?.version;
-    if (newest && compareVersions(record.version, newest) <= 0) return;
+    const types = runtimeInfo(record.dir)?.types;
+    if (sharedRuntimes(home).some((kept) => coversTypes(kept.types, types) && compareVersions(kept.version, record.version) >= 0)) return;
     // The same copy the kit makes before it starts a runtime its host replaces in place (`OwnRuntime.copy`).
     this.copying = keepRuntimeCopy(home, record.dir, record.version)
       .then(async (dir) => {
@@ -568,7 +582,8 @@ export class RuntimeManager {
 
   /** Removes the old shared runtimes ({@link pruneShared}), and says which. */
   private async prune(keep: readonly string[] = []): Promise<void> {
-    const removed = await pruneShared({ running: this.options.version, keep, oneApp: !!embeddingHost() });
+    const { version, own } = this.options;
+    const removed = await pruneShared({ running: version, runningName: runtimeFolderName(version, ownTypes(own)), keep, oneApp: !!embeddingHost() });
     if (removed.length) this.options.log(`runtime: removed the old runtimes ${removed.join(', ')}`);
   }
 
@@ -604,7 +619,8 @@ export class RuntimeManager {
   pendingSwitch(): RuntimeCandidate | null {
     const home = openArtifactsHome();
     const required = this.connectedProtocols();
-    const usable = runtimeCandidates(home).filter((c) => required.every((range) => rangesMeet(c.protocols, range)));
+    // This daemon's own is only what they are measured by: one without a type it has takes nothing over from it.
+    const usable = runtimeCandidates(home, this.options.own).filter((c) => c.source !== 'own' && required.every((range) => rangesMeet(c.protocols, range)));
     const best = rankRuntimes(usable, { protocols: { min: 1, max: Number.MAX_SAFE_INTEGER }, pin: readRuntimePin(home) })[0];
     return best && compareVersions(best.version, this.options.version) > 0 ? best : null;
   }

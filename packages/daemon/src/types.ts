@@ -51,6 +51,7 @@ import {
   type HostRefusal,
   type MediaKind,
 } from '@openartifactsai/protocol';
+import { defaultBuiltinTypesDir, packagedTypes } from './builtin-types.ts';
 import { currentHost, folderBringsCode } from './embedding-host.ts';
 import { files, readJson } from './paths.ts';
 
@@ -110,14 +111,6 @@ export function typePublishRefusal(type: TypeInfo): string | null {
   if (!isSiteKindType(type)) return `${type.id}: ${CUSTOM_NO_SITE.replace(': an artifact of this type stays on this computer.', '.')}`;
   if (!type.uid) return `${type.id} has no uid in its artifact-type.json: a site tells types apart by it.`;
   return null;
-}
-
-/**
- * The built-in type root: `$OPEN_ARTIFACTS_BUILTIN_TYPES`, else the repository's
- * `artifact-types/` folder resolved from this module's location.
- */
-export function defaultBuiltinTypesDir(): string {
-  return process.env.OPEN_ARTIFACTS_BUILTIN_TYPES || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'artifact-types');
 }
 
 /** One type root. */
@@ -512,6 +505,8 @@ export interface TypeRegistryOptions {
   installedDir?: string | null;
   /** What the app that carries Open Artifacts here offers. Default: this home's `host.json`. */
   host?: () => EmbeddingHost | null;
+  /** The built-in types this runtime was packaged with. Default: what is said beside `builtinDir` ({@link packagedTypes}). */
+  included?: readonly string[];
 }
 
 /**
@@ -524,6 +519,7 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
   private readonly builtinDir: string | null;
   private readonly installedDir: (() => string) | null;
   private readonly host: () => EmbeddingHost | null;
+  private readonly included: readonly string[] | undefined;
   private readonly watchers = new Map<string, FSWatcher>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -532,6 +528,7 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
     this.settings = settings;
     this.host = options.host ?? currentHost;
     this.builtinDir = options.builtinDir === undefined ? defaultBuiltinTypesDir() : options.builtinDir;
+    this.included = options.included ?? (this.builtinDir ? packagedTypes(this.builtinDir) : undefined);
     const installed = options.installedDir;
     this.installedDir = installed === null ? null : installed === undefined ? files.installedTypes : () => installed;
   }
@@ -596,16 +593,15 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
       const shadowedBy = seen.get(type.id) ?? (passed ? found.find((f) => f.type.id === type.id && !f.blocked)!.type.scope : null);
       if (!shadowedBy) seen.set(type.id, type.scope);
       if (shadowedBy && !options.includeShadowed) continue;
-      all.push({ ...hostTemplate(host, type), enabled: !blocked && !disabled.has(type.id), blocked, shadowedBy });
+      all.push({ ...hostTemplate(host, type, this.included), enabled: !blocked && !disabled.has(type.id), blocked, shadowedBy });
     }
     return all;
   }
 
   private blockedBy(host: EmbeddingHost | null, type: TypeInfo): HostRefusal | null {
-    if (!host) return null;
-    const asks = host.types?.thirdParty === 'scriptless' && type.scope === 'installed' && type.base.length > 0;
-    const scripts = asks ? folderBringsCode(host, type.dir, { base: type.declaredBase, ...(type.starter ? { starter: type.starter } : {}) }) : undefined;
-    return hostRefusal(host, { id: type.id, scope: type.scope, base: type.base, ...(scripts === undefined ? {} : { scripts }) });
+    const asks = host?.types?.thirdParty === 'scriptless' && type.scope === 'installed' && type.base.length > 0;
+    const scripts = asks ? folderBringsCode(host, type.dir, { base: type.declaredBase, ...(type.starter ? { starter: type.starter } : {}) }, this.included) : undefined;
+    return hostRefusal(host, { id: type.id, scope: type.scope, base: type.base, ...(scripts === undefined ? {} : { scripts }) }, this.included);
   }
 
   /** The visible type of an id, or `null`. */

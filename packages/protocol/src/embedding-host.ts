@@ -200,13 +200,23 @@ export interface AdmissionSubject {
 
 /** Why a host does not offer a type: a code for programs, and a sentence for the person or the agent. */
 export interface HostRefusal {
-  code: 'builtin' | 'local' | 'third-party' | 'custom-type' | 'scripts' | 'base' | 'source';
+  code: 'builtin' | 'package' | 'local' | 'third-party' | 'custom-type' | 'scripts' | 'base' | 'source';
   reason: string;
 }
 
-/** The bases of a template that the host offers, in the template's order. */
-export function hostBases(host: EmbeddingHost | null, bases: readonly string[]): string[] {
-  const allowed = host?.types?.builtins;
+/**
+ * The built-in types there are here, or undefined for all of them: those the host offers and its package holds.
+ * `included` is what the runtime was packaged with (`runtime pack`, `types` of its `vendor/runtime.json`); left out where
+ * it holds every type.
+ */
+export function hostBuiltins(host: EmbeddingHost | null, included?: readonly string[]): string[] | undefined {
+  const offered = host?.types?.builtins;
+  return offered && included ? offered.filter((id) => included.includes(id)) : offered ? [...offered] : included ? [...included] : undefined;
+}
+
+/** The bases of a template that the host offers ({@link hostBuiltins}), in the template's order. */
+export function hostBases(host: EmbeddingHost | null, bases: readonly string[], included?: readonly string[]): string[] {
+  const allowed = hostBuiltins(host, included);
   return allowed ? bases.filter((id) => allowed.includes(id)) : [...bases];
 }
 
@@ -215,9 +225,9 @@ export function hostBases(host: EmbeddingHost | null, bases: readonly string[]):
  * lists, previews or makes something of a template goes by this, so nobody is given a choice that is refused afterwards.
  * As it is when none of its bases is offered: {@link hostRefusal} then says why.
  */
-export function hostTemplate<T extends { base: readonly string[] | null; templates: readonly ManifestTemplate[] }>(host: EmbeddingHost | null, type: T): T {
+export function hostTemplate<T extends { base: readonly string[] | null; templates: readonly ManifestTemplate[] }>(host: EmbeddingHost | null, type: T, included?: readonly string[]): T {
   const bases = type.base ?? [];
-  const offered = hostBases(host, bases);
+  const offered = hostBases(host, bases, included);
   if (!offered.length || offered.length === bases.length) return type;
   const left = bases.filter((id) => !offered.includes(id));
   return { ...type, base: offered, templates: type.templates.filter((prompt) => typeof prompt?.base !== 'string' || !left.includes(prompt.base.trim())) };
@@ -226,22 +236,24 @@ export function hostTemplate<T extends { base: readonly string[] | null; templat
 /**
  * The one answer to "does this host offer this type?", for listing, installing, creating, importing and opening alike.
  * Null: it does. An artifact is made on one base, so a template is refused for its bases only when none of them is
- * offered; else the others are left out ({@link hostTemplate}).
+ * offered; else the others are left out ({@link hostTemplate}). A type the runtime was packaged without (`included`, as in
+ * {@link hostBuiltins}) is refused the same way, also where no host says anything.
  */
-export function hostRefusal(host: EmbeddingHost | null, type: AdmissionSubject): HostRefusal | null {
-  if (!host) return null;
-  const app = hostTitle(host);
-  const { builtins, thirdParty = 'all', local = true } = host.types ?? {};
+export function hostRefusal(host: EmbeddingHost | null, type: AdmissionSubject, included?: readonly string[]): HostRefusal | null {
+  if (!host && !included) return null;
+  const app = host ? hostTitle(host) : 'This copy of Open Artifacts';
+  const { builtins, thirdParty = 'all', local = true } = host?.types ?? {};
   if (type.scope === 'builtin') {
-    return builtins && !builtins.includes(type.id) ? { code: 'builtin', reason: `${app} does not offer ${type.id} artifacts.` } : null;
+    if (builtins && !builtins.includes(type.id)) return { code: 'builtin', reason: `${app} does not offer ${type.id} artifacts.` };
+    return included && !included.includes(type.id) ? { code: 'package', reason: `${app} was packaged without ${type.id} artifacts.` } : null;
   }
   if (type.scope === 'installed') {
     if (thirdParty === 'none') return { code: 'third-party', reason: `${app} does not offer templates or types made by others.` };
     if (thirdParty !== 'all' && !type.base.length) return { code: 'custom-type', reason: `${app} offers templates only, and ${type.id} is a type with a page of its own.` };
     if (thirdParty === 'scriptless' && type.scripts !== false) return { code: 'scripts', reason: `${app} offers only templates without code of their own, and ${type.id} brings some.` };
-    if (type.elsewhere && host.marketplaces?.sameSourceOnly) return { code: 'source', reason: `${app} takes from a marketplace only what is in its own folder, and ${type.id} is kept somewhere else.` };
+    if (type.elsewhere && host?.marketplaces?.sameSourceOnly) return { code: 'source', reason: `${app} takes from a marketplace only what is in its own folder, and ${type.id} is kept somewhere else.` };
   } else if (!local) return { code: 'local', reason: `${app} does not use types from folders on this computer.` };
-  if (type.base.length && !hostBases(host, type.base).length) return { code: 'base', reason: `${type.id} makes ${type.base.join(' or ')} artifacts, which ${app} does not offer.` };
+  if (type.base.length && !hostBases(host, type.base, included).length) return { code: 'base', reason: `${type.id} makes ${type.base.join(' or ')} artifacts, which ${host ? app : 'this copy of Open Artifacts'} does not offer.` };
   return null;
 }
 

@@ -40,13 +40,11 @@ import {
   type SiteTypeStanding,
   type TypesSiteType,
   fetchCurrentOrLegacy,
-  hostRefusal,
-  hostTemplate,
   hostTitle,
 } from '@openartifactsai/protocol';
 import { checkTypePackage, leftOutOfPackage, type CheckedTypePackage } from '@openartifactsai/server-sdk/type-package';
 import { moveIntoPlace, unpackZip, unpackZipFile, zipBytes, ZipRefusal, type ArchiveEntry, type CheckedZipFile } from '@openartifactsai/server-sdk/zip';
-import { bringsCode, currentHost, offeredStarters } from './embedding-host.ts';
+import { bringsCode, currentHost, offeredStarters, refusalHere, templateHere } from './embedding-host.ts';
 import { ensureDir, files, readJson, writeFileAtomic } from './paths.ts';
 import { checkType, packageFolderEntries } from './type-authoring.ts';
 import { folderFacts, listingDigest, packageDigest, typeChanges } from './type-changes.ts';
@@ -174,12 +172,11 @@ const listed = (problems: TypeCheckProblem[]): string => problems.map((p) => `  
  */
 async function packageRefusal(bytes: Uint8Array, pkg: CheckedTypePackage, entry: string | null): Promise<string | null> {
   const host = currentHost();
-  if (!host) return null;
   // A file or an address is of no marketplace: where the person adds none, it would be a way around that.
-  if (host.marketplaces?.userAdded === false && !entry) return `${hostTitle(host)} installs templates from its own marketplaces only.`;
+  if (host?.marketplaces?.userAdded === false && !entry) return `${hostTitle(host)} installs templates from its own marketplaces only.`;
   const base = isTemplateManifest(pkg.manifest) ? templateBases(pkg.manifest) : [];
   let scripts: boolean | undefined;
-  if (host.types?.thirdParty === 'scriptless' && base.length) {
+  if (host?.types?.thirdParty === 'scriptless' && base.length) {
     const starters = offeredStarters(host, pkg.manifest, pkg.files.map((f) => f.path));
     const counted = new Set(starters.flatMap((s) => s.files));
     const text = new Map<string, string>();
@@ -191,12 +188,12 @@ async function packageRefusal(bytes: Uint8Array, pkg: CheckedTypePackage, entry:
       return found;
     });
   }
-  return hostRefusal(host, { id: pkg.id, scope: 'installed', base, ...(scripts === undefined ? {} : { scripts }) })?.reason ?? null;
+  return refusalHere({ id: pkg.id, scope: 'installed', base, ...(scripts === undefined ? {} : { scripts }) })?.reason ?? null;
 }
 
-/** A template's manifest as the host of this home offers it (`hostTemplate`): what a preview and its changes say of it. */
+/** A template's manifest as it is offered here (`hostTemplate`): what a preview and its changes say of it. */
 const offeredManifest = <T extends ArtifactTypeManifest>(manifest: T): T =>
-  isTemplateManifest(manifest) ? { ...manifest, ...hostTemplate(currentHost(), { base: templateBases(manifest), templates: Array.isArray(manifest.templates) ? manifest.templates : [] }) } : manifest;
+  isTemplateManifest(manifest) ? { ...manifest, ...templateHere({ base: templateBases(manifest), templates: Array.isArray(manifest.templates) ? manifest.templates : [] }) } : manifest;
 
 /**
  * Reads a package's bytes and checks all of it before anything is written (`checkTypePackage`, shared with a site's

@@ -17,7 +17,7 @@ import {
   type WakeSource,
 } from '@openartifactsai/protocol';
 import { HarnessClient, createHarness, readDaemon, type ArtifactReport, type Harness, type HarnessOptions } from '../src/index.ts';
-import { hostDigest, hostProblem, servesHost } from '../src/host.ts';
+import { hostDigest, readHost, servesHost } from '../src/host.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
 
 const open: Array<{ close(): unknown }> = [];
@@ -399,7 +399,7 @@ test('host: a host.json left in the shared home counts for nothing: the daemon t
     process.env.USERPROFILE = home;
     assert.equal(hostDigest(at), null);
     assert.equal(servesHost({}, at), true);
-    assert.equal(hostProblem(at), null);
+    assert.deepEqual(readHost(at), { host: null, problem: null });
   } finally {
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name];

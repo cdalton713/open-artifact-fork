@@ -53,6 +53,7 @@ kit 在启动 daemon 之前，把它写进主目录的 `host.json`。daemon、�
 
 - 你不提供的类型，不出现在 Agent 的说明、工具和目录里。技能正文和描述、常驻提示词、工具定义、`quickstart` 的步骤都按你提供的内置类型写；daemon 给的是这样，没有 daemon 应答时 kit 自己给的（`installSkill`、`tools()`）也是这样，你不用自己删改。Agent 硬要用，会被拒绝并得到原因：“My App does not offer page artifacts.”
 - 给人看的列表里会标出来，不会藏起来：条目上的 `blocked` 写着原因。
+- `builtins` 限制的是提供什么，不是应用里带了什么。想让安装包里也不带某些类型，就用 [`open-artifacts runtime pack`](runtime.zh-CN.md#只带你提供的类型) 生成要发布的运行时。里面没有的类型，按你不提供的类型处理，原因会写明：“My App was packaged without motion artifacts.”
 - 有几种 base 的模板只保留你提供的那几种，一种都不剩才拒绝。一个作品只用一种 base，去掉的那些只是不再可选：列表、预览、表单和 agent 都看不到它们，也看不到用它们的开头提示；模板更新时多出一种，照样能更新。以模板自己的文件为准，不以市场的列表为准：安装和更新时都会重新读一遍。
 - 加限制之前做的作品留在作品库里。打开时会说明为什么打不开；文件不动，取消限制后又能打开。
 
@@ -186,6 +187,6 @@ Agent 可能需要一个还没安装的模板：用户点了名，或者它最�
 
 ## 另见
 
-- [运行时与更新](runtime.zh-CN.md)：附带运行时，以及随应用一起停止它
+- [运行时与更新](runtime.zh-CN.md)：附带运行时、只带你提供的类型，以及随应用一起停止它
 - [在你的界面里显示页面](embedding.zh-CN.md)：显示一件作品
 - [测试](testing.zh-CN.md)：假 daemon 和 `doctor`

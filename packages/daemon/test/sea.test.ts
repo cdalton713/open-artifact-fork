@@ -85,6 +85,15 @@ test('sea: the same version from npm is kept; another payload an executable unpa
   assert.deepEqual(sharedNames(other), ['7.1.0']);
 });
 
+test('sea: a runtime packaged with some types under the plain name is not taken for the whole one', () => {
+  const home = tempDir();
+  const target = join(sharedRuntimesOf(home), '7.1.0');
+  makeRuntime(target, '7.1.0', undefined, ['docs']);
+  assert.equal(ensureUnpacked(embedded(runtimeTarball('7.1.0')), { home }).state, 'unpacked');
+  assert.equal(runtimeInfo(target)?.types, undefined);
+  assert.deepEqual(sharedNames(home), ['7.1.0']);
+});
+
 test('sea: build-sea packs a folder the runtime reads back, long paths and modes included', () => {
   const dir = tempDir();
   const long = `vendor/${'deep/'.repeat(30)}file.txt`;
