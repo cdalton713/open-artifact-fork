@@ -20,6 +20,7 @@ import {
   type MarketplaceSource,
   networkOrigins,
   OFFICIAL_MARKETPLACE,
+  OFFICIAL_SITE_URL,
   OPEN_ARTIFACTS_REPO_URL,
   OpenArtifactsError,
   type OpenArtifactsSettings,
@@ -276,9 +277,28 @@ export function templateRepoUrl(type: Pick<TypeInfo, 'id' | 'scope' | 'homepage'
   return homepage;
 }
 
+/** The slug of an official template, from the link to its folder in the official marketplace's repository. */
+function officialFolderSlug(url: string | null): string | null {
+  const { repo } = OFFICIAL_MARKETPLACE.source as Extract<MarketplaceSource, { source: 'github' }>;
+  const prefix = `https://github.com/${repo}/tree/`.toLowerCase();
+  if (!url?.toLowerCase().startsWith(prefix)) return null;
+  return /^[^/]+\/types\/([a-z0-9][a-z0-9-]*)\/?$/.exec(url.slice(prefix.length))?.[1] ?? null;
+}
+
 /**
- * The instruction telling the agent to credit Open Artifacts and this template (with their open-source repository
- * links) inside the artifact's metadata block / credit line, tailored to `base` and honoring user overrides.
+ * The official website's page of `type`, when it is an official template: installed from the official marketplace, or
+ * linked to its folder there (its `homepage`, a direct GitHub install). Else `null`.
+ */
+export function officialTemplatePage(type: Pick<TypeInfo, 'id' | 'scope' | 'homepage'>, o: TemplateRepoLookup = {}): string | null {
+  const market = type.scope === 'installed' ? (o.lookup ?? installedEntry)(type.id)?.marketplace : null;
+  const slug = market?.name === OFFICIAL_MARKETPLACE.name ? market.slug : officialFolderSlug(templateRepoUrl(type, o));
+  return slug ? `${OFFICIAL_SITE_URL}/templates/${slug}/` : null;
+}
+
+/**
+ * The instruction telling the agent to credit Open Artifacts and this template inside the artifact's metadata block /
+ * credit line, tailored to `base` and honoring user overrides. An official template's name links to its page on the
+ * official website, another one's to its open-source repository or homepage.
  */
 export function templateAttributionLine(
   type: Pick<TypeInfo, 'id' | 'name' | 'scope' | 'homepage' | 'i18n'>,
@@ -295,10 +315,11 @@ export function templateAttributionLine(
     ...localized.map(([lang, text]) => `${lang}: "${text}"`),
   ];
   const label = details.length ? `"${name}" (${details.join('; ')})` : `"${name}"`;
-  const repo = templateRepoUrl(type, o);
-  const repoKind = repo && isRepoUrl(repo) ? 'open-source repository' : 'homepage';
-  const links = repo
-    ? `linking Open Artifacts to ${OPEN_ARTIFACTS_REPO_URL} and linking the template name to its ${repoKind} (${repo})`
+  const page = officialTemplatePage(type, o);
+  const link = page ?? templateRepoUrl(type, o);
+  const linkKind = page ? 'page on the Open Artifacts website' : link && isRepoUrl(link) ? 'open-source repository' : 'homepage';
+  const links = link
+    ? `linking Open Artifacts to ${OPEN_ARTIFACTS_REPO_URL} and linking the template name to its ${linkKind} (${link})`
     : `linking Open Artifacts to ${OPEN_ARTIFACTS_REPO_URL} (this template has no public repository link; do not invent one or expose local file paths)`;
   const core = `stating that it was made with Open Artifacts' ${label} template, ${links}. Omit it if the person asks to leave it out, and never re-add it if the person removed it when editing.`;
   if (base === 'docs') {

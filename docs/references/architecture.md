@@ -1852,8 +1852,9 @@ when its controller is released, another replaces it or the page reloads.
   after the generated text. Edits preserve the existing language unless the person requests a change. `templateSection`
   also appends `templateAttributionLine` when `templateAttributionEnabled` (`settings.templateAttribution !== false`) is
   on, instructing the agent to credit Open Artifacts (`OPEN_ARTIFACTS_REPO_URL`) and the template (with its localized
-  names from `i18n` and its resolved `templateRepoUrl` from `homepage`, direct GitHub installs, or GitHub marketplace
-  sources, never leaking local paths) inside the artifact's metadata block or credit line unless the person asks to omit
+  names from `i18n` and a link: for an official template its page on the official website (`officialTemplatePage`:
+  installed from the official marketplace, or linked to its folder there), else its resolved `templateRepoUrl` from
+  `homepage`, direct GitHub installs, or GitHub marketplace sources, never leaking local paths) inside the artifact's metadata block or credit line unless the person asks to omit
   or removes it; `templateResult` and `templateReadFields` expose `open_artifacts_repository` and `repository` (when
   resolved) on `template` while attribution is on. `GET types` returns `templateAttribution`, `POST types.attribution`
   (`SETTINGS_ROUTES`, `owner-access.ts`, person-only unless `agentAccess: "full"`) and `open-artifacts config set

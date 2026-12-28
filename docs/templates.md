@@ -122,8 +122,9 @@ An artifact made with a template is an artifact of its built-in type: it opens a
 computer, even one without the template. When you change the template later, artifacts made already stay as they are;
 new ones start from the new version. By default, agents also add a concise template attribution line inside the
 artifact's metadata block or credit line naming Open Artifacts and the template used, with links to the Open Artifacts
-open-source repository and (when published with a `homepage` or installed from GitHub) the template's repository. You can
-turn this off under **More options** in any template's start form, in **Settings → Types**, or with
+open-source repository and to the template: an official template's page on
+[open-artifacts.ai](https://open-artifacts.ai/templates/), and for another one its repository or homepage (when published
+with a `homepage` or installed from GitHub). You can turn this off under **More options** in any template's start form, in **Settings → Types**, or with
 `open-artifacts config set templateAttribution off`; your choice is remembered across all templates and conversations.
 
 ## Share it

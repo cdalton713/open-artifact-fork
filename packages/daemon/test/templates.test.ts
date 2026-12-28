@@ -29,7 +29,7 @@ import { files } from '../src/paths.ts';
 import { loadSettings } from '../src/settings.ts';
 import { checkType } from '../src/type-authoring.ts';
 import { previewText, readTypePackage } from '../src/type-packages.ts';
-import { TEMPLATE_INSTRUCTION_LIMIT, templateAttributionLine, templateRepoUrl } from '../src/templates.ts';
+import { officialTemplatePage, TEMPLATE_INSTRUCTION_LIMIT, templateAttributionLine, templateRepoUrl } from '../src/templates.ts';
 import { UNOWNED_KEY } from '../src/wake.ts';
 import { TypeRegistry } from '../src/types.ts';
 
@@ -703,6 +703,7 @@ describe('the command line', () => {
 describe('template attribution and repository links', () => {
   test('a docs template with homepage and i18n carries Open Artifacts and template repo links in publish, adopt and read', async () => {
     const repoUrl = 'https://github.com/openartifactsai/open-artifacts-templates/tree/main/types/podcast-digest';
+    const pageUrl = 'https://open-artifacts.ai/templates/podcast-digest/';
     writeTemplate(join(userTypes, 'podcast-kit'), {
       id: 'podcast-kit',
       base: 'docs',
@@ -723,12 +724,14 @@ describe('template attribution and repository links', () => {
     assert.match(instructions, /Template attribution:.*doc's opening metadata block or credit line \(on each content tab that carries a metadata card/);
     assert.ok(instructions.includes('"Podcast digest & transcript" (podcast-kit; zh-CN: "播客精华与文稿")'), instructions);
     assert.ok(instructions.includes(`linking Open Artifacts to ${OPEN_ARTIFACTS_REPO_URL}`), instructions);
-    assert.ok(instructions.includes(`linking the template name to its open-source repository (${repoUrl})`), instructions);
+    // An official template's name links to its page on the website; `template.repository` stays its source.
+    assert.ok(instructions.includes(`linking the template name to its page on the Open Artifacts website (${pageUrl})`), instructions);
+    assert.ok(!instructions.includes(repoUrl), instructions);
 
     const read = await tool({ action: 'read', url: made.url }, other);
     assert.equal((read.template as Record<string, unknown>).repository, repoUrl);
     assert.equal((read.template as Record<string, unknown>).open_artifacts_repository, OPEN_ARTIFACTS_REPO_URL);
-    assert.ok(String(read.template_instructions).includes(repoUrl));
+    assert.ok(String(read.template_instructions).includes(pageUrl));
     assert.ok(String(read.template_instructions).includes(OPEN_ARTIFACTS_REPO_URL));
   });
 
@@ -770,6 +773,44 @@ describe('template attribution and repository links', () => {
       assert.equal((again.template as Record<string, unknown>).open_artifacts_repository, OPEN_ARTIFACTS_REPO_URL);
     } finally {
       await post(R.configSet, { key: 'templateAttribution', value: null }, token());
+    }
+  });
+
+  test('officialTemplatePage answers the website page of official templates only', () => {
+    const entry = (overrides: Partial<InstalledTypeEntry>): InstalledTypeEntry => ({
+      id: 'kit',
+      uid: 'u1',
+      source: '/Users/alice/Downloads/kit-1.0.0.zip',
+      version: '1.0.0',
+      sha256: 'abc',
+      bytes: 100,
+      installedAt: '2026-01-01T00:00:00Z',
+      ...overrides,
+    });
+    const installed = { id: 'podcast-digest-2', scope: 'installed' as const, homepage: null };
+    // The marketplace's slug, not the id it has on this computer.
+    assert.equal(
+      officialTemplatePage(installed, {
+        lookup: () => entry({ source: 'open-artifacts:podcast-digest@abc123', marketplace: { name: OFFICIAL_MARKETPLACE.name, slug: 'podcast-digest', at: 'abc123' } }),
+        readCache: () => null,
+      }),
+      'https://open-artifacts.ai/templates/podcast-digest/',
+    );
+    // A direct GitHub install of its folder.
+    assert.equal(
+      officialTemplatePage(installed, { lookup: () => entry({ source: 'github:openartifactsai/open-artifacts-templates/types/translate#main' }) }),
+      'https://open-artifacts.ai/templates/translate/',
+    );
+    // Another marketplace, another repository, the official repository itself: no page.
+    assert.equal(
+      officialTemplatePage(installed, {
+        lookup: () => entry({ source: 'team:weekly@def456', marketplace: { name: 'team', slug: 'weekly', at: 'def456' } }),
+        settings: () => ({ marketplaces: {} }),
+      }),
+      null,
+    );
+    for (const homepage of ['https://github.com/alice/templates/tree/main/types/weekly', 'https://github.com/openartifactsai/open-artifacts-templates', 'https://example.org/kit']) {
+      assert.equal(officialTemplatePage({ id: 'kit', scope: 'user', homepage }), null, homepage);
     }
   });
 

@@ -131,7 +131,7 @@ daemon 往它的终端输入固定的一行，它的这一轮就开始了：
 | --- | --- | --- |
 | `marketplaces` | 官方市场 `open-artifacts` | 添加过的市场，按名字：`{"my-kits": {"source": {"source": "github", "repo": "owner/repo", "path": "templates", "ref": "main"}, "addedAt": "…"}}`（`source` 是 `github`、带 `url` 的 `url`，或带绝对路径 `path` 的 `directory`）。由 `open-artifacts marketplace add` 和 `remove`（以及模板库里的 **添加市场** 和 **移除**）写入；一旦写入，就包含全部市场，官方市场也在里面，可以用 `marketplace remove` 移除（模板库里它没有 **移除**）。每个市场读到的内容存在 `<OPEN_ARTIFACTS_HOME>/marketplaces/<name>/`，不在这里。 |
 | `allowedMarketplaces` | 不设 | 设了之后，是唯一允许添加或读取的来源列表，写法和 `marketplace list` 显示的一样（`owner/repo/path#ref`、地址、文件夹）；GitHub 来源不带 `#ref` 时，它的任何分支或标签都允许。用于有人统一管理的电脑：之前添加、但不在列表里的市场仍然列出，带一条错误，不会被读取。`[]` 表示都不允许。 |
-| `templateAttribution` | 不设（`true`） | `false`：使用模板时不再指示 agent 在作品元信息或署名行里添加 Open Artifacts 模板与开源仓库链接。`true` 或不设：开启。和**设置 → 类型**里的开关、模板表单**更多选项**里的勾选框以及 `open-artifacts config set templateAttribution off` / `on` 同步记住。 |
+| `templateAttribution` | 不设（`true`） | `false`：使用模板时不再指示 agent 在作品元信息或署名行里添加 Open Artifacts 模板说明和链接。`true` 或不设：开启。和**设置 → 类型**里的开关、模板表单**更多选项**里的勾选框以及 `open-artifacts config set templateAttribution off` / `on` 同步记住。 |
 
 [匿名统计](statistics.zh-CN.md)：
 
