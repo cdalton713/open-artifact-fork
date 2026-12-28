@@ -4069,6 +4069,65 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
     };
     const typing = `!!document.activeElement?.isContentEditable`;
 
+    // Found with issue #220: unfolding a phone, folding it or turning it kept the scroll position but not the words, as the
+    // lines wrap anew: a section in the middle of the doc became its end.
+    it('stays on the words being read when a phone is unfolded, folded and turned', T, async () => {
+      const root = path.join(tmpDir('docs-unfold'), 'unfold');
+      const long = (name, count) => Array.from({ length: count }, (_, i) => `${name} paragraph ${i + 1}, with enough words in it to take up a few lines on a phone, and fewer of them once the screen is unfolded.`).join('\n\n');
+      await ctx.cli.json(['create', root, JSON.stringify({ name: 'Handbook', doc: { markdown: ['# Handbook', 'Intro paragraph 1.', long('Intro', 12), '## Release', long('Release', 12), '## Support', long('Support', 30)].join('\n\n') } })]);
+      const { url } = await ctx.cli.json(['open', root, '--json']);
+      const browser = await launch();
+      /** The words at the top of the window, and how much of their block is above it. */
+      const reading = `(() => {
+        const top = document.querySelector('[data-doc-scroll]').getBoundingClientRect().top;
+        const block = [...document.querySelectorAll('.doc-text > *')].find(node => node.getBoundingClientRect().bottom > top + 1);
+        const box = block.getBoundingClientRect();
+        return { words: block.textContent.trim().split(',')[0], above: Math.max(0, Math.round((top - box.top) / box.height * 10) / 10) };
+      })()`;
+      try {
+        const page = await onPhone(browser, url);
+        // The screen of a folding phone passes through a few sizes on its way.
+        const size = async (...sizes) => {
+          for (const [width, height] of sizes) {
+            await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+            await new Promise(resolve => setTimeout(resolve, 80));
+          }
+          const [width] = sizes.at(-1);
+          assert.ok(await page.waitFor(`innerWidth === ${width}`, 5000));
+          await new Promise(resolve => setTimeout(resolve, 400));
+        };
+        const unfold = () => size([466, 498], [867, 585], [951, 537]);
+        const fold = () => size([466, 678], [382, 580]);
+        await size([382, 580]);
+        for (const mode of ['Editing', 'Viewing']) {
+          if (mode === 'Viewing') await pick(page, mode, tap);
+          await page.evaluateAll(`(() => {
+            const pane = document.querySelector('[data-doc-scroll]');
+            const block = [...document.querySelectorAll('.doc-text > *')].find(node => node.textContent.startsWith('Release paragraph 5,'));
+            if (!block) return;
+            // As a person scrolls: right after a turn, only their own hand moves the place being read.
+            pane.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+            pane.scrollTop += block.getBoundingClientRect().top - pane.getBoundingClientRect().top + block.offsetHeight / 2;
+          })()`);
+          await new Promise(resolve => setTimeout(resolve, 400));
+          const wanted = { words: 'Release paragraph 5', above: 0.5 };
+          await same(page, reading, wanted, `${mode}: the words the test starts from`);
+          await unfold();
+          await same(page, reading, wanted, `${mode}: unfolding lost the place`);
+          await fold();
+          await same(page, reading, wanted, `${mode}: folding lost the place`);
+          await size([594, 368]);
+          await same(page, reading, wanted, `${mode}: turning the phone lost the place`);
+          await size([382, 580]);
+          await same(page, reading, wanted, `${mode}: turning it back lost the place`);
+        }
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await browser.close();
+        await ctx.cli.run(['stop', root]);
+      }
+    });
+
     // GitHub issue #220: going to a heading on a phone put the cursor in the text, which brings the keyboard up over it.
     it('a tap on a heading goes there without putting the cursor in the text', T, async () => {
       const { root, url } = await book('outline-tap');

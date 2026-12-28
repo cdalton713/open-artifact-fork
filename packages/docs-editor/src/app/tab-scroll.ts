@@ -1,7 +1,8 @@
 /**
  * Where each tab was being read: going back to a tab, reloading the page or opening the doc again returns there. Only
  * a tab opened by name returns; a link or a comment that goes to a place scrolls there itself. Turning Viewing on or
- * off, which draws the text anew, stays on the words being read.
+ * off, which draws the text anew, stays on the words being read, and so does a window that gets another width, which
+ * wraps the lines anew: a phone unfolded, folded or turned.
  *
  * A place is the blocks at the top of the window, by their ids, so it holds when the text above them changes. This
  * browser tab's own place comes first, then the one last read in this browser. An editor inside a card keeps neither.
@@ -10,6 +11,8 @@ import { editorInCard, storedJson } from '@openartifactsai/editor-kit';
 
 /** How long a tab may take to draw its kept place. */
 const SETTLE_MS = 5000;
+/** How long the text may take to settle once the window has another width: an unfolding screen passes through a few. */
+const TURN_MS = 1000;
 /** How soon after a scroll the place is written down. */
 const SAVE_MS = 150;
 /** The person has taken the scrolling over. */
@@ -17,8 +20,8 @@ const TAKEN_OVER = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
 /** Blocks kept for a place: the later ones stand in for the first when it has gone. */
 const KEPT_BLOCKS = 3;
 
-/** A block at the top of the window, and how far into it the window starts (negative: the block starts lower). */
-type Anchor = [block: string, into: number];
+/** A block at the top of the window, how far into it the window starts (negative: the block starts lower), and how tall it was. */
+type Anchor = [block: string, into: number, height?: number];
 /** Tab id to its place; a tab at its top has an empty one. */
 type Places = Record<string, Anchor[]>;
 
@@ -38,7 +41,7 @@ function anchorsAt(scroller: HTMLElement): Anchor[] {
   for (const block of scroller.querySelectorAll<HTMLElement>('[data-bid]')) {
     const box = block.getBoundingClientRect();
     if (box.bottom <= line) continue;
-    const anchor: Anchor = [block.dataset.bid!, Math.round(line - box.top)];
+    const anchor: Anchor = [block.dataset.bid!, Math.round(line - box.top), Math.round(box.height)];
     if (box.top <= line) cut = anchor;
     else if (below.push(anchor) === KEPT_BLOCKS) break;
   }
@@ -57,12 +60,32 @@ function shownFor(block: Element): Element | null {
 
 /** The scroll position of a kept place now, or null while none of its blocks is drawn. */
 function topOf(scroller: HTMLElement, place: readonly Anchor[]): number | null {
-  for (const [bid, into] of place) {
+  for (const [bid, into, height] of place) {
     const block = scroller.querySelector(`[data-bid="${CSS.escape(bid)}"]`);
     const shown = block && shownFor(block);
-    if (shown) return Math.round(scroller.scrollTop + shown.getBoundingClientRect().top - scroller.getBoundingClientRect().top + (shown === block ? into : 0));
+    if (!shown) continue;
+    const box = shown.getBoundingClientRect();
+    // Its lines may wrap in another number now: as large a part of it is above the window.
+    const above = into > 0 && height ? (into * box.height) / height : into;
+    return Math.round(scroller.scrollTop + box.top - scroller.getBoundingClientRect().top + (shown === block ? above : 0));
   }
   return null;
+}
+
+const windowWidth = () => document.documentElement.clientWidth;
+
+/**
+ * Safari (27.2) holds on to the scroll position it had through a change of the window's size: it sets it again at every
+ * later layout, so a smooth scroll to a heading goes nowhere while the list it was chosen from closes. It lets go once
+ * the position is set anew.
+ */
+function freeScroll(scroller: HTMLElement): void {
+  const top = scroller.scrollTop;
+  scroller.scrollTop = top > 0 ? top - 1 : 1;
+  const moved = scroller.scrollTop;
+  requestAnimationFrame(() => {
+    if (scroller.scrollTop === moved) scroller.scrollTop = top;
+  });
 }
 
 /** The tab to return to its place when it shows: the place given, or else the one kept. */
@@ -81,31 +104,54 @@ export function returnToThisScroll(scroller: HTMLElement, tab: string): void {
 /** Keeps the place being read in the `tab` shown, and returns there first when asked; the result stops it. */
 export function keepTabScroll(scroller: HTMLElement, page: HTMLElement, artifactId: string | null | undefined, tab: string): () => void {
   if (asked?.tab !== tab) asked = null;
+  const inCard = editorInCard();
   const placesIn = (storage: () => Storage) => storedJson<Places>(`open-artifacts:tab-scroll:${artifactId}`, readPlaces, storage);
-  const stores = artifactId && !editorInCard() ? [placesIn(() => globalThis.sessionStorage), placesIn(() => globalThis.localStorage)] : [];
+  const stores = artifactId && !inCard ? [placesIn(() => globalThis.sessionStorage), placesIn(() => globalThis.localStorage)] : [];
   const kept = () => stores.map(store => store.read()?.[tab]).find(place => place) ?? [];
-  const going = asked ? asked.place ?? kept() : [];
-  if (!stores.length && !going.length) return () => {};
+  const asking = asked ? asked.place ?? kept() : [];
+  if (inCard && !asking.length) return () => {};
 
-  // Set while the text is still drawing down to the kept place: what scrolls meanwhile is not the person's.
-  let observer: ResizeObserver | undefined;
-  let settle: ReturnType<typeof setTimeout> | undefined;
+  // Set while the text is still drawing down to a place, or wrapping anew around it: what scrolls meanwhile is not the person's.
+  let returning: { place: Anchor[]; turned: boolean; observer: ResizeObserver; settle: ReturnType<typeof setTimeout>; from: EventTarget } | undefined;
   const stopReturning = () => {
-    observer?.disconnect();
-    observer = undefined;
-    clearTimeout(settle);
-    for (const type of TAKEN_OVER) scroller.removeEventListener(type, arrived);
+    if (!returning) return;
+    returning.observer.disconnect();
+    clearTimeout(returning.settle);
+    for (const type of TAKEN_OVER) returning.from.removeEventListener(type, arrived, true);
+    returning = undefined;
   };
   const arrived = () => {
     asked = null;
+    const turned = returning?.turned;
+    // Set without a scroll of its own when the window was there already.
+    if (returning && !turned) here = anchorsAt(scroller);
     stopReturning();
+    if (turned) freeScroll(scroller);
   };
   const approach = () => {
-    const top = topOf(scroller, going);
+    const top = returning ? topOf(scroller, returning.place) : null;
     if (top === null) return;
     scroller.scrollTop = top;
-    if (scroller.scrollHeight - scroller.clientHeight >= top) arrived();
+    if (!returning!.turned && scroller.scrollHeight - scroller.clientHeight >= top) arrived();
   };
+  const returnTo = (place: Anchor[], turned: boolean) => {
+    stopReturning();
+    // A heading chosen from the outline takes over from a turn as well, wherever that list is.
+    const from = turned ? window : scroller;
+    returning = { place, turned, from, observer: new ResizeObserver(approach), settle: setTimeout(arrived, turned ? TURN_MS : SETTLE_MS) };
+    returning.observer.observe(page);
+    for (const type of TAKEN_OVER) from.addEventListener(type, arrived, { capture: true, passive: true });
+  };
+
+  // The words at the top of the window, as last seen at this width.
+  let width = windowWidth();
+  let here = anchorsAt(scroller);
+  const turn = new ResizeObserver(() => {
+    if (windowWidth() === width) return;
+    width = windowWidth();
+    if (!returning || returning.turned) returnTo(here, true);
+    approach();
+  });
 
   // Read as the person scrolls, while this tab is the one drawn; written down a moment later.
   let read: Anchor[] | undefined;
@@ -118,21 +164,18 @@ export function keepTabScroll(scroller: HTMLElement, page: HTMLElement, artifact
     read = undefined;
   };
   const onScroll = () => {
-    if (observer) return;
-    read = anchorsAt(scroller);
+    if (returning || windowWidth() !== width) return;
+    read = here = anchorsAt(scroller);
     save ??= setTimeout(write, SAVE_MS);
   };
 
   scroller.addEventListener('scroll', onScroll, { passive: true });
   addEventListener('pagehide', write);
-  if (going.length) {
-    observer = new ResizeObserver(approach);
-    observer.observe(page);
-    for (const type of TAKEN_OVER) scroller.addEventListener(type, arrived, { passive: true });
-    settle = setTimeout(arrived, SETTLE_MS);
-  }
+  turn.observe(scroller);
+  if (asking.length) returnTo(asking, false);
   return () => {
     write();
+    turn.disconnect();
     stopReturning();
     scroller.removeEventListener('scroll', onScroll);
     removeEventListener('pagehide', write);
