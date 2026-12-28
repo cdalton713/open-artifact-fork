@@ -3,6 +3,7 @@
  * read for every waiting session, a fixed line typed only into an agent that is `done` and has been for a moment, at
  * most once for the messages since the last line, never into one that is working or at a prompt; the session is
  * forgotten when its inbox is empty, it left Orca, or after a day. Which sessions it takes, and which line each gets.
+ * An agent in an Orca chat instead of a terminal is woken the same way, through Orca's command for chats.
  */
 
 import { tempDir } from './helpers.ts';
@@ -10,13 +11,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { OrcaSettings, SessionRef } from '@openartifactsai/protocol';
 import type { HostRunResult } from '../src/host-starters.ts';
-import { ORCA_CONTEXT_ENV, orcaPaneKey } from '../src/orca-cli.ts';
-import { DEFAULT_WAKE_LINE, OrcaWaker, ORCA_WAKE_TIMING, rowOf, toolLine, wakeLine, wakeLineOf, type OrcaAgentRow } from '../src/orca-wake.ts';
+import { ORCA_CONTEXT_ENV, orcaPaneKey, orcaPlace, orcaPlaceFrom, sameOrcaPlace } from '../src/orca-cli.ts';
+import { chatRowOf, DEFAULT_WAKE_LINE, OrcaWaker, ORCA_WAKE_TIMING, rowOf, toolLine, wakeLine, wakeLineOf, type OrcaAgentRow } from '../src/orca-wake.ts';
 import { sessionKeyOf } from '../src/store.ts';
 
 const workspace = tempDir('open-artifacts-orca-wake-ws-');
 const PANE_A = 'tab-a:0f1e2d3c-4b5a-4968-8776-655443322110';
 const PANE_B = '7d0b6a63-4e9e-4b44-9a3e-2b5c0a1d9e8f:1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d';
+const CHAT = '3540ecf3-47c3-4876-b825-81bf5d6b3595';
 const START = 1_700_000_000_000;
 
 const ok = (result: unknown): HostRunResult => ({ ok: true, stdout: JSON.stringify({ ok: true, result }) });
@@ -35,6 +37,8 @@ function setup(options: { settings?: OrcaSettings; screen?: boolean; env?: NodeJ
     ['thread-2', PANE_B],
     ['claude-1', PANE_A],
   ]);
+  /** The sessions in an Orca chat. */
+  const chats = new Map<string, string>([['chat-1', CHAT]]);
   const waiting = new Map<string, number>();
   const settings: OrcaSettings = options.settings ?? { wakeIdleAgents: 'on' };
   const orca = {
@@ -46,7 +50,11 @@ function setup(options: { settings?: OrcaSettings; screen?: boolean; env?: NodeJ
   const env: NodeJS.ProcessEnv = options.env ?? { PATH: '/usr/bin:/bin', ORCA_USER_DATA_PATH: '/srv/orca-data' };
   const waker = new OrcaWaker({
     settings: () => settings,
-    paneOf: (target) => (target.harness === 'orca' ? orcaPaneKey(target.session) : (panes.get(String(target.session)) ?? null)),
+    placeOf: (target) => {
+      const chat = chats.get(String(target.session));
+      const pane = target.harness === 'orca' ? orcaPaneKey(target.session) : (panes.get(String(target.session)) ?? null);
+      return pane ? { pane } : chat ? { chat } : null;
+    },
     waiting: (target) => waiting.get(sessionKeyOf(target)!) ?? 0,
     ...(options.program !== undefined ? { program: () => options.program! } : options.env ? {} : { program: () => '/opt/orca' }),
     run: async (command, args, opts) => {
@@ -102,6 +110,8 @@ function setup(options: { settings?: OrcaSettings; screen?: boolean; env?: NodeJ
     now: () => now,
     ps: () => runs.filter((r) => r.args[0] === 'worktree'),
     sends: () => runs.filter((r) => r.args[0] === 'terminal'),
+    chatSends: () => runs.filter((r) => r.args[0] === 'agent'),
+    chats,
   };
 }
 
@@ -391,6 +401,102 @@ test('orca wake: pane keys are what Orca makes; a row is found by its pane key, 
   assert.equal(rowOf(rows, PANE_A)?.paneKey, moved);
   assert.equal(rowOf(rows, 'tab-y:1'), null, 'a numeric pane is matched only exactly');
   assert.equal(rowOf(rows, 'tab-x:1')?.paneKey, 'tab-x:1');
+});
+
+/** The row Orca gives the chat {@link CHAT}. */
+const chatRow = (fields: Partial<OrcaAgentRow> = {}): OrcaAgentRow => ({
+  paneKey: `structured-agent-session-${CHAT}:1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f`,
+  address: `orca_session_id:${CHAT}`,
+  orcaSessionId: CHAT,
+  agentType: 'antigravity',
+  state: 'done',
+  stateStartedAt: START - 60_000,
+  ...fields,
+});
+const inChat: SessionRef = { harness: 'antigravity', session: 'chat-1', workspace };
+
+test('orca wake: an idle chat gets the line through the chat command, once, and not as the chat that started the daemon', async () => {
+  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', ORCA_USER_DATA_PATH: '/srv/orca-data', OPEN_ARTIFACTS_ORCA: '/opt/orca' };
+  for (const name of ORCA_CONTEXT_ENV) env[name] = `stale-${name}`;
+  const t = setup({ env });
+  t.orca.send = ok({ status: 'accepted', receipt: { kind: 'chat', orcaSessionId: CHAT, delivery: 'admitted_submitted' } });
+  t.orca.rows = [t.row(), chatRow()];
+  assert.equal(t.wake(inChat), true);
+  await t.advance(10 * 60_000);
+  assert.deepEqual(
+    t.chatSends().map((r) => r.args),
+    [['agent', 'send', '--id', `orca_session_id:${CHAT}`, '--text', DEFAULT_WAKE_LINE, '--json']],
+  );
+  assert.equal(t.sends().length, 0, 'nothing is typed into a terminal');
+  assert.equal(t.chatSends()[0]!.cwd, workspace);
+  for (const name of ['ORCA_AGENT_SESSION_ID', 'ORCA_STRUCTURED_SESSION', 'ORCA_BOT_TOOLS_TOKEN', 'ORCA_PANE_KEY']) assert.equal(t.chatSends()[0]!.env?.[name], undefined, name);
+  assert.equal(t.chatSends()[0]!.env?.ORCA_USER_DATA_PATH, '/srv/orca-data');
+  assert.ok(t.lines.includes('orca wake: sent the wake line for antigravity:chat-1'), t.lines.join('\n'));
+});
+
+test('orca wake: a chat that works, asks or waits, that another agent has now, or that Orca does not list gets nothing', async () => {
+  for (const rows of [
+    [chatRow({ state: 'working' })],
+    [chatRow({ state: 'blocked' })],
+    [chatRow({ state: 'waiting' })],
+    [chatRow({ agentType: 'codex' })],
+    [chatRow({ paneKey: 'structured-agent-session-other-chat:1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', address: 'orca_session_id:other-chat', orcaSessionId: 'other-chat' })],
+    [],
+  ]) {
+    const t = setup();
+    t.orca.rows = rows;
+    t.wake(inChat);
+    await t.advance(5 * 60_000);
+    assert.equal(t.chatSends().length + t.sends().length, 0, JSON.stringify(rows));
+  }
+});
+
+test('orca wake: a chat is found by its id, by its pane when it has an address of its own, or by the conversation it had before it was cleared', () => {
+  const other = chatRow({ paneKey: 'structured-agent-session-aaaaaaaa:1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', address: 'orca_session_id:aaaaaaaa', orcaSessionId: 'aaaaaaaa' });
+  const own = chatRow();
+  assert.equal(chatRowOf([other, own], CHAT), own);
+  const started = chatRow({ address: 'worker_7' });
+  assert.equal(chatRowOf([other, started], CHAT), started);
+  const cleared = chatRow({ paneKey: 'structured-agent-session-bbbbbbbb:1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', address: 'orca_session_id:bbbbbbbb' });
+  assert.equal(chatRowOf([other, cleared], CHAT), cleared);
+  assert.equal(chatRowOf([cleared, own], CHAT), own, 'the chat itself first');
+  assert.equal(chatRowOf([other], CHAT), null);
+});
+
+test('orca wake: an Orca that cannot send to chats is asked three times, says why in the log, and is left alone', async () => {
+  const t = setup();
+  t.orca.rows = [chatRow()];
+  t.orca.send = refused('incompatible_runtime', "This Orca host doesn't have `orca agent send` yet. Update Orca on this computer. Nothing was sent.");
+  t.wake(inChat);
+  await t.advance(10 * 60_000);
+  assert.equal(t.chatSends().length, 3);
+  assert.ok(t.lines.some((l) => l.includes('Update Orca on this computer') && l.includes('not tried again')), t.lines.join('\n'));
+});
+
+test('orca wake: which chats it takes: as for terminals, by the setting, the screen and what wakes the harness', () => {
+  assert.equal(setup().waker.claims(inChat), true);
+  assert.equal(setup({ settings: { wakeIdleAgents: 'off' } }).waker.claims(inChat), false);
+  assert.equal(setup({ settings: {}, screen: false }).waker.claims(inChat), true);
+  const screened = setup({ settings: {}, screen: true });
+  assert.equal(screened.waker.claims(inChat), false);
+  assert.ok(screened.lines.some((l) => l.includes('is in an Orca chat; not woken there')), screened.lines.join('\n'));
+  const t = setup();
+  t.chats.set('claude-2', CHAT);
+  assert.equal(t.waker.claims({ harness: 'claude-code', session: 'claude-2', workspace }), false);
+});
+
+test('orca place: the pane of a terminal or the id of a chat, as Orca gives them to the agent; anything else is none', () => {
+  assert.deepEqual(orcaPlaceFrom({ ORCA_PANE_KEY: PANE_A }), { pane: PANE_A });
+  assert.deepEqual(orcaPlaceFrom({ ORCA_STRUCTURED_SESSION: '1', ORCA_AGENT_SESSION_ID: CHAT }), { chat: CHAT });
+  assert.deepEqual(orcaPlaceFrom({ ORCA_AGENT_SESSION_ID: 'antigravity_3540ecf3_47c3_4876_b825_81bf5d6b3595' }), { chat: 'antigravity_3540ecf3_47c3_4876_b825_81bf5d6b3595' });
+  assert.deepEqual(orcaPlaceFrom({ ORCA_PANE_KEY: PANE_A, ORCA_AGENT_SESSION_ID: CHAT }), { pane: PANE_A });
+  assert.equal(orcaPlaceFrom({}), null);
+  for (const odd of ['', 'short', `-${CHAT}`, `${CHAT}\n`, `${CHAT} --now`, 'x'.repeat(129), `orca_session_id:${CHAT}`]) assert.equal(orcaPlaceFrom({ ORCA_AGENT_SESSION_ID: odd }), null, JSON.stringify(odd));
+  for (const odd of [null, undefined, 'x', [], { pane: 7 }, { chat: { id: CHAT } }]) assert.equal(orcaPlace(odd), null, JSON.stringify(odd));
+  assert.equal(sameOrcaPlace({ chat: CHAT }, { chat: CHAT }), true);
+  assert.equal(sameOrcaPlace({ chat: CHAT }, { chat: 'another-chat' }), false);
+  assert.equal(sameOrcaPlace({ pane: PANE_A }, { chat: CHAT }), false);
+  assert.equal(sameOrcaPlace({ chat: CHAT }, { pane: PANE_A }), false);
 });
 
 test('orca wake: stop forgets everything and reads no more', async () => {

@@ -1,12 +1,12 @@
 /**
  * Orca's command line, as the daemon runs it: showing an agent's page (`orca-open.ts`) and waking an idle agent in an
- * Orca terminal (`orca-wake.ts`).
+ * Orca terminal or chat (`orca-wake.ts`).
  *
  * - Where it is: {@link hostProgram} (`OPEN_ARTIFACTS_ORCA`, a path or `off`, which turns every Orca call off; else
  *   `PATH` and where Orca installs it; `orca-ide` first on Linux, never GNOME's screen reader).
  * - What it runs with: this process's environment less {@link ORCA_CONTEXT_ENV}, the variables that point the command
- *   line at one terminal, pane, workspace or machine. The daemon may have them from whichever agent's terminal started
- *   it. `ORCA_USER_DATA_PATH`, which says which Orca, is kept.
+ *   line at one terminal, pane, workspace or machine, or have it speak as one chat. The daemon may have them from
+ *   whichever agent started it. `ORCA_USER_DATA_PATH`, which says which Orca, is kept.
  * - How: without a shell, each value one argument, with a time limit.
  * - What it said: its `--json` envelope (`{ok, result}` or `{ok: false, error}`), read by {@link envelopeOf}.
  */
@@ -15,8 +15,27 @@ import { defaultRun, envelopeOf, failure, hostProgram, type HostRun, type HostRu
 
 export { envelopeOf, failure, type HostRun, type HostRunResult };
 
-/** The variables of an Orca terminal that point Orca's command line at a terminal, pane, workspace or other machine. */
-export const ORCA_CONTEXT_ENV = ['ORCA_CLI_CWD', 'ORCA_WORKTREE_ID', 'ORCA_WORKSPACE_ID', 'ORCA_TERMINAL_HANDLE', 'ORCA_PANE_KEY', 'ORCA_TAB_ID', 'ORCA_ENVIRONMENT'] as const;
+/**
+ * The variables Orca gives an agent that point its command line at a terminal, pane, workspace or other machine, and
+ * those that say which chat or bot is calling.
+ */
+export const ORCA_CONTEXT_ENV = [
+  'ORCA_CLI_CWD',
+  'ORCA_WORKTREE_ID',
+  'ORCA_WORKSPACE_ID',
+  'ORCA_TERMINAL_HANDLE',
+  'ORCA_PANE_KEY',
+  'ORCA_TAB_ID',
+  'ORCA_ENVIRONMENT',
+  'ORCA_AGENT_SESSION_ID',
+  'ORCA_AGENT_SESSION_SPAWN_TOKEN',
+  'ORCA_AGENT_SESSION_TOOL_TOKEN',
+  'ORCA_STRUCTURED_SESSION',
+  'ORCA_ACP_DIRECT_MCP_AGENT',
+  'ORCA_SHARED_TOOL_PROCESS_PROVIDER',
+  'ORCA_BOT_TOOLS_TOKEN',
+  'ORCA_MCP_TOKEN',
+] as const;
 
 /** Orca's command line on this computer, or `null` (`OPEN_ARTIFACTS_ORCA` is `off`, or none was found). */
 export function orcaProgram(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -77,6 +96,51 @@ export function sameOrcaPane(a: string, b: string): boolean {
 }
 
 /**
+ * The id Orca gives a chat (`ORCA_AGENT_SESSION_ID` in its agent's environment, a `worktree ps` row's `orcaSessionId`):
+ * 8 to 128 letters, digits, `_` and `-`, here never starting with `-`. `null` for anything else.
+ */
+export function orcaChatId(value: unknown): string | null {
+  return typeof value === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_-]{7,127}$/.test(value) ? value : null;
+}
+
+/** How Orca's command line names the chat `chat`. */
+export function orcaChatAddress(chat: string): string {
+  return `orca_session_id:${chat}`;
+}
+
+/** Where in Orca an agent runs: the pane of a terminal, or a chat (Orca's own chat window, which has no pane). */
+export type OrcaPlace = { pane: string } | { chat: string };
+
+/** `value` (a hook call's `orca`, a session's in `sessions.json`) as an {@link OrcaPlace}, or `null`. */
+export function orcaPlace(value: unknown): OrcaPlace | null {
+  const given = record(value);
+  const pane = orcaPaneKey(given?.pane);
+  if (pane) return { pane };
+  const chat = orcaChatId(given?.chat);
+  return chat ? { chat } : null;
+}
+
+/**
+ * Where in Orca the agent whose environment `env` is runs. Orca gives a terminal's agent the pane (`ORCA_PANE_KEY`) and
+ * a chat's agent the chat (`ORCA_AGENT_SESSION_ID`), never both. `null` outside Orca, and for a chat whose agent shares
+ * one process with other chats (Codex's app server): Orca names no chat to it.
+ */
+export function orcaPlaceFrom(env: NodeJS.ProcessEnv): OrcaPlace | null {
+  return orcaPlace({ pane: env.ORCA_PANE_KEY, chat: env.ORCA_AGENT_SESSION_ID });
+}
+
+/** Whether two places are one: the same pane ({@link sameOrcaPane}), or the same chat. */
+export function sameOrcaPlace(a: OrcaPlace, b: OrcaPlace): boolean {
+  if ('pane' in a) return 'pane' in b && sameOrcaPane(a.pane, b.pane);
+  return 'chat' in b && a.chat === b.chat;
+}
+
+/** `place` for a log line: `Orca pane <key>`, `Orca chat <id>`. */
+export function orcaPlaceText(place: OrcaPlace): string {
+  return 'pane' in place ? `Orca pane ${place.pane}` : `Orca chat ${place.chat}`;
+}
+
+/**
  * Which Orca the command line reaches: `server` (`orca serve`, or the server package's `orca-ide serve`): its terminals
  * are seen from a paired desktop on another computer, even where this one has a screen of its own, such as a desktop
  * session over remote desktop; `desktop` (the Orca app on this computer).
@@ -117,7 +181,7 @@ const STATUS_TIMEOUT_MS = 8_000;
 
 /**
  * Asks Orca's command line which Orca it reaches ({@link orcaKindOf}), and keeps the answer a while. The daemon asks
- * only for sessions in Orca terminals: whether their person is at this computer's screen or at a paired desktop.
+ * only for sessions in Orca: whether their person is at this computer's screen or at a paired desktop.
  */
 export class OrcaKindProbe {
   readonly #options: OrcaKindProbeOptions;

@@ -27,7 +27,7 @@ import { files, isNoProjectFolder, openArtifactsHome } from '../paths.ts';
 import { remoteRemovedText, remoteStatusText } from '../remote-status.ts';
 import type { CloudStatus, RemoteStatus } from '../link.ts';
 import { CONFIG_KEYS, configList } from '../config.ts';
-import { orcaPaneKey } from '../orca-cli.ts';
+import { orcaPlaceFrom } from '../orca-cli.ts';
 import { loadSettings } from '../settings.ts';
 import { TypeRegistry } from '../types.ts';
 import { checkType, typeDirOf } from '../type-authoring.ts';
@@ -200,8 +200,8 @@ open-artifacts config set <key> <value> [--project | --local]   set artifactsLoc
                                                      at all), sharing.sync (auto | manual: copies of published
                                                      artifacts sync by themselves), sharing.syncEvery (0, or 5 to
                                                      1440: minutes between checks in the background),
-                                                     orca.wakeIdleAgents (auto | on | off: type a line to wake
-                                                     an idle agent in an Orca terminal) or orca.wakeLine (that line)
+                                                     orca.wakeIdleAgents (auto | on | off: a line wakes an idle
+                                                     agent in an Orca terminal or chat) or orca.wakeLine (that line)
                                                      in your settings.json; --project: in
                                                      this project's .agents/open-artifacts/settings.json (for everyone
                                                      who uses the repository); --local: for you, in this project only
@@ -913,8 +913,8 @@ async function hook(event: string | undefined): Promise<void> {
   if (!running && canonical !== 'SessionStart') return;
   const state = running ?? (await ensureDaemon());
   const take = !dialect.leaves(event, input);
-  // In an Orca terminal: the pane, where the daemon types a line to wake the agent when it is idle (orca-wake.ts).
-  const pane = orcaPaneKey(process.env.ORCA_PANE_KEY);
+  // In Orca: the terminal's pane or the chat, where the daemon sends a line to wake the agent when it is idle (orca-wake.ts).
+  const orca = orcaPlaceFrom(process.env);
   const reply = canonical === 'Stop' ? extractHookReply(input) : null;
   const body = await api<{ messages?: string[] }>(state, 'hook', {
     event: canonical,
@@ -923,7 +923,7 @@ async function hook(event: string | undefined): Promise<void> {
     workspace,
     pids: ancestors(process.ppid, 4),
     take,
-    ...(pane ? { orca: { pane } } : {}),
+    ...(orca ? { orca } : {}),
     ...(reply ? { reply } : {}),
   }).catch(() => ({ messages: [] }));
   const messages = body.messages ?? [];

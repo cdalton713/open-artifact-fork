@@ -230,7 +230,7 @@ import { AppLinks, linkMessage, type OfferedLink } from './app-links.ts';
 import { SessionOpener } from './session-open.ts';
 import { HostStarters, hostStarterOf } from './host-starters.ts';
 import { openPageInOrca } from './orca-open.ts';
-import { OrcaKindProbe, orcaPaneKey } from './orca-cli.ts';
+import { OrcaKindProbe, orcaPlace } from './orca-cli.ts';
 import { OrcaWaker, type OrcaWakerOptions } from './orca-wake.ts';
 import { HOME_HARNESS, Ownership, ownerGoneMs } from './ownership.ts';
 import { Statistics } from './statistics.ts';
@@ -797,7 +797,7 @@ export interface DaemonOptions {
   /** Opens an existing owner session or activates its app on this computer (default: the profiles' `openSession`). */
   sessionOpener?: SessionOpener;
   /**
-   * Waking idle agents in Orca terminals (`orca-wake.ts`), over the real Orca, screen and clock (tests): Orca's command
+   * Waking idle agents in Orca (`orca-wake.ts`), over the real Orca, screen and clock (tests): Orca's command
    * line and how it runs, whether this computer has a screen, timers and timings.
    */
   orcaWake?: Pick<OrcaWakerOptions, 'program' | 'run' | 'env' | 'screen' | 'now' | 'setTimer' | 'clearTimer' | 'timing'>;
@@ -953,9 +953,9 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   readonly hostStarters: HostStarters;
   readonly appLinks: AppLinks;
   readonly sessionOpener: SessionOpener;
-  /** Wakes idle agents in Orca terminals by typing a line, where no Orca plugin does (`orca-wake.ts`). */
+  /** Wakes idle agents in Orca's terminals and chats by a line sent there, where no Orca plugin does (`orca-wake.ts`). */
   readonly orcaWaker: OrcaWaker;
-  /** Which Orca the sessions' Orca terminals belong to: a server, seen from a paired desktop, or the app here. */
+  /** Which Orca the sessions' Orca terminals and chats belong to: a server, seen from a paired desktop, or the app here. */
   readonly orcaKind: OrcaKindProbe;
   /** Tool calls running now (a runtime switch waits for none). */
   private toolCalls = 0;
@@ -1201,7 +1201,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       settings: () => this.settings.orca,
       server: () => this.orcaKind.known() === 'server',
       // The hub is made below; it is there before any wake.
-      paneOf: (target) => this.harnesses?.orcaPaneOf(target) ?? null,
+      placeOf: (target) => this.harnesses?.orcaPlaceOf(target) ?? null,
       workspaceOf: (target) => this.harnesses?.workspaceOf(target) ?? target.workspace,
       waiting: (target) => {
         const key = sessionKeyOf(target);
@@ -1219,7 +1219,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       viewUrl: (id) => this.viewUrl(id),
       log,
       emit: (event) => this.broadcast(event),
-      // A session in an Orca terminal, where nothing else starts its turn: a line typed there does, instead of its
+      // A session in an Orca terminal or chat, where nothing else starts its turn: a line sent there does, instead of its
       // profile's nudge (Codex's `codex queue` included), as the Orca plugin does where it runs.
       nudge: (target, payload) => {
         // A background hook of the session waits for this message and starts the turn itself (`session.idle`).
@@ -3249,7 +3249,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     return this.harnesses.recentSessions((harness) => nudgeReady(harness), Date.now(), (key) => this.idleWaits.listening(key));
   }
 
-  /** Whether a turn can be started in an unattached `target` session now (its own idle wait, Orca terminal or profile `nudge`). */
+  /** Whether a turn can be started in an unattached `target` session now (its own idle wait, Orca terminal or chat, or profile `nudge`). */
   private wakesSession(target: SessionRef | null | undefined): boolean {
     if (!target) return false;
     if (this.idleWaits.has(sessionKeyOf(target))) return true;
@@ -6600,7 +6600,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           pids: number[];
           take?: boolean;
           event?: string;
-          orca?: { pane?: unknown };
+          orca?: { pane?: unknown; chat?: unknown };
           reply?: unknown;
         }>(req);
         const ref: SessionRef = { harness: String(body.harness ?? 'mcp'), session: body.session || null, workspace: body.workspace || null };
@@ -6611,13 +6611,13 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           return sendJson(res, 200, { messages: [] });
         }
         for (const pid of Array.isArray(body.pids) ? body.pids : []) this.harnesses.registerPid(Number(pid), ref);
-        // The Orca pane the agent runs in (`ORCA_PANE_KEY`), where a line wakes it (`orca-wake.ts`); a hook that names
-        // none says the session is not in Orca now.
-        const pane = orcaPaneKey(body.orca && typeof body.orca === 'object' ? body.orca.pane : null);
+        // Where in Orca the agent runs (a terminal's pane, `ORCA_PANE_KEY`, or a chat, `ORCA_AGENT_SESSION_ID`), where a
+        // line wakes it (`orca-wake.ts`); a hook that names neither says the session is not in Orca now.
+        const orca = orcaPlace(body.orca);
         const activeTurnEvent = body.event === 'SessionStart' || body.event === 'UserPromptSubmit' || (body.event === 'Stop' && body.take !== false);
-        this.harnesses.remember(ref, { orca: pane ? { pane } : null, ...(activeTurnEvent ? { stoppedAt: null } : {}) });
+        this.harnesses.remember(ref, { orca, ...(activeTurnEvent ? { stoppedAt: null } : {}) });
         // Learn now which Orca that is (a server's person is elsewhere), before a page or a message needs it.
-        if (pane) void this.orcaKind.read(ref.workspace && isAbsolute(ref.workspace) && existsSync(ref.workspace) ? ref.workspace : undefined);
+        if (orca) void this.orcaKind.read(ref.workspace && isAbsolute(ref.workspace) && existsSync(ref.workspace) ? ref.workspace : undefined);
         const keys = [sessionKeyOf(ref), sessionKeyOf({ harness: ref.harness, session: null, workspace: ref.workspace })].filter((k): k is string => !!k);
         // Start or refresh the hook turn before taking the inbox so wakes taken here mark their artifacts at work.
         if (body.event === 'UserPromptSubmit' || (body.event === 'Stop' && body.take !== false)) this.harnesses.hookRunning(keys);

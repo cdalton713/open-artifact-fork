@@ -134,14 +134,14 @@ Its other keys (types, trusted projects, sites, the port, the runtime) have comm
 [Sharing an artifact to the web](sharing.md#settings); the older `share`, `cloud` and `remotes` keys it replaces are still read. An install preset (`preset.json`) is a different thing: it gives a
 computer its site at install time and sets nothing on this page.
 
-`orca` is about agents in Orca's terminals on this computer when no Orca plugin speaks for them, as on a Remote Orca
+`orca` is about agents in Orca's terminals and chats on this computer when no Orca plugin speaks for them, as on a Remote Orca
 Server (see [Remote Orca servers](../plugins/orca/README.md#remote-orca-servers-ssh-and-wsl)). When page messages wait
-for such an agent and it is idle, the daemon types one fixed line into its terminal, so its turn starts:
+for such an agent and it is idle, the daemon types one fixed line into its terminal, or sends it to its chat, so its turn starts:
 
 | Key | Default | Means |
 | --- | --- | --- |
 | `orca.wakeIdleAgents` | `auto` | `auto`: where the agent's Orca is a server (`orca serve`, seen from a paired desktop) or this computer has no screen. `on`: everywhere. `off`: never. |
-| `orca.wakeLine` | `Open Artifacts: new messages from an artifact page are waiting. Handle them.` | The line typed for agents whose Open Artifacts hooks hand them the messages. One line of printable text, at most 200 characters, not starting with `-`. |
+| `orca.wakeLine` | `Open Artifacts: new messages from an artifact page are waiting. Handle them.` | The line for agents whose Open Artifacts hooks hand them the messages. One line of printable text, at most 200 characters, not starting with `-`. |
 
 The marketplaces Templates (on the home page) and `types search` list types from ([Marketplaces](custom-types.md#marketplaces)):
 
@@ -228,7 +228,7 @@ open-artifacts config unset artifactsLocation [--local | --project]
   `sharing.defaultSite`, `sharing.autoShare`, `sharing.sync`, `sharing.syncEvery`, the older `share.endpoint` and
   `share.enabled` (written as the `sharing` keys that replaced them), `orca.wakeIdleAgents`, `orca.wakeLine`, `language` (the [pages' language](library.md): `en`, `zh-CN`, `pt-BR` or `ko`), `statistics` (the [anonymous statistics](statistics.md): `on` or `off`) and `templateAttribution` (whether templates add Open Artifacts attribution in artifact metadata: `on` or `off`). `--project` and `--local` take the
   first two. The `sharing` keys are about [sharing an artifact to the web](sharing.md#settings), the `orca` keys about
-  [waking agents in Orca's terminals](#your-file); only your own file has them.
+  [waking agents in Orca](#your-file); only your own file has them.
 - **When local copies sync:** `sharing.sync` is `auto` (the default) or `manual`, and `sharing.syncEvery` is a number of
   minutes from 5 to 1440, or 0 (the default) for never on a timer. They are about the
   [copy on your computer](connecting-agents.md#when-it-syncs) of an artifact you published.

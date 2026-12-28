@@ -80,7 +80,7 @@ import { files, readJson, samePath, writeJson } from './paths.ts';
 import { nudgeableSession } from './nudge.ts';
 import { automaticOpening } from './orca-open.ts';
 import { ownerGoneMs } from './ownership.ts';
-import { orcaPaneKey, sameOrcaPane } from './orca-cli.ts';
+import { orcaPlace, orcaPlaceText, sameOrcaPlace, type OrcaPlace } from './orca-cli.ts';
 import { HARNESS_FEATURES, negotiateProtocol } from './harness-features.ts';
 import { harnessProfile, saveAdapterProfile, sessionInfoOf, sessionWorkspaceOf } from './harness-profiles.ts';
 import { SessionInfos } from './session-info.ts';
@@ -540,7 +540,7 @@ export interface HarnessHubOptions {
    */
   openInOrca?: ((workspace: string, url: string) => Promise<boolean>) | null;
   /**
-   * Whether the Orca of a session's terminal is a server (`orca serve`), seen from a paired desktop: its person is not
+   * Whether the Orca of a session's terminal or chat is a server (`orca serve`), seen from a paired desktop: its person is not
    * at this computer, so the session's pages go to Orca, not to this computer's browser. Unset: never.
    */
   orcaServer?: (ref: SessionRef) => Promise<boolean>;
@@ -580,8 +580,8 @@ interface KnownSession extends SessionRef {
   stoppedAt?: string;
   /** When it last used a tool on an artifact, its own or another's ({@link HarnessHub.used}). */
   usedAt?: string;
-  /** The Orca pane the session's agent runs in, as its latest hook said (`ORCA_PANE_KEY`): `orca-wake.ts` types into it. */
-  orca?: { pane: string };
+  /** Where in Orca the session's agent runs, as its latest hook said (a terminal's pane or a chat): `orca-wake.ts` wakes it there. */
+  orca?: OrcaPlace;
 }
 
 /** Fields a polling adapter sends with `session.*`. */
@@ -764,13 +764,13 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
   }
 
   /**
-   * Remembers a session in `sessions.json`; returns its key. `orca`: the Orca pane its hook said it runs in, or `null`
-   * when its hook said none (it left Orca); left out, the pane known stays. A pane runs one agent at a time: the
-   * session whose hook names it now has it, and any other that had it no longer does (its agent ended there, and a
-   * line typed into the pane would reach this one). A session that this brings back as there ({@link hookStatus}) is a
+   * Remembers a session in `sessions.json`; returns its key. `orca`: the Orca pane or chat its hook said it runs in, or
+   * `null` when its hook said none (it left Orca); left out, the one known stays. A pane or chat runs one agent at a
+   * time: the session whose hook names it now has it, and any other that had it no longer does (its agent ended there,
+   * and a line sent there would reach this one). A session that this brings back as there ({@link hookStatus}) is a
    * change.
    */
-  remember(ref: SessionRef, extra: { title?: string; orca?: { pane: string } | null; stoppedAt?: string | null } = {}): string | null {
+  remember(ref: SessionRef, extra: { title?: string; orca?: OrcaPlace | null; stoppedAt?: string | null } = {}): string | null {
     const key = sessionKeyOf(ref);
     if (!key) return null;
     const before = this.known[key];
@@ -781,13 +781,14 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
     if (stoppedAt === null) delete next.stoppedAt;
     else if (typeof stoppedAt === 'string') next.stoppedAt = stoppedAt;
     if (orca) {
-      next.orca = { pane: orca.pane };
+      next.orca = orca;
       for (const [other, session] of Object.entries(this.known)) {
-        if (other === key || !session.orca || !sameOrcaPane(session.orca.pane, orca.pane)) continue;
+        const place = orcaPlace(session.orca);
+        if (other === key || !place || !sameOrcaPlace(place, orca)) continue;
         const left: KnownSession = { ...session };
         delete left.orca;
         this.known[other] = left;
-        this.options.log(`session ${other} is no longer in the Orca pane ${orca.pane}: ${key} runs there now`);
+        this.options.log(`session ${other} is no longer in the ${orcaPlaceText(orca)}: ${key} runs there now`);
       }
     } else if (orca === null) delete next.orca;
     this.known[key] = next;
@@ -820,13 +821,13 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
   }
 
   /**
-   * The Orca pane session `ref`'s agent runs in: the one its latest hook said, or the session id itself for an `orca`
-   * session (its MCP server takes the id from `ORCA_PANE_KEY`). `null` when it is not known to be in Orca.
+   * Where in Orca session `ref`'s agent runs: the pane or chat its latest hook said, or for an `orca` session the pane
+   * its id is (its MCP server takes the id from `ORCA_PANE_KEY`). `null` when it is not known to be in Orca.
    */
-  orcaPaneOf(ref: SessionRef): string | null {
-    if (ref.harness === 'orca') return orcaPaneKey(ref.session);
+  orcaPlaceOf(ref: SessionRef): OrcaPlace | null {
+    if (ref.harness === 'orca') return orcaPlace({ pane: ref.session });
     const key = sessionKeyOf(ref);
-    return orcaPaneKey(key ? this.known[key]?.orca?.pane : null);
+    return orcaPlace(key ? this.known[key]?.orca : null);
   }
 
   /**
@@ -1227,15 +1228,15 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
   /**
    * Shows an artifact for the caller, for the agent: in its app (`host.open`), else in this computer's browser when
    * the harness's profile says `open: "browser"`, else (no screen here, `$OPEN_ARTIFACTS_BROWSER` `orca`, or the session
-   * is in a terminal of an Orca server) in the Orca workspace that holds the session's folder. Not for the person's own clicks, whose page is already in front of
+   * is in a terminal or chat of an Orca server) in the Orca workspace that holds the session's folder. Not for the person's own clicks, whose page is already in front of
    * them. `null` when it was shown nowhere.
    */
   async show(ref: SessionRef | null, params: { url: string; view_url: string; title?: string }): Promise<'app' | 'desktop' | 'browser' | 'orca' | null> {
     if (await this.hostOpen(ref, params)) return 'app';
     if (!this.browserFor(ref)) return null;
-    // A session in a terminal of an Orca server: its person is at the paired desktop, not at this computer's screen
+    // A session in a terminal or chat of an Orca server: its person is at the paired desktop, not at this computer's screen
     // (which a server with a remote desktop session has); its pages go to Orca there.
-    const elsewhere = !!ref && !!this.orcaPaneOf(ref) && !!this.options.orcaServer && (await this.options.orcaServer(ref).catch(() => false));
+    const elsewhere = !!ref && !!this.orcaPlaceOf(ref) && !!this.options.orcaServer && (await this.options.orcaServer(ref).catch(() => false));
     // The person's setting: the step that would open the browser goes to the Open Artifacts Desktop app.
     if (!elsewhere && this.options.openInDesktop?.() && (await this.desktopOpen(params))) return 'desktop';
     // `$OPEN_ARTIFACTS_BROWSER` `orca`: agents' pages go to Orca, not the browser (a sign-in link still opens there).

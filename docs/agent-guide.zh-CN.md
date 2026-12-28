@@ -140,7 +140,7 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
    - 否则，在内容就绪后（对于 `motion` 粗剪或 `docs` 骨架等支持实时观看进度的类型，在第一批可播放或可预览内容写入后立即展示），只要应用提供内置浏览器，就**默认在内置浏览器中打开 `view_url`**。即使对话里已有卡片也要这样做。卡片不会打开浏览器标签页，而且在长任务中容易滚出视野。
    - 没有内置浏览器时，如果当前应用能在对话中显示 MCP Apps，就用 `ShowArtifact {url}`。若没有出现预览，调用一次 `Artifact {action: "open", url}`。
    - 人在 Open Artifacts Desktop 的设置里打开了 **agent 做的作品在这个 App 里打开**（默认关）时，`Artifact {action: "open"}` 原本打开浏览器的那一步改交给这个 App：在 App 里开一个标签页（App 没在运行时，用作品的 `open-artifacts://` 链接启动它；启动失败就回到浏览器）。这时结果里是 `opened_in: "desktop"`。自己显示页面的应用不受影响。这个设置只有人能改：在 agent 的会话里，daemon 会拒绝。
-   - daemon 打不开这台电脑的浏览器（没有屏幕，比如在服务器上），或者你在 Orca 服务器（有屏幕的也算）的终端里，而这里有 Orca 的命令行时，`Artifact {action: "open"}` 会在包含你工作文件夹的 Orca 工作区里把页面开成一个标签页，已经开着就切到前面。用 Remote Orca Server 时，这个标签页显示在和它配对的 Orca 桌面端上。这时结果里是 `opened_in: "orca"`。`OPEN_ARTIFACTS_BROWSER=orca` 让有屏幕的电脑也这样做，`OPEN_ARTIFACTS_BROWSER=none` 关掉所有自动打开（命令行的 `open --browser` 也不会打开，它返回 `opened: false` 和要给人的链接），`OPEN_ARTIFACTS_ORCA` 指定 Orca 的命令行（或写 `off`）。
+   - daemon 打不开这台电脑的浏览器（没有屏幕，比如在服务器上），或者你在 Orca 服务器（有屏幕的也算）的终端或聊天里，而这里有 Orca 的命令行时，`Artifact {action: "open"}` 会在包含你工作文件夹的 Orca 工作区里把页面开成一个标签页，已经开着就切到前面。用 Remote Orca Server 时，这个标签页显示在和它配对的 Orca 桌面端上。这时结果里是 `opened_in: "orca"`。`OPEN_ARTIFACTS_BROWSER=orca` 让有屏幕的电脑也这样做，`OPEN_ARTIFACTS_BROWSER=none` 关掉所有自动打开（命令行的 `open --browser` 也不会打开，它返回 `opened: false` 和要给人的链接），`OPEN_ARTIFACTS_ORCA` 指定 Orca 的命令行（或写 `off`）。
 7. **简短汇报**
    - 用一两句话说明做了什么，并提醒用户可以直接在页面编辑、留评论并点 **Send to agent**。无论页面是否已自动打开，最终回复中都应附上 `view_url` 链接，方便用户随时打开或回到页面。
 
@@ -371,7 +371,7 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
 
 如果你的应用接收 Open Artifacts MCP 服务器的 channel 通知（插件运行 `mcp --channel` 时的 Claude Code），以 `<channel source="open-artifacts" …>` 送来的消息是说用户从某件作品的页面发来了评论或请求，并给出作品的 url，但从不带内容。用这个 url 调用 `ArtifactComments {action: "read", url}`：结果里就是这些消息。然后像处理任何 `[Artifact comment sent to agent]` 消息一样处理它们。
 
-你在 Orca 的终端里空闲、又没有 Orca 插件负责你时（比如在远程 Orca 服务器上），daemon 会自己让你开始这一轮：你完成之后，它往你的终端输入固定的一行 `Open Artifacts: new messages from an artifact page are waiting. Handle them.`（用户可以用 `orca.wakeLine` 改），接着你的 hook 把消息交给你。没有 Open Artifacts hook 的 agent（通过 `orca` MCP 服务器接入的）收到的那一行会写明该调用哪个工具，比如 `ArtifactComments {action: "read", url: "open-artifacts://artifact/<id>"}`。这一行里从来没有页面上的文字，把它当作去处理等着的消息的信号。你的 hook 会告诉 daemon 你在哪个终端里（`ORCA_PANE_KEY`）；`orca.wakeIdleAgents`（`auto`、`on` 或 `off`）只由用户来改。
+你在 Orca 的终端或聊天里空闲、又没有 Orca 插件负责你时（比如在远程 Orca 服务器上），daemon 会自己让你开始这一轮：你完成之后，它往你的终端输入（在聊天里就是发送）固定的一行 `Open Artifacts: new messages from an artifact page are waiting. Handle them.`（用户可以用 `orca.wakeLine` 改），接着你的 hook 把消息交给你。没有 Open Artifacts hook 的 agent（通过 `orca` MCP 服务器接入的）收到的那一行会写明该调用哪个工具，比如 `ArtifactComments {action: "read", url: "open-artifacts://artifact/<id>"}`。这一行里从来没有页面上的文字，把它当作去处理等着的消息的信号。你的 hook 会告诉 daemon 你在哪个终端或聊天里（`ORCA_PANE_KEY`、`ORCA_AGENT_SESSION_ID`）；`orca.wakeIdleAgents`（`auto`、`on` 或 `off`）只由用户来改。
 
 评论发给拥有这份作品的会话。没有会话拥有的作品（用户在主页新建或从文件夹打开的）发出的消息会一直等着，直到有会话成为它的归属，然后只交给这个会话、只交一次，开头有一句说明原因：这是用户新建的作品、用户在页面的 Ask 面板或评论里选了这个会话，或者做它的那个会话已经不是归属了。这句还会写明消息是什么时候发的（不知道时也会直说）：旧请求先确认仍然有效再动手。会话成为归属的方式有三种：调 `Artifact {action: "adopt", url}`；通过工具写这份作品（结果的 `notes` 会说它现在归你）；用户选中它，可以是此刻在线的会话，也可以是用户让某个已连接的应用为这份作品新开的会话。
 

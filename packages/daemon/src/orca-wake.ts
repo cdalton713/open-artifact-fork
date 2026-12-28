@@ -1,22 +1,25 @@
 /**
- * Waking an idle agent in an Orca terminal, from the daemon: for the agents of a Remote Orca Server (`orca-ide serve`
- * on a computer without a screen), where no Orca plugin runs to do it (`plugins/orca`, which does the same on the
- * person's own computer).
+ * Waking an idle agent in an Orca terminal or chat, from the daemon: for the agents of a Remote Orca Server (`orca-ide
+ * serve` on a computer without a screen), where no Orca plugin runs to do it (`plugins/orca`, which does the same for
+ * terminals on the person's own computer).
  *
- * A session is in an Orca terminal when its hooks said so (`open-artifacts hook` sends Orca's `ORCA_PANE_KEY`, kept
- * with the session in `sessions.json`), or when it is an `orca` session, whose id is the pane key. When a message from
- * a page lands in such a session's inbox and nothing took it live, the wake router asks for a nudge; the daemon gives
- * it to {@link OrcaWaker} instead of the profile's nudge when {@link OrcaWaker.claims} says so, and the waker:
+ * A session is in Orca when its hooks said so (`open-artifacts hook` sends the terminal's pane, Orca's `ORCA_PANE_KEY`,
+ * or the chat, `ORCA_AGENT_SESSION_ID`; kept with the session in `sessions.json`), or when it is an `orca` session,
+ * whose id is the pane key. When a message from a page lands in such a session's inbox and nothing took it live, the
+ * wake router asks for a nudge; the daemon gives it to {@link OrcaWaker} instead of the profile's nudge when
+ * {@link OrcaWaker.claims} says so, and the waker:
  *
  * 1. remembers the session while messages wait for it, and reads Orca's agents (`orca worktree ps --json --agent-wait
  *    --limit 10000`, one run for every session that waits) about 3 seconds later, then less often while nothing
  *    changes, up to every 30 seconds;
  * 2. types one fixed line into the agent's terminal (`orca terminal send --terminal <address> --text <line> --enter
- *    --json`) once its row is `done` (idle) and has been for {@link ORCA_WAKE_TIMING}`.settleMs`, so the agent's Stop
- *    hook can take the messages first. Never while it is `working`, `blocked` or `waiting`, or Orca sees it waiting at
- *    a prompt (`agentWait`): the line could answer a permission prompt. No row for the pane: nothing is typed;
- * 3. types at most once for the messages that came since it last typed; forgets the session when its inbox is empty
- *    (it took them), when it left Orca (a hook without a pane), or after 24 hours.
+ *    --json`), or sends it to the agent's chat (`orca agent send --id orca_session_id:<chat> --text <line> --json`:
+ *    `terminal send` takes no chat), once its row is `done` (idle) and has been for {@link ORCA_WAKE_TIMING}`.settleMs`,
+ *    so the agent's Stop hook can take the messages first. Never while it is `working`, `blocked` or `waiting`, or Orca
+ *    sees it waiting at a prompt (`agentWait`): the line could answer a permission prompt, and a working chat would
+ *    queue it for a turn with nothing to do. No row for the pane or chat: nothing is sent;
+ * 3. sends the line at most once for the messages that came since the last one; forgets the session when its inbox is empty
+ *    (it took them), when it left Orca (a hook without a pane or chat), or after 24 hours.
  *
  * The line is fixed, never page text: agents with Open Artifacts hooks get the `orca.wakeLine` setting's line (their
  * hook hands them the messages at the start of the turn); the others (`orca`) a line that names the tool call that
@@ -29,7 +32,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { hasScreen, type OrcaSettings, type SessionRef, type WakePayload } from '@openartifactsai/protocol';
 import { harnessProfile, profiledHarnesses } from './harness-profiles.ts';
-import { envelopeOf, orcaPaneKey, orcaProgram, orcaRunner, saidBy, unknownFlag, type HostRun, type HostRunResult } from './orca-cli.ts';
+import { envelopeOf, orcaChatAddress, orcaPaneKey, orcaPlaceText, orcaProgram, orcaRunner, saidBy, unknownFlag, type HostRun, type HostRunResult, type OrcaPlace } from './orca-cli.ts';
 import { sessionKeyOf } from './store.ts';
 
 /** The line typed for agents with hooks, when the person has not set one (as the Orca plugin's). */
@@ -89,7 +92,7 @@ export const ORCA_WAKE_TIMING = Object.freeze({
   forgetMs: 24 * 60 * 60_000,
   /** How long `worktree ps` may take. */
   psTimeoutMs: 15_000,
-  /** How long `terminal send` may take. */
+  /** How long `terminal send` or `agent send` may take. */
   sendTimeoutMs: 15_000,
 });
 
@@ -110,6 +113,8 @@ export interface OrcaAgentRow {
   /** Orca's kind of the agent in the pane now (`claude`, `codex`, …). */
   agentType?: string;
   address?: string;
+  /** Orca's id of the agent's conversation: a chat's own, or the one it was before it was cleared. */
+  orcaSessionId?: string;
   state?: string;
   hasLivePty?: boolean;
   agentWait?: unknown;
@@ -120,8 +125,8 @@ export interface OrcaAgentRow {
 export interface OrcaWakerOptions {
   /** The `orca` settings now. */
   settings: () => OrcaSettings | undefined;
-  /** The Orca pane the session is in, or `null`. */
-  paneOf: (target: SessionRef) => string | null;
+  /** The Orca pane or chat the session is in, or `null`. */
+  placeOf: (target: SessionRef) => OrcaPlace | null;
   /** The session's folder (default: `target.workspace`). */
   workspaceOf?: (target: SessionRef) => string | null;
   /** How many messages wait in the session's inbox now. */
@@ -134,7 +139,7 @@ export interface OrcaWakerOptions {
   /** Whether this computer has a screen (default: `hasScreen`), for `wakeIdleAgents: auto`. */
   screen?: () => boolean;
   /**
-   * Whether the Orca of these terminals is a server (`OrcaKindProbe`), for `wakeIdleAgents: auto`: its person is at a
+   * Whether the Orca of these terminals and chats is a server (`OrcaKindProbe`), for `wakeIdleAgents: auto`: its person is at a
    * paired desktop, even where this computer has a screen. Unset: never.
    */
   server?: () => boolean;
@@ -153,7 +158,7 @@ export interface OrcaWakerOptions {
 interface Waiting {
   key: string;
   target: SessionRef;
-  pane: string;
+  place: OrcaPlace;
   /** The artifacts the messages since the last line are about. */
   artifactIds: string[];
   /** When the latest message came. */
@@ -201,6 +206,16 @@ export function rowOf(rows: readonly OrcaAgentRow[], pane: string): OrcaAgentRow
   return rows.find((row) => row.paneKey === pane) ?? rows.find((row) => !!orcaPaneKey(row.paneKey) && /-/.test(leafOf(pane)) && leafOf(row.paneKey) === leafOf(pane)) ?? null;
 }
 
+/**
+ * The row of the chat `chat`: the one Orca addresses by that id or keeps under it (a chat another agent started has an
+ * address of its own), else the one whose conversation had it before it was cleared.
+ */
+export function chatRowOf(rows: readonly OrcaAgentRow[], chat: string): OrcaAgentRow | null {
+  return (
+    rows.find((row) => row.address === orcaChatAddress(chat) || row.paneKey.startsWith(`structured-agent-session-${chat}:`)) ?? rows.find((row) => row.orcaSessionId === chat) ?? null
+  );
+}
+
 /** Orca's agent kinds whose harness has another name. */
 const KIND_HARNESS: Readonly<Record<string, string>> = { claude: 'claude-code', 'claude-agent-teams': 'claude-code' };
 
@@ -224,7 +239,7 @@ function accepted(ran: HostRunResult): boolean | null {
   return send?.accepted !== false;
 }
 
-/** Wakes idle agents in Orca terminals by typing a fixed line (see the file's comment). */
+/** Wakes idle agents in Orca's terminals and chats by a fixed line (see the file's comment). */
 export class OrcaWaker {
   readonly #options: OrcaWakerOptions;
   readonly #timing: OrcaWakeTiming;
@@ -276,43 +291,45 @@ export class OrcaWaker {
 
   /**
    * Whether the waker takes this session's wake instead of the profile's nudge: waking is on, Orca's command line is
-   * here, the session is in an Orca pane and has a folder, and nothing else wakes its harness (Claude Code).
+   * here, the session is in an Orca pane or chat and has a folder, and nothing else wakes its harness (Claude Code).
    */
   claims(target: SessionRef): boolean {
     if (this.#stopped || !target.session || WOKEN_ELSEWHERE.has(target.harness)) return false;
     const key = sessionKeyOf(target);
-    if (!key || !this.#options.paneOf(target)) return false;
+    const place = this.#options.placeOf(target);
+    if (!key || !place) return false;
     const mode = this.#mode();
     if (mode === 'off') return false;
+    const where = `${key} is in an Orca ${'pane' in place ? 'terminal' : 'chat'}`;
     if (mode === 'screen') {
-      this.#log(`orca wake: ${key} is in an Orca terminal; not typed into, as this computer has a screen and its Orca is not a server (orca.wakeIdleAgents is auto)`);
+      this.#log(`orca wake: ${where}; not woken there, as this computer has a screen and its Orca is not a server (orca.wakeIdleAgents is auto)`);
       return false;
     }
     if (!this.#program()) {
-      this.#log(`orca wake: ${key} is in an Orca terminal, but Orca's command line was not found (or OPEN_ARTIFACTS_ORCA is off)`);
+      this.#log(`orca wake: ${where}, but Orca's command line was not found (or OPEN_ARTIFACTS_ORCA is off)`);
       return false;
     }
     if (!this.#workspaceOf(target)) {
-      this.#log(`orca wake: ${key} is in an Orca terminal, but its folder is not known`);
+      this.#log(`orca wake: ${where}, but its folder is not known`);
       return false;
     }
     return true;
   }
 
-  /** A wake for a session {@link claims} took went to its inbox: the line is typed once its agent is idle. */
+  /** A wake for a session {@link claims} took went to its inbox: the line is sent once its agent is idle. */
   add(target: SessionRef, payload: Pick<WakePayload, 'artifactId'>): void {
     const key = sessionKeyOf(target);
-    const pane = this.#options.paneOf(target);
-    if (this.#stopped || !key || !pane) return;
+    const place = this.#options.placeOf(target);
+    if (this.#stopped || !key || !place) return;
     const now = this.#now();
     let entry = this.#pending.get(key);
     if (!entry) {
-      entry = { key, target, pane, artifactIds: [], since: now, added: 0, typedFor: 0, typedAt: 0, state: null, doneSeenAt: null, refused: 0 };
+      entry = { key, target, place, artifactIds: [], since: now, added: 0, typedFor: 0, typedAt: 0, state: null, doneSeenAt: null, refused: 0 };
       this.#pending.set(key, entry);
-      this.#log(`orca wake: ${key} is in the Orca pane ${pane}; its agent gets a line once it is idle`);
+      this.#log(`orca wake: ${key} is in the ${orcaPlaceText(place)}; its agent gets a line once it is idle`);
     }
     entry.target = target;
-    entry.pane = pane;
+    entry.place = place;
     entry.since = now;
     entry.added += 1;
     if (payload.artifactId && !entry.artifactIds.includes(payload.artifactId)) entry.artifactIds.push(payload.artifactId);
@@ -377,17 +394,17 @@ export class OrcaWaker {
     const now = this.#now();
     const mode = this.#mode();
     for (const entry of [...this.#pending.values()]) {
-      const pane = this.#options.paneOf(entry.target);
-      if (mode !== 'on') this.#forget(entry, 'is no longer typed into (orca.wakeIdleAgents)');
+      const place = this.#options.placeOf(entry.target);
+      if (mode !== 'on') this.#forget(entry, 'is no longer woken there (orca.wakeIdleAgents)');
       else if (this.#options.waiting(entry.target) === 0) this.#forget(entry, 'took its messages');
       else if (now - entry.since >= this.#timing.forgetMs) this.#forget(entry, 'waited 24 hours; its messages stay in its inbox');
-      else if (!pane) this.#forget(entry, 'left Orca; its messages stay in its inbox');
-      else entry.pane = pane;
+      else if (!place) this.#forget(entry, 'left Orca; its messages stay in its inbox');
+      else entry.place = place;
     }
     if (!this.#pending.size) return;
     const program = this.#program();
     if (!program) {
-      for (const entry of [...this.#pending.values()]) this.#forget(entry, "is not typed into: Orca's command line is gone");
+      for (const entry of [...this.#pending.values()]) this.#forget(entry, "is not woken there: Orca's command line is gone");
       return;
     }
     const run = orcaRunner(program, { ...(this.#options.run ? { run: this.#options.run } : {}), env: this.#options.env ?? process.env });
@@ -414,26 +431,26 @@ export class OrcaWaker {
     let changed = false;
     for (const entry of [...this.#pending.values()]) {
       if (this.#stopped) return;
-      const row = rowOf(rows, entry.pane);
+      const row = 'pane' in entry.place ? rowOf(rows, entry.place.pane) : chatRowOf(rows, entry.place.chat);
       const state = row ? String(row.state ?? 'unknown') : 'missing';
       if (state !== entry.state) {
         changed = true;
         entry.doneSeenAt = state === 'done' ? now : null;
-        if (state === 'missing' && envelope.result?.truncated === true) this.#log(`orca wake: the pane of ${entry.key} is not among the agents Orca listed (it listed only some)`);
+        if (state === 'missing' && envelope.result?.truncated === true) this.#log(`orca wake: the ${orcaPlaceText(entry.place)} of ${entry.key} is not among the agents Orca listed (it listed only some)`);
       }
       entry.state = state;
       if (row && this.#another(entry, row)) {
-        this.#forget(entry, `is no longer the agent in the Orca pane ${entry.pane} (a ${row.agentType} agent is); its messages stay in its inbox`);
+        this.#forget(entry, `is no longer the agent in the ${orcaPlaceText(entry.place)} (a ${row.agentType} agent is); its messages stay in its inbox`);
         continue;
       }
-      if (row && this.#ready(entry, row, now)) await this.#type(entry, row.address!, cwdOf(entry), run);
+      if (row && this.#ready(entry, row, now)) await this.#send(entry, row, cwdOf(entry), run);
     }
     this.#interval = changed ? this.#timing.firstMs : Math.min(this.#interval * 2, this.#timing.maxMs);
   }
 
   /**
-   * Whether another kind of agent runs in the session's pane now: the session's own ended there and another started
-   * (one without an Open Artifacts hook, which would have taken the pane). Not for an `orca` session, which is the pane.
+   * Whether another kind of agent runs in the session's pane or chat now: the session's own ended there and another
+   * started (one without an Open Artifacts hook, which would have taken the place). Not for an `orca` session, which is the pane.
    */
   #another(entry: Waiting, row: OrcaAgentRow): boolean {
     if (entry.target.harness === ORCA_HARNESS) return false;
@@ -444,7 +461,8 @@ export class OrcaWaker {
   /** Whether the line goes now: messages came since the last line, and the agent is idle, not at a prompt, and has been for a moment. */
   #ready(entry: Waiting, row: OrcaAgentRow, now: number): boolean {
     if (entry.added <= entry.typedFor || row.state !== 'done') return false;
-    if (typeof row.address !== 'string' || !ADDRESS.test(row.address)) return false;
+    // A chat is addressed by its id, which its agent's hook said; a terminal by what Orca says here.
+    if ('pane' in entry.place && (typeof row.address !== 'string' || !ADDRESS.test(row.address))) return false;
     if (row.hasLivePty === false) return false;
     // Null: Orca looked and saw no wait; absent: not looked at (an older Orca). Anything else is a wait.
     if (row.agentWait !== null && row.agentWait !== undefined) return false;
@@ -452,12 +470,16 @@ export class OrcaWaker {
     return started !== null && now - started >= this.#timing.settleMs;
   }
 
-  /** Types the line into the agent's terminal. */
-  async #type(entry: Waiting, address: string, cwd: string | undefined, run: ReturnType<typeof orcaRunner>): Promise<void> {
+  /** Types the line into the agent's terminal, or sends it to its chat. */
+  async #send(entry: Waiting, row: OrcaAgentRow, cwd: string | undefined, run: ReturnType<typeof orcaRunner>): Promise<void> {
     const hooked = (this.#options.hasHooks ?? hasHooks)(entry.target.harness);
     const text = hooked ? wakeLine(this.#options.settings()?.wakeLine) : toolLine(entry.artifactIds.length === 1 ? entry.artifactIds[0] : null);
     const added = entry.added;
-    const ran = await run(['terminal', 'send', '--terminal', address, '--text', text, '--enter', '--json'], { ...(cwd ? { cwd } : {}), timeoutMs: this.#timing.sendTimeoutMs });
+    const command =
+      'pane' in entry.place
+        ? { name: 'terminal send', did: 'typed', args: ['terminal', 'send', '--terminal', row.address!, '--text', text, '--enter', '--json'] }
+        : { name: 'agent send', did: 'sent', args: ['agent', 'send', '--id', orcaChatAddress(entry.place.chat), '--text', text, '--json'] };
+    const ran = await run(command.args, { ...(cwd ? { cwd } : {}), timeoutMs: this.#timing.sendTimeoutMs });
     const took = accepted(ran);
     const typed = (): void => {
       entry.typedFor = added;
@@ -467,16 +489,16 @@ export class OrcaWaker {
     };
     if (took) {
       typed();
-      this.#log(`orca wake: typed the wake line for ${entry.key}`);
+      this.#log(`orca wake: ${command.did} the wake line for ${entry.key}`);
     } else if (took === null) {
-      // No answer to read (it timed out): the line may have gone in, and is not typed again.
+      // No answer to read (it timed out): the line may have gone in, and is not sent again.
       typed();
-      this.#log(`orca wake: orca terminal send for ${entry.key} gave no answer (${saidBy(ran)}); not typed again`);
+      this.#log(`orca wake: orca ${command.name} for ${entry.key} gave no answer (${saidBy(ran)}); not ${command.did} again`);
     } else {
       entry.refused += 1;
       const last = entry.refused >= SEND_TRIES;
       if (last) typed();
-      this.#log(`orca wake: Orca did not take the wake line for ${entry.key}: ${saidBy(ran) || 'the terminal refused it'}${last ? '; not tried again for these messages' : ''}`);
+      this.#log(`orca wake: Orca did not take the wake line for ${entry.key}: ${saidBy(ran) || 'it was refused'}${last ? '; not tried again for these messages' : ''}`);
     }
   }
 }

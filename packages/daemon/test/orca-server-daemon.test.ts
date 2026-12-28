@@ -142,8 +142,8 @@ test('orca server: a pane is the session whose hook named it last; the one befor
   const id = await publish('First board', first);
   // The first agent ends; another starts in the same terminal.
   await hook(second, 'SessionStart', { orca: { pane: PANE } });
-  assert.equal(daemon.harnesses.orcaPaneOf(first), null);
-  assert.equal(daemon.harnesses.orcaPaneOf(second), PANE);
+  assert.equal(daemon.harnesses.orcaPlaceOf(first), null);
+  assert.deepEqual(daemon.harnesses.orcaPlaceOf(second), { pane: PANE });
   const known = (JSON.parse(readFileSync(files.sessions(), 'utf8')) as { sessions: Record<string, { orca?: unknown }> }).sessions;
   assert.equal(known['cursor:first-agent']?.orca, undefined);
   const before = sends().length;
