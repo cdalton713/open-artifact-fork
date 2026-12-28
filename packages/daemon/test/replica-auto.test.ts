@@ -133,7 +133,8 @@ test('opening artifacts asks their site what is new once in a while, for all of 
 });
 
 test('one opened right after its site was asked is looked at once more, a little later, in one question for all of them', async () => {
-  const id = await computer({ times: { opened: 300 } });
+  // Counted from the last question of the setup below, so long enough that a slow computer is through it well before.
+  const id = await computer({ times: { opened: 2_000 } });
   const other = await pc.publish('Other', { 'a.txt': 'one' });
   for (const one of [id, other]) await pc.sync(one);
   host.edit(id, 'a.txt', 'there');
