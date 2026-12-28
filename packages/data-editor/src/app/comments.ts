@@ -5,12 +5,13 @@
  * annotation tools on the page (`annotate.ts`).
  *
  * - Comment mode: the Comments button, the Shell's, or C (not in a field or
- *   dialog, no modifier keys, not while the edit tool is on); Esc leaves it
- *   (asking first when marks are not posted). While it is on, the page's own
- *   presses are held (a click on a bar comments on its chart instead of
- *   filtering, a press with a drawing tool draws), the pointer is a crosshair
- *   over the page and what a click would pick has a dashed outline. Edit,
- *   Design and Sources are off meanwhile (`setCommenting`).
+ *   dialog, no modifier keys, not while the edit tool is on); Esc closes the
+ *   open card, then leaves the mode (asking first when marks are not posted).
+ *   While it is on, the page's own presses are held (a click on a bar comments
+ *   on its chart instead of filtering, a press with a drawing tool draws), the
+ *   pointer is a crosshair over the page and what a click would pick has a
+ *   dashed outline. Edit, Design and Sources are off meanwhile
+ *   (`setCommenting`).
  * - Outside comment mode, a click with Alt alone (the mouse, not in a field, not
  *   while the page is edited by hand or shows an earlier version) comments on
  *   what it is on, once; what it would pick is outlined while Alt is down. It
@@ -61,6 +62,9 @@ export interface PageAnchor {
   detail?: string;
 }
 
+/** What the anchor names is not on the page any more. */
+const isGone = (anchor: PageAnchor): boolean => typeof document !== 'undefined' && findTarget(document, anchor.selector) === null;
+
 export const pageComments = createComments<PageAnchor>({
   labels: { uiText, uiFormat },
   notify: (message) => toast.add(message),
@@ -70,7 +74,8 @@ export const pageComments = createComments<PageAnchor>({
   detail: (anchor) => anchor.detail,
   // A comment on the whole dashboard names the page alone.
   location: (anchor) => ({ file: PAGE_FILE, ...(anchor.selector ? { selector: anchor.selector } : {}) }),
-  state: (anchor) => (typeof document === 'undefined' || findTarget(document, anchor.selector) !== null ? 'ok' : 'orphaned'),
+  state: (anchor) => (isGone(anchor) ? 'orphaned' : 'ok'),
+  gone: (anchor) => isGone(anchor),
   canComment: () => maybeSession()?.canComment ?? false,
   canSendToAgent: () => canSendComment(maybeSession(), useAgentActivity.getState()),
   canRemove: () => maybeSession()?.canRemoveComments ?? false,
@@ -326,8 +331,11 @@ function watchPage(): () => void {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isComposingKey(event) || inField(event.target)) return;
     const { on, draft, active } = useComments.getState();
     if (event.key === 'Escape') {
-      if (!on || draft !== null || active !== null || event.repeat) return;
-      setCommentMode(false);
+      if (draft !== null || event.repeat) return;
+      // The open card first (with the focus in it, it closes itself), then comment mode.
+      if (active !== null) useComments.getState().setActive(null);
+      else if (on) setCommentMode(false);
+      else return;
     } else if ((event.key === 'c' || event.key === 'C') && !event.shiftKey && !event.repeat) {
       if (draft !== null || document.querySelector(EDIT_TOOL_ON) !== null) return;
       setCommentMode(!on);

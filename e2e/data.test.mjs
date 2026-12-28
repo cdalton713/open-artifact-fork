@@ -3741,6 +3741,86 @@ describe(`${TYPE} comment marks`, { skip: skip() || browserSkip }, () => {
     }
   });
 
+  it('opens a comment whose chart was taken out from its row of All comments, to read, answer, resolve and close', T, async () => {
+    assert.ok(boxThread, 'the comment round the chart was not posted');
+    await setComments(true);
+    const layer = `document.querySelector('[data-comments-panel-layer]')?.shadowRoot`;
+    const list = `${layer}?.querySelector('[data-comments-panel]')`;
+    const row = `[...(${list}?.querySelectorAll('article') ?? [])].find(el => el.textContent.includes('Round the chart'))`;
+    const cards = deep('[data-comment-card]');
+    // Its card stands where one on the whole dashboard does: beside the list, or at the right edge once that is closed.
+    const card = `${layer}?.querySelector('[data-comments-whole-card] [data-comment-card]')`;
+    const inCard = label => `[...(${card}?.querySelectorAll('button') ?? [])].find(b => b.getAttribute('aria-label') === ${JSON.stringify(label)})`;
+    const seen = () => p.evaluate(`JSON.stringify({ cards: ${cards}.map(el => el.textContent.slice(0, 160)), row: ${row}?.hasAttribute('data-active'), list: !!${list}, pin: !!${pin(boxThread.n)} })`);
+    const openList = async () => {
+      const tools = `document.querySelector('[data-comments-button]')?.shadowRoot`;
+      await p.evaluate(`${tools}.querySelector('button[aria-label="More comment options"]').click()`);
+      const show = `[...(${tools}?.querySelectorAll('[role=menuitem]') ?? [])].find(el => el.textContent.includes('Show all comments'))`;
+      assert.ok(await p.waitFor(show, 4000), 'the comments menu has no Show all comments');
+      await p.evaluate(`${show}.click()`);
+      assert.ok(await p.waitFor(row, 6000), 'the list does not have the comment');
+    };
+    const openCard = async () => {
+      await click(row);
+      assert.ok(await p.waitFor(`!!${card} && ${row}?.hasAttribute('data-active')`, 6000), `the row opened no card: ${await seen()}`);
+      assert.equal(await p.evaluate(`${cards}.length`), 1, `more than one card: ${await seen()}`);
+    };
+    const closed = async how => assert.ok(await p.waitFor(`${cards}.length === 0`, 3000), `${how} left the card open: ${await seen()}`);
+    const saved = () => threads().find(t => t.id === boxThread.id);
+    try {
+      await writePage(text => text.replace(/<div data-source="bikes">[\s\S]*?<\/div>/, ''));
+      assert.ok(await p.waitFor(`!document.querySelector('#traffic [data-source="bikes"]') && !${pin(boxThread.n)}`, OUTSIDE_WRITE_MS), 'the chart is still on the page');
+      await openList();
+      await openCard();
+      // The comment, what became of its place, and the picture as it was posted.
+      assert.ok(await p.waitFor(`(() => {
+        const text = ${card}.textContent, figure = ${card}.querySelector('[data-annotation-picture]');
+        const img = figure?.querySelector('img');
+        return text.includes('Round the chart') && text.includes('What this was on has been deleted.') && img?.complete && img.naturalWidth > 0 && /place may have changed/.test(figure.querySelector('figcaption')?.textContent);
+      })()`, 6000), `the card does not show the comment, its note and its picture: ${await p.evaluate(`${card}.textContent`)}`);
+      assert.ok(await p.evaluate(`${card}.getBoundingClientRect().right <= ${list}.getBoundingClientRect().left`), 'the card lies over the list');
+      await shot('gone-chart-card-light');
+
+      // An answer, from the card.
+      await click(`${card}.querySelector('textarea[aria-label="Reply"]')`);
+      await p.type('Where did it go?');
+      await key('Enter');
+      assert.ok(await until(() => saved().messages.some(m => m.text === 'Where did it go?'), 10000), 'the answer was not saved');
+      assert.ok(await p.waitFor(`${card}?.textContent.includes('Where did it go?') && ${row}.textContent.includes('1 reply')`, 6000), 'the answer does not show');
+
+      // Escape in the card closes it and leaves the list; Close does too.
+      await click(`${card}.querySelector('textarea[aria-label="Reply"]')`);
+      await key('Escape');
+      await closed('Escape in the card');
+      assert.ok(await p.evaluate(`!!${list}`), 'Escape in the card closed the list');
+      await openCard();
+      await click(inCard('Close'));
+      await closed('Close');
+      // From the row, Escape closes the list first; the card stays, at the right edge, and the next Escape closes it.
+      await openCard();
+      await key('Escape');
+      assert.ok(await p.waitFor(`!${list} && !!${card} && innerWidth - ${card}.getBoundingClientRect().right < 20`, 4000), `the card did not stay as the list closed: ${await seen()}`);
+      await key('Escape');
+      await closed('Escape on the page');
+      assert.ok(await p.evaluate(commenting), 'closing the card left comment mode');
+
+      // Resolved from the card.
+      await openList();
+      await openCard();
+      await click(inCard('Resolve'));
+      assert.ok(await until(() => saved().status === 'resolved', 10000), 'not resolved');
+    } catch (error) {
+      await shot('fail-gone-chart');
+      throw error;
+    } finally {
+      const original = JSON.parse(fs.readFileSync(path.resolve(fixtures, '../../test-artifacts/data/crossings/db/files/index.html.json'), 'utf8')).text;
+      await writePage(() => original);
+      assert.ok(await p.waitFor(`!!document.querySelector('#traffic [data-source="bikes"] svg rect')`, OUTSIDE_WRITE_MS), 'the page did not come back');
+      await p.evaluate(`${list}?.querySelector('button[aria-label="Close"]')?.click(); 1`);
+      await closeCard();
+    }
+  });
+
   it('adds marks to a comment on the total and keeps the table as its place', T, async () => {
     const table = await boxOn('#counts table');
     await p.click(...await onPage(table.x + 40, table.y + 50));

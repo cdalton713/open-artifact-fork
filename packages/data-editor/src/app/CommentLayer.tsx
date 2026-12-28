@@ -159,8 +159,9 @@ export function CommentLayer(): ReactElement | null {
   );
   if (!available) return null;
   const found = active === null ? undefined : threads.find((t) => t.id === active);
-  // One on the whole dashboard opens by the list (`AllComments`).
-  const unplaced = found !== undefined && !pageComments.isWhole(found) && place(pageComments.anchorOf(found)) === null && !listOpen ? found : undefined;
+  // One on the whole dashboard, or on something gone from the page, opens by the list (`AllComments`); one out of view
+  // gets a card here, but not while the list is open: its row scrolls the page there.
+  const unplaced = found !== undefined && !pageComments.opensByList(found) && place(pageComments.anchorOf(found)) === null && !listOpen ? found : undefined;
   const close = (): void => {
     const state = useComments.getState();
     state.setDraft(null);

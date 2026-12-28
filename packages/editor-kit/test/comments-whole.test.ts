@@ -1,6 +1,7 @@
 /**
  * Tests of comments on the whole artifact: the anchor a type gives for them, the threads they make (stored with the
- * empty anchor), and what the controller does not do for them (bring a spot into view, call one gone).
+ * empty anchor), and what the controller does not do for them (bring a spot into view, call one gone). And threads on
+ * something gone, whose card opens by the list as theirs does.
  */
 
 import assert from 'node:assert/strict';
@@ -270,6 +271,23 @@ describe('comments on the whole artifact', () => {
     assert.deepEqual(revealed, ['here']);
     assert.equal(comments.stateOf(comments.anchorOf(whole)), 'ok');
     assert.equal(comments.stateOf({ at: 'gone' }), 'orphaned');
+  });
+
+  it('opens the card of a thread on something gone by the list too, where the type says so, and only then', async () => {
+    const [spot, gone, whole] = [thread('s', 'here'), thread('g', 'gone'), thread('w', '')];
+    const comments = createComments(adapter([], { gone: (anchor) => anchor.at === 'gone' }));
+    await comments.start(fakeCapability([spot, gone, whole]).capability);
+    assert.deepEqual([spot, gone, whole].map((each) => comments.opensByList(each)), [false, true, true]);
+    // Its row opens it, and the card still says what became of its place.
+    comments.show(gone);
+    assert.equal(comments.store.getState().active, 'g');
+    assert.equal(comments.isWhole(gone), false);
+    assert.equal(comments.stateNote(comments.stateOf(comments.anchorOf(gone))), 'What this was on has been deleted.');
+    // A type that shows such a thread's card itself (its anchor orphaned all the same) says nothing: no second card.
+    const own = createComments(adapter([]));
+    await own.start(fakeCapability([gone]).capability);
+    assert.equal(own.stateOf(own.anchorOf(gone)), 'orphaned');
+    assert.equal(own.opensByList(gone), false);
   });
 
   it('knows a type’s own anchor for the whole artifact as well as the empty one', async () => {

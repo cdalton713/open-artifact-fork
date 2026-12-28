@@ -6,7 +6,8 @@
  *
  * A type whose controller has whole-artifact anchors also gets "Add comment" under the header: a composer in the panel
  * for a comment on the artifact as a whole (no pin, no spot), with the `@` list and "Send to {agent}". Such a thread's
- * row says "Whole artifact", and its card opens beside the panel, or at the top right while the panel is closed.
+ * row says "Whole artifact", and its card opens beside the panel, or at the top right while the panel is closed. So
+ * does the card of a thread whose place is gone, where the type says so (`CommentsAdapter.gone`).
  *
  * What a type supplies is only its threads and anchors (the controller); the panel is the same everywhere.
  */
@@ -34,8 +35,8 @@ const PANEL_WIDTH = 300;
 const PANEL_GAP = 12;
 /** The room the open panel takes at the right edge (pins' edge tabs keep clear of it). */
 export const ALL_COMMENTS_RIGHT = PANEL_WIDTH + PANEL_GAP * 2;
-/** A whole-artifact thread's card, beside the panel. */
-const WHOLE_CARD_WIDTH = 330;
+/** The card of a thread with no pin, beside the panel. */
+const PINLESS_CARD_WIDTH = 330;
 
 /** Why "Add comment" did not open the composer, said under it while the reason holds. */
 function composeRefused(uiText: (word: string) => string): Record<ComposeRefusal, string> {
@@ -74,18 +75,18 @@ export interface AllCommentsProps<A> {
 }
 
 /**
- * The "All comments" panel, while the comments store says it is open; and the open card of a thread on the whole
- * artifact, which has no pin to open by.
+ * The "All comments" panel, while the comments store says it is open; and the open card of a thread with no pin to open
+ * by: on the whole artifact, or on something gone.
  */
 export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = false, pages = null }: AllCommentsProps<A>): ReactNode {
   const available = comments.store((s) => s.available);
   const open = comments.store((s) => s.listOpen);
-  const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.isWhole(t)) : undefined));
+  const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.opensByList(t)) : undefined));
   if (!available || (!open && !thread)) return null;
   return (
     <CommentsLayer mark="data-comments-panel-layer">
       {open ? <Panel comments={comments} agent={agent} top={top} hint={hint} fill={fill} pages={pages} /> : null}
-      {thread ? <WholeCard comments={comments} agent={agent} thread={thread} top={top} beside={open} /> : null}
+      {thread ? <PinlessCard comments={comments} agent={agent} thread={thread} top={top} beside={open} /> : null}
     </CommentsLayer>
   );
 }
@@ -194,8 +195,8 @@ function Panel<A>({ comments, agent, top, hint, fill, pages }: Required<Omit<All
   const panel = useRef<HTMLElement>(null);
   useOpenPageInView(panel, pages?.open ?? null, groups !== null);
   const row = (thread: CommentThread): ReactNode => (
-    // The current row is the thread whose card is showing (out of comment mode no card shows, but for one on the whole artifact).
-    <PanelThread key={thread.id} comments={comments} agent={agent} thread={thread} current={(on || comments.isWhole(thread)) && active === thread.id} />
+    // The current row is the thread whose card is showing (out of comment mode no card shows, but for one opened by the list).
+    <PanelThread key={thread.id} comments={comments} agent={agent} thread={thread} current={(on || comments.opensByList(thread)) && active === thread.id} />
   );
 
   return (
@@ -305,20 +306,20 @@ function useWindowSize(): { width: number; height: number } {
   return size;
 }
 
-/** The open card of a thread on the whole artifact: at the top, just left of the open panel, or at the right edge. */
-function WholeCard<A>({ comments, agent, thread, top, beside }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; top: number; beside: boolean }): ReactNode {
+/** The open card of a thread with no pin (`opensByList`): at the top, just left of the open panel, or at the right edge. */
+function PinlessCard<A>({ comments, agent, thread, top, beside }: { comments: CommentsController<A>; agent: AgentBadge; thread: CommentThread; top: number; beside: boolean }): ReactNode {
   const viewport = useWindowSize();
   const close = (): void => comments.store.getState().setActive(null);
   return (
     <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
       <CommentPopover
         key={thread.id}
-        corner={{ x: viewport.width - (beside ? ALL_COMMENTS_RIGHT : PANEL_GAP) - WHOLE_CARD_WIDTH, y: top }}
-        width={WHOLE_CARD_WIDTH}
+        corner={{ x: viewport.width - (beside ? ALL_COMMENTS_RIGHT : PANEL_GAP) - PINLESS_CARD_WIDTH, y: top }}
+        width={PINLESS_CARD_WIDTH}
         viewport={viewport}
         onEscape={close}
       >
-        {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={thread} state="ok" maxHeight={maxHeight} />}
+        {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={thread} maxHeight={maxHeight} />}
       </CommentPopover>
     </div>
   );
