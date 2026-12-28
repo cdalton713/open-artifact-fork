@@ -187,6 +187,12 @@ describe('pages open in the Shell while the daemon restarts', { skip: skip() }, 
     assert.ok(await framed("document.body.innerText.includes('Only here') || undefined"), 'the note is gone from the board');
 
     const [x, y] = await page.evaluate("(() => { const r = document.querySelector('[data-page-ended-reload]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()");
+    // The line has just moved the frame down: until the browser draws that, a press there still goes to the board.
+    const onButton = async () => {
+      await page.hover(x, y);
+      return page.evaluate("document.querySelector('[data-page-ended-reload]').matches(':hover')");
+    };
+    assert.ok(await until(onButton, 5000), 'the pointer does not reach Reload');
     await page.click(x, y);
     assert.ok(await until(async () => ![was, undefined, null].includes(await page.evaluate(FRAME)), 20000), 'Reload did not open the page again');
     assert.equal(await page.evaluate(FRAME), await addressOf(id));
