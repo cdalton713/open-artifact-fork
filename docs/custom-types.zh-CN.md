@@ -528,7 +528,14 @@ Agent 需要完整访问权限才能添加、移除、刷新市场，或安装�
 
 - GitHub：先通过 GitHub 的 API 查出分支或标签指向的提交，再从 `raw.githubusercontent.com` 按这个提交逐个取文件。
   没有锁文件时，文件清单来自 API 的 `git/trees`。从不下载整个仓库的压缩包。不登录时 GitHub 每小时大约只允许 60 次
-  API 请求，被拒时会说明。`OPEN_ARTIFACTS_GITHUB_API` 和 `OPEN_ARTIFACTS_GITHUB_RAW` 可以把两者指到别处（测试、镜像）。
+  API 请求，同一个网络里的人共用这个额度。API 不肯回答提交号时，改从 `github.com` 读这个仓库的分支和标签列表
+  （和 `git ls-remote` 一样），所以带锁文件的市场照样能读，仍然固定在一个提交上，文件也照样校验。没有锁文件的市场
+  要靠 API 列出文件，被拒时会说明。`OPEN_ARTIFACTS_GITHUB_API`、`OPEN_ARTIFACTS_GITHUB_RAW` 和
+  `OPEN_ARTIFACTS_GITHUB_GIT` 可以把三者指到别处（测试、镜像）；只设了前两个中的任何一个时，不会去问 `github.com`。
+- 第一次读官方市场，而 GitHub 完全没有给出列表时：读 `https://open-artifacts.ai/templates/official.json` 这份副本，
+  并附一条提示说明来源。它和官网上一次更新时一样新，里面只有列表和校验值，图片和文件仍然按它写明的提交从 GitHub 取。
+  读到过一次列表之后，再读失败就保留原来那份。把 GitHub 指到别处时，或者应用设了
+  [`sameSourceOnly`](integrating/host-app.zh-CN.md#只从市场本身取) 时，不会去读这份副本。
 - 地址：只走 `https://`（普通 `http://` 只限这台电脑）；条目相对于这个地址，而且只有锁文件列出了它的文件时才能安装。
 - 文件夹：从磁盘读，用绝对路径给出（`marketplace add` 会把相对路径变成绝对路径）。
 - 一律不带你的 cookie 或凭据，大小（索引或锁文件 2 MiB、500 个条目、每张图 1 MiB）和时间都有上限。名称、简介和

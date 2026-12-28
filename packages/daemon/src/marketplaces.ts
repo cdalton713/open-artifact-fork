@@ -10,8 +10,12 @@
  *
  * GitHub is read through its API and raw files, never as a whole repository's archive: the commit a branch or tag
  * names now (`GET {api}/repos/<o>/<r>/commits/<ref>`), the files at that commit (`{raw}/<o>/<r>/<commit>/<path>`), and,
- * for an entry without a lock, the list of files (`GET {api}/repos/<o>/<r>/git/trees/<commit>?recursive=1`).
- * `OPEN_ARTIFACTS_GITHUB_API` and `OPEN_ARTIFACTS_GITHUB_RAW` move both (tests point them at this computer).
+ * for an entry without a lock, the list of files (`GET {api}/repos/<o>/<r>/git/trees/<commit>?recursive=1`). The API
+ * answers a network about 60 times an hour without signing in, shared by everyone on it: when it refuses to name the
+ * commit, the repository's branches and tags as git lists them do (`GET {git}/<o>/<r>.git/info/refs`), which that limit
+ * does not count. `OPEN_ARTIFACTS_GITHUB_API`, `OPEN_ARTIFACTS_GITHUB_RAW` and `OPEN_ARTIFACTS_GITHUB_GIT` move the three
+ * (tests point them at this computer). The first list of the official marketplace has one more way: when GitHub does not
+ * give it at all, the copy our website has (`officialCopy`); the files still come from GitHub, checked against its lock.
  *
  * Everything a marketplace sends is someone else's: fetched over `https://` only (plain `http://` only from this
  * computer), without cookies or credentials, with limits on size and time; its words are cut and kept as plain text.
@@ -36,6 +40,7 @@ import {
   MARKETPLACE_LIMITS,
   MARKETPLACE_LOCK_FILE,
   MARKETPLACE_NAME,
+  OFFICIAL_LIST_PATH,
   OFFICIAL_MARKETPLACE,
   OpenArtifactsError,
   PREVIEW_EXTENSIONS,
@@ -98,6 +103,7 @@ import { agentInstallMarketplaces, bringsCode, currentHost, isHostMarketplace, o
 import { expandHome, files, readJson, writeFileAtomic, writeJson } from './paths.ts';
 import { marketplaceNotice, oursOnly, personStep } from './person-step.ts';
 import { loadSettings, saveSettings } from './settings.ts';
+import { officialSiteUrl } from './sites.ts';
 import { packageFolderEntries } from './type-authoring.ts';
 import { listingDigest, packageDigest } from './type-changes.ts';
 import { PACKAGE_DOWNLOAD_MAX, fetchTypePackage, installedIndex, siteTypeStanding } from './type-packages.ts';
@@ -108,6 +114,14 @@ import { PACKAGE_DOWNLOAD_MAX, fetchTypePackage, installedIndex, siteTypeStandin
 export const githubApi = (): string => (process.env.OPEN_ARTIFACTS_GITHUB_API || 'https://api.github.com').replace(/\/+$/, '');
 /** GitHub's raw files, or `OPEN_ARTIFACTS_GITHUB_RAW`. */
 export const githubRaw = (): string => (process.env.OPEN_ARTIFACTS_GITHUB_RAW || 'https://raw.githubusercontent.com').replace(/\/+$/, '');
+/**
+ * Where GitHub's repositories are read as git reads them, or `OPEN_ARTIFACTS_GITHUB_GIT`. Null when the API or the raw
+ * files were moved and this was not: a daemon pointed at a mirror (or a test's stand-in) asks the real GitHub nothing.
+ */
+export const githubGit = (): string | null => {
+  const { OPEN_ARTIFACTS_GITHUB_GIT: git, OPEN_ARTIFACTS_GITHUB_API: api, OPEN_ARTIFACTS_GITHUB_RAW: raw } = process.env;
+  return git ? git.replace(/\/+$/, '') : api || raw ? null : 'https://github.com';
+};
 
 /** How long one request to a marketplace may take, the body included, ms. */
 export const MARKETPLACE_FETCH_MS = 30_000;
@@ -117,6 +131,10 @@ const MANIFEST_BYTES = 256 * 1024;
 const PAGE_BYTES = 4 * 1024 * 1024;
 /** GitHub's list of a commit's files (for an entry without a lock). */
 const TREE_BYTES = 16 * 1024 * 1024;
+/** A repository's list of branches and tags (a pull request is two lines of it: the largest repositories send several MiB). */
+const REFS_BYTES = 16 * 1024 * 1024;
+/** Our website's copy of the official list: an index and a lock. */
+const OFFICIAL_LIST_BYTES = 2 * MARKETPLACE_LIMITS.indexBytes;
 const MAX_REDIRECTS = 5;
 /** Files of an entry fetched at once. */
 const FETCHES_AT_ONCE = 4;
@@ -313,20 +331,65 @@ export interface Place {
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-/** The commit `ref` names now in a GitHub repository (its default branch's head without one). */
+const COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+/**
+ * What a git server lists at `info/refs?service=git-upload-pack`: each ref's name and the commit it is at (for an
+ * annotated tag the commit it tags, listed as `<name>^{}`, not the tag's own object). Lines are git's: four hex digits of
+ * length, then `<hash> <name>`, the first with the server's abilities after a NUL. Empty for anything else.
+ */
+export function parseGitRefs(bytes: Buffer): Map<string, string> {
+  const refs = new Map<string, string>();
+  for (let at = 0; at + 4 <= bytes.length; ) {
+    const digits = bytes.toString('latin1', at, at + 4);
+    if (!/^[0-9a-f]{4}$/i.test(digits)) return new Map();
+    const length = Number.parseInt(digits, 16);
+    // 0000 ends a section; no line is shorter than its own length.
+    const end = at + Math.max(length, 4);
+    if (end > bytes.length) return new Map();
+    const line = /^([0-9a-f]{40}|[0-9a-f]{64}) ([^\0\n]+)/.exec(bytes.toString('utf8', at + 4, end));
+    if (line) refs.set(line[2]!.replace(/\^\{\}$/, ''), line[1]!);
+    at = end;
+  }
+  return refs;
+}
+
+/**
+ * The commit `named` names now without GitHub's API: a whole hash is its own; a branch, a tag or `HEAD` is looked up in
+ * the repository's refs as git lists them. Null when they do not say (no such ref, part of a hash, or a branch and a tag
+ * of one name at two commits, where which one is meant is the API's to say).
+ */
+async function gitCommit(repo: string, named: string): Promise<string | null> {
+  if (COMMIT.test(named.toLowerCase())) return named.toLowerCase();
+  const git = githubGit();
+  const bytes = git && (await fetchLimited(`${git}/${repo}.git/info/refs?service=git-upload-pack`, { maxBytes: REFS_BYTES }));
+  if (!bytes) return null;
+  const refs = parseGitRefs(bytes);
+  const names = named === 'HEAD' || named.startsWith('refs/') ? [named] : [`refs/${named}`, `refs/heads/${named}`, `refs/tags/${named}`];
+  const found = new Set(names.flatMap((name) => refs.get(name) ?? []));
+  return found.size === 1 ? [...found][0]! : null;
+}
+
+/**
+ * The commit `ref` names now in a GitHub repository (its default branch's head without one): GitHub's API says it, or
+ * git's own list of refs ({@link gitCommit}) when the API refuses (its hourly limit) or cannot be reached.
+ */
 export async function githubCommit(repo: string, ref: string | undefined): Promise<string> {
   if (!REPO.test(repo)) throw failure('invalid', `${repo} is not a GitHub repository (owner/name).`);
   const named = ref || 'HEAD';
-  const bytes = await fetchLimited(`${githubApi()}/repos/${repo}/commits/${encodePath(named)}`, { maxBytes: 4096, accept: 'application/vnd.github.sha' }).catch((error: unknown) => {
+  const bytes = await fetchLimited(`${githubApi()}/repos/${repo}/commits/${encodePath(named)}`, { maxBytes: 4096, accept: 'application/vnd.github.sha' }).catch(async (error: unknown) => {
     // GitHub answers 422 for a ref the repository does not have, and 409 for a repository with no commit yet.
     const status = (error as { httpStatus?: unknown })?.httpStatus;
     if (status === 422) throw missing('no_source', `GitHub's ${repo} has no ${named}.`);
     if (status === 409) throw missing('no_index', `GitHub's ${repo} is empty: it has no ${MARKETPLACE_FILE}.`);
-    throw error;
+    // Without a commit from there either, what the API said is the reason to give.
+    const commit = codeOf(error) === 'unreachable' ? await gitCommit(repo, named).catch(() => null) : null;
+    if (commit === null) throw error;
+    return Buffer.from(commit);
   });
   if (bytes === null) throw missing('no_source', `GitHub has no ${repo}${ref ? ` at ${ref}` : ''} (or it is private: a marketplace is read without signing in).`);
   const commit = bytes.toString('utf8').trim().toLowerCase();
-  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)) throw failure('invalid', `GitHub did not answer a commit for ${repo} at ${named}.`);
+  if (!COMMIT.test(commit)) throw failure('invalid', `GitHub did not answer a commit for ${repo} at ${named}.`);
   return commit;
 }
 
@@ -812,6 +875,39 @@ export async function fetchMarketplace(source: MarketplaceSource): Promise<Fetch
   return { index, lock, place, at, notes };
 }
 
+/**
+ * Where our website's copy of the official list is (`OfficialList`), or null when it is not asked: GitHub was moved and
+ * the site was not (a mirror, a test's stand-in), or the app that carries Open Artifacts keeps marketplaces to their own
+ * source ({@link sameSourceOnly}).
+ */
+export function officialListUrl(): string | null {
+  const { OPEN_ARTIFACTS_OFFICIAL_SITE_URL: site, OPEN_ARTIFACTS_GITHUB_API: api, OPEN_ARTIFACTS_GITHUB_RAW: raw } = process.env;
+  if (sameSourceOnly() || (!site && (api || raw))) return null;
+  return `${officialSiteUrl()}${OFFICIAL_LIST_PATH}`;
+}
+
+/**
+ * The official marketplace as our website has it, at the commit the site was built from: its entries' files are read from
+ * GitHub at that commit, as ever. Null when the site has no copy or is not asked ({@link officialListUrl}).
+ */
+async function officialCopy(): Promise<FetchedMarketplace | null> {
+  const address = officialListUrl();
+  if (!address) return null;
+  const bytes = await fetchLimited(address, { maxBytes: OFFICIAL_LIST_BYTES, accept: 'application/json' });
+  if (bytes === null) return null;
+  const { name, source } = OFFICIAL_MARKETPLACE;
+  const { repo } = source as Extract<MarketplaceSource, { source: 'github' }>;
+  const copy = parseJson(bytes, address);
+  if (!isObject(copy) || copy.schema !== 1 || copy.repo !== repo || typeof copy.commit !== 'string' || !COMMIT.test(copy.commit)) {
+    throw failure('invalid', `${address} is not a copy of ${repo}'s list this runtime reads.`);
+  }
+  const part = (value: unknown): Buffer => Buffer.from(JSON.stringify(value ?? null));
+  const { index, notes } = parseIndex(part(copy.index), address);
+  const { lock, notes: more } = parseLock(part(copy.lock), name, address);
+  if (index.name !== name) throw failure('invalid', `${address} is the list of ${index.name}, not of ${name}.`);
+  return { index, lock, place: githubPlace(repo, copy.commit), at: copy.commit, notes: [...notes, ...more] };
+}
+
 /** One entry read from where it is (no lock, or the lock does not list it). */
 async function readEntry(ref: MarketplaceEntryRef, place: Place): Promise<CachedEntry> {
   const where = entryWhere(ref);
@@ -1172,7 +1268,7 @@ export class Marketplaces {
     const sourceText = marketplaceSourceText(source);
     const readAt = new Date().toISOString();
     try {
-      const fetched = already ?? (await fetchMarketplace(source));
+      const fetched = already ?? (await fetchMarketplace(source).catch((error: unknown) => this.firstOfficial(name, source, error)));
       const { entries, notes, locked } = await entriesOf(fetched);
       const read: CachedRead = {
         name,
@@ -1193,6 +1289,19 @@ export class Marketplaces {
       writeJson(stateFile(name), { sourceText, readAt, error: plain(messageOf(error), 500), code: codeOf(error) } satisfies CachedState);
       throw error;
     }
+  }
+
+  /**
+   * What stands in when GitHub did not give the official marketplace's list (its limit, a network that does not reach
+   * it): our website's copy ({@link officialCopy}). Only the first time: a list read here before stays, as it may be the
+   * newer of the two. Otherwise throws `error`, what reading GitHub said.
+   */
+  private async firstOfficial(name: string, source: MarketplaceSource, error: unknown): Promise<FetchedMarketplace> {
+    const code = codeOf(error);
+    const first = isOfficial(name, source) && sameMarketplace(OFFICIAL_MARKETPLACE.source, source) && !cachedRead(name, source);
+    const copy = first && (code === 'unreachable' || code === 'timeout') ? await officialCopy().catch(() => null) : null;
+    if (!copy) throw error;
+    return { ...copy, notes: [`GitHub did not give the list: ${messageOf(error)} This is the copy ${new URL(officialSiteUrl()).host} has.`, ...copy.notes] };
   }
 
   /** What `name` was read as last, or a read now when it never was. */

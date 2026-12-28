@@ -6,7 +6,9 @@
 // there, and `types update` says what changed (a site added, SKILL.md's new line) before installing it. Inside an
 // agent's session adding a marketplace is refused, and quickstart names an entry the intent names exactly as available. Last, a
 // local server stands in for GitHub (its API and raw files): a marketplace without a lock is added from owner/repo
-// (its files listed by git/trees) and one of its entries installed, with no credentials sent.
+// (its files listed by git/trees) and one of its entries installed, with no credentials sent. While its API answers 403
+// (its hourly limit), a computer that never read the official marketplace reads it and installs from it all the same; and
+// while GitHub gives no list at all, it reads the copy our website has (a stand-in too).
 //
 // Then, on the home page in Chrome (another computer, GitHub's stand-in holding the official marketplace and a few
 // third parties' repositories): Templates has a chip for each source with its count (the official one is Official),
@@ -19,6 +21,7 @@
 // and that GitHub is slow (after 8 s, with Stop reading). Below 720 px wide nothing spills sideways. A page in Chinese
 // says it in Chinese. Opening Templates fetches the official list again only when it was read more than a day ago;
 // the Refresh button by the search fetches it at once; a fetch that fails keeps the cards, on Templates and at home.
+// The first time Templates opens, on another computer, GitHub's API answers 429: the official cards are there.
 //
 // - `OA_E2E_SHOTS=<folder>`: Templates with the official marketplace, the add dialog's preview, its failures and a page
 //   in Chinese go there.
@@ -27,6 +30,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -68,6 +72,7 @@ async function computer(root, agentVariables, github) {
     // GitHub is the stand-in: nothing of this suite reaches the real one (the official marketplace is never read).
     OPEN_ARTIFACTS_GITHUB_API: `${github}/api`,
     OPEN_ARTIFACTS_GITHUB_RAW: `${github}/raw`,
+    OPEN_ARTIFACTS_GITHUB_GIT: `${github}/git`,
   });
   c.env = env;
   return c;
@@ -129,10 +134,10 @@ describe('marketplaces from the command line', () => {
 
   before(async () => {
     ctx.gh = fakeGitHub();
-    const github = await ctx.gh.listen();
+    ctx.github = await ctx.gh.listen();
     const { agentVariables } = await import('../packages/daemon/src/agent-session.ts');
-    const agents = [...agentVariables([path.join(repoRoot, 'packages', 'daemon', 'harnesses')]).keys()];
-    ctx.c = await computer(tmpDir('marketplaces'), agents, github);
+    ctx.agents = [...agentVariables([path.join(repoRoot, 'packages', 'daemon', 'harnesses')]).keys()];
+    ctx.c = await computer(tmpDir('marketplaces'), ctx.agents, ctx.github);
     ctx.market = path.join(ctx.c.root, 'team-market');
     ctx.uid = randomUUID();
     await writeEntry(path.join(ctx.market, 'types', 'memo'), { slug: 'memo', uid: ctx.uid, extra: { summary: 'A one-page team memo.', intents: ['team memo'] } });
@@ -267,6 +272,72 @@ describe('marketplaces from the command line', () => {
     assert.deepEqual(removed, { removed: 'acme', installed: ['zine'] });
     assert.ok(fs.existsSync(path.join(c.installed, 'zine')));
   });
+
+  it("the first read of the official marketplace works while GitHub's API answers 403, and so does an install from it", T, async () => {
+    const c = ctx.c;
+    const commit = await pushOfficial(c, ctx.gh, [{ slug: 'one-pager', base: 'docs', name: 'One-pager' }, { slug: 'talk', base: 'slides', name: 'Talk' }]);
+    assert.ok(!fs.existsSync(path.join(c.home, 'marketplaces', 'open-artifacts', 'read.json')), 'never read here');
+    const from = ctx.gh.requests.length;
+    ctx.gh.limit(403);
+    try {
+      const updated = json(await cli(c, ['marketplace', 'update', 'open-artifacts', '--json']));
+      assert.equal(updated.entries, 2);
+      assert.equal(updated.marketplace.at, commit);
+      assert.equal(updated.marketplace.error, null);
+      const installed = json(await cli(c, ['types', 'install', 'one-pager@open-artifacts', '--yes']));
+      assert.equal(installed.id, 'one-pager');
+      const type = json(await cli(c, ['types', 'list'])).find(t => t.id === 'one-pager');
+      assert.equal(type.installedFrom, `open-artifacts:one-pager@${commit}`);
+    } finally {
+      ctx.gh.limit(null);
+    }
+    const asked = ctx.gh.requests.slice(from);
+    assert.deepEqual(asked.slice(0, 4).map(r => r.path), [
+      `/api/repos/${OFFICIAL_REPO}/commits/main`,
+      `/git/${OFFICIAL_REPO}.git/info/refs?service=git-upload-pack`,
+      `/raw/${OFFICIAL_REPO}/${commit}/marketplace.json`,
+      `/raw/${OFFICIAL_REPO}/${commit}/marketplace.lock.json`,
+    ]);
+    for (const r of asked) assert.deepEqual([r.headers.cookie, r.headers.authorization], [undefined, undefined]);
+  });
+
+  it("the first list comes from our website's copy when GitHub gives none, and installs are checked by its lock", T, async () => {
+    const NOBODY = 'http://127.0.0.1:9';
+    const c = await computer(tmpDir('marketplaces-copy'), ctx.agents, ctx.github);
+    const commit = await pushOfficial(c, ctx.gh, [{ slug: 'one-pager', base: 'docs', name: 'One-pager' }, { slug: 'talk', base: 'slides', name: 'Talk' }]);
+    const dir = path.join(c.root, 'repos', 'official-locked');
+    const read = file => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const copy = JSON.stringify({ schema: 1, repo: OFFICIAL_REPO, commit, index: read('marketplace.json'), lock: read('marketplace.lock.json') });
+    const asked = [];
+    const site = http.createServer((req, res) => {
+      asked.push(req.url);
+      if (req.url === '/templates/official.json') return void res.end(copy);
+      res.writeHead(404).end();
+    });
+    await new Promise(done => site.listen(0, '127.0.0.1', done));
+    // GitHub says no commit; its raw files are there.
+    Object.assign(c.env, { OPEN_ARTIFACTS_GITHUB_API: NOBODY, OPEN_ARTIFACTS_GITHUB_GIT: NOBODY, OPEN_ARTIFACTS_OFFICIAL_SITE_URL: `http://127.0.0.1:${site.address().port}` });
+    try {
+      await startDaemon(c);
+      const updated = await cli(c, ['marketplace', 'update', 'open-artifacts']);
+      assert.equal(updated.code, 0, updated.stderr);
+      assert.match(updated.stderr, /note: GitHub did not give the list: .* This is the copy 127\.0\.0\.1:\d+ has\./);
+      const listed = await cli(c, ['marketplace', 'list']);
+      assert.match(listed.stdout, /^open-artifacts \(official\)\t\S+\t2 entries/m);
+      json(await cli(c, ['types', 'install', 'one-pager@open-artifacts', '--yes']));
+      const type = json(await cli(c, ['types', 'list'])).find(t => t.id === 'one-pager');
+      assert.equal(type.installedFrom, `open-artifacts:one-pager@${commit}`);
+      // Read once: from now on a failure keeps this list, and the site is not asked again.
+      const again = await cli(c, ['marketplace', 'update', 'open-artifacts']);
+      assert.notEqual(again.code, 0);
+      assert.match(json(await cli(c, ['types', 'search', 'talk', '--json'])).entries[0].key, /^talk@open-artifacts$/);
+      assert.equal(asked.filter(p => p === '/templates/official.json').length, 1, asked.join('\n'));
+    } finally {
+      await stopDaemon(c);
+      site.closeAllConnections();
+      await new Promise(done => site.close(done));
+    }
+  });
 });
 
 /** A template on `base` at `dir`: its manifest (with `extra`) and its SKILL.md. */
@@ -287,6 +358,15 @@ function writeMarket(dir, { name, title, entries, more = {} }) {
 }
 
 const OFFICIAL_REPO = 'openartifactsai/open-artifacts-templates';
+
+/** Publishes the official marketplace listing `entries`, with its lock (built on the computer `c`); its commit. */
+async function pushOfficial(c, gh, entries) {
+  const dir = path.join(c.root, 'repos', 'official-locked');
+  writeMarket(dir, { name: 'open-artifacts', title: 'Open Artifacts', entries });
+  const built = await cli(c, ['marketplace', 'build', dir]);
+  assert.equal(built.code, 0, built.stdout + built.stderr);
+  return gh.push(OFFICIAL_REPO, dir);
+}
 
 describe('marketplaces on the home page', { skip: browserOff || !findChrome() ? 'no browser (E2E_BROWSER=0 or no Chrome)' : !fs.existsSync(path.join(repoRoot, 'dist', 'daemon', 'home', 'library', 'index.html')) ? 'the home page is not built (npm run build)' : false }, () => {
   const ctx = {};
@@ -354,10 +434,10 @@ describe('marketplaces on the home page', { skip: browserOff || !findChrome() ? 
 
   before(async () => {
     ctx.gh = fakeGitHub();
-    const github = await ctx.gh.listen();
+    ctx.github = await ctx.gh.listen();
     const { agentVariables } = await import('../packages/daemon/src/agent-session.ts');
-    const agents = [...agentVariables([path.join(repoRoot, 'packages', 'daemon', 'harnesses')]).keys()];
-    ctx.c = await computer(tmpDir('marketplaces-page'), agents, github);
+    ctx.agents = [...agentVariables([path.join(repoRoot, 'packages', 'daemon', 'harnesses')]).keys()];
+    ctx.c = await computer(tmpDir('marketplaces-page'), ctx.agents, ctx.github);
     ctx.c.env.OPEN_ARTIFACTS_OFFICIAL_SITE_URL = `http://127.0.0.1:${await freePort()}`;
     const repo = name => path.join(ctx.c.root, 'repos', name);
     // The official marketplace (in the settings by default) and the third parties' repositories.
@@ -703,5 +783,30 @@ describe('marketplaces on the home page', { skip: browserOff || !findChrome() ? 
     }
     const home = await ctx.browser.load(`${ctx.c.state.url}/`, { ready: `!!document.querySelector('[data-testid=home-templates] ${card('one-pager@open-artifacts')}')`, ignore: IGNORE });
     await home.close();
+  });
+
+  it("Templates opened for the first time while GitHub's API answers 429 shows the official templates", T, async () => {
+    const first = await computer(tmpDir('marketplaces-first'), ctx.agents, ctx.github);
+    first.env.OPEN_ARTIFACTS_OFFICIAL_SITE_URL = ctx.c.env.OPEN_ARTIFACTS_OFFICIAL_SITE_URL;
+    const commit = await pushOfficial(first, ctx.gh, [{ slug: 'one-pager', base: 'docs', name: 'One-pager' }, { slug: 'talk', base: 'slides', name: 'Talk' }]);
+    ctx.gh.limit(429);
+    try {
+      await startDaemon(first);
+      const page = await ctx.browser.load(`${first.state.url}/#templates`, { ready: `!!document.querySelector('${card('one-pager@open-artifacts')}')`, ignore: IGNORE });
+      try {
+        assert.equal(await page.evaluate('document.querySelectorAll("[data-gallery-card]").length'), 2);
+        const line = '[data-gallery-market-row=open-artifacts] [data-testid=market-row-line]';
+        assert.ok(await page.waitFor(`!!document.querySelector('${line}')`, 10000));
+        assert.match(await text(page, line), /· 2 templates · read /);
+        assert.notEqual(await page.evaluate(`document.querySelector('${line}').dataset.tone ?? null`), 'danger');
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+      assert.equal(JSON.parse(fs.readFileSync(path.join(first.home, 'marketplaces', 'open-artifacts', 'read.json'), 'utf8')).at, commit);
+    } finally {
+      ctx.gh.limit(null);
+      await stopDaemon(first);
+    }
   });
 });

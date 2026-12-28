@@ -134,7 +134,7 @@ export type StatisticsReason =
   | 'environment'
   /** `CI` is set: continuous integration. */
   | 'ci'
-  /** The marketplaces are read from another address than GitHub's (`OPEN_ARTIFACTS_GITHUB_API`, `_RAW`). */
+  /** The marketplaces are read from another address than GitHub's (`OPEN_ARTIFACTS_GITHUB_API`, `_RAW`, `_GIT`). */
   | 'redirected';
 
 /** Whether anything is sent, and why not. */
@@ -321,6 +321,6 @@ export function statisticsEnvironment(env: Readonly<Record<string, string | unde
   if (env.OPEN_ARTIFACTS_STATISTICS !== undefined && /^\s*(0|false|no|off)\s*$/i.test(env.OPEN_ARTIFACTS_STATISTICS)) return 'environment';
   if (says(env.CI)) return 'ci';
   // Marketplaces read from somewhere else are a test's or a mirror's: what is installed from them is not the official one.
-  if ((env.OPEN_ARTIFACTS_GITHUB_API || env.OPEN_ARTIFACTS_GITHUB_RAW) && !env.OPEN_ARTIFACTS_STATISTICS_ENDPOINT) return 'redirected';
+  if ((env.OPEN_ARTIFACTS_GITHUB_API || env.OPEN_ARTIFACTS_GITHUB_RAW || env.OPEN_ARTIFACTS_GITHUB_GIT) && !env.OPEN_ARTIFACTS_STATISTICS_ENDPOINT) return 'redirected';
   return null;
 }

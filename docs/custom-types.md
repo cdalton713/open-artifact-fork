@@ -618,8 +618,17 @@ How it is read:
 
 - GitHub: the commit its branch or tag names, through GitHub's API, then each file from `raw.githubusercontent.com` at
   that commit. Without a lock, the list of files comes from the API's `git/trees`. A whole archive of the repository is
-  never downloaded. Without signing in GitHub allows about 60 API requests an hour; a refused one says so.
-  `OPEN_ARTIFACTS_GITHUB_API` and `OPEN_ARTIFACTS_GITHUB_RAW` point both elsewhere (tests, a mirror).
+  never downloaded. Without signing in GitHub allows about 60 API requests an hour, shared by everyone on your network.
+  When it refuses to name the commit, the repository's branches and tags on `github.com` do, as git reads them (`git
+  ls-remote`), so a marketplace with a lock is still read, at one commit and with its files checked. One without a lock
+  needs the API for its list of files; a refused request says so. `OPEN_ARTIFACTS_GITHUB_API`,
+  `OPEN_ARTIFACTS_GITHUB_RAW` and `OPEN_ARTIFACTS_GITHUB_GIT` point the three elsewhere (tests, a mirror); with only the
+  first or the second set, `github.com` is not asked.
+- The official marketplace, the first time, when GitHub does not give its list at all: the copy at
+  `https://open-artifacts.ai/templates/official.json`, as new as the website's last update, with a note that says so. It
+  is a list with checksums: pictures and files still come from GitHub, at the commit it names. Once a list was read, a
+  failed read keeps that one. The copy is not asked for when GitHub was pointed elsewhere, or in an app that sets
+  [`sameSourceOnly`](integrating/host-app.md#only-from-the-marketplace-itself).
 - An address: over `https://` only (plain `http://` only from this computer); its entries are relative to it, and an
   entry there installs only when the lock lists its files.
 - A folder: read from disk, given as an absolute path (`marketplace add` makes a relative one absolute).

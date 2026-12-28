@@ -33,6 +33,22 @@ export const OFFICIAL_MARKETPLACE = Object.freeze({
   source: Object.freeze({ source: 'github', repo: 'openartifactsai/open-artifacts-templates', ref: 'main' }) as MarketplaceSource,
 });
 
+/**
+ * Where our website has a copy of the official marketplace's list ({@link OfficialList}), as new as its last deploy: read
+ * the first time, when GitHub does not give the list.
+ */
+export const OFFICIAL_LIST_PATH = '/templates/official.json';
+
+/** The copy: the repository's commit the website was built from, with the index and the lock at that commit. */
+export interface OfficialList {
+  schema: 1;
+  /** `owner/name`, as {@link OFFICIAL_MARKETPLACE} names it. */
+  repo: string;
+  commit: string;
+  index: MarketplaceIndex;
+  lock: MarketplaceLock;
+}
+
 /** Limits on what a marketplace sends: its index and lock, its entries, their words. */
 export const MARKETPLACE_LIMITS = Object.freeze({
   /** The index or the lock file. */

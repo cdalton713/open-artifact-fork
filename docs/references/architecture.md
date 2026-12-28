@@ -2013,7 +2013,12 @@ when its controller is released, another replaces it or the page reloads.
   and `allowedMarketplaces` (`marketplaceAllowed`: exact `marketplaceSourceText`, or a GitHub one without `#ref`). A
   `Place` reads a source: `githubPlace` (`GET {api}/repos/<o>/<r>/commits/<ref>` with `Accept:
   application/vnd.github.sha`, files from `{raw}/<o>/<r>/<commit>/<path>`, `git/trees/<commit>?recursive=1` only when
-  there is no lock; `OPEN_ARTIFACTS_GITHUB_API` / `_RAW`), `urlPlace` (no listing) and `directoryPlace` (realpath
+  there is no lock; when the API fails as `unreachable`, its hourly limit's 403 or 429 included, `githubCommit` takes the
+  commit from `GET {git}/<o>/<r>.git/info/refs?service=git-upload-pack` (`parseGitRefs`), and says the API's failure when
+  that does not settle it; `OPEN_ARTIFACTS_GITHUB_API` / `_RAW` / `_GIT`, the last asked by default only while the other
+  two are GitHub's own; the official marketplace's first read, when GitHub fails as `unreachable` or `timeout`, takes the
+  website's `/templates/official.json` instead: `OFFICIAL_LIST_PATH`, `OfficialList`, `officialCopy`, at
+  `officialSiteUrl()`, never with `sameSourceOnly`), `urlPlace` (no listing) and `directoryPlace` (realpath
   inside, no links). `fetchLimited` is https (or loopback http), `credentials: 'omit'`, manual same-scheme redirects,
   `MARKETPLACE_LIMITS` sizes and `MARKETPLACE_FETCH_MS`. `fetchMarketplace` reads `marketplace.json` (else
   `.open-artifacts/marketplace.json`) and the lock beside it; entries come from the lock, else each manifest is read;

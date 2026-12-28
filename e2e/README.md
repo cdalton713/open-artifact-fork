@@ -63,9 +63,10 @@ The real mouse (`page.click`, `clickTimes`, `rightClick`, `hover`, `dragMouse`, 
 No suite reaches the real GitHub. A daemon's settings name the official marketplace by default, and its home page
 reads it to show the official templates on the Templates shelf under the new tiles, so `lib/target.mjs` points
 `OPEN_ARTIFACTS_GITHUB_API` and `OPEN_ARTIFACTS_GITHUB_RAW` at a port nobody listens on unless they are set: the read
-fails at once and no official template is shown. A suite that needs a marketplace on GitHub starts `lib/fake-github.mjs` (a branch's commit, the commit's
-tree, a file at the commit, answered from folders; `push(repo, dir)` publishes one, `slow(repo, ms)` makes its commit
-answer late) and points them at it.
+fails at once and no official template is shown (with either set, a daemon does not ask `github.com` for a branch's
+commit either, unless `OPEN_ARTIFACTS_GITHUB_GIT` says where). A suite that needs a marketplace on GitHub starts `lib/fake-github.mjs` (a branch's commit, the commit's
+tree, a file at the commit, the branches as git lists them, answered from folders; `push(repo, dir)` publishes one,
+`slow(repo, ms)` makes its commit answer late, `limit(status)` makes its API refuse) and points them at it.
 
 `lib/fake-send-services.mjs` has fakes of the three services a doc is sent to (WeChat Official Account, Feishu, Google
 Docs with Drive), on `127.0.0.1`: what each was asked and keeps, and `fail`, `drop` and `hold` for the next request at an
@@ -2046,11 +2047,13 @@ suite becomes a source and the first dialog has none.
 
 **Marketplaces from the command line** (`marketplaces.test.mjs`, no browser)
 
-- A daemon from source with its own home; `OPEN_ARTIFACTS_GITHUB_API` and `OPEN_ARTIFACTS_GITHUB_RAW` point at a local stand-in for GitHub (`lib/fake-github.mjs`), so the real one (and the official marketplace) is never read.
+- A daemon from source with its own home; `OPEN_ARTIFACTS_GITHUB_API`, `OPEN_ARTIFACTS_GITHUB_RAW` and `OPEN_ARTIFACTS_GITHUB_GIT` point at a local stand-in for GitHub (`lib/fake-github.mjs`), so the real one is never read.
 - A folder marketplace with two entries: `marketplace build` writes its lock (each file's sha256) and `--check` passes. `marketplace add` inside an agent session is refused; from the person's terminal it adds it (named by its index), and `marketplace list` shows it beside the official one, not read yet. `types search` finds the entry (`new`); `types install memo@team --yes` installs it, and `types list` and `types.json` name the marketplace and the digest.
 - The entry changes (a site added, a line in SKILL.md, 1.1.0): `--check` exits 1 naming it, `marketplace build` writes the lock again, `marketplace update` reads it, `types search` says `update`. `types update` without `--yes` shows the marketplace line and the changes (capabilities unchanged, the site added, the new SKILL.md line) and installs nothing; with `--yes` it installs 1.1.0, and the entry is `installed`.
 - quickstart for an intent that is exactly one of the other entry's intents (it is not installed) has no recommendation and names it under `available`, with the note that the agent cannot install it.
 - `marketplace add acme/kits` against the stand-in, with no lock: the commit through the API, the files listed with `git/trees`, each read from raw at that commit, never an archive of the repository, with no cookie or credentials. `types install zine@acme --yes` records `acme:zine@<commit>`; `marketplace remove acme` keeps the type it installed.
+- GitHub's API answers 403 (its hourly limit) and the official marketplace was never read here: `marketplace update open-artifacts` lists its two templates at the commit git's list of branches names, with its index and lock read from raw at that commit, and `types install one-pager@open-artifacts --yes` installs one.
+- Another computer that never read it, with GitHub's API and list of branches out of reach: `marketplace update open-artifacts` reads the copy a stand-in for our website has at `/templates/official.json` and notes it, `types install` checks the files from raw against its lock, and a second update, which fails, keeps the list without asking the site again.
 
 **Marketplaces on the home page** (`marketplaces.test.mjs`, Chrome only)
 
@@ -2063,6 +2066,7 @@ suite becomes a source and the first dialog has none.
 - 600 px wide: nothing scrolls sideways; the chips, the rows' buttons and the add dialog's fields and buttons stay in sight.
 - A page in Chinese: chips 全部, 官方, 已安装; the search's 搜索模板：翻译、周报、幻灯片…; 第三方; 用仓库地址添加市场. `ann/posters` reads as 添加模板市场 with 发布者自称 Ann · ann/posters · 默认分支，提交 <7>, 海报 基于设计 · 不联网 and 安装时写 poster@posters。…; `acme/internal-kit` says 读不到 acme/internal-kit：…在「设置 → 类型」里安装。; `jim/awesome-templates` says 已经添加过这个市场，名字是 awesome，有 2 个模板。去看看.
 - A new template in the official repository: with its list read 23 hours ago (`state.json`, `read.json`), opening Templates shows the old list and asks GitHub nothing; read 25 hours ago, the new card appears by itself after one request. Another one then appears on the Refresh button by the search (`gallery-refresh`). With the repository's `marketplace.json` broken and the list old again, the official row says the read failed, the cards read before stay, and the home page's shelf still lists the official templates.
+- Another computer opens Templates for the first time while GitHub's API answers 429: the official marketplace's two cards are there, and its row says when it was read, not a failure.
 - `OA_E2E_SHOTS=<folder>`: Templates with the official marketplace, the preview, the added marketplace, each failure, the slow read, the narrow page and dialog, and the Chinese page, preview and added note go there.
 
 **How an agent finds templates** (`packages/daemon/test/template-discovery-e2e.test.ts`, in `npm test`)

@@ -161,6 +161,7 @@ describe('statistics: where, and what turns them off', () => {
     assert.equal(statisticsEnvironment({ CI: 'false' }), null);
     assert.equal(statisticsEnvironment({ OPEN_ARTIFACTS_GITHUB_API: 'http://127.0.0.1:9' }), 'redirected');
     assert.equal(statisticsEnvironment({ OPEN_ARTIFACTS_GITHUB_RAW: 'http://127.0.0.1:9' }), 'redirected');
+    assert.equal(statisticsEnvironment({ OPEN_ARTIFACTS_GITHUB_GIT: 'http://127.0.0.1:9' }), 'redirected');
     assert.equal(statisticsEnvironment({ OPEN_ARTIFACTS_GITHUB_API: 'http://127.0.0.1:9', OPEN_ARTIFACTS_STATISTICS_ENDPOINT: 'http://127.0.0.1:8788' }), null);
     // A server of its own does not lift the person's no.
     assert.equal(statisticsEnvironment({ DO_NOT_TRACK: '1', OPEN_ARTIFACTS_STATISTICS_ENDPOINT: 'http://127.0.0.1:8788' }), 'do_not_track');

@@ -113,9 +113,10 @@ one source sets `sameSourceOnly: true`. Then, for every marketplace of the home:
 
 - only entries with a relative path (`"source": "./types/brief"`) are offered. Others are refused with the reason, and
   nothing of theirs is fetched: not their manifest, not their pictures, not their package.
-- an answer that redirects to another origin is not followed. GitHub's API and its raw files are the source of a
-  marketplace on GitHub.
-- the public install counts of the official marketplace are not asked for, as they come from our website.
+- an answer that redirects to another origin is not followed. GitHub's API, its raw files and, when the API
+  refuses, the repository's list of branches on `github.com` are the source of a marketplace on GitHub.
+- the public install counts of the official marketplace are not asked for, as they come from our website. Nor is our
+  website's copy of its list, which is otherwise read the first time when GitHub does not give the list.
 
 What is installed already stays. The limit is about marketplaces: to also stop a file or an address the person gives, set
 `userAdded: false`.
