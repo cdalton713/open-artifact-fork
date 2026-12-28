@@ -2441,33 +2441,33 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         if (isAnonymousViewer(who)) return sendJson(res, 200, { ok: true });
         peerViewers.set(`${artifact.id}\0${body.client}`, who.id);
         if (artifact.clients.has(body.client)) artifact.usedAt.set(body.client, Date.now());
-        const peer = { ...(artifact.peers.get(body.client) ?? { id: body.client, kind: 'person' as const, state: {} }), name: who.name };
+        const known = artifact.peers.get(body.client);
+        const peer = { ...(known ?? { id: body.client, kind: 'person' as const, state: {} }), name: who.name };
         const state = { ...peer.state };
         for (const [key, value] of Object.entries(body.patch)) {
           if (value === null) delete state[key];
           else state[key] = value;
         }
-        if ('viewContext' in body.patch) {
-          const context = body.patch.viewContext === null ? null : TYPES[artifact.type].validateContext(body.patch.viewContext);
+        const tellsContext = 'viewContext' in body.patch;
+        const context = !tellsContext || body.patch.viewContext === null ? null : TYPES[artifact.type].validateContext(body.patch.viewContext);
+        if (tellsContext) {
           if (context === null) delete state.viewContext;
           else state.viewContext = context;
-          // The agent's `context` is what the owner has on screen, not a guest.
-          if (who.role === 'owner') {
-            const at = new Date().toISOString();
-            await writeAtomic(agentPaths(artifact.root).viewContext, `${JSON.stringify({ at, client: body.client, context }, null, 2)}\n`);
-            // Adapters hear of it (throttled by the daemon); best effort, and only a daemon's API has it.
-            const reporter = daemon as { context?: (id: string, at: string) => Promise<unknown> } | null;
-            if (typeof reporter?.context === 'function') void reporter.context(artifact.id, at).catch(() => undefined);
-          }
         }
-        // Writing agent context may have overlapped a newer position from the same page.
-        if (artifact.type === 'data') {
-          const current = artifact.peers.get(body.client);
-          if (current && !('data' in body.patch) && current.name === who.name) return sendJson(res, 200, { ok: true });
-          const position = dataPeerState(who.id, canEdit(who.role), current?.state ?? {}, body.patch);
-          artifact.peers.set(body.client, { ...peer, state: position });
-        } else artifact.peers.set(body.client, { ...peer, state });
-        emit(artifact, 'peers', peerList(artifact));
+        // Kept and told before anything is waited for: this page's next message can come while its context is being written,
+        // and what was read above must not go back over it. A dashboard's peers see its position only.
+        if (artifact.type !== 'data' || !known || 'data' in body.patch || known.name !== who.name) {
+          artifact.peers.set(body.client, { ...peer, state: artifact.type === 'data' ? dataPeerState(who.id, canEdit(who.role), peer.state, body.patch) : state });
+          emit(artifact, 'peers', peerList(artifact));
+        }
+        // The agent's `context` is what the owner has on screen, not a guest.
+        if (tellsContext && who.role === 'owner') {
+          const at = new Date().toISOString();
+          await writeAtomic(agentPaths(artifact.root).viewContext, `${JSON.stringify({ at, client: body.client, context }, null, 2)}\n`);
+          // Adapters hear of it (throttled by the daemon); best effort, and only a daemon's API has it.
+          const reporter = daemon as { context?: (id: string, at: string) => Promise<unknown> } | null;
+          if (typeof reporter?.context === 'function') void reporter.context(artifact.id, at).catch(() => undefined);
+        }
         return sendJson(res, 200, { ok: true });
       }
 

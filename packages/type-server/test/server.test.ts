@@ -457,6 +457,42 @@ describe('type server', () => {
     assert.deepEqual(saved.context, context);
   });
 
+  it('keeps the place a page tells while its view context is still being written', async ({ mock }) => {
+    const tell = (patch: Record<string, unknown>): Promise<Response> =>
+      fetch(new URL('_api/presence', page), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: 'mover', patch }) });
+    const state = async (): Promise<unknown> => {
+      const { peers } = (await (await fetch(new URL('_api/peers', page))).json()) as { peers: { id: string; state: unknown }[] };
+      return peers.find((peer) => peer.id === 'mover')?.state;
+    };
+    const context = { mode: 'canvas', page: null, visibleArtboards: ['A.dc.html'], selectedArtboards: [], dirty: false, selected: [] };
+    await tell({ design: { at: 'before' } });
+    const write = fs.writeFile;
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const reached = new Promise<void>((resolve) => {
+      mock.method(fs, 'writeFile', async (...args: Parameters<typeof write>) => {
+        if (String(args[0]).includes('view-context.json')) {
+          resolve();
+          await held;
+        }
+        return write(...args);
+      });
+    });
+    syncBuiltinESMExports();
+    try {
+      const slow = tell({ viewContext: context });
+      await reached;
+      assert.equal((await tell({ design: { at: 'after' } })).status, 200);
+      release();
+      assert.equal((await slow).status, 200);
+      assert.deepEqual(await state(), { design: { at: 'after' }, viewContext: context });
+    } finally {
+      release();
+      mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+
   it('guards the daemon routes with the bearer secret', async () => {
     assert.equal((await fetch(new URL('/__open-artifacts/health', page))).status, 401);
     const health = await fetch(new URL('/__open-artifacts/health', page), { headers: { authorization: `Bearer ${secret}` } });

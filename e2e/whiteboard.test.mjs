@@ -35,13 +35,22 @@ const webCardHref = 'https://example.org/diagram';
 const localArtifactHref = 'open-artifacts://artifact/art_0123456789';
 
 describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
-  let run, root, url, browser;
+  let run, root, start, url, browser;
+  /**
+   * A folder with the board as it was before any case. Never a copy of `root`: the last save of the case before can still
+   * be going into it, and copying a folder fails when a file in it gets its name meanwhile.
+   */
+  const boardCopy = (label) => {
+    const folder = tmpDir(label);
+    fs.cpSync(start, folder, { recursive: true });
+    return folder;
+  };
 
   before(async () => {
     const { dir } = install(typePath('whiteboard'));
     const home = tmpDir('whiteboard-home');
     run = cli(dir, { HOME: home, OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('whiteboard-state') });
-    root = tmpDir('whiteboard-board');
+    start = tmpDir('whiteboard-start');
     const elements = {
       table1: { type: 'table', x: 0, y: 0, head: true, color: 'white', cols: { c1: { at: 1 }, c2: { at: 2 } },
         rows: { r1: { at: 1, c1: 'First', c2: 'Second' }, r2: { at: 2, c1: 'A', c2: 'B' } } },
@@ -54,14 +63,15 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       plain: { type: 'text', x: 350, y: 300, size: 'large', text: '**上线日 周二**' },
       resizeCard: { type: 'shape', kind: 'rounded', x: 0, y: 345, w: 260, h: 150, color: 'yellow', size: 'body', text: '**上线日 周二**\n保留发布说明和检查项' },
     };
-    for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(root, sub), { recursive: true });
-    fs.writeFileSync(path.join(root, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Editable diagram', order: Object.keys(elements) }));
-    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(root, 'db/elements', id + '.json'), JSON.stringify(el));
-    fs.writeFileSync(path.join(root, '_blobs', pictureId), bytes);
-    fs.writeFileSync(path.join(root, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'diagram.png', contentType: 'image/png', bytes: bytes.length }));
+    for (const sub of ['db/elements', 'db/board', '_blobs']) fs.mkdirSync(path.join(start, sub), { recursive: true });
+    fs.writeFileSync(path.join(start, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Editable diagram', order: Object.keys(elements) }));
+    for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(start, 'db/elements', id + '.json'), JSON.stringify(el));
+    fs.writeFileSync(path.join(start, '_blobs', pictureId), bytes);
+    fs.writeFileSync(path.join(start, '_blobs', pictureId + '.json'), JSON.stringify({ name: 'diagram.png', contentType: 'image/png', bytes: bytes.length }));
     const movie = fs.readFileSync(path.join(fixtures, 'whiteboard/blue.webm'));
-    fs.writeFileSync(path.join(root, '_blobs', videoId), movie);
-    fs.writeFileSync(path.join(root, '_blobs', videoId + '.json'), JSON.stringify({ name: 'blue.webm', contentType: 'video/webm', bytes: movie.length }));
+    fs.writeFileSync(path.join(start, '_blobs', videoId), movie);
+    fs.writeFileSync(path.join(start, '_blobs', videoId + '.json'), JSON.stringify({ name: 'blue.webm', contentType: 'video/webm', bytes: movie.length }));
+    root = boardCopy('whiteboard-board');
     ({ url } = await run.json(['open', root, '--type', 'whiteboard', '--json']));
     if (!noBrowser) browser = await launch({ width: 1200, height: 800 });
   });
@@ -252,8 +262,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   });
 
   it('undoes a drag with repeated positions and a pause in one step', { skip: noBrowser }, async () => {
-    const dragRoot = tmpDir('whiteboard-drag-undo');
-    for (const folder of ['db', '_blobs']) fs.cpSync(path.join(root, folder), path.join(dragRoot, folder), { recursive: true });
+    const dragRoot = boardCopy('whiteboard-drag-undo');
     const { url: dragUrl } = await run.json(['open', dragRoot, '--type', 'whiteboard', '--json']);
     const p = await browser.load(dragUrl, { ready });
     try {
@@ -311,8 +320,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
   });
 
   it('follows the agent to new work, stops on Escape, and counts what lands out of view', { skip: noBrowser }, async () => {
-    const followRoot = tmpDir('whiteboard-follow');
-    for (const folder of ['db', '_blobs']) fs.cpSync(path.join(root, folder), path.join(followRoot, folder), { recursive: true });
+    const followRoot = boardCopy('whiteboard-follow');
     const { url: followUrl } = await run.json(['open', followRoot, '--type', 'whiteboard', '--json']);
     const p = await browser.load(followUrl, { ready });
     const note = (id, x, y) => ({ op: 'set', path: `elements/${id}`, data: { type: 'note', x, y, w: 200, text: id, color: 'yellow', by: 'agent' } });
@@ -656,8 +664,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       Object.assign(process.env, env);
       const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
       daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, browse: null, builtinTypesDir: path.dirname(typePath('whiteboard')) });
-      shellRoot = tmpDir('whiteboard-shell-board');
-      for (const folder of ['db', '_blobs']) fs.cpSync(path.join(root, folder), path.join(shellRoot, folder), { recursive: true });
+      shellRoot = boardCopy('whiteboard-shell-board');
       const board = daemon.store.create({ root: shellRoot, type: 'whiteboard', title: 'Editable diagram' });
       shellUrl = daemon.viewUrl(board.id);
     });
@@ -7060,8 +7067,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
     });
 
     it('keeps an export the host could not save in Export ready, and saves it from there', { timeout: 60000 }, async () => {
-      const boardRoot = tmpDir('whiteboard-delivery-board');
-      for (const folder of ['db', '_blobs']) fs.cpSync(path.join(root, folder), path.join(boardRoot, folder), { recursive: true });
+      const boardRoot = boardCopy('whiteboard-delivery-board');
       const board = daemon.store.create({ root: boardRoot, type: 'whiteboard', title: 'Launch plan' });
       // A file where the downloads folder should be: the host's save fails.
       fs.rmSync(downloads, { recursive: true, force: true });
@@ -8543,12 +8549,18 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       return p;
     };
 
+    /** A folder with the board as it was before any case: a copy of the one being served fails when a save is under way. */
+    const newBoard = (label) => {
+      const folder = tmpDir(label);
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(folder, sub), { recursive: true });
+      fs.writeFileSync(path.join(folder, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Entry', order: Object.keys(items) }));
+      fs.writeFileSync(path.join(folder, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } }));
+      for (const [id, item] of Object.entries(items)) fs.writeFileSync(path.join(folder, 'db/elements', id + '.json'), JSON.stringify(item));
+      return folder;
+    };
+
     before(async () => {
-      board = tmpDir('whiteboard-polish-entry');
-      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
-      fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Entry', order: Object.keys(items) }));
-      fs.writeFileSync(path.join(board, 'db/board/pages.json'), JSON.stringify({ pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } }));
-      for (const [id, item] of Object.entries(items)) fs.writeFileSync(path.join(elementsDir(), id + '.json'), JSON.stringify(item));
+      board = newBoard('whiteboard-polish-entry');
       ({ url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']));
     });
     after(() => run.run(['stop', board]));
@@ -8752,8 +8764,7 @@ describe('whiteboard', { skip: skipFor('whiteboard') }, () => {
       try {
         const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
         daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, browse: null, builtinTypesDir: path.dirname(typePath('whiteboard')) });
-        const shellRoot = tmpDir('whiteboard-polish-pins-board');
-        fs.cpSync(path.join(board, 'db'), path.join(shellRoot, 'db'), { recursive: true });
+        const shellRoot = newBoard('whiteboard-polish-pins-board');
         const artifact = daemon.store.create({ root: shellRoot, type: 'whiteboard', title: 'Pins' });
         p = await browser.load(daemon.viewUrl(artifact.id), { ready });
         assert.ok(await p.waitFor(`!!document.querySelector('.wb-elements [data-wb-id="n3"]')`, 15000), 'the framed board does not draw');

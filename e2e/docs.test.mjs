@@ -2142,8 +2142,12 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await page.press('End');
       await page.type(' Firm and final.');
       assert.ok(await until(async () => /Firm and final/.test(await onDisk()), 8000), `not suggested: ${await onDisk()}`);
-      // Another page takes " and final" out of the words the person suggested.
+      // Another page takes " and final" out of the words the person suggested. It shows the person's caret at their end:
+      // the server once put an earlier place back, and the caret stayed inside the words, which it cuts in two.
       const other = await browser.load(url, { ready: `document.querySelector('.doc-text ins[data-suggest-id]')`, ignore: [/\/favicon\.ico$/] });
+      const written = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('The budget'))?.innerHTML`;
+      assert.ok(await other.waitFor(`(ins => ins?.textContent === ' Firm and final.' && ins.nextElementSibling?.matches('.doc-peer-caret'))(document.querySelector('.doc-text ins[data-suggest-id]'))`, 5000),
+        `the person's caret is not at the end of their words: ${(await other.evaluateAll(written)).find(Boolean)}`);
       assert.ok((await other.evaluateAll(`(() => {
         const ins = document.querySelector('.doc-text ins[data-suggest-id]');
         const text = ins && document.createTreeWalker(ins, NodeFilter.SHOW_TEXT).nextNode();

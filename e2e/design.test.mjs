@@ -10671,7 +10671,12 @@ renderVals() {`)
           };
         })()` });
         await page.cdp('Page.reload', {ignoreCache:true});
-        assert.ok(await page.waitFor(`window.mockReady && document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument?.querySelector('p')`, 6000));
+        // The artboard shows a moment before the canvas has fitted its view, which puts it in the middle: a click where the
+        // paragraph was until then picks something else.
+        assert.ok(await page.waitFor(`window.mockReady && (frame => {
+          const box = frame?.getBoundingClientRect();
+          return !!frame?.contentDocument?.querySelector('p') && Math.abs(box.left + box.width / 2 - innerWidth / 2) < 2;
+        })(document.querySelector('iframe[data-board="Main.dc.html"]'))`, 6000), 'the canvas did not fit its view');
         await page.click(...await elementAt(page, 'p'));
         await openElementTweaks(page);
         await clickOn(page, `document.querySelector('[data-tweak-offer="Extrude"]')`, 'select a tweak');
