@@ -157,8 +157,16 @@ const OUTER = port => `<!doctype html><title>outer</title><body style="margin:0"
   // A small overlay that slides down as it shows (a menu opening): where it is when measured is not where it stays.
   window.slide = () => {
     const d = document.createElement('div'); d.id = 'over'; d.style.cssText = 'position:fixed;left:200px;top:100px;width:40px;height:40px;background:#c96442;z-index:9'; document.body.append(d);
-    d.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(160px)' }], { duration: 80, fill: 'forwards' });
     const box = d.getBoundingClientRect();
+    // It starts to move when the harness looks for what is at the point: later than it was measured, however busy the
+    // computer is, and never so late that it has left the point before the look.
+    const look = document.elementFromPoint;
+    document.elementFromPoint = (x, y) => {
+      delete document.elementFromPoint;
+      const hit = look.call(document, x, y);
+      d.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(160px)' }], { duration: 80, fill: 'forwards' });
+      return hit;
+    };
     return [box.x + box.width / 2, box.y + box.height / 2];
   };
 </script></body>`;

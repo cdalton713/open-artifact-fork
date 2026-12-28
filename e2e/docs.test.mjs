@@ -1966,8 +1966,14 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       // Undo takes back the bold, then brings their suggestions back one at a time.
       await page.press('z', mod);
       assert.ok(await until(async () => (await openIds()).length === 0, 8000), `the bold was not withdrawn: ${await openIds()}`);
-      await page.press('z', mod);
+      // The file has each step a moment before the page is done with it, and the page passes over an undo until then.
+      // One it takes changes the notice at once; one it passed over is pressed again, as a person would.
+      assert.ok(await until(async () => {
+        await page.press('z', mod);
+        return page.waitFor(`/^Undoing|is back/.test(${notice})`, 1000);
+      }, 8000), `the page took no second undo: ${await notices()}`);
       assert.ok(await until(async () => (await openIds()).length === 1, 8000), `one did not come back: ${await openIds()}`);
+      assert.ok(await page.waitFor(`(${notice}).includes('1 suggestion is back')`, 8000), `the page does not say that one is back: ${await notices()}`);
       await page.press('z', mod);
       assert.ok(await until(async () => (await openIds()).join() === 'sg_pat_one,sg_pat_two', 8000), `both did not come back: ${await openIds()}`);
       assert.deepEqual(page.problems, []);
@@ -2073,6 +2079,8 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.doesNotMatch(await onDisk(), /Bring a hat/);
       assert.deepEqual((await other.evaluateAll(kept)).flat(), [], 'the other page keeps nothing');
 
+      // Behind the other page, each move of the mouse takes Chrome five seconds: a tab that is not shown draws nothing.
+      await page.cdp('Page.bringToFront');
       await clickInEditor(page, `document.querySelector('[data-testid="kept-words-delete"]')`);
       await clickInEditor(page, `[...document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button')].find(button => button.textContent.trim() === 'Delete text')`);
       assert.ok(await until(async () => (await page.evaluateAll(kept)).every(list => !list?.length), 5000), 'still kept');
@@ -2664,8 +2672,13 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await page.cdp('Input.insertText', { text: 'Review hours by team' });
       await page.press('Enter');
       assert.ok(await page.waitFor(`${title}?.textContent === 'Review hours by team'`, 8000));
-      const read = await ctx.cli.json(['read', root, JSON.stringify({ engine: 'widget', ref: { object: 'node', id: hours } }), '--json']);
-      assert.equal(read.visual.definition.title, 'Review hours by team');
+      // The page shows the new title before it is saved.
+      let savedTitle;
+      await until(async () => {
+        const read = await ctx.cli.json(['read', root, JSON.stringify({ engine: 'widget', ref: { object: 'node', id: hours } }), '--json']);
+        return (savedTitle = read.visual.definition.title) !== 'Review hours';
+      }, 8000);
+      assert.equal(savedTitle, 'Review hours by team');
       const svg = '<svg viewBox="0 0 360 90" role="img" aria-label="Process"><text data-text-id="stage" x="20" y="35">Read it first</text></svg>';
       const request = [widget('process', tab, { svg }), {
         verb: 'update', ref: { object: 'node', id: tab }, payload: { suggest: true, ops: [

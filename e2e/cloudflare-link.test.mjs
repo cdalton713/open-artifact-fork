@@ -48,6 +48,9 @@ const IGNORE = [/favicon\.ico/];
 const DRAWN = "location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0";
 const MiB = 1024 * 1024;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Every request on a connection of its own. Reading the database (`d1`) holds this process up for seconds; a server
+// closes a kept connection meanwhile, and the next request on it failed with ECONNRESET.
+const fetch = (url, init = {}) => globalThis.fetch(url, { ...init, headers: { connection: 'close', ...init.headers } });
 
 function skip() {
   const missing = wranglerMissing();
@@ -221,17 +224,7 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     await approve.close();
     const ownerId = d1(ctx.state, 'SELECT user_id FROM agent_tokens ORDER BY created_at DESC LIMIT 1')[0]?.user_id;
     assert.ok(ownerId);
-    // `null` once in a while: reading the database holds this process up (`d1`), and a kept connection that the server
-    // closed meanwhile is only noticed when it is used.
-    const hub = async () => {
-      try {
-        return (await (await asOwner('/__open-artifacts/stats')).json()).hub;
-      } catch (error) {
-        if (error.cause?.code !== 'ECONNRESET') throw error;
-        console.log('hub: a kept connection had been closed');
-        return null;
-      }
-    };
+    const hub = async () => (await (await asOwner('/__open-artifacts/stats')).json()).hub;
 
     // 2. A local whiteboard folder (the sample, renamed) and a new local doc, published.
     const folder = path.join(agent.workspace, 'linked-board');
