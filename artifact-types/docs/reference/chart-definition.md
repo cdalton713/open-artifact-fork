@@ -39,6 +39,7 @@ Start with the decision the reader has to make. Give the finding in the title (4
 
 - `axes.x` is an array containing a single axis with a `column`. Use `type` of `band` for categories, `time` for ISO calendar dates or timestamps with a time zone, `linear` for a number, or `log` for positive values. On a time scale, `period` reserves a slot even when the row is missing. Use `hour`, `day`, `week`, `month`, `quarter` or `year` with consistent period starts. An x axis can take a `title` or `"side":"before"`.
 - `axes.y` defaults to one linear scale. A scale may also have `type` of `log` for points or lines, a `title`, a `format` and numeric `min` or `max` limits that cover all values. For two scales, name each, use distinct formats, give the second one `"side":"after"` and assign its marks `"axis":1`.
+- A linear axis without limits ends on round values just past the data and has its ticks at round steps, no finer than its `format` can show. Leave `min` and `max` out for that. A limit you set is kept exactly: with one, the ticks stay round and the other end reaches out to one of them; with both, four equal steps divide the range, so choose limits that divide well (0 and 60000, not 0 and 55300). The second scale takes as many steps as the first, on the same grid lines, where its limits allow. A log scale runs from the smallest value to the largest.
 - Each of the 1–8 `marks` takes a `type` and a `y` column. An optional `source` picks another set of rows with the same x column. Use `title` for a series name, or a split when a column supplies those names.
 
 | Mark | Use |
@@ -52,6 +53,8 @@ Start with the decision the reader has to make. Give the finding in the title (4
 A split has the form `{"by":"region"}`. Use `group` for side-by-side bars or separate series, `stack` to accumulate a bar or area series by sign, or `hatch` on bars. Pattern splits support up to three values. A categorical axis or split follows input order unless you supply `"order":{"kind":"natural"}` or `"order":{"kind":"list","values":["East","West"]}`. List every category in an explicit order. Values missing from the rows still get a slot.
 
 Put `"columns":[{"by":"office"}]` on a chart for a panel per office, and `wrap` for the number of panels per line (1–6). The y range is shared unless a scale has `"free":true`, which precludes explicit limits. For long category labels, use `"orient":"horizontal"` with a single panel of bars or points over a band axis.
+
+Series names form a legend above the plot, which wraps to more lines. Text is cut with … where it has no room: a category name beside a horizontal chart after about 16 Latin letters or 8 Chinese, Japanese or Korean characters. Write names as they are, with no spaces added to hold them apart.
 
 ## Readouts and context
 

@@ -2468,6 +2468,77 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
     }
   });
 
+  it('a chart in Chinese keeps its legend names apart, its ticks round and the words of a bubble off it', T, async () => {
+    const root = path.join(tmpDir('docs-chart-words'), 'charts');
+    const months = ['一月', '二月', '三月', '四月', '五月', '六月'];
+    const x = [{ type: 'band', column: 'month' }];
+    const visual = (definition, data) => ({ definition: { kind: 'chart', source: 'rows', ...definition }, sources: { rows: { kind: 'data', data } } });
+    const visuals = {
+      plans: visual(
+        { title: '各版本收入', axes: { x, y: [{ title: '收入（元）', format: { kind: 'number', spec: '~s' } }] }, marks: [{ type: 'bar', y: 'income', stack: { by: 'plan' } }] },
+        months.flatMap((month, i) => [['个人版', 8000 + i * 1500], ['团队版', 12000 + i * 2400], ['企业版', 9000 + i * 1360]].map(([plan, income]) => ({ month, plan, income }))),
+      ),
+      rates: visual(
+        {
+          title: '注册数与付费转化率',
+          axes: { x, y: [{ title: '注册数', format: { kind: 'number', spec: ',d' } }, { side: 'after', title: '付费转化率', format: { kind: 'number', spec: '.1%' } }] },
+          marks: [{ type: 'bar', y: 'signups', title: '注册数（左轴）' }, { type: 'line', y: 'rate', axis: 1, title: '付费转化率（右轴）' }],
+        },
+        months.map((month, i) => ({ month, signups: 900 + i * 186, rate: 0.032 + i * 0.0043 })),
+      ),
+      channels: visual(
+        { title: '渠道效率', axes: { x: [{ type: 'linear', column: 'cost', title: '获客成本（元）' }] }, marks: [{ type: 'point', y: 'kept', size: 'users', labels: [{ kind: 'column', column: 'name' }] }] },
+        [['搜索广告', 42, 31, 5200], ['口碑推荐', 12, 52, 8600], ['线下活动', 78, 47, 900]].map(([name, cost, kept, users]) => ({ name, cost, kept, users })),
+      ),
+    };
+    const ids = Object.keys(visuals);
+    await ctx.cli.json(['create', root, JSON.stringify({
+      name: 'Charts',
+      batch: ids.map(id => ({ verb: 'create', object: 'node', engine: 'widget', $lid: id, payload: { parent: { object: 'file', id: '$lid:f' }, visual: visuals[id] } })),
+      doc: { markdown: ['# 图表', ...ids.map(id => `<?oa block ${id}?>`)].join('\n\n'), blocks: Object.fromEntries(ids.map(id => [id, { type: 'embed', ref: `node/$lid:${id}` }])) },
+    })]);
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch();
+    // Each chart as it is drawn: its legend, the numbers up its sides, and its bubbles with their names. Boxes are the
+    // letters' own, as this computer's fonts set them.
+    const drawn = `(() => {
+      const box = element => { const { left, right, top, bottom } = element.getBoundingClientRect(); return { left, right, top, bottom }; };
+      const charts = [...document.querySelectorAll('.doc-embed svg')];
+      if (charts.length !== ${ids.length}) return null;
+      return charts.map(svg => {
+        const texts = [...svg.querySelectorAll('text')];
+        const side = x => texts.filter(text => text.getAttribute('x') === x && text.getAttribute('font-size') === '12');
+        return {
+          legend: [...svg.querySelectorAll('rect[width="10"][height="10"]')].map(swatch => ({ words: swatch.nextElementSibling.textContent, swatch: box(swatch), text: box(swatch.nextElementSibling) })),
+          left: side('61').map(text => text.textContent),
+          right: side('702').map(text => text.textContent),
+          rows: side('702').map((text, i) => Math.round(box(text).top - box(side('61')[i]).top)),
+          bubbles: [...svg.querySelectorAll('circle:has(+ text)')].map(circle => ({ circle: box(circle), name: box(circle.nextElementSibling), words: circle.nextElementSibling.textContent })),
+        };
+      });
+    })()`;
+    try {
+      const page = await browser.load(url, { ready: `document.querySelectorAll('.doc-embed svg').length === ${ids.length}`, ignore: [/\/favicon\.ico$/] });
+      let charts = null;
+      assert.ok(await until(async () => (charts = await inEditor(page, drawn))?.every(chart => chart.left.length), 5000), 'the charts are not drawn');
+      const [plans, rates, channels] = charts;
+      assert.deepEqual(plans.legend.map(entry => entry.words), ['个人版', '团队版', '企业版']);
+      assert.deepEqual(rates.legend.map(entry => entry.words), ['注册数（左轴）', '付费转化率（右轴）']);
+      for (const { legend } of [plans, rates])
+        legend.slice(1).forEach((next, i) => assert.ok(legend[i].text.right + 4 < next.swatch.left, `${legend[i].words} runs into ${next.words}: ${JSON.stringify(legend)}`));
+      assert.deepEqual(plans.left, ['0', '10k', '20k', '30k', '40k', '50k', '60k']);
+      assert.deepEqual(rates.left, ['0', '500', '1,000', '1,500', '2,000']);
+      assert.deepEqual(rates.right, ['3.0%', '3.6%', '4.2%', '4.8%', '5.4%']);
+      assert.deepEqual(rates.rows, [0, 0, 0, 0, 0], 'the right axis is off the grid of the left one');
+      assert.deepEqual(channels.bubbles.map(bubble => bubble.words).sort(), ['口碑推荐', '搜索广告', '线下活动'].sort());
+      for (const { circle, name, words } of channels.bubbles) assert.ok(name.bottom <= circle.top + 0.5, `${words} lies on its bubble: ${JSON.stringify({ circle, name })}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+  });
+
   it('saves the final chart drag, excludes its caption from height and retains both dimensions on reload', T, async () => {
     const root = path.join(tmpDir('docs-chart-resize'), 'report');
     const chart = {

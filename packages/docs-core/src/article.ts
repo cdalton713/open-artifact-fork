@@ -51,6 +51,7 @@ import { footnotesForPrint, noteKeyOf } from './footnotes.ts';
 import { hostedVideoOf, UNTITLED_VIDEO } from './hosted-video.ts';
 import { type Atom, type Block, type Inline, isAtom, type Marks, walk } from './model.ts';
 import { DEVICE_FONTS, type DocFont, fontKindOf, isDeviceFont, isDocFont, isFontSize, lightTextOn, luminanceOf, storedBlockStyle } from './styles.ts';
+import { textWidth } from './text-width.ts';
 import { mixHex, resolveDocTheme, type ResolvedTheme, type ThemeStyleKey } from './theme.ts';
 import { pageFont, standaloneSvg } from './visual-svg.ts';
 
@@ -882,7 +883,7 @@ const wordsIn = (cell: Block, source: ExportSource): string[] => {
 };
 
 /** About how wide words are, in ems: a letter is a bit over half as wide as a Chinese character. */
-const emsOf = (words: string): number => Array.from(words).reduce((sum, char) => sum + (/[\u1100-\u11ff\u2e80-\ud7ff\uf900-\ufaff\ufe30-\uffef]|[^\0-\uffff]/u.test(char) ? 1 : 0.6), 0);
+const emsOf = (words: string): number => textWidth(words, 1, 0.6);
 
 /** A word with the marks no line may part from it: one that opens before it, those that close after it. */
 const UNBROKEN = /[（《〈「『【“‘]*[!-~\u00a1-\u024f]+[）》〉」』】”’，。、；：！？]*/g;

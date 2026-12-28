@@ -562,6 +562,12 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A bar chart (760 units wide) at 375 px with touch: it is drawn 672 px wide, the text's own width, and scrolls sideways in its frame; the page has nothing to scroll sideways. Before, it was shrunk to the phone's width, so its labels were too small to read.
 - In an 1800 px window it fits the text. The bar over the selected chart is Edit data, Align, Comment and More actions, with no View code and no Set size button. **More actions** → **Full page width** saves `width: 1200` and lays it 1200 px wide, centred on the text; back at 375 px it is as wide as the text again and scrolls. The menu lists, in groups, Comment and Add a reaction; Edit data, Copy as image and Download as PNG; Set chart size and Full page width (checked); Delete chart. Choosing Full page width there again saves `width: "full"` and it fits the text, and Delete chart takes the chart out of the tab's file and says "Chart deleted". Before, a chart had no full page width and no More actions menu. Then the menu offered Refresh and the bar a View code button that showed the SVG, and the size was a Set size button of its own.
 
+**Docs: the words of a chart** (`docs.test.mjs`, the "a chart in Chinese keeps its legend names apart…" case in the "wide tables and folded sections" group, Chrome only)
+
+- Three charts with Chinese names, measured by the boxes the browser gives their letters: bars stacked by 个人版, 团队版 and 企业版, and a chart with two axes whose series are 注册数（左轴） and 付费转化率（右轴）. Each legend name ends before the next swatch. Before, a Chinese character was counted at 7 px of its 12, so the next swatch lay on the end of the name.
+- No axis has a limit of its own: a stack that reaches 55.3k has ticks from 0 to 60k by 10k, sign-ups up to 1,830 by 500 to 2,000, and the rate on the right from 3.0% to 5.4% by 0.6, each level with a number on the left. Before, the ticks were quarters of the data's own range (458, 915, 1,373…).
+- In a bubble chart each name stands clear above its bubble. Before, a large bubble covered the lower part of its name.
+
 **Docs: copying a small diagram** (`docs.test.mjs`, the "Copy as image draws a small diagram…" case in the same group, Chrome only)
 
 - An SVG diagram 360 units wide, stretched to the text's width, is copied at twice that width; before, the copy was 720 px, about its on-screen size on a 2x display.

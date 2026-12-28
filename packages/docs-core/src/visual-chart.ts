@@ -12,6 +12,7 @@ import {
   type VisualTable,
   type VisualTone,
 } from './visual-definition.ts';
+import { textWidth } from './text-width.ts';
 import { escapeSvg as esc, type RenderedVisual } from './visual-svg.ts';
 
 const INK = '#23272d';
@@ -38,10 +39,17 @@ const rect = (x: number, y: number, w: number, h: number, color: string, attrs =
   `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" fill="${color}"${attrs}/>`;
 const line = (x: number, y: number, x2: number, y2: number, stroke: string, attrs = '') =>
   `<line x1="${num(x)}" y1="${num(y)}" x2="${num(x2)}" y2="${num(y2)}" stroke="${stroke}"${attrs}/>`;
-const fit = (s: string, pixels: number) => {
-  const chars = [...s];
-  const allowed = Math.max(1, Math.floor(pixels / 7));
-  return chars.length > allowed ? chars.slice(0, allowed - 1).join('') + '…' : s;
+/** How wide a label is at a font size, in pixels. */
+const labelWidth = (s: string, size: number) => textWidth(s, size, 7);
+/** One line of at most `pixels`, its end replaced with … when it is longer. */
+const fit = (s: string, pixels: number, size = 13) => {
+  if (labelWidth(s, size) <= Math.max(7, pixels)) return s;
+  let kept = '';
+  for (const char of s) {
+    if (labelWidth(kept + char + '…', size) > pixels) break;
+    kept += char;
+  }
+  return kept + '…';
 };
 const value = (d: Datum, key: string) => {
   check(Object.hasOwn(d.row, key), `Missing ${key} in ${d.source} row ${d.index}.`);
@@ -150,7 +158,52 @@ const groupKeys = (rows: Datum[], s?: VisualMark['group']) =>
       )
     : [''];
 
-function scale(values: number[], axis: VisualAxis, baseline: boolean) {
+const NEARLY = 1e-9;
+const whole = (n: number) => Math.abs(n - Math.round(n)) < NEARLY;
+const ROUND_STEPS = [1, 2, 5];
+/** More steps to choose from where the usual ones miss a limit or the grid of the axis across. */
+const MORE_STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8];
+
+/** The smallest step a number format tells apart on an axis that reaches `most`; 0 for any. */
+function finestStep(format: VisualFormat | undefined, most: number): number {
+  const spec = format?.spec ?? '';
+  if (spec === ',d') return 1;
+  if (spec === '~s') return 10 ** (Math.floor(Math.log10(most)) - 2);
+  const places = /\.(\d)([f%])$/.exec(spec);
+  return places ? 10 ** -(Number(places[1]) + (places[2] === '%' ? 2 : 0)) : 0;
+}
+
+/**
+ * Ticks on round values. A side without a limit of its own reaches out to a tick; one with a limit ends there.
+ * `room` is how many steps there is space for, `match` how many the axis across has.
+ */
+function roundTicks(min: number, max: number, axis: VisualAxis, room: number, match?: number): number[] {
+  const finest = finestStep(axis.format, Math.max(Math.abs(min), Math.abs(max)));
+  const first = (step: number) => (axis.min === undefined ? Math.floor(min / step + NEARLY) : Math.ceil(min / step - NEARLY));
+  const last = (step: number) => (axis.max === undefined ? Math.ceil(max / step - NEARLY) : Math.floor(max / step + NEARLY));
+  const lands = (step: number) => (axis.min === undefined || whole(min / step)) && (axis.max === undefined || whole(max / step));
+  const find = (steps: number[], count: number, fits: (step: number, rough: number) => boolean) => {
+    const rough = Math.max((max - min) / count, finest);
+    const unit = 10 ** Math.floor(Math.log10(rough));
+    return [unit, unit * 10]
+      .flatMap(size => steps.map(step => step * size))
+      .find(step => step >= rough * (1 - NEARLY) && (!finest || whole(step / finest)) && fits(step, rough));
+  };
+  const ticks = (from: number, count: number, step: number) => Array.from({ length: count + 1 }, (_, i) => (from + i) * step);
+  if (match) {
+    const step = find(MORE_STEPS, match, step => {
+      const count = last(step) - first(step);
+      return lands(step) && (axis.max === undefined ? count <= match : count === match);
+    });
+    if (step) return ticks(max <= 0 && axis.min === undefined ? last(step) - match : first(step), match, step);
+  }
+  const usual = find(ROUND_STEPS, room, () => true)!;
+  const step = lands(usual) ? usual : (find(MORE_STEPS, room, (step, rough) => step <= rough * 2.5 && lands(step)) ?? usual);
+  return ticks(first(step), last(step) - first(step), step);
+}
+
+/** `room` is how many steps the axis has space for; without it the axis ends at its outermost values. */
+function scale(values: number[], axis: VisualAxis, baseline: boolean, room?: number, match?: number) {
   const log = axis.type === 'log';
   if (!values.length) values = [axis.min ?? (log ? 1 : 0)];
   let min = Math.min(...values);
@@ -165,11 +218,18 @@ function scale(values: number[], axis: VisualAxis, baseline: boolean) {
     else if (axis.min === undefined) min = log ? min / 10 : min - (Math.abs(min) * 0.1 || 1);
   }
   check(min < max, 'The y maximum must exceed the minimum.');
+  const round = room && !log && (axis.min === undefined || axis.max === undefined) ? roundTicks(min, max, axis, room, match) : undefined;
+  if (round) {
+    min = axis.min ?? Math.min(min, round[0]!);
+    max = axis.max ?? Math.max(max, round.at(-1)!);
+  }
   const low = log ? Math.log(min) : min;
   const span = (log ? Math.log(max) : max) - low;
   const pos = (v: number) => ((log ? Math.log(v) : v) - low) / span;
-  const ticks = Array.from({ length: 5 }, (_, i) => (log ? Math.exp(low + (span * i) / 4) : min + (span * i) / 4));
-  return { pos, ticks, base: Math.min(max, Math.max(0, min)) };
+  const ticks = round ?? Array.from({ length: 5 }, (_, i) => (log ? Math.exp(low + (span * i) / 4) : min + (span * i) / 4));
+  /** How many even steps the ticks divide the axis into; undefined when it ends between two ticks. */
+  const steps = Math.abs(pos(ticks[0]!)) < NEARLY && Math.abs(pos(ticks.at(-1)!) - 1) < NEARLY ? ticks.length - 1 : undefined;
+  return { pos, ticks, steps, base: Math.min(max, Math.max(0, min)) };
 }
 
 function stat(def: VisualStat, d: Datum) {
@@ -309,6 +369,9 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
   const categoryRow = new Map(allRows.map(d => [category(d, x.column), d]));
   if (tile) check(names.length <= 60 && tileKeys.length <= 40, 'A tile grid fits 60 columns by 40 rows.');
   const panelWidth = width / wrap;
+  const inset = horizontal || tile ? 130 : 68;
+  const w = panelWidth - inset - (ys.length > 1 ? 65 : 26);
+  check(w >= 25, 'Use fewer panels across.');
   const yKeys = new Map(tileKeys.map((s, i) => [s, i]));
   const panelHeight = tile ? Math.max(240, tileKeys.length * 24) : horizontal ? Math.max(230, names.length * 29) : 240;
   const out = new Drawing();
@@ -317,13 +380,13 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
   let series = 0;
   let bars = 0;
   function legend(text: string, fill: string, id?: string) {
-    const w = Math.min(710, 28 + text.length * 7);
+    const w = Math.min(710, 28 + labelWidth(text, 12));
     if (legendX + w > 736) {
       legendX = 24;
       legendY += 20;
     }
-    check(legendY <= 256, 'Use shorter legend labels or fewer series.');
-    out.push(rect(legendX, legendY - 10, 10, 10, fill), label(legendX + 15, legendY, fit(text, w - 18), 'start', 12, MUTED, id ? textId(id) : ''));
+    check(legendY <= 516, 'Use shorter legend labels or fewer series.');
+    out.push(rect(legendX, legendY - 10, 10, 10, fill), label(legendX + 15, legendY, fit(text, w - 18, 12), 'start', 12, MUTED, id ? textId(id) : ''));
     legendX += w;
   }
   const prepared = def.marks.map((mark, index) => {
@@ -379,31 +442,37 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
     ? null
     : scale(
         [...allRows.map(d => xValue(d, x.column)), ...ranges.flatMap(r => (r.item.axis === 'x' ? r.values : []))],
-        { type: x.type === 'log' ? 'log' : 'linear' },
+        { type: x.type === 'log' ? 'log' : 'linear', format: x.format },
         false,
+        x.type === 'time' ? undefined : Math.min(6, Math.max(1, Math.floor(w / 70))),
       );
   const offset = (out.size ? legendY + 16 : 0) + (facet ? 30 : 0) + (ys.some(a => a.title) ? 22 : 0) + (x.side ? 32 : 0) + 15;
   const rowHeight = panelHeight + 84;
   const height = offset + Math.ceil(panels.length / wrap) * rowHeight - 20;
   check(height <= 7200, 'Use fewer rows or panels.');
   for (const [panel, name] of panels.entries()) {
-    const left = (panel % wrap) * panelWidth + (horizontal || tile ? 130 : 68);
+    const left = (panel % wrap) * panelWidth + inset;
     const top = offset + Math.floor(panel / wrap) * rowHeight;
-    const right = ((panel % wrap) + 1) * panelWidth - (ys.length > 1 ? 65 : 26);
+    const right = left + w;
     const bottom = top + panelHeight;
-    const w = right - left;
     const h = bottom - top;
-    check(w >= 25, 'Use fewer panels across.');
-    const scales = ys.map((axis, i) => {
+    const scales: ReturnType<typeof scale>[] = [];
+    for (const [i, axis] of ys.entries()) {
       const selected = prepared.filter(m => m.axis === i);
       const samples = selected.flatMap(m => m.points.filter(p => !axis.free || p.panel === panel).flatMap(p => [p.y, p.from ?? p.y, ...(p.whisker ?? [])]));
       if (!i) samples.push(...ranges.flatMap(r => (r.item.axis === 'y' ? r.values : [])));
-      return scale(
-        samples,
-        axis,
-        selected.some(m => m.mark.type === 'bar' || m.mark.type === 'area'),
+      const across = ys[1 - i];
+      const quartered = across && (across.type === 'log' || (across.min !== undefined && across.max !== undefined));
+      scales.push(
+        scale(
+          samples,
+          axis,
+          selected.some(m => m.mark.type === 'bar' || m.mark.type === 'area'),
+          tile ? undefined : 6,
+          i ? scales[0]!.steps : quartered ? 4 : undefined,
+        ),
       );
-    });
+    }
     const span = (horizontal ? h : w) / names.length;
     const along = (n: number) => (horizontal ? top : left) + (xScale ? w * xScale.pos(n) : span * (n + 0.5));
     const up = (n: number, i = 0) => (horizontal ? left + w * scales[i]!.pos(n) : bottom - h * scales[i]!.pos(n));
@@ -419,8 +488,8 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
         const display = formatted(names[i]!, x.format);
         out.push(
           horizontal
-            ? label(left - 8, at + 4, fit(display, 114), 'end', 12, MUTED, cell)
-            : label(at, x.side ? top - 9 : bottom + 21, fit(display, Math.max(40, span * step - 6)), 'middle', 12, MUTED, cell),
+            ? label(left - 8, at + 4, fit(display, 114, 12), 'end', 12, MUTED, cell)
+            : label(at, x.side ? top - 9 : bottom + 21, fit(display, Math.max(40, span * step - 6), 12), 'middle', 12, MUTED, cell),
         );
       }
     } else for (const tick of xScale!.ticks) out.push(label(along(tick), x.side ? top - 9 : bottom + 21, formatted(tick, x.format), 'middle', 12, MUTED));
@@ -431,7 +500,7 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
           label(i ? right : left, top - 13 - (x.side ? 22 : 0), axis.title, i ? 'end' : 'start', 13, MUTED, !panel ? textId(i ? 'y2-title' : 'y-title') : ''),
         );
       if (tile) {
-        tileKeys.forEach((key, j) => out.push(label(left - 7, top + (h * (j + 0.5)) / tileKeys.length + 4, fit(key, 116), 'end', 12, MUTED)));
+        tileKeys.forEach((key, j) => out.push(label(left - 7, top + (h * (j + 0.5)) / tileKeys.length + 4, fit(key, 116, 12), 'end', 12, MUTED)));
         return;
       }
       for (const tick of scales[i]!.ticks) {
@@ -463,6 +532,7 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
       for (const p of points) {
         if (p.panel !== panel) continue;
         const { d, group, y, key } = p;
+        const r = mark.size ? 13 * Math.sqrt(number(d, mark.size) / radius) : mark.type === 'point' ? 4 : 2.7;
         const fill = color(d, key, mark.tone, colors[group]!);
         const attr = location(d, key) + attribute('aria-label', category(d, x.column) + ', ' + key + ' ' + formatted(value(d, key), ys[axis]?.format));
         let a = along(p.slot);
@@ -511,7 +581,6 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
             const style = mark.dash ? styles.indexOf(category(d, mark.dash.by)) : 0;
             out.push(line(px, py, a, b, fill, attr + ' stroke-width="2"' + (style ? ` stroke-dasharray="${style === 1 ? '6 3' : '2 3'}"` : '')));
           }
-          const r = mark.size ? 13 * Math.sqrt(number(d, mark.size) / radius) : mark.type === 'point' ? 4 : 2.7;
           out.push(`<circle cx="${num(horizontal ? b : a)}" cy="${num(horizontal ? a : b)}" r="${num(r)}" fill="${fill}"${attr}/>`);
         }
         if (p.whisker) {
@@ -524,8 +593,8 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
           const words = notes(d, [l], c === key ? ys[axis]?.format : undefined);
           out.push(
             label(
-              horizontal ? b + 6 : a,
-              horizontal ? a + 4 + 14 * i : mark.type === 'tile' ? b + 4 : b - 8 - 14 * i,
+              horizontal ? b + Math.max(6, r + 4) : a,
+              horizontal ? a + 4 + 14 * i : mark.type === 'tile' ? b + 4 : b - Math.max(8, r + 4) - 14 * i,
               words,
               horizontal ? 'start' : 'middle',
               12,

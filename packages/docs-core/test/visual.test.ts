@@ -24,6 +24,30 @@ const bar: VisualMark = { type: 'bar', y: 'amount' };
 const chart = graph([bar]);
 const draw = (elements: string, attrs = '') => ({ svg: `<svg viewBox="0 0 760 178" aria-label="Plan" ${attrs}>${elements}</svg>` });
 
+/** Every word a chart draws, with its place. */
+const words = (svg: string) =>
+  [...svg.matchAll(/<text x="([^"]+)" y="([^"]+)" text-anchor="(\w+)" font-size="(\d+)"[^>]*>([^<]*)</g)].map(([, x, y, anchor, size, text]) => ({
+    x: Number(x),
+    y: Number(y),
+    anchor,
+    size: Number(size),
+    text: text!,
+  }));
+/** The legend's entries: where each swatch starts, its line, and its words. */
+const legend = (svg: string) =>
+  [...svg.matchAll(/<rect x="([^"]+)" y="([^"]+)" width="10" height="10"[^>]*\/><text [^>]*>([^<]*)</g)].map(([, x, y, text]) => ({
+    x: Number(x),
+    y: Number(y),
+    text: text!,
+  }));
+/** The numbers along the left axis from the bottom up; `x` 702 is the right one of two. */
+const ticks = (svg: string, x = 61) =>
+  words(svg)
+    .filter(w => w.x === x && w.size === 12)
+    .sort((a, b) => b.y - a.y);
+const tickWords = (svg: string, x?: number) => ticks(svg, x).map(w => w.text);
+const amounts = (...values: number[]): VisualRow[] => values.map((amount, i) => ({ week: `W${i}`, amount }));
+
 describe('drawings in a document', () => {
   it('carries a standalone SVG and the source row and column of a plotted value', () => {
     const result = renderVisual(chart);
@@ -161,6 +185,189 @@ describe('drawings in a document', () => {
     assert.throws(() => renderVisual(graph([bar], {}, Array(5001).fill({ amount: 2, week: 'W' }))), /5000/);
     assert.throws(() => renderVisual(graph([bar], {}, [{ week: 'W', amount: Infinity }])), /numbers/);
     assert.throws(() => renderVisual({ svg: '<svg/>', definition: chart.definition }), /definition/);
+  });
+
+  it('gives Chinese, Japanese and Korean legend names the room they take, and leaves Latin ones where they were', () => {
+    const split = (names: string[]) =>
+      legend(
+        renderVisual(
+          graph(
+            [{ ...bar, stack: { by: 'plan' } }],
+            {},
+            names.map(plan => ({ week: 'W1', amount: 1, plan })),
+          ),
+        ).svg,
+      );
+    const apart = (entries: ReturnType<typeof legend>) =>
+      entries.forEach((entry, i) => {
+        // A wide character is as wide as the 12px font, the words start 15px after the swatch.
+        const end = entry.x + 15 + [...entry.text].reduce((sum, char) => sum + (char > '\u2e80' ? 12 : 7), 0);
+        const next = entries[i + 1];
+        assert.ok(end <= 736 && (!next || next.y > entry.y || end < next.x), `${entry.text} ends at ${end}, before ${JSON.stringify(next)}`);
+      });
+    const plans = split(['个人版', '团队版', '企业版']);
+    assert.deepEqual(
+      plans.map(e => e.text),
+      ['个人版', '团队版', '企业版'],
+    );
+    apart(plans);
+    apart(split(['スタンダード', '기업용 요금제', 'Team 团队版', '华东大区企业级客户年度续约金额合计', '华南大区', '华北大区企业级客户年度续约']));
+    const two = graph([
+      { ...bar, title: '注册数（左轴）' },
+      { type: 'line', y: 'actual', title: '付费转化率（右轴）' },
+    ]);
+    assert.equal(legend(renderVisual(two).svg).length, 2);
+    apart(legend(renderVisual(two).svg));
+    assert.deepEqual(
+      split(['Personal', 'Team', 'Enterprise']).map(e => e.x),
+      [24, 108, 164],
+    );
+  });
+
+  it('cuts a name that is too long by its own width', () => {
+    const name = '华东大区企业级客户年度续约金额合计';
+    const rows = [{ week: name, amount: 3, region: name.repeat(5) }];
+    const sideways = renderVisual(graph([bar], { orient: 'horizontal' }, rows)).svg;
+    // 114px hold eight characters of 12px and the ellipsis, sixteen Latin letters fill 112px.
+    assert.ok(words(sideways).some(w => w.text === '华东大区企业级客…'));
+    assert.match(renderVisual(graph([bar], { orient: 'horizontal' }, [{ week: 'Sixteen letters!', amount: 3 }])).svg, />Sixteen letters!</);
+    assert.match(renderVisual(graph([bar], { orient: 'horizontal' }, [{ week: 'Seventeen letters', amount: 3 }])).svg, />Seventeen lette…</);
+    const [entry] = legend(renderVisual(graph([{ ...bar, group: { by: 'region' } }], {}, rows)).svg);
+    assert.match(entry!.text, /^华东.+…$/);
+    assert.ok(39 + (entry!.text.length - 1) * 12 + 12 <= 736, `${entry!.text.length} characters`);
+    const cells = renderVisual({
+      sources: { rows: { kind: 'data', data: rows } },
+      definition: { kind: 'table', source: 'rows', rows: [{ by: 'week' }], cells: ['a', 'b', 'c'].map(() => ({ kind: 'column', column: 'region' })) },
+    }).svg;
+    for (const cell of words(cells).filter(w => w.text.startsWith('华东'))) assert.ok(cell.text.endsWith('…') && cell.text.length * 13 <= 178, cell.text);
+  });
+
+  it('puts ticks on round values that cover the data', () => {
+    const y = (marks: VisualMark[], axis: object, ...values: number[]) =>
+      tickWords(renderVisual(graph(marks, { axes: { x: chart.definition.axes.x, y: [axis] } }, amounts(...values))).svg);
+    const short = { format: { kind: 'number', spec: '~s' } };
+    assert.deepEqual(y([bar], short, 21000, 55300), ['0', '10k', '20k', '30k', '40k', '50k', '60k']);
+    assert.deepEqual(y([bar], {}, 900, 1830), ['0', '500', '1000', '1500', '2000']);
+    assert.deepEqual(y([bar], {}, -9, 110), ['-20', '0', '20', '40', '60', '80', '100', '120']);
+    assert.deepEqual(y([bar], {}, -7, -31), ['-40', '-30', '-20', '-10', '0']);
+    assert.deepEqual(y([{ type: 'line', y: 'amount' }], {}, 97.2, 101.4, 104.1), ['96', '98', '100', '102', '104', '106']);
+    assert.deepEqual(y([{ type: 'line', y: 'amount' }], {}, 0.1, 0.30000000000000004), ['0.1', '0.15', '0.2', '0.25', '0.3']);
+    assert.deepEqual(y([{ type: 'line', y: 'amount' }], {}, 50), ['50', '51', '52', '53', '54', '55']);
+    // No finer than the format shows: a step of a half would read 0, 1, 1, 2, 2.
+    assert.deepEqual(y([bar], { format: { kind: 'number', spec: ',d' } }, 1, 2), ['0', '1', '2']);
+    assert.deepEqual(y([bar], { format: { kind: 'number', spec: '.0%' } }, 0.012, 0.018), ['0%', '1%', '2%']);
+    assert.deepEqual(y([{ type: 'line', y: 'amount' }], short, 100000, 100900), ['100k', '101k']);
+    // The grid spans the plot: the first and the last tick are its ends.
+    const { svg } = renderVisual(graph([bar], {}, amounts(900, 1830)));
+    const lines = [...svg.matchAll(/<line x1="68" y1="([^"]+)" x2="734"/g)].map(m => Number(m[1]));
+    assert.equal(Math.max(...lines) - Math.min(...lines), 240);
+  });
+
+  it('rounds the ticks of a numeric x axis to the room there is, and leaves time and tiles alone', () => {
+    const along = (svg: string, y: number) =>
+      words(svg)
+        .filter(w => w.anchor === 'middle' && w.y === y && w.size === 12)
+        .map(w => w.text);
+    const rows = [
+      { cost: 1200, keep: 0.31, office: 'A' },
+      { cost: 9800, keep: 0.52, office: 'B' },
+    ];
+    const points: VisualMark[] = [{ type: 'point', y: 'keep' }];
+    const axes: VisualChart['axes'] = { x: [{ type: 'linear', column: 'cost', format: { kind: 'number', spec: ',d' } }] };
+    assert.deepEqual(along(renderVisual(graph(points, { axes }, rows)).svg, 276), ['0', '2,000', '4,000', '6,000', '8,000', '10,000']);
+    assert.deepEqual(along(renderVisual(graph(points, { axes, columns: [{ by: 'office' }], wrap: 3 }, rows)).svg, 306), Array(2).fill(['0', '5,000', '10,000']).flat());
+    const dates = [
+      { when: '2026-01-03', amount: 4 },
+      { when: '2026-02-11', amount: 8 },
+    ];
+    const line = renderVisual(graph([{ type: 'line', y: 'amount' }], { axes: { x: [{ type: 'time', column: 'when' }] } }, dates)).svg;
+    assert.deepEqual(
+      [...line.matchAll(/<circle cx="([^"]+)"/g)].map(m => Number(m[1])),
+      [68, 734],
+    );
+    const tiles = renderVisual(graph([{ type: 'tile', y: 'region', shade: 'amount' }], {}, [
+      { week: 'W1', region: 'East', amount: 4.3 },
+      { week: 'W2', region: 'East', amount: 9.1 },
+    ])).svg;
+    assert.deepEqual(
+      [...tiles.matchAll(/ opacity="([^"]+)"/g)].map(m => Number(m[1])),
+      [0.11, 0.99],
+    );
+  });
+
+  it('keeps the limits it is given and the ticks of a logarithmic axis', () => {
+    const y = (marks: VisualMark[], axis: object, ...values: number[]) =>
+      renderVisual(graph(marks, { axes: { x: chart.definition.axes.x, y: [axis] } }, amounts(...values))).svg;
+    const line: VisualMark[] = [{ type: 'line', y: 'amount' }];
+    assert.deepEqual(tickWords(y([bar], { min: 0, max: 60000 }, 21000, 55300)), ['0', '15000', '30000', '45000', '60000']);
+    assert.deepEqual(tickWords(y(line, { min: 37, max: 83 }, 40, 80)), ['37', '48.5', '60', '71.5', '83']);
+    assert.deepEqual(tickWords(y([bar], { min: 0 }, 900, 1830)), ['0', '500', '1000', '1500', '2000']);
+    // A round step that ends on the limit is taken when there is one: 15, not 10 or 20.
+    assert.deepEqual(tickWords(y([bar], { max: 75 }, 20, 71)), ['0', '15', '30', '45', '60', '75']);
+    // With none, the axis still ends at the limit, above its last tick: a bar of 66 fills 66/73 of the plot's 240px.
+    const uneven = y([bar], { max: 73 }, 66);
+    assert.deepEqual(tickWords(uneven), ['0', '20', '40', '60']);
+    assert.match(uneven, new RegExp(`height="${Number(((66 / 73) * 240).toFixed(2))}" fill="#2867be"`));
+    assert.deepEqual(tickWords(y(line, { type: 'log' }, 1, 10000)), ['1', '10', '100', '1000', '10000']);
+    assert.throws(() => y([bar], { max: 50 }, 66), /maximum/);
+  });
+
+  it('sets the numbers of a second axis on the grid of the first', () => {
+    const rows = [0, 1, 2, 3, 4, 5].map(i => ({ week: `W${i}`, amount: 900 + i * 186, rate: 0.032 + i * 0.0043 }));
+    const two = (left: object, right: object, second: VisualMark = { type: 'line', y: 'rate', axis: 1 }) => {
+      const { svg } = renderVisual(
+        graph(
+          [bar, second],
+          {
+            axes: {
+              x: chart.definition.axes.x,
+              y: [
+                { title: 'Signups', format: { kind: 'number', spec: ',d' }, ...left },
+                { side: 'after', title: 'Conversion', format: { kind: 'number', spec: '.1%' }, ...right },
+              ],
+            },
+          },
+          rows,
+        ),
+      );
+      assert.deepEqual(
+        ticks(svg, 702).map(w => w.y),
+        ticks(svg).map(w => w.y),
+      );
+      return [tickWords(svg), tickWords(svg, 702)];
+    };
+    const thousands = ['0', '500', '1,000', '1,500', '2,000'];
+    assert.deepEqual(two({}, {}), [thousands, ['3.0%', '3.6%', '4.2%', '4.8%', '5.4%']]);
+    assert.deepEqual(two({}, { min: 0 }), [thousands, ['0.0%', '1.5%', '3.0%', '4.5%', '6.0%']]);
+    assert.deepEqual(two({}, {}, { type: 'bar', y: 'rate', axis: 1 })[1], ['0.0%', '1.5%', '3.0%', '4.5%', '6.0%']);
+    // Limits on one axis settle four steps for both.
+    assert.deepEqual(two({ min: 0, max: 4000 }, {})[0], ['0', '1,000', '2,000', '3,000', '4,000']);
+    assert.deepEqual(two({}, { min: 0, max: 0.08 }), [thousands, ['0.0%', '2.0%', '4.0%', '6.0%', '8.0%']]);
+  });
+
+  it('keeps the words of a bubble off it, whatever its size', () => {
+    const rows = [
+      { week: 'W1', amount: 30, users: 1, name: 'Small' },
+      { week: 'W2', amount: 50, users: 100, name: 'Large' },
+    ];
+    const labels = [{ kind: 'column' as const, column: 'name' }];
+    const circles = (svg: string) => [...svg.matchAll(/<circle cx="([^"]+)" cy="([^"]+)" r="([^"]+)"/g)].map(m => m.slice(1).map(Number) as [number, number, number]);
+    const named = (svg: string) => words(svg).filter(w => w.text === 'Small' || w.text === 'Large');
+    const upright = renderVisual(graph([{ type: 'point', y: 'amount', size: 'users', labels }], {}, rows)).svg;
+    const [small, large] = circles(upright);
+    assert.deepEqual([small![2], large![2]], [1.3, 13]);
+    assert.deepEqual(
+      named(upright).map((w, i) => Number((circles(upright)[i]![1] - w.y).toFixed(2))),
+      [8, 17],
+    );
+    const sideways = renderVisual(graph([{ type: 'point', y: 'amount', size: 'users', labels }], { orient: 'horizontal' }, rows)).svg;
+    assert.deepEqual(
+      named(sideways).map((w, i) => Number((w.x - circles(sideways)[i]![0]).toFixed(2))),
+      [6, 17],
+    );
+    // A plain point and a bar keep their labels where they were.
+    const plain = renderVisual(graph([{ type: 'point', y: 'amount', labels }], {}, rows)).svg;
+    assert.equal(circles(plain)[0]![1] - named(plain)[0]!.y, 8);
   });
 
   it('prints a diagram from checked geometry, local arrows and editable lines', () => {
