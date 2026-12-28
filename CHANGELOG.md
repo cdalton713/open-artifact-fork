@@ -8,6 +8,30 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.40.1] - 2026-12-27
+
+Official templates stay up to date by themselves, an agent can turn a caption file into clean text and measure how much of a recording a write-up kept, and fixes for carets in shared editing, the first look at Templates and docs on foldable phones.
+
+### Added
+
+- `read-captions`, in every type kept as files: reads srt, vtt, json3 and timed-text caption files, drops the repeats of rolling captions and writes a source with a heading for each chapter and a time on every line. With a video's metadata it names the one caption track to download, counts the words of each chapter and says where a sponsor may speak. See [docs/agent-guide.md](docs/agent-guide.md#captions-and-transcripts-read-captions).
+- Docs: `coverage` says how much of a recording an edited transcript kept, as a whole and by chapter, and flags chapters that are too short or still open. See [docs/types/docs.md](docs/types/docs.md).
+- Both are Artifact calls and `open-artifacts` commands. They read files of your computer, so a hosted site refuses them.
+
+### Changed
+
+- Templates from the official marketplace are brought to their newest version before each use, and the agent says so. One that asks for another capability or site, or whose files you changed, is left as it is, with the reason and where to update it. Third-party templates change only when you update them. See [docs/templates.md](docs/templates.md).
+- The official list of templates is read again once it is an hour old (it was a day): when you open or come back to the home page or Templates, and before an agent uses one.
+- A template’s card says the version you have and the newer one there is. In a start form the newer one is a link: it updates an official template in place and keeps what you typed.
+- An update’s preview says when it replaces changes you made on this computer.
+
+### Fixed
+
+- Shared editing: your caret, selection or pointer could be lost while your page reported what was on screen, so others saw it in the wrong place, or not at all, until you moved it again. Every type but Dashboards had this.
+- Templates: the official ones are listed on a computer that has never read them, even while GitHub limits its API ([#224](https://github.com/openartifactsai/open-artifacts/issues/224), thanks [@thinkingjimmy](https://github.com/thinkingjimmy)).
+- Docs: unfolding, folding or turning a phone keeps you on the words you were reading, and choosing a heading in the outline after unfolding now goes there in Safari ([#220](https://github.com/openartifactsai/open-artifacts/issues/220), thanks [@julee](https://github.com/julee)).
+- `open --browser` opens nothing with `OPEN_ARTIFACTS_BROWSER=none` or where there is no screen, and gives the link instead.
+
 ## [0.40.0] - 2026-12-27
 
 Docs can hold formulas inside a sentence, and diagrams, formulas, tables and Markdown written in code blocks look the same in Word, PDF, HTML and WeChat as on the page. How you work on a published artifact is now in the menu under its title.
@@ -2064,6 +2088,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.40.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.38.0...v0.38.1
