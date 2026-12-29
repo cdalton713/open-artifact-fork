@@ -114,6 +114,12 @@ Desktop release pins one trusted commit. Development tests, the macOS launcher t
 run in separate checkouts in parallel. Publication requires all of them. Retry failed jobs in the same run to reuse
 verified candidates, especially if the publisher has already uploaded assets.
 
+On a provisioned release Mac, after pushing the commit to main, start
+`caffeinate -i node "$HOME/.open-artifacts-release/runner/arm.mjs" "$(git rev-parse HEAD)"` in a separate terminal.
+Push both tags when it prints `READY`. If the launcher is missing or the VM cannot start, proceed with the same
+tag push on GitHub. Only Desktop's signing job can use the disposable Mac. Never install an Actions listener on
+the host or put a runner administration token in CI. See `apps/desktop/RELEASING.md` for rehearsal and fallback.
+
 Keep Copilot's Agent Plugins 1.0.0 paths in sync with `scripts/publish-plugin-repo.mjs` when changing its
 [package layout](plugins/copilot/README.md#what-it-adds).
 
