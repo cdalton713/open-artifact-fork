@@ -538,6 +538,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         w: size(input.w, 480),
         h: size(input.h, 320),
         html: sliceChars(input.html, MAX_HTML_CHARS),
+        ...(typeof input.pasted === 'string' && input.pasted.length <= 16 ? { pasted: input.pasted } : {}),
         ...(state !== undefined ? { state } : {}),
         ...(access !== undefined ? { board: access } : {}),
         ...pickBy(input),

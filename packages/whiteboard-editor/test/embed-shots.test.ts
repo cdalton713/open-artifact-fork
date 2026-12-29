@@ -9,7 +9,7 @@ import { describe, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import type { BoardElement, HtmlElement } from '@openartifactsai/whiteboard-core';
 import { EMBED_POSE_SCRIPT, readEmbedPortMessage } from '../src/elements/embed.ts';
-import { boardPictureNotes, embedPageBox, pictureNotesTitle, planEmbedShots } from '../src/lib/embed-shots.ts';
+import { missingPictures, boardPictureNotes, embedPageBox, pictureNotesTitle, planEmbedShots } from '../src/lib/embed-shots.ts';
 
 const embed = (id: string, w = 402, h = 326, html = '<p>hi</p>'): HtmlElement => ({ type: 'html', id, x: 0, y: 0, w, h, html });
 
@@ -116,4 +116,20 @@ describe('the animations of an embed in its picture', () => {
     undo();
     assert.deepEqual(page.styles(), ['top:1px;', null, null, null, null]);
   });
+});
+
+it('counts each unavailable picture once per element and puts the warning first', () => {
+  const item = { type: 'image', x: 0, y: 0, w: 48, h: 52, src: 'photo.png' } as const;
+  const items = [{ ...item, id: 'x' }, { ...item, id: 'y' }, { ...item, id: 'z' }];
+  const shown = new Map([['x', 'rendered']]);
+  const loaded = new Map([['rendered', true]]);
+  const lost = missingPictures(items, shown, loaded);
+  assert.equal(lost, 2);
+  assert.deepEqual(boardPictureNotes(2, true, lost), [
+    '2 images couldn\u2019t be loaded, so they\u2019re blank in the picture.',
+    'The picture shows only this page, and 2 web embeds are blank in it.',
+  ]);
+  assert.deepEqual(boardPictureNotes(0, false, 1), ['1 image couldn\u2019t be loaded, so it\u2019s blank in the picture.']);
+  loaded.set('photo.png', true);
+  assert.deepEqual(boardPictureNotes(0, false, missingPictures(items, shown, loaded)), []);
 });

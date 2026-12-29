@@ -26,7 +26,7 @@
 
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { ChevronDown, Eraser, Highlighter, Images, MessageCircle, Paintbrush, PenLine, Pencil, Spline } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { shapesButtonTools, isApplePlatform, modKey, penShortcutKey, toolShortcutKey, type ToolName, type ToolPick } from '../lib/tools.ts';
 import { CASE_LEAVE_MS, DRAW_DESCRIPTION, caseLeavesSlowly } from '../lib/pen-case.ts';
 import { SLOT_NAMES, type PenKit } from '../lib/pen-kit.ts';
@@ -42,6 +42,9 @@ import { maybeSession } from '../services/session.ts';
 import { useAsk } from '../state/ask.ts';
 import { useAlone } from '../state/alone.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { useCamera } from '../state/camera.ts';
+import { toolStripLimit } from '../lib/resize-view.ts';
+import { surfaceRef } from '../canvas/surface.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
 import { useCoarsePointer, useLingering, useMediaQuery, useNarrowTouch } from './hooks.ts';
 import { TOOL_ICONS } from './icons.tsx';
@@ -113,6 +116,13 @@ function BoardToolsFoot() {
   );
 }
 
+function onWindowResize(measure: () => void): () => void {
+  window.addEventListener('resize', measure);
+  return () => window.removeEventListener('resize', measure);
+}
+
+const availableWidth = () => surfaceRef.current?.clientWidth || window.innerWidth;
+
 /** The tool bar. `touch`: a touch screen; `phone`: a narrow one (the section moves under Shapes). */
 function BoardToolbar({ touch, phone }: { touch: boolean; phone: boolean }) {
   const tool = useTool((state) => state.tool);
@@ -128,9 +138,11 @@ function BoardToolbar({ touch, phone }: { touch: boolean; phone: boolean }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const picker = useFilePicker(fileInput);
   const showAsk = (session?.canAsk ?? false) && agent.available;
+  const observed = useCamera(state => state.width);
+  const available = useSyncExternalStore(onWindowResize, availableWidth, () => 0);
 
   return (
-    <FoldToolbar moreLabel={uiText("More tools")} aria-label={uiText("Board tools")} className="wb-fbar" {...(canEdit ? { 'data-wb-editor': '' } : {})} size="xl" fold={canEdit && !touch} shortens={!touch} arrowKeys="keyboard">
+    <FoldToolbar moreLabel={uiText("More tools")} aria-label={uiText("Board tools")} className="wb-fbar" limit={toolStripLimit(observed, available)} {...(canEdit ? { 'data-wb-editor': '' } : {})} size="xl" fold={canEdit && !touch} shortens={!touch} arrowKeys="keyboard">
       <FoldGroup>
         <ToolButton
           label={uiText("Select")}

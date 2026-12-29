@@ -19,6 +19,15 @@ const stored = (element: NoteElement): string => {
 };
 
 describe('boardFromHistoryFiles', () => {
+  it('shows only saved elements when a version contains a meeting feed', () => {
+    const board = boardFromHistoryFiles([
+      ['db/board/meta', JSON.stringify({ v: 1, title: 'Sprint', order: ['pin'] })],
+      ['db/elements/pin', JSON.stringify({ type: 'text', x: 0, y: 10, text: 'Next sprint' })],
+      ['db/layout/1', JSON.stringify({ cover: { title: 'Planning' } })],
+    ]);
+    assert.deepEqual(board.content.elements.map(item => item.id), ['pin']);
+  });
+
   it('decodes element and meta documents in the stored order', () => {
     const board = boardFromHistoryFiles([
       ['db/elements/b', stored(note('b', 200, 'Second'))],

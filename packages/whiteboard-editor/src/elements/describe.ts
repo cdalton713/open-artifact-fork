@@ -9,7 +9,6 @@ import { uiFormat, uiText } from '../i18n/locale.ts';
 import { sketchNotDrawnName, sketchNotDrawnWhy, sketchWordsText } from '../lib/screen-sketch.ts';
 import { fillColorLabel } from '../lib/color-names.ts';
 export { fillColorLabel } from '../lib/color-names.ts';
-import { textSizeName } from '../lib/text-style-chip.ts';
 import { shownShapeKind } from '../lib/tools.ts';
 import { isBoardAlone } from '../state/alone.ts';
 import {
@@ -160,7 +159,13 @@ export function describeElementKind(element: BoardElement): string {
     case 'container':
       return uiText('section');
     case 'text':
-      return element.size === 'body' || typeof element.size === 'number' ? uiText('text') : uiFormat`${textSizeName(element.size).toLowerCase()} text`;
+      switch (element.size) {
+        case 'small': return uiText('small text');
+        case 'large': return uiText('large text');
+        case 'title': return uiText('extra large text');
+        case 'huge': return uiText('huge text');
+        default: return uiText('text');
+      }
     case 'sticker':
       return element.art === 'face' ? uiText('face sticker') : uiFormat`sticker ${stickerLabel(element)}`;
     case 'image':
@@ -186,8 +191,7 @@ export function describeArrowEnd(end: ArrowEnd, byId: ElementsById): string {
   if (typeof end !== 'string') return uiText('a spot on the board');
   const target = byId.get(end);
   if (!target || target.type === 'arrow') return uiText('unknown');
-  const text = 'text' in target && typeof target.text === 'string' ? quoteSpokenText(target.text, target) : quoteImageAlt(target);
-  return text ?? describeElementKind(target);
+  return spokenWordsOf(target) ?? describeElementKind(target);
 }
 
 /** An image's alt text quoted for speech; `undefined` for other elements and images without one. */
@@ -206,21 +210,42 @@ function arrowKind(heads: readonly [string, string]): string {
   return uiText('line');
 }
 
+const spoken = new WeakMap<BoardElement, string | null>();
+
 /** An item's words as spoken after its kind: its text, a picture's alt, or a screen sketch's words. */
 function spokenWordsOf(element: BoardElement): string | undefined {
-  if ('text' in element && typeof element.text === 'string') return quoteSpokenText(element.text, element);
-  return quoteImageAlt(element) ?? (element.type === 'image' && element.sketch !== undefined ? quoteSpokenText(sketchWordsText(element)) : undefined);
+  const cached = spoken.get(element);
+  if (cached !== undefined) return cached ?? undefined;
+  const text = 'text' in element && typeof element.text === 'string' ? quoteSpokenText(element.text, element)
+    : quoteImageAlt(element) ?? (element.type === 'image' && element.sketch !== undefined ? quoteSpokenText(sketchWordsText(element)) : undefined);
+  spoken.set(element, text ?? null);
+  return text;
 }
 
-/** The spoken description of an element. */
+const names = new WeakMap<BoardElement, { description: string; start?: BoardElement | undefined; end?: BoardElement | undefined }>();
+
+/** A connector's accessible name also depends on the two objects it links. */
 export function describeElement(element: BoardElement, byId: ElementsById, measures?: ElementMeasures): string {
+  if (element.type !== 'arrow' && element.type !== 'text' && element.type !== 'note' && element.type !== 'shape') {
+    return describeCurrent(element, byId, measures);
+  }
+  const start = element.type === 'arrow' && typeof element.from === 'string' ? byId.get(element.from) : undefined;
+  const end = element.type === 'arrow' && typeof element.to === 'string' ? byId.get(element.to) : undefined;
+  const known = names.get(element);
+  if (known && known.start === start && known.end === end) return known.description;
+  const description = describeCurrent(element, byId, measures);
+  names.set(element, { description, start, end });
+  return description;
+}
+
+function describeCurrent(element: BoardElement, byId: ElementsById, measures?: ElementMeasures): string {
   const kind = capitalizeFirstLetter(describeElementKind(element));
   switch (element.type) {
     case 'note':
     case 'shape':
     case 'text': {
       if (showsTextPlaceholder(element)) return uiFormat`${kind}, empty, hint ${quoteSpokenText(element.placeholder) ?? ''}`;
-      const quote = quoteSpokenText(element.text, element);
+      const quote = spokenWordsOf(element);
       return quote ? `${kind}, ${quote}` : kind;
     }
     case 'container': {

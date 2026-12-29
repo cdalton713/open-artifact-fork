@@ -55,7 +55,7 @@ export function convertElementKind(element: KindChangeable, kind: BlockKind, box
     if (kind !== 'text') return normalizeElementOrKeep({ ...element, kind, ...fittedBoxPatch({ ...element, kind }) });
     const { type: _type, kind: _kind, w: _w, h: _h, color: _color, stroke: _stroke, solid: _solid, hollow: _hollow, keepRatio: _keepRatio, ink, size = 'small', ...rest } = element;
     const measured = measureRichTextBlock(element.text, size);
-    const insets = shapeTextInsets(element.kind, element.w, element.h);
+    const insets = shapeTextInsets(element.kind, element.w, element.h, element.textAlign);
     const inner = element.w * (1 - insets.left - insets.right);
     const wrap = measured.w > Math.max(inner, TEXT_WRAP_FROM) ? Math.round(Math.max(inner, TEXT_MIN_WRAP)) : undefined;
     const text: TextElement = {

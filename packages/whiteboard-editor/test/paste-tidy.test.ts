@@ -125,3 +125,22 @@ describe('paste as plain text', () => {
     assert.equal(isPasteKey({ key: 'v', code: 'KeyV', metaKey: false, ctrlKey: false, altKey: false, shiftKey: true }), false);
   });
 });
+
+describe('the description attached to a single pasted picture', () => {
+  it('prefers words from the other artifact and drops capture names', () => {
+    const read = (label: string, text = '') => {
+      const file = png(900);
+      const html = `<img data-open-artifacts-picture="1" alt="${label}">`;
+      tidyPaste(paste({ html, text, files: [file] }), false);
+      return pastedPictureAlt(file);
+    };
+    assert.equal(read('North &amp; south'), 'North & south');
+    assert.equal(read('Screen Shot 2026-02-14 at 3.00.00 PM'), undefined);
+    assert.equal(read('Pasted Screenshot 2026-02-14 at 12.13.04'), undefined);
+    assert.equal(read('Dropped IMG_0426.jpeg'), undefined);
+    assert.equal(read('An extract', 'My own\n  words'), 'My own, words');
+    assert.equal(read('An extract', 'https://example.com/'), undefined);
+    assert.equal(read('An extract', 'http://example.org/icon.svg'), undefined);
+    assert.equal(read('An extract', 'https://example.org/ by Pat'), 'https://example.org/ by Pat');
+  });
+});

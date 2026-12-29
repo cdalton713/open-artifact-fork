@@ -18,6 +18,7 @@
 
 import type { DocumentMap, DocumentValue } from '@openartifactsai/live-store/engine';
 import { ELEMENT_ID_PATTERN, type ElementId } from './schema.ts';
+import { canonicalValuesEqual, escapedJsonByteLength } from './json.ts';
 
 /** The collection of paint documents. */
 export const PAINT_COLLECTION = 'paint';
@@ -68,8 +69,10 @@ export function namedPaintKeys(element: DocumentValue | undefined): string[] {
 }
 
 /** The keys an element's paint is read from: named ones, those whose document exists first, at most {@link MAX_ELEMENT_PAINTS}. */
-export function elementPaintKeys(id: ElementId, element: DocumentValue | undefined, documents: DocumentMap): string[] {
-  const sorted = [...new Set(namedPaintKeys(element))].sort();
+export function elementPaintKeys(id: ElementId, element: DocumentValue | undefined, documents: DocumentMap, prior: readonly string[] = []): string[] {
+  const names = new Set(namedPaintKeys(element));
+  for (const key of prior) if (element?.paint === undefined || documents.has(paintPath(id, key))) names.add(key);
+  const sorted = [...names].sort();
   const present = sorted.filter((key) => documents.has(paintPath(id, key)));
   const absent = sorted.filter((key) => !documents.has(paintPath(id, key)));
   return [...present, ...absent].slice(0, MAX_ELEMENT_PAINTS);
@@ -221,4 +224,116 @@ export function strayPaintChanges(documents: DocumentMap, now: number): { change
     if (change !== undefined) changes.set(path, change);
   }
   return { changes, strays };
+}
+
+/** A copy can arrive before its paint records. Look up possible owners once per read. */
+export function sharedPaintReader(documents: DocumentMap, perItem: number, maxBytes: number) {
+  let available = maxBytes;
+  const owners = new Map<ElementId, Map<string, DocumentValue>>();
+  let indexed = false;
+  const index = () => {
+    const records: Record<string, DocumentValue> = {};
+    for (const [path, record] of documents) {
+      if (!path.startsWith(PAINT_PREFIX)) continue;
+      records[path] = record;
+      const place = paintPlaceOfPath(path);
+      if (!place) continue;
+      const parts = owners.get(place.id) ?? new Map<string, DocumentValue>();
+      parts.set(place.key, record);
+      owners.set(place.id, parts);
+    }
+    available -= escapedJsonByteLength(records);
+    indexed = true;
+  };
+  return (item: DocumentValue, own: readonly DocumentValue[]): DocumentValue[] => {
+    if (own.length || item.type !== 'image' || item.brushed !== undefined || !Array.isArray(item.edits)) return [];
+    const keys = namedPaintKeys(item);
+    if (!keys.length) return [];
+    if (!indexed) index();
+    if (available <= 0) return [];
+    const found = new Set<string>();
+    let listed: DocumentMap | undefined;
+    let complete: DocumentMap | undefined;
+    for (const [id, parts] of owners) {
+      const have = keys.filter(key => parts.has(key));
+      if (!have.length) continue;
+      for (const key of have) found.add(key);
+      if (!complete && have.length === keys.length) complete = parts;
+      if (!listed) {
+        const named = new Set(namedPaintKeys(documents.get(ELEMENTS_PREFIX + id)));
+        if (keys.every(key => named.has(key))) listed = parts;
+      }
+      if (listed && found.size === keys.length) break;
+    }
+    const source = listed ?? complete;
+    if (!source || found.size !== keys.length) return [];
+    const loan = keys.flatMap((key): DocumentValue[] => {
+      const record = source.get(key);
+      return record ? [record] : [];
+    });
+    const cost = escapedJsonByteLength({ loan });
+    if (cost > perItem || cost > available) return [];
+    available -= cost;
+    return loan;
+  };
+}
+
+/** Bookkeeping of an open board, separate from its serializable element data. */
+export interface PaintReferences {
+  known: Map<ElementId, string[]>;
+  borrowed: Map<ElementId, { keys: string[]; displayed: DocumentValue }>;
+  firstSave: boolean;
+}
+
+export function paintForDisplay(documents: DocumentMap, refs: PaintReferences, maxRecord: number, maxTotal: number) {
+  const read = sharedPaintReader(documents, maxRecord, maxTotal);
+  return (id: ElementId, item: DocumentValue): DocumentValue => {
+    if (!typeHasPaint(item.type)) return item;
+    const keys = elementPaintKeys(id, item, documents, refs.known.get(id));
+    const held = keys.flatMap((key): DocumentValue[] => {
+      const part = documents.get(paintPath(id, key));
+      return part ? [part] : [];
+    });
+    const shared = read(item, held);
+    if (!shared.length) return mergePaints(item, held);
+    const displayed = mergePaints(item, shared);
+    refs.borrowed.set(id, { keys: namedPaintKeys(item), displayed });
+    return displayed;
+  };
+}
+
+const splitCache = new WeakMap<DocumentValue, {
+  source: DocumentValue | undefined;
+  order: string;
+  records: DocumentMap;
+  result: SplitPaint;
+}>();
+
+/** An edit can arrive before the first scheduled save of a shared layer. */
+export function paintForSave(
+  id: ElementId, body: DocumentValue, documents: DocumentMap | undefined, refs?: PaintReferences, newKey?: () => string,
+): SplitPaint {
+  const source = documents?.get(ELEMENTS_PREFIX + id);
+  const copied = refs?.borrowed.get(id);
+  if (copied && refs?.firstSave) {
+    const fields = [...PAINT_ENTRY_FIELDS, ...PAINT_WHOLE_FIELDS];
+    if (fields.every(name => canonicalValuesEqual(copied.displayed[name], body[name]))) {
+      const element = { ...body, paint: source?.paint };
+      for (const field of fields) Reflect.deleteProperty(element, field);
+      return { element, paints: new Map() };
+    }
+  }
+  const keys = documents && source ? elementPaintKeys(id, source, documents, refs?.known.get(id)).filter(key => !copied?.keys.includes(key)) : [];
+  const records = new Map<string, DocumentValue>();
+  for (const key of keys) {
+    const value = documents?.get(paintPath(id, key));
+    if (value) records.set(key, value);
+  }
+  const order = keys.join(',');
+  const cached = splitCache.get(body);
+  if (!newKey && cached && cached.source === source && cached.order === order && cached.records.size === records.size &&
+      [...records].every(([key, value]) => cached.records.get(key) === value)) return cached.result;
+  const result = splitPaint(body, keys, source, records, newKey);
+  if (!newKey) splitCache.set(body, { source, order, records, result });
+  return result;
 }

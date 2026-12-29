@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { composeBoard, decomposeBoard, type DocumentValue } from '../src/codec.ts';
 import { elementLayoutBox } from '../src/geometry.ts';
-import { boardPageAnchor, boardPageAnchorId, normalizeLinkFields, normalizeLinkHref } from '../src/links.ts';
+import { hashCommentAnchorId } from '../src/comment-anchors.ts';
+import { boardPageAnchor, boardPageAnchorId, pageAtAddress, normalizeLinkFields, normalizeLinkHref } from '../src/links.ts';
 import { linkedPageId, linkedPageIds } from '../src/anchors.ts';
 import { parseBoardContent } from '../src/normalize.ts';
 import { pagePicture, type PictureBox, type PictureLine } from '../src/page-picture.ts';
@@ -87,6 +88,20 @@ describe('pages: places in the list', () => {
 });
 
 describe('pages: links and cards', () => {
+  it('looks up short page addresses in the list before opening them', () => {
+    const pages = [{ id: 'p2' }, { id: 'a22222222222' }];
+    const alias = hashCommentAnchorId('p2');
+    assert.equal(boardPageAnchorId('#page-123456789abc'), '123456789abc');
+    assert.equal(boardPageAnchorId('#page-123456789abC'), undefined);
+    for (const loading of [true, false]) {
+      assert.equal(pageAtAddress(alias, pages, loading), 'p2');
+      assert.equal(pageAtAddress('a22222222222', pages, loading), 'a22222222222');
+      assert.equal(pageAtAddress('a33333333333', pages, loading), undefined);
+      assert.equal(pageAtAddress('123456789abc', pages, loading), undefined);
+      assert.equal(pageAtAddress('p3', pages, loading), loading ? 'p3' : undefined);
+    }
+  });
+
   it('stores a link to a page of the board as #page-<id>', () => {
     assert.equal(boardPageAnchor('p3'), '#page-p3');
     assert.equal(boardPageAnchorId('#page-p3'), 'p3');

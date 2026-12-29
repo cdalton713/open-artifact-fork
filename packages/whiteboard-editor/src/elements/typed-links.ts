@@ -120,6 +120,7 @@ export function linkTypedAddresses(root: HTMLElement, link: (href: string) => vo
     const found = addressBeforeCaret(root, typedAfter);
     const selection = doc.getSelection();
     if (found === null || !selection) return;
+    root.dispatchEvent(new Event('before-auto-link'));
     const caret = selection.getRangeAt(0).cloneRange();
     const past = selection.anchorOffset - found.range.endOffset;
     const before = new Set(root.querySelectorAll('a'));

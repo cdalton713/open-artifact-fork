@@ -185,6 +185,12 @@ export interface PlaceOptions {
 export function placeElement(element: BoardElement, options: PlaceOptions): boolean {
   if (!ensureRoom()) return false;
   if (!addElements([element], options.label, options.grows !== undefined ? { grows: options.grows } : {})) return false;
+  finishPlacement(element, options);
+  return true;
+}
+
+/** A click adds the item on release. A drag places it while sizing it. */
+export function finishPlacement(element: BoardElement, options: Pick<PlaceOptions, 'edit' | 'keepTool'> = {}): void {
   if (element.type === 'table') {
     const [row] = tableRowIds(element);
     const [col] = tableColumnIds(element);
@@ -194,5 +200,4 @@ export function placeElement(element: BoardElement, options: PlaceOptions): bool
   }
   announce(addedMessage(element.type));
   if (!options.keepTool) useTool.getState().placed();
-  return true;
 }

@@ -17,7 +17,8 @@
 import { decodeSvgDataUrl, imageDrawingLook, unknownSvgParts, type BoardElement, type ColorScheme, type ElementId } from '@openartifactsai/whiteboard-core';
 import { drawnImagePenFor, drawnPenScheme } from '../export/drawn-svg.ts';
 import { paintsDrawingEdits } from '../export/drawing-edits.ts';
-import { layerUnderKey, layerUnders } from '../lib/drawing-paint.ts';
+import { exportQuota } from '../lib/eraser-cuts.ts';
+import { erasedDrawing, layerUnderKey, layerUnders } from '../lib/drawing-paint.ts';
 import { drawingLookScale, drawingSourceId, isRasterLook, LOOK_SETTLE_MS, lookPaintKey, lookPaintSize, type RasterLook } from '../lib/drawing-looks.ts';
 import { createPaintQueue } from '../lib/paint-queue.ts';
 import { useBoard } from '../state/board.ts';
@@ -290,12 +291,14 @@ export interface ExportLooks {
  */
 export async function paintLooksForExport(elements: readonly BoardElement[], scheme: ColorScheme, scale: number): Promise<ExportLooks> {
   // All of them are asked for at once, so nothing else on the board is painted in between.
+  const quota = exportQuota();
   const asked: Array<{ key: string; painting: string; done: Promise<string | undefined>; letGo: () => void }> = [];
   for (const element of elements) {
     if (element.type !== 'image') continue;
+    const granted = paintsDrawingEdits(element) ? quota(erasedDrawing(element).keys) : [];
     const look = imageDrawingLook(element);
     if (look === undefined || !isRasterLook(look)) continue;
-    const unders = paintsDrawingEdits(element) ? layerUnders(element).map((under) => ({ key: layerUnderKey(element.id, under.layer), src: under.src })) : [];
+    const unders = granted.length ? layerUnders(element, granted).map((under) => ({ key: layerUnderKey(element.id, under.layer), src: under.src })) : [];
     for (const { key, src } of [{ key: element.id, src: element.src }, ...unders]) {
       const request: LookRequest = { src, look, scheme: drawnPenScheme(drawnImagePenFor(element, elements, scheme)), w: element.w, h: element.h, scale: drawingLookScale(scale, 1), rank: asked.length };
       const painting = lookRequestKey(request).key;

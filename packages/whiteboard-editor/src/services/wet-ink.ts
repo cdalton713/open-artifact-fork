@@ -11,14 +11,15 @@
 import { layWetPaint, sameWetContact, wetLayout, wetLayoutBox, wetStrokeSeed, isWetBrush, type ColorScheme, type StrokeBrush, type WetBrush, type WetGrid, type WetLayout, type StrokeElement } from '@openartifactsai/whiteboard-core';
 import { drawingLookScale } from '../lib/drawing-looks.ts';
 import { startsNearWash, washArea, watercolorBloom, type Wash } from '../lib/watercolor-bloom.ts';
-import { inFrameCapture, paintsWet, wetPointsKey } from '../lib/wet-strokes.ts';
+import { inFrameCapture, paintsWet, previewScale, wetPointsKey } from '../lib/wet-strokes.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useTheme } from '../state/theme.ts';
 import { useWetStrokes } from '../state/wet-strokes.ts';
 import { useInteraction, type InkLook } from '../selection/store.ts';
 import { useBoardRecovery } from './load-recovery.ts';
-import { setWetDrying, wetPaintReady } from './wet-strokes.ts';
+import { useDrawingLooks } from '../state/drawing-looks.ts';
+import { requestWetStroke, setWetDrying, wetPaintReady } from './wet-strokes.ts';
 
 /** Margin round the view the drawing layer covers, as a share of the view. */
 const VIEW_MARGIN = 0.25;
@@ -190,6 +191,13 @@ export function startWetInk(host: HTMLElement): () => void {
     const stays = element?.type === 'stroke' && paintsWet({ brush: element.brush, place: 'board', paused: useBoardRecovery.getState().paused, capture: inFrameCapture(), engine: wetPaintReady() });
     if (!stays || stopped) {
       drop(wet);
+      return;
+    }
+    const { grid, canvas } = wet;
+    const cell = { left: grid.x - element.x, top: grid.y - element.y, w: canvas.width / grid.scale, h: canvas.height / grid.scale, scale: grid.scale };
+    if (element.wet && !previewScale(cell, element.wet) && isWetBrush(element.brush)) {
+      drop(wet);
+      requestWetStroke({ stroke: { ...element, brush: element.brush }, scheme: wet.scheme, scale: useDrawingLooks.getState().scale });
       return;
     }
     drying.set(wet.id, wet);

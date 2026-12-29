@@ -423,6 +423,17 @@ describe('embed, in an embedded page', () => {
     assert.equal(FakeResizeObserver.made.length, 0, 'neither watches its height: one has an input, the other is not embedded');
   });
 
+  it('measures a card without giving it access to embed messages or input', () => {
+    const p = page({ init: { measureCard: true } });
+    assert.equal(p.embed.embedded, false);
+    assert.equal(p.embed.emit({ test: true }), false);
+    assert.equal(p.embed.input(), null);
+    p.html.height = 190;
+    p.frames();
+    const sizes = p.sent.filter(s => s.message.__frame_embed_size).map(s => s.message.height);
+    assert.deepEqual(sizes, [190]);
+  });
+
   it('reports its height without input, and with input only after fit(true); fit(false) hands the height back', () => {
     const p = embeddedPage(null);
     const sizes = (): unknown[] => p.sent.filter((s) => s.message.__frame_embed_size === true).map((s) => s.message.height);

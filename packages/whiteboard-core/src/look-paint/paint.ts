@@ -22,6 +22,24 @@ import { WATERCOLOR } from './watercolor.ts';
 /** The looks painted pixel by pixel. */
 export type PaintedLook = 'draft' | 'marker' | 'watercolor' | 'paper';
 
+export const BRUSH_REVISION = '2donzr4yaexa8';
+
+export interface BrushPainters {
+  strokes?: typeof paintSurface;
+  shapes?: typeof paintSurface;
+}
+
+export const boardBrushes: BrushPainters = { strokes: paintSurface, shapes: paintSurface };
+
+export function rendererFor(look: PaintedLook, brushes: BrushPainters): typeof paintSurface | undefined {
+  switch (look) {
+    case 'paper': return paintSurface;
+    case 'draft': return brushes.strokes;
+    case 'marker':
+    case 'watercolor': return brushes.shapes ?? paintSurface;
+  }
+}
+
 export const PAINT_MEDIA: Readonly<Record<PaintedLook, Medium>> = { draft: DRAFT, marker: MARKER, watercolor: WATERCOLOR, paper: PAPER };
 
 /** Paper of a watercolor sheet on a light board, and on a dark one. */
@@ -348,10 +366,10 @@ export function tearStackedSheet(surface: Surface, part: Patch, unit: number, me
  * Paints a whole drawing flat in a look, about `px` pixels across, or
  * `undefined` when it is not one to paint (see `prepareMarks`).
  */
-export function paintDrawing(marks: readonly PaintMark[], size: readonly [number, number], look: PaintedLook, px: number, dark: boolean): Painting {
+export function paintDrawing(marks: readonly PaintMark[], size: readonly [number, number], look: PaintedLook, px: number, dark: boolean, render = paintSurface): Painting {
   const medium = PAINT_MEDIA[look];
   const { scale, wide, tall } = paintFrame(size, px);
-  const context = paintSurface(marks, { size, scale, x: 0, y: 0, wide, tall, sides: [0, 0, size[0], size[1]] }, medium, dark, false);
+  const context = render(marks, { size, scale, x: 0, y: 0, wide, tall, sides: [0, 0, size[0], size[1]] }, medium, dark, false);
   if (medium.sheet) tearSheetEdge(context, wide, { x: 0, y: 0, wide, tall }, dark);
   return { wide, tall, rgba: surfaceBytes(context) };
 }

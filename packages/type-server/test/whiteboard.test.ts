@@ -476,7 +476,7 @@ describe('whiteboard type server', () => {
     await writeFile(file, JSON.stringify(meta));
     const write = (writes: unknown[]) => action('open-artifacts.db.write', { writes }, board);
     const rename = { op: 'update', path: 'board/meta', data: { title: 'New' } };
-    for (const path of ['board/style', 'board/timer', 'board/inks', 'board/grid', 'paint/photo', 'looks/ink', 'data/users/me/test', 'comments/a']) {
+    for (const path of ['board/style', 'board/timer', 'board/inks', 'board/grid', 'paint/photo', 'layout/1', 'layout/paused', 'layout/notes', 'looks/ink', 'data/users/me/test', 'comments/a']) {
       const response = await write([rename, { op: 'set', path, data: {} }]);
       assert.equal(response.status, 400, path);
     }
@@ -500,6 +500,10 @@ describe('whiteboard type server', () => {
     const table = { type: 'table', x: 0, y: 0, cols: { c: { at: 1 } }, rows: { r: { at: 1, c: 'Title' } }, aligns: { c: 'left' } };
     const tableFile = join(records, 'elements', 't.json');
     const source = join(dir, 'table.json');
+    const step = join(records, 'layout', '7.json');
+    const saved = JSON.stringify({ next: ['Reserve a room'] });
+    await mkdir(dirname(step), { recursive: true });
+    await writeFile(step, saved);
     await mkdir(join(records, 'board'), { recursive: true });
     await mkdir(join(records, 'elements'), { recursive: true });
     await writeFile(metaFile, JSON.stringify(meta));
@@ -512,6 +516,8 @@ describe('whiteboard type server', () => {
     try {
       for (const write of [
         { op: 'set', path: 'board/style', data: { pinnedStyle: 'plain' } },
+        { op: 'set', path: 'layout/7', data: {} },
+        { op: 'delete', path: 'layout/7' },
         { op: 'set', path: 'elements/t', file_path: source },
         { op: 'update', path: 'elements/t', data: { aligns: [] } },
         { op: 'str_replace', path: 'elements/t', field: 'aligns.c', old: 'left', new: 'bottom' },
@@ -527,6 +533,7 @@ describe('whiteboard type server', () => {
       console.error = error;
     }
     assert.deepEqual(JSON.parse(await readFile(metaFile, 'utf8')), meta);
+    assert.equal(await readFile(step, 'utf8'), saved);
     assert.deepEqual(JSON.parse(await readFile(tableFile, 'utf8')), table);
     assert.equal(existsSync(join(records, 'board', 'style.json')), false);
   });

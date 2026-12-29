@@ -23,6 +23,7 @@ export interface TextFont {
   weight: number;
   /** Italic. */
   italic?: boolean;
+  code?: boolean;
 }
 
 /** Measures the width of a single line of text (0 when it cannot). */
@@ -132,14 +133,26 @@ export function measureRunWidth(text: string, px: number, weight: number, italic
   return rememberWidth(key, textWidthCache.get(key) ?? measureText(text, { px, weight, italic }));
 }
 
-/**
- * The width of styled runs: italic runs (bold italic at the bold weight)
- * are measured one by one; text without italics is measured as a whole.
- */
+export const CODE_CHIP_PAD = 4;
+
+function runMeasure(run: TextRunStyle, size: BoardTextSize | undefined, exact: boolean): number {
+  const { text, code } = run;
+  if (!text.length) return 0;
+  const style = textStyleOf(size);
+  const weight = run.bold || run.italic === 'bold' ? style.bold : style.weight;
+  const italic = !!run.italic;
+  const font = { px: style.px, weight, italic, code };
+  const cache = [code ? 'mono' : 'span', style.px, weight, italic, text].join('/');
+  const width = rememberWidth(cache, textWidthCache.get(cache) ?? measureText(text, font));
+  const natural = width ? (exact ? width : Math.ceil(width)) : Math.max(style.px, text.length * style.px * 0.55);
+  return natural + (code ? (run.ends ?? 2) * CODE_CHIP_PAD : 0);
+}
+
+/** Sum unrounded span widths so that style boundaries do not add extra pixels. */
 export function measureRunsWidth(runs: readonly TextRunStyle[], size?: BoardTextSize, exact = false): number {
-  const { px, weight, bold } = textStyleOf(size);
-  const width = runs.some((run) => run.italic !== false) ? runs.reduce((sum, run) => sum + measureRunWidth(run.text, px, run.italic === 'bold' ? bold : weight, run.italic !== false), 0) : 0;
-  return width > 0 ? (exact ? width : Math.ceil(width)) : measureTextWidth(runs.map((run) => run.text).join(''), size, exact);
+  if (runs.length === 1) return runMeasure(runs[0], size, exact);
+  const width = runs.reduce((total, run) => total + runMeasure(run, size, true), 0);
+  return exact ? width : Math.ceil(width);
 }
 
 /** The extra gap after a numbered list marker in a font, cached. */

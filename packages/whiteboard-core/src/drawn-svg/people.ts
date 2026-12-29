@@ -8,7 +8,9 @@ import { MAX_SVG_SOURCE_CHARS } from '../image-source.ts';
 import { topParts, type TopPart } from './layers.ts';
 import { shortHash } from './refill.ts';
 import { unknownSvgParts } from './vetting.ts';
+import { drawingSpace } from './viewport.ts';
 import { parseSvgTree } from './xml.ts';
+import type { Fabric } from './fabric.ts';
 import { illustratePerson } from './character-art.ts';
 
 export type FigurePoint = readonly [number, number];
@@ -34,6 +36,7 @@ export interface PersonLayer {
   hair?: 'short' | 'crop' | 'bob' | 'long' | 'wavy' | 'bun' | 'ponytail' | 'curly' | 'coily' | 'braids' | 'bald';
   wear?: 'tee' | 'sweater' | 'shirt' | 'jacket' | 'coat' | 'dress' | 'suit' | 'scrubs' | 'apron';
   skin?: string;
+  accessories?: readonly Fabric[];
   top?: string;
   bottom?: string;
   holds: Partial<Record<Item, Hand | 'both'>>;
@@ -133,6 +136,21 @@ function fitScene(cast: Actor[]): void {
   }
 }
 
+/** The mark stored in an SVG depends on the written pose and ink settings, not on the layer name. */
+function poseKey(description: string, ink: boolean, weight: number): string {
+  const seed = Number.parseInt(shortHash(`${description},${ink},${weight}`), 36) | 0;
+  // The first factor uses floating point rounding before the 32-bit mix.
+  const start = seed * 0x165667b1;
+  const middle = Math.imul(0x4bf19f61, start ^ (start >>> 13));
+  const end = Math.imul(0x85ebca77, middle ^ (middle >>> 16));
+  return ((end ^ (end >>> 13)) >>> 0).toString(36);
+}
+
+function savedMark(svg: string, tag: TopPart): string | undefined {
+  const nested = svg.indexOf('<g', tag.open);
+  return nested >= 0 && nested < tag.to ? attribute(svg, tag, 'data-drawn') : undefined;
+}
+
 function writeGroup(svg: string, tag: TopPart, stamp: string, content: string): string {
   const old = tag.attributes.find((part) => part.name === 'data-drawn');
   const head = old === undefined ? svg.substring(tag.from, tag.open) :
@@ -151,8 +169,8 @@ export function drawPeople(svg: string): string {
   if (unknownSvgParts(svg).length) return svg;
   const root = parseSvgTree(svg);
   if (typeof root === 'string') return svg;
-  const box = root.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number);
-  if (box?.length !== 4 || !box.every(Number.isFinite)) return svg;
+  const box = drawingSpace(root)?.page;
+  if (!box) return svg;
   const [left, top, width, height] = box;
   if (left || top || width <= 0 || height <= 0 || Math.max(width, height) > 1e6) return svg;
   const groups = new Map<string, TopPart>();
@@ -178,14 +196,23 @@ export function drawPeople(svg: string): string {
   if (!cast.length) return svg;
   fitScene(cast);
   const ink = root.getAttribute('stroke') !== 'none' && outlined >= 0;
-  const pen = limit(token(root.getAttribute('stroke-width') ?? '') ?? 0.006 * height, 0.004 * height, 0.02 * height);
+  const widthText = root.getAttribute('stroke-width')?.match(/^[0-9.]+/)?.[0] ?? '';
+  const pen = limit(token(widthText) ?? 0.006 * height, 0.004 * height, 0.02 * height);
   const edits = new Map<TopPart, string>();
   for (const { body, front, person, spec } of cast) {
     const overlay = person.over && front;
     const relevant = overlay ? [body, overlay] : [body];
-    const mark = shortHash(JSON.stringify([spec, person, ink, pen, !!overlay])) + '.' + Math.floor(person.tall);
-    const current = (group: TopPart): boolean => attribute(svg, group, 'data-drawn') === mark && svg.substring(group.open, group.to).includes('<g');
-    if (relevant.every(current)) continue;
+    const key = poseKey(spec, ink, pen);
+    const height = Math.floor(person.tall);
+    const mark = `${key}.${height}`;
+    const saved = savedMark(svg, body);
+    if (saved && (!overlay || savedMark(svg, overlay) === saved)) {
+      const [name, pixels] = saved.split('.');
+      if (name === key && Number(pixels) >= height) continue;
+      // Older boards recorded the resolved pose with the layer's identity.
+      const previous = shortHash(JSON.stringify([spec, person, ink, pen, !!overlay]));
+      if (saved === `${previous}.${height}`) continue;
+    }
     if (relevant.some((group) => {
       const t = attribute(svg, group, 'transform');
       return t && !t.startsWith('matrix(') && !attribute(svg, group, 'data-drawn');

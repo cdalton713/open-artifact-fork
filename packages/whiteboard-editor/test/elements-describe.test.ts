@@ -41,6 +41,10 @@ describe('describeElement', () => {
   it('names element kinds', () => {
     assert.equal(describeElementKind(note), 'yellow sticky note');
     assert.equal(describeElementKind(text), 'extra large text');
+    assert.equal(describeElementKind({ ...text, size: 'huge' }), 'huge text');
+    assert.equal(describeElementKind({ ...text, size: 'large' }), 'large text');
+    assert.equal(describeElementKind({ ...text, size: 'small' }), 'small text');
+    assert.equal(describeElementKind({ ...text, size: 24 }), 'text');
     assert.equal(describeElementKind(section), 'section');
   });
 
@@ -122,4 +126,19 @@ describe('struck and underlined words', () => {
     assert.equal(describeLineMarks({ ...note, text: 'a ~~ b' }), undefined);
     assert.equal(describeLineMarks({ ...section, text: '~~Q3~~' }), undefined);
   });
+});
+
+it('follows both ends of the same connector through relabel, removal and undo', () => {
+  const items = new Map(byId);
+  const read = () => describeElement(arrow, items);
+  const first = read();
+  assert.match(first, /Ship it.*Heading/);
+  items.set(text.id, { ...text, text: 'Revision' });
+  assert.match(read(), /Ship it.*Revision/);
+  items.delete(note.id);
+  assert.match(read(), /unknown.*Revision/);
+  items.set(text.id, text);
+  assert.match(read(), /unknown.*Heading/);
+  items.set(note.id, note);
+  assert.equal(read(), first);
 });

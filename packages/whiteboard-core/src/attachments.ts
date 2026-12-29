@@ -273,6 +273,8 @@ export function stickersOnStraddlingHosts(
 
 /** Options of {@link moveStickersWithHosts}. */
 export interface MoveStickersOptions {
+  /** Updated layout for items whose measured height is still from before the resize. */
+  drawn?: ReadonlyMap<ElementId, Box>;
   /** Stickers keep their relative spot when a host is resized (not only when it changes size). */
   stretch?: boolean;
   /** Move only the stickers listed in `hosts`, with the hosts given there. */
@@ -312,7 +314,7 @@ export function moveStickersWithHosts(
   for (const element of after) {
     const previous = previousById.get(element.id);
     const oldBox = previous !== undefined && previous !== element && canHostSticker(previous) ? elementLayoutBox(previous, measures) : undefined;
-    const newLayout = oldBox && elementLayoutBox(element, measures);
+    const newLayout = oldBox && (options.drawn?.get(element.id) ?? elementLayoutBox(element, measures));
     if (previous === undefined || oldBox === undefined || newLayout === undefined) continue;
     const grown =
       element.type === 'note' && previous.type === 'note' && element.h !== previous.h

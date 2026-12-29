@@ -24,7 +24,7 @@ import {
 } from '../src/collab/empty-tips.ts';
 import { playTipScene, tipSceneDurationMs } from '../src/collab/tip-scenes.ts';
 
-const desk: EmptyTipOptions = { touch: false, name: 'Agent', mac: true, slash: true, embeds: true };
+const desk: EmptyTipOptions = { button: true, touch: false, name: 'Agent', mac: true, slash: true, embeds: true };
 
 describe('the tips', () => {
   it('offers ⌘K, a drag, cursor chat and things to ask for on a desktop', () => {
@@ -50,8 +50,25 @@ describe('the tips', () => {
     const tips = emptyBoardTips({ ...desk, touch: true });
     assert.deepEqual(tips[0], { words: 'Tap Ask Agent' });
     assert.ok(!tips.some((tip) => tip.keys !== undefined || tip.scene === 'cmdk' || tip.scene === 'drag'));
-    assert.equal(startedLine({ touch: true, name: 'Agent', mac: false }), 'To get started: tap Ask Agent.');
-    assert.equal(startedLine({ touch: false, name: 'Agent', mac: false }), 'To get started: press Ctrl+K to ask the agent.');
+    assert.equal(startedLine({ ...desk, touch: true, mac: false }, 'Ask for a sketch'), 'To get started: tap Ask Agent.');
+    assert.equal(startedLine({ ...desk, mac: false }, 'Ask for a sketch'), 'To get started: press Ctrl+K to ask the agent.');
+  });
+
+  it('offers only examples when the room is available without an Ask button', () => {
+    for (const touch of [false, true]) {
+      const tips = emptyBoardTips({ ...desk, touch, button: false });
+      assert.deepEqual(tips.map(tip => tip.scene), ['prototype', 'sketch', 'flowchart', 'brainstorm', 'explain', 'timeline', 'retro']);
+      assert.ok(tips.every(tip => tip.keys === undefined));
+      const plain = emptyBoardTips({ ...desk, touch, button: false, embeds: false });
+      assert.deepEqual(plain, tips.slice(1));
+    }
+  });
+
+  it('reads the visible example aloud when there is no Ask button', () => {
+    for (const touch of [true, false]) {
+      const options = { ...desk, name: 'Pal', button: false, touch };
+      for (const tip of emptyBoardTips(options)) assert.equal(startedLine(options, tip.words), tip.words);
+    }
   });
 
   it('picks a tip by chance, within the list', () => {

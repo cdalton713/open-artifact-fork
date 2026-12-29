@@ -19,6 +19,7 @@
  * the short context line the agent reads with an ask.
  */
 
+import { boardFingerprint } from './board-fingerprint.ts';
 import { elementsWithinBox } from './attachments.ts';
 import { containerTitleBounds, elementLayoutBox, geometryHooks, pointInBox, type Box, type ElementMeasures, type Point } from './geometry.ts';
 import { elementsInMarquee, topElementAt } from './hit-test.ts';
@@ -157,18 +158,9 @@ export function encodeAnchorSize(value: number): string {
   return String(Math.max(1, Math.min(9999999, Math.round(Number.isFinite(value) ? value : 1)))).padStart(7, '0');
 }
 
-/** A 12-hex-digit hash of an element id (53-bit cyrb hash). */
+/** A 12-hex-digit hash of an element id. */
 export function hashCommentAnchorId(text: string): string {
-  let h1 = -559038737;
-  let h2 = 1103547991;
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
-    h1 = Math.imul(h1 ^ code, 2654435761);
-    h2 = Math.imul(h2 ^ code, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0').slice(-12);
+  return boardFingerprint(text).slice(-12);
 }
 
 /** The selector part naming an element: `#wb-<id>`, or a hashed id when that is not a valid selector. */

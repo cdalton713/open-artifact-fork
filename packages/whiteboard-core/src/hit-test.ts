@@ -338,7 +338,7 @@ export function estimateTextBox(text: string, px: number, box: Box, alignX: numb
 
 /** Estimated box of a shape's text (inside its text insets, centered vertically). */
 export function shapeTextBox(shape: ShapeElement): Box | undefined {
-  const insets = shapeTextInsets(shape.kind, shape.w, shape.h);
+  const insets = shapeTextInsets(shape.kind, shape.w, shape.h, shape.textAlign);
   const area = {
     x: shape.x + shape.w * insets.left,
     y: shape.y + shape.h * insets.top,

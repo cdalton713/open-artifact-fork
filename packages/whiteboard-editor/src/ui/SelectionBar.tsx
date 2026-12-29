@@ -64,6 +64,7 @@ import {
   imageAltText,
   isSvgBase64DataUrl,
   isElementLocked,
+  supportsImageCrop,
   MAX_ALT_CHARS,
   selectionChromeFor,
   shapeFillForColor,
@@ -848,6 +849,18 @@ const SIZE_ITEM = 'button[data-size-item]';
 /** The text size panel's planned height: a 28px row per size, the divider, Custom and the padding. */
 const TEXT_SIZE_PANEL_HEIGHT = TEXT_SIZES.length * 28 + 9 + 36 + 12;
 
+function watchTextSizeList(list: HTMLDivElement | null): (() => void) | undefined {
+  if (!list) return;
+  const measure = () => {
+    const padding = Number.parseFloat(getComputedStyle(list).paddingBottom);
+    list.toggleAttribute('data-cut', list.scrollHeight - padding > list.clientHeight);
+  };
+  const observer = new ResizeObserver(measure);
+  observer.observe(list, { box: 'border-box' });
+  measure();
+  return () => observer.disconnect();
+}
+
 /** Moves focus between the named sizes of the text size panel with the arrow keys, Home and End. */
 function moveBetweenSizes(event: KeyboardEvent<HTMLDivElement>): void {
   if (event.altKey || event.metaKey || event.ctrlKey) return;
@@ -957,7 +970,13 @@ function TextSizeMenu({ current, px, chip, side }: SideProps & { current: BoardT
           setOpen(false);
         }}
       >
-        <div role="group" aria-label={uiText("Text size")} onKeyDown={moveBetweenSizes}>
+        <div
+          ref={watchTextSizeList}
+          role="group"
+          aria-label={uiText("Text size")}
+          onKeyDown={moveBetweenSizes}
+          className="max-h-[clamp(6rem,calc(var(--available-height,100vh)-var(--size-inset,59px)),var(--size-max,24rem))] overflow-y-auto overscroll-contain last:[--size-inset:20px] in-data-[side=top]:[--size-max:16.5rem] last:data-cut:-mb-1.5 last:data-cut:pb-1.5"
+        >
           {TEXT_SIZES.map((size) => {
             const { px: sizePx, weight } = TEXT_SIZE_STYLES[size];
             const label = textSizeName(size);
@@ -2069,7 +2088,7 @@ export function SelectionBar(): ReactNode {
           coarse ? null : <DrawOnDrawingButton key="draw" image={model.image} side={side} />,
           layered !== undefined ? <LayersMenuButton key="layers" drawing={layered} side={side} why={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
           screen !== undefined ? <ScreenLayersMenuButton key="screen-layers" scene={screen} side={side} why={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,
-          model.image.sketch === undefined ? (
+          supportsImageCrop(model.image) ? (
             <CropButton key="crop" image={model.image} side={side} locked={model.allLocked} layered={layered !== undefined} />
           ) : null,
           isReplaceable(model.image) ? <ReplaceMediaButton key="replace" image={model.image} side={side} why={model.allLocked ? LOCKED_MESSAGE : undefined} /> : null,

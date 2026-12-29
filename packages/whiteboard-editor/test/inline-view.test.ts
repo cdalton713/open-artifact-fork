@@ -13,6 +13,7 @@ import {
   pageShownAt,
   showsWholePage,
   takesTyping,
+  tallPart,
   typingZoom,
   wheelZoomsBoard,
   zoomToField,
@@ -35,6 +36,12 @@ describe('the frame an embedded board asks for', () => {
   it('follows one place on the board as it is', () => {
     assert.equal(frameShape(box(0, 0, 3000, 600), true), 0.2);
     assert.equal(frameShape(box(0, 0, 600, 2000), true), 2000 / 600);
+  });
+
+  it('reports side margins and available height for a tall part at its own scale', () => {
+    assert.equal(tallPart(0.75, 800, 492), undefined);
+    assert.deepEqual(tallPart(2, 768, 480), { shape: 2, across: 0.125, room: 0.5 });
+    assert.deepEqual(tallPart(2, 240, 120), { shape: 2, across: 0.4, room: 0.1 });
   });
 
   it('has no shape without content', () => {

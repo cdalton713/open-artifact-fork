@@ -16,6 +16,7 @@ import { BOARD_THEME_COLORS, type ColorScheme } from '../theme.ts';
 import { hexLuminance, hexToLch, tuneLookColor } from './look-color.ts';
 import { lookNumberFormat, LookBudget, outlinesBox, pointsPathData, polylineSpan, ringArea, seededLookRandom, ShapeCoverage, stepPoints, boxesOverlap, type LookBox, type LookOutline, type LookPoint } from './look-geometry.ts';
 import { drawnWithFillsAlone, outlineLoneFills } from './look-fill-outlines.ts';
+import { moveDrawingToOrigin } from './viewport.ts';
 import { layerBounds, layerGrowth, placeOutlines, readLookLayers, type LayeredLookDrawing } from './look-layers.ts';
 import { layerMatrixText } from './layers.ts';
 import { IDENTITY_MATRIX, invertMatrix, type SvgMatrix } from './svg-geometry.ts';
@@ -507,6 +508,7 @@ function drawHandLayers(pass: HandPass, drawing: LayeredLookDrawing): Array<{ pl
 
 /** Writes redrawn parts into the drawing's root in place of what it held. */
 function writeHandDrawing(root: XmlElement, pass: HandPass, layers: ReadonlyArray<{ place: SvgMatrix; parts: HandParts }>): void {
+  moveDrawingToOrigin(root);
   for (const attribute of [...root.attributes]) if (!KEPT_ROOT_ATTRIBUTES.test(attribute.name)) root.removeAttribute(attribute.name);
   for (const child of [...root.childNodes]) child.remove();
   root.setAttribute('color', pass.boardInk);
@@ -547,7 +549,7 @@ function writeHandDrawing(root: XmlElement, pass: HandPass, layers: ReadonlyArra
  * `cuts` are the parts marked as section cuts. A drawing with layers
  * (`layers`, its named layer groups) is redrawn layer by layer when it
  * can be, each in its own coordinates. Returns false, leaving the drawing
- * untouched, when it has no `0 0 W H` viewBox, is too big to redraw or the
+ * untouched, when it has no valid viewBox, is too big to redraw or the
  * redrawing would run too long.
  */
 export function drawHandLook(root: XmlElement, look: HandLook, scheme: ColorScheme, size: [number, number], skip: ReadonlySet<XmlElement>, cuts: ReadonlySet<XmlElement>, layers: readonly XmlElement[] = []): boolean {

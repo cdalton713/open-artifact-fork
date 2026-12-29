@@ -16,7 +16,7 @@ export interface ReplacementMedia {
 }
 
 /** The picture `element` with `media` in its place (see the module comment). */
-export function replacedImage(element: ImageElement, media: ReplacementMedia): ImageElement {
+export function replacedImage(element: ImageElement, media: ReplacementMedia, inset = IMAGE_FRAME_PADDING): ImageElement {
   const { crop: _crop, alt, by: _by, video: _video, ...kept } = element;
   const next: ImageElement = {
     ...kept,
@@ -26,7 +26,7 @@ export function replacedImage(element: ImageElement, media: ReplacementMedia): I
   };
   const { size } = media;
   if (size === null || !(size.w > 0 && size.h > 0)) return next;
-  const pad = isSvgBase64DataUrl(media.src) || Math.min(element.w, element.h) <= 2 * IMAGE_FRAME_PADDING ? 0 : IMAGE_FRAME_PADDING;
+  const pad = isSvgBase64DataUrl(media.src) || Math.min(element.w, element.h) <= 2 * inset ? 0 : inset;
   const room = { w: element.w - 2 * pad, h: element.h - 2 * pad };
   const scale = Math.min(room.w / size.w, room.h / size.h);
   const w = Math.max(1, Math.round(size.w * scale)) + 2 * pad;

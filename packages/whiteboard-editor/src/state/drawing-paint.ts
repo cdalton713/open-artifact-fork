@@ -36,13 +36,15 @@ export interface DrawingPaintState {
   colors: PaintColors;
   /** What the frame names now: a shape picked from the keyboard, or the layer under the eraser. */
   pointed: string | null;
+  /** Pictures that could be revealed where the eraser is pointing. */
+  preload?: readonly string[];
   /** The outline of the shape picked from the keyboard, in viewBox units. */
   outline: readonly (readonly number[])[] | null;
   open(on: PaintingOn): void;
   close(): void;
   setKit(kit: PaintKit): void;
   pickColor(id: ElementId, tool: DrawingStrokeTool, color: string): void;
-  point(name: string | null, outline?: readonly (readonly number[])[] | null): void;
+  point(name: string | null, outline?: readonly (readonly number[])[] | null, preload?: readonly string[]): void;
 }
 
 export const DEFAULT_PAINT_KIT: PaintKit = { tool: 'fill', size: { line: 1, pencil: 1, fill: 1, away: 1 } };
@@ -53,9 +55,9 @@ export const useDrawingPaint = create<DrawingPaintState>()((set) => ({
   colors: { picked: {} },
   pointed: null,
   outline: null,
-  open: (on) => set((state) => ({ on, preview: undefined, pointed: null, outline: null, kit: state.kit.tool === 'away' ? { ...state.kit, tool: 'fill' } : state.kit })),
-  close: () => set({ on: null, preview: undefined, pointed: null, outline: null }),
-  setKit: (kit) => set({ kit }),
+  open: (on) => set((state) => ({ on, preview: undefined, preload: undefined, pointed: null, outline: null, kit: state.kit.tool === 'away' ? { ...state.kit, tool: 'fill' } : state.kit })),
+  close: () => set({ on: null, preview: undefined, preload: undefined, pointed: null, outline: null }),
+  setKit: (kit) => set(kit.tool === 'away' ? { kit } : { kit, preload: undefined }),
   pickColor: (id, tool, color) => set((state) => ({ colors: { in: id, picked: { ...(state.colors.in === id ? state.colors.picked : {}), [tool]: color } } })),
-  point: (name, outline = null) => set({ pointed: name, outline }),
+  point: (name, outline = null, preload) => set({ pointed: name, outline, preload }),
 }));

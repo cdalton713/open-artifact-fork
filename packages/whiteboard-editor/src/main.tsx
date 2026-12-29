@@ -2,6 +2,7 @@
 
 // First: values kept under the names from before the rename move to their new keys before any module reads them.
 import '@openartifactsai/runtime/legacy-storage';
+import './lib/prepare-browser.ts';
 import { loadLanguage } from './i18n/locale.ts';
 
 // Controls include static menu and accessibility labels. Load them after the dictionary.

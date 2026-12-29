@@ -206,6 +206,32 @@ describe('edits in documents', () => {
     assert.equal(documents.get('paint/d1~k1')?.brushedOff, true);
   });
 
+  it('writes a change made to a borrowed layer before the automatic save', () => {
+    const saved = decomposeBoard(board([edited]), undefined, undefined, keys('k1'));
+    saved.set('elements/moved', { ...saved.get('elements/d1'), x: 240 });
+    saved.set('board/meta', { v: 1, title: 'B', order: ['d1', 'moved'] });
+    const read = () => {
+      const { content, carry } = composeBoard(saved);
+      const elements = parseBoardContent(content).elements;
+      assert.ok(carry.paint?.borrowed.has('moved'));
+      return { elements, carry };
+    };
+    const plain = read();
+    const next = decomposeBoard(board(plain.elements), saved, plain.carry, keys('k2'));
+    assert.deepEqual(next.get('elements/moved')?.paint, { k1: true });
+    assert.equal(next.has('paint/moved~k2'), false);
+    const active = read();
+    const elements = active.elements.map(item => item.id === 'moved' && item.type === 'image'
+      ? { ...item, brushed: { ...item.brushed, b00000000000: stroke({ seed: 8123 }) } } : item);
+    const written = decomposeBoard(board(elements), saved, active.carry, keys('k3'));
+    assert.deepEqual(written.get('elements/moved')?.paint, { k3: true });
+    assert.deepEqual(written.get('paint/d1~k1'), saved.get('paint/d1~k1'));
+    const copy = readBack(written).elements.find(item => item.id === 'moved');
+    assert.ok(copy?.type === 'image');
+    assert.equal(copy.brushed?.b00000000000?.seed, 8123);
+    assert.equal(copy.brushed?.a00000000000?.seed, 42);
+  });
+
   it('gives a copy and an undone delete their own paint documents', () => {
     const documents = decomposeBoard(board([edited]), undefined, undefined, keys('k1'));
     const content = readBack(documents);
@@ -227,5 +253,50 @@ describe('edits in documents', () => {
     const now: BoardContent = { elements: [drawing({ x: 50, brushed: { a00000000000: stroke() } })] };
     const undone = applyBoardDiff(now, diff, 'back').elements[0] as ImageElement;
     assert.deepEqual([undone.x, Object.keys(undone.brushed ?? {})], [0, ['a00000000000']]);
+  });
+});
+
+describe('drawings copied while paint records are still shared', () => {
+  const make = () => {
+    const boardWithInk = drawing({ brushed: { a00000000000: stroke() } });
+    const records = decomposeBoard(board([boardWithInk]), undefined, undefined, () => 'k7');
+    records.set('elements/loan', { ...records.get('elements/d1'), x: 420 });
+    return records;
+  };
+
+  it('shows the source paint and gives the copy its own records after the first save', () => {
+    const records = make();
+    const { carry, content } = composeBoard(records);
+    const ready = parseBoardContent(content);
+    const copy = ready.elements.find(element => element.id === 'loan');
+    assert.ok(copy?.type === 'image');
+    assert.deepEqual(copy.brushed, { a00000000000: stroke() });
+    const first = decomposeBoard(board(ready.elements), records, carry, () => 'later');
+    assert.deepEqual(first.get('elements/loan')?.paint, { k7: true });
+    assert.equal(first.has('paint/loan~k7'), false);
+    assert.equal(first.has('paint/loan~later'), false);
+    const saved = decomposeBoard(board(ready.elements), first, carry, () => 'mine');
+    assert.deepEqual(saved.get('elements/loan')?.paint, { mine: true });
+    assert.deepEqual(saved.get('paint/loan~mine')?.brushed, copy.brushed);
+    assert.deepEqual(saved.get('paint/d1~k7'), records.get('paint/d1~k7'));
+  });
+
+  it('favors a named source and leaves undecidable pictures untouched', () => {
+    const records = make();
+    const hidden = { brushed: { a00000000000: stroke({ seed: 706 }) } };
+    const strayFirst = new Map([['paint/stray~k7', hidden], ...records]);
+    const read = (records: Map<string, Record<string, unknown>>) => {
+      const copy = readBack(records).elements.find(element => element.id === 'loan');
+      assert.ok(copy?.type === 'image');
+      return copy.brushed;
+    };
+    assert.deepEqual(read(strayFirst), { a00000000000: stroke() });
+    records.set('elements/loan', { ...records.get('elements/loan'), paint: { k7: true, missing: true } });
+    assert.equal(read(records), undefined);
+    records.set('elements/loan', { ...records.get('elements/loan'), ...hidden });
+    assert.deepEqual(read(records), hidden.brushed);
+    const large = make();
+    large.set('paint/d1~k7', { ...hidden, extra: 'Q'.repeat(204800) });
+    assert.equal(read(large), undefined);
   });
 });

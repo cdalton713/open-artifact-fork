@@ -62,7 +62,7 @@ describe('whiteboard interface languages', () => {
         assert.ok(translation.trim(), label);
         assert.deepEqual(slots(translation), slots(label), `${lang}: ${label}`);
       }
-      for (const key of ['Whiteboard', 'Board tools', 'Match case', 'Replace all', 'Undo', 'Layers']) assert.ok(catalog[key], `${lang}: ${key}`);
+      for (const key of ['Whiteboard', 'Board tools', 'Match case', 'Replace all', 'Undo', 'Layers', 'Small', 'Body', 'Large', 'Extra large', 'Huge', 'small text', 'large text', 'huge text', 'extra large text', 'Paste to replace', 'Selection replaced', 'Press {1} to replace what\u2019s selected.', 'Sticker peel', 'Scroll to zoom', 'Drag with the right button to pan', 'Drag to zoom.', '1 image couldn\u2019t be loaded, so it\u2019s blank in the picture.']) assert.ok(catalog[key], `${lang}: ${key}`);
     }
   });
 });

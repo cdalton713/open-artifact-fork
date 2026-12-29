@@ -20,6 +20,8 @@ import { plainControlLabels, type ControlLabels } from './control-text.ts';
 export interface NumberBounds {
   min?: number;
   max?: number;
+  /** Force a decimal separator policy or detect grouping even outside narrow bounds. */
+  decimalComma?: boolean | 'auto';
 }
 
 /** The minus signs a number may start with: ASCII, the typographic minus, full-width, figure dash, en and em dash, small minus. */
@@ -106,18 +108,20 @@ const NARROW_BOUND = 1000;
 
 /**
  * True when a comma in typed text is a decimal point (`1,5` is 1.5): the
- * field has both bounds, within {@link NARROW_BOUND} either way, and the
+ * default policy checks both bounds, within {@link NARROW_BOUND} either way, and the
  * text does not group thousands with commas (`1,250`).
  */
 export function commaIsDecimal(text: string, bounds: NumberBounds): boolean {
-  const { min, max } = bounds;
-  if (min === undefined || max === undefined || min <= -NARROW_BOUND || max >= NARROW_BOUND) return false;
+  const { min, max, decimalComma } = bounds;
+  if (typeof decimalComma === 'boolean') return decimalComma;
+  const narrow = min !== undefined && min > -NARROW_BOUND && max !== undefined && max < NARROW_BOUND;
+  if (!narrow && decimalComma === undefined) return false;
   return !/[1-9][0-9]*,[0-9]{3}(?![0-9])/.test(text.normalize('NFKC'));
 }
 
 /** The number in typed text for a field with these bounds (see {@link readTypedNumber} and {@link commaIsDecimal}). */
 export function readFieldNumber(text: string, bounds: NumberBounds, decimal = '.'): number | null {
-  const read = decimal === '.' && commaIsDecimal(text, bounds) ? text.replace(/,/g, '.') : text;
+  const read = decimal === '.' && commaIsDecimal(text, bounds) ? text.replace(/[,\uff0c]/g, '.') : text;
   return readTypedNumber(read, decimal);
 }
 

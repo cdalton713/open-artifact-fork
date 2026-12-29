@@ -7,6 +7,7 @@
 
 import { optimizePng } from '@openartifactsai/wasm-export';
 import type { BoardElement, ColorScheme, ElementMeasures, PageId } from '@openartifactsai/whiteboard-core';
+import { missingPictures } from '../lib/embed-shots.ts';
 import { EXPORT_MAX_PX, exportFrameFor } from './frame.ts';
 import { loadPictureAssets, RASTER_IMAGE_LOAD_TIMEOUT_MS, type ImageLoadTally } from './images.ts';
 import { canvasToPngBlob, drawBoardCanvas, type PageCardFace } from './paint.ts';
@@ -37,6 +38,7 @@ export interface BoardPngInput {
 export interface BoardPng {
   blob: Blob;
   tally: ImageLoadTally;
+  missing: number;
 }
 
 /** Paints and encodes the board picture. Rejects for an empty board or when encoding fails. */
@@ -66,7 +68,8 @@ export async function exportBoardPng(input: BoardPngInput): Promise<BoardPng> {
       canvas.width = 0;
     }
     const bytes = await optimizePng(encoded);
-    return { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/png' }), tally: assets.tally };
+    const missing = missingPictures(input.elements, assets.imageSources, assets.images);
+    return { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/png' }), tally: assets.tally, missing };
   } finally {
     assets.release();
   }

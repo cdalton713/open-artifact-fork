@@ -13,7 +13,7 @@ import { MAX_ELEMENT_SIZE, MIN_ELEMENT_SIZE, TEXT_LINE_HEIGHT, TEXT_SIZE_STYLES,
   textStyleForSize, type BoardContent, type BoardElement, type BoxGeometry, type NoteElement, type ShapeElement, type ShapeKind, type TextAlign, type TextElement, type BoardTextSize } from '../schema.ts';
 import { elementLayoutBox, type ElementMeasures } from '../geometry.ts';
 import { boxKeepsRatio, keepsRatio, type RatioBox } from '../keep-ratio.ts';
-import { shapeTextInsets } from '../shape-paths.ts';
+import { hasAlignedPadding, shapeTextInsets } from '../shape-paths.ts';
 import { createFormFit } from './fit-forms.ts';
 import { growthMeetsNeighbor, grownSizeMeetsNeighbor } from './grow-room.ts';
 import { hasBlankText, lineSpanStyles, lineSpanText, textLinesWithHang, type HungTextLine, type TextLine, type TextRunStyle } from './markup.ts';
@@ -48,29 +48,42 @@ export function splitBreakableWords(word: string): string[] {
   return WORD_SEGMENTER !== undefined && SOUTHEAST_ASIAN_SCRIPT_PATTERN.test(word) ? Array.from(WORD_SEGMENTER.segment(word), (segment) => segment.segment) : (word.match(CJK_BREAK_PATTERN) ?? []);
 }
 
-/** A piece of a line that does not break: its styled runs, and for the first piece of a word the italic style of the space before it. */
+
 export interface WordPiece {
   runs: TextRunStyle[];
-  spaced?: TextRunStyle['italic'];
+  spaced?: TextRunStyle;
 }
 
-/** Splits a line at whitespace (and further with `split`) into styled pieces. */
-export function splitWordPieces(line: Pick<TextLine, 'spans'>, split: (word: string) => string[] = (word) => [word]): WordPiece[] {
-  const plain = lineSpanText(line);
-  const italicByChar = lineSpanStyles(line).flatMap((run) => Array<TextRunStyle['italic']>(run.text.length).fill(run.italic));
+/** Preserve span boundaries across word breaks, including padding only where code begins or ends. */
+export function splitWordPieces(line: Pick<TextLine, 'spans'>, split: (word: string) => string[] = word => [word]): WordPiece[] {
+  const text = lineSpanText(line);
+  const pieces: WordPiece[] = [];
   let cursor = 0;
-  return plain.split(/\s+/).flatMap((word) =>
-    split(word).map((piece, pieceIndex): WordPiece => {
-      const start = plain.indexOf(piece, cursor);
-      cursor = start + piece.length;
+  const ranges = lineSpanStyles(line).map(run => {
+    const start = cursor;
+    cursor += run.text.length;
+    return { start, end: cursor, run };
+  });
+  let index = 0;
+  for (const word of text.matchAll(/\S+/g)) {
+    let left = word.index;
+    for (const part of split(word[0])) {
+      const right = left + part.length;
       const runs: TextRunStyle[] = [];
-      for (let runStart = start, runEnd = runStart; runStart < cursor; runStart = runEnd) {
-        while (runEnd < cursor && italicByChar[runEnd] === italicByChar[runStart]) runEnd++;
-        runs.push({ text: plain.slice(runStart, runEnd), italic: italicByChar[runStart] ?? false });
+      while (ranges[index] && ranges[index].end <= left - 1) index++;
+      const space = left > 0 && left === word.index ? ranges[index]?.run : undefined;
+      while (ranges[index] && ranges[index].end <= left) index++;
+      for (let j = index; ranges[j] && ranges[j].start < right; j++) {
+        const { start, end, run } = ranges[j];
+        const piece: TextRunStyle = { ...run, text: text.slice(Math.max(start, left), Math.min(end, right)) };
+        if (run.code) piece.ends = Number(start >= left) + Number(end <= right);
+        runs.push(piece);
       }
-      return { runs: runs.length > 0 ? runs : [{ text: '', italic: false }], ...(pieceIndex === 0 ? { spaced: italicByChar[start - 1] ?? false } : {}) };
-    }),
-  );
+      pieces.push({ runs, spaced: space });
+      left = right;
+    }
+  }
+  return pieces;
 }
 
 // ---------------------------------------------------------------------------
@@ -92,7 +105,7 @@ export function layoutTextLines(text: string, size?: BoardTextSize): HungTextLin
 export function measureRichTextBlock(text: string, size?: BoardTextSize): { w: number; h: number } {
   const lines = layoutTextLines(text, size);
   return {
-    w: Math.max(...lines.map((line) => Math.ceil(line.hang) + measureRunsWidth(lineSpanStyles(line), size))),
+    w: Math.max(...lines.map((line) => Math.ceil(line.hang) + (measureRunsWidth(lineSpanStyles(line), size) || textStyleOf(size).px))),
     h: measureTextBlock(lines.map(lineSpanText).join('\n'), size).h,
   };
 }
@@ -105,7 +118,7 @@ export interface MeasurableText {
 
 /** The width of the widest word (with its line's hang), the narrowest a wrap can go. */
 export function longestWordWidth(element: MeasurableText): number {
-  return Math.ceil(Math.max(...layoutTextLines(element.text, element.size).flatMap((line) => splitWordPieces(line).map((piece) => line.hang + measureRunsWidth(piece.runs, element.size)))));
+  return Math.ceil(Math.max(0, ...layoutTextLines(element.text, element.size).flatMap((line) => splitWordPieces(line).map((piece) => line.hang + measureRunsWidth(piece.runs, element.size, true)))));
 }
 
 /** How far list text hangs beyond its first level of indentation (0 without lists). */
@@ -122,7 +135,7 @@ export function textHangIndent(element: MeasurableText): number {
 export function fitTextToWidth(element: TextElement, box: Pick<BoxGeometry, 'x' | 'w'>, align: TextAlign, width: number): TextElement {
   const naturalWidth = measureRichTextBlock(element.text, element.size).w;
   const { wrap: _wrap, ...rest } = element;
-  const nextWrap = width >= naturalWidth ? undefined : Math.max(longestWordWidth(element), width);
+  const nextWrap = width >= naturalWidth && element.placeholder === undefined ? undefined : Math.max(longestWordWidth(element), width);
   return normalizeElementOrKeep<TextElement>({ ...rest, ...(nextWrap !== undefined ? { wrap: nextWrap } : {}), x: align === 'left' ? box.x + box.w - (nextWrap ?? naturalWidth) : box.x });
 }
 
@@ -169,6 +182,7 @@ export function isShapeOrNote(element: BoardElement | undefined): element is Sha
 export interface FittableText extends MeasurableText {
   /** The shape's kind (insets follow it); a plain rectangle when absent. */
   kind?: ShapeKind;
+  textAlign?: TextAlign;
 }
 
 /** A measured piece of a laid-out line. */
@@ -186,10 +200,11 @@ interface MeasuredLine {
 
 function measurePieces(element: MeasurableText, exact: boolean) {
   const measure = (runs: readonly TextRunStyle[]): number => measureRunsWidth(runs, element.size, exact);
-  const spaceCache = new Map<TextRunStyle['italic'], number>();
-  const spaceWidth = (italic: TextRunStyle['italic']): number => {
-    if (!spaceCache.has(italic)) spaceCache.set(italic, measure([{ text: 'a a', italic }]) - measure([{ text: 'aa', italic }]));
-    return spaceCache.get(italic) ?? 0;
+  const spaceCache = new Map<TextRunStyle, number>();
+  const spaceWidth = (run: TextRunStyle): number => {
+    const part = (text: string) => measure([{ ...run, text, ends: 0 }]);
+    if (!spaceCache.has(run)) spaceCache.set(run, part('a a') - part('aa'));
+    return spaceCache.get(run) ?? 0;
   };
   const lines: MeasuredLine[] = layoutTextLines(element.text, element.size).map((line) => ({
     hang: line.hang,
@@ -239,21 +254,41 @@ export function fitBoxToText(element: FittableText, w: number, h: number, fit: F
   const { px } = textStyleOf(element.size);
   const { lines, measure } = measurePieces(element, fit.exact);
   for (let pass = 0; pass < 8; pass++) {
-    const next = fitBoxToTextOnce(element.kind ?? 'rect', w, h, fit, px, lines, measure);
+    const next = fitBoxToTextOnce(element, w, h, fit, px, lines, measure);
     if (next.w === w && next.h === h) break;
     [w, h] = [next.w, next.h];
   }
   return { w, h };
 }
 
+function textWidthLimit(px: number): number {
+  return Math.round(MAX_AUTO_FIT_BOX.w * Math.max(1, px / TEXT_SIZE_STYLES.huge.px));
+}
+
 /** One pass of {@link fitBoxToText} at the current size. */
-function fitBoxToTextOnce(kind: ShapeKind, w: number, h: number, fit: FitMode, px: number, lines: readonly MeasuredLine[], measure: (runs: readonly TextRunStyle[]) => number): { w: number; h: number } {
-  const insets = shapeTextInsets(kind, w, h);
+function fitBoxToTextOnce(element: FittableText, w: number, h: number, fit: FitMode, px: number, lines: readonly MeasuredLine[], measure: (runs: readonly TextRunStyle[]) => number): { w: number; h: number } {
+  const { kind = 'rect', textAlign } = element;
+  const insets = shapeTextInsets(kind, w, h, textAlign);
   const [innerX, innerY] = [1 - insets.left - insets.right, 1 - insets.top - insets.bottom];
   const round = fit.exact ? (value: number): number => value : Math.ceil;
-  const width =
-    fit.word === undefined ? w : Math.max(w, Math.min(MAX_AUTO_FIT_BOX.w, round((Math.max(...lines.flatMap((line) => line.pieces.map((piece) => line.hang + piece.ww))) + fit.word) / innerX)));
-  const lineCount = wrappedLines(lines, measure, width * innerX - fit.line);
+  const variable = hasAlignedPadding(kind, textAlign);
+  const space = (width: number) => {
+    if (!variable || width === w) return width * innerX;
+    const margins = shapeTextInsets(kind, width, h, textAlign);
+    return width * (1 - margins.left - margins.right);
+  };
+  let width = w;
+  if (fit.word !== undefined) {
+    const need = Math.max(...lines.flatMap(line => line.pieces.map(piece => line.hang + piece.ww))) + fit.word;
+    let outer = need / innerX;
+    if (variable && Number.isFinite(need)) {
+      // The padding changes as the box grows. Correct the estimate for the new padding.
+      outer = need;
+      for (let i = 0; i < 6; i++) outer = need + outer - space(outer);
+    }
+    width = Math.max(w, Math.min(textWidthLimit(px), round(outer)));
+  }
+  const lineCount = wrappedLines(lines, measure, space(width) - fit.line);
   return { w: width, h: Math.max(h, Math.min(MAX_AUTO_FIT_BOX.h, round((lineCount * px * TEXT_LINE_HEIGHT + fit.tall) / innerY))) };
 }
 
@@ -294,7 +329,7 @@ export function fittedBoxPatch(element: NoteElement | ShapeElement): Partial<Box
     const size = element.size;
     if (size === undefined) return undefined;
     const widest = Math.max(0, ...layoutTextLines(element.text, size).flatMap((line) => splitWordPieces(line, splitBreakableWords).map((piece) => line.hang + measureRunsWidth(piece.runs, size))));
-    const width = Math.min(MAX_AUTO_FIT_BOX.w, Math.ceil(widest + FIT_WORD_SLACK + NOTE_TEXT_PADDING));
+    const width = Math.min(textWidthLimit(textStyleOf(size).px), Math.ceil(widest + FIT_WORD_SLACK + NOTE_TEXT_PADDING));
     return width > element.w ? { w: width } : undefined;
   }
   const { w, h } = element.size === undefined ? element : looseFit(element);
@@ -348,7 +383,11 @@ export function autoFitPatchWithRoom(element: NoteElement | ShapeElement, elemen
  */
 export function minResizeSizeForText(element: NoteElement | ShapeElement, box: { w: number; h: number }, minW: number, minH: number): { w: number; h: number } {
   if (element.type === 'note') return { w: Math.max(minW, Math.min(box.w, fittedBoxPatch({ ...element, w: 0 })?.w ?? 0)), h: minH };
-  const w = Math.max(minW, Math.min(box.w, fitBoxToText(element, MIN_ELEMENT_SIZE, MIN_ELEMENT_SIZE, FIT_LOOSE).w));
+  const variable = hasAlignedPadding(element.kind, element.textAlign);
+  const narrowest = (h: number) => fitBoxToText(element, MIN_ELEMENT_SIZE, h, FIT_LOOSE).w;
+  const width = narrowest(variable ? minH : MIN_ELEMENT_SIZE);
+  const extra = variable ? Math.max(0, width - narrowest(box.h)) : 0;
+  const w = Math.max(minW, Math.min(box.w + extra, width));
   const overflow = Math.max(0, fitBoxToText(element, box.w, MIN_ELEMENT_SIZE, FIT_LOOSE_NO_WORD).h - box.h);
   return { w, h: fitBoxToText(element, w, Math.max(minH, fitBoxToText(element, w, MIN_ELEMENT_SIZE, FIT_LOOSE_NO_WORD).h - overflow), FIT_EXACT).h };
 }

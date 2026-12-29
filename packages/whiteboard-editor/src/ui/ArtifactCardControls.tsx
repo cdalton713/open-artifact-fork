@@ -2,6 +2,8 @@ import { uiText } from '../i18n/locale.ts';
 import { useRef } from 'react';
 import { CardControls } from '@openartifactsai/editor-kit/react';
 import { ARTIFACT_FRAME, artifactAddressParts, elementLayoutBox, isElementLocked, placeResizedLink, type LinkElement } from '@openartifactsai/whiteboard-core';
+import { requestCardSize, revealCard } from '../services/card-size.ts';
+import { gestureKey } from '../tools/gesture.ts';
 import { canEditBoard, editElements } from '../services/actions.ts';
 import { LOCKED_MESSAGE } from '../services/announce.ts';
 import { canEditInCard, offersConnection, withConnection } from '../lib/link-connection.ts';
@@ -44,8 +46,10 @@ export function ArtifactCardControls({ link, side }: { link: LinkElement; side: 
     if (!canEditBoard() || locked) return;
     // Showing the page again never connects it again by itself.
     if (active) last.current = withConnection(active, false);
+    const coalesce = !active && preview ? gestureKey('show-card', link.id) : undefined;
+    if (coalesce) requestCardSize(link.id, coalesce);
     const measures = currentMeasures();
-    editElements((elements) => {
+    const changed = editElements((elements) => {
       const before = elements.find((item) => item.id === link.id);
       const box = before && elementLayoutBox(before, measures);
       const next = elements.map((item) => {
@@ -55,7 +59,8 @@ export function ArtifactCardControls({ link, side }: { link: LinkElement; side: 
       });
       // A card that grew into its page, or shrank back, moves clear of what it would now cover.
       return box === undefined ? next : placeResizedLink(next, link.id, box, visibleArea(), measures);
-    }, { label: uiText('Change link view') });
+    }, { label: uiText('Change link view'), coalesce });
+    if (changed && !active && preview) revealCard(link.id);
   };
   const connected = active?.page === true;
   const connects = active !== undefined && canShow !== undefined && offersConnection(link, info?.type, { asked, declined, isolated });

@@ -56,6 +56,7 @@ import {
   type Box,
   type ColorScheme,
   type CropHandle,
+  type CropCorner,
   type ElementId,
   type ElementMeasures,
   type ImageElement,
@@ -111,7 +112,7 @@ import {
   arrowEndGesture,
   arrowLegGesture,
   canTurnSelection,
-  cropFrameGesture,
+  cropGripGesture,
   cropPanGesture,
   fingerHandles,
   naturalImageSize,
@@ -619,6 +620,7 @@ function ArrowHandles({ arrow, camera, line, legs, legSlots, labelAt, coarse }: 
 /* Crop mode                                                                */
 /* ------------------------------------------------------------------------ */
 
+const PICTURE_CORNERS: readonly CropCorner[] = ['nw', 'ne', 'se', 'sw'];
 const CROP_HANDLES: readonly CropHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 /** Wheel zoom: the factor per pixel of wheel travel. */
 const CROP_WHEEL_RATE = 0.002;
@@ -755,9 +757,24 @@ function CropFrame({ image, camera }: { image: ImageElement; camera: Camera }): 
           {source ? <img src={source} alt="" draggable={false} /> : null}
         </div>
         <div ref={pan} className="wb-crop-pan" data-no-pan aria-hidden="true" onPointerDown={editable ? cropPress((sample) => cropPanGesture(sample, id)) : undefined} />
+        {editable && PICTURE_CORNERS.map(corner => (
+          <div
+            key={corner}
+            className="wb-picture-grip"
+            data-corner={corner}
+            data-no-pan
+            aria-hidden="true"
+            title={uiText('Drag to zoom.')}
+            style={{
+              left: (ghost.x + (corner.endsWith('e') ? ghost.w : 0)) * zoom,
+              top: (ghost.y + (corner.startsWith('s') ? ghost.h : 0)) * zoom,
+            }}
+            onPointerDown={cropPress(sample => cropGripGesture(sample, id, { zoom: corner }, aborts.current?.signal))}
+          />
+        ))}
         {editable
           ? CROP_HANDLES.map((handle) => (
-              <div key={handle} className="wb-crop-handle" data-handle={handle} data-no-pan aria-hidden="true" onPointerDown={cropPress((sample) => cropFrameGesture(sample, id, handle))} />
+              <div key={handle} className="wb-crop-handle" data-handle={handle} data-no-pan aria-hidden="true" onPointerDown={cropPress((sample) => cropGripGesture(sample, id, { edge: handle }, aborts.current?.signal))} />
             ))
           : null}
       </div>
@@ -908,19 +925,22 @@ export function SelectionOverlay(): ReactNode {
   const legSlots = useRef(0);
   if (transform !== 'arrow') legSlots.current = legsNow.handles.length;
 
-  // Handles: only for an editable selection with the Select tool, outside text editing, crop mode and a picked layer.
+  // Resizing from the frame leaves the active text box and its caret mounted.
   const pickedDrawingLayer = usePickedLayer();
   const pickedPart = usePickedScreenPart();
   const pickedLayer = pickedDrawingLayer ?? pickedPart;
-  const handling = editable && selecting && !typing && croppingImage === undefined && pickedLayer === undefined;
+  const lastInput = useLastInput((state) => state.kind);
+  const sizingText = editing !== null && lone?.id === editing.id &&
+    (lone.type === 'shape' || lone.type === 'note' || (lone.type === 'table' && lastInput !== 'pen'));
+  const handling = editable && selecting && (!typing || sizingText) && croppingImage === undefined && pickedLayer === undefined;
   const allHandles = handling ? resizeHandlesFor(selected) : [];
-  const handlesNow = coarse && frame ? fingerHandles(allHandles, frame, camera.zoom) : allHandles;
+  const fingerEdit = sizingText && (coarse || lastInput === 'touch');
+  const handlesNow = fingerEdit ? allHandles.filter(handle => handle === 'se') : coarse && frame ? fingerHandles(allHandles, frame, camera.zoom) : allHandles;
   // A resize keeps the handles it started with, however small the box gets: the pressed one holds the pointer.
   const handlesHeld = useRef(handlesNow);
   if (transform !== 'resize') handlesHeld.current = handlesNow;
   const handles = allHandles.filter((handle) => handlesHeld.current.includes(handle));
-  const turnable = handling && !locked && boxes.length > 0 && canTurnSelection(elements, new Set(ids));
-  const lastInput = useLastInput((state) => state.kind);
+  const turnable = handling && !typing && !locked && boxes.length > 0 && canTurnSelection(elements, new Set(ids));
   const view = useCamera(useShallow((state) => ({ width: state.width, height: state.height, bottom: state.insets.bottom })));
   const dotsFor =
     editable &&
@@ -1030,7 +1050,7 @@ export function SelectionOverlay(): ReactNode {
         edged={edged}
       />
       {screen && croppingImage === undefined && !titling ? (
-        <div className="wb-sel-frame" data-locked={locked || undefined} data-thin={typing || pickedLayer !== undefined || undefined} data-sides={allHandles.length === 2 || undefined} data-bare={opened || undefined} style={{ ...frameStyle(screen), ...(lone?.type === 'table' ? { borderRadius: TABLE_RADIUS * camera.zoom } : {}) }}>
+        <div className="wb-sel-frame" data-edit-size={sizingText && !fingerEdit && transform !== 'resize' || undefined} data-locked={locked || undefined} data-thin={typing || pickedLayer !== undefined || undefined} data-sides={allHandles.length === 2 || undefined} data-bare={opened || undefined} style={{ ...frameStyle(screen), ...(lone?.type === 'table' ? { borderRadius: TABLE_RADIUS * camera.zoom } : {}) }}>
           <FrameHandles handles={handles} turnable={turnable} turn={screen.turn} dots={dotChoices} dotsFor={dotsFor} turning={turning} />
         </div>
       ) : null}

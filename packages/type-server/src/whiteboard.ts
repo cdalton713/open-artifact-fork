@@ -35,7 +35,7 @@ const record = (value: unknown): value is Record<string, unknown> => !!value && 
 
 /** The editor owns these records. Protect both formats of the drawing preference. */
 export function whiteboardDocumentProblem(path: string, next: unknown, previous: unknown): string | undefined {
-  if (settings.has(path) || /^(?:comments|data|looks|paint)\//.test(path)) return 'This record belongs to the editor. Leave it unchanged.';
+  if (settings.has(path) || /^(?:comments|data|layout|looks|paint)\//.test(path)) return 'This record belongs to the editor. Leave it unchanged.';
   if (path === BOARD_META_PATH) {
     const old = record(previous) ? previous.pinnedStyle : undefined;
     const pin = record(next) ? next.pinnedStyle : undefined;

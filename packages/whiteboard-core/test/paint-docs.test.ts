@@ -266,8 +266,10 @@ class MemoryStore implements SyncTransport {
       else this.docs.set(write.path, applyJsonMergePatch(this.docs.get(write.path), write.patch));
     }
   }
-  onChange(_listener: (event: SyncChangeEvent) => void): () => void {
-    return () => {};
+  notify: (event: SyncChangeEvent) => void = () => {};
+  onChange(listener: (event: SyncChangeEvent) => void): () => void {
+    this.notify = listener;
+    return () => { this.notify = () => {}; };
   }
 }
 
@@ -319,6 +321,50 @@ describe('paint documents in a live board', () => {
     await doc.flush();
     assert.equal(store.docs.has('elements/s1'), false);
     assert.equal(store.docs.has('paint/s1~k1'), false);
+    doc.dispose();
+  });
+});
+
+describe('concurrent paint record cleanup', () => {
+  const owner = 'elements/copy~1';
+  const path = 'paint/copy~1~ink';
+  const named = strokeDoc({ paint: { ink: true } });
+  const blank = { 'board/meta': { v: 1, title: '', order: [] } };
+
+  it('checks the live owner once more before deleting a paint record', async () => {
+    const timers = new ManualTimers();
+    const store = new MemoryStore({ ...blank, [path]: { wet: RECIPE, gone: 1 } });
+    const doc = createLiveBoardDocument({ transport: store, timers });
+    await timers.advance(0);
+    store.docs.set(owner, named);
+    await timers.advance(4200);
+    assert.ok(store.docs.has(path), 'the owner came back before the delete');
+    doc.dispose();
+  });
+
+  it('reinstates a missing record when the owner returns after cleanup', async () => {
+    const timers = new ManualTimers();
+    const store = new MemoryStore({ ...blank, [path]: { wet: RECIPE, gone: 1 } });
+    const doc = createLiveBoardDocument({ transport: store, timers });
+    await timers.advance(3100);
+    assert.equal(store.docs.has(path), false);
+    store.docs.set(owner, named);
+    store.notify({ changes: { [owner]: named } });
+    await timers.advance(5100);
+    assert.deepEqual(store.docs.get(path), { wet: RECIPE });
+    doc.dispose();
+  });
+
+  it('never overwrites a paint record restored elsewhere while waiting', async () => {
+    const timers = new ManualTimers();
+    const store = new MemoryStore({ ...blank, [path]: { wet: RECIPE, gone: 1 } });
+    const doc = createLiveBoardDocument({ transport: store, timers });
+    await timers.advance(3200);
+    store.docs.set(owner, named);
+    store.notify({ changes: { [owner]: named } });
+    store.docs.set(path, { wet: OTHER_RECIPE });
+    await timers.advance(5100);
+    assert.deepEqual(store.docs.get(path), { wet: OTHER_RECIPE });
     doc.dispose();
   });
 });

@@ -4,7 +4,36 @@
  * is not drawn is estimated.
  */
 
-import { TEXT_LINE_HEIGHT, estimateNoteHeight, estimateTextBlockSize, type NoteElement, type TextElement } from '@openartifactsai/whiteboard-core';
+import { TEXT_LINE_HEIGHT, columnWidth, estimateNoteHeight, estimateTextBlockSize, tableColumnIds, tableRowIds, tableWidth, type NoteElement, type TableElement, type TextElement } from '@openartifactsai/whiteboard-core';
+
+/** Lay out the actual cells at the new widths with their minimum height lifted for one measurement. */
+export function tableContentHeights(table: TableElement): number[] | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const root = document.querySelector<HTMLElement>(`.wb-surface .wb-table[data-wb-id="${CSS.escape(table.id)}"]`);
+  if (!root) return undefined;
+  const rows = [...root.querySelectorAll('tr')];
+  const cols = [...root.querySelectorAll('col')];
+  const keys = tableColumnIds(table);
+  if (keys.length !== cols.length || tableRowIds(table).length !== rows.length) return undefined;
+  const restore: (() => void)[] = [];
+  const change = (node: HTMLElement, key: 'height' | 'width' | 'minHeight', px?: number) => {
+    const old = node.style[key];
+    restore.push(() => { node.style[key] = old; });
+    node.style[key] = px === undefined ? '' : `${px}px`;
+  };
+  try {
+    const width = tableWidth(table);
+    change(root, 'width', width);
+    cols.forEach((col, index) => change(col, 'width', columnWidth(table, keys[index]!)));
+    rows.forEach((row) => change(row, 'height'));
+    const field = root.querySelector<HTMLElement>('.wb-edit');
+    if (field) change(field, 'minHeight');
+    const zoom = root.getBoundingClientRect().width / width;
+    return zoom > 0 ? rows.map((row) => row.getBoundingClientRect().height / zoom) : undefined;
+  } finally {
+    for (const reset of restore) reset();
+  }
+}
 
 /** The height of the words in a box `width` wide, board units (a text is at least a line tall). */
 export function wordsHeight(element: NoteElement | TextElement, width: number): number {

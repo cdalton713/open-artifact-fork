@@ -13,9 +13,9 @@
  */
 
 import { uiText } from '../i18n/locale.ts';
-import { assertMayExport, DOWNLOADS_WITHHELD_MESSAGE, deliveryNote, handOverExport, saveExport, useExportNotes, type SavedFile, type SaveRefusal } from '@openartifactsai/editor-kit';
+import { assertMayExport, DOWNLOADS_WITHHELD_MESSAGE, deliveryNote, handOverExport, saveExport, typingIn, useExportNotes, type SavedFile, type SaveRefusal } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
-import { PAGE_CARD_TOP_LEVEL, boardPages, hasFlowingArrow, pageAncestors, pageContent, pagePicture, type BoardElement, type ColorScheme, type PageId } from '@openartifactsai/whiteboard-core';
+import { PAGE_CARD_TOP_LEVEL, boardPages, pageAtAddress, hasFlowingArrow, pageAncestors, pageContent, pagePicture, type BoardElement, type ColorScheme, type PageId } from '@openartifactsai/whiteboard-core';
 import { boardPngFilename, EXPORT_MAX_PX, exportFrameFor } from '../export/frame.ts';
 import type { PageCardFace } from '../export/paint.ts';
 import { exportBoardFile, type BoardFileDownload } from '../export/board-file.ts';
@@ -24,8 +24,10 @@ import { exportBoardGif } from '../export/gif.ts';
 import { FLOW_GIF_MAX_PX, FLOW_VIDEO_MAX_PX } from '../export/flow-frames.ts';
 import { canEncodeBoardVideo, exportBoardMp4 } from '../export/mp4.ts';
 import { exportBoardPng } from '../export/png.ts';
+import { visibleLinkFaces } from './linked-artifacts.ts';
 import { embedDrawable, shootEmbed } from '../elements/embed-control.ts';
 import { boardPictureNotes, pictureNotesTitle, planEmbedShots } from '../lib/embed-shots.ts';
+import { editingText } from '../lib/export-focus.ts';
 import { exportTitleOf, hostNameAfter, type HostName } from '../lib/export-title.ts';
 import { useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
@@ -65,8 +67,6 @@ export interface RenderBoardPngOptions {
 
 /** An export is running (one at a time). */
 let busy = false;
-/** How many web embeds the last board picture left blank. */
-let blankEmbeds = 0;
 
 /** The web embeds' pages drawn for a board picture at `scale`, and how many stay blank (see `lib/embed-shots.ts`). */
 async function shootEmbeds(elements: readonly BoardElement[], scale: number): Promise<{ shots: Map<string, HTMLCanvasElement>; blank: number }> {
@@ -119,7 +119,9 @@ export function faceNameResolver(): (personId: string) => string | undefined {
 export function pageCardResolver(scheme: ColorScheme): (page: PageId) => PageCardFace | undefined {
   const content = useBoard.getState().whole.content;
   const pages = boardPages(content);
-  return (page) => {
+  return (token) => {
+    const page = pageAtAddress(token, pages);
+    if (page === undefined) return;
     const listed = pages.find((each) => each.id === page);
     if (listed === undefined) return undefined;
     const above = pageAncestors(pages, page).reverse().map((each) => each.name).join(' / ');
@@ -135,11 +137,17 @@ export function pageCardResolver(scheme: ColorScheme): (page: PageId) => PageCar
  * it fits (or gets small).
  */
 export async function renderBoardPng(options: RenderBoardPngOptions = {}): Promise<Blob | undefined> {
+  return (await renderPicture(options))?.data;
+}
+
+/** Keep notes with the pixels they describe, even when another thumbnail is made at the same time. */
+async function renderPicture(options: RenderBoardPngOptions): Promise<{ data: Blob; notes: string[] } | undefined> {
+  const paged = boardPages(useBoard.getState().whole.content).length > 1;
   const { board } = useBoard.getState();
   if (board.content.elements.length === 0) return undefined;
   const maxBytes = options.maxBytes ?? MAX_DOWNLOAD_BYTES;
   const input = {
-    elements: board.content.elements,
+    elements: visibleLinkFaces(board.content.elements),
     title: options.title ?? board.title,
     measures: currentMeasures(),
     scheme: options.scheme ?? useTheme.getState().scheme,
@@ -149,14 +157,13 @@ export async function renderBoardPng(options: RenderBoardPngOptions = {}): Promi
   };
   const frame = exportFrameFor(input.elements, input.measures, options.maxPx ?? EXPORT_MAX_PX);
   const { shots, blank } = await shootEmbeds(input.elements, frame?.scale ?? 1);
-  blankEmbeds = blank;
   const painted = await paintLooksForExport(input.elements, input.scheme, frame?.scale ?? 1);
   try {
     let maxPx = options.maxPx;
     for (;;) {
-      const { blob } = await exportBoardPng({ ...input, looks: painted.looks, embedShots: shots, ...(maxPx !== undefined ? { maxPx } : {}) });
+      const { blob, missing } = await exportBoardPng({ ...input, looks: painted.looks, embedShots: shots, ...(maxPx !== undefined ? { maxPx } : {}) });
       const next = Math.floor((maxPx ?? 4096) * 0.75);
-      if (blob.size <= maxBytes || next < MIN_RETRY_PX) return blob;
+      if (blob.size <= maxBytes || next < MIN_RETRY_PX) return { data: blob, notes: boardPictureNotes(blank, paged, missing) };
       maxPx = next;
     }
   } finally {
@@ -177,7 +184,7 @@ export async function renderBoardGif(options: RenderBoardPngOptions = {}): Promi
   if (!hasFlowingArrow(board.content.elements)) return undefined;
   const maxBytes = options.maxBytes ?? MAX_DOWNLOAD_BYTES;
   const input = {
-    elements: board.content.elements,
+    elements: visibleLinkFaces(board.content.elements),
     title: options.title ?? board.title,
     measures: currentMeasures(),
     scheme: options.scheme ?? useTheme.getState().scheme,
@@ -214,7 +221,7 @@ export async function renderBoardMp4(options: RenderBoardPngOptions = {}): Promi
   if (!hasFlowingArrow(board.content.elements)) return undefined;
   const maxBytes = options.maxBytes ?? MAX_DOWNLOAD_BYTES;
   const input = {
-    elements: board.content.elements,
+    elements: visibleLinkFaces(board.content.elements),
     title: options.title ?? board.title,
     measures: currentMeasures(),
     scheme: options.scheme ?? useTheme.getState().scheme,
@@ -240,7 +247,8 @@ export async function renderBoardFile(title?: string): Promise<BoardFileDownload
   const measures = currentMeasures();
   const painted = await paintLooksForExport(board.content.elements, 'light', BOARD_FILE_IMAGE_MAX_SCALE);
   try {
-    return await exportBoardFile({ board: title === undefined ? board : { ...board, title }, page, measures, looks: painted.looks });
+    const content = { ...board.content, elements: visibleLinkFaces(board.content.elements) };
+    return await exportBoardFile({ board: { ...board, content, title: title ?? board.title }, page, measures, looks: painted.looks });
   } finally {
     painted.release();
   }
@@ -268,13 +276,13 @@ function exportTitle(): string {
 }
 
 /** Builds a format's file: its name and bytes; `undefined` for an empty board. */
-async function produce(format: ExportFormat): Promise<{ name: string; data: Blob } | undefined> {
+async function produce(format: ExportFormat): Promise<{ name: string; data: Blob; notes?: string[] } | undefined> {
   const { board } = useBoard.getState();
   if (board.content.elements.length === 0) return undefined;
   const title = exportTitle();
   if (format === 'png') {
-    const data = await renderBoardPng({ title });
-    return data ? { name: boardPngFilename(title), data } : undefined;
+    const result = await renderPicture({ title });
+    return result ? { name: boardPngFilename(title), ...result } : undefined;
   }
   if (format === 'gif') {
     const data = await renderBoardGif({ title });
@@ -324,7 +332,8 @@ function deliverRefused(request: string, file: { name: string; data: Blob }, ref
     return;
   }
   const delivered = { ...file, refusal, ...(notes.length > 0 ? { warning: [...new Set(notes)].join(' ') } : {}) };
-  handOverExport(delivered, OBJECT_URL_LIFETIME_MS);
+  const defer = document.hasFocus() && typingIn(document, editingText);
+  handOverExport(delivered, OBJECT_URL_LIFETIME_MS, defer);
   shell?.exportState(request, 'declined', deliveryNote(delivered, false)?.lead);
 }
 
@@ -363,7 +372,7 @@ async function runShellExport(request: string, format: string, variant: string |
       shell.exportState(request, 'declined', FLOW_FORMATS.includes(format) ? uiText('The board has no flowing arrows.') : uiText('The board is empty.'));
       return;
     }
-    const notes = format === 'png' ? boardPictureNotes(blankEmbeds, boardPages(useBoard.getState().whole.content).length > 1) : [];
+    const notes = file.notes ?? [];
     const answer = await saveExport(maybeSession()?.downloads, file.name, file.data, OBJECT_URL_LIFETIME_MS);
     if ('refusal' in answer) {
       if (answer.refusal === 'cancelled') return shell.exportState(request, 'declined');

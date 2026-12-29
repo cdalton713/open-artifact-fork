@@ -74,6 +74,7 @@ type Any = any;
    * request to frame-host says so (`card=read`), and the viewer gets no more than viewing there.
    */
   const cardRead = params.get('open_artifacts_card') === 'read';
+  const cardHeight = (): boolean => !cardRead && !embedAsked && !session?.snapshot && loopbackOuter() && params.get('open_artifacts_card_fit') === '1';
   const client = randomId(16);
   const api = (name: string): string => {
     const url = new URL(`api/frame/${name}`, location.href);
@@ -770,6 +771,7 @@ type Any = any;
         client,
         // Shown inside another page artifact: the input it gave so far (changes follow as `__frame_embed_input`).
         ...(embedded ? { embed: { embedded: true, input: embedInput.value } } : {}),
+        ...(cardHeight() ? { measureCard: true } : {}),
       },
     };
   }
@@ -969,7 +971,7 @@ type Any = any;
 
   /** The page's height for the embed that shows it (px, or `null`: it fills what it is given), up to the Shell. */
   function embedSize(height: unknown): void {
-    if (!embedded) return;
+    if (!embedded && !cardHeight()) return;
     if (height !== null && (typeof height !== 'number' || !Number.isFinite(height) || height < 0 || height > MAX_EMBED_HEIGHT)) return;
     toOuter({ openArtifacts: 'embed_size', height });
   }

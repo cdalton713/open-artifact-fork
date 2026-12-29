@@ -28,6 +28,7 @@ import {
   type ElementId,
 } from '@openartifactsai/whiteboard-core';
 import { ScrubNumberField, SwitchInput, isComposingKey, minusIgnoredMessage, type NumberLimit } from '@openartifactsai/ui';
+import { COMMITTED_FIELD_ATTRIBUTE } from '@openartifactsai/ui/number-entry';
 import { SIZE_FIELD_WORDS as WORDS, shownAngle, sizeFieldsName, unchangedMessage } from '../lib/size-fields.ts';
 import { MoveHorizontal } from 'lucide-react';
 import { gestureKey } from '../tools/gesture.ts';
@@ -174,18 +175,17 @@ function stopsOf(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>('input:not([aria-hidden]), [role="switch"]')];
 }
 
-function selectText(field: HTMLElement): void {
-  if (field instanceof HTMLInputElement) field.select();
-}
-
-/** Focuses the field `by` places from `from` (going round), its text selected; returns it. */
-function stepField(root: HTMLElement, from: HTMLElement, by: number): HTMLElement {
+function stepField(root: HTMLElement, from: HTMLElement, by: number): void {
   const stops = stopsOf(root);
   const next = stops.at((stops.indexOf(from) + by) % stops.length) ?? from;
   from.blur();
   next.focus();
-  selectText(next);
-  return next;
+  if (next instanceof HTMLInputElement && next.ownerDocument.activeElement === next) {
+    // Committing a column can change the width after focus moves. The number
+    // field selects the new value when it renders, until the user types.
+    next.setAttribute(COMMITTED_FIELD_ATTRIBUTE, '');
+    next.select();
+  }
 }
 
 /** The Lock ratio switch; its whole row switches it. */
@@ -213,16 +213,8 @@ export function SizeFields(): ReactNode {
   const scrub = useRef<string | undefined>(undefined);
   if (!open?.curve) scrub.current = undefined;
   lastSet.current = undefined;
-  /** The field stepped to: its text is selected again once a new value shows in it (until something is typed). */
-  const stepped = useRef<HTMLElement | null>(null);
   const step = (from: HTMLElement, by: number): void => {
-    if (!root.current) return;
-    const next = stepField(root.current, from, by);
-    stepped.current = next;
-    // The picked column's width shows after the fields render again.
-    setTimeout(() => {
-      if (stepped.current === next && document.activeElement === next) selectText(next);
-    });
+    if (root.current) stepField(root.current, from, by);
   };
   const shown = open !== null && open.of === ids && editing === null && tool === 'select' && !commentMode && !aiming ? fieldsFor(open, elements, ids) : undefined;
   const closes = open !== null && shown === undefined;
@@ -291,7 +283,6 @@ export function SizeFields(): ReactNode {
     >
       <div ref={root} data-wb-size-fields="" className="flex flex-col gap-1 ps-1.5" onKeyDownCapture={onKeyDownCapture} onInputCapture={(event) => {
           typedIn.current = event.target;
-          stepped.current = null;
         }} onKeyDown={onKeyDown}>
         {shown.fields.map((field) => (
           <Fragment key={field.label}>

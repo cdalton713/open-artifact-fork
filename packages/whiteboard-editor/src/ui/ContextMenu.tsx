@@ -75,7 +75,7 @@ import { useAgent } from '../services/agent.ts';
 import { layerActionRefusals, layeredDrawing, layersAt, rightClickWhilePicked, runLayerAction, usePickedLayer, type PickedDrawingLayer } from '../services/drawing-layers.ts';
 import { LAYERS_UNDER_POINTER, LAYER_MESSAGES } from '../lib/layer-picking.ts';
 import { ALT_TEXT_MESSAGES, EMPTY_BOARD_MESSAGE, LOCKED_MESSAGE, READ_ONLY_MESSAGE } from '../services/announce.ts';
-import { INTERNAL_PASTE_ONLY_MESSAGE, canPasteFromMenu, closeOnPasteKey, copySelectionCommand, holdMenuPastePoint, pasteFromMenu } from '../services/clipboard.ts';
+import { INTERNAL_PASTE_ONLY_MESSAGE, canPasteFromMenu, closeOnPasteKey, copySelectionCommand, holdMenuPastePoint, pasteFromMenu, pasteToReplace } from '../services/clipboard.ts';
 import { selectEverything, isTypingTarget } from '../services/keyboard.ts';
 import { moveTableCellLine, setTableHeadRow, setTableLineHeat, toggleTableLineHeat } from '../services/table-edits.ts';
 import { VIEW_WORDS, centerViewOn, contentBounds, fitBoard, viewCenter } from '../services/navigation.ts';
@@ -100,6 +100,7 @@ import { useCoarsePointer } from './hooks.ts';
 import { copyElementLink, copyPageLink, copySelectionLink, openLink } from '../services/link-card.ts';
 import { COPY_LINK_LABELS, COPY_LINK_REFUSAL, linkPlaceOf } from '../lib/link-place.ts';
 import { rowsLeftOut } from '../lib/menu-rows.ts';
+import { selectionHasWords, slotsFor } from '../lib/paste-slots.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { containerAtPoint, hitContext, hitElementAt } from '../tools/hit.ts';
 import { linkAction, selectionLinks } from './selection-links.ts';
@@ -261,6 +262,7 @@ type ItemCommand =
   | 'cut'
   | 'copy'
   | 'paste'
+  | 'paste-replace'
   | 'duplicate'
   | 'front'
   | 'back'
@@ -333,7 +335,12 @@ function itemRefusals(
     refusals.cut = arrowNeedsEndsMessage('cut');
     refusals.duplicate = arrowNeedsEndsMessage('duplicate');
   }
-  if (!facts.canPaste) refusals.paste = INTERNAL_PASTE_ONLY_MESSAGE;
+  if (!facts.canPaste) {
+    refusals.paste = INTERNAL_PASTE_ONLY_MESSAGE;
+    if (navigator.maxTouchPoints > 0 && window.matchMedia('(pointer: coarse)').matches && !navigator.userAgent.includes(' Electron/')) {
+      refusals['paste-replace'] = INTERNAL_PASTE_ONLY_MESSAGE;
+    }
+  }
   if (allLocked) {
     for (const command of ['alt', 'rename', 'cut', 'front', 'back', 'group', 'ungroup', 'tidy', 'delete', ...AIM_LOCKED] as const) refusals[command] ??= LOCKED_MESSAGE;
   } else {
@@ -484,6 +491,9 @@ function runItemCommand(command: ItemCommand, cell: MenuCell | null, board: Poin
       return;
     case 'paste':
       pasteFromMenu(board);
+      return;
+    case 'paste-replace':
+      pasteToReplace();
       return;
     case 'duplicate':
       duplicateSelectionNow();
@@ -780,6 +790,9 @@ function ItemMenuItems({ cell, board }: { cell: MenuCell | null; board: Point | 
     item('copy', uiText('Copy'), keyLabel('C', { mod: true })),
     item('copy-element-link', COPY_LINK_LABELS[linkPlaceOf(content.elements, idSet)?.kind ?? 'item'], keyLabel('L', { mod: true, alt: true })),
     item('paste', uiText('Paste'), keyLabel('V', { mod: true })),
+    editable && !cell && !picked && !pickedPart && slotsFor(content.elements, idSet, currentMeasures()).length
+      ? item('paste-replace', uiText('Paste to replace'), selectionHasWords(selected) ? undefined : keyLabel('R', { mod: true, shift: true }))
+      : null,
     item('duplicate', uiText('Duplicate'), keyLabel('D', { mod: true })),
     lockItem,
   ]);

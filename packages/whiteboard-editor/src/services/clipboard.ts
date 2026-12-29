@@ -30,10 +30,13 @@ import {
   arrowNeedsEndsMessage,
   boardClipboardCopy,
   boardClipboardPayload,
+  boxCenter,
   clampElementText,
   clipboardTextIsFileNames,
   createElementId,
+  elementBounds,
   elementLayoutBox,
+  unionBounds,
   arrowsLeftHanging,
   elementsToCopy,
   embedAccessKeys,
@@ -46,7 +49,6 @@ import {
   findFreePasteOffset,
   isElementLocked,
   isPastingCutItems,
-  isUploadedBlobSource,
   anchorTitle,
   elementAnchorId,
   linkCardFromPaste,
@@ -78,17 +80,18 @@ import {
   hasBlankText,
   textWithListPrefixes,
   withoutLockedIds,
-  ridesHost,
   type ListedPage,
 } from '@openartifactsai/whiteboard-core';
 import { screenToBoard, visibleRect, type Point } from '../lib/camera.ts';
 import { copyWithPicture } from '../lib/copy-picture.ts';
+import { inspectUploads, recoverableImage } from '../lib/paste-media.ts';
+import { cancelPasteRequest, destination, expirePasteRequest, requestedDestination, requestNextPaste, trySlotPaste, type PasteDestination } from './slot-paste.ts';
 import { isBoardMediaFile } from '../lib/media.ts';
-import { pastedPictureAlt, tidyPaste, type PastedFlavors } from '../lib/paste-tidy.ts';
+import { pastedPictureAlt, singlePictureDescription, tidyPaste, type PastedFlavors } from '../lib/paste-tidy.ts';
 import { RICH_TEXT_CLIPBOARD_TYPE } from '../lib/rich-clipboard.ts';
 import { isPlatformPasteKey, pastingPlainText, watchPasteKeys } from '../lib/plain-paste.ts';
 import { isApplePlatform, modKey } from '../lib/tools.ts';
-import { resolveAssetUrl, storedLinkOf, thisBoardId } from '../elements/links.ts';
+import { storedLinkOf, thisBoardId } from '../elements/links.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
@@ -99,7 +102,7 @@ import { addElements, boardElements, canEditBoard, deleteIds, editContent, ensur
 import { NOTE_TEMPLATE_SIZE } from '../tools/place.ts';
 import { missesClipboardKeys, offerEditMenuCommands, runCommandsFromKeys, type EditMenuCommand } from '../lib/edit-menu.ts';
 import { drawnHeight } from '../lib/drawn-height.ts';
-import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
+import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, fail, notify, pastedMessage, refuse } from './announce.ts';
 import { revealElements, revealIfFits, viewCenter } from './navigation.ts';
 import { modalOpen } from './overlays.ts';
 import { roomForNewItem, type RoomPlacer } from './room.ts';
@@ -358,9 +361,14 @@ export function copySelectionAsText(): boolean {
  * Hands pasted files to the file importer, loaded on first use (it pulls in
  * the toast kit, which the clipboard's pure helpers do not need).
  */
-async function insertMediaFiles(files: readonly File[], at?: Point, place?: RoomPlacer): Promise<void> {
+async function insertMediaFiles(files: readonly File[], at?: Point, place?: RoomPlacer, target?: PasteDestination, alt?: string): Promise<void> {
   const { insertFiles } = await import('./files.ts');
-  await insertFiles(files, at, place);
+  const measures = currentMeasures();
+  const bounds = target && unionBounds(target.slots.flat().flatMap(item => elementBounds(item, measures) ?? []));
+  if (!bounds || !files.length) return insertFiles(files, at, place, { alt });
+  const first = insertFiles([files[0]], boxCenter(bounds), undefined, { target, alt });
+  if (files.length > 1) await Promise.all([first, insertFiles(files.slice(1), undefined, roomForNewItem)]);
+  else await first;
 }
 
 /**
@@ -419,29 +427,11 @@ function pointerOrCenter(): Point {
 }
 
 /** True when an uploaded source can be fetched from this board's store. */
-async function reachable(src: string): Promise<boolean> {
-  try {
-    const response = await fetch(resolveAssetUrl(src), { credentials: 'same-origin' });
-    response.body?.cancel().catch(() => {});
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
 
-/** Splits pasted items into those this board can show and the pictures whose uploads live elsewhere. */
-async function withoutForeignUploads(items: readonly BoardElement[]): Promise<{ kept: BoardElement[]; left: BoardElement[] }> {
-  const uploads = items.filter((item) => item.type === 'image' && (isUploadedBlobSource(item.src) || item.video !== undefined));
-  if (uploads.length === 0 || typeof fetch === 'undefined') return { kept: [...items], left: [] };
-  const checks = await Promise.all(
-    uploads.map(async (item) => {
-      if (item.type !== 'image') return true;
-      const sources = [item.src, item.video].filter((src): src is string => src !== undefined && isUploadedBlobSource(src));
-      return (await Promise.all(sources.map(reachable))).every(Boolean);
-    }),
-  );
-  const leftIds = new Set(uploads.filter((_, index) => !checks[index]).map((item) => item.id));
-  return { kept: items.filter((item) => !leftIds.has(item.id)), left: items.filter((item) => leftIds.has(item.id)) };
+function offlinePictures(count: number): string {
+  return count === 1
+    ? uiFormat`${count} item couldn\u2019t be loaded right now. If it came from another board, it stays blank.`
+    : uiFormat`${count} items couldn\u2019t be loaded right now. Any that came from another board stay blank.`;
 }
 
 /**
@@ -451,21 +441,31 @@ async function withoutForeignUploads(items: readonly BoardElement[]): Promise<{ 
  * from another board. `from` is the board they were copied from (its
  * artifact id), so links to elements left there keep pointing at them.
  */
-export async function pasteBoardElements(items: readonly BoardElement[], at?: Point | null, imageFile?: File, from: string | undefined = thisBoardId()): Promise<boolean> {
+export async function pasteBoardElements(
+  items: readonly BoardElement[], at?: Point | null, imageFile?: File, from: string | undefined = thisBoardId(), target?: PasteDestination,
+): Promise<boolean> {
   const cut = cutIds;
   const fromCut = cutLeft;
   cutIds = undefined;
   cutLeft = {};
   if (items.length === 0 || !ensureEditable()) return false;
   const center = at ?? pointerOrCenter();
-  const { kept, left } = await withoutForeignUploads(items);
-  const leftVideos = left.filter((item) => item.type === 'image' && item.video !== undefined).length;
-  if (left.length === 1 && leftVideos === 0 && imageFile !== undefined && kept.every(ridesHost)) {
-    await insertMediaFiles([imageFile], center);
+  const batch = await inspectUploads(items);
+  const { kept, left, retry } = batch;
+  const leftVideos = left.filter(item => item.video !== undefined).length;
+  const image = imageFile && recoverableImage(batch, useBoard.getState().whole.content.elements);
+  if (image && imageFile) {
+    await insertMediaFiles([imageFile], center, undefined, target, image.alt);
     return true;
   }
   if (left.length > 0) notify(leftOutMessage(left.length, leftVideos));
+  if (retry.length) fail(offlinePictures(retry.length));
   if (kept.length === 0) return false;
+  const boards = { from, here: thisBoardId() };
+  if (!retry.length && !left.length) {
+    const replaced = trySlotPaste(target, kept, { boards, cut, left: fromCut });
+    if (replaced !== undefined) return replaced;
+  }
 
   const measures = currentMeasures();
   const step = pasteStep(useCamera.getState().camera.zoom);
@@ -473,11 +473,9 @@ export async function pasteBoardElements(items: readonly BoardElement[], at?: Po
   const placed = pastePlacementOffset(kept, existing, center, step, measures);
   const free = findFreePasteOffset(kept, existing, placed, step, measures);
   let newIds: ElementId[] = [];
-  const here = thisBoardId();
   editContent(
     (content) => {
       const asMove = isPastingCutItems(kept, cut, content.elements);
-      const boards = { ...(from !== undefined ? { from } : {}), ...(here !== undefined ? { here } : {}) };
       const result = pasteElements(content, stickersForPaste(kept, cut, content.elements, viewerAuthor().id, measures), free.dx, free.dy, asMove, boards, asMove ? fromCut : {});
       newIds = result.newIds;
       return result.content;
@@ -502,6 +500,14 @@ export function pasteFromMenu(at?: Point | null): boolean {
   return true;
 }
 
+export function pasteToReplace(): void {
+  const target = destination();
+  if (!target) return;
+  cancelPasteRequest();
+  if (lastCopy?.data.length) void pasteBoardElements(lastCopy.data, null, undefined, thisBoardId(), target);
+  else requestNextPaste();
+}
+
 /** True when the selected picture is on screen, unlocked, and may take a pasted web link. */
 function linkablePicture(): (BoardElement & { type: 'image' }) | undefined {
   const selected = selectedElements();
@@ -523,11 +529,11 @@ function linkablePicture(): (BoardElement & { type: 'image' }) | undefined {
  * or read from another app's `html` or Markdown (with ⇧⌘V, every
  * character as typed).
  */
-export function pasteText(text: string, html = '', own = '', fromThisApp = false): boolean {
+export function pasteText(text: string, html = '', own = '', fromThisApp = false, target?: PasteDestination): boolean {
   if (!ensureEditable()) return false;
   // Words copied from a text here stand for the paste, even for a plain paste.
   const read = own !== '' ? own : text;
-  const picture = linkablePicture();
+  const picture = target ? undefined : linkablePicture();
   const stored = storedLinkOf(read.trim());
   const ours = normalizeImageHref(stored) !== undefined && !isWebAddress(stored);
   if (picture && (ours || isWebAddress(read))) {
@@ -550,6 +556,11 @@ export function pasteText(text: string, html = '', own = '', fromThisApp = false
   const stickies = !fromHere && !plain ? pastedStickyLines(read, html) : undefined;
   if (stickies !== undefined) {
     const notes = stickyNotesFromPaste(stickies, content.elements, at, step, NOTE_TEMPLATE_SIZE, measures);
+    const replaced = trySlotPaste(target, notes.els);
+    if (replaced !== undefined) {
+      if (notes.cut && replaced) notify(TEXT_CUT_NOTICE);
+      return replaced;
+    }
     if (wouldExceedElementLimit(useBoard.getState().whole.content, notes.els.length)) return refuse(BOARD_FULL_MESSAGE);
     if (!addElements(notes.els, uiText('Paste'))) return false;
     announce(pastedMessage(notes.els.length));
@@ -561,6 +572,11 @@ export function pasteText(text: string, html = '', own = '', fromThisApp = false
   const stack = pieces && stackedPastePieces(pieces, content.elements, at, step, measures, drawnHeight);
   if (typeof stack === 'string') return refuse(TABLE_PASTE_MESSAGES[stack]);
   if (stack !== undefined) {
+    const replaced = trySlotPaste(target, stack.els);
+    if (replaced !== undefined) {
+      if (stack.cut && replaced) notify(TEXT_CUT_NOTICE);
+      return replaced;
+    }
     if (wouldExceedElementLimit(useBoard.getState().whole.content, stack.els.length)) return refuse(BOARD_FULL_MESSAGE);
     if (!addElements(stack.els, uiText('Paste table'))) return false;
     announce(addedMessage('table'));
@@ -571,9 +587,13 @@ export function pasteText(text: string, html = '', own = '', fromThisApp = false
   if (table === undefined && hasBlankText({ text: clampElementText(words) })) return false;
   const element: BoardElement = pastedCard(stored, content.elements, at, step, measures) ?? table?.el ?? pastedTextItem(words, at, content.elements, step, measures);
   const label = element.type === 'link' ? uiText('Paste link') : element.type === 'table' ? uiText('Paste table') : uiText('Paste text');
-  if (!addElements([element], label)) return false;
-  announce(addedMessage(element.type));
-  revealIfFits([element]);
+  const replaced = trySlotPaste(target, [element]);
+  if (replaced === false) return false;
+  if (!replaced) {
+    if (!addElements([element], label)) return false;
+    announce(addedMessage(element.type));
+    revealIfFits([element]);
+  }
   const cut = element.type === 'text' ? element.text !== words : element.type === 'table' && table !== undefined && table.cut;
   if (cut) notify(TEXT_CUT_NOTICE);
   return true;
@@ -646,6 +666,21 @@ function tidyPasteEvent(event: ClipboardEvent): void {
   Object.defineProperty(event, 'clipboardData', { value: replaced });
 }
 
+/** A drawing without a text alternative belongs on the canvas even when the caret is in a field. */
+export function pasteObjectsFromText(data: DataTransfer, words: string, finish: () => void): boolean {
+  if (words.trim() !== '' || !canEditBoard() || popupOpen()) return false;
+  const html = data.getData('text/html');
+  if (!html) return false;
+  const payload = parseArtifactClipboardHtml(html);
+  if (payload?.kind !== BOARD_CLIPBOARD_KIND) return false;
+  const elements = readBoardClipboardElements(payload.data);
+  const picture = [...data.files].find(file => file.type.startsWith('image/'));
+  finish();
+  useSelection.getState().clear();
+  void pasteBoardElements(elements, null, picture, payload.from);
+  return true;
+}
+
 /** Pastes picture and video files while text is being typed: they go on the board, the text stays as it is. */
 export function pasteFilesFromText(files: readonly File[]): void {
   const media = files.filter(isBoardMediaFile);
@@ -656,6 +691,10 @@ export function pasteFilesFromText(files: readonly File[]): void {
 export function installClipboard(): () => void {
   if (typeof document === 'undefined') return () => {};
 
+  const forgetCopy = (): void => {
+    lastCopy = undefined;
+    clipboardMoved();
+  };
   const onCopy = (event: ClipboardEvent): void => {
     if (event.defaultPrevented || belongsToText(event) || hasPageTextSelection()) return;
     cutIds = undefined;
@@ -693,48 +732,49 @@ export function installClipboard(): () => void {
     const html = data.getData('text/html');
     const text = data.getData('text/plain');
     const files = [...data.files];
+    const target = requestedDestination();
     const payload = html === '' ? undefined : parseArtifactClipboardHtml(html);
     if (payload !== undefined && payload.kind !== BOARD_CLIPBOARD_KIND) {
       // A copy from another kind of artifact: its pictures unless its words hold a table, else its words.
       const media = files.filter(isBoardMediaFile);
       if (media.length > 0 && pastedGrid(text, html, true) === undefined) {
         event.preventDefault();
-        void insertMediaFiles(media, undefined, pastedMediaPlacer(files, text, html));
+        void insertMediaFiles(media, undefined, pastedMediaPlacer(files, text, html), target, singlePictureDescription(html, text) || undefined);
         return;
       }
       if (text.trim() === '') return;
       event.preventDefault();
-      pasteText(text, html, '', true);
+      pasteText(text, html, '', true, target);
       return;
     }
     if (payload !== undefined) {
       event.preventDefault();
       const picture = files.find((file) => file.type.startsWith('image/'));
-      void pasteBoardElements(readBoardClipboardElements(payload.data), null, picture, payload.from);
+      void pasteBoardElements(readBoardClipboardElements(payload.data), null, picture, payload.from, target);
       return;
     }
     // The picture of a copy made here that stands for its items: the items themselves.
     const marked = html === '' ? undefined : markedCopyItems(html);
     if (marked !== undefined) {
       event.preventDefault();
-      void pasteBoardElements(marked, null, files.find((file) => file.type.startsWith('image/')));
+      void pasteBoardElements(marked, null, files.find((file) => file.type.startsWith('image/')), thisBoardId(), target);
       return;
     }
     // Some clipboards keep only the text: a copy made here pastes as elements still.
     if (lastCopy !== undefined && lastCopy.text !== '' && text === lastCopy.text && files.length === 0) {
       event.preventDefault();
-      void pasteBoardElements(lastCopy.data);
+      void pasteBoardElements(lastCopy.data, null, undefined, thisBoardId(), target);
       return;
     }
     const kind = classifyPaste({ html, text, files });
     if (kind === 'files') {
       event.preventDefault();
-      void insertMediaFiles(files.filter(isBoardMediaFile), undefined, pastedMediaPlacer(files, text, html));
+      void insertMediaFiles(files.filter(isBoardMediaFile), undefined, pastedMediaPlacer(files, text, html), target, singlePictureDescription(html, text) || undefined);
       return;
     }
     if (kind === 'text') {
       event.preventDefault();
-      pasteText(text, html, data.getData(RICH_TEXT_CLIPBOARD_TYPE));
+      pasteText(text, html, data.getData(RICH_TEXT_CLIPBOARD_TYPE), false, target);
     }
   };
 
@@ -759,23 +799,29 @@ export function installClipboard(): () => void {
   window.addEventListener('pointermove', forgetMenuPoint, true);
   window.addEventListener('pointerdown', forgetMenuPoint, true);
   const stopWatchingPasteKeys = watchPasteKeys(window);
+  window.addEventListener('paste', expirePasteRequest, true);
   window.addEventListener('paste', tidyPasteEvent, true);
   // Any copy or cut in the page, the board's own included, drops a picture still being drawn for an earlier one.
-  document.addEventListener('copy', clipboardMoved, true);
-  document.addEventListener('cut', clipboardMoved, true);
+  document.addEventListener('copy', forgetCopy, true);
+  document.addEventListener('cut', forgetCopy, true);
   document.addEventListener('copy', onCopy);
   document.addEventListener('cut', onCut);
   document.addEventListener('paste', onPaste);
   return () => {
     stopOfferingEditMenu();
+    lastCopy = undefined;
+    cutIds = undefined;
+    cutLeft = {};
     stopKeyCommands?.();
     window.removeEventListener('keydown', onKeyDownCapture, true);
     window.removeEventListener('pointermove', forgetMenuPoint, true);
     window.removeEventListener('pointerdown', forgetMenuPoint, true);
     stopWatchingPasteKeys();
+    cancelPasteRequest();
+    window.removeEventListener('paste', expirePasteRequest, true);
     window.removeEventListener('paste', tidyPasteEvent, true);
-    document.removeEventListener('copy', clipboardMoved, true);
-    document.removeEventListener('cut', clipboardMoved, true);
+    document.removeEventListener('copy', forgetCopy, true);
+    document.removeEventListener('cut', forgetCopy, true);
     document.removeEventListener('copy', onCopy);
     document.removeEventListener('cut', onCut);
     document.removeEventListener('paste', onPaste);

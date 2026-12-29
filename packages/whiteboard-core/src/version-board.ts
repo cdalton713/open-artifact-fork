@@ -58,7 +58,7 @@ export function boardFromHistoryFiles(files: Iterable<readonly [string, string]>
     }
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) documents.set(doc, value as DocumentValue);
   }
-  const composed = composeBoard(documents);
+  const composed = composeBoard(documents, false);
   const content = parseBoardContent(composed.content);
   return { title: composed.title, content: { ...content, claimed: [] } };
 }

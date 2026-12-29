@@ -155,6 +155,8 @@ export interface LiveCodec<T, C = unknown> {
   compose(documents: DocumentMap): { value: T; carry?: C };
   /** Documents always written whole. */
   replaceOnly(path: string): boolean;
+  /** Include fields coupled to the change even if they equal the last stored value. */
+  patchWith?(patch: DocumentValue, document: DocumentValue): DocumentValue | undefined;
   /** Why a document may not be written (too large…), or `undefined`. */
   refuse(path: string, value: unknown, totalBytes: number): string | undefined;
   /** Keeps unchanged parts of `previous` in `next` (identity); returns `previous` when equal. */
@@ -294,6 +296,8 @@ export interface LiveStore<T> {
   setReadOnly(readOnly: boolean): void;
   /** Bytes of every document, as the store counts them. */
   documentBytes(): number;
+  /** Pending records that must change before the store can write them. */
+  refusedPaths(reason?: string): string[];
   /** Stops syncing (call {@link LiveStore.flush} first to send pending edits). */
   dispose(): void;
 }
@@ -473,8 +477,12 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
   const keepsNulls = codec.keepsNulls === true;
   const applyChange = (doc: DocumentValue | undefined, change: Change, removed: boolean): DocumentValue | undefined =>
     applyDocumentChange(doc, change, removed, keepsNulls);
-  const changeBetween = (base: DocumentValue | undefined, target: DocumentValue | undefined, replace: boolean): Change | undefined =>
-    documentChangeBetween(base, target, replace, keepsNulls);
+  const changeBetween = (base: DocumentValue | undefined, target: DocumentValue | undefined, replace: boolean): Change | undefined => {
+    const change = documentChangeBetween(base, target, replace, keepsNulls);
+    if (change?.kind !== 'patch' || change.replace || !target || !codec.patchWith) return change;
+    const patch = codec.patchWith(change.patch, target);
+    return patch ? { ...change, patch } : change;
+  };
   const timers = options.timers ?? SYSTEM_TIMERS;
   const formatTime = options.formatTime ?? defaultFormatTime;
   const collections = new Set(codec.collections);
@@ -1775,6 +1783,8 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
       if (!readOnly) schedule();
       emitStatus();
     },
+    refusedPaths: reason => [...entries.values()].flatMap(entry =>
+      entry.parked?.refused && entry.pending && (reason === undefined || reason === entry.parked.message) ? [entry.path] : []),
     documentBytes: () => {
       materialize();
       return totalBytes;

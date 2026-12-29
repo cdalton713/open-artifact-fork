@@ -96,3 +96,14 @@ describe('a committed number field', () => {
     assert.equal(keepsFieldCommitted({ key: 'ArrowUp', metaKey: false, ctrlKey: false }), false);
   });
 });
+
+it('honors an explicit decimal comma policy with narrow and wide limits', () => {
+  assert.equal(commaIsDecimal('12,5', { decimalComma: 'auto' }), true);
+  assert.equal(commaIsDecimal('\uff11\uff0c\uff12\uff13\uff14', { decimalComma: 'auto' }), false);
+  assert.equal(commaIsDecimal('\uff11\uff0c\uff12\uff13\uff14', { decimalComma: true }), true);
+  assert.equal(readFieldNumber('\uff11\uff0c\uff12\uff13\uff14', { decimalComma: true }), 1.234);
+  assert.equal(readFieldNumber('12\uff0c5', { min: 0, max: 999 }), 12.5);
+  assert.equal(readFieldNumber('12,5', { min: 0, max: 999, decimalComma: false }), null);
+  assert.equal(commaIsDecimal('12,5', { min: 0, max: 1000 }), false);
+  assert.equal(commaIsDecimal('12,5', { min: -5000, max: 1000, decimalComma: 'auto' }), true);
+});

@@ -1661,3 +1661,42 @@ html[data-wb-file-drag] .wb-html-frame {
   pointer-events: auto;
   cursor: pointer;
 }
+
+@media (forced-colors: active) {
+  .wb-note-paper {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .wb-table::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 1px solid CanvasText;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .wb-note-author {
+    opacity: 1;
+  }
+
+  .wb-shape .wb-shape-svg > path:first-child,
+  .wb-container .wb-shape-svg > path {
+    stroke: CanvasText;
+    stroke-width: 1.25px;
+  }
+
+  .wb-container-title {
+    background-color: Canvas;
+    text-shadow: none;
+  }
+
+  .wb-text-hinted:not(:focus-visible) {
+    outline: 1px solid GrayText;
+  }
+
+  .wb-table tr > :is(th, td) {
+    border-color: CanvasText;
+  }
+}

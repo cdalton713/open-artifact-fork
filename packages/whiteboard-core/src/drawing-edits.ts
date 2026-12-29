@@ -12,6 +12,7 @@
  * some, in the style of its newest stroke.
  */
 
+import { sha256Hex } from './sync/doc-hash.ts';
 import { replaySampleExtent } from './stroke-replay.ts';
 import {
   DRAWING_STROKE_STYLES,
@@ -95,6 +96,66 @@ export function drawingStrokeChars(stroke: Pick<DrawingStroke, 'points' | 'behin
   return stroke.points.length + (stroke.behind?.length ?? 0) + 3 * (stroke.layer?.length ?? 0) + STROKE_BASE_CHARS;
 }
 
+function isStrokeCorner(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 27) return false;
+  const coords = value.split(',');
+  return coords.length === 2 && coords.every((coord) => {
+    const [units = '', rest, more] = (coord.startsWith('-') ? coord.slice(1) : coord).split('.');
+    return more === undefined && madeOf(units, DIGITS, 1, 9) && (rest === undefined || madeOf(rest, DIGITS, 1, 2));
+  });
+}
+
+const encoder = new TextEncoder();
+
+export function paintDigest(data: string): string {
+  return sha256Hex(encoder.encode(data)).slice(0, 20);
+}
+
+const stampFields = ['tool', 'style', 'size', 'color', 'unit', 'zoom', 'seed', 'pen', 'behind', 'joins', 'points'] as const;
+const stamps = new WeakMap<DrawingStroke, string>();
+
+export function drawingStrokeDigest(stroke: DrawingStroke): string {
+  const previous = stamps.get(stroke);
+  if (previous) return previous;
+  const key = paintDigest(stampFields.map(field => stroke[field]).join(','));
+  stamps.set(stroke, key);
+  return key;
+}
+
+export function strokeCorner([x, y]: readonly [number, number]): string {
+  const rounded = (value: number): number => Math.round(20 * value) / 20 || 0;
+  return `${rounded(x)},${rounded(y)}`;
+}
+
+/** Recorded samples are deltas after the initial absolute sample. */
+function shiftSamples(text: string, x: number, y: number): string {
+  const end = text.indexOf(' ');
+  const first = (end === -1 ? text : text.substring(0, end)).split(',').map((part) => parseInt(part, 36));
+  first[0] += Math.round(20 * x);
+  first[1] += Math.round(20 * y);
+  return first.map((n) => n.toString(36)).join(',') + (end < 0 ? '' : text.slice(end));
+}
+
+type DrawingStrokes = Readonly<Record<string, DrawingStroke>>;
+
+export function positionDrawingStrokes(strokes: DrawingStrokes, corner: readonly [number, number]): DrawingStrokes {
+  const origin = strokeCorner(corner);
+  const [x, y] = origin.split(',').map(Number);
+  let placed: Record<string, DrawingStroke> | undefined;
+  for (const [id, mark] of Object.entries(strokes)) {
+    if (mark.from === undefined || mark.from === origin) continue;
+    const [px, py] = mark.from.split(',').map(Number);
+    placed ??= { ...strokes };
+    placed[id] = { ...mark, points: shiftSamples(mark.points, px - x, py - y) };
+  }
+  return placed ?? strokes;
+}
+
+export function strokeInside(box: readonly [number, number, number, number], mark: Pick<DrawingStroke, 'points'>, margin: number): boolean {
+  const span = replaySampleExtent(mark.points) ?? [0, 0, 0, 0];
+  return [0, 1].every((axis) => box[axis] <= span[axis] - margin && span[axis + 2] + margin <= box[axis] + box[axis + 2]);
+}
+
 /** A stroke as a board keeps it, or `undefined` when a part it needs is missing or out of range; optional parts that are not well formed are left out. */
 export function normalizeDrawingStroke(input: unknown): DrawingStroke | undefined {
   if (!isPlainObject(input)) return undefined;
@@ -116,6 +177,7 @@ export function normalizeDrawingStroke(input: unknown): DrawingStroke | undefine
     seed,
     points,
     ...(input.pen === true ? { pen: true as const } : {}),
+    ...(isStrokeCorner(input.from) ? { from: input.from } : {}),
     ...(input.spares === true ? { spares: true as const } : {}),
     ...(typeof behind === 'string' && isBehindList(behind) ? { behind } : {}),
     ...(typeof joins === 'string' && isJoinPair(joins) ? { joins } : {}),
@@ -289,7 +351,9 @@ export function drawingEditSummaries(brushed: Readonly<Record<string, DrawingStr
     const onLayer = stroke.layer !== undefined && layerIds.includes(stroke.layer);
     if (extent === undefined || stroke.spares === true || (stroke.tool === 'away' && stroke.layer !== undefined && !onLayer)) return [];
     const reach = SUMMARY_REACH[stroke.size] * stroke.unit;
-    const [left, top, right, bottom] = extent;
+    const [dx = 0, dy = 0] = stroke.from?.split(',').map(Number) ?? [];
+    const left = extent[0] + dx, right = extent[2] + dx;
+    const top = extent[1] + dy, bottom = extent[3] + dy;
     const did = stroke.tool === 'away' ? 'erased' : 'drew';
     return [{ did, ...(onLayer ? { layer: stroke.layer } : {}), box: [Math.round(left - reach), Math.round(top - reach), Math.round(right + reach), Math.round(bottom + reach)] }];
   });

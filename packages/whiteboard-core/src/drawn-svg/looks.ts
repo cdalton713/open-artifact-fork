@@ -23,6 +23,8 @@ import { BLUEPRINT_PALETTES, blueprintTone, drawBlueprint, isBlueprintInk } from
 import { hexToLch } from './look-color.ts';
 import { COMIC_LOOK, DRAFT_LOOK, drawHandLook } from './look-vector.ts';
 import { XmlElement } from './xml.ts';
+import { drawingSpace } from './viewport.ts';
+import { geometryForPaint, geometryStatus } from './look-marks.ts';
 import { labelBox } from './lettering.ts';
 
 export { seededLookRandom } from './look-geometry.ts';
@@ -121,11 +123,10 @@ function paintColor(value: string, gradients: ReadonlyMap<string, string>): { co
 
 /** Tags that draw a shape. */
 const SHAPE_TAGS: ReadonlySet<string> = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
-/** A `0 0 W H` viewBox, or `undefined`. */
 export function drawingViewBox(root: XmlElement): [number, number] | undefined {
-  const match = /^\s*0[\s,]+0[\s,]+(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)\s*$/.exec(root.getAttribute('viewBox') ?? '');
-  const size: [number, number] | undefined = match === null ? undefined : [Number(match[1]), Number(match[2])];
-  return size !== undefined && size[0] > 0 && size[1] > 0 ? size : undefined;
+  const view = drawingSpace(root)?.view;
+  if (!view || Math.min(view[2], view[3]) < 1 || view.some((n) => Math.abs(n) > 10_000)) return undefined;
+  return [view[2], view[3]];
 }
 
 /** Inherited paint while walking a drawing. */
@@ -167,9 +168,11 @@ function paintStateOf(element: XmlElement, inherited: PaintState): PaintState {
 /** Each shape element of a drawing (outside `skip`) with its paint, in drawing order. */
 function paintedShapes(root: XmlElement, skip: ReadonlySet<XmlElement>): Array<{ element: XmlElement; state: PaintState }> {
   const found: Array<{ element: XmlElement; state: PaintState }> = [];
+  const [x, y] = drawingSpace(root)?.view ?? [0, 0];
+  const start: PaintState = x || y ? { ...ROOT_PAINT, at: [1, 0, 0, 1, -x, -y] } : ROOT_PAINT;
   const visit = (element: XmlElement, inherited: PaintState): void => {
     if (skip.has(element)) return;
-    const state = element === root ? paintStateOf(element, ROOT_PAINT) : paintStateOf(element, inherited);
+    const state = paintStateOf(element, inherited);
     if (element === root || element.localName === 'g') {
       for (const child of element.children) visit(child, state);
       return;
@@ -179,7 +182,7 @@ function paintedShapes(root: XmlElement, skip: ReadonlySet<XmlElement>): Array<{
       if (box) found.push({ element: box, state });
     } else if (SHAPE_TAGS.has(element.localName)) found.push({ element, state });
   };
-  visit(root, ROOT_PAINT);
+  visit(root, start);
   return found;
 }
 
@@ -195,7 +198,8 @@ export function filledDrawingShapes(root: XmlElement): FilledDrawingShape[] {
   return paintedShapes(root, new Set()).flatMap(({ element, state }): FilledDrawingShape[] => {
     if (element.localName === 'line' || state.at === undefined) return [];
     const fill = paintColor(state.fill, new Map());
-    const contours = fill === undefined ? undefined : flattenSvgShape(element, state.at);
+    const repaired = geometryForPaint(element);
+    const contours = fill === undefined || geometryStatus(repaired) !== 'trace' ? undefined : flattenSvgShape(repaired, state.at);
     return fill === undefined || contours === undefined || contours.length === 0 ? [] : [{ element, fill, contours }];
   });
 }
@@ -209,7 +213,7 @@ export function filledDrawingShapes(root: XmlElement): FilledDrawingShape[] {
  * that taper, drift and overshoot, and fills laid in broad strokes over
  * paper. Elements in `skip` are left as drawn; `layers` (the drawing's
  * named layer groups) are drawn one by one where they can be. Returns
- * whether it was rewritten (it needs a `0 0 W H` viewBox).
+ * whether it was rewritten (it needs a valid viewBox).
  */
 export function sketchDrawnSvg(root: XmlElement, scheme: ColorScheme, skip: ReadonlySet<XmlElement> = new Set(), layers: readonly XmlElement[] = []): boolean {
   const size = drawingViewBox(root);
@@ -306,7 +310,7 @@ export const MAX_PAINT_POINTS = 80000;
 
 /**
  * The shapes of a drawing with their resolved paint, back to front, for the
- * raster looks. `undefined` when the drawing has no `0 0 W H` viewBox or is
+ * raster looks. `undefined` when the drawing has no valid viewBox or is
  * too big to paint. Shapes in `skip` or that cannot be flattened are left out.
  */
 export function drawingPaintPlan(root: XmlElement, skip: ReadonlySet<XmlElement> = new Set()): DrawingPaintPlan | undefined {
@@ -318,7 +322,9 @@ export function drawingPaintPlan(root: XmlElement, skip: ReadonlySet<XmlElement>
   let points = 0;
   for (const { element, state } of paintedShapes(root, skip)) {
     if (state.at === undefined) continue;
-    const contours = flattenSvgShape(element, state.at);
+    const repaired = geometryForPaint(element);
+    if (geometryStatus(repaired) !== 'trace') continue;
+    const contours = flattenSvgShape(repaired, state.at);
     if (contours === undefined || contours.length === 0) continue;
     const fillPaint = element.localName === 'line' ? undefined : paintColor(state.fill, gradients);
     const strokePaint = paintColor(state.stroke, gradients);

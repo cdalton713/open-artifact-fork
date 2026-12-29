@@ -26,6 +26,7 @@ import { useCamera } from '../state/camera.ts';
 import { useDrawingLooks } from '../state/drawing-looks.ts';
 import { usePresence } from '../state/presence.ts';
 import { useSelection } from '../state/selection.ts';
+import { useLayerPreview } from '../state/layer-preview.ts';
 import { usePreviewedStyle } from '../state/style-preview.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { useCoarsePointer } from '../ui/hooks.ts';
@@ -194,19 +195,23 @@ function useDrawingPictures(drawing: ImageElement | undefined, pen: DrawnPen, cr
 /* ------------------------------------------------------------------------ */
 
 /** The drawing without a layer rubbed out on its own, in the drawing's look, where that layer was rubbed out. */
-function LayerUnderView({ look, under, pen, crop }: { look: ImageElement; under: DrawingUnder; pen: DrawnPen; crop: ViewStyle | undefined }) {
+function LayerUnderView({ look, under, pen, crop, moving }: { look: ImageElement; under: DrawingUnder; pen: DrawnPen; crop: ViewStyle | undefined; moving: boolean }) {
   const view = useRef<HTMLDivElement>(null);
-  const pictures = useDrawingPictures({ ...look, src: under.src }, pen, crop, view);
+  const drawing = { ...look, src: under.src };
+  const pictures = useDrawingPictures(moving ? undefined : drawing, pen, crop, view);
   return (
-    <div ref={view} className="wb-image-clip wb-under" style={under.style} aria-hidden="true">
-      <img key={pictures?.turn} src={pictures?.src} alt="" draggable={false} {...pictures?.img} />
+    <div ref={view} className="wb-image-clip wb-under" style={under.style} aria-hidden="true"
+      data-wb-layer-under={under.layer} data-wb-preparing={under.preparing ? '' : undefined}>
+      <img key={pictures?.turn} src={pictures?.src ?? drawnImageSrc(drawing, pen)} alt="" draggable={false} style={crop} {...pictures?.img} />
       {pictures?.leaving}
     </div>
   );
 }
 
 /** A picture or video, framed and taped unless it is a drawing; optionally linked. */
-export const ImageView = memo(function ImageView({ element }: { element: ImageElement }) {
+export const ImageView = memo(function ImageView({ element: saved }: { element: ImageElement }) {
+  const moving = useLayerPreview(state => state.preview?.id === saved.id ? state.preview.composite : undefined);
+  const element = moving ? { ...saved, src: moving } : saved;
   const pen = useDrawnPen(element);
   const scheme = drawnPenScheme(pen);
   const item = useItemProps(element);
@@ -216,8 +221,8 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
   const look = previewed === undefined ? element : { ...element, style: previewed };
   const style: ViewStyle = { left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element), ...(plain ? {} : { padding: IMAGE_FRAME_PADDING }) };
   const crop = element.crop ? (imageCropCss(element.crop) as ViewStyle) : undefined;
-  const pictures = useDrawingPictures(plain ? look : undefined, pen, crop, view);
-  const src = pictures?.src ?? resolveAssetUrl(element.src);
+  const pictures = useDrawingPictures(plain && !moving ? look : undefined, pen, crop, view);
+  const src = moving ? drawnImageSrc(look, pen) : pictures?.src ?? resolveAssetUrl(element.src);
   const edits = useDrawingEdits(element, pen);
   const editsWords = useEditsDescription(element);
   const editsId = editsWords !== '' ? `${element.id}-edits` : undefined;
@@ -244,12 +249,13 @@ export const ImageView = memo(function ImageView({ element }: { element: ImageEl
       {...item}
       {...(describedBy !== '' ? { 'aria-describedby': describedBy } : {})}
       ref={view}
+      data-wb-layer-preview={moving ? '' : undefined}
       className={plain ? 'wb-el wb-image wb-image-plain' : 'wb-el wb-image'}
       style={style}
       {...(element.video !== undefined ? { onPointerDownCapture: (event: ReactPointerEvent<HTMLDivElement>) => watchVideoPress(event, element.id) } : {})}
     >
       {edits.unders.map((under) => (
-        <LayerUnderView key={under.layer} look={look} under={under} pen={pen} crop={crop} />
+        <LayerUnderView key={under.layer} look={look} under={under} pen={pen} crop={crop} moving={!!moving} />
       ))}
       <div className="wb-image-clip" style={edits.clipStyle}>
         {media}

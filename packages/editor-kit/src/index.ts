@@ -11,6 +11,7 @@ export * from './collab/presence.ts';
 export * from './collab/invitations.ts';
 export * from './collab/presence-sender.ts';
 export * from './collab/peer-colors.ts';
+export { drawnName } from './collab/peer-name.ts';
 export * from './collab/collab.ts';
 export * from './collab/pins.ts';
 export * from './collab/pin-face.ts';

@@ -34,6 +34,7 @@ const PLAIN_SIGNS: Readonly<Record<string, string>> = {
   '\ufe62': '+',
   '\u00d7': '*',
   '\u00f7': '/',
+  '\uff0c': ',',
 };
 
 /**

@@ -40,7 +40,7 @@ function storeOutOfReach(snapshot: WaitSnapshot): boolean {
  * cannot be reached and lasts through the retry that follows; while online it turns overdue after
  * {@link SAVE_WAIT_OVERDUE_MS}. An offline browser with a save on its way waits too.
  */
-export function createSaveWait(): (snapshot: WaitSnapshot, online: boolean, now: number) => SaveWait {
+export function createSaveWait(holdUntil?: (now: number) => number | undefined): (snapshot: WaitSnapshot, online: boolean, now: number) => SaveWait {
   let held = false;
   let since: number | undefined;
   return (snapshot, online, now) => {
@@ -49,13 +49,14 @@ export function createSaveWait(): (snapshot: WaitSnapshot, online: boolean, now:
     const counting = held && online;
     if (!counting) since = undefined;
     else since ??= now;
-    const overdue = since !== undefined && now - since >= SAVE_WAIT_OVERDUE_MS;
+    const deadline = since === undefined ? undefined : Math.max(since + SAVE_WAIT_OVERDUE_MS, holdUntil?.(now) ?? 0);
+    const overdue = deadline !== undefined && now >= deadline;
     const why = outOfReach && !overdue ? SAVE_WAIT_WORDS.unreachable : !online && snapshot.status === 'saving' ? SAVE_WAIT_WORDS.offline : undefined;
     return {
       waiting: why !== undefined,
       ...(why !== undefined ? { why } : {}),
       overdue: overdue && outOfReach,
-      ...(since !== undefined && !overdue ? { overdueAt: since + SAVE_WAIT_OVERDUE_MS } : {}),
+      ...(deadline !== undefined && !overdue ? { overdueAt: deadline } : {}),
     };
   };
 }

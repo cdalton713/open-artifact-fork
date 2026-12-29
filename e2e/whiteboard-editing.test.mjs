@@ -210,6 +210,24 @@ describe('whiteboard handles: arrow grips, locked ratios and keys while resizing
     await nothingPicked();
   });
 
+  it('drops the live width preview on Escape', async () => {
+    await clickOn(page, query('#wb-grid [data-wb-row="two"][data-wb-col="a"]'));
+    const edge = query('#wb-grid .wb-table-edge');
+    assert.ok(await page.waitFor(edge, 4000));
+    const from = await centerOf(edge);
+    const to = [from[0] + 60, from[1]];
+    await mouse('mouseMoved', from, 0);
+    await mouse('mousePressed', from, 1);
+    await pull(from, to);
+    assert.ok((await centerOf(edge))[0] > from[0] + 40);
+    await page.press('Escape');
+    await mouse('mouseReleased', to, 0);
+    await frame();
+    assert.ok(Math.abs((await centerOf(edge))[0] - from[0]) < 1);
+    assert.ok(await until(() => stored('grid').cols.a.w === 120));
+    await nothingPicked();
+  });
+
   it('keeps the width a column was dragged to when its controls go, as one step to undo', async () => {
     await clickOn(page, query('#wb-grid [data-wb-row="two"][data-wb-col="a"]'));
     const edge = query('#wb-grid .wb-table-edge');
@@ -218,9 +236,11 @@ describe('whiteboard handles: arrow grips, locked ratios and keys while resizing
     await mouse('mouseMoved', from, 0);
     await mouse('mousePressed', from, 1);
     await pull(from, [from[0] + 60, from[1]]);
-    await page.press('Escape');
-    assert.ok(await page.waitFor(`window === top && !${edge}`, 3000), 'the controls are gone');
+    const space = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32 };
+    await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...space });
+    assert.ok(await page.waitFor(`window === top && !${edge}`, 3000), 'switching to the hand removed the controls');
     await mouse('mouseReleased', [from[0] + 60, from[1]], 0);
+    await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...space });
     assert.ok(await until(() => stored('grid').cols.a.w > 130), `the width stays: ${stored('grid').cols.a.w}`);
     await page.press('z', mod);
     assert.ok(await until(() => stored('grid').cols.a.w === 120), `one undo takes it back: ${stored('grid').cols.a.w}`);
@@ -308,6 +328,17 @@ describe('whiteboard text: clearing formatting, the font size panel and numbered
     assert.equal(await page.evaluate('document.getSelection().toString()'), 'some bold and code in old words');
     await leave();
     assert.ok(await until(() => saved('typed').text === 'some bold and `code` in old words'), saved('typed').text);
+  });
+
+  it('returns to the selected words when Escape dismisses More formatting', async () => {
+    await startTyping('sized');
+    await page.press('a', { ...mod, commands: ['selectAll'] });
+    await clickOn(page, query('[data-wb-lines="text-lines-menu"]'));
+    assert.ok(await page.waitFor(menuItem('Clear formatting'), 5000));
+    await page.press('Escape');
+    assert.ok(await page.waitFor(`!!${editor} && !${menuItem('Clear formatting')}`, 5000), 'the editor has focus once the menu is gone');
+    assert.equal(await page.evaluate('document.getSelection().toString()'), 'sized words');
+    await leave();
   });
 
   it('clears the formatting of a selected note without opening it, in one undo step', async () => {
@@ -658,24 +689,18 @@ describe('whiteboard drawings: a new look over the old one, thumbnails and cropp
     await nothingPicked();
   });
 
-  it('refuses to crop a drawing it cannot read, and follows the drawing\u2019s colors while cropping', async () => {
-    await clickOn(page, query('#wb-unreadable'));
-    const crop = query('button[aria-label="Crop"]');
-    assert.ok(await page.waitFor(`${crop}?.matches(':disabled, [aria-disabled="true"]')`, 4000), 'there is nothing to crop in a grey box');
-    await nothingPicked();
-
-    await clickOn(page, query('#wb-plain'));
-    assert.ok(await page.waitFor(`${crop} && !${crop}.disabled`, 4000));
-    await clickOn(page, crop);
-    const ghost = query('.wb-crop-ghost img');
-    const same = `${ghost}?.src === ${pictures('plain')}[0].src`;
-    assert.ok(await page.waitFor(same, 4000));
-    const light = await page.evaluate(`${ghost}.src`);
+  it('leaves the crop tool out of both editable drawings and unreadable previews', async () => {
+    for (const id of ['unreadable', 'plain']) {
+      await clickOn(page, query('#wb-' + id));
+      assert.ok(await page.waitFor(query('[data-wb-bar="selection"]'), 4000));
+      assert.equal(await page.evaluate(`!!${query('button[aria-label="Crop"]')}`), false);
+      await nothingPicked();
+    }
+    const light = await page.evaluate(`${pictures('plain')}[0].src`);
     const scheme = value => page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
     await scheme('dark');
-    assert.ok(await page.waitFor(`${same} && ${ghost}.src !== ${JSON.stringify(light)}`, 5000), 'the picture under the crop frame is the one on the board');
+    assert.ok(await page.waitFor(`${pictures('plain')}[0]?.src !== ${JSON.stringify(light)}`, 5000), 'the plain drawing tracks the color scheme');
     await scheme('light');
-    await nothingPicked();
     assert.deepEqual(page.problems, []);
   });
 });

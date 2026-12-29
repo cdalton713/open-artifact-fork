@@ -176,22 +176,35 @@ export function joinElementText(theirs: string, mine: string, bases: readonly st
   return clampElementText(joined) === joined ? joined : mine;
 }
 
-/** Fields that hold words a page set aside while out of reach: its text, then what it was typed on. */
-const SET_ASIDE = /^late_/;
+export function textChangeSize(first: string, second: string): number {
+  return sizeOf(replacedBetween([...first], [...second]));
+}
 
-/** A stored element with the words set aside in it joined into its text; `stored` itself when there are none. */
+export type TextBranch = [string, string[]];
+
+/** The first string in a saved version is the current text. The rest are its earlier versions. */
+export function textBranches(stored: Readonly<Record<string, unknown>>): TextBranch[] {
+  return Object.entries(stored).filter((entry): entry is TextBranch => {
+    const [key, texts] = entry;
+    return key.startsWith('late_') && Array.isArray(texts) && texts.length > 0 && texts.every(text => typeof text === 'string');
+  }).sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1);
+}
+
+export function joinedBranches(start: string, branches: TextBranch[]): string {
+  const superseded = new Set(branches.filter(([key, [head]]) =>
+    branches.some(([other, words]) => key !== other && words.includes(head!, 1))
+  ).map(([key]) => key));
+  return branches.reduce((text, [key, [mine = '', ...bases]]) =>
+    superseded.has(key) ? text : joinElementText(text, mine, bases), start);
+}
+
+/** A stored element with the words set aside in it joined into its text. */
 export function joinSetAside(stored: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
-  const keys = Object.keys(stored).filter((key) => SET_ASIDE.test(key)).sort();
-  if (keys.length === 0) return stored;
-  const waiting = keys.flatMap((key): string[][] => {
-    const texts = stored[key];
-    return Array.isArray(texts) && texts.length > 0 && texts.every((text): text is string => typeof text === 'string') ? [texts] : [];
-  });
-  const rest = Object.fromEntries(Object.entries(stored).filter(([key]) => !SET_ASIDE.test(key)));
-  if (waiting.length === 0) return rest;
-  const last = waiting.filter(([mine]) => !waiting.some(([other, ...bases]) => other !== mine && bases.includes(mine!)));
-  const text = last.reduce((theirs, [mine = '', ...bases]) => joinElementText(theirs, mine, bases), typeof stored.text === 'string' ? stored.text : '');
-  return { ...rest, text };
+  if (!Object.keys(stored).some(key => key.startsWith('late_'))) return stored;
+  const versions = textBranches(stored);
+  const rest = Object.fromEntries(Object.entries(stored).filter(([key]) => !key.startsWith('late_')));
+  if (versions.length === 0) return rest;
+  return { ...rest, text: joinedBranches(String(stored.text ?? ''), versions) };
 }
 
 /** Whether `longer` is `text` with something put in at one place, so that nothing of `text` is missing from it. */

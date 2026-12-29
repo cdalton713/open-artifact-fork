@@ -38,6 +38,8 @@ export interface ScrubNumberFieldProps {
   inputScale?: (typedUnit: string | undefined, arithmetic: boolean) => { unit: string; min?: number; max?: number; step: number };
   min?: number;
   max?: number;
+  /** Force a decimal separator policy or detect grouping even outside narrow bounds. */
+  decimalComma?: boolean | 'auto';
   /** Arrow-key and scrub step (default 1). */
   step?: number;
   /** Shift + arrow and Page Up/Down step (default 10 × step). */
@@ -112,6 +114,7 @@ export function ScrubNumberField({
   inputScale,
   min,
   max,
+  decimalComma,
   step = 1,
   largeStep,
   smallStep,
@@ -155,7 +158,7 @@ export function ScrubNumberField({
   }, [draft, scrubbing]);
 
   const fit = (v: number) => roundTo(clampNumber(v, min, max), decimals);
-  const bounds = { min, max };
+  const bounds = { min, max, decimalComma };
   const tell = (limits: readonly NumberLimit[], suffix = unit) => {
     if (limits.length === 0) return;
     if (onLimit) return onLimit(limits);

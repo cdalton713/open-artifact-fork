@@ -5,10 +5,26 @@
  * hold it when it can; elsewhere it moves to the nearest free spot.
  */
 
+import { shellToHostOf, type EmbedAspect } from '@openartifactsai/protocol';
 import { boxCenter, containerTitleBandHeight, elementLayoutBox, unionBounds, type Box, type ElementMeasures } from './geometry.ts';
 import { findFreeSpots } from './layout.ts';
 import { ridesHost } from './attachments.ts';
 import { isElementLocked, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
+
+export interface CardMeasurement {
+  height: number;
+  tall?: EmbedAspect;
+}
+
+/** A live editor may have no preferred size. A page is measured only when it answers. */
+export function cardSizeSignal(data: unknown, artifact: string, local: boolean): CardMeasurement | 'live' | undefined {
+  const reply = shellToHostOf(data);
+  if (reply?.openArtifacts === 'embed_size') {
+    if (!local && !reply.height) return;
+    return { height: reply.height ?? 0, ...(local && reply.tall ? { tall: reply.tall } : {}) };
+  }
+  if (local && reply?.openArtifacts === 'shell_hello' && reply.id === artifact && reply.type && reply.type !== 'page') return 'live';
+}
 
 /** How far a link that changed size keeps from what it is moved clear of, board pixels. */
 export const SHOWN_LINK_MARGIN = 24;

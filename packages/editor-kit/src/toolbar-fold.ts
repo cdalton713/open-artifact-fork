@@ -158,3 +158,12 @@ export function takesEscape(press: { key: string; defaultPrevented: boolean; own
 export function firstInCard<T>(buttons: readonly T[], fields: readonly T[]): T | null {
   return buttons[0] ?? fields[0] ?? null;
 }
+
+interface FoldMutation {
+  target: { parentElement: { closest(selector: string): object | null } | null };
+}
+
+/** An anchored panel manages its own layout. Its host joining or leaving the strip still counts. */
+export function affectsStrip(records: readonly FoldMutation[]): boolean {
+  return records.some(({ target }) => !target.parentElement?.closest('[data-fold-beside]'));
+}

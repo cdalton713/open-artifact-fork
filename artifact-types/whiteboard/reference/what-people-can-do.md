@@ -15,6 +15,16 @@ group (⌥⌘L), on the right-click menu, gives a link that opens the board on t
 Copying a single drawing also puts a PNG on the clipboard when the browser allows it. That image includes the
 visible brushwork, new colours and erasures. Pasting on the board keeps the drawing editable.
 
+**Moving content.** Select a destination and choose **Paste to replace** from its context menu, or use
+⇧⌘R (Ctrl+Shift+R on Windows) when the selection has no text alignment command. When pasting several files this way, the first one takes the selected spot.
+The others land on the canvas. An ordinary paste can put a picture in an empty placeholder. Pasting while
+typing inserts the copied words. A board object with no text goes onto the canvas instead.
+
+**Sizing.** Hold Option or Alt while dragging a crop handle to keep the centre fixed. Resize a table vertically to
+set a minimum height for its rows. On touch screens, use the row and column handles. A new,
+unlocked 560 × 360 live page preview can fit itself to the content during its first 30 seconds. You can undo
+that adjustment. Leave any `layout/` records in a meeting board to the editor.
+
 **Going back.** Undo (⌘Z) takes back only that person's own changes: never yours, never a colleague's. When they want
 something of yours gone, remove it yourself. Version history, in the title menu, shows the board as it was and puts back
 the whole board or the items they pick.

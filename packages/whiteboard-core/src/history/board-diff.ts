@@ -5,14 +5,15 @@
  *
  * Applying merges by field groups: only the fields the step changed (and the
  * fields that go with them) are written, so undoing a move does not revert
- * someone else's text edit of the same note. Tables, SVG drawings that the
- * step redraws and multi-element steps are applied as whole values, except a
- * step that only moved or resized its elements; a redrawn drawing still keeps
- * where someone else put it ({@link rebaseRedrawnDrawing}).
+ * someone else's text edit of the same note. A multi-item transform keeps
+ * the layout together. Drawing frames follow changes to the drawing paper.
  */
 
+import { persistedElementByDerived } from '../derived.ts';
+import { recoverPageMarker } from '../embed-origin.ts';
+import { frameOnDrawing } from './image-frame.ts';
 import { canonicalValuesEqual } from '../json.ts';
-import { checkSvgSource, decodeSvgDataUrl, EMPTY_SVG_DATA_URL, isSvgBase64DataUrl } from '../image-source.ts';
+import { EMPTY_SVG_DATA_URL, isSvgBase64DataUrl } from '../image-source.ts';
 import { tryNormalizeElement } from '../normalize.ts';
 import {
   MAX_BOARD_ELEMENTS,
@@ -52,7 +53,7 @@ export type DiffDirection = 'forward' | 'back';
 
 /** Fields that change together. */
 export const FIELD_GROUPS = {
-  place: ['x', 'y', 'tilt'],
+  place: ['x', 'y'],
   box: ['w', 'h'],
   paint: ['color', 'ink'],
   from: ['from', 'fromSide'],
@@ -84,7 +85,7 @@ function isScreenSketch(element: BoardElement | undefined): boolean {
 
 /** Elements applied whole (their fields do not merge meaningfully). */
 export function isWholeValueElement(element: BoardElement): boolean {
-  return element.type === 'table' || (element.type === 'image' && !isScreenSketch(element) && isSvgBase64DataUrl(element.src));
+  return element.type === 'image' && !isScreenSketch(element) && isSvgBase64DataUrl(element.src);
 }
 
 /**
@@ -111,43 +112,29 @@ function sketchNowPicture(target: BoardElement, current: BoardElement): boolean 
   return isScreenSketch(target) && current.type === 'image' && current.sketch === undefined && current.src !== EMPTY_SVG_DATA_URL;
 }
 
-/** True when a step from `source` to `wanted` keeps the same drawing, so its fields merge one by one. */
-function keepsDrawing(source: BoardElement | undefined, wanted: BoardElement): boolean {
-  return wanted.type === 'image' && source?.type === 'image' && source.src === wanted.src;
-}
-
-/** The viewBox of a base64 drawing, as text (`undefined` when unreadable). */
-function drawingViewBoxKey(src: string): string | undefined {
-  const svg = decodeSvgDataUrl(src);
-  const check = svg === undefined ? undefined : checkSvgSource(svg);
-  return check === undefined || typeof check === 'string' ? undefined : `${check.x} ${check.y} ${check.w} ${check.h}`;
-}
-
-/**
- * A step that swaps a drawing's picture (`next.src` differs from what the
- * step left) keeps where the drawing is now when someone moved it since:
- * position and turn always, size and crop only when both pictures share a
- * viewBox (otherwise the old size would stretch the new picture).
- */
-export function rebaseRedrawnDrawing(next: BoardElement, current: BoardElement, source: BoardElement | undefined): BoardElement {
-  if (next.type !== 'image' || current.type !== 'image' || source?.type !== 'image' || next.src === source.src || !isSvgBase64DataUrl(next.src)) return next;
-  if (isScreenSketch(next) || isScreenSketch(current)) return next;
-  const sameFrame = drawingViewBoxKey(next.src) !== undefined && drawingViewBoxKey(next.src) === drawingViewBoxKey(current.src);
-  const fields = ['x', 'y', 'turn', ...(sameFrame ? ['w', 'h', 'crop'] : [])];
-  const kept = new Map(Object.entries(next));
-  const now = new Map(Object.entries(current));
-  const before = new Map(Object.entries(source));
-  for (const field of fields) {
-    if (canonicalValuesEqual(now.get(field), before.get(field))) continue;
-    const value = now.get(field);
-    if (value === undefined) kept.delete(field);
-    else kept.set(field, value);
+function applyImageFrame(next: BoardElement, live: BoardElement, old: BoardElement | undefined, together: boolean): BoardElement {
+  if (next.type !== 'image' || live.type !== 'image' || old?.type !== 'image' || next.sketch !== undefined || live.sketch !== undefined) return next;
+  if (next.src !== old.src) return next;
+  const resized = next.w !== old.w || next.h !== old.h || !canonicalValuesEqual(next.crop, old.crop);
+  if (live.src === old.src) {
+    if (together || resized) return next;
+    return tryNormalizeElement(mergeChangedFields(live, old, next)) ?? next;
   }
-  return tryNormalizeElement(Object.fromEntries(kept)) ?? next;
+  // A layer may have extended the viewBox since the edit. Compare both ends
+  // of the step on the new paper before applying any translation.
+  const desired = frameOnDrawing(next, live);
+  if (!desired && resized) return next;
+  const initial = frameOnDrawing(old, live);
+  const still = !together && !resized && old.x === next.x && old.y === next.y;
+  const placement = still && desired && initial
+    ? { ...desired, x: live.x + desired.x - initial.x, y: live.y + desired.y - initial.y }
+    : desired ?? next;
+  const keys = resized ? ['x', 'y', 'w', 'h', 'crop'] : together ? FIELD_GROUPS.place : [];
+  return tryNormalizeElement(mergeChangedFields(live, initial ?? old, placement, keys)) ?? next;
 }
 
 /** Fields a move or resize changes. */
-export const GEOMETRY_FIELDS: ReadonlySet<string> = new Set([...FIELD_GROUPS.place, ...FIELD_GROUPS.box, 'turn']);
+export const GEOMETRY_FIELDS: ReadonlySet<string> = new Set([...FIELD_GROUPS.place, ...FIELD_GROUPS.box, 'tilt', 'turn', 'cols', 'rowH']);
 
 /** True when every element the step modified changed only {@link GEOMETRY_FIELDS}. */
 export function diffChangesOnlyGeometry(diff: BoardDiff): boolean {
@@ -237,7 +224,11 @@ export function rebaseImageHref(next: BoardElement, current: BoardElement, base:
     const { href: _href, ...rest } = result;
     result = current.href === undefined ? rest : { ...rest, href: current.href };
   }
-  if (next.style === base.style && next.style !== current.style) {
+  if (next.alt === base.alt && next.alt !== current.alt) {
+    const { alt: _alt, ...rest } = result;
+    result = current.alt === undefined ? rest : { ...rest, alt: current.alt };
+  }
+  if (next.src === current.src && next.style === base.style && next.style !== current.style) {
     const { style: _style, ...rest } = result;
     result = current.style === undefined ? rest : { ...rest, style: current.style };
   }
@@ -272,11 +263,27 @@ export function rebaseLock(next: BoardElement, current: BoardElement, base: Boar
 }
 
 /** Keeps a sticker's (or stroke's) current host when the step moved it. */
-export function rebaseStickerHost(next: BoardElement, current: BoardElement, base: BoardElement): BoardElement {
-  const recordsHost = (element: BoardElement): element is Extract<BoardElement, { type: 'sticker' | 'stroke' }> => element.type === 'sticker' || element.type === 'stroke';
-  if (!recordsHost(next) || !recordsHost(current) || !recordsHost(base) || (next.x === base.x && next.y === base.y) || canonicalValuesEqual(next.on, current.on)) return next;
-  const { on: _on, ...rest } = next;
-  return tryNormalizeElement(current.on === undefined ? rest : { ...rest, on: current.on }) ?? next;
+export function rebaseStickerHost(next: BoardElement, current: BoardElement, base: BoardElement, source?: BoardElement): BoardElement {
+  if (current.type !== 'sticker' && current.type !== 'stroke') return next;
+  if (next.type !== current.type || base.type !== current.type) return next;
+  const atTarget = next.x === base.x && next.y === base.y;
+  if (current.type === 'sticker' && next.type === 'sticker' && base.type === 'sticker') {
+    if (source?.type === 'sticker' && current.cell) {
+      const [table, row] = current.cell;
+      const movedRow = source.cell
+        ? table !== source.cell[0] || row !== source.cell[1]
+        : table !== source.on?.[0] && current.x !== source.x;
+      if (movedRow) {
+        const { x, y, on, cell } = current;
+        return tryNormalizeElement({ ...next, x, y, on, cell }) ?? next;
+      }
+    }
+    if (atTarget && (next.x !== current.x || next.y !== current.y) && !canonicalValuesEqual(next.cell, base.cell)) {
+      return tryNormalizeElement({ ...next, cell: base.cell }) ?? next;
+    }
+  }
+  if (atTarget || canonicalValuesEqual(next.on, current.on)) return next;
+  return tryNormalizeElement({ ...next, on: current.on, cell: current.type === 'sticker' ? current.cell : undefined }) ?? next;
 }
 
 /** Keeps the groups the element has now (group changes are separate steps). */
@@ -288,11 +295,12 @@ export function rebaseGroups(next: BoardElement, current: BoardElement): BoardEl
  * `current` with the fields that changed from `from` to `to` (and their
  * linked groups) set as in `to`. Returns a plain record; normalize it.
  */
-export function mergeChangedFields(current: object, from: object | undefined, to: object): Record<string, unknown> {
+export function mergeChangedFields(current: object, from: object | undefined, to: object, also: readonly string[] = []): Record<string, unknown> {
   const result = new Map(Object.entries(current));
   const fromFields = new Map(Object.entries(from ?? {}));
   const toFields = new Map(Object.entries(to));
   const changed = new Set([...fromFields.keys(), ...toFields.keys()].filter((key) => !canonicalValuesEqual(fromFields.get(key), toFields.get(key))));
+  for (const key of also) if (result.has(key) || toFields.has(key)) changed.add(key);
   const keys = new Set([...changed, ...LINKED_FIELD_GROUPS.filter((group) => group.some((key) => changed.has(key))).flat()]);
   for (const key of keys) {
     const value = toFields.get(key);
@@ -319,6 +327,45 @@ export function diffFitsBoardLimit(content: BoardContent, diff: BoardDiff, direc
   return true;
 }
 
+const LAYOUT_KEYS = ['x', 'y', 'w', 'h', 'wrap', 'points', 'width', 'from', 'to', 'on', 'cell'];
+const PALETTE_KEYS = ['head', 'color', 'ink'] as const;
+const INDIVIDUAL_KEYS = new Set(['locked', 'color', 'ink', 'hollow', 'stroke', 'dash', 'weight', 'width', 'head', 'heads', 'style']);
+
+function needsSharedLayout(diff: BoardDiff): boolean {
+  if (!diffChangesSeveral(diff)) return false;
+  const shared = (item?: BoardElement) => item && Object.fromEntries(Object.entries(item).filter(([key]) => !INDIVIDUAL_KEYS.has(key)));
+  for (const { before, after } of diff.touched.values()) {
+    if (!canonicalValuesEqual(shared(before), shared(after))) return true;
+  }
+  return false;
+}
+
+function itemFamily(item?: BoardElement) {
+  return item?.type === 'text' ? 'shape' : item?.type;
+}
+
+function fieldsForStep(live: BoardElement, from: BoardElement | undefined, target: BoardElement, together: boolean, force: boolean): BoardElement {
+  if (target.type === 'image' && sketchNowPicture(target, live)) return { ...live, x: target.x, y: target.y } as BoardElement;
+  if (canonicalValuesEqual(live, from) || target.type !== live.type || from?.type !== live.type) return target;
+  if (isWholeValueElement(live) || isWholeValueElement(target)) return target;
+  if (!isScreenSketch(target) && (force || (together && target.type === 'image'))) return target;
+  if (target.type !== 'sticker' && target.type !== 'stroke' && persistedElementByDerived.has(target)) return target;
+  const coupled = together ? [...LAYOUT_KEYS] : [];
+  if (target.type === 'table' && from.type === 'table' && PALETTE_KEYS.some(key => target[key] !== from[key])) coupled.push(...PALETTE_KEYS);
+  return tryNormalizeElement(mergeChangedFields(live, from, target, coupled)) ?? target;
+}
+
+/** Apply the local edit while carrying forward fields that have their own history. */
+function applyToItem(live: BoardElement, from: BoardElement | undefined, to: BoardElement, together: boolean, force: boolean): BoardElement {
+  const fields = fieldsForStep(live, from, to, together, force);
+  const drawing = applyImageFrame(fields, live, from, together || force);
+  const cells = mergeTableEdit(drawing, live, from);
+  const placement = rebaseGroups(rebaseLock(cells, live, from), live);
+  const pose = rebaseTurn(rebaseImageHref(placement, live, from), live, from);
+  const bound = rebaseStickerHost(pose, live, to, force ? undefined : from);
+  return keepDrawingEdits(keepSketchMarkup(bound, live), live);
+}
+
 /**
  * Applies a diff forward (redo) or back (undo) to `content`, merging with
  * what changed since. `force` applies whole values. Returns `content` when
@@ -329,58 +376,21 @@ export function applyBoardDiff(content: BoardContent, diff: BoardDiff, direction
   let changed = false;
   const endsPresent = (element: BoardElement): boolean => everyArrowEndId(element, (id) => elements.some((item) => item.id === id));
   const arrowRank = (change: ElementChange): number => Number(change.before?.type === 'arrow' && change.after?.type === 'arrow');
-  const onlyLockChanged = [...diff.touched.values()].every((change) =>
-    canonicalValuesEqual({ ...change.before, locked: undefined }, { ...change.after, locked: undefined }),
-  );
-  const wholeValues = force || (diffChangesSeveral(diff) && !onlyLockChanged && !diffChangesOnlyGeometry(diff));
+  const together = needsSharedLayout(diff);
+  const movable = new Set(diff.order?.ids);
   const entries = [...diff.touched].sort(([, a], [, b]) => arrowRank(a) - arrowRank(b));
   for (const [id, change] of entries) {
     const [target, source] = direction === 'forward' ? [change.after, change.before] : [change.before, change.after];
     const index = elements.findIndex((element) => element.id === id);
     const current = index >= 0 ? elements[index] : undefined;
-    const merged = (base: object, wanted: BoardElement): BoardElement | undefined => {
-      const element = tryNormalizeElement(mergeChangedFields(base, source, wanted));
-      return element === undefined || !endsPresent(element) ? undefined : element;
-    };
-    const mergeInto = (base: BoardElement, wanted: BoardElement): BoardElement => {
-      const result =
-        (wholeValues && !isScreenSketch(wanted)) ||
-        ((isWholeValueElement(base) || isWholeValueElement(wanted)) && !keepsDrawing(source, wanted)) ||
-        source?.type !== wanted.type ||
-        base.type !== wanted.type
-          ? wanted
-          : (merged(base, wanted) ?? merged(mergeChangedFields(base, undefined, wanted), wanted) ?? wanted);
-      return canonicalValuesEqual(result, wanted) ? wanted : result;
-    };
-    const next =
-      target !== undefined && current !== undefined
-        ? target.type === 'image' && sketchNowPicture(target, current)
-          ? ({ ...current, x: target.x, y: target.y } as BoardElement)
-          : canonicalValuesEqual(current, source)
-            ? target
-            : mergeInto(current, target)
-        : target;
-    const rebased =
-      target !== undefined && next !== undefined && current !== undefined
-        ? keepDrawingEdits(
-            keepSketchMarkup(
-              rebaseStickerHost(
-                rebaseTurn(
-                  rebaseImageHref(rebaseGroups(rebaseLock(mergeTableEdit(rebaseRedrawnDrawing(next, current, source), current, source), current, source), current), current, source),
-                  current,
-                  source,
-                ),
-                current,
-                target,
-              ),
-              current,
-            ),
-            current,
-          )
-        : next;
-    if (rebased === undefined) {
-      if (current === undefined) continue;
-      // Removing: remember what the element is now so the opposite step brings that back.
+    if (current && itemFamily(current) !== itemFamily(source ?? target)) {
+      movable.delete(id);
+      continue;
+    }
+    const edited = current && target ? applyToItem(current, source, target, together, force) : target;
+    const rebased = edited && !force ? recoverPageMarker(edited, [target, source, current]) : edited;
+    if (current && current.type !== rebased?.type) {
+      // Keep the current page, table or sketch state when the reverse step brings it back.
       const side = direction === 'forward' ? 'before' : 'after';
       const recorded = change[side];
       if (current.type === 'html' && recorded?.type === 'html' && recorded.state !== current.state) {
@@ -390,6 +400,9 @@ export function applyBoardDiff(content: BoardContent, diff: BoardDiff, direction
       if (recorded?.type === 'table') change[side] = mergeTableEdit(recorded, current);
       // A sketch comes back as it is now, not as the step saw it.
       if (recorded?.type === 'image' && current.type === 'image' && (isScreenSketch(recorded) || isScreenSketch(current))) change[side] = current;
+    }
+    if (rebased === undefined) {
+      if (current === undefined) continue;
       elements.splice(index, 1);
       changed = true;
     } else if (current !== undefined) {
@@ -405,12 +418,13 @@ export function applyBoardDiff(content: BoardContent, diff: BoardDiff, direction
       }
     } else if (change.before === undefined || change.after === undefined) {
       if (elements.length >= MAX_BOARD_ELEMENTS) continue;
-      elements.push(rebased);
+      if (endsPresent(rebased)) elements.push(rebased);
+      else continue;
       changed = true;
     }
   }
   if (diff.order !== undefined) {
-    const ordered = restoreRecordedOrder(elements, direction === 'forward' ? diff.order.after : diff.order.before, diff.order.ids);
+    const ordered = restoreRecordedOrder(elements, direction === 'forward' ? diff.order.after : diff.order.before, movable);
     if (ordered.some((element, index) => element !== elements[index])) {
       elements = ordered;
       changed = true;

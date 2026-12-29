@@ -715,3 +715,37 @@
 .wb-crop-bar button[aria-expanded='true'] {
   background: var(--wb-select-soft);
 }
+
+/* Keep the grips reachable with a mouse while text has focus. */
+.wb-surface:not(:has(.wb-el:hover:focus-within)) .wb-sel-frame[data-edit-size]:not(:hover) .wb-handle {
+  opacity: 0;
+}
+
+.wb-picture-grip {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--wb-select);
+  background: var(--wb-paper);
+  border-radius: 50%;
+  box-sizing: border-box;
+  cursor: nwse-resize;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  transform: translate(var(--corner-x, 0), var(--corner-y, 0));
+}
+
+.wb-picture-grip[data-corner$='w'] { --corner-x: -100%; }
+.wb-picture-grip[data-corner^='n'] { --corner-y: -100%; }
+.wb-picture-grip:is([data-corner='ne'], [data-corner='sw']) { cursor: nesw-resize; }
+@media (pointer: coarse) {
+  .wb-picture-grip::before { position: absolute; inset: -12px; content: ''; }
+}
+
+@media (forced-colors: active) {
+  .wb-side-dot::after {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+}

@@ -11,6 +11,7 @@
  */
 
 import { isComposingKey, type ComposingLike } from '@openartifactsai/ui/keys';
+import { FIND_BAR_ATTR } from '../find/find-dom.ts';
 
 /** The keys an input method may be using. */
 export const COMPOSING_KEYS: ReadonlySet<string> = new Set(['Enter', 'Escape', 'Tab']);
@@ -21,9 +22,26 @@ export interface ComposingKeyPress extends ComposingLike {
   target: EventTarget | null;
 }
 
+const modifiers = new Set(['Shift', 'Alt', 'Control', 'Meta', 'AltGraph', 'Fn', 'CapsLock', 'Unidentified']);
+
+export function firstTypingKey(event: Pick<KeyboardEvent, 'key' | 'code' | 'keyCode' | 'isComposing'>): 'wait' | 'compose' | 'key' {
+  if (event.code === 'Space') return 'wait';
+  if (modifiers.has(event.key) && event.keyCode !== 229) return 'wait';
+  return event.keyCode === 229 || event.isComposing ? 'compose' : 'key';
+}
+
+/** The search field's Go action commits even after Hangul on Android Chrome. */
+export function findKeyPending({ key, keyCode, isComposing, target }: ComposingLike): boolean {
+  if (key !== 'Enter' && isComposing) return true;
+  return isComposingKey({ isComposing, keyCode, target });
+}
+
 /** Whether a key press belongs to the input method and is kept from the page (`ownsComposition`: a target that reads composition itself). */
 export function isInputMethodKey(event: ComposingKeyPress, ownsComposition: (target: EventTarget | null) => boolean): boolean {
-  return COMPOSING_KEYS.has(event.key) && isComposingKey(event) && !ownsComposition(event.target);
+  if (!COMPOSING_KEYS.has(event.key) || ownsComposition(event.target)) return false;
+  const { target } = event;
+  if (target && 'closest' in target && typeof target.closest === 'function' && target.closest(`[${FIND_BAR_ATTR}]`)) return findKeyPending(event);
+  return isComposingKey(event);
 }
 
 /** Keeps input-method key presses from the page's handlers (see the module comment); returns a function that stops. */

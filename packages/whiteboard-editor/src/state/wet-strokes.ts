@@ -11,6 +11,7 @@ import { create } from 'zustand';
 /** A wet painting: its object URL, its box in the stroke's own units, and the box of the points it was painted from. */
 export interface WetShown {
   url: string;
+  scale: number;
   left: number;
   top: number;
   w: number;

@@ -126,10 +126,33 @@ describe('shell model', () => {
     assert.equal(new URL(pageAddress({ ...boot, type: 'design' }, address + '#slide-1')!).hash, '');
   });
 
+  it('only asks an editable local page card to measure itself and keeps page embedding separate', () => {
+    const boot = { type: 'page', id: 'lab', page: 'http://localhost:8000/' };
+    const url = 'http://localhost:8100/a/lab?toolbar=0&open_artifacts_card=edit&open_artifacts_card_fit=1';
+    const fit = 'open_artifacts_card_fit';
+    const result = new URL(pageAddress(boot, url, true)!).searchParams;
+    assert.equal(result.get(fit), '1');
+    assert.equal(result.has('open_artifacts_embed'), false);
+    assert.equal(new URL(pageAddress(boot, url)!).searchParams.has(fit), false);
+    for (const address of [url.replace('edit', 'read'), url.replace('toolbar=0', 'toolbar=1'), url.replace('fit=1', 'fit=0'), url + '&open_artifacts_embed=1']) {
+      assert.equal(new URL(pageAddress(boot, address, true)!).searchParams.has(fit), false);
+    }
+    assert.equal(new URL(pageAddress({ ...boot, type: 'whiteboard' }, url, true)!).searchParams.has(fit), false);
+    assert.equal(new URL(pageAddress({ ...boot, typeServer: { role: 'viewer' } }, url, true)!).searchParams.has(fit), false);
+  });
+
   it('opens a board at the element a link points at, and nothing else', () => {
     const boot = { id: 'board', page: 'http://localhost:8000/', type: 'whiteboard' };
     const address = 'http://localhost:8100/a/board';
     assert.equal(new URL(pageAddress(boot, address + '#element=e12')!).hash, '#element=e12');
+    const preview = address + '?meeting=1&tweaks=1&token=private#group=launch';
+    const params = new URL(pageAddress(boot, preview)!).searchParams;
+    for (const name of ['meeting', 'tweaks']) {
+      assert.equal(params.get(name), '1');
+      assert.equal(new URL(pageAddress(boot, address + '?' + name + '=0')!).searchParams.has(name), false);
+      assert.equal(new URL(pageAddress({ ...boot, type: 'slides' }, preview)!).searchParams.has(name), false);
+    }
+    assert.equal(params.has('token'), false);
     const localized = new URL(pageAddress(boot, address + '?lang=zh-HK&token=private#element=e12')!);
     assert.equal(localized.searchParams.get('lang'), 'zh-HK');
     assert.equal(localized.searchParams.has('token'), false);

@@ -348,8 +348,8 @@ describe('drawing on a drawing: layers', () => {
     const visible = (at: readonly [number, number]): string[] => {
       const reaches = (paths: readonly DrawingStroke[]) => paths.some((path) => pictureCutAt({ path }, seats, at, path.layer));
       return pieces.flatMap((part) => {
-        if (!reaches(part.reveal) || reaches(part.remove)) return [];
-        return (drawingLayersOf(decodeSvgDataUrl(part.src) ?? '') ?? []).map((layer) => layer.id);
+        if (!reaches(part.reveal) || !part.intersections.every(reaches) || reaches(part.remove)) return [];
+        return (drawingLayersOf(decodeSvgDataUrl(part.src) ?? '') ?? []).filter(layer => !layer.hidden).map((layer) => layer.id);
       });
     };
     assert.deepEqual(visible([100, 115]), ['sun']);
@@ -358,12 +358,15 @@ describe('drawing on a drawing: layers', () => {
     assert.deepEqual(visible([150, 115]), []);
   });
 
-  it('keeps neighboring uncut layers together instead of making a picture per combination', () => {
+  it('limits pictures under eraser paths to six single layers and the most useful combinations', () => {
     const ids = Array.from({ length: 20 }, (_, n) => 'layer' + n);
     const body = ids.map((id) => `<g id="${id}"><rect width="50" height="50" fill="#cc4444"/></g>`).join('');
     const source = svgToBase64DataUrl(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50">${body}</svg>`);
     const cuts = ids.map((layer) => stroke([[10, 10]], { tool: 'away', layer }));
-    assert.equal(layerUnders({ src: source, brushed: { a: cuts[1]!, b: cuts[16]! } }).length, 5);
-    assert.equal(layerUnders({ src: source, brushed: Object.fromEntries(cuts.entries()) }).length, ids.length);
+    assert.equal(layerUnders({ src: source, brushed: { a: cuts[1]!, b: cuts[16]! } }).length, 3);
+    const unders = layerUnders({ src: source, brushed: Object.fromEntries(cuts.entries()) });
+    assert.equal(unders.length, 7);
+    assert.equal(unders[6]?.layer, ids.join('\n'));
+    assert.equal(unders[6]?.intersections.length, 6);
   });
 });

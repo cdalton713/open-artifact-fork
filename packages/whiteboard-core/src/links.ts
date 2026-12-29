@@ -14,6 +14,7 @@
 import { ARTIFACT_ID } from '@openartifactsai/protocol';
 import { ELEMENT_ID_PATTERN, LINK_KIND_LABELS, LINK_KINDS, MAX_IMAGE_HREF_CHARS, MAX_LINK_HREF_CHARS, MAX_LINK_TITLE_CHARS, type ElementId, type LinkElement, type LinkKind } from './schema.ts';
 import { percentEncodeMarkdownChars } from './image-source.ts';
+import { hashCommentAnchorId } from './comment-anchors.ts';
 import { isPageId, type PageId } from './pages.ts';
 
 /** A title must show at least one letter, digit, symbol or punctuation mark. */
@@ -100,11 +101,22 @@ export function boardPageAnchor(id: PageId): string {
   return BOARD_PAGE_ANCHOR_PREFIX + id;
 }
 
-/** The page a `#page-<id>` fragment opens, or `undefined` for anything else. */
+const PAGE_ALIAS = /^[a-f0-9]{12}$/;
+
+/** Accept a short address even when its first digit cannot start a stored page id. */
 export function boardPageAnchorId(href: unknown): PageId | undefined {
   if (typeof href !== 'string' || !href.startsWith(BOARD_PAGE_ANCHOR_PREFIX)) return undefined;
   const id = href.slice(BOARD_PAGE_ANCHOR_PREFIX.length);
-  return isPageId(id) ? id : undefined;
+  return isPageId(id) || PAGE_ALIAS.test(id) ? id : undefined;
+}
+
+/** A short address must resolve against the actual page list, even during startup. */
+export function pageAtAddress(token: string, pages: readonly { id: PageId }[], loading = false): PageId | undefined {
+  if (PAGE_ALIAS.test(token)) {
+    const named = pages.find(page => hashCommentAnchorId(page.id) === token);
+    if (named) return named.id;
+  } else if (loading && isPageId(token)) return token;
+  return pages.find(page => page.id === token)?.id;
 }
 
 /** The artifact and place (`#…`, when given) of an artifact address. */
@@ -227,7 +239,7 @@ export function normalizeLinkFields(input: { href?: unknown; title?: unknown; ki
 
 /** A label for the card's kind (`Artifact` when unknown). */
 export function linkKindLabel(link: Pick<LinkElement, 'kind'>, live?: { kind?: LinkKind }): string {
-  const kind = live?.kind ?? link.kind;
+  const kind = live ? live.kind : link.kind;
   return kind === undefined ? 'Artifact' : LINK_KIND_LABELS[kind];
 }
 

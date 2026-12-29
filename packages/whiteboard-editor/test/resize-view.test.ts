@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { cameraForNewWidth } from '../src/lib/resize-view.ts';
+import { cameraForNewWidth, toolStripLimit } from '../src/lib/resize-view.ts';
 
 describe('the view when the board area changes width', () => {
   it('keeps the middle of the board in the middle', () => {
@@ -26,4 +26,11 @@ describe('the view when the board area changes width', () => {
     const below = { x: 400, y: 900, w: 100, h: 80 };
     assert.deepEqual(cameraForNewWidth(camera, { w: 1000, h: 600 }, 500, below), cameraForNewWidth(camera, { w: 1000, h: 600 }, 500));
   });
+});
+
+it('lets the toolbar grow immediately, then settles on the measured width after a resize', () => {
+  assert.equal(toolStripLimit(420, 920), 904);
+  assert.equal(toolStripLimit(920, 420), 904);
+  assert.equal(toolStripLimit(420, 420), 404);
+  assert.equal(toolStripLimit(0, 0), 1);
 });

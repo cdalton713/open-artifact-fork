@@ -35,6 +35,21 @@ Or start with no agent: on the home page, click the **Whiteboard** tile under **
 - Pick a layer to move, hide or paint it. Short SVG labels follow the drawing style. A named `data-person` layer can carry a pose, clothing and props. Rust and WebAssembly handle pose geometry and letter contours. The saved picture keeps its editable SVG groups, including an optional foreground layer for hands.
 - The editor opens in the browser's language, the one chosen in [Settings → Language](../settings.md#settings-on-the-home-page), or that of [the app that shows it](../library.md). To choose another, set `lang` in the board URL, for example `?lang=ja-JP`. The editor loads controls in that language when available and leaves your content unchanged.
 
+### Replace, crop and resize
+
+- To keep the position of an item, copy its replacement, select the destination and right-click **Paste to replace**. When the selection has no text alignment command you can also press **⌘⇧R** or **Ctrl+Shift+R**. With several files the first takes the spot and the others go onto the board. Undo restores the old item and its connections.
+- For a cropped photo, hold **Option** or **Alt** as you drag a crop handle to keep its centre fixed. A new live page preview can adjust itself to the content during its first 30 seconds. Manually sized cards keep their dimensions.
+- Drag out a table to set its initial row height. Resize the table vertically to change the minimum for every row (`rowH`, up to 800 board units). A long cell can still make its row taller. On a touch screen, use the handles to select a row or column.
+- If an image is unavailable during PNG export, the editor reports the number of missing images. Check the affected page before sharing.
+
+### Figures and previews
+
+**More shapes → Person** places a simple symbol. For an illustrated figure, ask the agent to draw a scene and specify the pose, clothing and what each hand is doing. For example, ask for a guide waving from behind a lectern. In a drawing, the editor fills up to three [named figure layers](../../artifact-types/whiteboard/reference/drawing.md#people). You can move and paint the layers separately.
+
+Add `meeting=1` to the board URL to read saved meeting updates from `layout/`. A pause silences announcements and keeps the board visible. An editable board saves the resulting sections, charts, decisions and tasks as ordinary objects. Removing the parameter stops new updates. The objects stay on the board and the recorded input stays intact.
+
+To try sticker dragging without the peel animation, add `tweaks=1` and open **Zoom → Flags → Sticker peel**. **Reset all** restores the preview defaults. Ordinary board URLs keep the animation on and hide these controls.
+
 ### Collaborate & export
 - **Draw & rearrange**: Drag stickies, group ideas into sections, draw arrows or ink sketches, drop stickers to vote, and start a countdown timer.
 - **Pen pressure and tilt** work differently for each tip. Press harder to deepen the grain of a Crayon stroke or spread the wet tip of the Brush. The Marker keeps its broad face on the page as you write. Tilt the pen to change the angle of its chisel edge. The board saves these pen movements, so the stroke keeps its character after you move it, reopen the board or export an image. Older strokes still draw from their points.

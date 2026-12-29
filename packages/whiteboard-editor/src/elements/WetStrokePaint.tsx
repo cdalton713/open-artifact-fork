@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { cachedStrokePath, isWetBrush, type ColorScheme, type StrokeBrush, type StrokeElement, type WetBrush } from '@openartifactsai/whiteboard-core';
 import { LINE_EDGE } from '../lib/line-edges.ts';
-import { inFrameCapture, paintsWet, wetStrokeKey } from '../lib/wet-strokes.ts';
+import { inFrameCapture, paintsWet, recordingPreview, wetPreviewFits, wetStrokeKey } from '../lib/wet-strokes.ts';
 import { useDrawingLooks } from '../state/drawing-looks.ts';
 import { useWetStrokes, type WetShown } from '../state/wet-strokes.ts';
 import { useBoardRecovery } from '../services/load-recovery.ts';
@@ -96,9 +96,11 @@ function WetStroke({ element, brush, scheme }: { element: StrokeElement; brush: 
   useLayoutEffect(() => {
     if (inView && shown === undefined && keptKey !== undefined) return retainWetStroke(keptKey);
   }, [inView, shown, keptKey]);
-  const painting = failed ? undefined : (shown ?? kept);
+  const current = shown ?? kept;
+  const complete = !current || !stroke.wet || wetPreviewFits(recordingPreview(current, stroke.wet.box), stroke.wet, brush, scale);
+  const painting = failed || !complete ? undefined : current;
   const place = painting === undefined ? undefined : shown !== undefined ? { x: shown.left, y: shown.top, w: shown.w, h: shown.h } : fitted(painting, element.points);
-  const state = painting !== undefined ? 'painted' : failed ? 'vector' : drying ? 'drying' : 'waits';
+  const state = painting !== undefined ? 'painted' : failed || !complete ? 'vector' : drying ? 'drying' : 'waits';
   return (
     <>
       {painting !== undefined && place !== undefined ? (

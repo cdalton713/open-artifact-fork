@@ -144,6 +144,8 @@ export interface NumberInputProps {
   unit?: string;
   min?: number;
   max?: number;
+  /** Force a decimal separator policy or detect grouping even outside narrow bounds. */
+  decimalComma?: boolean | 'auto';
   step?: number;
   placeholder?: string;
   className?: string;
@@ -206,14 +208,14 @@ function retype(field: HTMLInputElement, text: string): boolean {
  * comma is a decimal point (`1,5` is 1.5) unless it groups thousands.
  * Cmd+S / Ctrl+S commits what is typed before the page saves.
  */
-export function NumberInput({ value, onChange, onCommit, emptyStepFrom, label, unit, min, max, step = 1, placeholder, className, onLimit, caret, ...aria }: NumberInputProps) {
+export function NumberInput({ value, onChange, onCommit, emptyStepFrom, label, unit, min, max, decimalComma: commaMode, step = 1, placeholder, className, onLimit, caret, ...aria }: NumberInputProps) {
   const input = useRef<HTMLInputElement>(null);
   const labels = useControlLabels();
   const unitId = useId();
   /** The text in the field was typed or pasted and not committed yet. */
   const typed = useRef(false);
   const decimal = useMemo(localeDecimal, []);
-  const bounds = { min, max };
+  const bounds = { min, max, decimalComma: commaMode };
   const tell = (limits: readonly NumberLimit[]) => {
     if (limits.length === 0) return;
     if (onLimit) return onLimit(limits);
@@ -235,7 +237,7 @@ export function NumberInput({ value, onChange, onCommit, emptyStepFrom, label, u
     if (settled === null) return next;
     const minusDropped = settled.limits.some((limit) => limit.reason === 'no-minus');
     // A decimal comma ("1,5" in a narrow field) is read here: the field itself takes it for grouping.
-    const decimalComma = decimal === '.' && text.includes(',') && commaIsDecimal(text, bounds);
+    const decimalComma = decimal === '.' && /[,\uff0c]/.test(text) && commaIsDecimal(text, bounds);
     const kept = (minusDropped || decimalComma) && !stepped ? settled.value : next;
     if (committed) tell(limitsKept(settled.limits, kept));
     return kept;

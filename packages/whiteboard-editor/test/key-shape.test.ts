@@ -86,7 +86,7 @@ describe('resizing with the keys', () => {
     assert.equal(resizedMessage(110, 60), 'Resized to 110 by 60');
   });
 
-  it('grows a table by at least a unit per column', () => {
+  it('grows a table by at least a unit per column or row', () => {
     const table: TableElement = {
       type: 'table',
       id: 't',
@@ -95,7 +95,8 @@ describe('resizing with the keys', () => {
       head: true,
       color: 'white',
       cols: { a: { at: 0, w: 120 }, b: { at: 1, w: 120 }, c: { at: 2, w: 120 } },
-      rows: { r: { at: 0 } },
+      rows: { r: { at: 0 }, s: { at: 1 }, t: { at: 2 } },
+      rowH: 75,
     };
     load([table], ['t']);
     const before = tableColumnIds(table).length;
@@ -104,6 +105,13 @@ describe('resizing with the keys', () => {
     const widths = after?.type === 'table' ? Object.values(after.cols).map((column) => column.w ?? 0) : [];
     assert.equal(before, 3);
     assert.equal(widths.reduce((sum, w) => sum + w, 0) >= 363, true, String(widths));
+    assert.ok(after?.type === 'table');
+    assert.equal(after.rowH, 75);
+    assert.equal(resizeSelectionByKeys(0, 1), true);
+    const taller = element('t');
+    assert.ok(taller?.type === 'table');
+    assert.equal(taller.rowH, 76);
+    assert.deepEqual(taller.cols, after.cols);
   });
 
   it('changes both sides of a shape locked to its ratio, whichever is set', () => {

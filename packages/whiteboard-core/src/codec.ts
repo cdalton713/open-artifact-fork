@@ -22,6 +22,7 @@
  */
 
 import { MEETING_PATH, projectMeeting } from './meeting.ts';
+import { meetingRecord } from './meeting-records.ts';
 import type { DocumentMap, DocumentValue } from '@openartifactsai/live-store/engine';
 import { ELEMENT_ID_PATTERN, MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type BoardInk, type ClaimedArea, type DrawingStyle, type ElementId, type HexColor, type StoredElement, type TimerFields } from './schema.ts';
 import { storedStickerOrder } from './table-stickers.ts';
@@ -31,7 +32,7 @@ import { EMPTY_SVG_DATA_URL, decodeSvgDataUrl, normalizeImageSource, svgBase64To
 import { SCREEN_SKETCH_REASONS } from './screen-sketch/limits.ts';
 import { canonicalValuesEqual, escapedJsonByteLength, jsonValueDepth } from './json.ts';
 import { BOARD_PAGES_PATH, FIRST_PAGE_ID, isPageId, pagesFromRecord, pagesToRecord, type PageId } from './pages.ts';
-import { PAINT_COLLECTION, composeElementPaint, namedPaintPaths, paintPath, splitElementPaint, type SplitPaint } from './paint-docs.ts';
+import { PAINT_COLLECTION, namedPaintKeys, namedPaintPaths, paintForDisplay, paintForSave, paintPath, type PaintReferences, type SplitPaint } from './paint-docs.ts';
 import { drawingEditSummaries, type DrawingEditSummary } from './drawing-edits.ts';
 import { drawingLayersOf } from './drawn-svg/layers.ts';
 import { joinSetAside } from './text/offline-merge.ts';
@@ -89,6 +90,7 @@ export interface BoardInksRecord {
  * remembered with the id it followed, so the next write keeps its slot.
  */
 export interface OrderCarry {
+  paint?: PaintReferences;
   after: Record<ElementId, ElementId | null>;
 }
 
@@ -187,7 +189,7 @@ function reuseUnchanged(previous: DocumentMap | undefined, path: string, data: D
  */
 const editsCache = new WeakMap<BoardElement, DrawingEditSummary[] | undefined>();
 
-function drawingEdits(element: BoardElement): DrawingEditSummary[] | undefined {
+export function drawingEdits(element: BoardElement): DrawingEditSummary[] | undefined {
   if (element.type !== 'image' || element.brushed === undefined || element.brushedOff === true) return undefined;
   if (editsCache.has(element)) return editsCache.get(element);
   const svg = decodeSvgDataUrl(element.src);
@@ -199,13 +201,13 @@ function drawingEdits(element: BoardElement): DrawingEditSummary[] | undefined {
 
 /**
  * An element's document and paint documents: a stroke's or picture's
- * paint is split off ({@link splitElementPaint}).
+ * paint is split off ({@link paintForSave}).
  */
-function storedWithPaint(element: BoardElement, previous: DocumentMap | undefined, newPaintKey?: () => string): SplitPaint {
+function storedWithPaint(element: BoardElement, previous: DocumentMap | undefined, newPaintKey?: () => string, refs?: PaintReferences): SplitPaint {
   const stored = toStoredElement(element) as DocumentValue;
   if (persistedElementByDerived.has(element)) return { element: stored, paints: new Map() };
   if (element.type !== 'stroke' && element.type !== 'image') return { element: stored, paints: new Map() };
-  const split = splitElementPaint(element.id, stored, previous, newPaintKey);
+  const split = paintForSave(element.id, stored, previous, refs, newPaintKey);
   const edits = drawingEdits(element);
   return edits === undefined ? split : { ...split, element: { ...split.element, edits: edits.map((edit) => ({ ...edit })) } };
 }
@@ -227,9 +229,14 @@ export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: Ord
     order.push(element.id);
     // A board that says nothing of pages (built elsewhere) keeps each stored page.
     const page: unknown = paged === undefined ? previous?.get(path)?.page : Object.hasOwn(paged, element.id) ? paged[element.id] : undefined;
-    const { element: stored, paints } = storedWithPaint(element, previous, newPaintKey);
+    const { element: stored, paints } = storedWithPaint(element, previous, newPaintKey, carry?.paint);
+    if (stored.paint !== undefined) carry?.paint?.known.set(element.id, namedPaintKeys(stored));
     documents.set(path, reuseUnchanged(previous, path, isPageId(page) && page !== FIRST_PAGE_ID ? { ...stored, page } : stored));
     for (const [key, paint] of paints) documents.set(paintPath(element.id, key), reuseUnchanged(previous, paintPath(element.id, key), paint));
+  }
+  if (carry?.paint) {
+    carry.paint.firstSave = false;
+    for (const id of carry.paint.known.keys()) if (!documents.has(elementPath(id))) carry.paint.known.delete(id);
   }
   if (previous !== undefined) {
     const named = namedPaintPaths(previous);
@@ -237,7 +244,7 @@ export function decomposeBoard(board: Board, previous?: DocumentMap, carry?: Ord
   }
   // Editors project the supplied sequence, but only producers change those inputs.
   if (previous) for (const [path, record] of previous) if (path.startsWith('layout/')) documents.set(path, record);
-  const state = board.content.meeting ?? previous?.get(MEETING_PATH);
+  const state = board.content.meeting ? meetingRecord(board.content.meeting) : previous?.get(MEETING_PATH);
   if (state) documents.set(MEETING_PATH, reuseUnchanged(previous, MEETING_PATH, { ...state }));
   const previousMeta = previous?.get(BOARD_META_PATH);
   const version = previousMeta?.v;
@@ -294,7 +301,9 @@ function composedElement(id: ElementId, record: Readonly<Record<string, unknown>
  * elements the order does not list come last, sorted by id. An image whose
  * source is invalid shows an empty drawing instead of disappearing.
  */
-export function composeBoard(documents: DocumentMap): ComposedBoard {
+export function composeBoard(documents: DocumentMap, meeting = true, known = new Map<ElementId, string[]>()): ComposedBoard {
+  const refs: PaintReferences = { known, borrowed: new Map(), firstSave: true };
+  const readPaint = paintForDisplay(documents, refs, MAX_SYNC_RECORD_BYTES, MAX_SYNC_BOARD_BYTES);
   const meta = documents.get(BOARD_META_PATH);
   const order: ElementId[] = Array.isArray(meta?.order)
     ? meta.order.filter((id: unknown): id is string => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)).slice(0, MAX_BOARD_ELEMENTS)
@@ -304,7 +313,7 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
   for (const [path, stored] of documents) {
     const id = elementIdOfPath(path);
     if (id === undefined) continue;
-    const { page, ...value } = composeElementPaint(id, stored, documents);
+    const { page, ...value } = readPaint(id, stored);
     if (page !== undefined) paged[id] = page as PageId;
     elements.set(id, composedElement(id, value));
   }
@@ -350,7 +359,9 @@ export function composeBoard(documents: DocumentMap): ComposedBoard {
     ...(pages !== undefined ? { pages } : {}),
     paged,
   };
-  return { title: typeof meta?.title === 'string' ? meta.title : '', content: projectMeeting(content, documents), carry: { after }, dangling };
+  const carry: OrderCarry = { after };
+  if (refs.borrowed.size || refs.known.size || documents.has(BOARD_META_PATH) && [...elements.values()].some(el => el.type === 'image' || el.type === 'stroke')) carry.paint = refs;
+  return { title: typeof meta?.title === 'string' ? meta.title : '', content: projectMeeting(content, documents, meeting), carry, dangling };
 }
 
 /** True for documents that are always replaced whole (never patched). */

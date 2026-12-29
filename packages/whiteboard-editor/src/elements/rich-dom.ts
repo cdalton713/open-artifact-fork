@@ -62,7 +62,7 @@ export const STORED_WORDS_EVENT = 'wb-stored-words';
  * Chrome that may take focus without ending the edit: the format bar, the
  * menus and popovers it opens, and the link card.
  */
-export const EDITOR_CHROME_SELECTOR = '[data-wb-format-bar], [data-wb-chrome][role="menu"], [data-wb-chrome][role="dialog"], [data-wb-link-card]';
+export const EDITOR_CHROME_SELECTOR = '[data-wb-format-bar], [data-wb-ask], .wb-ask-panel, [data-wb-chrome][role="menu"], [data-wb-chrome][role="dialog"], [data-wb-link-card]';
 
 /** Whether an event target is editor chrome ({@link EDITOR_CHROME_SELECTOR}). */
 export function isEditorChromeTarget(target: EventTarget | null): boolean {
@@ -157,6 +157,39 @@ export function placeCaretAfter(element: Element): void {
 
 let runningCommand = false;
 
+const DIRECT_CHIP = ':is([contenteditable="true"], div, li, p) > [contenteditable="false"]';
+
+function geckoEditing(): boolean {
+  return typeof CSS !== 'undefined' && CSS.supports('-moz-appearance', 'none');
+}
+
+function selectsChipContainer(range: Range): boolean {
+  return [range.startContainer, range.endContainer].some((point) =>
+    point instanceof Element && [...point.children].some((child) => child.matches(DIRECT_CHIP)),
+  );
+}
+
+/** Empty text gives the browser an editable boundary for marks next to inline chips. */
+function addChipBoundaries(doc: Document, command: string): Text[] {
+  if (!geckoEditing() || command.startsWith('insert') || command.startsWith('remove')) return [];
+  const selection = doc.getSelection();
+  const root = editableRootOf(selection?.anchorNode);
+  if (!root || !selection?.rangeCount || selection.isCollapsed) return [];
+  const range = selection.getRangeAt(0);
+  if (selectsChipContainer(range)) return [];
+  const inline = (node: Node | null): boolean =>
+    node?.nodeType === Node.ELEMENT_NODE && node.nodeName !== 'BR' && !BLOCK_TAG_PATTERN.test(node.nodeName);
+  const boundaries: Text[] = [];
+  for (const chip of root.querySelectorAll(DIRECT_CHIP)) {
+    if (chip.nextSibling?.nodeValue === '') continue;
+    if (!range.intersectsNode(chip) && !inline(chip.previousSibling) && !inline(chip.nextSibling)) continue;
+    const boundary = doc.createTextNode('');
+    chip.after(boundary);
+    boundaries.push(boundary);
+  }
+  return boundaries;
+}
+
 /** Whether one of this module's commands is running (its input events are not the person's typing). */
 export function isRunningFormatCommand(): boolean {
   return runningCommand;
@@ -164,11 +197,13 @@ export function isRunningFormatCommand(): boolean {
 
 /** Runs an editing command (marks as tags, not inline styles). */
 export function runEditCommand(doc: Document, command: string, value?: string): boolean {
+  const boundaries = addChipBoundaries(doc, command);
   runningCommand = true;
   try {
     doc.execCommand('styleWithCSS', false, 'false');
     return doc.execCommand(command, false, value);
   } finally {
+    for (const boundary of boundaries) if (boundary.length === 0) boundary.remove();
     runningCommand = false;
   }
 }
@@ -192,7 +227,7 @@ interface SelectedStretch {
   start: number;
   end: number;
   /** Inside a chip (a mention, a link card) that is not typed in. */
-  chip: boolean;
+  chip: Element | null;
   /** Already has the mark being toggled. */
   marked: boolean;
 }
@@ -228,7 +263,16 @@ function inChip(node: Node): boolean {
 
 /** The text a range covers in an editing surface, one stretch per text node, in order. */
 function selectedStretches(root: HTMLElement, range: Range, markSelector: string): SelectedStretch[] {
-  return coveredTexts(root, range).map(({ text, start, end }) => ({ start, end, chip: inChip(text), marked: text.parentElement?.closest(markSelector) != null }));
+  return coveredTexts(root, range).map(({ text, start, end }) => ({
+    start,
+    end,
+    chip: chipAround(text),
+    marked: text.parentElement?.closest(markSelector) != null,
+  }));
+}
+
+function chipAround(node: Node): Element | null {
+  return node.parentElement?.closest(':not([contenteditable="false"]) > [contenteditable="false"]') ?? null;
 }
 
 /** The DOM point `chars` characters into an editing surface (at a seam, in the later text when `later`). */
@@ -273,25 +317,28 @@ function commandFromFirst(words: 'marked' | 'unmarked', doc: Document, root: HTM
   const first = stretches[0];
   const last = stretches[stretches.length - 1];
   const from = stretches.find((stretch) => !stretch.chip && stretch.marked === (words === 'marked')) ?? stretches.find((stretch) => !stretch.chip);
-  if (first === undefined || last === undefined || from === undefined || from === first) {
+  const gecko = geckoEditing();
+  const finish = gecko ? stretches.findLast(({ chip }) => !chip?.matches(DIRECT_CHIP)) : last;
+  const skipLeading = first !== from;
+  if (!first || !last || !from || !finish || (!skipLeading && !(gecko && selectsChipContainer(range)))) {
     runEditCommand(doc, command);
     return;
   }
   const backward = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
-  const select = (start: number, back: boolean): void => {
+  const select = (start: number, end: number, back: boolean): void => {
     const span = doc.createRange();
     span.setStart(...pointAtChars(root, start, true));
-    span.setEnd(...pointAtChars(root, last.end, false));
-    const chipAtStart = elementOf(span.startContainer)?.closest('[contenteditable="false"]');
-    const chipAtEnd = elementOf(span.endContainer)?.closest('[contenteditable="false"]');
+    span.setEnd(...pointAtChars(root, end, false));
+    const chipAtStart = chipAround(span.startContainer);
+    const chipAtEnd = chipAround(span.endContainer);
     if (chipAtStart) span.setStartBefore(chipAtStart);
     if (chipAtEnd) span.setEndAfter(chipAtEnd);
     if (back) selection.setBaseAndExtent(span.endContainer, span.endOffset, span.startContainer, span.startOffset);
     else selection.setBaseAndExtent(span.startContainer, span.startOffset, span.endContainer, span.endOffset);
   };
-  select(from.start, false);
+  select(from.start, finish.end, backward && !skipLeading);
   runEditCommand(doc, command);
-  select(first.start, backward);
+  if (skipLeading || words === 'marked') select(first.start, last.end, backward);
 }
 
 /** Each line: the command that draws it and the elements that show it. */

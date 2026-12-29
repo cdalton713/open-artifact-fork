@@ -4,6 +4,7 @@
  * is a PNG and where it sits (or `null` when it cannot be painted).
  */
 
+import '../lib/prepare-browser.ts';
 import { paintWetJob, type WetJob, type WetJobResult } from './wet-stroke-paint.ts';
 
 addEventListener('message', (event: MessageEvent<WetJob>) => {

@@ -6,6 +6,7 @@
  */
 
 import { installGeometryHooks, resetTextMetrics, setTextMeasurer, textProfileForElement, textWithListPrefixes, type TextFont } from '@openartifactsai/whiteboard-core';
+import { rasterSpanFont } from '../export/text-layout.ts';
 import { boardFont, onBoardFontsLoaded } from '../lib/fonts.ts';
 
 /** A 2D context used only for measuring, created on first use. */
@@ -20,7 +21,7 @@ function measuringContext(): CanvasRenderingContext2D | null {
 function measureLine(text: string, font: TextFont): number {
   const ctx = measuringContext();
   if (!ctx) return 0;
-  ctx.font = boardFont(font.px, { weight: font.weight, ...(font.italic ? { italic: true } : {}) });
+  ctx.font = font.code ? rasterSpanFont('code', font) : boardFont(font.px, { weight: font.weight, italic: font.italic });
   return ctx.measureText(text).width;
 }
 

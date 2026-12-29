@@ -13,7 +13,7 @@
  * so tests can lay out text without a canvas.
  */
 
-import { LINE_MARKS, type InlineToken, type LineMarked } from '@openartifactsai/whiteboard-core';
+import { CODE_CHIP_PAD, LINE_MARKS, type InlineToken, type LineMarked } from '@openartifactsai/whiteboard-core';
 import { BOARD_MONO_FONT_STACK, boardFont } from '../lib/fonts.ts';
 
 /** The kind of an inline span (`text`, `bold`, `italic`, `bolditalic`, `code` or `link`). */
@@ -62,7 +62,7 @@ export interface WordPiece extends LineMarked {
 }
 
 /** Horizontal padding of an inline code chip on each side. */
-export const CODE_CHIP_PAD = 4;
+export { CODE_CHIP_PAD };
 
 /** Characters of right-to-left scripts and bidi controls. */
 export const RTL_CHAR_PATTERN =

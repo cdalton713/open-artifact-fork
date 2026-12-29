@@ -22,6 +22,7 @@ import {
   type DrawingStyle,
   type PickedWords,
 } from '@openartifactsai/whiteboard-core';
+import { drawnName } from '@openartifactsai/editor-kit';
 import type { TextEditTarget } from '../state/selection.ts';
 import { findBoardIssues, type BoardIssue } from './board-issues.ts';
 
@@ -45,8 +46,8 @@ export interface ViewContextItem {
   id: string;
   /** Element type (`note`, `shape`, …). */
   kind: string;
-  /** Its text, cut short (empty for items without text). */
-  label: string;
+  /** Its text when present, cut short. */
+  label?: string;
 }
 
 /** Where an open comment is attached (board units). */
@@ -143,7 +144,9 @@ function round(value: number): number {
 
 /** The label of one item for the agent (a picture's is its own alt text). */
 export function viewContextItem(element: BoardElement): ViewContextItem {
-  return { id: element.id, kind: element.type, label: normalizeCommentLabelText(element.type === 'image' ? (element.alt ?? '') : elementPlainText(element), CONTEXT_LABEL_CHARS) };
+  const source = element.type === 'image' ? element.alt : elementPlainText(element);
+  const label = drawnName(normalizeCommentLabelText(source, CONTEXT_LABEL_CHARS));
+  return { id: element.id, kind: element.type, ...(label ? { label } : {}) };
 }
 
 /** UTF-8 size of a value as JSON. */
@@ -197,8 +200,11 @@ export function buildViewContext(input: ViewContextInput): BoardViewContext {
   const editing = input.editing && input.byId.has(input.editing.id) ? input.editing : null;
   const held = new Set([...input.moving, ...(editing ? [editing.id] : [])]);
   const { issues, more } = findBoardIssues({ elements: input.elements, measures: input.measures, view: viewport, held });
+  const picked = !input.pin && input.words ? pickedWordsContext(input.words) : {};
+  const text = picked.words && drawnName(picked.words.text);
+  const partName = input.picked && drawnName(sanitizeShortLabel(input.picked.id, CONTEXT_LABEL_CHARS));
   const context: BoardViewContext = {
-    viewer: { id: input.viewer.id, name: input.viewer.name },
+    viewer: { id: input.viewer.id, name: drawnName(input.viewer.name) },
     ...(input.commentMode ? { mode: 'comment' as const } : {}),
     ...(input.tool !== 'select' ? { tool: input.tool } : {}),
     ...(selected.length > 0 ? { selected: selected.slice(-MAX_CONTEXT_SELECTED), selection: labeled } : {}),
@@ -216,8 +222,9 @@ export function buildViewContext(input: ViewContextInput): BoardViewContext {
     ...(input.moving.length > 0 ? { moving: input.moving.slice(0, MAX_CONTEXT_SELECTED) } : {}),
     claim: input.claim,
     ...(input.page !== undefined ? { page: input.page } : {}),
-    ...(input.editing === null && input.picked !== undefined ? { part: input.picked.n, partId: { text: sanitizeShortLabel(input.picked.id, CONTEXT_LABEL_CHARS) } } : {}),
-    ...(input.pin === undefined && input.words !== undefined ? pickedWordsContext(input.words) : {}),
+    ...(input.editing === null && input.picked ? { part: input.picked.n, ...(partName ? { partId: { text: partName } } : {}) } : {}),
+    ...(picked.cell ? { cell: picked.cell } : {}),
+    ...(text ? { words: { text }, wordsAt: picked.wordsAt } : {}),
     ...(isDrawingStyle(input.pinnedStyle) ? { pinnedStyle: input.pinnedStyle } : {}),
     ...(issues.length > 0 ? { issues } : {}),
     ...(more > 0 ? { issuesMore: more } : {}),

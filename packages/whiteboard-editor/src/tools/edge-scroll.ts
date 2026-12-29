@@ -41,7 +41,7 @@ export function scrollAtEdges(): void {
 }
 
 /** Follows `gesture` (pressed with `first` on `surface`): while it wants to, holding its pointer near an edge scrolls the board and replays the pointer. */
-export function edgeScroller(surface: HTMLElement, gesture: Gesture, first: PointerEvent): { track(event: PointerEvent): void; stop(): void } {
+export function edgeScroller(surface: HTMLElement, gesture: Gesture, first: PointerEvent): { track(event: PointerEvent): void; pause(): void; stop(): void } {
   const state = { wanted: false };
   running = state;
   const start = { x: first.clientX, y: first.clientY };
@@ -73,6 +73,10 @@ export function edgeScroller(surface: HTMLElement, gesture: Gesture, first: Poin
     track(event) {
       last = event;
       if (!travelled && Math.hypot(event.clientX - start.x, event.clientY - start.y) >= TOUCH_MOVE_SLOP_PX) travelled = true;
+    },
+    pause() {
+      travelled = false;
+      enteredAt = undefined;
     },
     stop() {
       cancelAnimationFrame(frame);

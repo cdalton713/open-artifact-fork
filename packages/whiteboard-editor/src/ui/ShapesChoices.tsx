@@ -9,7 +9,7 @@
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { SHAPE_KIND_LABELS } from '@openartifactsai/whiteboard-core';
-import { SHAPE_MENU_KINDS, gridStep, samePick, shapesButtonTools, shownShapeKind, toolShortcutKey, toolShortcutOf, type ToolName, type ToolPick } from '../lib/tools.ts';
+import { SHAPE_MENU_KINDS, gridStep, verticalChoice, samePick, shapesButtonTools, shownShapeKind, toolShortcutKey, toolShortcutOf, type ToolName, type ToolPick } from '../lib/tools.ts';
 import { announce, toolNameMessage } from '../services/announce.ts';
 import { maybeSession } from '../services/session.ts';
 import { usePreferences } from '../state/preferences.ts';
@@ -68,7 +68,19 @@ function pickChoice(pick: ToolPick, byKey: boolean): void {
 function gridKeys(event: KeyboardEvent<HTMLElement>, choices: readonly ShapesChoice[], onPicked: (pick: ToolPick, byKey: boolean) => void): void {
   if (event.altKey || event.metaKey || event.ctrlKey) return;
   const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
-  const next = event.shiftKey ? undefined : gridStep(items.indexOf(event.target as HTMLButtonElement), items.length, SHAPE_COLUMNS, event.key, getComputedStyle(event.currentTarget).direction === 'rtl');
+  const at = items.indexOf(event.target as HTMLButtonElement);
+  const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+  if (!event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    const positions = items.map(button => {
+      const { top, left, right } = button.getBoundingClientRect();
+      return { start: rtl ? right : left, top };
+    });
+    const next = verticalChoice(positions, at, event.key);
+    event.preventDefault();
+    if (next !== undefined) items[next]?.focus();
+    return;
+  }
+  const next = event.shiftKey ? undefined : gridStep(at, items.length, SHAPE_COLUMNS, event.key, rtl);
   if (next !== undefined) {
     event.preventDefault();
     items[next]?.focus();

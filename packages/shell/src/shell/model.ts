@@ -424,7 +424,7 @@ const EDITORS_TOLD_A_LANGUAGE: ReadonlySet<string> = new Set(['data', 'design', 
  * person chose or the browser asks for. English is every editor's own default, so an English browser adds nothing;
  * English that was said or `chosen` does.
  */
-export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<ShellBoot, 'type' | 'typeServer'>>, shellHref: string, embedded = false, viewer = '', chosen = false): string | null {
+export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' | 'snapshot'>>, shellHref: string, embedded = false, viewer = '', chosen = false): string | null {
   if (!boot.page) return null;
   const shell = new URL(shellHref);
   const thread = shell.searchParams.get(SHELL_PARAMS.comment);
@@ -459,6 +459,9 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
     }
     if (boot.type === 'sheets') at.hash = sheetPageFragment(shell.hash);
     if (boot.type === 'whiteboard') {
+      for (const option of ['meeting', 'tweaks']) {
+        if (shell.searchParams.get(option) === '1') at.searchParams.set(option, '1');
+      }
       // A board in a card that may be edited is told so: its own cards stay cards there.
       if (embedded && shell.searchParams.get('open_artifacts_card') === 'edit') at.searchParams.set('open_artifacts_card', 'edit');
       if (ELEMENT_FRAGMENT.test(shell.hash) || GROUP_FRAGMENT.test(shell.hash) || BOARD_PAGE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
@@ -466,7 +469,16 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
     if (embedded && shell.searchParams.get('open_artifacts_card') === 'read') at.searchParams.set('open_artifacts_card', 'read');
     // A page artifact shows this Shell inside one of its elements: the page in the frame is the embedded one.
     if (embedded && shell.searchParams.get(SHELL_PARAMS.embed) === '1') at.searchParams.set(SHELL_PARAMS.embed, '1');
-    if (boot.type === 'page' && PAGE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
+    if (boot.type === 'page') {
+      if (PAGE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
+      // An editable board card may measure this page without entering the embedded page mode.
+      const query = shell.searchParams;
+      const local = !boot.cloud && !boot.snapshot && (!boot.typeServer || ['owner', 'editor'].includes(boot.typeServer.role));
+      if (embedded && local && query.get('open_artifacts_card') === 'edit' && query.get('toolbar') === '0'
+        && query.get(SHELL_PARAMS.embed) !== '1' && query.get('open_artifacts_card_fit') === '1') {
+        at.searchParams.set('open_artifacts_card_fit', '1');
+      }
+    }
     if (boot.type === 'motion' && FILM_PLACE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
     if (boot.type === 'design') {
       // A canvas in a card that may be edited is told so: it rests its selection while the person is elsewhere.

@@ -47,6 +47,7 @@
  * embed's page; Escape always goes through and ends the entry.
  */
 
+import { installEmbedFrames, shotSize } from '../lib/embed-frames.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { EMBED_BOARD_LIMITS, MAX_HTML_STATE_CHARS } from '@openartifactsai/whiteboard-core';
 
@@ -140,6 +141,8 @@ export interface EmbedShotRequest {
   shot: number;
   width: number;
   height: number;
+  boxWidth?: number;
+  boxHeight?: number;
   settle: number;
 }
 
@@ -153,7 +156,7 @@ export const EMBED_SHOT_SETTLE_MS = 300;
 export const EMBED_SHOT_TIMEOUT_MS = 1500;
 
 /** What the board sends an embed's bootstrap on its private port. */
-export type EmbedBoardMessage = EmbedPingMessage | EmbedEnterMessage | EmbedCopyMessage | EmbedAnswerMessage | EmbedShotRequest;
+export type EmbedBoardMessage = EmbedPingMessage | EmbedEnterMessage | EmbedCopyMessage | EmbedAnswerMessage | EmbedShotRequest | { view: { out: boolean } } | { update: { selected: boolean } };
 
 /** Whether a posted message offers an embed's private port. */
 export function isEmbedPortOffer(data: unknown): data is EmbedPortOffer {
@@ -243,6 +246,14 @@ return function(){before.forEach(function(was){if(was[1]===null)was[0].removeAtt
 export function embedBootstrap(state: string | undefined): string {
   return `(function(){
 var apply=Reflect.apply,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1,fromJson=JSON.parse,toJson=JSON.stringify,later=setTimeout;
+var frameView=(${installEmbedFrames.toString()})(window),measureShot=(${shotSize.toString()});
+var status={selected:false,playing:false,t:0,props:{}},updates=[],selections=[];
+function update(next){
+  var before=status.selected;
+  status={selected:next.selected===true,playing:false,t:0,props:{}};
+  each(updates,status);
+  if(before!==status.selected)each(selections,status.selected);
+}
 function tell(message){try{apply(send,port,[message]);}catch(e){}}
 function age(event){return now()-event.timeStamp;}
 function each(fns,value){fns.slice().forEach(function(fn){try{fn(value);}catch(error){later(function(){throw error;});}});}
@@ -254,19 +265,19 @@ function shoot(data){var n=data.shot,w=data.width,h=data.height;function done(pi
 function still(from,to){var canvas=document.createElement('canvas'),width=from.naturalWidth||from.width,height=from.naturalHeight||from.height;if(!width||!height)return;canvas.width=width;canvas.height=height;try{canvas.getContext('2d').drawImage(from,0,0);to.setAttribute('src',canvas.toDataURL());}catch(e){}}
 function flatten(from,to){if(!from.width||!from.height||!to.parentNode)return;var flat=document.createElement('img'),look=getComputedStyle(from);try{flat.setAttribute('src',from.toDataURL());}catch(e){return;}flat.setAttribute('style',(to.getAttribute('style')||'')+';position:'+look.position+';left:'+look.left+';top:'+look.top+';display:'+look.display+';margin:'+look.margin+';width:'+from.offsetWidth+'px;height:'+from.offsetHeight+'px');if(to.id)flat.id=to.id;flat.className=to.className;to.parentNode.replaceChild(flat,to);}
 ${EMBED_POSE_SCRIPT}
-function take(){try{var root=document.documentElement,cw=Math.max(1,root.clientWidth||w),ch=Math.max(1,root.clientHeight||h),free=pose(),copy,i,from,to;try{copy=root.cloneNode(true);from=root.querySelectorAll('img');to=copy.querySelectorAll('img');
+function take(){try{var root=document.documentElement,size=measureShot(root,data),cw=size[0],ch=size[1],free=pose(),copy,i,from,to;try{copy=root.cloneNode(true);from=root.querySelectorAll('img');to=copy.querySelectorAll('img');
 for(i=0;i<from.length&&i<to.length;i++){to[i].setAttribute('decoding','sync');if(!/^data:/i.test(to[i].getAttribute('src')||'')){to[i].removeAttribute('srcset');still(from[i],to[i]);}}
 from=root.querySelectorAll('canvas');to=copy.querySelectorAll('canvas');for(i=0;i<from.length&&i<to.length;i++)flatten(from[i],to[i]);}finally{free();}
 var gone;while((gone=copy.querySelector('script,style[data-reduced-motion]')))gone.remove();
 var held=document.createElement('style');held.textContent=${scriptJson(EMBED_HELD_STYLE)};(copy.querySelector('head')||copy).appendChild(held);
 var fit=';width:'+cw+'px;height:'+ch+'px',body=copy.querySelector('body');copy.setAttribute('style',(copy.getAttribute('style')||'')+fit);if(body)body.setAttribute('style',(body.getAttribute('style')||'')+fit);
-var NS='http://www.w3.org/2000/svg',outer=document.createElementNS(NS,'svg'),inner=document.createElementNS(NS,'foreignObject');outer.setAttribute('width',String(cw));outer.setAttribute('height',String(ch));inner.setAttribute('width','100%');inner.setAttribute('height','100%');inner.appendChild(copy);outer.appendChild(inner);
+var NS='http://www.w3.org/2000/svg',outer=document.createElementNS(NS,'svg'),inner=document.createElementNS(NS,'foreignObject');outer.setAttribute('width',String(cw));outer.setAttribute('height',String(ch));inner.setAttribute('aria-hidden','TRUE');inner.style.cssText='display:block!important;visibility:visible!important;opacity:1!important';inner.setAttribute('width','100%');inner.setAttribute('height','100%');inner.appendChild(copy);outer.appendChild(inner);
 var picture=new Image();picture.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(outer));
 picture.decode().then(function(){var canvas=document.createElement('canvas'),g;canvas.width=w;canvas.height=h;g=canvas.getContext('2d');if(!g)throw new Error('no canvas');var paint=function(){g.fillStyle='#fff';g.fillRect(0,0,w,h);g.drawImage(picture,0,0,w,h);};paint();later(function(){try{paint();done(g.getImageData(0,0,w,h).data.buffer);}catch(e){done(null);}},0);}).catch(function(){done(null);});}catch(e){done(null);}}
 function shot(){freely(function(){finishAll();take();});}
 later(function(){if(freely(finishAll))later(shot,${AFTER_FINISH_MS});else shot();},data.settle);}
 function edge(value){return typeof value==='number'&&value>0&&value<=${MAX_EMBED_SHOT_EDGE}&&value===Math.floor(value);}
-port.onmessage=function(event){var data=event.data;if(!data)return;if(typeof data.ping==='number')tell({kind:'echo',n:data.ping});else if(typeof data.enter==='boolean')entered=data.enter;else if(typeof data.answered==='number')answer(data);else if('copy' in data)copied(data);else if(typeof data.shot==='number'&&edge(data.width)&&edge(data.height))shoot(data);};
+port.onmessage=function(event){var data=event.data;if(!data)return;if(data.view)frameView(data.view.out===true);else if(data.update)update(data.update);else if(typeof data.ping==='number')tell({kind:'echo',n:data.ping});else if(typeof data.enter==='boolean')entered=data.enter;else if(typeof data.answered==='number')answer(data);else if('copy' in data)copied(data);else if(typeof data.shot==='number'&&edge(data.width)&&edge(data.height))shoot(data);};
 parent.postMessage({boardEmbed:'port'},'*',[channel.port2]);
 function keep(event){if(!event.isTrusted||entered)return;apply(hold,event,[]);apply(halt,event,[]);}
 addEventListener('pointerdown',function(event){if(event.isTrusted){entered=true;tell({kind:'press',age:age(event)});}},true);
@@ -292,8 +303,11 @@ EventTarget.prototype.dispatchEvent=function(event){if(event instanceof Ui&&!eve
 var state=${scriptJson(state ?? null)},listeners=[],MAX=${MAX_HTML_STATE_CHARS};
 function parse(text){if(text==null)return null;try{return fromJson(text);}catch(e){return null;}}
 var api={
+onGesture:function(){},
+onUpdate:function(fn){var off=listen(updates,fn,false);if(typeof fn==='function')each([fn],status);return off;},
+onSelect:function(fn){return listen(selections,fn,false);},
 load:function(){return parse(state);},
-save:function(value){var text;try{text=toJson(value);}catch(e){return false;}if(typeof text!=='string'||text.length>MAX)return false;state=text;parent.postMessage({boardEmbed:'save',state:text},'*');return true;},
+save:function(value){var text;try{text=toJson(value);}catch(e){return false;}if(typeof text!=='string'||text.length>MAX)return false;state=text;tell({boardEmbed:'save',state:text});return true;},
 onLoad:function(fn){return listen(listeners,fn,false);},
 read:function(){return board;},
 onRead:function(fn){return listen(readers,fn,board!==null);},
@@ -449,24 +463,7 @@ export function createStateSaver(write: (writes: readonly EmbedStateWrite[]) => 
   };
 }
 
-/** Most messages an embed may send per second before it is stopped. */
-export const EMBED_FLOOD_LIMIT = 2000;
-
-/** Counts an embed's messages; `hit()` returns `true` once it sent too many within a second. */
-export function createFloodGuard(limit = EMBED_FLOOD_LIMIT, windowMs = 1000): { hit(now?: number): boolean } {
-  let start = -Infinity;
-  let count = 0;
-  return {
-    hit(now = Date.now()) {
-      if (now - start >= windowMs) {
-        start = now;
-        count = 0;
-      }
-      count += 1;
-      return count > limit;
-    },
-  };
-}
+export { createFloodGuard, EMBED_FLOOD_LIMIT } from '../lib/embed-inbox.ts';
 
 /** What the view of a stopped embed says. */
 export const EMBED_STOP_MESSAGES = {

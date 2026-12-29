@@ -41,6 +41,18 @@ describe('the height a framed page asks for', () => {
     shell.dispose();
   });
 
+  it('only includes the optional ratios when the card reports them', () => {
+    openAt(`http://127.0.0.1:4200/p/index.html?open_artifacts_shell=${encodeURIComponent(SHELL)}&open_artifacts_card=read`);
+    const shell = connectShell();
+    assert.ok(shell);
+    const tall = { shape: 1.2, across: 0.1, room: 0.6 };
+    shell.embedSize?.(560, tall);
+    shell.embedSize?.(400);
+    const asked = sent.filter(({ message }) => message.openArtifacts === 'embed_size');
+    assert.deepEqual(asked.map(({ message, origin }) => [message.height, message.tall, origin]), [[560, tall, SHELL], [400, undefined, SHELL]]);
+    shell.dispose();
+  });
+
   it('has nobody to ask on a page of its own', () => {
     openAt('http://127.0.0.1:4200/p/index.html');
     assert.equal(connectShell(), null);

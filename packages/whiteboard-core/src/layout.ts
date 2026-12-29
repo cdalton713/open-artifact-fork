@@ -409,9 +409,10 @@ export function sectionGrowthForContents(
   for (const section of sectionsSmallestFirst(elements)) {
     const bottom = section.y + section.h;
     const inside = [...boxes].filter(([element, box]) => element !== section && elementSitsInBox(section, element, box));
-    const pushers = inside.flatMap(([element, box]) =>
-      tallNotes.has(element) || growth.has(element.id) || (grownShapes.has(element) && box.y + box.h > bottom) ? [box] : [],
-    );
+    const pushers = inside.flatMap(([element, box]) => {
+      const edge = element.type === 'table' && element.rowH === undefined ? bottom - 1 : bottom;
+      return tallNotes.has(element) || growth.has(element.id) || (grownShapes.has(element) && box.y + box.h > edge) ? [box] : [];
+    });
     let newBottom = Math.max(bottom, ...pushers.map((box) => box.y + box.h + SECTION_GROW_GAP));
     for (const [element, box] of newBottom > bottom ? boxes : []) {
       if (

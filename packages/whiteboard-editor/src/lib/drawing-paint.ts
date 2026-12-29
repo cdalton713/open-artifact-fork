@@ -9,7 +9,6 @@ import {
   IDENTITY_MATRIX,
   decodeReplaySamples,
   decodeSvgDataUrl,
-  drawingBodyStart,
   drawingLayerHits,
   drawingLayerMatrix,
   drawingLayerShapesOf,
@@ -17,12 +16,15 @@ import {
   drawingPlacement,
   drawingStrokeWidth,
   drawingViewBox,
+  drawingSpace,
+  matrixAtCorner,
+  positionDrawingStrokes,
+  strokeCorner,
   fillShapeAt,
   isLayerEditRefusal,
   joinedBox,
   parseSvgTree,
   replaySampleExtent,
-  serializeXml,
   setDrawingLayerHidden,
   svgToBase64DataUrl,
   type DrawingStroke,
@@ -32,6 +34,7 @@ import {
   type ImageElement,
   type SvgMatrix,
 } from '@openartifactsai/whiteboard-core';
+import { chooseUnderlays, lineDistance, type CutPath, type UnderlayKeys } from './eraser-cuts.ts';
 import { oklch } from './color-names.ts';
 
 /** A `#rrggbb` color's OKLCH lightness, chroma and hue (radians). */
@@ -303,6 +306,7 @@ export interface LayerUnder {
   readonly src: string;
   readonly reveal: readonly DrawingStroke[];
   readonly remove: readonly DrawingStroke[];
+  readonly intersections: readonly (readonly DrawingStroke[])[];
 }
 
 /** A layer of a drawing as its edits are laid on it: where it stands (its own transform) and its place among the layers. */
@@ -322,7 +326,14 @@ export function drawingLayerSeats(src: string): ReadonlyMap<string, LayerSeat> {
   const svg = decodeSvgDataUrl(src);
   const layers = svg === undefined ? undefined : drawingLayersOf(svg);
   const seats = new Map<string, LayerSeat>();
-  if (svg !== undefined) for (const layer of layers ?? []) if (!layer.hidden) seats.set(layer.id, { n: layer.n, place: drawingLayerMatrix(svg, layer) ?? IDENTITY_MATRIX });
+  if (svg && layers) {
+    const { corner } = editCoordinates(src);
+    for (const layer of layers) {
+      if (layer.hidden) continue;
+      const matrix = drawingLayerMatrix(svg, layer) ?? IDENTITY_MATRIX;
+      seats.set(layer.id, { n: layer.n, place: matrixAtCorner(matrix, ...corner) });
+    }
+  }
   const found = seats.size === 0 ? NO_SEATS : seats;
   if (seatsBySrc.size > 64) seatsBySrc.clear();
   seatsBySrc.set(src, found);
@@ -363,19 +374,64 @@ function reachToLine(points: readonly number[], x: number, y: number): number {
   return nearest;
 }
 
-const sizes = new Map<string, readonly [number, number] | null>();
+interface EditCoordinates {
+  size?: readonly [number, number];
+  corner: [number, number];
+  offset: [number, number];
+  longest: number;
+}
 
-/** The viewBox size of a drawing (`0 0 W H`), cached by source. */
+const coordinates = new Map<string, EditCoordinates>();
+const origin: EditCoordinates = { corner: [0, 0], offset: [0, 0], longest: 0 };
+
+/** Brushes measure from the original page. Picking and cropping measure from the viewport. */
+export function editCoordinates(src: string): EditCoordinates {
+  const known = coordinates.get(src);
+  if (known) return known;
+  const svg = decodeSvgDataUrl(src);
+  if (!svg) return origin;
+  const root = parseSvgTree(svg);
+  if (typeof root === 'string') return origin;
+  const size = drawingViewBox(root);
+  const space = drawingSpace(root);
+  if (!size || !space) return origin;
+  const { view, page } = space;
+  const coords: EditCoordinates = page === view || !drawingLayerShapesOf(svg)
+    ? { size, corner: [view[0], view[1]], offset: [0, 0], longest: Math.max(...size) }
+    : { size, corner: space.corner, offset: space.offset, longest: Math.max(page[2], page[3]) };
+  if (coordinates.size >= 200) coordinates.clear();
+  coordinates.set(src, coords);
+  return coords;
+}
+
 export function drawingSize(src: string): readonly [number, number] | undefined {
-  let size = sizes.get(src);
-  if (size === undefined) {
-    const svg = decodeSvgDataUrl(src);
-    const root = svg === undefined ? undefined : parseSvgTree(svg);
-    size = root === undefined || typeof root === 'string' ? null : (drawingViewBox(root) ?? null);
-    if (sizes.size > 200) sizes.clear();
-    sizes.set(src, size);
-  }
-  return size ?? undefined;
+  return editCoordinates(src).size;
+}
+
+export function pagePoint(src: string, point: readonly [number, number]): [number, number] {
+  const [dx, dy] = editCoordinates(src).offset;
+  return [point[0] - dx, point[1] - dy];
+}
+
+export function strokePlacement(element: Pick<ImageElement, 'src' | 'w' | 'h' | 'crop'>, size: readonly [number, number]) {
+  const [dx, dy] = editCoordinates(element.src).offset;
+  const { x, y, scale } = drawingPlacement(element.w, element.h, size, element.crop);
+  return { x: x + scale * dx, y: y + scale * dy, scale };
+}
+
+type Strokes = NonNullable<ImageElement['brushed']>;
+const placedStrokes = new WeakMap<Strokes, { key: string; strokes: Strokes }>();
+const noStrokes: Strokes = {};
+
+export function visibleStrokes({ src, brushed }: EditedDrawing): Strokes {
+  if (!brushed) return noStrokes;
+  const { corner } = editCoordinates(src);
+  const key = strokeCorner(corner);
+  const cached = placedStrokes.get(brushed);
+  if (cached?.key === key) return cached.strokes;
+  const strokes = positionDrawingStrokes(brushed, corner);
+  placedStrokes.set(brushed, { key, strokes });
+  return strokes;
 }
 
 /** A stroke's samples as flat `x, y` points (viewBox units). */
@@ -416,6 +472,23 @@ export function pictureCutAt(brushed: ImageElement['brushed'], seats: ReadonlyMa
 
 type EditedDrawing = Pick<ImageElement, 'src' | 'brushed'>;
 
+export function layerThumbnailBox(element: ImageElement, layer: string, box: Box): Box {
+  if (!element.brushed || element.brushedOff) return box;
+  const seat = drawingLayerSeats(element.src).get(layer);
+  if (!seat) return box;
+  const [x, y] = editCoordinates(element.src).offset;
+  let bounds = box;
+  for (const mark of Object.values(visibleStrokes(element))) {
+    if (mark.layer !== layer || mark.tool === 'away') continue;
+    const extent = replaySampleExtent(mark.points);
+    if (!extent) continue;
+    const pad = drawingStrokeWidth(mark.style, mark.tool, mark.size, mark.unit) / 2;
+    const rect = placedBox([extent[0] - pad, extent[1] - pad, extent[2] + pad, extent[3] + pad], seat.place);
+    bounds = joinedBox(bounds, [rect[0] + x, rect[1] + y, rect[2] + x, rect[3] + y]);
+  }
+  return bounds;
+}
+
 const shapeBounds = new WeakMap<FillShape, Box>();
 
 function fillBounds(shape: FillShape): Box {
@@ -446,7 +519,7 @@ export function colorShapeAt(element: EditedDrawing, shapes: readonly FillShape[
     const shape = shapes[i]!;
     const [left, top, right, bottom] = fillBounds(shape);
     if (x < left || x > right || y < top || y > bottom) continue;
-    if (fillShapeAt([shape], x, y) !== undefined && !pictureCutAt(element.brushed, seats, point, shape.layer?.id)) return shape;
+    if (fillShapeAt([shape], x, y) !== undefined && !pictureCutAt(visibleStrokes(element), seats, pagePoint(element.src, point), shape.layer?.id)) return shape;
   }
   return undefined;
 }
@@ -494,7 +567,7 @@ export function layerIdAt(element: EditedDrawing, at: readonly [number, number])
   const seats = drawingLayerSeats(element.src);
   for (const hit of drawingLayerHits(shapes, at[0], at[1], 0)) {
     const layer = layers[hit.n];
-    if (layer !== undefined && !layer.hidden && !pictureCutAt(element.brushed, seats, at, layer.id)) return layer.id;
+    if (layer !== undefined && !layer.hidden && !pictureCutAt(visibleStrokes(element), seats, pagePoint(element.src, at), layer.id)) return layer.id;
   }
   return undefined;
 }
@@ -507,7 +580,7 @@ export interface EraserAim {
 }
 
 export function eraserAimAt(element: EditedDrawing, seats: ReadonlyMap<string, LayerSeat>, at: readonly [number, number], onlyLayer?: string): EraserAim | undefined {
-  const painted = paintUnder(element.brushed, seats, at, onlyLayer);
+  const painted = paintUnder(visibleStrokes(element), seats, pagePoint(element.src, at), onlyLayer);
   if (onlyLayer !== undefined || seats.size === 0 || painted === null) return { layer: undefined, spares: painted !== undefined };
   const layer = painted ?? layerIdAt(element, at);
   return layer === undefined ? undefined : { layer, spares: painted !== undefined };
@@ -583,51 +656,99 @@ export function drawingPaintPasses(entries: readonly (readonly [string, DrawingS
   });
 }
 
-/** The picture inside layer cuts, back to front. */
-export function layerUnders(element: EditedDrawing): LayerUnder[] {
-  const seats = drawingLayerSeats(element.src);
-  const cuts = pictureCutStrokes(element.brushed).filter((stroke) => strokeSeated(stroke, seats));
-  const reveal = cuts.filter((stroke) => stroke.layer !== undefined);
-  if (reveal.length === 0) return [];
-  const svg = decodeSvgDataUrl(element.src);
-  const layers = svg === undefined ? undefined : drawingLayersOf(svg);
-  if (svg === undefined || layers === undefined) return [];
-  const through = cuts.filter((stroke) => stroke.layer === undefined);
-  const rubbed = new Set(reveal.map((stroke) => stroke.layer));
-  if (rubbed.size === 1) {
-    const layer = layers.find((each) => rubbed.has(each.id));
-    if (layer === undefined) return [];
-    const without = setDrawingLayerHidden(svg, layer, true);
-    return isLayerEditRefusal(without) ? [] : [{ layer: layer.id, src: svgToBase64DataUrl(without), reveal, remove: through }];
-  }
+interface ErasedDrawing {
+  cuts: DrawingStroke[];
+  keys: UnderlayKeys;
+  sources: Map<string, string>;
+}
 
-  // A picture with one layer missing would put another erased layer back
-  // at an intersection. Split only at layers with cuts, keeping uncut
-  // neighbors together. Each cut adds at most two pictures.
-  const root = parseSvgTree(svg);
-  if (typeof root === 'string') return [];
-  const defs = root.children.filter((child) => child.localName === 'defs').map(serializeXml).join('');
-  const prefix = svg.slice(0, drawingBodyStart(svg)) + defs;
-  const pieces: LayerUnder[] = [];
-  const append = (body: string, remove: readonly DrawingStroke[]): void => {
-    if (body.length === 0) return;
-    const src = svgToBase64DataUrl(prefix + body + '</svg>');
-    pieces.push({ layer: `~${pieces.length}`, src, reveal, remove });
-  };
-  let uncut = '';
-  for (const child of root.children) {
-    if (child.localName === 'defs') continue;
-    const id = child.localName === 'g' ? child.getAttribute('id') : null;
-    if (id === null || !rubbed.has(id)) {
-      uncut += serializeXml(child);
-      continue;
-    }
-    append(uncut, through);
-    uncut = '';
-    append(serializeXml(child), cuts.filter((stroke) => stroke.layer === undefined || stroke.layer === id));
+const parts = new WeakMap<Strokes, { src: string; plan: ErasedDrawing }>();
+const emptyPlan: ErasedDrawing = { cuts: [], keys: { singles: [], groups: [] }, sources: new Map() };
+
+export function erasedDrawing(element: EditedDrawing): ErasedDrawing {
+  const strokes = visibleStrokes(element);
+  if (strokes === noStrokes) return emptyPlan;
+  const previous = parts.get(strokes);
+  if (previous?.src === element.src) return previous.plan;
+  const { longest } = editCoordinates(element.src);
+  const seats = drawingLayerSeats(element.src);
+  const order = (stroke: DrawingStroke) => seats.get(stroke.layer ?? '')?.n ?? Infinity;
+  const candidates = Object.entries(strokes).filter(([, s]) =>
+    s.tool === 'away' && !s.spares && strokeSeated(s, seats) && s.unit <= longest / 32,
+  );
+  candidates.sort(([a, first], [b, second]) => order(first) - order(second) || (a < b ? -1 : 1));
+  const cuts: DrawingStroke[] = [];
+  const paths: CutPath[] = [];
+  let travel = 120000;
+  for (const [id, mark] of candidates) {
+    const xy = drawingStrokePoints(mark);
+    if (!xy.length) continue;
+    travel -= lineDistance(xy) / mark.unit;
+    if (travel < 0) break;
+    cuts.push(mark);
+    if (!mark.layer) continue;
+    const matrix = seats.get(mark.layer)?.place ?? IDENTITY_MATRIX;
+    const width = drawingStrokeWidth(mark.style, mark.tool, mark.size, mark.unit);
+    paths.push({ layer: mark.layer, order: id, matrix, width, xy });
   }
-  append(uncut, through);
-  return pieces;
+  const plan = { cuts, keys: chooseUnderlays(paths), sources: new Map<string, string>() };
+  parts.set(strokes, { src: element.src, plan });
+  return plan;
+}
+
+/** Names of pictures to prepare before the eraser touches the page. */
+export function underlaysAt(element: EditedDrawing, at: readonly [number, number]): string[] | undefined {
+  const target = layerIdAt(element, at);
+  if (!target) return undefined;
+  const seats = drawingLayerSeats(element.src);
+  const point = pagePoint(element.src, at);
+  const hidden = new Set([target]);
+  for (const cut of erasedDrawing(element).cuts) {
+    if (cut.layer && strokeAt(cut, seats, point)) hidden.add(cut.layer);
+  }
+  if (hidden.size === 1) return [target];
+  const stack = [...seats.keys()].filter(id => hidden.has(id));
+  return [target, stack.join('\n')];
+}
+
+export function withUnderlayHints(keys: UnderlayKeys, seats: ReadonlyMap<string, LayerSeat>, extra?: readonly string[]): UnderlayKeys {
+  if (!extra?.length) return keys;
+  const valid = extra.filter(key => key.split('\n').every(id => seats.has(id)));
+  return chooseUnderlays([], [...keys.singles, ...keys.groups, ...valid]);
+}
+
+export function pictureBehind(src: string, layers: Set<string>): string | undefined {
+  let svg = decodeSvgDataUrl(src);
+  if (!svg) return undefined;
+  for (const name of layers) {
+    const layer = drawingLayersOf(svg)?.find(item => item.id === name);
+    if (!layer) return undefined;
+    const edited = setDrawingLayerHidden(svg, layer, true);
+    if (isLayerEditRefusal(edited)) return undefined;
+    svg = edited;
+  }
+  return svgToBase64DataUrl(svg);
+}
+
+/** Intersect with every earlier mask that shares part of this hole. */
+export function layerUnders(element: EditedDrawing, granted?: readonly string[]): LayerUnder[] {
+  const { cuts, sources, keys } = erasedDrawing(element);
+  const chosen = granted ?? [...keys.singles, ...keys.groups];
+  const ordered = chosen.map(key => ({ key, hidden: new Set(key.split('\n')) })).sort((a, b) => a.hidden.size - b.hidden.size);
+  const rendered: Set<string>[] = [];
+  const result: LayerUnder[] = [];
+  for (const { key, hidden } of ordered) {
+    const src = sources.get(key) ?? pictureBehind(element.src, hidden);
+    if (!src) continue;
+    sources.set(key, src);
+    const reveal = cuts.filter(mark => hidden.has(mark.layer ?? ''));
+    const remove = cuts.filter(mark => !hidden.has(mark.layer ?? ''));
+    const intersections = rendered.filter(group => [...group].some(id => hidden.has(id)))
+      .map(group => reveal.filter(mark => !group.has(mark.layer ?? '')));
+    result.push({ layer: key, src, reveal, remove, intersections });
+    rendered.push(hidden);
+  }
+  return result;
 }
 
 /** The key a layer's under picture is loaded by for a picture of the board. */

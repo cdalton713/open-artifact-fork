@@ -11,6 +11,7 @@
 
 import { followPastedLinks, relinkCopies, type CopiedLinkBoards } from './anchors.ts';
 import { carriedArrowEnds, findRiderHost, findStickerHost, gridArrangePositions, type CarriedArrowEnds } from './attachments.ts';
+import { markPastedPage } from './embed-origin.ts';
 import { normalizeElementOrKeep } from './derived.ts';
 import { elementLayoutBox, elementsBounds, rotatedBoundingBox, type Box, type ElementMeasures, type Point } from './geometry.ts';
 import { copiedGroupFate, everyArrowEndId, groupBoundsCells, remapCopiedGroups, withElementGroups } from './groups.ts';
@@ -145,7 +146,7 @@ export function removeElements<T extends BoardContent>(content: T, removedIds: R
 /**
  * The element with the position and size of `source` (an earlier version of
  * it): an arrow's ends, a drawing's points and width, a table's column
- * widths, a text's wrap width, or a box's x/y/w/h.
+ * widths and row height, a text's wrap width, or a box's x/y/w/h.
  */
 export function takeElementGeometry<T extends BoardElement>(element: T, source: BoardElement): T {
   const el: BoardElement = element;
@@ -156,7 +157,12 @@ export function takeElementGeometry<T extends BoardElement>(element: T, source: 
     return withStrokeWidths({ ...el, points: source.points, x: source.x, y: source.y, width: source.width }, source.widths) as T;
   }
   if (source.type !== el.type || !('x' in source)) return element;
-  if (el.type === 'table' && source.type === 'table') return { ...el, cols: mergeTableEdit(source, el, el).cols, x: source.x, y: source.y } as T;
+  if (el.type === 'table' && source.type === 'table') {
+    const { cols } = mergeTableEdit(source, el, el);
+    const restored = { ...element, x: source.x, y: source.y, cols, rowH: source.rowH };
+    if (source.rowH === undefined) Reflect.deleteProperty(restored, 'rowH');
+    return restored;
+  }
   if (el.type === 'text' && source.type === 'text') {
     const { wrap: _wrap, ...withoutWrap } = el;
     return normalizeElementOrKeep<TextElement>({ ...withoutWrap, x: source.x, y: source.y, ...(source.wrap !== undefined ? { wrap: source.wrap } : {}) }) as T;
@@ -672,14 +678,14 @@ export function pasteElements<T extends BoardContent>(
   if (sameBoard && keepState) for (const key of cut.access ?? []) granted.add(key);
   const access = (element: BoardElement): BoardElement => {
     const key = embedAccessKey(element);
+    if (element.type === 'html') {
+      const { board, ...rest } = element;
+      return markPastedPage(key !== undefined && !granted.has(key) ? rest : element, content.elements);
+    }
     if (key === undefined || granted.has(key)) return element;
     if (element.type === 'link') {
       const { preview, ...card } = element;
       return card;
-    }
-    if (element.type === 'html') {
-      const { board, ...widget } = element;
-      return { ...widget, html: widget.html.normalize('NFC') };
     }
     return element;
   };

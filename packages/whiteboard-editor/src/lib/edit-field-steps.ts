@@ -5,7 +5,12 @@
  * as they were right after it.
  */
 
-import type { BoardElement } from '@openartifactsai/whiteboard-core';
+import { ridesHost, type BoardElement, type ElementId, type HostRider, type followTextFrame } from '@openartifactsai/whiteboard-core';
+
+interface RiderChange {
+  was: HostRider;
+  now: HostRider;
+}
 
 /** One change to an item's fields (not its words) while it was typed in. */
 export interface FieldStep {
@@ -17,6 +22,7 @@ export interface FieldStep {
   was: Readonly<Record<string, unknown>>;
   /** Their values after it. */
   now: Readonly<Record<string, unknown>>;
+  riders?: ReadonlyMap<ElementId, RiderChange>;
 }
 
 const fieldsOf = (element: BoardElement): Readonly<Record<string, unknown>> => ({ ...element });
@@ -57,4 +63,49 @@ export function withFields<T extends BoardElement>(element: T, values: Readonly<
     else next[field] = value;
   }
   return next as T;
+}
+
+/** Keep the positions of marks that moved with the frame during this edit. */
+export function includeRiders(step: FieldStep, host: ElementId, previous: readonly BoardElement[], next: readonly BoardElement[]): FieldStep {
+  if (!step.fields.some(key => ['x', 'y', 'w', 'h', 'turn', 'wrap'].includes(key))) return step;
+  const before = new Map<ElementId, HostRider>();
+  for (const item of previous) if (ridesHost(item) && item.on?.[0] === host) before.set(item.id, item);
+  if (!before.size) return step;
+  const riders = new Map<ElementId, RiderChange>();
+  for (const item of next) {
+    const was = before.get(item.id);
+    if (was && ridesHost(item) && item.on?.[0] === host && (was.x !== item.x || was.y !== item.y || !sameValue(was.on, item.on))) {
+      riders.set(item.id, { was, now: item });
+    }
+  }
+  return riders.size ? { ...step, riders } : step;
+}
+
+export function joinFieldSteps(start: FieldStep, end: FieldStep): FieldStep {
+  const fields = [...new Set([...start.fields, ...end.fields])];
+  const riders = new Map(start.riders);
+  for (const [id, pair] of end.riders ?? []) riders.set(id, { was: riders.get(id)?.was ?? pair.was, now: pair.now });
+  return {
+    words: end.words, fields, was: { ...end.was, ...start.was }, now: { ...start.now, ...end.now },
+    ...(riders.size ? { riders } : {}),
+  };
+}
+
+export function adjustFieldStep(step: FieldStep, frame: NonNullable<ReturnType<typeof followTextFrame>>): FieldStep {
+  const next = { ...step, was: frame.anchor(step.was), now: frame.anchor(step.now) };
+  if (step.riders) next.riders = new Map([...step.riders].map(([id, { was, now }]) => [id, { was: frame.attached(was), now: frame.attached(now) }]));
+  return next;
+}
+
+export function replayFieldStep(items: readonly BoardElement[], host: ElementId, step: FieldStep, direction: 'undo' | 'redo'): BoardElement[] {
+  const key = direction === 'undo' ? 'was' : 'now';
+  return items.map(item => {
+    if (item.id === host) return withFields(item, step[key]);
+    const change = step.riders?.get(item.id);
+    if (!change || !ridesHost(item) || item.on?.[0] !== host) return item;
+    const from = key === 'was' ? change.now : change.was;
+    if (item.type !== from.type || Math.hypot(item.x - from.x, item.y - from.y) > 0.01) return item;
+    const { x, y, on } = change[key];
+    return { ...item, x, y, on };
+  });
 }

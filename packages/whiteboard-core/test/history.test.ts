@@ -206,7 +206,7 @@ describe('board diffs', () => {
     assert.deepEqual(merged, { x: 5, y: 2, text: 'theirs' });
   });
 
-  it('merges a group move with a concurrent resize field by field', () => {
+  it('restores a multi-item layout including the recorded widths', () => {
     const before = board(note('n1', 'a', 0, { groups: ['g1'] }), note('n2', 'b', 200, { groups: ['g1'] }));
     const moved = board(note('n1', 'a', 400, { groups: ['g1'] }), note('n2', 'b', 600, { groups: ['g1'] }));
     const diff = diffBoardContents(before, moved);
@@ -215,15 +215,15 @@ describe('board diffs', () => {
     const now = board(note('n1', 'a', 0, { groups: ['g1'], w: 300 }), note('n2', 'b', 200, { groups: ['g1'] }));
     const applied = applyBoardDiff(now, diff, 'forward');
     assert.deepEqual([find(applied, 'n1')?.type === 'note' && find(applied, 'n1'), find(applied, 'n2')].map((element) => element && element.type === 'note' && [element.x, element.w]), [
-      [400, 300],
+      [400, 180],
       [600, 180],
     ]);
     const undone = applyBoardDiff(applied, diff, 'back');
     const n1 = find(undone, 'n1');
-    assert.deepEqual(n1?.type === 'note' && [n1.x, n1.w], [0, 300], 'undoing the move keeps the resize');
+    assert.deepEqual(n1?.type === 'note' && [n1.x, n1.w], [0, 180], 'undo returns the entire group to its previous layout');
   });
 
-  it('still applies a multi-element step that changes more than geometry whole', () => {
+  it('keeps layout fields together when moving and editing several items', () => {
     const before = board(note('n1', 'a'), note('n2', 'b', 200));
     const after = board(note('n1', 'A', 400), note('n2', 'B', 600));
     const diff = diffBoardContents(before, after);
@@ -255,20 +255,20 @@ describe('board diffs', () => {
     assert.equal(reverted?.type === 'image' && reverted.style, undefined, 'undoing a restyle takes the style off');
   });
 
-  it('keeps where someone else moved a drawing when undo brings its old picture back', () => {
+  it('restores the saved frame with a replaced drawing and merges moves of the same drawing', () => {
     const svg = (viewBox: string, body: string): string => `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${body}</svg>`).toString('base64')}`;
     const drawing = (src: string, extra: Partial<ImageElement> = {}): ImageElement => ({ type: 'image', id: 'd1', x: 0, y: 0, w: 100, h: 60, src, ...extra });
     const [first, second] = [svg('0 0 50 30', '<rect width="9" height="9"/>'), svg('0 0 50 30', '<circle cx="9" cy="9" r="4"/>')];
     const redraw = diffBoardContents(board(drawing(first)), board(drawing(second)));
     assert.ok(redraw);
     const moved = find(applyBoardDiff(board(drawing(second, { x: 300, y: 40, w: 200, h: 120 })), redraw, 'back'), 'd1');
-    assert.deepEqual(moved?.type === 'image' && [moved.src, moved.x, moved.y, moved.w, moved.h], [first, 300, 40, 200, 120]);
+    assert.deepEqual(moved?.type === 'image' && [moved.src, moved.x, moved.y, moved.w, moved.h], [first, 0, 0, 100, 60]);
 
     const reframed = svg('0 0 80 30', '<rect width="9" height="9"/>');
     const wider = diffBoardContents(board(drawing(reframed)), board(drawing(second)));
     assert.ok(wider);
     const back = find(applyBoardDiff(board(drawing(second, { x: 300, w: 200, h: 120 })), wider, 'back'), 'd1');
-    assert.deepEqual(back?.type === 'image' && [back.src, back.x, back.w, back.h], [reframed, 300, 100, 60], 'another viewBox takes its own size back');
+    assert.deepEqual(back?.type === 'image' && [back.src, back.x, back.w, back.h], [reframed, 0, 100, 60], 'another viewBox takes its own size back');
 
     const shift = diffBoardContents(board(drawing(first)), board(drawing(first, { x: 50 })));
     assert.ok(shift);

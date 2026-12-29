@@ -8,10 +8,9 @@
 
 import { htmlPieces, readHtmlText, type HtmlTag } from './html-tags.ts';
 import { layoutOf, lookInside, marksOfLooks, pastedHref, styleDeclarations, type PastedLook, type PastedMark } from './pasted-lines.ts';
-import { blankedCodeAndEscapes, starsEscapedWhereLoose } from './markdown-stars.ts';
+import { blankedCodeAndEscapes, linkParenthesesEncoded, pastedInlineTokens, starsEscapedWhereLoose } from './markdown-stars.ts';
 import { matchKey, prefersRaised, withRaisedNumbers } from './superscripts.ts';
 import { parseTsvGrid } from './table.ts';
-import { tokenizeInlineMarkdown } from './text/inline-markdown.ts';
 import { parseRgbaColor } from './theme.ts';
 
 /** How one pasted cell looks: its words' formatting and its fill (`#rrggbb`). */
@@ -58,14 +57,15 @@ interface ReadGrid {
   rows: string[][];
   header: boolean;
   cells: ReadCell[][];
+  shortLastRow?: boolean;
 }
 
 const NO_CELL: ReadCell = { marks: [] };
 
-/** Rows padded to the widest, when there are at least two rows and `narrowest` columns and not too many cells. */
+/** Rows padded to the widest, when both dimensions meet the minimum and not too many cells. */
 function paddedRows(rows: readonly (readonly (string | undefined)[])[], narrowest = 2): string[][] | undefined {
   const width = rows.reduce((widest, row) => Math.max(widest, row.length), 0);
-  if (rows.length < 2 || width < narrowest || rows.length * width > PASTED_GRID_LIMITS.cells) return undefined;
+  if (rows.length < narrowest || width < narrowest || rows.length * width > PASTED_GRID_LIMITS.cells) return undefined;
   return rows.map((row) => Array.from({ length: width }, (_, column) => row[column] ?? ''));
 }
 
@@ -354,7 +354,8 @@ class HtmlTableReader {
     const rows = found === this.words.length ? paddedRows(this.rows, this.narrowest) : undefined;
     if (rows === undefined) return undefined;
     const header = this.headerCells > 0 && this.firstRowDataColumns.every((column) => column === 0 && rows[0]?.[column] === '');
-    return { rows, header, cells: rows.map((row, r) => row.map((_, c) => this.cells[r]?.[c] ?? NO_CELL)) };
+    const shortLastRow = this.cells.at(-1)?.length !== rows[0]?.length;
+    return { rows, header, shortLastRow, cells: rows.map((row, r) => row.map((_, c) => this.cells[r]?.[c] ?? NO_CELL)) };
   }
 }
 
@@ -372,8 +373,8 @@ function readHtmlTable(html: string, text: string, altAsWords: boolean, narrowes
 }
 
 /** The one table of clipboard HTML, read against the plain text; picture descriptions are left out when reading them in does not fit. */
-function htmlTableGrid(html: string, text: string): ReadGrid | undefined {
-  return readHtmlTable(html, text, true) ?? (/<img[\s>]/i.test(html) ? readHtmlTable(html, text, false) : undefined);
+function htmlTableGrid(html: string, text: string, minSize = 2): ReadGrid | undefined {
+  return readHtmlTable(html, text, true, minSize) ?? (/<img[\s>]/i.test(html) ? readHtmlTable(html, text, false, minSize) : undefined);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -431,7 +432,8 @@ function markdownRowCells(inner: string, columns: number): string[] {
 
 /** A Markdown cell's words and their formatting (`<br>` breaks a line). */
 function markdownCell(cell: string): { text: string; marks: PastedMark[] } {
-  const tokens = tokenizeInlineMarkdown(starsEscapedWhereLoose(cell.trim().replaceAll('\\|', '|')), { escapes: true });
+  const source = linkParenthesesEncoded(cell).trim().replaceAll('\\|', '|');
+  const tokens = pastedInlineTokens(starsEscapedWhereLoose(source));
   const looks: PastedLook[] = [];
   let text = '';
   for (const token of tokens) {
@@ -443,7 +445,7 @@ function markdownCell(cell: string): { text: string; marks: PastedMark[] } {
       ...(href !== undefined ? { href } : token.under === true && { underline: true }),
       ...(token.struck === true && { strike: true }),
     };
-    for (const char of words) looks.push(char === '\n' ? {} : look);
+    for (let index = 0; index < words.length; index++) looks.push(words[index] === '\n' ? {} : look);
     text += words;
   }
   return { text, marks: marksOfLooks(looks) };
@@ -601,6 +603,40 @@ export function pastedHtmlTable(html: string, text: string): PastedGrid | undefi
   return grid && gridWithLooks(grid, false);
 }
 
+function hasEmbeddedLines(grid: ReadGrid | undefined): boolean {
+  return grid?.rows.some(row => row.some(cell => cell.includes('\n'))) ?? false;
+}
+
+/** Parse extra quotes added by spreadsheets, preserving quotes already in the cells. */
+function textGrid(text: string, grid: ReadGrid | undefined, blankFirst: boolean): string[][] | undefined {
+  if (!grid) return parseTsvGrid(text, blankFirst);
+  const quotes = (value: string) => value.match(/"/g)?.length ?? 0;
+  const quoted = quotes(text) > quotes(grid.rows.join(''));
+  const rows = parseTsvGrid(text, blankFirst, quoted);
+  if (!rows) return;
+  if (!quoted && hasEmbeddedLines(grid) && (grid.rows.length !== rows.length || grid.rows[0]?.length !== rows[0]?.length)) return;
+  return rows.map((row, r) => row.map((value, c) => {
+    const shown = grid.rows[r]?.[c] ?? '';
+    return prefersRaised(shown, value) ? shown : value;
+  }));
+}
+
+function checkedHtmlRows(text: string, grid: ReadGrid | undefined): string[][] | undefined {
+  if (!grid) return;
+  const { rows } = grid;
+  if (rows[0]?.length === 1) return rows.length > 1 ? rows : undefined;
+  if (!hasEmbeddedLines(grid) || grid.shortLastRow) return;
+  const nonempty = rows.flat().filter(Boolean);
+  if (nonempty.length < 2) return;
+  const words = (value: string) => value.split(/\s+/).filter(word => /[\p{N}\p{L}]/u.test(word)).map(compacted);
+  const expected = words(text);
+  let word = 0;
+  for (const cell of nonempty) {
+    for (const token of words(cell)) if (token === expected[word]) word++;
+  }
+  return word === expected.length ? rows : undefined;
+}
+
 /**
  * The grid a paste holds, with each cell's look, or `undefined`.
  *
@@ -614,13 +650,11 @@ export function pastedHtmlTable(html: string, text: string): PastedGrid | undefi
 export function pastedGrid(text: string, html: string, fromThisApp: boolean): PastedGrid | undefined {
   if (text.length > PASTED_GRID_LIMITS.chars) return undefined;
   const htmlHasTable = /<table[\s>]/i.test(html);
-  const textRows = fromThisApp || html === '' || htmlHasTable ? parseTsvGrid(text, htmlHasTable && text.trim() !== '') : undefined;
-  const copiedList = html === '' && textRows !== undefined && textRows.every((row) => row.length === 2 && isListMarkCell(row[0]!));
   const fromHtml = htmlTableGrid(html, text);
-  const plainRows = textRows !== undefined && textRows.length >= 2 && !copiedList ? textRows : undefined;
-  const sameShape = plainRows !== undefined && fromHtml !== undefined && fromHtml.rows.length === plainRows.length && fromHtml.rows[0]?.length === plainRows[0]?.length;
-  // Numbers the HTML raised (m², footnotes) are kept over the plain text's flat digits.
-  const rows = plainRows !== undefined && sameShape ? plainRows.map((row, r) => row.map((cell, c) => (prefersRaised(fromHtml.rows[r]?.[c] ?? '', cell) ? fromHtml.rows[r]![c]! : cell))) : plainRows;
+  const textRows = fromThisApp || html === '' || htmlHasTable ? textGrid(text, fromHtml, htmlHasTable && text.trim() !== '') : undefined;
+  const copiedList = html === '' && textRows !== undefined && textRows.every((row) => row.length === 2 && isListMarkCell(row[0]!));
+  const rows = textRows !== undefined && textRows.length >= 2 && !copiedList ? textRows : undefined;
+  const sameShape = rows !== undefined && fromHtml !== undefined && fromHtml.rows.length === rows.length && fromHtml.rows[0]?.length === rows[0]?.length;
   const fromText: ReadGrid | undefined =
     rows === undefined
       ? undefined
@@ -669,8 +703,8 @@ function withoutAppleEdges(grid: ReadGrid, html: string): ReadGrid | undefined {
  * `undefined` when it goes into the cell as text. Without an HTML table the
  * tab-separated text must have two rows or more (and not be a copied list);
  * with one the text is read against it, keeping the numbers it raised, and a
- * table of one column counts too. From this app's own clipboard only the
- * text is read, with the formula guards taken off.
+ * table of one column counts too. Copies made here keep literal quotes
+ * and drop the formula guards.
  */
 export function pastedCellRows(text: string, html: string, fromThisApp: boolean): string[][] | undefined {
   if (text.length > PASTED_GRID_LIMITS.chars) return undefined;
@@ -678,15 +712,11 @@ export function pastedCellRows(text: string, html: string, fromThisApp: boolean)
     const rows = parseTsvGrid(text);
     return rows !== undefined && rows.length >= 2 && !rows.every((row) => row.length === 2 && isListMarkCell(row[0]!)) ? rows : undefined;
   }
-  if (fromThisApp) return parseTsvGrid(text, true)?.map((row) => row.map((cell) => (hasFormulaGuard(cell) ? cell.slice(1) : cell)));
-  const fromHtml = htmlTableGrid(html, text);
-  const plain = parseTsvGrid(text, true);
-  const raised =
-    plain && fromHtml && fromHtml.rows.length === plain.length && fromHtml.rows[0]?.length === plain[0]?.length
-      ? plain.map((row, r) => row.map((cell, c) => (prefersRaised(fromHtml.rows[r]?.[c] ?? '', cell) ? fromHtml.rows[r]![c]! : cell)))
-      : plain;
-  const column = raised === undefined ? readHtmlTable(html, text, true, 1) : undefined;
-  const rows = raised ?? (column?.rows[0]?.length === 1 ? column.rows : undefined);
-  if (rows === undefined) return undefined;
+  const grid = htmlTableGrid(html, text, 1);
+  const rows = fromThisApp
+    ? parseTsvGrid(text, true, false) ?? checkedHtmlRows(text, grid)
+    : textGrid(text, grid, true) ?? checkedHtmlRows(text, grid) ?? (hasEmbeddedLines(grid) ? undefined : parseTsvGrid(text));
+  if (!rows) return;
+  if (fromThisApp) return rows.map(row => row.map(cell => hasFormulaGuard(cell) ? cell.slice(1) : cell));
   return withoutAppleEdges({ rows, header: false, cells: rows.map((row) => row.map(() => NO_CELL)) }, html)?.rows;
 }

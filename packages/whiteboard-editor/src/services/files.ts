@@ -71,6 +71,7 @@ import {
 import { decodeInTurn } from '../lib/decode-turns.ts';
 import { withoutLocation } from '../lib/media-location.ts';
 import { storeAskingAgain, type StoreOutcome, type StoreTry } from '../lib/upload-retry.ts';
+import { trySlotPaste, type PasteDestination } from './slot-paste.ts';
 import { pastedPictureAlt } from '../lib/paste-tidy.ts';
 import { offerFilesToAsk } from '../collab/AskPanel.tsx';
 import { unsupportedDropMessage } from '../collab/attached-files.ts';
@@ -272,7 +273,9 @@ function selectAdded(ids: readonly ElementId[]): void {
  * are offered to the Ask panel as attachments (or, when this viewer cannot
  * ask, refused with a notice).
  */
-export async function insertFiles(files: readonly File[], at?: Point, place?: RoomPlacer): Promise<void> {
+export async function insertFiles(
+  files: readonly File[], at?: Point, place?: RoomPlacer, paste: { target?: PasteDestination; alt?: string } = {},
+): Promise<void> {
   if (!maybeSession()?.canEdit) return;
   forgetInlineCopyNotes(saidInlineCopies);
   const media = files.filter(isBoardMediaFile);
@@ -301,7 +304,8 @@ export async function insertFiles(files: readonly File[], at?: Point, place?: Ro
   });
   const selectedBefore = useSelection.getState().ids;
   const oversized = placed.filter(needsShrinking);
-  const shrinking = oversized.map((item) => addShrunkVideo(item, selectedBefore));
+  const target = media.length === 1 ? paste.target : undefined;
+  const shrinking = oversized.map((item) => addShrunkVideo(item, selectedBefore, target));
   const ready = placed.filter((item) => !needsShrinking(item));
   const uploaded = await Promise.all(ready.map((item) => (item.probe ? uploadVideoOrRefuse(item.file, item.probe) : uploadPicture(item.file))));
   const elements: ImageElement[] = [];
@@ -310,7 +314,7 @@ export async function insertFiles(files: readonly File[], at?: Point, place?: Ro
     const item = ready[index]!;
     if (typeof result === 'string') refused.push([result, item.file]);
     else {
-      const alt = pastedPictureAlt(item.file);
+      const alt = (media.length === 1 ? paste.alt : undefined) ?? pastedPictureAlt(item.file);
       elements.push({ ...item.element, type: 'image', src: result.src, ...(result.video !== undefined ? { video: result.video } : {}), ...(alt !== undefined ? { alt } : {}) });
       inlineCopies.push([result.inline, result.video !== undefined ? 'cover' : 'image']);
     }
@@ -319,9 +323,11 @@ export async function insertFiles(files: readonly File[], at?: Point, place?: Ro
     const [reason, file] = refused[0]!;
     toast.add({ title: mediaRefusalMessage(reason, isVideoFile(file)), ...(refused.length > 1 ? { description: uiFormat`${refused.length} files were not added.` } : {}) });
   }
+  const replaced = elements.length ? trySlotPaste(target, elements) : undefined;
   const added =
-    elements.length > 0 &&
+    replaced === undefined && elements.length > 0 &&
     changeElements((current) => [...current, ...elements], { label: elements.length === 1 ? (elements[0]!.video ? uiText('Add video') : uiText('Add picture')) : uiText('Add pictures') });
+  if (replaced) for (const [reason, of] of inlineCopies) sayInlineCopy(reason, of);
   const stored = new Set(added ? elements.map((element) => element.id) : []);
   for (const item of ready) {
     endUpload(item.element.id, stored.has(item.element.id) ? item.element.id : undefined);
@@ -381,8 +387,8 @@ function storeShrunkVideo(ticket: ShrinkTicket, shrunk: ShrunkVideo, probe: Vide
  * nothing was selected when it was dropped and nothing has been since.
  * Anything said this late stays up until closed.
  */
-async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selectedBefore: readonly ElementId[]): Promise<void> {
-  const ticket = queueShrink(item.file);
+async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selectedBefore: readonly ElementId[], target?: PasteDestination): Promise<void> {
+  const ticket = queueShrink(item.file, { probeOnce: true });
   let message: { title: string; description?: string } | undefined;
   let added = false;
   try {
@@ -399,6 +405,11 @@ async function addShrunkVideo(item: PlacedMedia & { probe: VideoProbe }, selecte
       return;
     }
     const element: ImageElement = { ...item.element, type: 'image', src: uploaded.src, ...(uploaded.video !== undefined ? { video: uploaded.video } : {}) };
+    const replaced = trySlotPaste(target, [element]);
+    if (replaced !== undefined) {
+      if (replaced && shrunk.sound === 'dropped') message = { title: shrinkFailureMessage('sound-dropped') };
+      return;
+    }
     added = changeElements((current) => [...current, element], { label: uiText('Add video') });
     if (!added) return;
     const selection = useSelection.getState();
@@ -451,7 +462,7 @@ export async function replaceImageFile(id: ElementId, file: File): Promise<void>
   try {
     let uploaded: UploadedMedia | MediaRefusal;
     if (sized.probe !== undefined && file.size > videoLimit()) {
-      const ticket = queueShrink(file);
+      const ticket = queueShrink(file, { probeOnce: true });
       try {
         const shrunk = await ticket.result;
         const outcome = await storeShrunkVideo(ticket, shrunk, sized.probe, (reason) => mediaReplaceRefusalMessage(reason, true));

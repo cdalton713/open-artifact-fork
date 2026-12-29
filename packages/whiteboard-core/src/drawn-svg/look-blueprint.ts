@@ -12,6 +12,7 @@
 import { BOARD_THEME_COLORS, mixHexColors, type ColorScheme } from '../theme.ts';
 import { hexToLch, nearLookColors, shiftLch } from './look-color.ts';
 import { cornerPieces, keptPieces, lookDistance, lookNumberFormat, outlinesBox, pointsPathData, polylineSpan, ringArea, seededLookRandom, ShapeCoverage, type LookBox, type LookOutline, type LookPoint } from './look-geometry.ts';
+import { moveDrawingToOrigin } from './viewport.ts';
 import { layerBounds, layerGrowth, placeOutlines, readLookLayers, type LayeredLookDrawing } from './look-layers.ts';
 import { layerMatrixText } from './layers.ts';
 import { IDENTITY_MATRIX, invertMatrix, type SvgMatrix } from './svg-geometry.ts';
@@ -383,6 +384,7 @@ function blueprintPass(scheme: ColorScheme, size: readonly [number, number], mar
 
 /** Writes a blueprint into the drawing's root in place of what it held: the frame marks, then each layer where it is placed. */
 function writeBlueprint(root: XmlElement, pass: BlueprintPass, frame: XmlElement[], layers: ReadonlyArray<{ place: SvgMatrix; body: Array<XmlElement | (() => XmlElement)> }>): void {
+  moveDrawingToOrigin(root);
   for (const attribute of [...root.attributes]) if (!/^(?:xmlns(?::.*)?|viewBox|width|height|preserveAspectRatio)$/.test(attribute.name)) root.removeAttribute(attribute.name);
   for (const child of [...root.childNodes]) child.remove();
   root.setAttribute('color', pass.palette.ink);

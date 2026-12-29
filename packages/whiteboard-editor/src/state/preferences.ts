@@ -6,6 +6,9 @@
 
 import { create } from 'zustand';
 
+const PEEL_KEY = 'open-artifacts-whiteboard-sticker-peel';
+export const showBoardFlags = typeof location !== 'undefined' && new URLSearchParams(location.search).get('tweaks') === '1';
+
 const LETTER_KEYS_KEY = 'open-artifacts-whiteboard-letter-keys';
 const CHIME_KEY = 'open-artifacts-whiteboard-timer-chime';
 const ANIMATE_LINES_KEY = 'open-artifacts-whiteboard-animate-lines';
@@ -53,6 +56,8 @@ export interface PreferencesState {
   pageZoom: boolean;
   /** Other people's cursors show on the board (off: only the one followed, and cursor chat lines). On by default. */
   othersCursors: boolean;
+  stickerPeel: boolean;
+  setStickerPeel(on: boolean): void;
   setLetterKeys(on: boolean): void;
   setTimerChime(on: boolean): void;
   setAnimateLines(on: boolean): void;
@@ -68,6 +73,18 @@ export const usePreferences = create<PreferencesState>()((set) => ({
   pagesOpen: readStoredFlag(PAGES_OPEN_KEY),
   pageZoom: readFlag(PAGE_ZOOM_KEY, false),
   othersCursors: readFlag(OTHERS_CURSORS_KEY, true),
+  stickerPeel: !showBoardFlags || readFlag(PEEL_KEY, true),
+  setStickerPeel(on) {
+    if (!showBoardFlags) return;
+    if (on) {
+      try {
+        localStorage.removeItem(PEEL_KEY);
+      } catch {
+        /* The preference still applies to this tab. */
+      }
+    } else writeFlag(PEEL_KEY, false);
+    set({ stickerPeel: on });
+  },
   setLetterKeys(on) {
     writeFlag(LETTER_KEYS_KEY, on);
     set({ letterKeys: on });

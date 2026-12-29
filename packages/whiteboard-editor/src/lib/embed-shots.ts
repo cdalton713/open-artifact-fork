@@ -53,12 +53,24 @@ export function planEmbedShots(elements: readonly BoardElement[], scale: number,
   return { asks, embeds: embeds.length };
 }
 
-/** What the board says after saving its picture: that only this page is in it (`paged`), and how many web embeds are blank in it. */
-export function boardPictureNotes(blank: number, paged: boolean): string[] {
-  const embeds = (count: number): string => (count === 1 ? uiText('1 web embed is') : uiFormat`${count.toLocaleString('en-US')} web embeds are`);
-  if (blank > 0 && paged) return [uiFormat`The picture shows only this page, and ${embeds(blank)} blank in it.`];
-  if (blank > 0) return [uiFormat`${embeds(blank)} blank in the picture.`];
-  return paged ? [uiText('The picture shows only this page.')] : [];
+export function missingPictures(elements: readonly BoardElement[], sources: ReadonlyMap<string, string>, loaded: ReadonlyMap<string, unknown>): number {
+  let count = 0;
+  for (const item of elements) {
+    if (item.type === 'image' && !loaded.has(sources.get(item.id) ?? item.src)) count++;
+  }
+  return count;
+}
+
+/** List omissions in the order someone looking at the exported picture should check them. */
+export function boardPictureNotes(blank: number, paged: boolean, missing = 0): string[] {
+  const notes: string[] = [];
+  if (missing === 1) notes.push(uiText('1 image couldn\u2019t be loaded, so it\u2019s blank in the picture.'));
+  else if (missing > 1) notes.push(uiFormat`${missing.toLocaleString('en-US')} images couldn\u2019t be loaded, so they\u2019re blank in the picture.`);
+  if (blank > 0) {
+    const count = blank === 1 ? uiText('1 web embed is') : uiFormat`${blank.toLocaleString('en-US')} web embeds are`;
+    notes.push(paged ? uiFormat`The picture shows only this page, and ${count} blank in it.` : uiFormat`${count} blank in the picture.`);
+  } else if (paged) notes.push(uiText('The picture shows only this page.'));
+  return notes;
 }
 
 /** The title of the notice listing what a board picture leaves out: the first note, and how many more. */

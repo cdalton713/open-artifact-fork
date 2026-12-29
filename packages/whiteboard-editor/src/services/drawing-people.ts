@@ -16,6 +16,11 @@ import {
   type BoardElement,
   type ImageElement,
 } from '@openartifactsai/whiteboard-core';
+import { inFrameCapture } from '../lib/wet-strokes.ts';
+import { pointerHeldRecently } from '../lib/held-pointers.ts';
+import { useAgent } from './agent.ts';
+import { layerEditBlocked } from './drawing-layers.ts';
+import { useBoardRecovery } from './load-recovery.ts';
 import { useBoard } from '../state/board.ts';
 import { canEditBoard, editContent } from './actions.ts';
 
@@ -24,29 +29,56 @@ function writable(item: BoardElement): item is ImageElement {
 }
 
 export function startPeople(): () => void {
-  const seen = new Set<string>();
+  // Keep recent attempt times per source. A null entry is finished.
+  let jobs = new Map<string, number[] | null>();
+  const busy = (): boolean => {
+    const { status, pending, refusal, board } = useBoard.getState();
+    return status !== 'ready' || !!pending || !!refusal || layerEditBlocked() !== undefined ||
+      useBoardRecovery.getState().paused || useAgent.getState().busy || pointerHeldRecently() ||
+      (typeof document !== 'undefined' && document.hidden) ||
+      !!board.content.claimed?.some(claim => claim.ids !== undefined || claim.x !== undefined);
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
-  function schedule(): void {
+  function schedule(delay = 24): void {
     if (closed || timer || !canEditBoard() || useBoard.getState().status !== 'ready') return;
-    timer = setTimeout(work, 24);
+    if (inFrameCapture()) return;
+    timer = setTimeout(work, delay);
   }
 
   function work(): void {
     timer = undefined;
+    if (closed || !canEditBoard() || inFrameCapture()) return;
     const { page, board } = useBoard.getState();
-    const live = new Set(board.content.elements.filter(writable).map((item) => item.src));
-    for (const src of seen) if (!live.has(src)) seen.delete(src);
-    for (const source of live) {
-      if (seen.has(source)) continue;
-      seen.add(source);
+    const current = new Map<string, number[] | null>();
+    for (const item of board.content.elements) {
+      if (!writable(item)) continue;
+      const previous = jobs.get(item.src);
+      current.set(item.src, previous === undefined ? [] : previous);
+    }
+    jobs = current;
+    let retry = Infinity;
+    for (const [source, recent] of jobs) {
+      if (recent === null) continue;
       const svg = decodeSvgDataUrl(source);
-      if (!svg?.includes('data-person')) continue;
+      if (!svg?.includes('data-person')) {
+        jobs.set(source, null);
+        continue;
+      }
+      if (busy()) return schedule(400);
+      const now = Date.now();
+      const tries = recent.filter(time => now - time < 60_000);
+      if (tries.length >= 6) {
+        retry = Math.min(retry, tries[0] + 60_000 - now);
+        continue;
+      }
+      jobs.set(source, null);
       const resolved = drawPeople(svg);
       if (resolved === svg) continue;
       const src = normalizeImageSource(svgToBase64DataUrl(resolved));
-      if (src && canEditBoard() && useBoard.getState().status === 'ready') {
-        editContent((content) => {
+      if (!src) continue;
+      if (canEditBoard() && !busy()) {
+        const applied = editContent((content) => {
           const now = useBoard.getState();
           if (closed || now.page !== page) return content;
           let found = false;
@@ -60,10 +92,12 @@ export function startPeople(): () => void {
           const whole = { ...now.whole, content: withPageContent(now.whole.content, page, content, next) };
           return boardFitsStorage(whole) ? next : content;
         }, { history: false });
+        if (applied) return schedule();
       }
-      schedule();
-      break;
+      jobs.set(source, [...tries, now]);
+      return schedule(400);
     }
+    if (Number.isFinite(retry)) schedule(Math.max(400, retry));
   }
 
   const stop = useBoard.subscribe((now, last) => {
@@ -74,6 +108,6 @@ export function startPeople(): () => void {
     closed = true;
     stop();
     clearTimeout(timer);
-    seen.clear();
+    jobs.clear();
   };
 }

@@ -12,9 +12,17 @@ export interface MeetingState {
   top: number;
   left: number;
   managed: Record<string, string>;
+  /** Earlier entries are already ordinary items outside this managed set. */
+  afterStep?: number;
   at?: number;
   latest?: string;
   finished?: true;
+  /** The stream is paused until its separate marker disappears. */
+  paused?: true;
+}
+
+export function meetingRecord({ paused: _paused, ...record }: MeetingState): Omit<MeetingState, 'paused'> {
+  return record;
 }
 
 export interface Entry {
@@ -22,6 +30,7 @@ export interface Entry {
   text: string;
   value: string;
   mark: string;
+  owner?: string;
   children: Entry[];
 }
 
@@ -35,6 +44,8 @@ export interface Discussion {
 
 export interface Minutes {
   title: string;
+  tagline?: string;
+  labels: Map<string, string>;
   people: string[];
   sections: Map<string, Discussion>;
   summary: Map<string, Map<string, Entry>>;
@@ -51,21 +62,34 @@ const word = (value: unknown): string => typeof value === 'string' || typeof val
   ? String(value).slice(0, 320).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim() : '';
 const key = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 
+function isStep(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 1_000_000_000;
+}
+
+/** An existing layout may record progress by sequence alone. Preserve the
+ * completed part in place, including edits and intentional deletions. */
+export function completedStep(record: DocumentValue | undefined): number | undefined {
+  if (!record || !isStep(record.step) || !isObject(record.taken)) return;
+  if (typeof record.top !== 'number' || !Number.isFinite(record.top) || !isStep(record.count)) return;
+  return record.step;
+}
+
 export function readMeetingState(value: unknown): MeetingState | undefined {
   if (!isObject(value) || typeof value.digest !== 'string' || !/^[\da-f]{24}$/.test(value.digest)
       || typeof value.top !== 'number' || !Number.isFinite(value.top) || Math.abs(value.top) > 100000
       || typeof value.left !== 'number' || !Number.isFinite(value.left) || Math.abs(value.left) > 100000
+      || (value.afterStep !== undefined && !isStep(value.afterStep))
       || !isObject(value.managed)) return;
   const entries = Object.entries(value.managed);
   if (entries.length > 3000 || entries.some(([id, hash]) => !/^L\d+\.[a-f0-9]{16}$/.test(id) || typeof hash !== 'string' || !/^([a-f0-9]{16}|-)$/u.test(hash))) return;
   return value as unknown as MeetingState;
 }
 
-export function layoutSteps(documents: DocumentMap): [number, DocumentValue][] {
+export function layoutSteps(documents: DocumentMap, afterStep = -1): [number, DocumentValue][] {
   const result: [number, DocumentValue][] = [];
   for (const [path, doc] of documents) {
     const found = MEETING_INPUT.exec(path);
-    if (found) result.push([Number(found[1]), doc]);
+    if (found && Number(found[1]) > afterStep) result.push([Number(found[1]), doc]);
   }
   return result.sort(([a], [b]) => a - b);
 }
@@ -90,7 +114,10 @@ function updateEntries(entries: Map<string, Entry>, source: unknown, depth = 0):
     if (depth < 2) updateEntries(children, fields.kids ?? fields.items, depth + 1);
     entries.set(id, {
       id, text: text || before?.text || '', mark,
-      value: word(fields.value ?? before?.value), children: Array.from(children.values()),
+      owner: word(fields.who ?? before?.owner),
+      value: typeof fields.value === 'number' && Number.isFinite(fields.value)
+        ? fields.value.toLocaleString('en', { maximumFractionDigits: 2 }) : word(fields.value ?? before?.value),
+      children: Array.from(children.values()),
     });
   }
 }
@@ -118,7 +145,7 @@ function applySection(state: Minutes, raw: DocumentValue): void {
     }
     const block = section.blocks.get(uid) ?? { mode: 'cards', title: '', items: new Map<string, Entry>(), links: [] };
     block.mode = word(part.form) || block.mode;
-    block.title = word(part.title ?? part.name ?? block.title);
+    block.title = word(part.head ?? part.title ?? part.name ?? block.title);
     updateEntries(block.items, part.items);
     if (Array.isArray(part.links)) {
       block.links = part.links.slice(0, 40).flatMap((value: unknown): [string, string, string][] =>
@@ -159,13 +186,21 @@ function omissions(records: readonly [number, DocumentValue][]): (text: string) 
 }
 
 export function collectMinutes(records: readonly [number, DocumentValue][]): Minutes {
-  const state: Minutes = { title: '', sections: new Map(), summary: new Map(), people: [], finished: false, omit: omissions(records) };
+  const state: Minutes = { title: '', sections: new Map(), summary: new Map(), labels: new Map(), people: [], finished: false, omit: omissions(records) };
   const begin = Math.max(0, records.findLastIndex(([n, value]) => value.carried === n));
   for (const [, update] of records.slice(begin)) {
     const recap = isObject(update.recap) ? update.recap : undefined;
     const heading = isObject(update.cover) ? update.cover.title : update.cover;
     state.title = word(recap?.headline ?? heading ?? update.topic) || state.title;
-    if (update.names || recap?.names) state.people = strings(update.names ?? recap?.names, 40).filter(name => !state.omit(name));
+    if (isObject(update.cover)) state.tagline = word(update.cover.line) || state.tagline;
+    const names = update.names ?? recap?.names;
+    if (Array.isArray(names)) state.people = strings(names, 40).filter(name => !state.omit(name));
+    if (isObject(names)) {
+      for (const category of ['decided', 'next', 'open', 'small', 'also']) {
+        const title = word(names[category]);
+        if (title && !state.omit(title)) state.labels.set(category, title);
+      }
+    }
     for (const candidate of list(update.stops ?? update.sections, 40)) if (isObject(candidate)) applySection(state, candidate);
     for (const field of ['park', 'unpark', 'remove']) {
       for (const item of list(update[field], 40)) {

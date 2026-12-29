@@ -240,6 +240,13 @@ first report where the artifact opened, then the place you asked for, so do not 
 arrives. A Shell of 0.40.3 or earlier loses a `goto` sent before its editor is ready; for such a runtime, send it again
 on the first `onPlace`.
 
+## Live pages on a whiteboard
+
+A new live card can use the page's [`embed_size` message](../spec/embed.md) to fit its content. The local page can include
+a `tall` hint for a narrow illustration. Without it the card still fits by height. The board listens through the existing frame
+channel and stops fitting when the person changes the size or the initial 30 seconds expire. Keep the usual window and origin checks.
+A size report grants no permission to edit the linked page.
+
 ## Dashboard places and embeds
 
 Opening `#traffic` in a browser tab shows the full dashboard at that card. In a running editor, call

@@ -28,3 +28,10 @@ it('looks into shadow trees and frames, and takes a frame it cannot read as bein
   assert.equal(typingIn(focusOn({ localName: 'iframe', contentDocument: nowhere })), false);
   assert.equal(typingIn(focusOn({ localName: 'iframe', contentDocument: focusOn({ shadowRoot: field }) })), true);
 });
+
+it('uses a custom text field rule in nested views too', () => {
+  const view = focusOn({ shadowRoot: focusOn({ localName: 'iframe', contentDocument: field }) });
+  assert.equal(typingIn(view, element => element === field.activeElement), true);
+  assert.equal(typingIn(view, () => false), false);
+  assert.equal(typingIn(focusOn({ localName: 'iframe', contentDocument: null }), () => false), true);
+});

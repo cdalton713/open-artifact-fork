@@ -371,3 +371,24 @@ export function clearMarksAcross(elements: readonly RichTextItem[]): MarkAcrossR
   }
   return { texts, cut };
 }
+
+/** Reapply a mark after joining words split by an earlier use of that mark. */
+export function withUniformMark(text: string, profile: TextProfile, mark: TextMark): string {
+  const blocks = editorBlocks(text, profile);
+  if (!visibleWords(blocks).length) return text;
+  const uniform = mapBlockTokens(blocks, tokens => {
+    const runs: InlineToken[] = [];
+    for (const token of tokens) {
+      const plain = isWordToken(token) ? markedToken(token, mark, false) : token;
+      const previous = runs.at(-1);
+      if (plain.kind === 'text' && previous?.kind === 'text' && !plain.under && !plain.struck && !previous.under && !previous.struck) {
+        previous.text += plain.text;
+      } else {
+        runs.push({ ...plain });
+      }
+    }
+    return runs.map(token => markedToken(token, mark, true));
+  });
+  const marked = storedText(uniform, profile);
+  return [...marked].length > profile.cap ? text : marked;
+}

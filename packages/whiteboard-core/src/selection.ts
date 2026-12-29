@@ -44,10 +44,11 @@ import {
   type ElementType,
   type NoteElement,
   type ShapeElement,
+  type TableElement,
   type TextElement,
 } from './schema.ts';
 import { angleBetweenPoints, snapRotationDegrees } from './snapping.ts';
-import { scaleTableWidth, tableWidth } from './table.ts';
+import { resizeTableHeight, scaleTableWidth, tableWidth } from './table.ts';
 
 /* -------------------------------------------------------------------------- */
 /* What moves together                                                        */
@@ -586,6 +587,8 @@ export interface ResizeDrag {
   edge: ResizeEdge;
   /** Free arrow ends that scale along. */
   freeEnds: CarriedArrowEnds;
+  /** Heights needed by the cells at the proposed column widths. */
+  rowWords?: (table: TableElement) => readonly number[] | undefined;
 }
 
 /** Text fitting a resize needs (it depends on text measurement, so the editor provides it). */
@@ -670,6 +673,7 @@ export function applyResizeDrag(elements: readonly BoardElement[], drag: ResizeD
   const anchorY = drag.edge.y ?? undefined;
   // A drawing grows past the pen's widest only when it is resized with a picture.
   const withPicture = drag.before.elements.some((other) => other.type === 'image' && drag.members.has(other.id));
+  const drawn = new Map<ElementId, Box>();
   const resized = elements.map((element): BoardElement => {
     if (element.type === 'arrow') {
       const ends = drag.freeEnds.get(element.id);
@@ -697,7 +701,20 @@ export function applyResizeDrag(elements: readonly BoardElement[], drag: ResizeD
       const prior = drag.before.elements.find((other) => other.id === element.id);
       const source = prior?.type === 'table' ? prior : element;
       const next = drag.edge.x === null && solo ? element : scaleTableWidth(element, Math.max(MIN_DRAG_TEXT_WIDTH, tableWidth(source) * scaleX), source);
-      return solo ? { ...next, x: drag.edge.x === 'left' ? member.x + tableWidth(source) - tableWidth(next) : element.x } : { ...next, x, y };
+      const width = tableWidth(next);
+      const left = solo && drag.edge.x === 'left' ? member.x + tableWidth(source) - width : solo ? element.x : x;
+      const top = solo ? element.y : y;
+      if (holdsH) {
+        const { rowH: _old, ...wide } = next;
+        const floor = solo ? element.rowH : source.rowH;
+        return { ...wide, x: left, y: top, ...(floor !== undefined && { rowH: floor }) };
+      }
+      const wanted = member.h * scaleY;
+      const sized = resizeTableHeight(next, wanted, drag.rowWords?.(next));
+      const overflow = solo && !drag.rowWords ? 0 : Math.round(sized.h - wanted);
+      const tableY = drag.edge.y === 'top' ? y - overflow : top;
+      drawn.set(element.id, { x: left, y: tableY, w: width, h: sized.h });
+      return { ...sized.table, x: left, y: tableY };
     }
     if (element.type === 'stroke') {
       const prior = drag.before.elements.find((other) => other.id === element.id);
@@ -734,7 +751,7 @@ export function applyResizeDrag(elements: readonly BoardElement[], drag: ResizeD
     };
   });
   const hosts = resizeStickerHosts(drag);
-  return scaleHighlightersOnPictures(moveStickersWithHosts(drag.before.elements, resized, drag.members, { stretch: true, hosts, only: true }), drag, hosts, solo);
+  return scaleHighlightersOnPictures(moveStickersWithHosts(drag.before.elements, resized, drag.members, { stretch: true, hosts, only: true, drawn }), drag, hosts, solo);
 }
 
 /**

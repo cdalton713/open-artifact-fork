@@ -103,12 +103,21 @@ function VideoScrubber({ id }: { id: ElementId }) {
     dragAbort.current = abort;
     abort.signal.addEventListener('abort', () => setDragging(false));
     setDragging(true);
-    const release = (up: PointerEvent): void => {
-      if (up.pointerId !== pointerId) return;
-      abort.abort();
-      if (previousFocus instanceof HTMLElement && !slider.contains(previousFocus)) previousFocus.focus({ preventScroll: true });
+    let released = false;
+    const release = (up?: PointerEvent): void => {
+      if (released || (up && up.pointerId !== pointerId)) return;
+      released = true;
+      setDragging(false);
+      requestAnimationFrame(() => {
+        if (abort.signal.aborted) return;
+        abort.abort();
+        if (previousFocus instanceof HTMLElement && !slider.contains(previousFocus)) previousFocus.focus({ preventScroll: true });
+      });
     };
-    for (const name of ['pointerup', 'pointercancel'] as const) doc.addEventListener(name, release, { signal: abort.signal });
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      doc.addEventListener(name, release, { signal: abort.signal, capture: true });
+    }
+    doc.defaultView?.addEventListener('blur', () => release(), { signal: abort.signal });
   };
   const onKeyDownCapture = (event: ReactKeyboardEvent<HTMLSpanElement>): void => {
     const step = event.altKey || event.ctrlKey || event.metaKey ? undefined : SCRUB_KEY_STEPS[event.key];

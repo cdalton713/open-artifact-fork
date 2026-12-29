@@ -26,6 +26,7 @@ import {
   groupSelectionFor,
   hitSlop,
   isElementLocked,
+  supportsImageCrop,
   marqueeSelection,
   outermostGroupOf,
   showsTextPlaceholder,
@@ -106,11 +107,17 @@ export function tableCellAt(node: Element | null): { row: string; col: string } 
 /* ------------------------------------------------------------------------ */
 
 /** The last completed tap, for double-tap detection. */
-let lastTap: { at: number; screen: Point; id: ElementId | null } | null = null;
+let lastTap: { at: number; screen: Point; id: ElementId | null; touch?: Point } | null = null;
 
 /** Remembers a completed tap (a press released without dragging). */
 function rememberTap(sample: PointerSample, id: ElementId | null): void {
-  lastTap = { at: sample.event.timeStamp, screen: sample.screen, id };
+  const { timeStamp, pointerType, clientX, clientY } = sample.event;
+  lastTap = { at: timeStamp, screen: sample.screen, id, ...(pointerType === 'touch' && { touch: { x: clientX, y: clientY } }) };
+}
+
+/** The tap that selected an item before its controls mounted, in viewport pixels. */
+export function lastTouchOn(id: ElementId): Point | undefined {
+  return lastTap?.id === id ? lastTap.touch : undefined;
 }
 
 /** True when this press completes a double tap on the same target. */
@@ -203,7 +210,7 @@ export function openElement(element: BoardElement, node: Element | null, at?: { 
       if (at !== undefined && enterScreenPartAt(element, at.point, at.pointerType)) return true;
       // A double click on a video that just started or paused it does not crop it; a screen sketch has no crop.
       if (element.video !== undefined && videoClickedRecently()) return false;
-      if (element.sketch !== undefined) return false;
+      if (!supportsImageCrop(element)) return false;
       if (!cropAvailable(element.id)) {
         refuse(MISSING_CROP_IMAGE);
         return false;

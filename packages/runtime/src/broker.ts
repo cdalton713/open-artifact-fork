@@ -102,7 +102,7 @@ export const BROKERED_EVENTS = {
   artifact: { onChange: 'files', onOutsiders: 'outsiders' },
   agent: { onStatus: 'status' },
   downloads: { onPermission: 'permission' },
-  room: { onPeers: 'peers', onMessage: 'message' },
+  room: { onPeers: 'peers', onMessage: 'message', onConnection: 'connection' },
   db: { onChange: 'change' },
   comments: { onChange: 'threads' },
   history: { onChange: 'change' },
@@ -183,6 +183,7 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
   /** `true` once a grant arrived, `false` once the first want timed out. */
   let brokered: boolean | null = null;
   let gen = 0;
+  let roomOnline: boolean | undefined;
   const pending = new PendingCalls<string, unknown, CallMeta>();
   const grants = new Map<string, Array<(grant: Extract<CapToPage, { openArtifacts: 'cap_grant' }> | null) => void>>();
   const listeners = new Map<string, Set<(data: unknown) => void>>();
@@ -251,6 +252,9 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
         break;
       }
       case 'cap_ev':
+        if (data.cap === 'room' && data.event === BROKERED_EVENTS.room.onConnection && typeof data.data === 'boolean') {
+          roomOnline = data.data;
+        }
         for (const listener of listeners.get(`${data.cap}:${data.event}`) ?? []) {
           try {
             listener(data.data);
@@ -402,6 +406,10 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
           peers: () => c('peers'),
           participants: () => c('participants'),
           onPeers: (listener) => listen('room', BROKERED_EVENTS.room.onPeers, listener),
+          onConnection(listener) {
+            if (roomOnline !== undefined) listener(roomOnline);
+            return listen('room', BROKERED_EVENTS.room.onConnection, listener);
+          },
           emit: (topic, data) => c('emit', [topic, data]),
           onMessage: (listener) => listen('room', BROKERED_EVENTS.room.onMessage, listener),
         };

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { boardPages, createCommandHistory, isPageId, normalizePages, pageOf, type Board, type BoardElement } from '@openartifactsai/whiteboard-core';
-import { PAGE_MESSAGES, addPage, copiedPageName, deletePage, duplicatePage, movePage, movePageTo, openPage, pageMoves, pageStays, renamePage, sendSelectionToPage, setPageHistory } from '../src/services/pages.ts';
+import { PAGE_MESSAGES, addPage, copiedPageName, deletePage, duplicatePage, pageRemovalPendingUntil, movePage, movePageTo, openPage, pageMoves, pageStays, renamePage, sendSelectionToPage, setPageHistory } from '../src/services/pages.ts';
+import { usePresence } from '../src/state/presence.ts';
 import { useSelection } from '../src/state/selection.ts';
 import { onAnnouncement } from '../src/services/announce.ts';
 import { EMPTY_BOARD, changeBoard, setBoardSink, setBoardSnapshot, useBoard } from '../src/state/board.ts';
@@ -100,6 +101,31 @@ describe('page actions', () => {
     assert.deepEqual(names(), ['One', 'Two']);
     assert.equal(useBoard.getState().page, 'p2');
     assert.deepEqual(useBoard.getState().board.content.elements.map((element) => element.id), ['b', 'c']);
+  });
+
+  it('stays with the leader on their page turn and leaves on a step or manual turn', () => {
+    const { follow } = usePresence.getState();
+    for (const reason of ['hand', 'step'] as const) {
+      follow('peer');
+      assert.equal(openPage('p2', 'led'), true);
+      assert.equal(usePresence.getState().following, 'peer');
+      assert.equal(openPage('p1', reason), true);
+      assert.equal(usePresence.getState().following, null);
+    }
+  });
+
+  it('starts the page removal wait for an empty page and again on redo', t => {
+    const page = addPage()!;
+    let now = 1000000000000;
+    t.mock.method(Date, 'now', () => now);
+    assert.equal(deletePage(page), true);
+    const deadline = now + 600000;
+    assert.equal(pageRemovalPendingUntil(deadline - 1), deadline);
+    now += 30000;
+    history.undo();
+    assert.equal(pageRemovalPendingUntil(deadline), undefined);
+    history.redo();
+    assert.equal(pageRemovalPendingUntil(deadline), now + 600000);
   });
 
   it('keeps the last page and a page with locked items', () => {

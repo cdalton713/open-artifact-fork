@@ -3,9 +3,11 @@
  * read and change the board's content and title.
  */
 
+import type { BoardConnection } from './room-link.ts';
+import { textRecovery, watchPendingText, type TextRecovery } from './text-recovery.ts';
 import { needsMeetingSave } from '../meeting.ts';
-import { BOARD_RECORD_CODEC, elementIdOfPath, type DocumentMap, type DocumentValue, type OrderCarry } from '../codec.ts';
-import { STRAY_PAINT_TTL_MS, strayPaintChanges } from '../paint-docs.ts';
+import { BOARD_OUT_OF_STORAGE, BOARD_RECORD_CODEC, composeBoard, elementIdOfPath, type DocumentMap, type DocumentValue, type OrderCarry } from '../codec.ts';
+import { paintUpkeep, refusalOnBoard } from './paint-upkeep.ts';
 import { persistedElementByDerived } from '../derived.ts';
 import type { ElementMeasures } from '../geometry.ts';
 import { canonicalValuesEqual } from '../json.ts';
@@ -15,7 +17,7 @@ import { storedStickerOrder } from '../table-stickers.ts';
 import { holdsAll, joinElementText, typedOn } from '../text/offline-merge.ts';
 import { followStickerHosts, rebindStickersToHosts, unmarkFollowedStickers } from '../sticker-hosts.ts';
 import { createLiveStore, type LiveCache, type LiveCodec, type LiveStore } from './engine.ts';
-import { SYSTEM_TIMERS, type SyncTimers, type SyncTransport, type SyncWrite } from './transport.ts';
+import { SYSTEM_TIMERS, type SyncTimers, type SyncTransport } from './transport.ts';
 
 /**
  * After someone else moves a sticker's host, the stickers that followed it
@@ -115,17 +117,30 @@ function joinedWords(theirs: DocumentValue, mine: DocumentValue, [base, ...sent]
  */
 export function createBoardLiveCodec(
   parseContent: (raw: unknown) => BoardContent = parseBoardContent,
-  onCompose?: (documents: DocumentMap) => void,
+  onCompose?: (documents: DocumentMap, carry: OrderCarry) => void,
   onJoined?: (id: ElementId, own: string) => void,
+  meeting = true,
+  recovery?: TextRecovery,
+  onLocalDocuments?: (documents: DocumentMap) => void,
 ): LiveCodec<Board, OrderCarry> {
+  const known = new Map<string, string[]>();
   return {
-    collections: BOARD_RECORD_CODEC.collections,
+    collections: meeting ? BOARD_RECORD_CODEC.collections : BOARD_RECORD_CODEC.collections.filter(name => name !== 'layout'),
     metaPath: BOARD_RECORD_CODEC.metaPath,
-    decompose: (board, previous, carry) => BOARD_RECORD_CODEC.decompose(board, previous, carry),
+    decompose(board, previous, carry) {
+      const docs = BOARD_RECORD_CODEC.decompose(board, previous, carry);
+      const next = recovery ? recovery.save(docs, previous) : docs;
+      onLocalDocuments?.(next);
+      return next;
+    },
     compose(documents) {
-      onCompose?.(documents);
-      const composed = BOARD_RECORD_CODEC.compose(documents);
+      recovery?.read(documents);
+      const composed = composeBoard(documents, meeting, known);
+      onCompose?.(documents, composed.carry);
       return { value: { title: composed.title, content: parseContent(composed.content) }, carry: composed.carry };
+    },
+    patchWith(patch, document) {
+      if (typeof patch.html === 'string' && document.pasted !== undefined) return { ...patch, pasted: document.pasted };
     },
     replaceOnly: BOARD_RECORD_CODEC.replaceOnly,
     refuse: BOARD_RECORD_CODEC.refuse,
@@ -147,6 +162,8 @@ const hasJoinedWords = (element: BoardElement): element is WordedElement => JOIN
 /** Options of {@link createLiveBoardDocument}. */
 export interface LiveBoardOptions {
   transport: SyncTransport;
+  connection?: BoardConnection;
+  meeting?: boolean;
   /** Keeps a saved copy on the device, shown while the store is out of reach. */
   cache?: LiveCache;
   /** Viewers never write. */
@@ -176,6 +193,7 @@ export interface LiveBoardDocument extends LiveStore<Board> {
   setSnap(on: boolean): boolean;
   /** Whether the stored board holds more items than a board shows ({@link MAX_BOARD_ELEMENTS}); the rest are left out. */
   holdsMore(): boolean;
+  hasStorageRefusal(): boolean;
 }
 
 /** Whether `raw` content holds more valid elements than `parsed` kept because of {@link MAX_BOARD_ELEMENTS}. */
@@ -235,33 +253,28 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
   const timers = options.timers ?? SYSTEM_TIMERS;
   let more = false;
   const ownWords = new Map<ElementId, { text: string; at: number }>();
-  let paintDocuments: DocumentMap | undefined;
-  let paintTimer: unknown;
-  const tidyPaint = (): void => {
-    timers.clearTimeout(paintTimer);
-    paintTimer = undefined;
-    if (paintDocuments === undefined || store.getSnapshot().loadState !== 'live' || !store.canEdit()) return;
-    const { changes, strays } = strayPaintChanges(paintDocuments, timers.now());
-    if (strays) paintTimer = timers.setTimeout(tidyPaint, STRAY_PAINT_TTL_MS + STICKER_FOLLOW_WRITE_DELAY_MS);
-    if (changes.size === 0) return;
-    const writes = [...changes].map(([path, change]): SyncWrite => (change === null ? { op: 'delete', path } : { op: 'update', path, patch: change }));
-    store.writeNow(writes).catch(() => {});
-  };
-  const store = createLiveStore<Board>({
-    transport: options.transport,
+  const recovery = textRecovery(timers, options.connection);
+  const db = options.transport;
+  const paints = paintUpkeep(() => store, db, timers);
+  const store: LiveStore<Board> = createLiveStore<Board>({
+    transport: {
+      list: collection => db.list(collection),
+      ...(db.listing && { listing: db.listing.bind(db) }),
+      get: path => db.get(path),
+      onChange: receive => db.onChange(receive),
+      write: writes => recovery.line.track(db.write(writes)),
+    },
     codec: createBoardLiveCodec(
       (raw) => {
         const parsed = parse(raw);
         more = holdsMoreThanShown(raw, parsed);
         return withElements(parsed, followStickerHosts(parsed.elements, measures()));
       },
-      (documents) => {
-        paintDocuments = documents;
-        if (strayPaintChanges(documents, timers.now()).changes.size === 0) return;
-        timers.clearTimeout(paintTimer);
-        paintTimer = timers.setTimeout(tidyPaint, STICKER_FOLLOW_WRITE_DELAY_MS * (1 + 2 * timers.random()));
-      },
+      paints.observe,
       (id, text) => ownWords.set(id, { text, at: timers.now() }),
+      options.meeting,
+      recovery,
+      paints.stage,
     ),
     initial: options.initial ?? EMPTY_BOARD,
     ...(options.cache !== undefined ? { cache: options.cache } : {}),
@@ -269,6 +282,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     ...(options.timers !== undefined ? { timers: options.timers } : {}),
     ...(options.formatTime !== undefined ? { formatTime: options.formatTime } : {}),
   });
+  const stopRecovery = watchPendingText(store, db, recovery, timers);
   /**
    * `content` with typing that goes on from words this page had before
    * someone else's were joined in (an open text editor still shows them)
@@ -345,6 +359,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     content: () => store.value().content,
     title: () => store.value().title,
     holdsMore: () => more,
+    hasStorageRefusal: () => refusalOnBoard(store.value().content.elements, store.refusedPaths(BOARD_OUT_OF_STORAGE)),
     setContent,
     updateContent: (updater) => setContent(updater(store.value().content)),
     setTitle(title) {
@@ -363,7 +378,8 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
       unsubscribe();
       timers.clearTimeout(meetingTimer);
       timers.clearTimeout(settleTimer);
-      timers.clearTimeout(paintTimer);
+      paints.stop();
+      stopRecovery();
       store.dispose();
     },
   };

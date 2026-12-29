@@ -6,7 +6,7 @@
 
 import { pastedGrid, type PastedGrid } from './pasted-grid.ts';
 import { pastedHref, marksOfLooks, PASTE_READ_LIMITS, type PastedLine, type PastedLook } from './pasted-lines.ts';
-import { starsEscapedWhereLoose } from './markdown-stars.ts';
+import { linkParenthesesEncoded, pastedInlineTokens, starsEscapedWhereLoose } from './markdown-stars.ts';
 import { escapeInlineMarkdown, tokenizeInlineMarkdown, type InlineToken } from './text/inline-markdown.ts';
 
 /* ------------------------------------------------------------------------ */
@@ -17,17 +17,19 @@ const isLetterOrDigit = (char: string): boolean => /^[\p{L}\p{N}]$/u.test(char);
 
 /** Whether `**` at `at` opens a bold word: after the line's start, a space or an opening mark, before a word. */
 function opensBold(line: string, at: number): boolean {
-  const before = line[at - 1];
+  const before = line.slice(Math.max(0, at - 2), at).match(/.$/u)?.[0];
   const code = line.codePointAt(at + 2);
   const first = code === undefined ? undefined : String.fromCodePoint(code);
   const afterSpace = before === undefined || /\s/.test(before) || '(["\''.includes(before);
-  return afterSpace && first !== undefined && (isLetterOrDigit(first) || '[*`"\'('.includes(first));
+  const afterSymbol = before !== undefined && !/[\x00-\x7f\p{M}\p{N}\p{L}]/u.test(before);
+  return (afterSpace || afterSymbol) && first !== undefined && (isLetterOrDigit(first) || /[\p{Pi}\p{Ps}`"']/u.test(first));
 }
 
 /** Whether `**` at `at` ends a bold word: before the line's end, a space or punctuation. */
 function endsBold(line: string, at: number): boolean {
-  const after = line[at + 2];
-  return after === undefined || /\s/.test(after) || '.,:;!?)]"\''.includes(after);
+  const point = line.codePointAt(at + 2);
+  const after = point === undefined ? undefined : String.fromCodePoint(point);
+  return after === undefined || /\s/.test(after) || '.,:;!?)]"\''.includes(after) || !/[\x00-\x7f\p{N}\p{LC}]/u.test(after);
 }
 
 /** Whether a line has a bold word written `**like this**` (no stars inside but its first character, no space before the end). */
@@ -97,32 +99,6 @@ function outsideBackticks(text: string, change: (part: string) => string): strin
     written += change(text.slice(from, open)) + text.slice(open, close + 1);
     from = close + 1;
   }
-}
-
-/** The end of a run of address characters (no spaces or parentheses) from `at`. */
-function addressRunEnd(text: string, at: number): number {
-  let end = at;
-  while (end < text.length && !/[\s()]/.test(text[end]!)) end++;
-  return end;
-}
-
-/** Link addresses with one pair of parentheses in them (`](https://x.dev/a(b))`), the parentheses percent-encoded. */
-function linkParenthesesEncoded(text: string): string {
-  let written = '';
-  let from = 0;
-  for (let at = text.indexOf('](http', from); at >= 0; at = text.indexOf('](http', at + 1)) {
-    const scheme = text.startsWith('](https://', at) ? 10 : text.startsWith('](http://', at) ? 9 : 0;
-    if (scheme === 0 || at < from) continue;
-    const head = addressRunEnd(text, at + scheme);
-    if (text[head] !== '(') continue;
-    const inside = addressRunEnd(text, head + 1);
-    if (text[inside] !== ')') continue;
-    const tail = addressRunEnd(text, inside + 1);
-    if (text[tail] !== ')') continue;
-    written += `${text.slice(from, head)}%28${text.slice(head + 1, inside)}%29${text.slice(inside + 1, tail + 1)}`;
-    from = tail + 1;
-  }
-  return written + text.slice(from);
 }
 
 /** A heading line's words (`## Plans ##` → `Plans`), or `undefined` for other lines. */
@@ -279,7 +255,7 @@ function emphasisSplit(token: InlineToken): InlineToken[] {
 
 /** A Markdown line's words and how they look. */
 function markdownWords(line: string): Pick<PastedLine, 'text' | 'marks'> {
-  const tokens = tokenizeInlineMarkdown(line.replace(/^( *)- /, '$1\u2022 '), { escapes: true }).flatMap(emphasisSplit);
+  const tokens = pastedInlineTokens(line.replace(/^( *)- /, '$1\u2022 ')).flatMap(emphasisSplit);
   const looks: PastedLook[] = [];
   let text = '';
   for (const token of tokens) {

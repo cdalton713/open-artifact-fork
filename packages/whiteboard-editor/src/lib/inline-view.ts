@@ -7,6 +7,8 @@
 import {
   arrowEndIds,
   boardPageAnchorId,
+  boardPages,
+  pageAtAddress,
   elementAnchorId,
   elementsWithinBox,
   groupAnchorId,
@@ -42,6 +44,13 @@ export function frameShape(content: Rect | undefined, place: boolean): number | 
   if (content === undefined || content.w <= 0) return undefined;
   const shape = content.h / content.w;
   return place ? shape : Math.min(TALLEST, Math.max(FLATTEST, shape));
+}
+
+/** A tall selection can fit a narrower card. Express the clearance in frame widths so it survives scaling. */
+export function tallPart(shape: number, width: number, height: number) {
+  if (shape <= TALLEST || width <= 1 || height <= 1) return;
+  const margin = INLINE_MARGIN * 2;
+  return { shape, across: margin / width, room: (height - margin) / width };
 }
 
 /** The view that shows all of the content, centered. */
@@ -165,9 +174,11 @@ export function showsWholePage(hash: string): boolean {
 }
 
 /** The page of the board an address opens: the one it names, or the one its item or group is on. */
-export function pageShownAt(hash: string, whole: Pick<BoardContent, 'elements' | 'paged'>): PageId | undefined {
+export function pageShownAt(hash: string, whole: Pick<BoardContent, 'elements' | 'paged' | 'pages'>): PageId | undefined {
   const [item] = namedBy(hash, whole.elements);
-  return item === undefined ? boardPageAnchorId(hash) : pageOf(whole, item.id);
+  if (item) return pageOf(whole, item.id);
+  const token = boardPageAnchorId(hash);
+  return token === undefined ? undefined : pageAtAddress(token, boardPages(whole), true);
 }
 
 /** The items an address names itself: one item, or everything in a group. */

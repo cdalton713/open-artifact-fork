@@ -7,6 +7,7 @@
 
 import {
   cornerFactor,
+  decodeSvgDataUrl,
   drawingLayerAlone,
   drawingLayerMatrix,
   drawingPlacement,
@@ -15,7 +16,9 @@ import {
   isElementLocked,
   isLayerEditRefusal,
   layerTextEdit,
+  matrixAtCorner,
   placeLayer,
+  spaceOfSvg,
   sameLayerMatrix,
   setDrawingLayerMatrix,
   svgToBase64DataUrl,
@@ -57,8 +60,10 @@ interface Held {
 
 function heldOf(picked: PickedDrawingLayer): Held | undefined {
   const { drawing, layer, shape } = picked;
-  const place = drawingLayerMatrix(drawing.svg, layer);
-  if (place === undefined) return undefined;
+  const matrix = drawingLayerMatrix(drawing.svg, layer);
+  const view = spaceOfSvg(drawing.svg)?.view;
+  if (!matrix || !view) return undefined;
+  const place = matrixAtCorner(matrix, view[0], view[1]);
   return { id: drawing.element.id, ref: { n: layer.n, id: layer.id }, name: layer.name, element: drawing.element, layer: { place, box: shape.box, size: drawing.shapes.size } };
 }
 
@@ -70,6 +75,17 @@ export function drawingOffset(element: ImageElement, size: readonly [number, num
 }
 
 function show(held: Held, next: SvgMatrix): void {
+  if (held.element.brushed && !held.element.brushedOff) {
+    const svg = decodeSvgDataUrl(held.element.src);
+    if (svg) {
+      const moved = setDrawingLayerMatrix(svg, held.ref, inSvg(svg, next));
+      if (!isLayerEditRefusal(moved)) {
+        const composite = svgToBase64DataUrl(moved);
+        useLayerPreview.setState({ preview: { id: held.id, ref: held.ref, held: held.layer, next, alone: undefined, composite } });
+        return;
+      }
+    }
+  }
   const current = useLayerPreview.getState().preview;
   const alone = current?.id === held.id && current.ref.n === held.ref.n ? current.alone : drawingLayerAloneOf(held);
   useLayerPreview.setState({ preview: { id: held.id, ref: held.ref, held: held.layer, next, alone } });
@@ -98,7 +114,7 @@ function write(held: Held, next: SvgMatrix, change: LayerChange, said: string): 
   const written = writeLayeredDrawing(held.id, (svg) => {
     const layer = findDrawingLayer(svg, held.ref);
     if (layer === undefined) return 'gone';
-    const changed = setDrawingLayerMatrix(svg, held.ref, next);
+    const changed = setDrawingLayerMatrix(svg, held.ref, inSvg(svg, next));
     if (isLayerEditRefusal(changed) || changed === svg) return changed;
     const after = findDrawingLayer(changed, held.ref);
     if (after !== undefined) texts = { before: svg.slice(layer.from, layer.to), after: changed.slice(after.from, after.to) };
@@ -281,10 +297,15 @@ export function startLayerPlace(): () => void {
   };
 }
 
+function inSvg(svg: string, matrix: SvgMatrix): SvgMatrix {
+  const view = spaceOfSvg(svg)?.view;
+  return view ? matrixAtCorner(matrix, -view[0], -view[1]) : matrix;
+}
+
 /** The picked layer alone, drawn where a gesture is taking it, in its drawing's look. */
 export function layerPreviewSrc(preview: LayerPreview, element: ImageElement, pen: DrawnPen): string | undefined {
   if (preview.alone === undefined) return undefined;
-  const moved = setDrawingLayerMatrix(preview.alone, { n: 0, id: preview.ref.id }, preview.next);
+  const moved = setDrawingLayerMatrix(preview.alone, { n: 0, id: preview.ref.id }, inSvg(preview.alone, preview.next));
   if (isLayerEditRefusal(moved)) return undefined;
   return drawnImageSrc({ src: svgToBase64DataUrl(moved), style: element.style }, pen);
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { arrowStep, firstInCard, focusExit, foldItems, placeCard, scrollToShow, shownRuns, takesEscape, type FoldRole } from '../src/toolbar-fold.ts';
+import { affectsStrip, arrowStep, firstInCard, focusExit, foldItems, placeCard, scrollToShow, shownRuns, takesEscape, type FoldRole } from '../src/toolbar-fold.ts';
 
 /** A strip of named controls with widths; moving one to the card takes its width off the strip. */
 function strip(items: { name: string; width: number; role?: FoldRole }[], limit: number) {
@@ -22,6 +22,14 @@ function strip(items: { name: string; width: number; role?: FoldRole }[], limit:
 }
 
 describe('folding a toolbar', () => {
+  it('ignores only batches that stay inside an adjacent panel', () => {
+    const inside = { target: { parentElement: { closest: (selector: string) => selector === '[data-fold-beside]' ? {} : null } } };
+    const control = { target: { parentElement: { closest: () => null } } };
+    assert.equal(affectsStrip([inside, inside]), false);
+    assert.equal(affectsStrip([inside, control]), true);
+    assert.equal(affectsStrip([{ target: { parentElement: null } }]), true);
+  });
+
   it('moves the more button first, then items from the end, keeping the strip order in the card', () => {
     const result = strip(
       [

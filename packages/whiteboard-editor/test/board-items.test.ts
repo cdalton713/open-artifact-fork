@@ -200,6 +200,9 @@ describe('board file items', () => {
     assert.deepEqual(plain.rows, [['Name', 'Link'], ['Ann', 'site (https://example.org/a)']]);
     assert.deepEqual(plain.heights, [40.12, 52]);
     assert.equal(plain.h, 92.12);
+    const taller = only(itemsOf([{ ...table, rowH: 72.5 }], { rowHeights: () => [40.123, 88.524] }), 't1', 'table');
+    assert.deepEqual(taller.heights, [72.5, 88.52]);
+    assert.equal(taller.h, 161.02);
     assert.equal(plain.w, plain.widths.reduce((sum, width) => sum + width, 0));
     assert.deepEqual([plain.head, plain.size, plain.align], [true, 16, 'left']);
     assert.equal('aligns' in plain, false);

@@ -7,6 +7,7 @@
  * of being drawn afresh at the new place).
  */
 
+import { drawingSpace, matrixAtCorner } from './viewport.ts';
 import { LookBudget, type LookBox, type LookOutline, type LookPoint } from './look-geometry.ts';
 import { drawnWithFillsAlone, outlineBudget, outlineLoneFills } from './look-fill-outlines.ts';
 import { MAX_LOOK_MARKS, readLookMarks, type LookMark } from './look-marks.ts';
@@ -126,7 +127,11 @@ export function readLookLayers(
   outline: number | undefined,
 ): LayeredLookDrawing | undefined {
   if (named.length === 0 || root.hasAttribute('opacity')) return undefined;
-  const side = Math.max(size[0], size[1]);
+  const frame = drawingSpace(root);
+  const origin = frame?.corner ?? [0, 0];
+  const [shiftX, shiftY] = frame?.offset ?? [0, 0];
+  const pageSize: [number, number] = frame ? [frame.page[2], frame.page[3]] : size;
+  const side = Math.max(...pageSize);
   const room = (2 * LAYER_BLEED * side) / 800;
   const outlining: LookBudget | undefined = outline === undefined || !drawnWithFillsAlone(root) ? undefined : outlineBudget();
   const layers: LookLayer[] = [];
@@ -136,7 +141,7 @@ export function readLookLayers(
     const place = group === undefined ? IDENTITY_MATRIX : parseSvgTransform(IDENTITY_MATRIX, group.getAttribute('transform') ?? '');
     const scale = place === undefined ? 0 : Math.sqrt(matrixAreaScale(place));
     if (place === undefined || !(scale >= LAYER_SCALES.least && scale <= LAYER_SCALES.most)) return undefined;
-    const read = readLookMarks(root, size, skip, cuts, { children, ...(group !== undefined && { still: group }), grown: scale });
+    const read = readLookMarks(root, pageSize, skip, cuts, { origin, children, ...(group !== undefined && { still: group }), grown: scale });
     if (read === undefined) return undefined;
     const marks = outlining === undefined || outline === undefined ? read.marks : outlineLoneFills(read.marks, outline / scale, outlining);
     count += marks.length;
@@ -146,7 +151,11 @@ export function readLookLayers(
     const share = (((box[2] - box[0]) * scale + room) * ((box[3] - box[1]) * scale + room) - room * room) / (size[0] * size[1]);
     covered += share;
     if (!(covered <= LAYER_AREA.all && share <= LAYER_AREA.one)) return undefined;
-    layers.push({ n, place, marks, box });
+    const local = matrixAtCorner(place, ...origin);
+    const positioned: SvgMatrix = shiftX || shiftY
+      ? [local[0], local[1], local[2], local[3], local[4] + shiftX, local[5] + shiftY]
+      : local;
+    layers.push({ n, place: positioned, marks, box });
   }
   return { size, layers };
 }

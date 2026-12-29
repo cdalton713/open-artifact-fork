@@ -20,6 +20,7 @@ import { uiText } from '../i18n/locale.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { isComposingKey } from '@openartifactsai/ui/keys';
+import { findKeyPending } from '../lib/composing-keys.ts';
 import { boardPages, isElementLocked } from '@openartifactsai/whiteboard-core';
 import { ArrowDown, ArrowUp, ChevronRight, ChevronDown, CaseSensitive, X } from 'lucide-react';
 import { focusBoardHome } from '../elements/embed-control.ts';
@@ -295,13 +296,14 @@ function FindBarCard({ expanded, toggle, controller, fieldRef, replacementRef, s
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     // The bar's keys are its own: none reach the board's shortcuts.
     event.stopPropagation();
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (findKeyPending(event.nativeEvent)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
     } else if (event.key === 'Enter' && event.target === replacementRef.current) {
       event.preventDefault();
-      change(false);
+      if (event.shiftKey) controller.step(-1);
+      else if (!event.repeat) change(false);
     } else if (event.key === 'Enter' && event.target === fieldRef.current) {
       event.preventDefault();
       controller.step(event.shiftKey ? -1 : 1);
@@ -322,11 +324,12 @@ function FindBarCard({ expanded, toggle, controller, fieldRef, replacementRef, s
         <ToolButton size="md" tipSide="bottom" label={uiText("Find and replace")} aria-expanded={expanded} icon={expanded ? <ChevronDown /> : <ChevronRight />} onClick={toggle} />
         <input
           ref={fieldRef}
+          enterKeyHint="go"
           type="text"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            if (!(event.nativeEvent as InputEvent).isComposing) controller.setQuery(event.target.value);
+            if (!isComposingKey(event.nativeEvent as InputEvent)) controller.setQuery(event.target.value);
           }}
           onCompositionEnd={(event) => controller.setQuery(event.currentTarget.value)}
           placeholder={FIND_IN_PAGE_LABEL}
@@ -347,7 +350,7 @@ function FindBarCard({ expanded, toggle, controller, fieldRef, replacementRef, s
         {expanded && (
           <>
             <div className="flex w-full flex-wrap items-center gap-1">
-              <input type="text" ref={replacementRef} aria-label={uiText("Replace with")} placeholder={uiText("Replace with")} value={replacement}
+              <input type="text" enterKeyHint="go" ref={replacementRef} aria-label={uiText("Replace with")} placeholder={uiText("Replace with")} value={replacement}
                 onChange={(event) => setReplacement(event.target.value)} autoComplete="off" spellCheck={false} maxLength={MAX_FIND_QUERY_CHARS}
                 className="h-7 min-w-16 flex-1 rounded-[8px] bg-chrome-field px-2 text-[14px] text-chrome-fg outline-none ring-1 ring-inset ring-chrome-line placeholder:text-chrome-muted focus-visible:ring-2 focus-visible:ring-chrome-accent pointer-coarse:h-10" />
               <ChromeButton disabled={disabled} onClick={() => change(false)}>{uiText("Replace")}</ChromeButton>

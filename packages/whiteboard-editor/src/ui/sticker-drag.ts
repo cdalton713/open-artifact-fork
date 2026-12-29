@@ -13,12 +13,14 @@
 
 import { DEFAULT_STICKER_SIZE, stickerDrawingKey, type StickerDrawing } from '@openartifactsai/whiteboard-core';
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { followPress } from '../lib/pointer-end.ts';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { READ_ONLY_MESSAGE, refuse } from '../services/announce.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
+import { usePreferences } from '../state/preferences.ts';
 import { placeSticker, whenStickerRendered } from '../tools/sticker.ts';
 import { startStickerFlight, type StickerFlight, type StickerPeel } from './sticker-peel.ts';
 
@@ -71,10 +73,6 @@ interface Drag {
 /** The pointer handlers {@link useStickerDrag} puts on the cells' container. */
 export interface StickerDragHandlers {
   onPointerDown(event: ReactPointerEvent): void;
-  onPointerMove(event: ReactPointerEvent): void;
-  onPointerUp(event: ReactPointerEvent): void;
-  onPointerCancel(event: ReactPointerEvent): void;
-  onLostPointerCapture(event: ReactPointerEvent): void;
 }
 
 /** What {@link useStickerDrag} gives the picker. */
@@ -147,19 +145,15 @@ export function useStickerDrag(panel: RefObject<HTMLElement | null>, onDropped?:
   droppedRef.current = onDropped;
   const justDroppedRef = useRef(false);
   const drag = useMemo(() => {
+    let stop: (() => void) | undefined;
     const letGo = (): void => {
+      stop?.();
       dragRef.current?.carried?.back();
       dragRef.current = undefined;
     };
-    const onEnd = (event: ReactPointerEvent): void => {
+    const onEnd = (event: PointerEvent): void => {
       const current = dragRef.current;
       if (current === undefined || current.pointer !== event.pointerId) return;
-      // The touch target's own capture passing to the cell is not an end.
-      if (event.type === 'lostpointercapture' && event.target !== current.cell) return;
-      if (event.type !== 'pointerup') {
-        letGo();
-        return;
-      }
       dragRef.current = undefined;
       const flight = current.carried;
       if (flight === undefined) return;
@@ -195,29 +189,26 @@ export function useStickerDrag(panel: RefObject<HTMLElement | null>, onDropped?:
         if (cell === null || choice === undefined) return;
         const pans = event.target.hasPointerCapture(event.pointerId);
         dragRef.current = { choice, cell, pointer: event.pointerId, x: event.clientX, y: event.clientY, pans };
-        cell.setPointerCapture(event.pointerId);
+        stop = followPress(event.nativeEvent, cell, { move, release: onEnd, cancel: letGo });
       },
-      onPointerMove(event) {
-        const current = dragRef.current;
-        if (current === undefined || current.pointer !== event.pointerId) return;
-        if (event.buttons === 0 || !current.cell.isConnected) {
-          letGo();
-          return;
-        }
-        if (current.carried === undefined) {
-          const dx = Math.abs(event.clientX - current.x);
-          const dy = Math.abs(event.clientY - current.y);
-          if (current.pans ? dx < TOUCH_DRAG_START_PX || dx < dy * TOUCH_DRAG_RATIO : Math.hypot(dx, dy) < DRAG_START_PX) return;
-          const source = current.cell.firstElementChild instanceof HTMLElement ? current.cell.firstElementChild : current.cell;
-          const artPx = source.offsetWidth || source.getBoundingClientRect().width;
-          const size = DEFAULT_STICKER_SIZE * BOARD_ART_SHARE * useCamera.getState().camera.zoom;
-          current.carried = startStickerFlight(source, artPx, size, prefersReducedMotion(), true);
-        }
-        current.carried.move(event.clientX, event.clientY);
-      },
-      onPointerUp: onEnd,
-      onPointerCancel: onEnd,
-      onLostPointerCapture: onEnd,
+    };
+    const move = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (current === undefined || current.pointer !== event.pointerId) return;
+      if (!current.cell.isConnected) {
+        letGo();
+        return;
+      }
+      if (current.carried === undefined) {
+        const dx = Math.abs(event.clientX - current.x);
+        const dy = Math.abs(event.clientY - current.y);
+        if (current.pans ? dx < TOUCH_DRAG_START_PX || dx < dy * TOUCH_DRAG_RATIO : Math.hypot(dx, dy) < DRAG_START_PX) return;
+        const source = current.cell.firstElementChild instanceof HTMLElement ? current.cell.firstElementChild : current.cell;
+        const artPx = source.offsetWidth || source.getBoundingClientRect().width;
+        const size = DEFAULT_STICKER_SIZE * BOARD_ART_SHARE * useCamera.getState().camera.zoom;
+        current.carried = startStickerFlight(source, artPx, size, prefersReducedMotion(), usePreferences.getState().stickerPeel);
+      }
+      current.carried.move(event.clientX, event.clientY);
     };
     return { handlers, letGo };
   }, [panel]);

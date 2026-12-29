@@ -26,6 +26,9 @@
  *   the board undo on the board.
  */
 
+/// <reference types="vite/client" />
+import InboxWorker from '../services/embed-inbox-worker.ts?worker&inline';
+import { connectInbox, type EmbedInbox } from '../lib/embed-inbox.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
@@ -246,7 +249,26 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
     const guard = createKeyboardGuard();
     const heartbeat = createHeartbeat();
     heartRef.current = heartbeat;
-    let port: MessagePort | null = null;
+    let port: EmbedInbox | null = null;
+    let inView = true;
+    const tellView = (): void => {
+      const message: EmbedBoardMessage = { view: { out: !inView || document.visibilityState === 'hidden' } };
+      port?.postMessage(message);
+    };
+    const visibility = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+      inView = entries.at(-1)?.isIntersecting ?? true;
+      tellView();
+    });
+    visibility?.observe(node);
+    document.addEventListener('visibilitychange', tellView);
+    const tellSelected = (selected: boolean): void => {
+      const message: EmbedBoardMessage = { update: { selected } };
+      port?.postMessage(message);
+    };
+    const unwatch = useSelection.subscribe((state, before) => {
+      const selected = state.ids.includes(id);
+      if (selected !== before.ids.includes(id)) tellSelected(selected);
+    });
     let reader: EmbedBoardReader | null = null;
     let loads = 0;
     let ended = false;
@@ -344,12 +366,19 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       focusBoardHome();
     };
 
+    const save = (data: unknown) => {
+      if (!isEmbedSaveMessage(data) || !(maybeSession()?.canEdit ?? false)) return;
+      stateRef.current = data.state;
+      embedStates.save(id, data.state);
+    };
+
     const onPortMessage = (event: MessageEvent): void => {
       if (ended) return;
       if (flood.hit()) {
         stop('flooded');
         return;
       }
+      if (isEmbedSaveMessage(event.data)) return save(event.data);
       const message = readEmbedPortMessage(event.data);
       if (message === undefined) return;
       const fresh = (age: number): boolean => guard.owner && age <= EMBED_PRESS_MAX_AGE_MS;
@@ -388,9 +417,10 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
         // Only the first offer of a load is the bootstrap's (it runs before the embed's code).
         const offered = event.ports[0];
         if (port === null && offered !== undefined) {
-          const joined = offered;
+          const joined = connectInbox(offered, () => new InboxWorker({ name: 'whiteboard-inbox' }), onPortMessage, () => stop('flooded'));
           port = joined;
-          port.onmessage = onPortMessage;
+          tellView();
+          tellSelected(useSelection.getState().ids.includes(id));
           reader = joinEmbedBoard(id, {
             send: (message) => joined.postMessage(message),
             owns: () => guard.owner,
@@ -399,9 +429,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
         }
         return;
       }
-      if (!isEmbedSaveMessage(event.data) || !(maybeSession()?.canEdit ?? false)) return;
-      stateRef.current = event.data.state;
-      embedStates.save(id, event.data.state);
+      save(event.data);
     };
 
     const onLoad = (): void => {
@@ -475,7 +503,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
             resolve(pixels);
           }
           shots.set(shot, { width, height, resolve: finish });
-          const message: EmbedBoardMessage = { shot, width, height, settle: EMBED_SHOT_SETTLE_MS };
+          const message: EmbedBoardMessage = { shot, width, height, boxWidth: node.clientWidth, boxHeight: node.clientHeight, settle: EMBED_SHOT_SETTLE_MS };
           joined.postMessage(message);
         });
       },
@@ -503,15 +531,15 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
       if (heartRef.current === heartbeat) heartRef.current = null;
       if (stopRef.current === stop) stopRef.current = null;
       unregister();
+      visibility?.disconnect();
+      document.removeEventListener('visibilitychange', tellView);
+      unwatch();
       for (const pending of [...shots.values()]) pending.resolve(null);
       reader?.leave();
       clearInterval(poll);
       clearInterval(beats);
       if (looking !== undefined) clearTimeout(looking);
-      if (port !== null) {
-        port.onmessage = null;
-        port.close();
-      }
+      port?.close();
       node.removeEventListener('load', onLoad);
       window.removeEventListener('message', onMessage);
       window.removeEventListener('blur', onWindowBlur);

@@ -7,19 +7,26 @@
  *   mouse, a drag sideways sets the width it wraps at.
  * - Shape and Section: drag out a box (Shift keeps it square); a click
  *   drops one of the default size.
- * - Table: a click drops an empty 3 × 3 table and types into its first cell.
+ * - Table: drag to size a 3 × 3 grid or click for the default size.
  *
  * Each hands the tool back to Select after placing (unless it is sticky).
  */
 
 import { uiText } from '../i18n/locale.ts';
 import {
+  COLUMN_WIDTH_LIMITS,
   MAX_ELEMENT_SIZE,
+  MAX_TABLE_ROW_HEIGHT,
   MIN_DRAG_TEXT_WIDTH,
   MIN_ELEMENT_SIZE,
+  fitTableToBox,
+  tableColumnIds,
+  tableRowIds,
+  tableTotalHeight,
   type BoardElement,
   type Box,
   type ElementId,
+  type TableElement,
   type TextElement,
 } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
@@ -40,6 +47,7 @@ import {
   createTextAt,
   currentZoom,
   ensureRoom,
+  finishPlacement,
   NOTE_TEMPLATE_SIZE,
   placeElement,
 } from './place.ts';
@@ -143,10 +151,7 @@ export function textDragWidth(fromX: number, toX: number, zoom: number): number 
 
 /** The Table tool's press. */
 export function tablePress(sample: PointerSample): Gesture | null {
-  forgetTap();
-  if (!ensureRoom()) return null;
-  const at = sample.board;
-  return placeOnRelease(() => placeElement(createTableAt(at), { label: uiText('Add table') }));
+  return drawBoxGesture(sample, 'table');
 }
 
 /**
@@ -163,20 +168,29 @@ export function drawnShapeBox(start: Point, end: Point, square: boolean, min: nu
   return { x: end.x < start.x ? start.x - w : start.x, y: end.y < start.y ? start.y - h : start.y, w, h };
 }
 
-/** Drag-to-size for shapes and sections. */
-function drawBoxGesture(sample: PointerSample, kind: 'shape' | 'container'): Gesture | null {
+/** An empty grid extends from the press, bounded by its row and column sizes. */
+export function drawnTableBox(table: TableElement, start: Point, end: Point, square: boolean): Box {
+  const cols = tableColumnIds(table).length;
+  const rows = tableRowIds(table).length;
+  const size = drawnShapeBox(start, end, square, 0);
+  const w = Math.max(cols * COLUMN_WIDTH_LIMITS.min, Math.min(size.w, cols * COLUMN_WIDTH_LIMITS.max));
+  const h = Math.max(tableTotalHeight(table), Math.min(size.h, rows * MAX_TABLE_ROW_HEIGHT));
+  return { x: start.x - (end.x < start.x ? w : 0), y: start.y - (end.y < start.y ? h : 0), w, h };
+}
+
+/** Drag-to-size for shapes, sections and tables. */
+function drawBoxGesture(sample: PointerSample, kind: 'shape' | 'container' | 'table'): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
   const start = sample.board;
   const min = kind === 'container' ? MIN_DRAG_TEXT_WIDTH : MIN_ELEMENT_SIZE;
-  const label = kind === 'container' ? uiText('Add section') : uiText('Add shape');
+  const grid = kind === 'table' ? createTableAt(start) : undefined;
+  const label = grid ? uiText('Add table') : kind === 'container' ? uiText('Add section') : uiText('Add shape');
   const make = (box: Box): BoardElement => (kind === 'container' ? createContainer(box) : createShape(useTool.getState().shapeKind, box));
   let id: ElementId | null = null;
   let key = '';
   let template: BoardElement | null = null;
-  const write = (box: Box): void => {
-    if (!template) return;
-    const next = { ...template, x: box.x, y: box.y, w: box.w, h: box.h } as BoardElement;
+  const write = (next: BoardElement): void => {
     editContent(
       (content) =>
         content.elements.some((element) => element.id === next.id)
@@ -190,28 +204,31 @@ function drawBoxGesture(sample: PointerSample, kind: 'shape' | 'container'): Ges
     move(next) {
       if (!template && !pastThreshold(sample.screen, next.screen, next.event)) return;
       scrollAtEdges();
-      const box = drawnShapeBox(start, next.board, next.event.shiftKey, min);
+      const box = grid ? drawnTableBox(grid, start, next.board, next.event.shiftKey) : drawnShapeBox(start, next.board, next.event.shiftKey, min);
       if (!template) {
-        template = make(box);
+        template = grid ?? make(box);
         id = template.id;
         key = gestureKey('draw', id);
         useSelection.getState().select([id]);
       }
-      write(box);
+      write(grid ? fitTableToBox(grid, box) : { ...template, ...box });
     },
-    up() {
+    up(end) {
+      const table = grid && pastThreshold(sample.screen, end.screen, end.event)
+        ? fitTableToBox(grid, drawnTableBox(grid, start, end.board, end.event.shiftKey))
+        : grid;
       if (!template || id === null) {
-        const element =
+        const element = table ?? (
           kind === 'container'
             ? createContainer({ x: start.x, y: start.y, w: DEFAULT_PLACE_SIZE.w, h: DEFAULT_PLACE_SIZE.h })
-            : createShapeAt(useTool.getState().shapeKind, start);
+            : createShapeAt(useTool.getState().shapeKind, start)
+        );
         placeElement(element, { label });
         return;
       }
+      if (table) write(table);
       useSelection.getState().select([id]);
-      useSelection.getState().edit({ kind: 'element', id, selectAll: true });
-      announce(addedMessage(kind));
-      useTool.getState().placed();
+      finishPlacement(table ?? template);
     },
     cancel() {
       if (id === null) return;

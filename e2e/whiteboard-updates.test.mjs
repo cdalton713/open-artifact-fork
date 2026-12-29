@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { openWhiteboard } from './lib/whiteboard.mjs';
 import { cli } from './lib/cli.mjs';
 import { boardShown, clickOn } from './lib/editor.mjs';
 import { png, until } from './lib/http.mjs';
@@ -28,35 +29,7 @@ describe('whiteboard editing across pages and layers', { skip: skipFor('whiteboa
     removeTmp();
   });
 
-  async function openBoard(t, items, ready, options = {}) {
-    const folder = tmpDir('wb-edit');
-    const file = key => path.join(folder, 'db', key + '.json');
-    const put = (key, value) => {
-      fs.mkdirSync(path.dirname(file(key)), { recursive: true });
-      fs.writeFileSync(file(key), JSON.stringify(value));
-    };
-    const get = key => JSON.parse(fs.readFileSync(file(key), 'utf8'));
-    put('board/meta', { v: 1, title: 'Design review', order: Object.keys(items) });
-    if (options.pages) put('board/pages', { pages: options.pages });
-    for (const [sequence, step] of Object.entries(options.layout ?? {})) put('layout/' + sequence, step);
-    for (const [id, item] of Object.entries(items)) put('elements/' + id, item);
-    for (const [id, contentType, bytes] of options.blobs ?? []) {
-      fs.mkdirSync(path.join(folder, '_blobs'), { recursive: true });
-      fs.writeFileSync(path.join(folder, '_blobs', id), bytes);
-      fs.writeFileSync(path.join(folder, '_blobs', id + '.json'), JSON.stringify({ name: id, contentType, bytes: bytes.length }));
-    }
-    const { url } = await run.json(['open', folder, '--type', 'whiteboard', '--json']);
-    const entry = new URL(url);
-    entry.searchParams.set('open_artifacts_bench', '1');
-    if (options.lang) entry.searchParams.set('lang', options.lang);
-    let page;
-    t.after(async () => {
-      await page?.close();
-      await run.run(['stop', folder]);
-    });
-    page = await browser.load(entry.href, { ready: boardShown(query(ready)) });
-    return { page, get, item: id => get('elements/' + id), folder, entry };
-  }
+  const openBoard = (...args) => openWhiteboard(browser, run, ...args);
 
   const note = { type: 'note', x: 10, y: 50, w: 220, h: 160, color: 'yellow', tilt: 0 };
   const grid = { type: 'table', x: 270, y: 50, head: true, color: 'white', cols: { a: { at: 1, w: 150 }, b: { at: 2, w: 190 } },
@@ -367,9 +340,9 @@ parent.postMessage({ boardEmbed: 'port', want: true }, '*', [link.port2]);
   });
 
   it('keeps an edited meeting card and applies the next numbered update just once', async t => {
-    const { page: p, folder, item, get } = await openBoard(t, {
+    const { page: p, folder, item, get, put } = await openBoard(t, {
       mine: { ...note, text: 'Outside the meeting' },
-    }, '#wb-mine', { layout: {
+    }, '#wb-mine', { meeting: true, layout: {
       1: { at: new Date().toISOString(), cover: { title: 'Launch rehearsal' },
         stops: [{ id: 'send', title: 'Release checklist', blocks: [{ form: 'flow', items: [
           { id: 'step1', text: 'Plan' }, { id: 'step2', text: 'Practice' }, { id: 'step3', text: 'Share' },
@@ -393,7 +366,7 @@ parent.postMessage({ boardEmbed: 'port', want: true }, '*', [link.port2]);
     const step = { at: new Date().toISOString(), stops: [{ id: 'send', blocks: [{ items: [
       { id: 'step1', text: 'Reset' }, { id: 'step2', text: 'Rehearse' },
     ] }] }], decided: ['Go live'] };
-    await run.json(['write-db', folder, JSON.stringify([{ op: 'set', path: 'layout/2', data: step }])]);
+    put('layout/2', step);
     assert.ok(await p.waitFor(stage('Rehearse'), 12000), 'a second update reaches the board');
     assert.ok(await until(() => order().some(key => item(key).text === 'Rehearse'), 10000));
     assert.equal(item(id).text, 'Plan agenda');
@@ -479,6 +452,25 @@ parent.postMessage({ boardEmbed: 'port', want: true }, '*', [link.port2]);
     assert.ok(await p.waitFor(query('#wb-still'), 12000));
     await p.evaluate('new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok(true))))');
     assert.deepEqual(await p.evaluate('window.entrances'), ['wb-here']);
+    assert.deepEqual(p.problems, []);
+  });
+
+  it('uses the board language for the wheel menu, its shortcut hint and named text sizes', async t => {
+    const caption = { type: 'text', size: 'huge', x: 50, y: 40, text: 'Woodcut', color: 'ink' };
+    const { page: p } = await openBoard(t, { caption }, '#wb-caption', { lang: 'zh-Hans' });
+    const zoom = query('button[aria-haspopup="menu"][aria-label^="\u7f29\u653e "]');
+    await clickOn(p, zoom);
+    const scroll = `[...document.querySelectorAll('[role^="menuitem"]')].find(row => row.textContent.includes('\u6eda\u52a8\u7f29\u653e'))`;
+    assert.ok(await p.waitFor(scroll, 4000), 'the wheel action uses the menu language');
+    assert.ok(await p.evaluate(`${scroll}.textContent.includes('\u53f3\u952e\u62d6\u52a8\u4ee5\u5e73\u79fb')`));
+    const hint = await p.evaluate(`${scroll}.getAttribute('title')`);
+    assert.match(hint, /\u6307\u9488/);
+    assert.doesNotMatch(hint, /\{1\}/);
+    await p.press('Escape');
+    assert.ok(await p.waitFor(`!${query('[role="menu"]')}`));
+    const label = await p.evaluate(`${query('#wb-caption')}.getAttribute('aria-label')`);
+    assert.match(label, /\u8d85\u5927\u6587\u672c/);
+    assert.match(label, /Woodcut/);
     assert.deepEqual(p.problems, []);
   });
 

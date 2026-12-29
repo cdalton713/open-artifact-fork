@@ -133,6 +133,19 @@ describe('gesture frames on the wire', () => {
 });
 
 describe('frameLanded', () => {
+  it('waits for a tall table to reach the height in its live preview', () => {
+    const table = {
+      id: 'trip', x: 50, y: 12, type: 'table', color: 'white', rowH: 66.5,
+      cols: { city: { at: 0, w: 135 } }, rows: { start: { at: 0, city: 'Hilo' } },
+    };
+    const frame = readGestureFrame(JSON.stringify({ elements: [table] }));
+    const preview = frame?.elements[0];
+    assert.ok(frame && preview?.type === 'table');
+    assert.equal(preview.rowH, table.rowH);
+    assert.equal(frameLanded(frame, index([{ ...preview, rowH: 42 }])), false);
+    assert.equal(frameLanded(frame, index([preview])), true);
+  });
+
   it('matches within the tolerance and ignores key order', () => {
     assert.equal(nearlySame({ a: 1, b: [1, 2] }, { b: [1.5, 2], a: 1.4 }), true);
     assert.equal(nearlySame({ a: 1 }, { a: 3 }), false);

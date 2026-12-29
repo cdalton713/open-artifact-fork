@@ -2,7 +2,7 @@
   "slug": "whiteboard",
   "name": "Whiteboard",
   "title": "Whiteboard (shared board)",
-  "description": "A shared, infinite whiteboard kept as small JSON documents: sticky notes, shapes, sections, text, arrows, crayon, marker and watercolor strokes with pressure and tilt, layered illustrations with lettering and people, tables with votes, timers, linked previews and interactive embeds. Use the floating toolbar to add or remove bullets and numbering. Find and replace text across pages. Each tab remembers its open page and view on reload. By default, pinching over the toolbar zooms just the board, even in comment mode. Use the drawing tools to mark up, recolor or erase a single layer. Collaborate with others and the agent through comments, live cursors and requests.",
+  "description": "A shared, infinite whiteboard kept as small JSON documents: sticky notes, shapes, sections, text, arrows, crayon, marker and watercolor strokes with pressure and tilt, layered illustrations with lettering and people, tables with adjustable row height and votes, timers, live page previews and interactive embeds. Paste to replace a selection or crop a photo from its center. Use the floating toolbar to add or remove bullets and numbering. Find and replace text across pages. Each tab remembers its open page and view on reload. By default, pinching over the toolbar zooms just the board, even in comment mode. Use the drawing tools to mark up, recolor or erase a single layer. Collaborate with others and the agent through comments, live cursors and requests.",
   "summary": "A shared whiteboard for brainstorms, diagrams, retros and planning.",
   "artifactTitle": "Untitled board",
   "category": "Collaboration",

@@ -2,6 +2,7 @@
  * Keep each feature in the figure's local coordinates. That lets a drawing
  * resize as one layer, with the same line weight as its surroundings. */
 import { wbGeom } from '@openartifactsai/wasm-wb-geom';
+import { fabricPaint, hangingCloth } from './fabric.ts';
 import { shortHash } from './refill.ts';
 import { shiftLch } from './look-color.ts';
 import type { FigureGesture, FigurePoint as Point, PersonLayer } from './people.ts';
@@ -44,11 +45,16 @@ function dress(person: PersonLayer) {
   const cut = person.hair ?? (woman ? pick(['bob', 'wavy', 'long', 'bun', 'curly'], 15) : pick(['crop', 'short', 'coily', 'curly'], 15));
   const hair = age >= 72 ? '#D3CFC6' : age >= 59 ? '#827C7A' : pick(['#422B28', '#2D2427', '#63352B', '#211F26', '#8A4930'], 18);
   const outfit = person.wear ?? pick(['tee', 'sweater', 'shirt', 'jacket'], 3);
-  const top = person.top ?? pick(pigments, 10);
-  const bottom = person.bottom ?? (outfit === 'scrubs' || outfit === 'suit' ? top : pick(trousers, 12));
+  const chosen = person.top ?? pick(pigments, 10);
+  const tailored = ['suit', 'coat', 'jacket', 'dress'].includes(outfit);
+  const shirt = fabricPaint({ color: chosen, kind: 'garment', tailored }, skin, 0);
+  const top = shirt.fill;
+  const pants = person.bottom ?? (outfit === 'scrubs' || outfit === 'suit' ? chosen : pick(trousers, 12));
+  const bottom = fabricPaint({ color: pants, kind: 'garment', trousers: true }, skin, 0).fill;
+  const tie = fabricPaint({ kind: 'tie', color: '#9B3935' }, skin, 1).fill;
   const build = (woman ? 0.94 : 1.02) + ((seed >>> 24) % 10) / 100;
   return {
-    skin, cut, hair, outfit, top, bottom, woman, age, build,
+    skin, cut, hair, outfit, top, bottom, woman, age, build, tie, trim: shirt.trim,
     shoes: pick([ink, '#553C34', '#F5E8CF'], 5),
     glasses: seed % 5 === 1 || (age > 58 && seed % 3 === 0),
     beard: !woman && seed % 6 === 0,
@@ -158,7 +164,7 @@ function body(p: PersonLayer, rig: Pose, suit: Costume, heading: number, back: b
     if (coat) {
       clothing += path(`M-43 -38 L${seam - 48} 238 Q${seam} 249 ${seam + 48} 238 L44 -36Z`, white) +
         path(`M-45 -39 L-96 13 L-68 24 L-82 44 L${seam} 156 L86 38 L67 20 L87 6 L45 -39 L${seam} 126Z`, darken(top));
-      if (outfit === 'suit') clothing += path(`M-18 -22L-8 4L${seam - 12} 88L${seam} 113L${seam + 13} 88L8 4L18 -22Z`, '#9B3935');
+      if (outfit === 'suit') clothing += path(`M-18 -22L-8 4L${seam - 12} 88L${seam} 113L${seam + 13} 88L8 4L18 -22Z`, suit.tie);
       clothing += detail(`M${seam} 157V${h + 10} M-110 172l44 8 M76 180l36 -8`, ink, 3) + dot(seam + 12, 201, 5, ink);
     } else if (outfit === 'shirt') {
       clothing += path(`M-52 -43L-76 27L-5 0L68 25L51 -43Z`, white);
@@ -174,6 +180,7 @@ function body(p: PersonLayer, rig: Pose, suit: Costume, heading: number, back: b
       if (outfit === 'dress') clothing += path('M-113 158Q0 181 113 158L112 180Q0 204 -112 180Z', darken(top));
     }
   } else clothing += detail(`M-90 17Q0 -9 90 17 M0 4V${h - 9}`, darken(top), 4);
+  if (suit.trim) clothing += detail(`M-${flare - 3} ${h - 5}Q0 ${h + 24} ${flare - 3} ${h - 5}`, suit.trim, 6);
   const neck = path('M-36 -115L-41 -48Q-78 -28 -44 -12Q0 37 46 -15Q70 -35 41 -48L35 -115Z', skin) +
     path('M-35 -95L34 -95L36 -51Q-8 -20 -38 -44Z', suit.cheek, ' stroke="none"');
   return at(rig.chest, clothing + neck, ` rotate(${whole(p.lean * 19.5)}) scale(${real(1 - side * 0.29)} 1)`);
@@ -341,6 +348,30 @@ function accessory(item: string, position: Point): string {
   return at(position, shape);
 }
 
+function headwear(p: PersonLayer, rig: Pose, suit: Costume, back: boolean) {
+  let rear = '', front = '';
+  for (const item of p.accessories ?? []) {
+    const paint = fabricPaint(item, suit.skin, 1);
+    const { fill, cloth } = paint;
+    if (hangingCloth(item) && cloth) {
+      const drop = item.kind === 'hood' ? 178 : 116 + 2 * Math.min(92, Math.max(0, item.tail ?? 38));
+      const hood = `M-85 8C-88 -150 84 -156 86 -2Q93 96 113 ${drop}Q15 ${drop + 23} -119 ${drop - 25}Q-75 80 -85 8Z`;
+      const drape = path(hood, cloth) + detail(`M-63 40Q-61 106 -81 ${drop - 21} M72 69L87 ${drop - 22}`, darken(cloth), 5);
+      if (back) front += at(rig.head, drape);
+      else rear += at(rig.head, drape);
+    }
+    if (item.kind === 'hood' || item.kind === 'wrap') {
+      if (!back) front += at(rig.head, path('M-80 19C-110 -146 116 -135 83 19Q25 -71 -80 19Z', fill));
+      if (item.knot) front += at(rig.head, dot(-78, 0, 22, fill, 18));
+    } else if (item.kind === 'scarf') {
+      front += at(rig.chest, path('M-63 -62Q-2 -31 63 -66L69 -35Q33 -13 8 -16L-17 128L-63 116L-30 -21L-78 -33Z', fill));
+    } else if (item.kind === 'tie' && !back) {
+      front += at(rig.chest, path('M-15 -17H17L5 4L17 92L0 108L-17 92L-5 4Z', fill));
+    }
+  }
+  return { rear, front };
+}
+
 /** Paint far limbs behind the body unless the pose brings them forward.
  * The foreground is a complete transform so it can be moved independently. */
 export function illustratePerson(p: PersonLayer, pen: number): { back: string; front: string } {
@@ -370,7 +401,8 @@ export function illustratePerson(p: PersonLayer, pen: number): { back: string; f
     const where = item === 'phone' && grip[1] < -850 ? move(grip, 0, 52) : grip;
     props += accessory(item, where);
   }
-  const torso = far + body(p, rig, suit, yaw, back) + portrait(p, rig, suit, yaw, back);
+  const hats = headwear(p, rig, suit, back);
+  const torso = far + body(p, rig, suit, yaw, back) + hats.rear + portrait(p, rig, suit, yaw, back) + hats.front;
   const held = arms + props + hands;
   const wrap = (content: string): string => content === '' ? '' :
     `<g transform="translate(${real(p.floor[0])} ${real(p.floor[1])}) scale(${real(p.tall / 1000)})" fill-opacity="1" stroke="${pen ? ink : 'none'}" stroke-width="${pen ? whole(Math.min(11, pen * 780 / p.tall)) : 0}" stroke-linecap="round" stroke-linejoin="round">${content}</g>`;

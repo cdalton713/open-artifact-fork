@@ -3,7 +3,7 @@
  * at, how big a painting gets, and the cache key that names one.
  */
 
-import { isPaintedLook, type ColorScheme, type DrawingLook, type PaintedLook } from '@openartifactsai/whiteboard-core';
+import { BRUSH_REVISION, isPaintedLook, type ColorScheme, type DrawingLook, type PaintedLook } from '@openartifactsai/whiteboard-core';
 
 /** Looks that are painted as pixels. */
 export type RasterLook = PaintedLook;
@@ -45,7 +45,7 @@ function hashText(text: string): string {
 
 /** A short name of a drawing's source (its hash and length). */
 export function drawingSourceId(src: string): string {
-  return `${hashText(src)}.${src.length.toString(36)}`;
+  return `${BRUSH_REVISION}.${hashText(src)}.${src.length.toString(36)}`;
 }
 
 /** What the cache keys of one source's paintings in a look and scheme start with, whatever their size. */

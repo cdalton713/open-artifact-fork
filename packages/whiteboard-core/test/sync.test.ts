@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyJsonMergePatch } from '../src/json.ts';
-import type { Board, BoardContent, NoteElement } from '../src/schema.ts';
+import { encodeReplaySamples } from '../src/stroke-replay.ts';
+import { documentSha256 } from '../src/sync/doc-hash.ts';
+import type { Board, BoardContent, DrawingStroke, NoteElement } from '../src/schema.ts';
 import {
   ACKNOWLEDGED_WRITE_GRACE_MS,
   LIVE_CACHE_WRITE_DELAY_MS,
@@ -249,6 +251,36 @@ describe('live board sync', () => {
     assert.deepEqual(table?.type === 'table' && table.fills, stored?.fills);
   });
 
+  it('repairs a missing edit summary only after the stored image loses it', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="pane"><rect width="100" height="100"/></g></svg>';
+    const src = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+    const { transport, timers, doc } = await open({
+      'board/meta': { v: 1, title: 'Board', order: ['art'] },
+      'board/inks': { colors: {} },
+      'elements/art': { type: 'image', x: 0, y: 0, w: 100, h: 100, src },
+    });
+    const stroke: DrawingStroke = {
+      tool: 'line', style: 'watercolor', size: 1, color: 'ink', unit: 0.25, zoom: 1, seed: 9,
+      points: encodeReplaySamples([[8, 5, 0.5, 0, 0, 0], [40, 35, 0.5, 16, 0, 0]]),
+    };
+    const image = doc.content().elements[0];
+    assert.ok(image?.type === 'image');
+    doc.setContent({ ...doc.content(), elements: [{ ...image, brushed: { a00000000000: stroke } }] });
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 50);
+    const { edits, ...withoutSummary } = transport.docs.get('elements/art')!;
+    assert.ok(edits);
+    const batches = transport.batches.length;
+    await timers.advance(4000);
+    assert.deepEqual(transport.batches.slice(batches), []);
+
+    transport.remote({ 'elements/art': withoutSummary });
+    await timers.advance(4000);
+    assert.deepEqual(transport.batches.slice(batches).flat(), [
+      { op: 'update', path: 'elements/art', patch: { edits }, ifMatch: documentSha256(withoutSummary) },
+    ]);
+    assert.deepEqual(transport.docs.get('elements/art')?.edits, edits);
+  });
+
   it('keeps a drawing style set by someone else while the drawing moves', async () => {
     const src = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`;
     const drawingDoc = { type: 'image', x: 0, y: 0, w: 100, h: 100, src };
@@ -472,7 +504,13 @@ describe('saved copy', () => {
     assert.equal(doc.getSnapshot().loadState, 'live');
     // The note was changed on both sides: its words are joined.
     assert.equal(textOf(doc, 'n1'), 'a\nmine');
+    // The local version is safe on disk before the two versions are compacted.
+    assert.equal(transport.docs.get('elements/n1')?.text, 'a');
+    const record = transport.docs.get('elements/n1')!;
+    assert.deepEqual(Object.entries(record).find(([key]) => key.startsWith('late_'))?.[1], ['mine', 'saved']);
+    await timers.advance(16000);
     assert.equal(transport.docs.get('elements/n1')?.text, 'a\nmine');
+    assert.equal(Object.keys(transport.docs.get('elements/n1')!).some(key => key.startsWith('late_')), false);
     assert.equal(doc.getSnapshot().status, 'ready');
   });
 

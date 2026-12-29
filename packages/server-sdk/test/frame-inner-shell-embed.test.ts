@@ -124,6 +124,23 @@ describe('an embedded page’s inner shell', () => {
     assert.equal(inputs().length, 2, 'too long');
   });
 
+  it('lets a local card ask for a height without opening an embed channel', async () => {
+    const query = { open_artifacts_card_fit: '1' };
+    const card = await innerShell({}, { outer: true, query });
+    card.page({ __frame_connect: true });
+    await turns();
+    assert.equal(init(card).measureCard, true);
+    assert.equal(init(card).embed, undefined);
+    card.page({ __frame_embed_size: true, height: 190 });
+    card.page({ __frame_embed_size: true, height: -5 });
+    card.page({ __frame_embed_emit: true, data: 'private' });
+    assert.deepEqual(card.toOuter.filter(message => message.openArtifacts === 'embed_size').map(message => message.height), [190]);
+    assert.ok(!card.toOuter.some(message => message.openArtifacts === 'embed_emit'));
+    const read = await innerShell({}, { outer: true, query: { ...query, open_artifacts_card: 'read' } });
+    read.page({ __frame_embed_size: true, height: 210 });
+    assert.ok(!read.toOuter.some(message => message.openArtifacts === 'embed_size'));
+  });
+
   it('passes the page’s height and messages up, checked', async () => {
     const shell = await innerShell({}, { outer: true, query: EMBEDDED });
     shell.page({ __frame_embed_size: true, height: 320.5 });

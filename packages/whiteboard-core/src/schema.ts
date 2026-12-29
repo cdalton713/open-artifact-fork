@@ -600,6 +600,8 @@ export interface DrawingStroke {
   points: string;
   pen?: true;
   spares?: true;
+  /** SVG coordinates of the origin used when the samples were recorded. */
+  from?: string;
   behind?: string;
   joins?: string;
   layer?: string;
@@ -650,6 +652,8 @@ export const EMBED_BOARD_ACCESS: readonly EmbedBoardAccess[] = ['read', 'change'
 export interface HtmlElement extends ElementBase, BoxGeometry {
   type: 'html';
   html: string;
+  /** Identifies the pasted source through edits. This marker grants no access. */
+  pasted?: string;
   /** Shared state the embed saved (`boardEmbed.save`), JSON text. */
   state?: string;
   /** Whether the embed's script sees the board (`read`) and may also change it (`change`). */
@@ -728,6 +732,8 @@ export interface TableElement extends ElementBase, Authorship, TextStyle {
   y: number;
   cols: Record<string, TableColumn>;
   rows: Record<string, TableRow>;
+  /** Minimum height of every row, in board units. */
+  rowH?: number;
   /** The first row is a bold header. */
   head: boolean;
   /** Header fill. */

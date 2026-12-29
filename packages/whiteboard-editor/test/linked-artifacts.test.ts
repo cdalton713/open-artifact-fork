@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { linkCardSize, normalizeElement, type LinkElement } from '@openartifactsai/whiteboard-core';
-import { cardSource } from '../src/services/linked-artifacts.ts';
+import { cardSource, linkFaceFor } from '../src/services/linked-artifacts.ts';
 
 const origin = 'http://localhost:9000';
 const host = { origin, artifactId: 'art_9876543210' };
@@ -10,6 +10,33 @@ const link: LinkElement = {
   type: 'link', id: 'link1', x: 3, y: 4, href: 'open-artifacts://artifact/art_1234567890',
   preview: { editable: true, w: 570, h: 390 },
 };
+
+it('retains a saved kind until metadata arrives and keeps the local title', () => {
+  const card = { ...link, kind: 'slides' as const, title: 'Draft' };
+  assert.equal(linkFaceFor(card).kind, 'slides');
+  for (const reply of [{}, { type: null }, { type: 'other' }]) {
+    const view = linkFaceFor(card, reply);
+    assert.equal('kind' in view, false);
+    assert.equal(view.title, 'Draft');
+  }
+  assert.equal(linkFaceFor(card, { type: 'motion' }).kind, 'motion');
+  assert.equal(linkFaceFor(card, { type: 'docs' }).kind, 'doc');
+  assert.equal(linkFaceFor(card, { title: 'Revised' }).title, 'Revised');
+  assert.equal(card.kind, 'slides');
+  assert.equal(card.title, 'Draft');
+});
+
+it('requests a page height only on a local card the viewer may resize', () => {
+  const page = { title: 'Chart', type: 'page' };
+  const asked = (origin: string, mayEdit: boolean, fit: boolean) => {
+    const view = cardSource(link, page, { origin }, mayEdit, false, fit)!;
+    return new URL(view.url).searchParams.get('open_artifacts_card_fit');
+  };
+  assert.equal(asked(origin, true, true), '1');
+  assert.equal(asked(origin, true, false), null);
+  assert.equal(asked(origin, false, true), null);
+  assert.equal(asked('https://example.org', true, true), null);
+});
 
 it('only displays a frame for a different known artifact on the same host', () => {
   assert.equal(cardSource(link, info, null, true, false), undefined);

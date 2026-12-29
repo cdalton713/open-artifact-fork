@@ -4,7 +4,8 @@
  * draws the box being dragged.
  */
 
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { followPress } from '../lib/pointer-end.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { useInteraction } from '../selection/store.ts';
 import { useCamera } from '../state/camera.ts';
@@ -13,8 +14,8 @@ import { useSelection } from '../state/selection.ts';
 import { useZoomTool } from '../state/zoom-tool.ts';
 import { ZOOM_SHEET_ATTRIBUTE, sheetDown, sheetLost, sheetMove, sheetUp, zoomToolDragBox, type SheetPointer } from '../services/zoom-tool.ts';
 
-function pointerOf(event: ReactPointerEvent<HTMLDivElement>): SheetPointer {
-  const { left, top } = event.currentTarget.getBoundingClientRect();
+function pointerOf(event: PointerEvent, sheet: HTMLElement): SheetPointer {
+  const { left, top } = sheet.getBoundingClientRect();
   return { pointerId: event.pointerId, at: { x: event.clientX - left, y: event.clientY - top }, altKey: event.altKey };
 }
 
@@ -22,6 +23,8 @@ function pointerOf(event: ReactPointerEvent<HTMLDivElement>): SheetPointer {
 const takesPress = (event: ReactPointerEvent): boolean => event.button === 0 && !event.ctrlKey && event.pointerType !== 'touch';
 
 export function ZoomSheet(): ReactNode {
+  const stop = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => stop.current?.(), []);
   const held = useZoomTool((state) => state.held);
   const out = useZoomTool((state) => state.out);
   const drag = useZoomTool((state) => state.drag);
@@ -44,12 +47,19 @@ export function ZoomSheet(): ReactNode {
       onPointerDown={(event) => {
         event.preventDefault();
         if (!takesPress(event)) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        sheetDown(pointerOf(event));
+        stop.current?.();
+        const sheet = event.currentTarget;
+        sheetDown(pointerOf(event.nativeEvent, sheet));
+        stop.current = followPress(event.nativeEvent, sheet, {
+          captureOnly: true,
+          move: next => sheetMove(pointerOf(next, sheet), true),
+          release: up => sheetUp(pointerOf(up, sheet)),
+          cancel: last => sheetLost(last.pointerId),
+        });
       }}
-      onPointerMove={(event) => sheetMove(pointerOf(event), (event.buttons & 1) !== 0)}
-      onPointerUp={(event) => sheetUp(pointerOf(event))}
-      onLostPointerCapture={(event) => sheetLost(event.pointerId)}
+      onPointerMove={event => {
+        if (useZoomTool.getState().out !== event.altKey) useZoomTool.setState({ out: event.altKey });
+      }}
     >
       {box && corner ? <div className="wb-zoom-box" style={{ left: corner.x, top: corner.y, width: box.w * camera.zoom, height: box.h * camera.zoom }} /> : null}
     </div>

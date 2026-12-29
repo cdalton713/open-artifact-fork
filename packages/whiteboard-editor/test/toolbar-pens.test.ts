@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { DEFAULT_STICKER_SIZE, TEXT_SIZE_STYLES, type BoardElement, type ImageElement, type ShapeElement } from '@openartifactsai/whiteboard-core';
-import { SHAPE_MENU_KINDS, TOOL_SHORTCUTS, gridStep, shownShapeKind } from '../src/lib/tools.ts';
+import { SHAPE_MENU_KINDS, TOOL_SHORTCUTS, gridStep, verticalChoice, shownShapeKind } from '../src/lib/tools.ts';
 import { DEFAULT_PEN_PREFS, penPrefsText, readPenPrefs, withOwnInk } from '../src/lib/pen-prefs.ts';
 import { DEFAULT_INK_LABEL, inkSwatches } from '../src/lib/color-rows.ts';
 import { arrowInkOptions, removedInkMessage } from '../src/lib/draw-tray.ts';
@@ -193,4 +193,17 @@ describe('tools dragged off the tool bar', () => {
     assert.equal(draggedToolOf('pen'), undefined);
     assert.equal(draggedToolOf(undefined), undefined);
   });
+});
+
+it('follows rendered rows of different lengths in the shape picker', () => {
+  const boxes = [
+    { start: 4, top: 9 }, { start: 58, top: 9 }, { start: 113, top: 9.1 },
+    { start: 7, top: 66 }, { start: 90, top: 66 },
+    { start: 5, top: 124 }, { start: 56, top: 124 }, { start: 107, top: 124 },
+  ];
+  assert.equal(verticalChoice(boxes, 1, 'ArrowDown'), 4);
+  assert.equal(verticalChoice(boxes, 5, 'ArrowUp'), 3);
+  assert.equal(verticalChoice(boxes, 0, 'ArrowUp'), undefined);
+  assert.equal(verticalChoice(boxes, 2, 'ArrowDown'), 4);
+  assert.equal(verticalChoice(boxes, 4, 'ArrowDown'), 7);
 });

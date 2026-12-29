@@ -176,6 +176,19 @@ function makeClientId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const pageDepartures = new WeakMap<Window, () => boolean>();
+
+function pageIsLeaving(page: Window): () => boolean {
+  const existing = pageDepartures.get(page);
+  if (existing) return existing;
+  let leaving = false;
+  const read = () => leaving;
+  page.addEventListener('pagehide', () => { leaving = true; }, true);
+  page.addEventListener('pageshow', () => { leaving = false; }, true);
+  pageDepartures.set(page, read);
+  return read;
+}
+
 /**
  * Creates the provider. Capabilities are built lazily on first `use()` and the
  * session (`GET _api/session`) is fetched once and shared.
@@ -215,8 +228,8 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
   };
 
   /** POSTs a JSON body and reads the JSON answer. */
-  const post = <T>(path: string, body: unknown): Promise<T> =>
-    json<T>(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const post = <T>(path: string, body: unknown, keepalive = false): Promise<T> =>
+    json<T>(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), ...(keepalive && { keepalive }) });
 
   /* ---- one shared event stream, fanned out per event name ---- */
   type Listener<N extends ServerEventName> = (payload: ServerEvents[N]) => void;
@@ -248,8 +261,16 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
    * after it had been open, file listeners hear an empty `resync` event and
    * compare the listing with what they hold.
    */
+  const connectionListeners = new Set<(online: boolean) => void>();
+  let online = false;
+  const connected = (next: boolean): void => {
+    if (online === next) return;
+    online = next;
+    for (const notify of connectionListeners) notify(next);
+  };
   let streamed = false;
   const streamOpened = (): void => {
+    connected(true);
     if (streamed) dispatch('files', { changes: {}, resync: true });
     streamed = true;
   };
@@ -266,6 +287,7 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
     source.onopen = streamOpened;
     // An EventSource retries by itself, but gives up (CLOSED) on a refusal.
     source.onerror = () => {
+      if (source === fallback) connected(false);
       void checkAccess().then((ended) => {
         if (ended || source.readyState !== EventSource.CLOSED || fallback !== source) return;
         fallback = null;
@@ -352,7 +374,9 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
       if (message.event) dispatch(message.event, message.data as ServerEvents[ServerEventName]);
     };
     ws.onclose = () => {
-      if (socket === ws) socket = null;
+      if (socket !== ws) return;
+      socket = null;
+      connected(false);
       if (accessEnded) return;
       if (!opened) return useEventSource();
       // Reconnect as an EventSource would, unless access ended.
@@ -367,7 +391,13 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
   }
 
   let session: Promise<SessionResponse> | null = null;
-  const getSession = (): Promise<SessionResponse> => (session ??= json<SessionResponse>(API.session));
+  let leavingBoard = (): boolean => false;
+  const getSession = (): Promise<SessionResponse> => (session ??= json<SessionResponse>(API.session).then((info) => {
+    if (info.artifact?.type === 'whiteboard' && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      leavingBoard = pageIsLeaving(window);
+    }
+    return info;
+  }));
 
   const builders: { [K in CapabilityName]: () => Promise<CapabilityMap[K] | null> } = {
     async artifact() {
@@ -462,18 +492,20 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
         self: async () => client,
         presence: async (patch) => {
           const body: PresenceRequest = { client, patch };
-          await json<{ ok: true }>(API.presence, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          });
+          await post(API.presence, body, leavingBoard());
         },
         peers: async () => (await json<PeersResponse>(API.peers)).peers,
         participants: async () => (await json<ParticipantsResponse>(API.participants)).participants,
         onPeers: (listener: (peers: Peer[]) => void) => subscribe('peers', listener),
+        onConnection(listener) {
+          listener(online);
+          connectionListeners.add(listener);
+          connect();
+          return () => { connectionListeners.delete(listener); };
+        },
         emit: async (topic, data) => {
           const body: RoomEmitRequest = { client, topic, data };
-          await post<{ ok: true }>(API.roomEmit, body);
+          await post(API.roomEmit, body, leavingBoard());
         },
         onMessage: (listener: (message: RoomMessage) => void) => subscribe('room', listener),
       };

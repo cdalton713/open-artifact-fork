@@ -9,10 +9,11 @@
  * only when the look draws it.
  */
 
+import { drawingSpace } from './viewport.ts';
 import { isLetterShape } from './lettering.ts';
 import { parseRgbaColor } from '../theme.ts';
 import { boxesOverlap, outlineFromPolyline, outlinesBox, polylineSpan, type LookBox, type LookOutline, type LookPoint } from './look-geometry.ts';
-import { flattenSvgShape, IDENTITY_MATRIX, isSimilarityMatrix, parseSvgTransform, type SvgMatrix } from './svg-geometry.ts';
+import { flattenSvgShape, IDENTITY_MATRIX, isSimilarityMatrix, parseSvgTransform, SVG_PATH_ARG_COUNTS, svgPointsList, type SvgMatrix } from './svg-geometry.ts';
 import { createSvgElement, XmlElement } from './xml.ts';
 
 /** The pen's own color (`currentColor`) in a {@link LookPaint}. */
@@ -124,6 +125,104 @@ const SHAPE_GEOMETRY: Readonly<Record<string, readonly string[]>> = {
   ellipse: ['cx', 'cy', 'rx', 'ry'],
 };
 
+const numberOrVerb = /[A-Za-z]|-?(?:[0-9]*\.[0-9]+|[0-9]+\.?)/g;
+
+/** Stop at the last complete set of parameters of a broken command. */
+export function completePath(text: string): string {
+  if (/[0-9.][Ee]/.test(text)) return text;
+  let verb = '', count = 0, keep = 0;
+  const broken = (): boolean => {
+    if (!verb) return false;
+    const width = SVG_PATH_ARG_COUNTS[verb];
+    if (width === undefined) return true;
+    return width === 0 ? count > 0 : count === 0 || count % width !== 0;
+  };
+  const finish = (): string => verb === 'A' ? text : text.slice(0, keep);
+  for (const token of text.matchAll(numberOrVerb)) {
+    const part = token[0];
+    if (/^[a-z]$/i.test(part)) {
+      if (broken()) return finish();
+      verb = part.toUpperCase();
+      count = 0;
+      keep = token.index + Number(verb === 'Z');
+    } else if (++count % SVG_PATH_ARG_COUNTS[verb] === 0) keep = token.index + part.length;
+  }
+  return broken() ? finish() : text;
+}
+
+export function geometryForPaint(element: XmlElement): XmlElement {
+  const kind = element.localName;
+  let result = element;
+  for (const name of SHAPE_GEOMETRY[kind] ?? []) {
+    const raw = element.getAttribute(name);
+    if (raw === null || name === 'rx' || name === 'ry') continue;
+    let value = raw;
+    if (name === 'd') value = completePath(raw);
+    else if (name === 'points') value = svgPointsList(raw);
+    else {
+      const list = raw.split(/[, \t\n\r\f]+/);
+      if (list.length > 1 && list.every((part) => /^-?[.0-9]+$/.test(part))) value = '0';
+    }
+    if (value === raw) continue;
+    if (result === element) {
+      result = new XmlElement(element.name, element.namespaceURI);
+      for (const attr of element.attributes) result.attributes.push({ ...attr });
+    }
+    result.setAttribute(name, value);
+  }
+  return result;
+}
+
+function traceablePath(text: string): boolean {
+  const compact = text.trimStart();
+  if (compact[0]?.toLowerCase() !== 'm') return false;
+  let command = '', index = 0, previous = '';
+  for (const match of compact.matchAll(/[A-Za-z]|,|-?(?:\d*\.\d+|\d+)|[^\s]/g)) {
+    const token = match[0];
+    if (token === ',') {
+      if (previous !== 'number') return false;
+      previous = 'comma';
+    } else if (Object.hasOwn(SVG_PATH_ARG_COUNTS, token.toUpperCase())) {
+      if (previous === 'comma') return false;
+      command = token.toUpperCase();
+      index = 0;
+      previous = 'command';
+    } else {
+      if (!isDecimal(token, true)) return false;
+      const bit = command === 'A' && [3, 4].includes(index % 7);
+      if (bit && token !== '0' && token !== '1') return false;
+      previous = 'number';
+      index++;
+    }
+  }
+  return previous !== 'comma';
+}
+
+const dimensions: Readonly<Record<string, readonly string[]>> = { rect: ['width', 'height'], circle: ['r'], ellipse: ['rx', 'ry'] };
+
+export function geometryStatus(element: XmlElement): 'trace' | 'skip' | 'keep' {
+  const tag = element.localName;
+  if (tag === 'path') {
+    const path = element.getAttribute('d');
+    if (path === null) return 'keep';
+    if (!path.trim()) return 'skip';
+    return traceablePath(path) ? 'trace' : 'keep';
+  }
+  if (tag === 'polyline' || tag === 'polygon') {
+    const points = (element.getAttribute('points') ?? '').trim();
+    if (!points) return 'skip';
+    const fields = points.split(/\s*,\s*|\s+|(?=-)/);
+    return fields.every((n, i) => isDecimal(n, true) || (!n && i === fields.length - 1)) ? 'trace' : 'keep';
+  }
+  const needed = dimensions[tag] ?? [];
+  for (const name of SHAPE_GEOMETRY[tag] ?? []) {
+    const value = element.getAttribute(name);
+    if (value === null && !needed.includes(name)) continue;
+    if (value === null || !isDecimal(value, needed.includes(name) || !name.startsWith('r'))) return 'keep';
+  }
+  return needed.some(name => Number(element.getAttribute(name)) <= 0) ? 'skip' : 'trace';
+}
+
 /** What a part inherits from the groups around it. */
 interface Inheritance {
   figure?: boolean;
@@ -187,6 +286,10 @@ function dotMark([x, y]: LookPoint, radius: number, paint: LookPaint, cut: boole
  * makes curves finer, for a part that will be shown enlarged.
  */
 function shapeMarks(element: XmlElement, inherited: Inheritance, unit: number, detail: number): LookMark[] | undefined {
+  element = geometryForPaint(element);
+  const status = geometryStatus(element);
+  if (status === 'skip') return [];
+  if (status === 'keep') return undefined;
   const said = inherited.said;
   const polylines = flattenSvgShape(element, inherited.at, detail);
   if (polylines === undefined) return undefined;
@@ -254,6 +357,7 @@ export interface LookMarksPart {
   still?: XmlElement;
   /** How much larger the part is shown than drawn: lines and curves are measured against the drawing's larger side over it. */
   grown?: number;
+  origin?: readonly [number, number];
 }
 
 /** A drawing read as marks, with its viewBox size. */
@@ -263,7 +367,7 @@ export interface LookDrawing {
 }
 
 /**
- * Reads a drawing (a `0 0 W H` viewBox) as marks, back to front. Parts in
+ * Reads a drawing as marks, back to front. Parts in
  * `skip` and parts that cannot be redrawn come through kept as drawn; so
  * does a translucent group whose parts overlap in different colors (drawn
  * one by one they would show through each other). `cuts` are the parts
@@ -316,6 +420,8 @@ export function readLookMarks(root: XmlElement, size: [number, number], skip: Re
     marks.length = start;
     keep(element, inherited);
   };
-  visit(root, { said: {}, opacity: 1, cut: false, at: IDENTITY_MATRIX });
+  const [left, top] = part.origin ?? drawingSpace(root)?.view ?? [0, 0];
+  const at: SvgMatrix = left || top ? [1, 0, 0, 1, -left, -top] : IDENTITY_MATRIX;
+  visit(root, { said: {}, opacity: 1, cut: false, at });
   return marks.length > MAX_LOOK_MARKS ? undefined : { size, marks };
 }

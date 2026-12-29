@@ -125,10 +125,10 @@ function pictureBox(marks: readonly PaintMark[], size: readonly [number, number]
 const anyShare = (plane: Float32Array | undefined, size: number): plane is Float32Array => plane !== undefined && plane.subarray(0, size).some((value) => value > 0.02);
 
 /** Paints one layer into its picture: `size` and `scale` are its own measure and pixels per unit, `sides` where its paint stops. */
-function paintPicture(marks: readonly PaintMark[], size: readonly [number, number], sides: readonly [number, number, number, number], medium: Medium, scale: number, coarse: number, dark: boolean): LayerPicture | undefined {
+function paintPicture(marks: readonly PaintMark[], size: readonly [number, number], sides: readonly [number, number, number, number], medium: Medium, scale: number, coarse: number, dark: boolean, render: typeof paintSurface): LayerPicture | undefined {
   const box = pictureBox(marks, size, medium, scale);
   if (box === undefined) return undefined;
-  const context = paintSurface(marks, { size, scale, coarse, sides, ...box }, medium, dark, true);
+  const context = render(marks, { size, scale, coarse, sides, ...box }, medium, dark, true);
   const under = context.under!;
   const pixels = box.wide * box.tall;
   const rgba = new Uint8ClampedArray(pixels * 4);
@@ -299,15 +299,18 @@ function readyLayers(layers: readonly PaintLayer[], size: readonly [number, numb
  * `undefined` when it cannot be: then, if every layer is only turned,
  * scaled evenly and moved, its marks can be painted flat where they lie.
  */
-export function paintLayers(layers: readonly PaintLayer[], size: readonly [number, number], look: PaintedLook, px: number, dark: boolean): Painting | undefined {
+export function paintLayers(
+  layers: readonly PaintLayer[], size: readonly [number, number], look: PaintedLook, px: number, dark: boolean,
+  render = paintSurface, viewport?: readonly [number, number, number, number],
+): Painting | undefined {
   const ready = readyLayers(layers, size);
   if (ready === undefined) return undefined;
   const medium = PAINT_MEDIA[look];
-  const { scale, wide, tall, part } = paintFrame(size, px);
+  const { scale, wide, tall, part } = paintFrame(size, px, viewport);
   const surface = blankSurface(wide, tall);
   for (const { marks, place, box, grown, coarse } of ready) {
     const own: [number, number] = [(size[0] * coarse) / grown, (size[1] * coarse) / grown];
-    const picture = paintPicture(marks, own, paintSides(place, box, size), medium, scale * grown, coarse, dark);
+    const picture = paintPicture(marks, own, paintSides(place, box, size), medium, scale * grown, coarse, dark, render);
     if (picture === undefined) return undefined;
     const [a, b, c, d, e, f] = place;
     const shown: SvgMatrix = [a / grown, b / grown, c / grown, d / grown, e * scale + part.x, f * scale + part.y];

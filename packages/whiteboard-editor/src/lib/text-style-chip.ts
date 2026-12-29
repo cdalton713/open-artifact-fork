@@ -13,7 +13,7 @@ export const TEXT_FACE_NAME = 'Sans';
 
 /** A named text size's name ("Extra large" for the title size). */
 export function textSizeName(size: TextSize): string {
-  return size === 'title' ? uiText('Extra large') : TEXT_SIZE_STYLES[size].label;
+  return uiText(size === 'title' ? 'Extra large' : TEXT_SIZE_STYLES[size].label);
 }
 
 /** What the text style button shows: a name, and the pixel size beside it when there is one. */

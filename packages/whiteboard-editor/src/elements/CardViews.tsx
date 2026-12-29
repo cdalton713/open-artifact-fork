@@ -31,6 +31,7 @@ import {
   PAGE_CARD_TOP_LEVEL,
   TABLE_CELL_PADDING,
   boardPageAnchorId,
+  pageAtAddress,
   boardPages,
   linkCardSize,
   pageAncestors,
@@ -75,7 +76,7 @@ import { announce } from '../services/announce.ts';
 import { timerActionWords } from '../lib/timer-words.ts';
 import { isBoardAlone } from '../state/alone.ts';
 import { flushTableCell, pasteTableCells, tableEditorHint, typeTableCell } from '../services/table-edits.ts';
-import { linkedKind, useLinkInfo } from '../services/linked-artifacts.ts';
+import { linkFaceFor, useLinkInfo } from '../services/linked-artifacts.ts';
 import { ArtifactFrame } from './ArtifactFrame.tsx';
 import { maybeSession } from '../services/session.ts';
 import { updateElements, useBoard } from '../state/board.ts';
@@ -127,11 +128,12 @@ export const LinkView = memo(function LinkView({ element }: { element: LinkEleme
  * ("Page" at the top level), and, for a page card, a picture of what is on
  * it. Opens the page. Faded once the page is deleted.
  */
-const PageLinkView = memo(function PageLinkView({ element, page }: { element: LinkElement; page: PageId }) {
+const PageLinkView = memo(function PageLinkView({ element, page: token }: { element: LinkElement; page: PageId }) {
   const item = useItemProps(element);
   const scheme = useColorScheme();
   const content = useBoard((state) => state.whole.content);
   const pages = boardPages(content);
+  const page = pageAtAddress(token, pages) ?? token;
   const listed = pages.find((each) => each.id === page);
   const card = element.look === 'page';
   const picture = useMemo(() => (!card || listed === undefined ? [] : pagePicture(pageContent(content, page).elements, scheme)), [card, content, page, scheme, listed]);
@@ -193,8 +195,8 @@ const LinkCardView = memo(function LinkCardView({ element }: { element: LinkElem
   const anchored = boardLinkElement(element.href);
   const linked = useBoard((state) => (anchored === undefined ? undefined : state.byId.get(anchored)));
   const info = useLinkInfo(element.href);
-  const kind = info ? linkedKind(info.type) ?? element.kind : element.kind;
-  const display = info ? { ...element, title: info.title || element.title, ...(kind ? { kind } : {}) } : element;
+  const display = linkFaceFor(element, info);
+  const { kind } = display;
   const { title, subtitle, gone } = linkCardFace(display, anchored === undefined || linked === undefined ? EMPTY_BY_ID : new Map([[anchored, linked]]), thisBoardId());
   const Icon = anchored !== undefined ? LocateFixed : ((kind !== undefined ? LINK_ICONS[kind] : undefined) ?? AppWindow);
   const Go = anchored !== undefined ? ArrowRight : ArrowUpRight;
@@ -251,7 +253,7 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
   const scheme = useColorScheme();
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'cell');
-  const ref = useMeasureNode<HTMLDivElement>(element.id, 'table', `${JSON.stringify(element.rows)}|${JSON.stringify(element.cols)}|${element.size ?? ''}|${editing?.row ?? ''}`);
+  const ref = useMeasureNode<HTMLDivElement>(element.id, 'table', `${JSON.stringify(element.rows)}|${JSON.stringify(element.cols)}|${element.size ?? ''}|${element.rowH ?? ''}|${editing?.row ?? ''}`);
   const columns = tableColumnIds(element);
   const rows = tableRowIds(element);
   const head = tableHeadColors(element, scheme);
@@ -294,7 +296,7 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
             {rows.map((row, index) => {
               const isHead = element.head && index === 0;
               return (
-                <tr key={row} className={isHead ? 'wb-table-head' : undefined}>
+                <tr key={row} className={isHead ? 'wb-table-head' : undefined} style={{ height: element.rowH }}>
                   {columns.map((col, colIndex) => {
                     const text = tableCellValue(element, row, col);
                     const Cell = isHead ? 'th' : 'td';
@@ -317,6 +319,7 @@ export const TableView = memo(function TableView({ element }: { element: TableEl
                         {cellEditing ? (
                           <TextEditor
                             target={cellEditing}
+                            style={{ minHeight: `max(1lh, ${(element.rowH ?? 0) - 2 * TABLE_CELL_PADDING.padY - 1}px)` }}
                             value={text}
                             onChange={(next) => typeTableCell(element.id, row, col, next)}
                             onEnd={() => flushTableCell({ id: element.id, row, col })}

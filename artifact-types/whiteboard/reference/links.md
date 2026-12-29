@@ -6,8 +6,11 @@ board) from what is on a board.
 **Link back.** Anything you make from or for something on a board, even another board, keeps a link
 back to the board in it, and on the board you add `{"type": "link", "x", "y", "href", "title", "kind"}`,
 a card 320×56, next to that thing (for the whole board, under its title) and covering nothing. `href` is
-the new artifact's address (`open-artifacts://artifact/<id>` under a host) or an `http(s)` URL; `kind` is whiteboard,
-design, design-system, slides, doc, dashboard, motion or web. Supply a fallback `title`. A connected host can show the current title for a local artifact. Each artifact gets one card, by its own item: never a second one for an artifact that has a card. Making
+the new artifact's address (`open-artifacts://artifact/<id>` under a host) or an `http(s)` URL.
+Supply a `title` for the card to use when the host cannot resolve the destination. The optional `kind`
+can be `whiteboard`, `design`, `design-system`, `slides`, `doc`, `sheet`, `dashboard`, `motion` or `web`.
+A resolved local artifact supplies its current title and type. Leave `kind` out if you are unsure.
+Each artifact gets one card, by its own item: never a second one for an artifact that has a card. Making
 several, put each card by the item it belongs to, never stacked together or listed somewhere else, so people find
 each one where they would look for it. A link card is wider than a block: move things to make
 room for its 320×56, never resize them. What you make with no such address (a file, another folder) gets no card:

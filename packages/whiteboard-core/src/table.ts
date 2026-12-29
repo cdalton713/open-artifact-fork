@@ -17,6 +17,7 @@ import {
   HEX_COLOR_PATTERN,
   NOTE_COLORS,
   TEXT_ALIGNMENTS,
+  type BoardElement,
   type FillColor,
   type HexColor,
   type NoteColor,
@@ -30,11 +31,13 @@ import {
   type TextAlign,
   textStyleForSize,
 } from './schema.ts';
+import type { Box } from './geometry.ts';
 
 /** Most cells one table holds, and most bytes of its JSON. */
 export const TABLE_LIMITS = { cells: 3000, bytes: 194_560 } as const;
 /** Most row or column keys read from one table. */
 export const MAX_TABLE_KEYS = 4 * TABLE_LIMITS.cells;
+export const MAX_TABLE_ROW_HEIGHT = 800;
 /** Column width bounds; `fresh` is a new column, `fitMin`/`fitMax` bound auto widths. */
 export const COLUMN_WIDTH_LIMITS = { min: 48, max: 800, fresh: 160, fitMin: 96, fitMax: 280 } as const;
 /** Cell padding and line height. */
@@ -45,7 +48,7 @@ export const TABLE_KEY_PATTERN = /^[^\u0000-\u001f\u007f]{1,64}$/;
 export const FALLBACK_GLYPH_WIDTH_EM = 0.6;
 
 /** The table fields these helpers read and write. */
-export type TableData = Pick<TableElement, 'cols' | 'rows'> & { size?: BoardTextSize };
+export type TableData = Pick<TableElement, 'cols' | 'rows' | 'rowH' | 'size'>;
 /** Which axis of a table. */
 export type TableAxis = 'rows' | 'cols';
 /** One cell edit: `[rowId, columnId, text]`. */
@@ -155,16 +158,19 @@ export function exceedsTableCellLimit(rows: number, columns: number): boolean {
 /* Widths                                                                     */
 /* -------------------------------------------------------------------------- */
 
-/** Widths of ASCII 32–126 in hundredths of an em (a neutral sans-serif). */
-const ASCII_GLYPH_WIDTHS = [
-  25, 30, 53, 65, 57, 104, 76, 30, 43, 43, 53, 66, 30, 41, 30, 40, 62, 52, 61, 60, 65, 60, 60, 59, 60, 60, 30, 30, 66, 66, 66, 60, 89, 79, 69, 81, 76, 66, 63,
-  83, 79, 30, 58, 74, 60, 99, 81, 87, 64, 87, 73, 64, 65, 74, 79, 112, 74, 72, 68, 43, 37, 43, 66, 52, 51, 58, 66, 59, 65, 61, 49, 65, 63, 28, 28, 62, 28, 92,
-  63, 62, 66, 65, 46, 54, 49, 61, 61, 87, 65, 62, 53, 43, 32, 43, 66,
-];
-const EXTRA_GLYPH_WIDTHS: Readonly<Record<string, number>> = {
-  Æ: 117, æ: 95, Œ: 111, œ: 101, Ø: 87, ø: 62, Đ: 86, đ: 67, Ł: 70, Þ: 66, þ: 66, ð: 62, ß: 70,
-  '—': 101, '…': 103, '→': 86, '←': 86, '€': 66, '£': 66, '¥': 66, '×': 66, '½': 91, '™': 66, '‰': 147, '§': 65, '©': 66, '®': 66,
+/** Approximate advances of table glyphs, in hundredths of an em. */
+const GLYPHS_BY_WIDTH: Readonly<Record<number, string>> = {
+  28: "ijl", 29: " ", 30: "I", 31: "!',.:;", 32: "|", 42: "/\\", 44: "()[]{}", 46: "-1r", 49: "ft", 51: "`",
+  53: "_z", 54: "\"s", 57: "*", 58: "?Ja", 59: "c", 60: "7L", 61: "$euv", 62: "koy\u00f0\u00f8", 63: "35689Fhn",
+  64: "PS", 65: "#+02<=>T^dgqx~\u00a3\u00a5\u00a7\u00d7\u0111\u20ac", 66: "Ebp\u00de\u00fe", 67: "\u00ae\u2122",
+  68: "4Z", 69: "B", 70: "\u00df\u0141", 72: "Y", 73: "R", 74: "KX", 75: "U", 76: "D", 77: "&", 79: "AHV",
+  81: "CN\u00a9", 83: "G", 86: "\u0110\u2190\u2192", 87: "OQw\u00d8", 91: "@\u00bd", 92: "m", 95: "\u00e6",
+  99: "M", 101: "\u0153\u2014\u2026", 105: "%", 111: "\u0152", 112: "W", 117: "\u00c6", 148: "\u2030",
 };
+const GLYPH_WIDTHS = new Map<string, number>();
+for (const [width, chars] of Object.entries(GLYPHS_BY_WIDTH)) {
+  for (const char of chars) GLYPH_WIDTHS.set(char, Number(width));
+}
 
 /** Estimated width of a text in em, or 0 when no glyph is known (CJK, emoji). */
 export function estimateTextWidthEm(text: string): number {
@@ -172,7 +178,7 @@ export function estimateTextWidthEm(text: string): number {
   let known = false;
   for (const char of text) {
     const base = char >= 'À' && char <= 'ɏ' ? char.normalize('NFD').charAt(0) : char;
-    const glyph = ASCII_GLYPH_WIDTHS[base.charCodeAt(0) - 32] ?? EXTRA_GLYPH_WIDTHS[base];
+    const glyph = GLYPH_WIDTHS.get(base);
     known ||= glyph !== undefined;
     width += (glyph ?? 100 * FALLBACK_GLYPH_WIDTH_EM * char.length) / 100;
   }
@@ -192,17 +198,17 @@ export const CELL_LIST_MARKER_PATTERN = /^(?:[-•*]|\d{1,3}\.)[  ]/;
 
 /** Indent of list items in a cell, in em. */
 function listIndentEm(text: string): number {
-  return text.split('\n').reduce((indent, line) => Math.max(indent, 0.62 * ((CELL_LIST_MARKER_PATTERN.exec(line)?.[0].length ?? 2) - 2) + 0.5), 1.5);
+  return text.split('\n').reduce((indent, line) => Math.max(indent, 0.65 * ((CELL_LIST_MARKER_PATTERN.exec(line)?.[0].length ?? 2) - 2) + 0.6), 1.5);
 }
 
 /** Text with Markdown links replaced by their labels. */
 export function stripMarkdownLinks(text: string): string {
-  return text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+  return text.replace(/\[([^\[\]]*)\]\([^\(\)]*\)/g, '$1');
 }
 
-/** Text without inline markers (`*`, `` ` ``, `\`). */
+/** Cell text without its inline formatting markers. */
 export function stripInlineMarkers(text: string): string {
-  return text.replace(/[*`\\]/g, '');
+  return text.replace(/<\/?u>|~~|[*`\\]/g, '');
 }
 
 const columnPlainTextCache = new WeakMap<object, Map<string, string[]>>();
@@ -247,9 +253,16 @@ export function suggestedColumnWidth(table: TableData, columnId: string): number
   return clampColumnWidth((COLUMN_WIDTH_GUIDE.perLetter * longestColumnPiece(table, columnId, /\s+/) + COLUMN_WIDTH_GUIDE.pad) * scale);
 }
 
-/** Width that fits the column's longest unbreakable word (bounded by `fitMax`). */
+/** Sizes beyond the presets allow proportionally wider automatic columns. */
+function maxFitWidth(table: TableData): number {
+  const scale = tableFontSize(table) / TEXT_SIZE_STYLES.huge.px;
+  return clampColumnWidth(COLUMN_WIDTH_LIMITS.fitMax * Math.max(1, scale));
+}
+
+/** Width that fits the column's longest unbreakable word. */
 function columnWordFitWidth(table: TableData, columnId: string): number {
   const fontSize = tableFontSize(table);
+  const widest = maxFitWidth(table);
   const padding = 2 * TABLE_CELL_PADDING.padX + 2;
   const cache = cacheFor(wordFitWidthCache, table.rows);
   const cacheKey = `${columnId} ${fontSize}`;
@@ -257,8 +270,8 @@ function columnWordFitWidth(table: TableData, columnId: string): number {
   if (cached !== undefined) return cached;
   let width = 0;
   const consider = (wordEm: number, indentEm: number): void => {
-    if (Math.ceil(wordEm * fontSize) + padding <= COLUMN_WIDTH_LIMITS.fitMax) {
-      width = Math.max(width, Math.min(COLUMN_WIDTH_LIMITS.fitMax, Math.ceil((wordEm + indentEm) * fontSize) + padding));
+    if (Math.ceil(wordEm * fontSize) + padding <= widest) {
+      width = Math.max(width, Math.min(widest, Math.ceil((wordEm + indentEm) * fontSize) + padding));
     }
   };
   for (const text of columnPlainTexts(table, columnId)) {
@@ -294,7 +307,7 @@ export function columnWidth(table: TableData, columnId: string): number {
       columnWordFitWidth(table, columnId),
       Math.round(
         Math.min(
-          COLUMN_WIDTH_LIMITS.fitMax,
+          maxFitWidth(table),
           Math.max(COLUMN_WIDTH_LIMITS.fitMin, longestLine * tableFontSize(table) * FALLBACK_GLYPH_WIDTH_EM + 2 * TABLE_CELL_PADDING.padX + 2),
         ),
       ),
@@ -319,7 +332,7 @@ export function fitColumnWidth(table: TableData, columnId: string): number {
   const longestWord = longestColumnPiece(table, columnId, /\s+/);
   return Math.max(
     columnWordFitWidth(table, columnId),
-    Math.min(COLUMN_WIDTH_LIMITS.fitMax, Math.ceil(longestWord * tableFontSize(table) * FALLBACK_GLYPH_WIDTH_EM) + 2 * TABLE_CELL_PADDING.padX + 2),
+    Math.min(maxFitWidth(table), Math.ceil(longestWord * tableFontSize(table) * FALLBACK_GLYPH_WIDTH_EM) + 2 * TABLE_CELL_PADDING.padX + 2),
   );
 }
 
@@ -329,7 +342,7 @@ export function columnMinWidth(table: TableData, columnId: string, current?: num
 }
 
 /** Row heights from the estimated number of wrapped lines in each cell. */
-export function tableRowHeights(table: TableData): number[] {
+function heightsAtContentSize(table: TableData): number[] {
   const fontSize = tableFontSize(table);
   const widths = tableColumnIds(table).map((columnId) => columnWidth(table, columnId));
   return tableCellGrid(table).map((row) => {
@@ -350,6 +363,28 @@ export function tableRowHeights(table: TableData): number[] {
     });
     return Math.ceil(lineCounts.reduce((max, count) => Math.max(max, count), 1) * fontSize * TABLE_CELL_PADDING.line + 2 * TABLE_CELL_PADDING.padY) + 1;
   });
+}
+
+/** The rows grow to fit their words, even with a minimum set. */
+export function tableRowHeights(table: TableData): number[] {
+  return heightsAtContentSize(table).map((height) => Math.max(height, table.rowH ?? 0));
+}
+
+/** Share the available height evenly after reserving the space needed by taller rows. */
+export function resizeTableHeight(
+  table: TableElement,
+  height: number,
+  natural: readonly number[] = heightsAtContentSize(table),
+): { table: TableElement; h: number } {
+  const { rowH: _old, ...next } = table;
+  const flexible = [...natural].sort((a, b) => a - b);
+  const shortest = flexible[0] ?? 0;
+  let remaining = height;
+  while (flexible.length && flexible.at(-1)! > remaining / flexible.length) remaining -= flexible.pop()!;
+  const share = flexible.length ? remaining / flexible.length : 0;
+  const rowH = share > shortest + 0.5 ? Math.min(MAX_TABLE_ROW_HEIGHT, Math.round(100 * share) / 100) : 0;
+  const h = natural.reduce((sum, value) => sum + Math.max(rowH, value), 0);
+  return { table: rowH ? { ...next, rowH } : next, h };
 }
 
 /** The table's total height. */
@@ -403,9 +438,9 @@ function tintColorMap(raw: unknown, keep: (key: string) => boolean): Record<stri
  * and alignments (`""` included), whether or not the column exists.
  */
 export function normalizeTable(
-  raw: { cols?: unknown; rows?: unknown; fills?: unknown; heat?: unknown; head?: unknown; aligns?: unknown },
+  raw: { cols?: unknown; rows?: unknown; rowH?: unknown; fills?: unknown; heat?: unknown; head?: unknown; aligns?: unknown },
   cellText: (text: string) => string,
-): Pick<TableElement, 'cols' | 'rows' | 'fills' | 'heat' | 'aligns'> {
+): Pick<TableElement, 'cols' | 'rows' | 'rowH' | 'fills' | 'heat' | 'aligns'> {
   const entriesOf = (record: unknown, limit: number): [string, Record<string, unknown>][] => {
     const entries = Object.fromEntries(
       (isRecord(record) ? Object.entries(record) : []).filter((entry): entry is [string, Record<string, unknown>] => isTableKey(entry[0]) && isRecord(entry[1])),
@@ -463,9 +498,11 @@ export function normalizeTable(
       const align = value === '' ? '' : TEXT_ALIGNMENTS.find((known) => known === value);
       return align !== undefined && isTableKey(key) ? [[key, align]] : [];
     });
+  const height = toFiniteNumber(raw.rowH);
   return {
     cols: sortedEntriesObject(normalizedCols),
     rows: sortedEntriesObject(normalizedRows),
+    ...(height !== undefined && height > 0 && { rowH: Math.min(height, MAX_TABLE_ROW_HEIGHT) }),
     ...(fills.length > 0 ? { fills: sortedEntriesObject(fills) } : {}),
     ...(heatCols !== undefined || heatRows !== undefined ? { heat } : {}),
     ...(aligns.length > 0 ? { aligns: sortedEntriesObject(aligns) } : {}),
@@ -687,6 +724,13 @@ export function scaleTableWidth<T extends TableData>(table: T, width: number, re
   };
 }
 
+/** Size columns first so wrapped text reserves enough space for each row. */
+export function fitTableToBox(table: TableElement, box: Box): TableElement {
+  const wide = scaleTableWidth(table, box.w);
+  const { table: fitted } = resizeTableHeight(wide, box.h);
+  return { ...fitted, x: box.x, y: box.y };
+}
+
 /**
  * Undo/redo of a table edit applied over current content: takes the
  * incoming rows, columns, fills and heat maps but keeps column widths that
@@ -694,12 +738,13 @@ export function scaleTableWidth<T extends TableData>(table: T, width: number, re
  * the incoming table still has as in `base` takes the local alignment; the
  * table's own alignment is the local one when it changed since `base`.
  */
-export function mergeTableEdit<T extends { type: string }>(current: T, incoming: { type: string }, base?: { type: string }): T {
+export function mergeTableEdit<T extends BoardElement>(current: T, incoming: BoardElement, base?: BoardElement): T {
   if (current.type !== 'table' || incoming.type !== 'table') return current;
-  const local = current as unknown as TableElement;
-  const remote = incoming as TableElement;
-  const baseTable = base?.type === 'table' ? (base as TableElement) : undefined;
+  const local: TableElement = current;
+  const remote = incoming;
+  const baseTable = base?.type === 'table' ? base : undefined;
   if (
+    local.rowH === remote.rowH &&
     local.cols === remote.cols &&
     local.rows === remote.rows &&
     local.fills === remote.fills &&
@@ -718,8 +763,9 @@ export function mergeTableEdit<T extends { type: string }>(current: T, incoming:
       baseTable !== undefined && tableColumnAlign(baseTable, key) === tableColumnAlign(remote, key) ? (tableColumnAlign(local, key) ?? '') : align,
     );
   const textAlign = baseTable !== undefined && baseTable.textAlign !== local.textAlign ? local.textAlign : remote.textAlign;
-  const merged = { ...current, cols, rows: remote.rows, fills: remote.fills, heat: remote.heat, aligns, textAlign };
-  for (const field of ['fills', 'heat', 'aligns', 'textAlign'] as const) if (merged[field] === undefined) Reflect.deleteProperty(merged, field);
+  const rowH = baseTable && baseTable.rowH !== local.rowH ? local.rowH : remote.rowH;
+  const merged = { ...current, cols, rows: remote.rows, rowH, fills: remote.fills, heat: remote.heat, aligns, textAlign };
+  for (const field of ['rowH', 'fills', 'heat', 'aligns', 'textAlign'] as const) if (merged[field] === undefined) Reflect.deleteProperty(merged, field);
   return merged;
 }
 
@@ -733,7 +779,7 @@ export function mergeTableEdit<T extends { type: string }>(current: T, incoming:
  * the same number of cells and some first cell is not empty (or
  * `firstColumnMayBeBlank`).
  */
-export function parseTsvGrid(text: string, firstColumnMayBeBlank = false): string[][] | undefined {
+export function parseTsvGrid(text: string, firstColumnMayBeBlank = false, quoted = true): string[][] | undefined {
   if (!text.includes('\t')) return undefined;
   const normalized = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
   const rows: string[][] = [[]];
@@ -751,7 +797,7 @@ export function parseTsvGrid(text: string, firstColumnMayBeBlank = false): strin
         index++;
       } else if (char === '"') inQuotes = false;
       else cell += char;
-    } else if (char === '"' && cell === '') inQuotes = true;
+    } else if (quoted && char === '"' && cell === '') inQuotes = true;
     else if (char === '\t') endCell();
     else if (char === '\n') {
       endCell();

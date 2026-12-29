@@ -7,7 +7,7 @@
  * the Exact crop fields.
  */
 
-import { DEFAULT_IMAGE_CROP, isElementLocked, type Board, type ElementId, type ImageCrop, type ImageElement } from '@openartifactsai/whiteboard-core';
+import { DEFAULT_IMAGE_CROP, savedImageCrop, supportsImageCrop, isElementLocked, type Board, type ElementId, type ImageCrop, type ImageElement } from '@openartifactsai/whiteboard-core';
 import { CROP_FIELD_WORDS, cropMoves, cropSideTo, cropZoomTo, type CropSide } from '../lib/crop-fields.ts';
 import { cropEndMessage, framingIn, framingWithoutCrop, type ImageFraming } from '../selection/crop-guard.ts';
 import { cropFrameOnBoard, naturalImageSize, writeImageFrame } from '../selection/transform.ts';
@@ -92,7 +92,7 @@ export function dropCropAfterChange(id: ElementId, previous: Board): void {
 /** The picture's frame size, its picture's natural size and its crop, when it can be cropped here. */
 function cropOn(id: ElementId): { image: ImageElement; frame: { w: number; h: number }; natural: { w: number; h: number }; crop: ImageCrop } | undefined {
   const image = pictureOf(id);
-  if (!image || isElementLocked(image)) return undefined;
+  if (!image || !supportsImageCrop(image) || isElementLocked(image)) return undefined;
   const frame = { w: image.w, h: image.h };
   return { image, frame, natural: naturalImageSize(id, frame), crop: image.crop ?? DEFAULT_IMAGE_CROP };
 }
@@ -102,7 +102,7 @@ export function setCropSide(id: ElementId, side: CropSide, percent: number): boo
   const on = cropOn(id);
   if (!on) return false;
   const next = cropSideTo(on.frame, on.natural, on.crop, side, percent);
-  return writeImageFrame(id, cropFrameOnBoard(on.image, next.frame), next.crop, gestureKey('crop-fields', id));
+  return writeImageFrame(id, cropFrameOnBoard(on.image, next.frame), savedImageCrop(next.frame, on.natural, next.crop), gestureKey('crop-fields', id));
 }
 
 /** Zooms the picture to `percent` inside its frame (from the Exact crop fields). */
@@ -110,7 +110,7 @@ export function setCropZoom(id: ElementId, percent: number): boolean {
   const on = cropOn(id);
   if (!on) return false;
   const next = cropZoomTo(on.frame, on.natural, on.crop, percent);
-  return writeImageFrame(id, { x: on.image.x, y: on.image.y, w: on.image.w, h: on.image.h }, next, gestureKey('crop-fields', id));
+  return writeImageFrame(id, { x: on.image.x, y: on.image.y, w: on.image.w, h: on.image.h }, savedImageCrop(on.frame, on.natural, next), gestureKey('crop-fields', id));
 }
 
 /** Whether the picture being cropped spills past its frame (the arrow keys then move it). */

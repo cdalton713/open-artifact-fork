@@ -69,8 +69,10 @@ export function startPresence(): () => void {
 
   // This page's keys.
   own.send({ user: session.viewer.id, ...viewKeys(), selection: useSelection.getState().ids.slice(0, MAX_PEER_SELECTION), pointer: null });
+  let away = false;
   let lastPointer: string | null = null;
   const sendPointer = (): void => {
+    if (away || document.visibilityState === 'hidden') return;
     const point = pointerOnBoard();
     const value = point ? roundPoint(point) : null;
     const key = JSON.stringify(value);
@@ -110,10 +112,25 @@ export function startPresence(): () => void {
       own.send({ pointer: null });
     }
   };
+  const life = new AbortController();
+  window.addEventListener('pagehide', () => {
+    away = true;
+    lastPointer = null;
+    own.send({ pointer: null });
+    own.flush();
+  }, { signal: life.signal });
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    away = false;
+    own.send(viewKeys());
+    sendPointer();
+    own.flush();
+  }, { signal: life.signal });
   document.addEventListener('visibilitychange', onVisibility);
 
   return () => {
     stopped = true;
+    life.abort();
     offCamera();
     offPage();
     offSelection();

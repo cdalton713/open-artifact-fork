@@ -13,6 +13,8 @@ export interface LayerPreview {
   next: SvgMatrix;
   /** The drawing with only this layer, for its shadow. */
   alone: string | undefined;
+  /** Preview the composition in place when a layer carries erasures or ink. */
+  composite?: string;
 }
 
 export const useLayerPreview = create<{ preview: LayerPreview | null }>(() => ({ preview: null }));

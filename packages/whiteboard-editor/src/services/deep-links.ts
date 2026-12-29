@@ -13,7 +13,7 @@
  * only ring the element they go to: see `link-card.ts`.)
  */
 
-import { boardPageAnchorId, boardPages, elementAnchorId, groupAnchorId, type ElementId, type PageId } from '@openartifactsai/whiteboard-core';
+import { boardPageAnchorId, boardPages, pageAtAddress, elementAnchorId, groupAnchorId, type ElementId, type PageId } from '@openartifactsai/whiteboard-core';
 import type { ChromeCommand } from '@openartifactsai/runtime';
 import { startPartReport } from '@openartifactsai/editor-kit/part-report';
 import { describeElement } from '../elements/describe.ts';
@@ -65,7 +65,7 @@ export function placeThere(hash: string): boolean | null {
   const group = groupAnchorId(hash);
   if (group !== undefined) return whole.content.elements.some((each) => each.groups?.includes(group) === true);
   const page = boardPageAnchorId(hash);
-  return page === undefined ? null : boardPages(whole.content).some((each) => each.id === page);
+  return page === undefined ? null : pageAtAddress(page, boardPages(whole.content)) !== undefined;
 }
 
 /** Starts following links to elements (see the module comment); returns a function that stops. */

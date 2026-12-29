@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { svgToBase64DataUrl, type Board, type BoardElement, type ImageElement } from '@openartifactsai/whiteboard-core';
+import { askScopeSnapshot } from '../src/collab/ask-snapshot.ts';
 import { viewContextItem } from '../src/collab/view-context.ts';
 import { describeArrowEnd, describeElement } from '../src/elements/describe.ts';
 import { setImageAlt } from '../src/services/actions.ts';
@@ -48,7 +49,14 @@ describe('alt text in descriptions', () => {
 
   it('labels a selected picture for the agent by its own alt text only', () => {
     assert.equal(viewContextItem({ ...photo, alt: 'Floor plan' }).label, 'Floor plan');
-    assert.equal(viewContextItem(drawing).label, '');
+    assert.deepEqual(viewContextItem(drawing), { id: drawing.id, kind: 'image' });
+    assert.deepEqual(viewContextItem({ ...drawing, alt: '' }), { id: drawing.id, kind: 'image' });
+  });
+
+  it('keeps unlabelled images in the selection summary sent with a request', () => {
+    const items = [{ ...photo, alt: 'Floor plan' }, drawing].map((image) => ({ ...viewContextItem(image) }));
+    const summary = askScopeSnapshot({ kind: 'selection', ids: [photo.id, drawing.id], items });
+    assert.deepEqual(summary?.items, [{ id: photo.id, kind: 'image', label: 'Floor plan' }, { id: drawing.id, kind: 'image' }]);
   });
 });
 

@@ -355,7 +355,7 @@ function tableItem(element: TableElement, box: Box, rowHeights: readonly number[
   const columns = tableColumnIds(element);
   const rows = tableRowIds(element);
   const widths = columns.map((columnId) => columnWidth(element, columnId));
-  const heights = rowHeights.map(toHundredths);
+  const heights = rowHeights.map((height) => toHundredths(Math.max(element.rowH ?? 0, height)));
   const total = (sizes: readonly number[]): number => toHundredths(sizes.reduce((sum, size) => sum + size, 0));
   const paints = tableCellPaints(element, FILE_SCHEME);
   const tinted = rows.some((rowId) => columns.some((columnId) => paints[rowId]?.[columnId] !== undefined));

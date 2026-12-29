@@ -13,6 +13,7 @@
 import { uiText } from '../i18n/locale.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isApplePlatform } from '../lib/tools.ts';
+import { roomOffer } from '../lib/room-offer.ts';
 import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { useBoard } from '../state/board.ts';
@@ -68,6 +69,7 @@ function TipScene({ scene, name, mac, rest }: { scene: TipSceneKey; name: string
 }
 
 interface EmptyBoardTipProps {
+  button: boolean;
   touch: boolean;
   name: string;
   slash: boolean;
@@ -80,7 +82,7 @@ interface EmptyBoardTipProps {
 }
 
 /** One tip: shows, plays its scene, and fades once gone. */
-function EmptyBoardTip({ touch, name, slash, chance, gone, onUp, onShown }: EmptyBoardTipProps) {
+function EmptyBoardTip({ button, touch, name, slash, chance, gone, onUp, onShown }: EmptyBoardTipProps) {
   const [up, setUp] = useState(false);
   useEffect(() => {
     setUp(true);
@@ -88,7 +90,8 @@ function EmptyBoardTip({ touch, name, slash, chance, gone, onUp, onShown }: Empt
   }, [onUp]);
   const mac = isApplePlatform();
   const reduced = useMediaQuery(REDUCED_MOTION);
-  const tips = emptyBoardTips({ touch, name, mac, slash, embeds: true });
+  const options = { button, touch, name, mac, slash, embeds: true };
+  const tips = emptyBoardTips(options);
   const [picked] = useState(() => pickTip(tips, chance));
   // The same tip while it still applies (its words may follow the agent's name).
   const current = tips.find((tip) => tip.scene === picked?.scene);
@@ -106,6 +109,7 @@ function EmptyBoardTip({ touch, name, slash, chance, gone, onUp, onShown }: Empt
     };
   }, [applies, onShown]);
   const [goneAtMount] = useState(gone);
+  if (!button && !applies) return null;
   const { words, keys } = current ?? picked ?? { words: '' };
   const [before = '', after = ''] = words.split('{}');
   return (
@@ -124,7 +128,7 @@ function EmptyBoardTip({ touch, name, slash, chance, gone, onUp, onShown }: Empt
           {after}
         </p>
       </div>
-      <p className="sr-only">{startedLine({ touch, name, mac })}</p>
+      <p className="sr-only">{startedLine(options, words)}</p>
     </>
   );
 }
@@ -195,7 +199,8 @@ interface EmptyBoardStateProps {
 
 /** The tip while the agent can be asked, or the working line while it works. */
 function EmptyBoardState({ fresh, begun, gone, chance, onUp, onShown, starters }: EmptyBoardStateProps) {
-  const available = useAgent((state) => state.available);
+  const ask = useAgent((state) => state.available) && (maybeSession()?.canAsk ?? false);
+  const [available, setAvailable] = useState(false);
   const phase = useTurn((state) => state.turn.phase);
   const name = useAgent((state) => state.name);
   // The agent claiming ground (a request in hand) ends the tip.
@@ -204,6 +209,23 @@ function EmptyBoardState({ fresh, begun, gone, chance, onUp, onShown, starters }
   const letterKeys = usePreferences((state) => state.letterKeys);
   const visible = useDocumentHasBeenVisible();
   const working = phase === 'working' || phase === 'waits';
+  useEffect(() => {
+    const agent = maybeSession()?.agent;
+    if (!agent || ask || !visible || working || gone) return;
+    const offer = roomOffer(agent, setAvailable);
+    const poll = (): void => {
+      if (document.visibilityState !== 'hidden') offer.refresh();
+    };
+    const events = new AbortController();
+    window.addEventListener('focus', poll, { signal: events.signal });
+    document.addEventListener('visibilitychange', poll, { signal: events.signal });
+    poll();
+    return () => {
+      events.abort();
+      offer.stop();
+      setAvailable(false);
+    };
+  }, [ask, visible, working, gone]);
   useEffect(() => {
     if ((claiming || working) && begun) onShown();
   }, [claiming, working, begun, onShown]);
@@ -214,11 +236,11 @@ function EmptyBoardState({ fresh, begun, gone, chance, onUp, onShown, starters }
       </div>
     );
   }
-  if (!available || starters) return null;
+  if (starters || (!ask && !available)) return null;
   return (
     <div className="wb-empty">
       {!(fresh && claiming) && visible ? (
-        <EmptyBoardTip touch={touch} name={name} slash={letterKeys && hasRoom()} chance={chance} gone={gone || claiming} onUp={onUp} onShown={onShown} />
+        <EmptyBoardTip button={ask} touch={touch} name={name} slash={letterKeys && hasRoom()} chance={chance} gone={gone || claiming} onUp={onUp} onShown={onShown} />
       ) : null}
     </div>
   );

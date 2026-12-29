@@ -21,7 +21,7 @@ function tableHeight(ctx: MeasureContext, table: TableElement): number {
       const font = { px: style.px, weight: shape.hollow !== true ? tableHeadWeight(table) : style.weight, bold: style.bold };
       return layoutRasterTextLines(ctx, shape.text, font, shape.w - 2 * TABLE_CELL_PADDING.padX, textAlignOf(shape)).length;
     });
-    height += rasterTableRowHeight(counts, px);
+    height += rasterTableRowHeight(counts, px, table.rowH);
   }
   return height;
 }

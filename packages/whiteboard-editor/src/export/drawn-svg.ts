@@ -34,6 +34,7 @@ import {
   outlineDrawingLabels,
   drawingCutParts,
   drawingLayerGroups,
+  drawingSpace,
   drawingLookOf,
   drawingLookRenderer,
   drawingPlate,
@@ -238,6 +239,7 @@ export function parseRestylableDrawnSvg(source: string, look?: DrawingStyle): Re
   const nodes = root.descendants();
   if (nodes.length > MAX_RESTYLABLE_ELEMENTS || nodes.some((node) => node.namespaceURI !== SVG_NAMESPACE || /^(?:style|set|animate.*|discard)$/.test(node.localName))) return undefined;
   const all = [root, ...nodes];
+  const frame = drawingSpace(root);
   const cuts = drawingCutParts(root);
   const layers = drawingLayerGroups(root, svg);
   const hasReferences = all.some((node) => node.attributes.some((attribute) => /href$/i.test(attribute.name) || /url\(|\\/i.test(attribute.value)));
@@ -266,6 +268,7 @@ export function parseRestylableDrawnSvg(source: string, look?: DrawingStyle): Re
     ),
   );
   if (shut.has(root)) return undefined;
+  if (frame && frame.page !== frame.view) root.setAttribute('class', 'of ' + frame.page.join(' '));
   return { root, shut, cuts, layers };
 }
 

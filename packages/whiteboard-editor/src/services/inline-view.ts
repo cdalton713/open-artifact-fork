@@ -14,7 +14,8 @@ import type { ChromeCommand } from '@openartifactsai/runtime';
 import { boardPageAnchor, elementAnchor, groupAnchor, type BoardElement, type PageId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { panBy, type Camera, type Point, type Rect } from '../lib/camera.ts';
-import { INLINE_MARGIN, fitInline, frameShape, holdInFrame, inlineKeyAction, itemsShownAt, pageShownAt, showsWholePage, typingZoom, zoomToField } from '../lib/inline-view.ts';
+import { localCardHost } from '../lib/card-size.ts';
+import { INLINE_MARGIN, fitInline, frameShape, holdInFrame, inlineKeyAction, itemsShownAt, pageShownAt, showsWholePage, tallPart, typingZoom, zoomToField } from '../lib/inline-view.ts';
 import { setOpenPage, useBoard } from '../state/board.ts';
 import { boundCamera, useCamera } from '../state/camera.ts';
 import { useMeasures } from '../state/measures.ts';
@@ -91,10 +92,15 @@ function askForHeight(): void {
     if (shape === undefined) return;
     asked = { part, shape };
   }
-  const { width } = useCamera.getState();
+  const { width, height } = useCamera.getState();
   if (width <= 1 || !asksAgain(asked.width, width)) return;
   asked.width = width;
-  maybeSession()?.shell?.embedSize?.(frameHeight({ width, shape: asked.shape, screenHeight: window.screen.availHeight, margin: INLINE_MARGIN }));
+  const shell = maybeSession()?.shell;
+  if (!shell?.embedSize) return;
+  const query = new URLSearchParams(location.search);
+  const readCard = part && query.get('open_artifacts_card') === 'read' && query.get('open_artifacts_embed') !== '1' && localCardHost(new URL(shell.origin));
+  const tall = readCard ? tallPart(asked.shape, width, height) : undefined;
+  shell.embedSize(frameHeight({ width, shape: asked.shape, screenHeight: window.screen.availHeight, margin: INLINE_MARGIN }), tall);
 }
 
 /* -------------------------------------------------------------------------- */

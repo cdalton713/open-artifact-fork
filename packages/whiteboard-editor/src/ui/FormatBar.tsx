@@ -489,14 +489,14 @@ export function FormatBar({ side, cell, whole, children }: FormatBarProps): Reac
       markButton('italic'),
       editable !== null && marksOn ? (
         <LineMarksControl
-          key="lines"
+          key="text-lines"
           side={side}
           keys="both"
           name="text-lines"
           underline={line('underline')}
           strike={line('strike')}
           clear={clear}
-          onMenuClosed={() => editable.focus({ preventScroll: true })}
+          editor={editable}
         />
       ) : null,
     ],

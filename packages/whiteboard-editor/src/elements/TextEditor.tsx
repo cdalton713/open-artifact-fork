@@ -24,7 +24,7 @@
  */
 
 import { uiText } from '../i18n/locale.ts';
-import { useEffect, useLayoutEffect, useRef, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import {
   MAX_HTML_CHARS,
   MAX_LABEL_CHARS,
@@ -49,7 +49,7 @@ import { LINK_EDIT_MESSAGES, announce, notify } from '../services/announce.ts';
 import { stepTextSize } from '../services/actions.ts';
 import { stepEditField } from '../services/edit-field-undo.ts';
 import { undoKeyCommand } from '../services/keyboard.ts';
-import { pasteFilesFromText, pastedBoardPage } from '../services/clipboard.ts';
+import { pasteFilesFromText, pasteObjectsFromText, pastedBoardPage } from '../services/clipboard.ts';
 import { isImageFile } from '../lib/media.ts';
 import { pastingPlainText } from '../lib/plain-paste.ts';
 import { splitTypingAtPauses } from './typing-pauses.ts';
@@ -82,6 +82,7 @@ import {
   needsWholeBulletToggle,
   pastePlainText,
   pasteStoredText,
+  placeCaretAfter,
   placeCaretAtEnd,
   relinkLink,
   renderIntoEditor,
@@ -245,6 +246,29 @@ function insertText(root: HTMLElement, insert: string): void {
   writeBox(root, { text, start: current.start + insert.length, end: current.start + insert.length });
 }
 
+function acceptTextDrag(event: DragEvent<HTMLDivElement>): void {
+  if (event.dataTransfer.types.includes('Files')) return;
+  event.stopPropagation();
+  event.preventDefault();
+}
+
+/** A drop over an atomic link or code span goes immediately after it. */
+function droppedWords(event: DragEvent<HTMLDivElement>): string {
+  if (event.dataTransfer.types.includes('Files')) return '';
+  acceptTextDrag(event);
+  const words = event.dataTransfer.getData('text/plain');
+  if (!words) return '';
+  const root = event.currentTarget;
+  root.focus({ preventScroll: true });
+  const at = caretRangeAt(event.clientX, event.clientY, root.ownerDocument);
+  if (at && root.contains(at.startContainer)) {
+    const chip = elementOf(at.startContainer)?.closest('[contenteditable="false"]');
+    if (chip && root.contains(chip)) placeCaretAfter(chip);
+    else root.ownerDocument.getSelection()?.collapse(at.startContainer, at.startOffset);
+  }
+  return words;
+}
+
 /* ------------------------------------------------------------------------ */
 /* The editor                                                               */
 /* ------------------------------------------------------------------------ */
@@ -349,6 +373,7 @@ function PlainTextEditor({ target, value, onChange, onEnd, onPasteText, profile,
   const box = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const session = useEditSession(target, value, onEnd);
+  const blur = useEditBlur(box, session);
   const handlers = useRef({ onChange, onPasteText });
   handlers.current = { onChange, onPasteText };
   const limit = cap ?? profile?.cap ?? Infinity;
@@ -424,6 +449,10 @@ function PlainTextEditor({ target, value, onChange, onEnd, onPasteText, profile,
   const paste = (event: ClipboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
     const text = event.clipboardData.getData('text/plain');
+    if (pasteObjectsFromText(event.clipboardData, text, session.finish)) {
+      event.preventDefault();
+      return;
+    }
     if (handlers.current.onPasteText?.(text, event.clipboardData.getData('text/html'))) {
       event.preventDefault();
       return;
@@ -459,9 +488,17 @@ function PlainTextEditor({ target, value, onChange, onEnd, onPasteText, profile,
       onKeyDown={keyDown}
       onKeyUp={(event) => event.stopPropagation()}
       onPaste={paste}
+      onDragStart={(event) => event.preventDefault()}
+      onDragOver={acceptTextDrag}
+      onDrop={(event) => {
+        const words = droppedWords(event);
+        if (!words) return;
+        insertText(event.currentTarget, words);
+        changed();
+      }}
       onCopy={(event) => event.stopPropagation()}
       onCut={(event) => event.stopPropagation()}
-      onBlur={session.finish}
+      onBlur={blur}
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
     />
@@ -474,11 +511,87 @@ const CHROME_PRESS_WINDOW_MS = 1000;
 /** How long focus may stay nowhere after leaving editor chrome before it goes back to the text. */
 const FOCUS_SETTLE_MS = 150;
 
+function useEditBlur(box: RefObject<HTMLDivElement | null>, session: EditSession) {
+  /** Stops holding the edit open while focus is in editor chrome. */
+  const releaseHold = useRef<(() => void) | null>(null);
+  const lastPress = useRef<{ target: EventTarget | null; time: number } | null>(null);
+
+  useEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    const onPress = (event: PointerEvent) => {
+      lastPress.current = { target: event.target, time: event.timeStamp };
+    };
+    root.ownerDocument.addEventListener('pointerdown', onPress, true);
+    return () => {
+      root.ownerDocument.removeEventListener('pointerdown', onPress, true);
+      releaseHold.current?.();
+    };
+  }, [box]);
+
+  const blur = (event: { relatedTarget: EventTarget | null }) => {
+    const press = lastPress.current;
+    const toChrome =
+      isEditorChromeTarget(event.relatedTarget) ||
+      (event.relatedTarget === null && press !== null && performance.now() - press.time < CHROME_PRESS_WINDOW_MS && isEditorChromeTarget(press.target));
+    if (toChrome) holdFocus();
+    else session.finish();
+  };
+
+  /**
+   * Keeps the edit while focus is in editor chrome: it ends when focus
+   * lands anywhere else, and stops holding when it comes back here.
+   */
+  const holdFocus = () => {
+    const root = box.current;
+    if (!root || releaseHold.current) return;
+    const owner = root.ownerDocument;
+    let check: ReturnType<typeof setTimeout> | undefined;
+    const release = () => {
+      clearTimeout(check);
+      owner.removeEventListener('focusin', onFocusIn, true);
+      owner.removeEventListener('focusout', onFocusOut, true);
+      releaseHold.current = null;
+    };
+    const settle = (again = true) => {
+      const active = owner.activeElement;
+      if (!root.isConnected) return release();
+      if (active !== null && (root.contains(active) || isEditorChromeTarget(active))) return;
+      if (active === null || active === owner.body) {
+        // Focus went nowhere (a menu closed): look once more, then go back to the text.
+        if (again) check = setTimeout(() => settle(false), FOCUS_SETTLE_MS);
+        else {
+          release();
+          root.focus({ preventScroll: true });
+        }
+        return;
+      }
+      release();
+      session.finish();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (root.contains(event.target as Node | null)) release();
+      else if (!isEditorChromeTarget(event.target)) settle();
+    };
+    // Focus may go nowhere (a menu closing, a pressed button that does not
+    // take focus): look again once it settles.
+    const onFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget !== null) return;
+      clearTimeout(check);
+      check = setTimeout(() => settle(), 0);
+    };
+    owner.addEventListener('focusin', onFocusIn, true);
+    owner.addEventListener('focusout', onFocusOut, true);
+    releaseHold.current = release;
+  };
+
+  return blur;
+}
+
 /** Font weight from which text counts as bold by its style (bold cannot be toggled in it). */
 const BOLD_STYLE_WEIGHT = 600;
 
 /** Whether a key event is a letter shortcut (by its character, or its key position on other layouts). */
-/** The board's page a pasted link (`#page-<id>`, or a page URL of the Shell) leads to, if the board has it. */
 function isLetterKey(event: KeyboardEvent, letter: string): boolean {
   const key = event.key.toLowerCase();
   return key === letter || (!/^[a-z]$/.test(key) && event.code === `Key${letter.toUpperCase()}`);
@@ -503,6 +616,7 @@ function RichTextEditor({
   const composing = useRef(false);
   const selfDrag = useRef(false);
   const session = useEditSession(target, value, onEnd);
+  const blur = useEditBlur(box, session);
   const handlers = useRef({ onChange, onPasteText });
   handlers.current = { onChange, onPasteText };
   const limit = cap ?? profile.cap;
@@ -510,10 +624,6 @@ function RichTextEditor({
   const start = useRef({ text: value, serialized: value });
   /** Notices already shown this edit. */
   const noticed = useRef(new Set<string>());
-  /** Stops holding the edit open while focus is in editor chrome. */
-  const releaseHold = useRef<(() => void) | null>(null);
-  const lastPress = useRef<{ target: EventTarget | null; time: number } | null>(null);
-
   const doc = (): Document => box.current?.ownerDocument ?? document;
   const notifyOnce = (message: string) => {
     if (noticed.current.has(message)) return;
@@ -735,9 +845,6 @@ function RichTextEditor({
       }
     };
     const onList = (event: Event) => pressList((event as CustomEvent<ListPress>).detail ?? 'ul');
-    const onPress = (event: PointerEvent) => {
-      lastPress.current = { target: event.target, time: event.timeStamp };
-    };
     root.addEventListener('beforeinput', onBeforeInput);
     const stopArrows = attachTextArrowAutoformat(root);
     const stopPauses = splitTypingAtPauses(root);
@@ -754,7 +861,6 @@ function RichTextEditor({
     };
     root.addEventListener(LIST_PRESS_EVENT, onList);
     root.addEventListener(STORED_WORDS_EVENT, onStoredWords);
-    root.ownerDocument.addEventListener('pointerdown', onPress, true);
     return () => {
       root.removeEventListener('beforeinput', onBeforeInput);
       stopArrows();
@@ -762,8 +868,6 @@ function RichTextEditor({
       stopTypedLinks();
       root.removeEventListener(LIST_PRESS_EVENT, onList);
       root.removeEventListener(STORED_WORDS_EVENT, onStoredWords);
-      root.ownerDocument.removeEventListener('pointerdown', onPress, true);
-      releaseHold.current?.();
     };
     // Bound once per edit session, like the start above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -893,6 +997,10 @@ function RichTextEditor({
     event.stopPropagation();
     event.preventDefault();
     const text = event.clipboardData.getData('text/plain');
+    if (pasteObjectsFromText(event.clipboardData, text, session.finish)) {
+      event.preventDefault();
+      return;
+    }
     if (handlers.current.onPasteText?.(text, event.clipboardData.getData('text/html')) || pasteAddressOver(text)) return;
     // ⇧⌘V pastes the words only, without the formatting copied with them.
     const plain = pastingPlainText();
@@ -922,73 +1030,9 @@ function RichTextEditor({
     const own = selfDrag.current;
     selfDrag.current = false;
     // Moving text within the field is the browser's; files go on to the board.
-    if (own || event.dataTransfer.types.includes('Files')) return;
-    event.stopPropagation();
-    event.preventDefault();
-    const text = event.dataTransfer.getData('text/plain');
-    const at = caretRangeAt(event.clientX, event.clientY);
-    const selection = doc().getSelection();
-    if (at && selection && box.current?.contains(at.startContainer)) {
-      selection.removeAllRanges();
-      selection.addRange(at);
-    }
-    if (!handlers.current.onPasteText?.(text, event.dataTransfer.getData('text/html'))) insertPlain(text);
-  };
-
-  const blur = (event: { relatedTarget: EventTarget | null }) => {
-    const press = lastPress.current;
-    const toChrome =
-      isEditorChromeTarget(event.relatedTarget) ||
-      (event.relatedTarget === null && press !== null && performance.now() - press.time < CHROME_PRESS_WINDOW_MS && isEditorChromeTarget(press.target));
-    if (toChrome) holdFocus();
-    else session.finish();
-  };
-
-  /**
-   * Keeps the edit while focus is in editor chrome: it ends when focus
-   * lands anywhere else, and stops holding when it comes back here.
-   */
-  const holdFocus = () => {
-    const root = box.current;
-    if (!root || releaseHold.current) return;
-    const owner = root.ownerDocument;
-    let check: ReturnType<typeof setTimeout> | undefined;
-    const release = () => {
-      clearTimeout(check);
-      owner.removeEventListener('focusin', onFocusIn, true);
-      owner.removeEventListener('focusout', onFocusOut, true);
-      releaseHold.current = null;
-    };
-    const settle = (again = true) => {
-      const active = owner.activeElement;
-      if (!root.isConnected) return release();
-      if (active !== null && (root.contains(active) || isEditorChromeTarget(active))) return;
-      if (active === null || active === owner.body) {
-        // Focus went nowhere (a menu closed): look once more, then go back to the text.
-        if (again) check = setTimeout(() => settle(false), FOCUS_SETTLE_MS);
-        else {
-          release();
-          root.focus({ preventScroll: true });
-        }
-        return;
-      }
-      release();
-      session.finish();
-    };
-    const onFocusIn = (event: FocusEvent) => {
-      if (root.contains(event.target as Node | null)) release();
-      else if (!isEditorChromeTarget(event.target)) settle();
-    };
-    // Focus may go nowhere (a menu closing, a pressed button that does not
-    // take focus): look again once it settles.
-    const onFocusOut = (event: FocusEvent) => {
-      if (event.relatedTarget !== null) return;
-      clearTimeout(check);
-      check = setTimeout(() => settle(), 0);
-    };
-    owner.addEventListener('focusin', onFocusIn, true);
-    owner.addEventListener('focusout', onFocusOut, true);
-    releaseHold.current = release;
+    if (own) return;
+    const text = droppedWords(event);
+    if (text && !handlers.current.onPasteText?.(text, event.dataTransfer.getData('text/html'))) insertPlain(text);
   };
 
   // Mod-click on a link opens it (a plain click puts the caret by it, which shows its card).
@@ -1042,6 +1086,9 @@ function RichTextEditor({
       onDragEnd={() => {
         selfDrag.current = false;
       }}
+      onDragOver={(event) => {
+        if (!selfDrag.current) acceptTextDrag(event);
+      }}
       onDrop={drop}
       onBlur={blur}
       onClick={click}
@@ -1070,7 +1117,7 @@ function placeCaretOnTextAt(root: HTMLElement, x: number, y: number): boolean {
     );
   }
   if (!on) return false;
-  const at = caretRangeAt(x, y);
+  const at = caretRangeAt(x, y, root.ownerDocument);
   const selection = root.ownerDocument.getSelection();
   if (at === null || selection === null || !root.contains(at.startContainer)) return false;
   selection.removeAllRanges();
@@ -1079,14 +1126,14 @@ function placeCaretOnTextAt(root: HTMLElement, x: number, y: number): boolean {
 }
 
 /** The caret position at a viewport point. */
-function caretRangeAt(x: number, y: number): Range | null {
-  const position = document.caretPositionFromPoint?.(x, y);
+function caretRangeAt(x: number, y: number, doc: Document): Range | null {
+  const position = doc.caretPositionFromPoint?.(x, y);
   if (position) {
-    const range = document.createRange();
+    const range = doc.createRange();
     range.setStart(position.offsetNode, position.offset);
     return range;
   }
-  return document.caretRangeFromPoint?.(x, y) ?? null;
+  return doc.caretRangeFromPoint?.(x, y) ?? null;
 }
 
 /** Whether two edit targets are the same field. */

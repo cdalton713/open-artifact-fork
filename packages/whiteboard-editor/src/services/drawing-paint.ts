@@ -35,6 +35,7 @@ import {
   refillFor,
   refillsOf,
   refillsOnLayer,
+  strokeCorner,
   svgToBase64DataUrl,
   BOARD_THEME_COLORS,
   DRAWING_EDIT_LIMITS,
@@ -57,12 +58,14 @@ import {
   PAINT_STEP_LABELS,
   colorShapeAt,
   drawingLayerSeats,
+  editCoordinates,
+  pagePoint,
   drawingSize,
   drawingPalette,
   editsOnLayerMessage,
   eraserAimAt,
   erasedMessage,
-  layerIdAt,
+  underlaysAt,
   pointOnLayer,
   strokeOnLayer,
   type EraserAim,
@@ -245,11 +248,12 @@ export function startDrawingPaint(): () => void {
   };
   const hover = (): void => {
     const element = paintingElement();
-    const { on, kit, outline, pointed, point } = useDrawingPaint.getState();
+    const { on, kit, outline, pointed, preload, point } = useDrawingPaint.getState();
     if (element === undefined || on?.layer !== undefined || outline !== null) return;
     const { pointer, camera } = useCamera.getState();
-    const name = kit.tool === 'away' && pointer !== null ? layerUnder(element, screenToBoard(camera, pointer)) : undefined;
-    if ((name ?? null) !== pointed) point(name ?? null);
+    const hints = kit.tool === 'away' && pointer ? picturesAt(element, screenToBoard(camera, pointer)) : undefined;
+    const name = hints?.[0] ? layerNameOf(hints[0]) : null;
+    if (name !== pointed || preload?.[0] !== hints?.[0] || preload?.[1] !== hints?.[1]) point(name, null, hints);
   };
   const stops = [
     useTool.subscribe(check),
@@ -269,12 +273,19 @@ export function startDrawingPaint(): () => void {
 type StrokePatch = Readonly<Record<string, DrawingStroke | undefined>>;
 
 /** Writes strokes by key (`undefined` takes one away) without a step of the board's own. */
-function writeStrokes(id: ElementId, patch: StrokePatch): boolean {
+function writeStrokes(id: ElementId, patch: StrokePatch, origin?: string): boolean {
   return patchElements(
     [id],
     (element) => {
       if (element.type !== 'image') return element;
       const brushed: Record<string, DrawingStroke> = { ...element.brushed };
+      // Anchor unmarked strokes when a new stroke lands. History only replays its own keys.
+      if (origin !== undefined) {
+        for (const key of Object.keys(brushed)) {
+          const prior = brushed[key]!;
+          if (prior.from === undefined) brushed[key] = { ...prior, from: origin };
+        }
+      }
       for (const [key, stroke] of Object.entries(patch)) {
         if (stroke === undefined) delete brushed[key];
         else brushed[key] = stroke;
@@ -294,9 +305,9 @@ function undoPatch(patch: StrokePatch, before: Readonly<Record<string, DrawingSt
 }
 
 /** Adds strokes and records their step. */
-function addStrokes(element: ImageElement, strokes: Record<string, DrawingStroke>, label: string): boolean {
+function addStrokes(element: ImageElement, strokes: Record<string, DrawingStroke>, label: string, origin?: string): boolean {
   beginLayerStep();
-  if (!writeStrokes(element.id, strokes)) return false;
+  if (!writeStrokes(element.id, strokes, origin)) return false;
   const back = undoPatch(strokes, element.brushed);
   seedLayerStep({ label, do: () => void writeStrokes(element.id, strokes), undo: () => void writeStrokes(element.id, back) });
   return true;
@@ -466,14 +477,16 @@ function onElement(element: ImageElement, point: { x: number; y: number }): bool
 /** The stroke the open drawing's tray makes now, before its samples. */
 function strokeMade(element: ImageElement, style: DrawingStrokeStyle, kit: PaintKit, tool: DrawingStrokeTool, size: readonly [number, number], pen: boolean): Omit<DrawingStroke, 'points'> {
   const { zoom, outgrows } = screenScale(element, size);
+  const { corner, longest } = editCoordinates(element.src);
   const palette = paletteOf(element, style, paintsDark(element, style));
   const layer = useDrawingPaint.getState().on?.layer;
   return {
     tool,
     style,
     size: kit.size[tool],
+    from: strokeCorner(corner),
     color: toolColor(element, tool, palette, style),
-    unit: Math.max(0.001, Math.round((Math.max(size[0], size[1]) / 800 / outgrows) * 1000) / 1000),
+    unit: Math.max(0.001, Math.round((longest / 800 / outgrows) * 1000) / 1000),
     zoom: Math.max(0.02, Math.min(64, Math.round(zoom * 1000) / 1000)),
     seed: Math.floor(Math.random() * 2 ** 30),
     ...(pen ? { pen: true as const } : {}),
@@ -524,7 +537,8 @@ export function paintPress(sample: PointerSample): Gesture | null {
   const { zoom } = screenScale(element, size);
   const add = (point: PointerSample): void => {
     const at = drawingPointAt(frame, size, point.board);
-    const [x, y] = seat === undefined ? at : pointOnLayer(at, seat.place);
+    const page = pagePoint(element.src, at);
+    const [x, y] = seat === undefined ? page : pointOnLayer(page, seat.place);
     const last = samples.at(-1);
     if (samples.length >= DRAWING_EDIT_LIMITS.samples || (last !== undefined && Math.hypot(x - last[0]!, y - last[1]!) * zoom < SAMPLE_GAP_PX)) return;
     const time = point.event.timeStamp - started.at;
@@ -533,7 +547,7 @@ export function paintPress(sample: PointerSample): Gesture | null {
     samples.push([x, y, ...detail]);
     aim ??= eraserAimAt(element, seats, at, made.layer);
     const aimed = aim?.layer === undefined ? undefined : seats.get(aim.layer);
-    if (aimed !== undefined) layerSamples.push([...pointOnLayer(at, aimed.place), ...detail]);
+    if (aimed !== undefined) layerSamples.push([...pointOnLayer(page, aimed.place), ...detail]);
     if (frameId === undefined && aim !== undefined) {
       frameId = requestAnimationFrame(() => {
         frameId = undefined;
@@ -568,7 +582,7 @@ export function paintPress(sample: PointerSample): Gesture | null {
         sayFull();
         return;
       }
-      if (!addStrokes(current, strokes, strokeStepLabel(made.tool, style))) return;
+      if (!addStrokes(current, strokes, strokeStepLabel(made.tool, style), made.from)) return;
       const on = made.layer ?? aim.layer;
       const layer = on === undefined ? undefined : layerNameOf(on);
       announce(made.tool === 'away' ? erasedMessage(layer) : strokeAddedMessage(layer));
@@ -617,11 +631,14 @@ export function paintCursor(): string | undefined {
   return drawnNibCursor(kind, width, paintColor(made.color, paintsDark(element, style)));
 }
 
-/** The layer under a board point on the open drawing, by name (for the eraser on a whole layered drawing). */
-export function layerUnder(element: ImageElement, point: { x: number; y: number }): string | undefined {
+function picturesAt(element: ImageElement, point: { x: number; y: number }): string[] | undefined {
   const size = drawingSize(element.src);
-  const svg = decodeSvgDataUrl(element.src);
-  if (size === undefined || svg === undefined) return undefined;
-  const id = layerIdAt(element, drawingPointAt(paintFrame(element), size, point));
+  if (!size || !onElement(element, point)) return undefined;
+  return underlaysAt(element, drawingPointAt(paintFrame(element), size, point));
+}
+
+/** The name announced when pointing at a drawing with the eraser. */
+export function layerUnder(element: ImageElement, point: { x: number; y: number }): string | undefined {
+  const id = picturesAt(element, point)?.[0];
   return id === undefined ? undefined : layerNameOf(id);
 }

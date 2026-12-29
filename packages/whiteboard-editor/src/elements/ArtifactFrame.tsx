@@ -1,5 +1,5 @@
 import { uiText } from '../i18n/locale.ts';
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { watchCardInUse } from '@openartifactsai/editor-kit/card-in-use';
 import { watchCardEscape } from '@openartifactsai/editor-kit/part-report';
 import { useCardPart } from '@openartifactsai/editor-kit/react';
@@ -7,6 +7,7 @@ import { useCardInUse } from '../state/card-in-use.ts';
 import { Maximize2, X } from 'lucide-react';
 import { isElementLocked, type LinkElement } from '@openartifactsai/whiteboard-core';
 import { connectAskScale, connectionOverlay } from '../lib/link-connection.ts';
+import { awaitingCardSize, watchCardSize } from '../services/card-size.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { focusItem } from '../services/keyboard.ts';
 import { connectLink, declineLink, listenForPagePort } from '../services/link-connection.ts';
@@ -41,7 +42,8 @@ export function ArtifactFrame({ item }: { item: LinkElement }) {
   const [entered, enter] = useState<string>();
   const frame = useRef<HTMLIFrameElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const source = cardSource(item, info, maybeSession()?.shell, canEditBoard() && !isElementLocked(item), boardIsInsideAnother());
+  const [sizing] = useState(() => awaitingCardSize(item));
+  const source = cardSource(item, info, maybeSession()?.shell, canEditBoard() && !isElementLocked(item), boardIsInsideAnother(), sizing);
   const part = useCardPart(source?.url ?? null);
   const partRef = part.ref;
   const current = !paused && !comments && !!source && source.url === entered && selected;
@@ -81,6 +83,9 @@ export function ArtifactFrame({ item }: { item: LinkElement }) {
   }, [item.id, url, leave]);
   useEffect(() => port.current?.refresh(), [connected]);
   const shows = !paused && source !== undefined && !part.missing;
+  useLayoutEffect(() => {
+    if (shows && url && frame.current) return watchCardSize(item, frame.current, url);
+  }, [shows, url, item.id, item.href, item.preview?.w, item.preview?.h]);
   useEffect(() => {
     if (!shows || url === undefined) return;
     return registerLiveCard(item.id, () => {

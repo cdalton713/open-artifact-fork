@@ -60,6 +60,14 @@ describe('edits kept on the page while they cannot be saved', () => {
     assert.deepEqual([sending.waiting, sending.why], [true, SAVE_WAIT_WORDS.offline]);
   });
 
+  it('keeps the wait open through a page removal without slowing completed writes', () => {
+    const wait = createSaveWait(now => now < 600000 ? 600000 : undefined);
+    assert.equal(wait(outOfReach, true, 0).overdueAt, 600000);
+    assert.equal(wait(outOfReach, true, 599999).waiting, true);
+    assert.equal(wait(outOfReach, true, 600000).overdue, true);
+    assert.equal(wait(saved, true, 600001).overdueAt, undefined);
+  });
+
   it('does not wait for a busy store', () => {
     const busy = createSaveWait()({ status: 'offline', message: LIVE_MESSAGES.busy }, true, 0);
     assert.equal(busy.waiting, false);

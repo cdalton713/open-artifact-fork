@@ -52,7 +52,7 @@ import {
   type ElementId,
   type TableElement,
 } from './schema.ts';
-import { COLUMN_WIDTH_GUIDE, COLUMN_WIDTH_LIMITS, suggestedColumnWidth, tableRowIds, tableTintColor, toFiniteNumber, type TableData } from './table.ts';
+import { COLUMN_WIDTH_GUIDE, COLUMN_WIDTH_LIMITS, MAX_TABLE_ROW_HEIGHT, suggestedColumnWidth, tableRowIds, tableTintColor, toFiniteNumber, type TableData } from './table.ts';
 
 /** Severity of a board finding. */
 export type BoardCheckLevel = 'error' | 'warning' | 'info';
@@ -346,6 +346,7 @@ function isKnownPath(path: string): boolean {
     path === BOARD_META_PATH ||
     path === BOARD_STYLE_PATH ||
     path === MEETING_PATH ||
+    path === 'layout/paused' ||
     MEETING_INPUT.test(path) ||
     path.startsWith('looks/') ||
     path === BOARD_TIMER_PATH ||
@@ -410,7 +411,7 @@ export function checkBoardDocuments(
   }
 
   // Elements against the drawing order.
-  const composed = composeBoard(documents);
+  const composed = composeBoard(documents, false);
   for (const path of composed.dangling) {
     add(BOARD_META_PATH, 'warning', `"order" lists ${path.slice(ELEMENTS_COLLECTION.length + 1)}, but ${describe(path)} does not exist.`);
   }
@@ -472,6 +473,11 @@ export function checkBoardDocuments(
       }
     }
     if (element.type === 'table') {
+      if (stored?.rowH !== undefined) {
+        const height = toFiniteNumber(stored.rowH);
+        if (height === undefined || height <= 0) add(path, 'warning', 'Set rowH to a positive number or omit it to fit each row to its text.');
+        else if (height > MAX_TABLE_ROW_HEIGHT) add(path, 'info', `The board limits rowH to ${MAX_TABLE_ROW_HEIGHT}.`);
+      }
       const aligns = stored?.aligns;
       if (aligns !== undefined) {
         if (!aligns || typeof aligns !== 'object' || Array.isArray(aligns))

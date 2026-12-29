@@ -115,7 +115,9 @@ import { contentBounds, fitBoard, fitSelection, revealElements, viewCenter } fro
 import { roomForNewItem } from './room.ts';
 import { announceZoom, setCamera, stopCameraGlideAloud, zoomStep, zoomTo } from './viewport.ts';
 import { focusAfterKeyCommand } from '../lib/key-focus.ts';
-import { textSizeKeyStep } from '../lib/text-size-step.ts';
+import { pasteToReplace } from './clipboard.ts';
+import { handleReplaceKey } from './slot-paste.ts';
+import { textAlignmentShortcut, textSizeKeyStep } from '../lib/text-size-step.ts';
 import { pageZooms } from './page-zoom.ts';
 import { hintsForCurrentItem } from './item-hints.ts';
 import { bowArrowByKeys, keyBentArrow, keyBowedArrow, moveArrowLegByKeys, resizeKeyStep, resizeSelectionByKeys, routeKeyWay } from '../selection/key-shape.ts';
@@ -867,7 +869,7 @@ export function installKeyboard(): () => void {
       if (pages.length > 1) {
         run();
         const next = pages[pages.findIndex((page) => page.id === useBoard.getState().page) + pageStep];
-        if (next !== undefined && !event.repeat) openPage(next.id);
+        if (next !== undefined && !event.repeat) openPage(next.id, 'step');
         return;
       }
     }
@@ -875,6 +877,10 @@ export function installKeyboard(): () => void {
       run();
       if (history === 'undo') undo();
       else redo();
+      return;
+    }
+    if (editable && textAlignmentShortcut(event) === 'right' && handleReplaceKey(event.repeat, pasteToReplace)) {
+      run();
       return;
     }
     const mark = markShortcutOf(event);

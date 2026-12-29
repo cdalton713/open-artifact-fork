@@ -9,6 +9,8 @@ import { useMemo, type ReactNode } from 'react';
 import { BringToFront, EyeOff, Layers, SendToBack } from 'lucide-react';
 import { imageDrawingLook, type DrawingLayer, type ImageElement, type LayerBox } from '@openartifactsai/whiteboard-core';
 import { drawnImageSrc, drawnPenScheme, type DrawnPen } from '../export/drawn-svg.ts';
+import { useDrawingEdits } from '../elements/DrawingEdits.tsx';
+import { layerThumbnailBox, strokePlacement } from '../lib/drawing-paint.ts';
 import { useDrawnPen } from '../elements/hooks.ts';
 import { findInLookFamily, isRasterLook, lookPaintFamily } from '../lib/drawing-looks.ts';
 import { LAYER_MESSAGES, layerLabel, layerNameLabel } from '../lib/layer-picking.ts';
@@ -21,7 +23,7 @@ import { PaintEditsRows } from './PaintTray.tsx';
 const THUMB_PX = 20;
 
 /** The `box` part of a picture `size` big (both in the picture's own units), fitted into a small square. */
-export function LayerThumb({ src, size, box }: { src: string; size: readonly [number, number]; box: LayerBox }) {
+export function LayerThumb({ src, size, box, children }: { src: string; size: readonly [number, number]; box: LayerBox; children?: ReactNode }) {
   const [left, top, right, bottom] = box;
   const scale = THUMB_PX / Math.max(right - left, bottom - top, 1);
   const width = (right - left) * scale;
@@ -29,7 +31,11 @@ export function LayerThumb({ src, size, box }: { src: string; size: readonly [nu
   return (
     <span aria-hidden="true" className="relative block size-5 shrink-0">
       <span className="absolute overflow-hidden" style={{ left: (THUMB_PX - width) / 2, top: (THUMB_PX - height) / 2, width, height }}>
-        <img src={src} alt="" draggable={false} className="absolute max-w-none" style={{ left: -left * scale, top: -top * scale, width: size[0] * scale, height: size[1] * scale }} />
+        {children ? (
+          <span className="absolute isolate block origin-top-left" style={{ left: -left * scale, top: -top * scale, width: size[0], height: size[1], transform: `scale(${scale})` }}>
+            {children}
+          </span>
+        ) : <img src={src} alt="" draggable={false} className="absolute max-w-none" style={{ left: -left * scale, top: -top * scale, width: size[0] * scale, height: size[1] * scale }} />}
       </span>
     </span>
   );
@@ -51,14 +57,32 @@ function useBoardPicture(element: ImageElement, pen: DrawnPen): string | undefin
   return painting ?? (unpainted ? drawnImageSrc(element, pen) : undefined);
 }
 
-function thumbFor(drawing: LayeredDrawing, layer: DrawingLayer, src: string | undefined): ReactNode {
+function EditedThumbnail({ image, size, src, pen }: { image: ImageElement; size: readonly [number, number]; src: string; pen: DrawnPen }) {
+  const frame = useMemo(() => ({ ...image, w: size[0], h: size[1], crop: undefined }), [image, size]);
+  const edits = useDrawingEdits(frame, pen, strokePlacement(image, size).scale);
+  return (
+    <>
+      {edits.unders.map(under => (
+        <img key={under.layer} alt="" draggable={false} className="absolute inset-0 size-full" style={under.style} src={drawnImageSrc({ ...image, src: under.src }, pen)} />
+      ))}
+      <img className="absolute inset-0 size-full" style={edits.clipStyle} src={src} alt="" draggable={false} />
+      {edits.over}
+    </>
+  );
+}
+
+function thumbFor(drawing: LayeredDrawing, layer: DrawingLayer, src: string | undefined, pen: DrawnPen): ReactNode {
   const shape = drawing.shapes.layers.find((item) => item.n === layer.n);
   if (shape === undefined || src === undefined) return undefined;
-  const [left, top, right, bottom] = shape.box;
+  const [left, top, right, bottom] = layerThumbnailBox(drawing.element, layer.id, shape.box);
   const [wl, wt, wr, wb] = drawing.window;
   const box: LayerBox = [Math.max(left, wl), Math.max(top, wt), Math.min(right, wr), Math.min(bottom, wb)];
   if (box[2] <= box[0] || box[3] <= box[1]) return undefined;
-  return <LayerThumb src={src} size={drawing.shapes.size} box={box} />;
+  return (
+    <LayerThumb src={src} size={drawing.shapes.size} box={box}>
+      {drawing.element.brushed && !drawing.element.brushedOff ? <EditedThumbnail image={drawing.element} size={drawing.shapes.size} src={src} pen={pen} /> : undefined}
+    </LayerThumb>
+  );
 }
 
 /**
@@ -67,12 +91,13 @@ function thumbFor(drawing: LayeredDrawing, layer: DrawingLayer, src: string | un
  * one is dimmed with an eye and offers to show it.
  */
 export function LayerRows({ drawing, layers, picked, why }: { drawing: LayeredDrawing; layers: readonly DrawingLayer[]; picked: number | undefined; why: string | undefined }): ReactNode {
-  const src = useBoardPicture(drawing.element, useDrawnPen(drawing.element));
+  const pen = useDrawnPen(drawing.element);
+  const src = useBoardPicture(drawing.element, pen);
   return layers.map((layer) => (
     <ChromeMenuItem
       key={`${String(layer.n)}:${layer.id}`}
       checked={layer.n === picked}
-      icon={layer.hidden ? <EyeOff aria-hidden="true" /> : thumbFor(drawing, layer, src)}
+      icon={layer.hidden ? <EyeOff aria-hidden="true" /> : thumbFor(drawing, layer, src, pen)}
       disabled={why !== undefined}
       {...(why !== undefined ? { title: why } : {})}
       {...(layer.hidden ? { shortcut: LAYER_MESSAGES.show } : {})}

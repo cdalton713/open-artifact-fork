@@ -2262,7 +2262,8 @@ when its controller is released, another replaces it or the page reloads.
   (`SHELL_PARAMS.embed`) takes `embed_input` from its parent window only and passes the page's `embed_size` and
   `embed_emit` back to that origin (`docs/spec/embed.md`), as well as the editor's `embed_part` when the part the
   address names is not there (`editor-kit/src/part-report.ts`; the page hides the frame under a line and Open, and a
-  canvas's live card does the same); it hands its page no board port. A live card's Shell also passes up `embed_escape`,
+  canvas's live card does the same). It hands its page no board port. New whiteboard cards can use an `embed_size`
+  report to adjust their height and a local page's optional `tall` hint to fit narrow content. A live card's Shell also passes up `embed_escape`,
   an Escape its page made nothing of (`runtime/src/unused-escape.ts` in the editors, `frame/client/page.ts` in a page), and
   a whiteboard takes the keyboard back on the card (`watchCardEscape`). A page artifact's inner
   shell under `open_artifacts_card=read` adds `card=read` to every `/api/frame/*` request, and `viewerOf` serves it as

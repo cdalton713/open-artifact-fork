@@ -24,14 +24,14 @@ import { redo, undo } from '../services/commands.ts';
 import { useShellDraws } from '../services/shell.ts';
 import { fitBoard, fitSelection, goToSection, titledSections } from '../services/navigation.ts';
 import { readOnlyLabel } from '@openartifactsai/editor-kit';
-import { useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
+import { ChromeMenuCheckboxItem, useWheelZooms, WheelZoomMenuItem } from '@openartifactsai/editor-kit/react';
 import { maybeSession } from '../services/session.ts';
 import { announceZoom, stopCameraGlideAloud, zoomStep, zoomTo } from '../services/viewport.ts';
 import { PAGE_ZOOM_HINT, PAGE_ZOOM_LABEL, pageZoomOffered, togglePageZoom } from '../services/page-zoom.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera, zoomRange } from '../state/camera.ts';
 import { useHistory } from '../state/history.ts';
-import { usePreferences } from '../state/preferences.ts';
+import { showBoardFlags, usePreferences } from '../state/preferences.ts';
 import { usePresence } from '../state/presence.ts';
 import { useSelection } from '../state/selection.ts';
 import { avatarColor, avatarInk, initialsOf } from '../lib/avatar.ts';
@@ -247,6 +247,7 @@ function ZoomMenu({ readOnly, corner = false }: { readOnly: boolean; corner?: bo
           {uiText("Animate lines")}
         </ChromeMenuItem>
       ) : null}
+      {showBoardFlags ? <BoardFlags /> : null}
       {history.shown ? (
         <>
           <ChromeMenuSeparator />
@@ -335,6 +336,35 @@ function SectionItems() {
           {section.text.trim()}
         </ChromeMenuItem>
       ))}
+    </ChromeSubmenu>
+  );
+}
+
+function BoardFlags() {
+  const enabled = usePreferences((state) => state.stickerPeel);
+  const change = usePreferences((state) => state.setStickerPeel);
+  const managed = [uiText('Off switch: chat handoff'), uiText('Off switch: agent'), uiText('Off switch: embed script'), uiText('Off switch: paint')];
+  const title = (
+    <span className="flex items-center justify-between gap-3">
+      {uiText('Flags')}
+      <span className="text-[12px] text-chrome-muted">{enabled ? uiText('None changed') : uiText('1 changed')}</span>
+    </span>
+  );
+  return (
+    <ChromeSubmenu label={title}>
+      <ChromeMenuCheckboxItem checked={enabled} onCheckedChange={change}>
+        {uiText('Sticker peel')}
+        <span className="block text-[12px] leading-4 text-chrome-muted">{uiText('A sticker dragged off the panel peels')}</span>
+      </ChromeMenuCheckboxItem>
+      {managed.map((name) => (
+        <ChromeMenuItem key={name} checked={false} disabled reason={uiText('These switches follow the host settings')}>
+          {name}
+        </ChromeMenuItem>
+      ))}
+      <ChromeMenuSeparator />
+      <ChromeMenuItem disabled={enabled} reason={enabled ? uiText('Nothing to reset') : undefined} onSelect={() => change(true)} closeOnClick={false}>
+        {uiText('Reset all')}
+      </ChromeMenuItem>
     </ChromeSubmenu>
   );
 }

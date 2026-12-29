@@ -4,6 +4,7 @@
  * they type (their typing then replaces it).
  */
 
+import { canReplaceContent } from '../elements/replacement.ts';
 import { uiText } from '../i18n/locale.ts';
 import { tableCellValue, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import type { TextEditTarget } from '../state/selection.ts';
@@ -41,12 +42,17 @@ export type RemoteEditNotice = { kind: 'typing-gone' | 'overwrite' | 'on-gone'; 
  */
 export function remoteEditNotice(place: RemoteEditPlace, before: ReadonlyMap<ElementId, BoardElement>, now: ReadonlyMap<ElementId, BoardElement>, warned: WeakSet<TextEditTarget>): RemoteEditNotice | undefined {
   const { editing, on } = place;
-  if (editing !== null && !now.has(editing.id)) return before.has(editing.id) ? { kind: 'typing-gone', text: REMOTE_EDIT_MESSAGES.typingGone } : undefined;
-  if (on !== undefined && on !== editing?.id && before.has(on) && !now.has(on)) return { kind: 'on-gone', text: REMOTE_EDIT_MESSAGES.onGone };
+  if (editing !== null && losesEditor(before.get(editing.id), now.get(editing.id))) return before.has(editing.id) ? { kind: 'typing-gone', text: REMOTE_EDIT_MESSAGES.typingGone } : undefined;
+  if (on !== undefined && on !== editing?.id && before.has(on) && losesEditor(before.get(on), now.get(on))) return { kind: 'on-gone', text: REMOTE_EDIT_MESSAGES.onGone };
   if (editing === null || warned.has(editing)) return undefined;
   const was = editedText(before.get(editing.id), editing);
   const is = editedText(now.get(editing.id), editing);
   if (was === undefined || is === undefined || was === is) return undefined;
   warned.add(editing);
   return { kind: 'overwrite', text: REMOTE_EDIT_MESSAGES.overwrite };
+}
+
+/** A pasted picture may inherit a note's id without keeping its text field. */
+export function losesEditor(previous: BoardElement | undefined, current: BoardElement | undefined): boolean {
+  return !current || (!!previous && !canReplaceContent(current, previous));
 }

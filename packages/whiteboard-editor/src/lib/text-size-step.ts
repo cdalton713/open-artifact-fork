@@ -3,7 +3,7 @@
  * smaller, on the selected items or the text being edited.
  */
 
-import { TEXT_SIZE_PIXEL_RANGE } from '@openartifactsai/whiteboard-core';
+import { TEXT_SIZE_PIXEL_RANGE, type TextAlign } from '@openartifactsai/whiteboard-core';
 import { isApplePlatform } from './tools.ts';
 
 /**
@@ -20,7 +20,7 @@ export function steppedTextPx(px: number, direction: 1 | -1, range: { min: numbe
   const largest = TEXT_SIZE_STEPS[TEXT_SIZE_STEPS.length - 1]!;
   let next: number;
   if (direction === 1) {
-    next = TEXT_SIZE_STEPS.find((step) => step > px) ?? Math.round(px * 1.25);
+    next = px < TEXT_SIZE_STEPS[0]! ? Math.floor(px) + 1 : TEXT_SIZE_STEPS.find((step) => step > px) ?? Math.round(px * 1.25);
   } else if (px > largest) {
     next = Math.max(largest, Math.round(px / 1.25));
   } else {
@@ -42,8 +42,7 @@ const SHIFTED_SIZE_KEYS: Readonly<Record<string, 1 | -1>> = { '>': 1, '<': -1 };
 
 /** The step ⇧⌘. (`1`) or ⇧⌘, (`-1`) asks for, on any layout; `undefined` for any other key. */
 export function textSizeKeyStep(event: SizeKeyPress, apple: boolean = isApplePlatform()): 1 | -1 | undefined {
-  const mod = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  if (!mod || !event.shiftKey || event.altKey) return undefined;
+  if (!shiftCommand(event, apple)) return undefined;
   // Keys that make . or , only on some layouts, and on a Mac the keys whose ⇧⌘ chords mean something else.
   if (event.code === 'IntlBackslash' || event.code === 'Backquote' || event.code === 'Slash') return undefined;
   if (apple && (event.key === '?' || event.key === ':' || event.key === ';')) return undefined;
@@ -52,4 +51,27 @@ export function textSizeKeyStep(event: SizeKeyPress, apple: boolean = isApplePla
     if (byCode !== undefined) return byCode;
   }
   return SIZE_KEYS[event.key] ?? (event.keyCode ? undefined : SHIFTED_SIZE_KEYS[event.key]);
+}
+
+function shiftCommand(event: SizeKeyPress, apple: boolean): boolean {
+  return event.shiftKey && !event.altKey && event.metaKey === apple && event.ctrlKey !== apple;
+}
+
+type AlignmentKey = SizeKeyPress & Partial<Pick<KeyboardEvent, 'getModifierState'>>;
+
+export function textAlignmentShortcut(event: AlignmentKey, apple = isApplePlatform()): TextAlign | 'justify' | undefined {
+  if (!shiftCommand(event, apple) || !event.key) return;
+  let letter = event.key.toLowerCase();
+  const physical = /^\P{Script=Latin}+$/u.test(letter) && !event.getModifierState?.('AltGraph');
+  if (physical) {
+    const code = event.keyCode ?? 0;
+    if (code >= 65 && code <= 90) letter = String.fromCharCode(code).toLowerCase();
+    else if (/^[\p{M}\p{L}]+$/u.test(letter) && /^Key[A-Z]$/.test(event.code)) letter = event.code.slice(3).toLowerCase();
+  }
+  switch (letter) {
+    case 'r': return 'right';
+    case 'l': return 'left';
+    case 'j': return 'justify';
+    case 'e': return 'center';
+  }
 }

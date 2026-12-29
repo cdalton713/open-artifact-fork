@@ -7,9 +7,9 @@
  */
 
 import { flushSync } from 'react-dom';
-import { isComposingKey } from '@openartifactsai/ui';
 import { isElementLocked, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { isRichTextItem } from '../elements/mark-across.ts';
+import { firstTypingKey } from '../lib/composing-keys.ts';
 import { losesFirstKey } from '../lib/first-key.ts';
 import { isApplePlatform, layerOrderShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
 import { useBoard } from '../state/board.ts';
@@ -23,9 +23,6 @@ import { cursorChatOpens } from '../collab/cursor-chat.ts';
 
 /** How far (CSS pixels) a press may travel and still count as a click that picked something. */
 const CLICK_SLOP_PX = 4;
-/** Keys that leave the click standing: a later key still types into what it picked. */
-const KEEPS_CLICK: ReadonlySet<string> = new Set(['Meta', 'Control', 'Alt', 'AltGraph', 'Shift', 'CapsLock', 'Fn']);
-
 /** What of a key press decides whether it types a character. */
 export interface TypedKey {
   key: string;
@@ -97,10 +94,12 @@ export function installTypeIntoSelected(surface: HTMLElement): () => void {
   };
   const onAnyKey = (event: KeyboardEvent): void => {
     keyAfterClick = clicked;
-    if (event.code !== 'Space' && !KEEPS_CLICK.has(event.key)) clicked = false;
+    if (firstTypingKey(event) !== 'wait') clicked = false;
   };
   const onKey = (event: KeyboardEvent): void => {
-    if (!keyAfterClick || held > 0 || event.defaultPrevented || isComposingKey(event)) return;
+    if (!keyAfterClick || held > 0 || event.defaultPrevented) return;
+    const intent = firstTypingKey(event);
+    if (intent === 'wait') return;
     if (isTypingTarget(event.target) || isChromeTarget(event.target) || overlayOpen()) return;
     const typed: TypedKey = {
       key: event.key,
@@ -112,13 +111,13 @@ export function installTypeIntoSelected(surface: HTMLElement): () => void {
       shiftKey: event.shiftKey,
       altGraph: event.getModifierState('AltGraph'),
     };
-    if (!keyTypesCharacter(typed, usePreferences.getState().letterKeys, isApplePlatform(), cursorChatOpens())) return;
+    if (intent !== 'compose' && !keyTypesCharacter(typed, usePreferences.getState().letterKeys, isApplePlatform(), cursorChatOpens())) return;
     const element = itemTypedInto();
     if (element === undefined) return;
     // The editor mounts and takes focus before the key's default runs, so the character goes into it.
     event.stopPropagation();
     flushSync(() => useSelection.getState().edit({ kind: 'element', id: element.id }));
-    putInFirstKey(event);
+    if (intent !== 'compose') putInFirstKey(event);
   };
   window.addEventListener('pointerdown', onDown, true);
   window.addEventListener('pointermove', onMove, true);

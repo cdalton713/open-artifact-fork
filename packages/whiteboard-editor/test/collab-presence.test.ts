@@ -112,6 +112,12 @@ describe('cleanPeerText', () => {
 });
 
 describe('parsePeer', () => {
+  it('keeps at most eight shaping marks in a name', () => {
+    const name = 'A\u200d B \u4e00\u{e0101}' + '\u2764\ufe0f'.repeat(9);
+    const parsed = parsePeer(peer('p', {}, { name }), 1000);
+    assert.equal(parsed.name, 'A B \u4e00\u{e0101}' + '\u2764\ufe0f'.repeat(7) + '\u2764\u2764');
+  });
+
   const peer = (id: string, state: unknown, extra: Partial<Peer> = {}): Peer => ({ id, name: `Person ${id}`, kind: 'person', state, ...extra }) as Peer;
 
   it('keeps well-formed state and drops the rest', () => {

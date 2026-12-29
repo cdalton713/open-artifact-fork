@@ -1354,12 +1354,23 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
       await choose('Resize…');
       assert.ok(await p.waitFor(`document.activeElement === ${width}`, 3000), 'the table\'s fields open on Width');
       await p.press('Tab');
+      const height = `document.querySelector('[data-wb-size-fields] input[aria-label="Height"]')`;
+      assert.ok(await p.waitFor(`document.activeElement === ${height}`, 3000), 'the table height follows Width');
+      await p.press('Tab');
+      assert.ok(await p.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Which column'`, 3000), 'the column number follows Height');
       await p.type('2');
       await p.press('Enter');
       const columnWidth = `document.querySelector('[data-wb-size-fields] input[aria-label="Column width"]')`;
-      assert.ok(await p.waitFor(`document.activeElement === ${columnWidth} && ${columnWidth}.value === '100' && ${columnWidth}.selectionStart === 0 && ${columnWidth}.selectionEnd === 3`, 3000), 'Return in Which column goes on to the picked column\'s width, all of it selected');
+      const selectedWidth = value => p.waitFor(`document.activeElement === ${columnWidth} && ${columnWidth}.value === '${value}' && ${columnWidth}.selectionStart === 0 && ${columnWidth}.selectionEnd === ${value.length}`, 3000);
+      assert.ok(await selectedWidth('100'), 'Return in Which column goes on to the picked column\'s width, all of it selected');
       assert.ok(await p.waitFor(live('Column 2, “Q1”, 100 pixels wide'), 3000), 'the picked column is said');
       assert.equal(await p.evaluate("[...document.querySelectorAll('[data-wb-meant]')].every(cell => cell.getAttribute('data-wb-col') === 'c2')"), true, 'the picked column is marked');
+      for (const [column, value] of [['1', '140'], ['2', '100']]) {
+        await p.press('Tab', { shift: true });
+        await p.type(column);
+        await p.press('Enter');
+        assert.ok(await selectedWidth(value), `switching back selects the new width of column ${column}`);
+      }
       await p.type('150');
       await p.press('Enter');
       assert.ok(await until(() => stored('grid').cols.c2.w === 150), `the column width is saved: ${JSON.stringify(stored('grid').cols)}`);
@@ -5940,6 +5951,8 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
       const ask = `[...document.querySelectorAll('${tools} button')].find(b => /^Ask /.test(b.textContent.trim()))`;
       try {
         assert.ok(await p.waitFor(ask, 15000), 'the Ask button shows for a waiting agent');
+        const sticker = `${bar}.querySelector('button[aria-label="Stickers"]')`;
+        await p.evaluate(`window.stickerButton = ${sticker}; true`);
         assert.ok(await p.evaluate(`!${bar}.hasAttribute('data-fold-short') && getComputedStyle(${ask}.querySelector('svg')).display === 'none'`), 'a wide window shows Ask in full');
         await p.cdp('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
         assert.ok(await p.waitFor(`document.querySelector('${tools} button[aria-label="More tools"]')?.getClientRects().length > 0`, 5000), 'More tools shows');
@@ -5947,8 +5960,10 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
         assert.ok(await p.evaluate(`document.querySelector('${tools} [data-fold-row]').contains(${ask})`), 'Ask stays on the bar');
         assert.ok(await p.evaluate(`document.querySelector('${tools} [data-fold-card] button[aria-label="Stickers"]') !== null`), 'Stickers folded first');
         assert.ok(await p.evaluate(`document.querySelector('${tools} [data-fold-row] button[aria-label="Select"]') !== null`), 'Select stays on the bar');
+        assert.ok(await p.evaluate(`${sticker} === window.stickerButton`), 'the folded tool is still mounted');
         await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
         assert.ok(await p.waitFor(`!(document.querySelector('${tools} button[aria-label="More tools"]')?.getClientRects().length > 0) && !${bar}.hasAttribute('data-fold-short')`, 5000), 'a wide window unfolds');
+        assert.ok(await p.evaluate(`${sticker} === window.stickerButton`), 'the same tool returns to the strip');
         assert.deepEqual(p.problems, []);
       } finally {
         await p.close();
@@ -7162,6 +7177,35 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
         assert.ok(await until(() => fs.existsSync(path.join(downloads, 'Launch plan.json')), 15000), 'Download did not save the board file again');
         assert.ok(await p.waitFor(`${ready} && !document.querySelector('[data-export-delivery]')`, 10000), 'the dialog stayed once its only file was saved');
         assert.deepEqual(p.problems.filter(problem => !problem.includes('/_api/downloads')), []);
+      } finally { await p.close(); }
+    });
+
+    it('counts each missing image in the picture before the page note, including two uses of the same source', { timeout: 50000 }, async () => {
+      const root = tmpDir('whiteboard-blank-pictures');
+      const picture = { type: 'image', x: 0, y: 0, w: 150, h: 90, src: 'data:image/png;base64,AAAA' };
+      const elements = { pier: picture, ship: { ...picture, x: 180 }, lake: { ...picture, page: 'p2' } };
+      const put = (key, value) => {
+        const file = path.join(root, 'db', key + '.json');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(value));
+      };
+      put('board/meta', { v: 1, title: 'Waterfront', order: Object.keys(elements) });
+      put('board/pages', { pages: { p1: { name: 'City', at: 1 }, p2: { name: 'Park', at: 2 } } });
+      for (const [id, el] of Object.entries(elements)) put('elements/' + id, el);
+      const board = daemon.store.create({ root, type: 'whiteboard', title: 'Waterfront' });
+      fs.mkdirSync(downloads, { recursive: true });
+      const p = await browser.load(daemon.viewUrl(board.id), { ready });
+      try {
+        const missing = '2 images couldn\u2019t be loaded, so they\u2019re blank in the picture.';
+        await exportFromShell(p, 'PNG image');
+        assert.ok(await until(() => fs.existsSync(path.join(downloads, 'Waterfront.png')), 20000));
+        assert.ok(await p.waitFor(`document.body.innerText.includes('Export notes: ${missing} (+1 more)')`, 5000));
+        const details = `[...document.querySelectorAll('button')].find(button => button.textContent === 'Details')`;
+        assert.equal(await read(p, `(() => { const button = ${details}; button?.click(); return button ? true : undefined; })()`), true);
+        assert.ok(await p.waitFor(`document.querySelector('[data-export-notes]')`, 5000));
+        assert.deepEqual(await read(p, `(() => { const list = document.querySelector('[data-export-notes]'); return list ? [...list.children].map(el => el.textContent) : undefined; })()`),
+          [missing, 'The picture shows only this page.']);
+        assert.deepEqual(p.problems, []);
       } finally { await p.close(); }
     });
 

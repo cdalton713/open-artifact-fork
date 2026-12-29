@@ -94,7 +94,7 @@ export const ELEMENT_FRAGMENT = /^#element=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}
 export const GROUP_FRAGMENT = /^#group=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}$/;
 
 /** A page of a whiteboard: `#page-<page id>`. The board opens that page when opened at this fragment. */
-export const BOARD_PAGE_FRAGMENT = /^#page-[a-z][a-z0-9]{0,23}$/;
+export const BOARD_PAGE_FRAGMENT = /^#page-(?:[a-z][a-z0-9]{0,23}|[0-9a-f]{12})$/;
 
 /**
  * A readable place on a design canvas: `#page-<id>`, `#artboard-<name>`, `#play-<name>` or `#preview-<name>`, the name
@@ -633,6 +633,22 @@ export interface EmbedRect {
   height: number;
 }
 
+/** Shape of a tall part and its space inside the card. All distances are relative to the frame width. */
+export interface EmbedAspect {
+  /** Content height divided by content width. */
+  shape: number;
+  /** Combined side margins. */
+  across: number;
+  /** Space left for the content vertically. */
+  room: number;
+}
+
+export interface EmbedSize {
+  openArtifacts: 'embed_size';
+  height: number | null;
+  tall?: EmbedAspect;
+}
+
 /**
  * What the Shell tells a site's inner shell about an embed it draws over the page (`key`: the inner shell's name for
  * it). See {@link ShellToPage}.
@@ -799,7 +815,7 @@ export type PageToShell =
    * An embedded page's height, px ({@link MAX_EMBED_HEIGHT} at most), for the embed to take; `null`: it fills the
    * height the embed gives it. An embedded Shell passes it on to the page that embeds the artifact.
    */
-  | { openArtifacts: 'embed_size'; height: number | null }
+  | EmbedSize
   /** An embedded page's message (JSON of at most {@link MAX_EMBED_EMIT_BYTES}) for the page that embeds it. */
   | { openArtifacts: 'embed_emit'; data: unknown }
   /**
@@ -1066,7 +1082,7 @@ export type ShellToHost =
    * {@link MAX_EMBED_HEIGHT}, or `null`) and messages (`embed_emit`, JSON of at most {@link MAX_EMBED_EMIT_BYTES}), as
    * the page said them. Until an `embed_input` came, the Shell keeps the last height and the first 32 messages.
    */
-  | { openArtifacts: 'embed_size'; height: number | null }
+  | EmbedSize
   | { openArtifacts: 'embed_emit'; data: unknown }
   /** An embedded Shell's or a live card's: its page's `embed_part`. A card's goes to its parent window (`*`). */
   | { openArtifacts: 'embed_part'; found: boolean }
@@ -1127,7 +1143,15 @@ export function pageEmbedOf(received: unknown): Extract<PageToShell, { openArtif
   if (!isRecord(value)) return null;
   if (value.openArtifacts === 'embed_size') {
     const height = embedHeightOf(value.height);
-    return height === undefined ? null : { openArtifacts: 'embed_size', height };
+    if (height === undefined) return null;
+    const size: EmbedSize = { openArtifacts: 'embed_size', height };
+    if (height !== null && isRecord(value.tall)) {
+      const { shape, across, room } = value.tall;
+      if (typeof shape === 'number' && shape > 0 && Number.isFinite(shape)
+        && typeof across === 'number' && Number.isFinite(across)
+        && typeof room === 'number' && Number.isFinite(room)) size.tall = { shape, across, room };
+    }
+    return size;
   }
   if (value.openArtifacts === 'embed_emit') {
     const data = embedJsonOf(value.data, MAX_EMBED_EMIT_BYTES);

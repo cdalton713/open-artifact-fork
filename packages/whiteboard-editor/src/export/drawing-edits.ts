@@ -9,7 +9,6 @@
 
 import {
   brushStrokeDrawing,
-  drawingPlacement,
   drawingStrokePen,
   drawingStrokeWidth,
   isWetDrawingStyle,
@@ -20,7 +19,7 @@ import {
   type ImageElement,
 } from '@openartifactsai/whiteboard-core';
 import { pencilGrainTile } from '../lib/pencil-grain.ts';
-import { drawingLayerSeats, drawingStrokePoints, layerUnders, pictureCutStrokes, drawingPaintPasses, strokeSeated, type LayerSeat } from '../lib/drawing-paint.ts';
+import { drawingLayerSeats, drawingStrokePoints, layerUnders, erasedDrawing, drawingPaintPasses, strokePlacement, visibleStrokes, type LayerSeat } from '../lib/drawing-paint.ts';
 import type { WetStrokePictures } from './wet-strokes.ts';
 
 /** Largest side of the canvas a drawing's edits are painted on, px. */
@@ -93,7 +92,8 @@ export function paintEditedDrawing(element: ImageElement, size: readonly [number
   const [w, h] = [Math.max(1, Math.ceil(element.w * fit)), Math.max(1, Math.ceil(element.h * fit))];
   const picture = canvasOf(w, h);
   if (picture === undefined) return undefined;
-  const place = drawingPlacement(element.w, element.h, size, element.crop);
+  const place = strokePlacement(element, size);
+  const strokes = visibleStrokes(element);
   const seats = drawingLayerSeats(element.src);
   const layout = (ctx: CanvasRenderingContext2D, seat?: LayerSeat): void => {
     ctx.setTransform(fit, 0, 0, fit, 0, 0);
@@ -109,17 +109,18 @@ export function paintEditedDrawing(element: ImageElement, size: readonly [number
   };
   drawFlat(picture.ctx, draw);
   picture.ctx.globalCompositeOperation = 'destination-out';
-  for (const stroke of pictureCutStrokes(element.brushed)) {
-    if (!strokeSeated(stroke, seats)) continue;
+  const { cuts, keys } = erasedDrawing(element);
+  for (const stroke of cuts) {
     layout(picture.ctx, stroke.layer === undefined ? undefined : seats.get(stroke.layer));
     strokeLine(picture.ctx, stroke);
   }
   picture.ctx.globalCompositeOperation = 'source-over';
-  const pieces = layerUnders(element);
+  const ready = [...keys.singles, ...keys.groups].filter(layer => pictures.under(layer) !== undefined);
+  const pieces = layerUnders(element, ready);
   const shows = pieces.length > 0 ? canvasOf(w, h) : undefined;
   const where = pieces.length > 0 ? canvasOf(w, h) : undefined;
   // Each pass goes behind the last. Reuse the same scratch canvases.
-  for (const under of pieces.reverse()) {
+  for (const under of pieces) {
     const drawn = pictures.under(under.layer);
     if (drawn === undefined || shows === undefined || where === undefined) continue;
     for (const { ctx } of [shows, where]) {
@@ -127,19 +128,23 @@ export function paintEditedDrawing(element: ImageElement, size: readonly [number
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, w, h);
     }
-    for (const stroke of under.reveal) {
-      layout(where.ctx, stroke.layer === undefined ? undefined : seats.get(stroke.layer));
-      strokeLine(where.ctx, stroke, 1);
-    }
-    where.ctx.globalCompositeOperation = 'destination-out';
-    for (const stroke of under.remove) {
-      layout(where.ctx, stroke.layer === undefined ? undefined : seats.get(stroke.layer));
-      strokeLine(where.ctx, stroke);
-    }
     drawFlat(shows.ctx, drawn);
-    shows.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    shows.ctx.resetTransform();
     shows.ctx.globalCompositeOperation = 'destination-in';
-    shows.ctx.drawImage(where.canvas, 0, 0);
+    for (const paths of [under.reveal, ...under.intersections]) {
+      where.ctx.resetTransform();
+      where.ctx.clearRect(0, 0, w, h);
+      for (const stroke of paths) {
+        layout(where.ctx, stroke.layer === undefined ? undefined : seats.get(stroke.layer));
+        strokeLine(where.ctx, stroke, 1);
+      }
+      shows.ctx.drawImage(where.canvas, 0, 0);
+    }
+    shows.ctx.globalCompositeOperation = 'destination-out';
+    for (const stroke of under.remove) {
+      layout(shows.ctx, stroke.layer === undefined ? undefined : seats.get(stroke.layer));
+      strokeLine(shows.ctx, stroke);
+    }
     picture.ctx.setTransform(1, 0, 0, 1, 0, 0);
     picture.ctx.globalCompositeOperation = 'destination-over';
     picture.ctx.drawImage(shows.canvas, 0, 0);
@@ -147,7 +152,7 @@ export function paintEditedDrawing(element: ImageElement, size: readonly [number
   }
   if (shows) shows.canvas.width = 0;
   if (where) where.canvas.width = 0;
-  const entries = Object.entries(element.brushed ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+  const entries = Object.entries(strokes).sort(([a], [b]) => (a < b ? -1 : 1));
   for (const group of drawingPaintPasses(entries, seats)) {
     const laid = canvasOf(w, h);
     if (laid === undefined) return undefined;

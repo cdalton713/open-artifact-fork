@@ -115,9 +115,23 @@ describe('table heat maps', () => {
     assert.deepEqual(read('+.5'), { value: 0.5, unit: '' });
     assert.deepEqual(read('**42**'), { value: 42, unit: '' });
     assert.deepEqual(read('_`7%`_'), { value: 7, unit: '%' });
-    for (const text of ['', 'n/a', '12 apples', '1,23', '¥5', '$5%', '--5', '1.2.3', '**5*']) assert.equal(read(text), undefined, text);
+    assert.deepEqual(read('$5%'), { value: 5, unit: '$' });
+    assert.deepEqual(read('**5*'), { value: 5, unit: '' });
+    assert.deepEqual(read('~~<u>-2,44,707</u>~~'), { value: -244707, unit: '' });
+    assert.deepEqual(read('5.30 \u00a3'), { value: 5.3, unit: '\u00a3' });
+    for (const text of ['', 'n/a', '12 apples', '1,23', '\u00a55', '--5', '1.2.3', '306,34,809', '2,33,324,121', '1,,2', '3.', '.,']) assert.equal(read(text), undefined, text);
     assert.equal(read('1'.repeat(MAX_TABLE_NUMBER_CHARS)) !== undefined, true);
     assert.equal(read(`${'1'.repeat(MAX_TABLE_NUMBER_CHARS)}1`), undefined);
+  });
+
+  it('separates the decimal conventions of percentages and prices on one line', () => {
+    const grid = [['Day', 'Mix', 'Return', 'Cost', 'Bill'], ['0,5%', '1,25%', '2%', '$15.50', '$2,110']];
+    const element = table(grid, { heat: { rows: { r2: 'blue' } } });
+    assert.equal(tableLineHasHeat(element, 'rows', 'r2'), true);
+    assert.deepEqual(levelsOf(element), { r2: { c1: 0, c2: 0.5, c3: 1, c4: 0, c5: 1 } });
+    const prices = table([['9.2'], ['1,05'], ['1,5']], { heat: { cols: { c1: 'green' } } });
+    assert.equal(tableLineHasHeat(prices, 'cols', 'c1'), true);
+    assert.deepEqual(levelsOf(prices), { r2: { c1: 0 }, r3: { c1: 1 } });
   });
 
   it('ranks a column from its smallest to its largest number, header left out', () => {

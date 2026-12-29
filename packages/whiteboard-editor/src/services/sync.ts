@@ -37,11 +37,15 @@ import {
   createBoardStepCommitter,
   TEXT_KEPT_MESSAGES,
   createCommandHistory,
+  HISTORY_LIMIT,
   createFontFitContent,
   createLiveBoardDocument,
+  roomLink,
   createStepSaysUndo,
   createTableEditor,
   diffBoardContents,
+  followTextFrame,
+  type BoardDiff,
   pageContent,
   withPageContent,
   planSectionGrowth,
@@ -61,15 +65,19 @@ import {
   type SyncTransport,
 } from '@openartifactsai/whiteboard-core';
 import { onBoardFontsLoaded } from '../lib/fonts.ts';
+import { pointerHeldRecently } from '../lib/held-pointers.ts';
+import { meetingEvents, meetingNotices } from '../lib/meeting-events.ts';
 import { createSaveWait, shellSaved } from './save-state.ts';
 import { setBoardSink, setBoardSnapshot, tellRemoteChange, useBoard, type ChangeOptions, type SyncStatus } from '../state/board.ts';
-import { PAGE_MESSAGES, setPageHistory, switchPage } from './pages.ts';
+import { PAGE_MESSAGES, pageRemovalPendingUntil, setPageHistory, switchPage } from './pages.ts';
 import { useHistory } from '../state/history.ts';
 import { goToElement } from './navigation.ts';
 import { layoutTableStickers } from '@openartifactsai/whiteboard-core';
 import { currentMeasures, useMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
+import { losesEditor } from '../lib/remote-edits.ts';
 import { focusedItemId, tellRemoteEdit } from './remote-edits.ts';
+import { requestCardSize } from './card-size.ts';
 import { isGestureKey } from '../tools/gesture.ts';
 import { askedRecently, useAgent } from './agent.ts';
 import { installUndoHandler, redo, undo } from './commands.ts';
@@ -200,7 +208,7 @@ function onlyBoardWideChanged(previous: BoardContent, next: BoardContent): boole
  * snapshot is in. Returns a function that flushes and stops.
  */
 export function startSync(options: SyncOptions = {}): () => void {
-  const { db, canEdit } = session();
+  const { db, canEdit, room } = session();
   const announce = options.announce ?? (() => {});
   const stops: Array<() => void> = [followArtifactCards(), followOutsiders()];
 
@@ -260,7 +268,15 @@ export function startSync(options: SyncOptions = {}): () => void {
 
   /** Called with an agent change before the engine applies it (the document still holds the content before). */
   const noteAgentChange = (event: SyncChangeEvent): void => {
-    if (!canEdit || !askedRecently(AGENT_ANSWER_WINDOW_MS)) return;
+    if (!canEdit) return;
+    for (const [path, entry] of Object.entries(event.changes)) {
+      const id = elementIdOfPath(path);
+      if (id && entry?.type === 'link' && entry.preview) {
+        const before = useBoard.getState().byId.get(id);
+        if (before?.type !== 'link' || !before.preview) requestCardSize(id);
+      }
+    }
+    if (!askedRecently(AGENT_ANSWER_WINDOW_MS)) return;
     const ids = Object.keys(event.changes).flatMap((path) => elementIdOfPath(path) ?? []);
     if (ids.length === 0) return;
     answer ??= { page: useBoard.getState().page, before: viewOf(shown().content, useBoard.getState().page), ids: new Set(), timer: undefined };
@@ -276,21 +292,52 @@ export function startSync(options: SyncOptions = {}): () => void {
 
   // ---- the document -----------------------------------------------------------------------------------------------
 
+  const meeting = new URLSearchParams(location.search).get('meeting') === '1';
+  const held = (): boolean => {
+    const editing = useSelection.getState().editing;
+    const managed = useBoard.getState().whole.content.meeting?.managed;
+    return pointerHeldRecently() || Boolean(editing && managed && Object.hasOwn(managed, editing.id));
+  };
+
   const transport: SyncTransport = {
     get: (path) => db.get(path),
     list: (collection) => db.list(collection),
     listing: async (collection) => (db.listing ? db.listing(collection) : { documents: await db.list(collection) }),
     // Paths come from the board codec, which only writes well-formed document paths.
     write: (writes) => db.write(writes as Parameters<typeof db.write>[0]),
-    onChange: (listener) =>
-      db.onChange((event) => {
+    onChange(listener) {
+      const accept = (event: SyncChangeEvent): void => {
         if (event.author === 'agent') noteAgentChange(event);
         listener(event);
-      }),
+      };
+      if (!meeting) return db.onChange(accept);
+      const pending = meetingEvents(held, accept);
+      const unsubscribe = db.onChange(pending.changed);
+      const watch = useSelection.subscribe((current, previous) => {
+        if (current.editing !== previous.editing) pending.recheck();
+      });
+      return () => {
+        unsubscribe();
+        watch();
+        pending.stop();
+      };
+    },
   };
   const doc = createLiveBoardDocument({
+    meeting,
     transport,
     cache: savedCopyCache(),
+    connection: roomLink({
+      offline: () => navigator.onLine === false,
+      listen(changed) {
+        window.addEventListener('online', changed);
+        window.addEventListener('offline', changed);
+        return () => {
+          window.removeEventListener('online', changed);
+          window.removeEventListener('offline', changed);
+        };
+      },
+    }, room?.onConnection?.bind(room)),
     readOnly: !canEdit,
     measures: currentMeasures,
     initial: useBoard.getState().whole,
@@ -303,6 +350,8 @@ export function startSync(options: SyncOptions = {}): () => void {
   const raw = createCommandHistory();
   const { undo: history, stepSays } = createStepSaysUndo(raw, announce);
   let lastSeeded: HistoryStep | undefined;
+  const edits = new WeakMap<HistoryStep, BoardDiff>();
+  const typingSteps = new Set<HistoryStep>();
   let refused = false;
   // Steps read and write the board as shown, so an edit's `before` is what the person saw. A step works on the page it was
   // made on: `stepPage` while it runs, the open page otherwise.
@@ -362,6 +411,13 @@ export function startSync(options: SyncOptions = {}): () => void {
       },
     },
     {
+      onCommitted(diff) {
+        if (lastSeeded) edits.set(lastSeeded, diff);
+      },
+      gestureLabels: new Map([
+        [uiText('Move'), 'Move'], [uiText('Turn'), 'Turn'],
+        [uiText('Resize'), 'Resize'], [uiText('Crop'), 'Crop'],
+      ]),
       onRefused(message) {
         refused = true;
         localChangeRefused = true;
@@ -382,6 +438,11 @@ export function startSync(options: SyncOptions = {}): () => void {
   const commitStep = commit;
 
   let open: OpenStep | null = null;
+  stops.push(useSelection.subscribe(({ editing }, previous) => {
+    if (editing?.id === previous.editing?.id) return;
+    typingSteps.clear();
+    if (open?.key?.startsWith('type:')) open = null;
+  }));
   /** Steps that select items again when they are undone. */
   const reselectAfterUndo = new WeakMap<HistoryStep, readonly ElementId[]>();
 
@@ -442,7 +503,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     const coalesce = change.coalesce;
     const sameKey = coalesce !== undefined && open?.key === coalesce;
     const joins = open !== null && (
-      (sameKey && isGestureKey(coalesce)) ||
+      (sameKey && (isGestureKey(coalesce) || coalesce === `type:${useSelection.getState().editing?.id}`)) ||
       (now - open.at <= COALESCE_WINDOW_MS && (sameKey || change.follows === true))
     );
     const run = joins ? open : null;
@@ -461,13 +522,21 @@ export function startSync(options: SyncOptions = {}): () => void {
     // Join the run only when its step is right below this one (nothing else was recorded between).
     if (run && step !== undefined && raw.above(run.step)?.length === 1 && raw.drop(step) && raw.drop(run.step)) {
       lastSeeded = undefined;
+      typingSteps.delete(run.step);
       // Keep remote changes that arrived between the two local edits out of the undo step.
       const intervening = run.end === before ? null : diffBoardContents(run.end, before);
       start = intervening ? applyBoardDiff(run.start, intervening, 'forward') : run.start;
       // `false`: the run ended where it began (dragged back), so it leaves no step.
       step = commitStep(label, start, stepDoc.content()) ? lastSeeded : undefined;
     }
-    if (step !== undefined) open = { key, label, start, end: stepDoc.content(), step, at: now };
+    if (step !== undefined) {
+      open = { key, label, start, end: stepDoc.content(), step, at: now };
+      const target = useSelection.getState().editing;
+      if (target?.kind === 'element' && edits.get(step)?.touched.has(target.id)) {
+        typingSteps.add(step);
+        if (typingSteps.size > HISTORY_LIMIT) typingSteps.delete(typingSteps.values().next().value!);
+      }
+    }
     if (step !== undefined && change.reselectOnUndo !== undefined && change.reselectOnUndo.length > 0) reselectAfterUndo.set(step, change.reselectOnUndo);
   };
 
@@ -521,7 +590,7 @@ export function startSync(options: SyncOptions = {}): () => void {
   let moreTimer: ReturnType<typeof setTimeout> | undefined;
   let moreToast: string | undefined;
   const tellStorage = (snapshot: LiveSnapshot<Board>): void => {
-    const full = canEdit && snapshot.refusal === BOARD_OUT_OF_STORAGE;
+    const full = canEdit && snapshot.refusal !== undefined && doc.hasStorageRefusal();
     if (full && storageToast === undefined) storageToast = errorToast(SYNC_MESSAGES.outOfStorage, 0);
     else if (!full && storageToast !== undefined) {
       toast.close(storageToast);
@@ -538,20 +607,16 @@ export function startSync(options: SyncOptions = {}): () => void {
     for (const id of [storageToast, moreToast]) if (id !== undefined) toast.close(id);
   });
   // Edits kept on this page while the store is out of reach: say why, and count down to calling them not saved.
-  const saveWait = createSaveWait();
-  let meetingRevision: string | undefined;
+  const saveWait = createSaveWait(pageRemovalPendingUntil);
+  const notices = meetingNotices();
   let lastMeetingNotice = -Infinity;
-  let takingNotes = false;
   const noteMeeting = (content: BoardContent): void => {
-    const revision = content.meeting;
-    if (!revision || revision.digest === meetingRevision) return;
-    meetingRevision = revision.digest;
     const now = Date.now();
-    const recent = !revision.finished && revision.at !== undefined && Math.abs(now - revision.at) < 300000;
-    if (recent && !takingNotes) announce(uiText('The agent is taking notes'));
-    takingNotes = recent;
-    const section = content.elements.find(item => item.id === revision.latest);
-    if (!recent || section?.type !== 'container' || now - lastMeetingNotice < 30000) return;
+    const notice = notices(content.meeting, now);
+    if (notice.started) announce(uiText('The agent is taking notes'));
+    if (!notice.section || now - lastMeetingNotice < 30000) return;
+    const section = content.elements.find(item => item.id === notice.section);
+    if (section?.type !== 'container') return;
     lastMeetingNotice = now;
     const title = section.text ? uiFormat`The agent now updates a new \u201c${section.text}\u201d section.` : uiText('The agent now updates a new section.');
     toast.add({ title, actionProps: { children: uiText('Go to section'), onClick: () => { goToElement(section.id); } } });
@@ -560,14 +625,14 @@ export function startSync(options: SyncOptions = {}): () => void {
   const publish = (): void => {
     const snapshot = doc.getSnapshot();
     tellStorage(snapshot);
-    if (snapshot.loadState === 'live') noteMeeting(snapshot.value.content);
+    if (meeting && snapshot.loadState === 'live') noteMeeting(snapshot.value.content);
     const now = Date.now();
     const wait = saveWait(snapshot, navigator.onLine !== false, now);
     clearTimeout(overdueTimer);
     overdueTimer = wait.overdueAt === undefined ? undefined : setTimeout(publish, Math.max(0, wait.overdueAt - now));
     setBoardSnapshot(shown(), {
       status: storeStatus(snapshot),
-      refusal: snapshot.refusal ?? null,
+      refusal: snapshot.refusal === BOARD_OUT_OF_STORAGE && !doc.hasStorageRefusal() ? null : snapshot.refusal ?? null,
       pending: snapshot.pending,
       error: snapshot.loadState === 'failed' ? snapshot.message : null,
       saveWhy: wait.why ?? null,
@@ -600,7 +665,27 @@ export function startSync(options: SyncOptions = {}): () => void {
       publish();
       if (change.remote && change.valueChanged) {
         const { board, byId } = useBoard.getState();
-        useSelection.getState().prune((id) => byId.has(id));
+        const typing = place?.editing?.id;
+        if (typing && typingSteps.size) {
+          const was = byIdBefore.get(typing);
+          const now = byId.get(typing);
+          const frame = was && now && !losesEditor(was, now) ? followTextFrame(was, now) : undefined;
+          if (frame) {
+            for (const step of typingSteps) {
+              for (const change of edits.get(step)?.touched.values() ?? []) {
+                if (change.before) change.before = frame.element(change.before);
+                if (change.after) change.after = frame.element(change.after);
+              }
+            }
+            if (open && typingSteps.has(open.step)) {
+              open.start = { ...open.start, elements: open.start.elements.map(frame.element) };
+              open.end = { ...open.end, elements: open.end.elements.map(frame.element) };
+            }
+          }
+        }
+        const selection = useSelection.getState();
+        if (typing && selection.editing === place?.editing && losesEditor(byIdBefore.get(typing), byId.get(typing))) selection.edit(null);
+        selection.prune((id) => byId.has(id));
         if (place !== undefined) tellRemoteEdit(place, byIdBefore, byId, announce);
         tellRemoteChange(board, previous);
       }

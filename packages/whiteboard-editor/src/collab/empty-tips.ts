@@ -8,7 +8,7 @@
  * only move focus or are modifiers ({@link dismissesTip}); one that no
  * longer applies (the screen turned touch) is over at once.
  *
- * On a touch screen the keyboard tips give way to "Tap Ask ...".
+ * A room without an Ask button offers examples on every device.
  *
  * Pure: unit-tested. `EmptyBoard.tsx` draws it.
  */
@@ -60,6 +60,8 @@ export interface EmptyTip {
 
 /** What decides the tips. */
 export interface EmptyTipOptions {
+  /** The toolbar offers Ask to this viewer. */
+  button: boolean;
   /** A touch screen: tap tips, no keyboard ones. */
   touch: boolean;
   /** The agent's display name. */
@@ -91,14 +93,18 @@ export function askKeys(mac: boolean): readonly string[] {
 /** The tips that apply now, in a fixed order. */
 export function emptyBoardTips(options: EmptyTipOptions): EmptyTip[] {
   const who = agentWho(options.name);
+  const controls: EmptyTip[] = [];
+  if (options.button && options.touch) {
+    controls.push({ words: uiFormat`Tap ${askButtonName(options.name)}` });
+  } else if (options.button) {
+    controls.push(
+      { words: uiFormat`Press ${'{}'} to ask ${who}`, keys: askKeys(options.mac), scene: 'cmdk' },
+      { words: uiFormat`Drag across an empty spot to ask ${who}`, scene: 'drag' },
+    );
+    if (options.slash) controls.push({ words: uiFormat`Press ${'{}'} to type at your cursor, and @${options.name.trim() || 'Agent'}`, keys: ['/'], scene: 'slash' });
+  }
   return [
-    ...(options.touch
-      ? [{ words: uiFormat`Tap ${askButtonName(options.name)}` }]
-      : [
-          { words: uiFormat`Press ${'{}'} to ask ${who}`, keys: askKeys(options.mac), scene: 'cmdk' as const },
-          { words: uiFormat`Drag across an empty spot to ask ${who}`, scene: 'drag' as const },
-          ...(options.slash ? [{ words: uiFormat`Press ${'{}'} to type at your cursor, and @${options.name.trim() || 'Agent'}`, keys: ['/'], scene: 'slash' as const }] : []),
-        ]),
+    ...controls,
     ...(options.embeds ? [{ words: uiFormat`Ask ${who} for a clickable prototype`, scene: 'prototype' as const }] : []),
     { words: uiFormat`Ask ${who} for a sketch`, scene: 'sketch' },
     { words: uiFormat`Ask ${who} to map out a system`, scene: 'flowchart' },
@@ -115,7 +121,8 @@ export function pickTip(tips: readonly EmptyTip[], chance: number): EmptyTip | u
 }
 
 /** The line screen readers hear about getting started. */
-export function startedLine(options: Pick<EmptyTipOptions, 'touch' | 'name' | 'mac'>): string {
+export function startedLine(options: Pick<EmptyTipOptions, 'touch' | 'name' | 'mac' | 'button'>, words: string): string {
+  if (!options.button) return words;
   return options.touch ? uiFormat`To get started: tap ${askButtonName(options.name)}.` : uiFormat`To get started: press ${options.mac ? '\u2318K' : 'Ctrl+K'} to ask ${agentWho(options.name)}.`;
 }
 

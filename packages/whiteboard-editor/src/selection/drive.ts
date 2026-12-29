@@ -9,6 +9,7 @@
  * picture).
  */
 
+import { followPress } from '../lib/pointer-end.ts';
 import { edgeScroller } from '../tools/edge-scroll.ts';
 import { sampleOf, type Gesture, type PointerSample } from '../tools/gesture.ts';
 
@@ -36,70 +37,32 @@ export function driveFromHandle(event: PointerEvent, handle: Element, start: (sa
   event.preventDefault();
   event.stopPropagation();
   if (!gesture) return;
-  const pointerId = event.pointerId;
-  const capture = (node: Element): void => {
-    try {
-      node.setPointerCapture(pointerId);
-    } catch {
-      /* synthetic events cannot be captured */
-    }
-  };
-  capture(handle);
-  // The page hears the pointer wherever it is: on the handle, or on the surface once the handle is gone.
-  const page = handle.ownerDocument;
-  let done = false;
   const edges = edgeScroller(surface, gesture, event);
-  const stop = (): void => {
-    done = true;
+  const stop = () => {
     edges.stop();
-    page.removeEventListener('pointermove', onMove, { capture: true });
-    page.removeEventListener('pointerup', onUp, { capture: true });
-    page.removeEventListener('pointercancel', onCancel, { capture: true });
-    page.removeEventListener('lostpointercapture', onLost, { capture: true });
-    window.removeEventListener('keydown', onKey, { capture: true });
-    signal?.removeEventListener('abort', onAbort);
+    signal?.removeEventListener('abort', stop);
   };
-  const onMove = (move: PointerEvent): void => {
-    if (done || move.pointerId !== pointerId) return;
-    if (move.pointerType === 'mouse' && move.buttons === 0) return onUp(move);
-    edges.track(move);
-    const events = typeof move.getCoalescedEvents === 'function' ? move.getCoalescedEvents() : [];
-    for (const each of events.length ? events : [move]) gesture.move?.(sampleOf(each, surface));
-  };
-  const onUp = (up: PointerEvent): void => {
-    if (done || up.pointerId !== pointerId) return;
-    stop();
-    gesture.up?.(sampleOf(up, surface));
-  };
-  const onCancel = (cancel: PointerEvent): void => {
-    if (done || cancel.pointerId !== pointerId) return;
-    stop();
-    gesture.cancel?.();
-  };
-  const onLost = (lost: PointerEvent): void => {
-    if (done || lost.pointerId !== pointerId) return;
-    if (handle.isConnected || !surface.isConnected) onCancel(lost);
-    else capture(surface);
-  };
-  const onAbort = (): void => {
-    if (done) return;
-    stop();
-    try {
-      for (const node of [handle, surface]) if (node.hasPointerCapture(pointerId)) node.releasePointerCapture(pointerId);
-    } catch {
-      /* already released */
-    }
-  };
-  const onKey = (key: KeyboardEvent): void => {
-    if (done || key.key !== 'Escape') return;
-    key.stopPropagation();
-    stop();
-    gesture.cancel?.();
-  };
-  page.addEventListener('pointermove', onMove, { capture: true });
-  page.addEventListener('pointerup', onUp, { capture: true });
-  page.addEventListener('pointercancel', onCancel, { capture: true });
-  page.addEventListener('lostpointercapture', onLost, { capture: true });
-  window.addEventListener('keydown', onKey, { capture: true });
-  signal?.addEventListener('abort', onAbort, { once: true });
+  signal?.addEventListener('abort', stop, { once: true });
+  followPress(event, handle, {
+    fallback: surface,
+    ...(signal && { signal }),
+    keepLast: gesture.keepLast,
+    pause() {
+      edges.pause();
+      gesture.pause?.();
+    },
+    move(move) {
+      edges.track(move);
+      const events = move.getCoalescedEvents?.() ?? [];
+      for (const each of events.length ? events : [move]) gesture.move?.(sampleOf(each, surface));
+    },
+    release(up) {
+      stop();
+      gesture.up?.(sampleOf(up, surface));
+    },
+    cancel() {
+      stop();
+      gesture.cancel?.();
+    },
+  });
 }

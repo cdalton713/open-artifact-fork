@@ -33,6 +33,7 @@ import {
   type ChromeRenameState,
   type ChromeReport,
   type ChromeToastPlace,
+  type EmbedAspect,
   type EmbedRect,
 } from '@openartifactsai/protocol';
 import { createAgentTarget, type ShellAgentTarget } from './agent-target.ts';
@@ -104,7 +105,7 @@ export interface ShellConnection {
   /** The place the page's address names is not there (`false`), or is there again; for whoever shows this page. */
   embedPart?(found: boolean): void;
   /** The height this page wants where another artifact shows it (CSS pixels); `null` leaves it to that artifact. */
-  embedSize?(height: number | null): void;
+  embedSize?(height: number | null, tall?: EmbedAspect): void;
   /**
    * What the page that shows this one gives it (`embed_input`), now and on each later word. The last input so far is
    * heard at once. The Shell may say the same input twice.
@@ -369,8 +370,8 @@ export function connectShell(): ShellConnection | null {
     embedPart(found) {
       post({ openArtifacts: 'embed_part', found });
     },
-    embedSize(height) {
-      post({ openArtifacts: 'embed_size', height });
+    embedSize(height, tall) {
+      post({ openArtifacts: 'embed_size', height, ...(tall && height !== null ? { tall } : {}) });
     },
     onEmbedInput(handler) {
       inputHandlers.add(handler);

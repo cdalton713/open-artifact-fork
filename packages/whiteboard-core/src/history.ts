@@ -6,4 +6,6 @@
 export * from './history/command-history.ts';
 export * from './history/board-diff.ts';
 export * from './history/board-steps.ts';
+export * from './history/gesture.ts';
+export * from './history/typing.ts';
 export * from './history/table-steps.ts';

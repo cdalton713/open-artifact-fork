@@ -15,7 +15,7 @@
  */
 
 import { uiText } from '../i18n/locale.ts';
-import { boardPages, cameraFittingArea, easeCameraToward, FIRST_PAGE_ID } from '@openartifactsai/whiteboard-core';
+import { boardPages, pageAtAddress, cameraFittingArea, easeCameraToward, FIRST_PAGE_ID } from '@openartifactsai/whiteboard-core';
 import { toast } from '@openartifactsai/ui';
 import { clampZoom } from '../lib/camera.ts';
 import { openPage } from '../services/pages.ts';
@@ -60,14 +60,14 @@ export function startFollow(): () => void {
     const id = usePresence.getState().following;
     if (id === null) return;
     const peer = useCollabPeers.getState().peers.get(id);
-    const theirPage = peer === undefined ? undefined : (peer.page ?? FIRST_PAGE_ID);
     const { page: open, whole } = useBoard.getState();
-    if (theirPage !== undefined && theirPage !== open && boardPages(whole.content).some((listed) => listed.id === theirPage)) {
+    const theirPage = peer && pageAtAddress(peer.page ?? FIRST_PAGE_ID, boardPages(whole.content));
+    if (theirPage !== undefined && theirPage !== open) {
       if (time - turnedAt >= FOLLOW_TURN_GAP_MS && useSelection.getState().editing === null) {
         turnedAt = time;
         driving = true;
         try {
-          openPage(theirPage);
+          openPage(theirPage, 'led');
         } finally {
           driving = false;
         }

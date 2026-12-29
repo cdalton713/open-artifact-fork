@@ -49,6 +49,17 @@ describe('buildViewContext', () => {
     assert.equal(context.selectedCount, undefined);
   });
 
+  it('keeps meaningful shaping in selection labels and removes empty descriptions', () => {
+    const family = '\u{1f9d1}\u200d\u{1f680}';
+    const context = buildViewContext(input([note('x', 0, 0, 'A\u200d  ' + family), note('y', 200, 0, '\u200d')], {
+      selected: ['x', 'y'], picked: { n: 0, id: '\u200d' }, viewer: { id: 'u1', name: 'M\u200dacy' },
+    }));
+    assert.equal(context.selection?.[0]?.label, 'A ' + family);
+    assert.deepEqual(context.selection?.[1], { id: 'y', kind: 'note' });
+    assert.equal(context.viewer.name, 'Macy');
+    assert.equal(context.partId, undefined);
+  });
+
   it('lists the most recent part of a big selection and counts it all', () => {
     const notes = Array.from({ length: 30 }, (_, index) => note(`n${index}`, index * 200, 0, ''));
     const context = buildViewContext(input(notes, { selected: notes.map((element) => element.id) }));

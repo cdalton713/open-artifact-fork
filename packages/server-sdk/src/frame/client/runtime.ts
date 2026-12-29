@@ -172,6 +172,10 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       shimDevices();
       // Another page shows this one in an embed: its input, and the height reporting, start now.
       if (isRecord(packet.embed) && packet.embed.embedded === true) startEmbedded(packet.embed.input);
+      else if (packet.measureCard === true) {
+        measureCard = true;
+        followHeight();
+      }
     }
     const list = initWaiters;
     initWaiters = [];
@@ -1990,6 +1994,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
   /** `fit(true)`: report the height with an input too. */
   let fitting = false;
   let sizing = false;
+  let measureCard = false;
   let sizeObserver: ResizeObserver | null = null;
   let sizeFrame = 0;
   let sizeOnLoad = false;
@@ -2023,7 +2028,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
    * height was sent, `null` hands the embed back its own height.
    */
   function followHeight(): void {
-    const on = embedded && (embedInput === null || fitting);
+    const on = measureCard || (embedded && (embedInput === null || fitting));
     if (on === sizing) return;
     sizing = on;
     if (on) {

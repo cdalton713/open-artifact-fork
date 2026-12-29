@@ -35,7 +35,7 @@ function isNumbered(word: string): boolean {
 }
 
 /** Whether a name is made of nothing but device words, numbers and punctuation. */
-function namedByDevice(stem: string): boolean {
+export function namedByDevice(stem: string): boolean {
   const text = stem.toLowerCase().replaceAll('_', ' ');
   const words = [...text.matchAll(/[a-z0-9]+/g)].map((match) => ({ from: match.index, to: match.index + match[0].length }));
   let read = 0;

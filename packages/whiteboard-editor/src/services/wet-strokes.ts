@@ -233,7 +233,7 @@ function paint(id: string, key: string, request: WetRequest): void {
         URL.revokeObjectURL(url);
         return;
       }
-      paintings.set(key, { id, shown: { url, left: painting.left, top: painting.top, w: painting.w, h: painting.h, bounds: pointsBounds(points) } });
+      paintings.set(key, { id, shown: { url, scale: request.scale, left: painting.left, top: painting.top, w: painting.w, h: painting.h, bounds: pointsBounds(points) } });
       if (wanted.get(id) === key) latest.set(id, key);
       const retired = expired(id);
       if (retired.length > 0) publishWithout(retired);

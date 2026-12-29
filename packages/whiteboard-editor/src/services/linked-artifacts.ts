@@ -1,8 +1,9 @@
 /** Resolve local links through the active host. An address alone never creates a frame. */
 import { create } from 'zustand';
 import { NO_LINKED_ARTIFACTS, watchLinkedArtifacts, type LinkedArtifacts } from '@openartifactsai/editor-kit';
-import { artifactAddressParts, isArtifactLink, isLinkKind, type LinkElement, type LinkKind } from '@openartifactsai/whiteboard-core';
+import { artifactAddressParts, isArtifactLink, isLinkKind, type BoardElement, type LinkElement, type LinkKind } from '@openartifactsai/whiteboard-core';
 import type { LinkedArtifact } from '@openartifactsai/runtime';
+import { localCardHost } from '../lib/card-size.ts';
 import { canEditInCard } from '../lib/link-connection.ts';
 import { useBoard } from '../state/board.ts';
 import { maybeSession } from './session.ts';
@@ -42,6 +43,20 @@ export function linkedKind(type: string): LinkKind | undefined {
   return isLinkKind(type) ? type : Object.hasOwn(kinds, type) ? kinds[type] : undefined;
 }
 
+/** Metadata only changes the visible copy of a card. Unknown types have a generic face. */
+export function linkFaceFor(link: LinkElement, info?: { title?: string; type?: string | null }): LinkElement {
+  if (info === undefined) return link;
+  const { kind: _, ...copy } = link;
+  const kind = linkedKind(info.type ?? '');
+  if (info.title) copy.title = info.title;
+  return kind ? { ...copy, kind } : copy;
+}
+
+export function visibleLinkFaces(elements: readonly BoardElement[]): BoardElement[] {
+  const { links } = known.getState();
+  return elements.map(item => item.type === 'link' ? linkFaceFor(item, links.get(item.href)) : item);
+}
+
 interface HostFrame {
   origin: string;
   artifactId?: string | null;
@@ -51,7 +66,7 @@ interface HostFrame {
  * The address a card's page is shown at, or none when it stays a card. `inside`: another artifact shows this board, whose
  * own cards then stay cards, so two boards with a card of each other never show one another without end.
  */
-export function cardSource(item: LinkElement, info: LinkedArtifact | undefined, host: HostFrame | null | undefined, canEdit: boolean, inside: boolean): { url: string; page: string; editing: boolean } | undefined {
+export function cardSource(item: LinkElement, info: LinkedArtifact | undefined, host: HostFrame | null | undefined, canEdit: boolean, inside: boolean, fit = false): { url: string; page: string; editing: boolean } | undefined {
   const address = artifactAddressParts(item.href);
   if (!host || inside || !address || !info || item.look || host.artifactId === address.artifact) return;
   // Only known document editors and plain pages with a local host view can appear in a card.
@@ -64,6 +79,9 @@ export function cardSource(item: LinkElement, info: LinkedArtifact | undefined, 
     page.hash = address.place ?? '';
     url.searchParams.set('ask', '0');
     url.searchParams.set('toolbar', '0');
+    if (fit && canEdit && info.type === 'page' && localCardHost(url)) {
+      url.searchParams.set('open_artifacts_card_fit', '1');
+    }
     // A page keeps what people enter in it with their own access to it: there is no editor to hold back.
     url.searchParams.set('open_artifacts_card', editing || info.type === 'page' ? 'edit' : 'read');
     url.hash = address.place || (!editing && ['slides', 'data'].includes(info.type) ? '#view-inline' : '');

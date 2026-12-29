@@ -3,10 +3,9 @@
 Read this before drawing or redrawing: how to draw a picture for a board, what each `style` asks of it, and (at the
 end) how a drawing is stored, sized and placed on the board.
 
-Draw as an illustrator who knows the subject would: true proportions, and the details someone who works with the thing
-would recognise. Make it striking and alive, caught in the middle of being used. Never draw people or any part of one
-(a figure, a face, a hand, a silhouette, a stick figure), even when asked: a drawn person looks wrong on a board and
-pulls the eye away from what the picture is for. Draw what they would hold, use or work on instead.
+Pick a moment that explains the subject. Give equipment the working parts a user would reach for.
+When an action needs a person, let the board draw the figure from a [pose description](#people).
+Draw the surroundings and anything the person interacts with on separate layers.
 
 A picture is one of three things: a single object with what it is used with; one place, full of what belongs there; or a
 story told in a few large moments, each a single clear change from the one before. Aim for about 5,000 characters of
@@ -27,7 +26,7 @@ any change to a drawing stay drawn.
 - **`image` in the status** (at the top of the instructions; `Artifact {action: "call", url, name: "media"}` with no
   `kind` says the same): `Artifact {action: "call", url, name: "media", args: {kind: "image", prompt, aspect: "4:3",
   quality: "draft"}}`, with a precise prompt in the board's look (the `pinnedStyle`, else the drawings beside it),
-  keeping the rule above on people, with no words to show in it; `draft` while you are still trying ideas and the
+  with no words to show in it; `draft` while you are still trying ideas and the
   default (`standard`) once you know what you want. One picture at a time, unless the person asked for choices
   (`count`, up to 4). Each of `images` is already an upload: an `image` element with `"by": "agent"`, its `ref` as
   `src`, a `w` and `h` in its own proportions, an `alt`, and no `style` (only SVG drawings take one).
@@ -65,7 +64,8 @@ call again meanwhile. If you can see pictures, look at it before you place it.
 
 Group the artwork with `g`. Combine `circle`, `ellipse` and `rect` with `line`, `polyline`, `polygon`,
 `path` and short runs of `text`. Both `<desc>` and `<title>` take plain text. Give each attribute once, and keep to geometry, `fill`, `stroke`, `stroke-width`,
-`fill-opacity`, `stroke-linecap`, `stroke-linejoin` and `stroke-dasharray`. Any of these keeps the whole picture from
+`fill-opacity`, `stroke-linecap`, `stroke-linejoin` and `stroke-dasharray`. A named figure group also takes `data-person`.
+Any of these keeps the whole picture from
 showing: the page puts a grey box or an empty frame in its place without saying why, and `open-artifacts check` names
 the problem.
 
@@ -77,6 +77,40 @@ the problem.
   ASCII are escaped, so fewer of them fit);
 - a slip in how the SVG is written into its `src` (SKILL.md, Drawing): a `#` anywhere, a `%` not written `%25`, a tag
   left open, a bare `&`, or anything before `<svg` or after `</svg>`.
+
+## People
+
+Use a regular SVG drawing with `"by": "agent"`. Set the viewBox origin to `0 0` and its width and height to
+positive values. Place an empty `g` directly under `svg` for each person, up to three. Give it a unique `id`.
+Write the pose in `data-person` as a list of instructions separated by semicolons. The board reads the first
+600 characters. Work in viewBox coordinates, without a transform on the group.
+
+For example, a museum guide waves from behind a lectern. The arms come in front of the sloping top.
+
+```json
+{"type":"image","by":"agent","style":"marker","x":0,"y":0,"w":360,"h":280,"alt":"A guide waves from behind the museum lectern.","src":"data:image/svg+xml,<svg viewBox='0 0 360 280' stroke='currentColor' fill='none' stroke-width='2.5' xmlns='http://www.w3.org/2000/svg'><desc>Ivy at the museum entrance</desc><g id='guide' data-person='floor 168 262; who Ivy; tall 226; look woman; hair bun; wear shirt; top %232f8791; mood happy; far wave; near 190 146; over arms'/><g id='lectern'><path fill='%23e4ac76' d='M106 146H226L219 262H113Z'/><path fill='%23f9d39b' d='M97 151L106 135H226L235 151Z'/></g><g id='guide-front'/></svg>"}
+```
+
+- Start with `floor x y`, the required point between the feet. `tall` is standing height and defaults to 80% of
+  the viewBox height. It can range from 20% to 120%. Leave room for raised hands and carried objects.
+- Give recurring figures a stable `who` of 1–12 letters (A–Z or a–z), digits or underscores. Keep appearance
+  choices consistent when the same person appears in another scene.
+- Turn with `facing` in degrees from −180 to 180, set `lean` from −1 to 1 and direct the gaze with `looks x y`.
+  Choose `legs stand`, `legs walk` or `legs sit`. Add the chair as its own layer.
+- Each hand (`near` or `far`) takes an x and y or a gesture. Choose `ear`, `chin`, `head`, `chest`, `hip`, `lap`,
+  `cross`, `wave`, `raise` or `front`. Use `holds book both` for a two-handed grip. Up to two different objects fit,
+  each held with `near`, `far` or `both`. Choose `phone`, `cup`, `clipboard`, `book`, `box`, `laptop` or `bag`.
+- Set `age` from 25 to 90, `look` to `woman` or `man` and `hair` to `short`, `crop`, `bob`, `long`, `wavy`, `bun`,
+  `ponytail`, `curly`, `coily`, `braids` or `bald`.
+- Choose a `mood` of `calm`, `relieved`, `worried`, `puzzled`, `happy`, `focused`, `annoyed` or `surprised`.
+  Use `wear` with `tee`, `shirt`, `suit`, `coat`, `apron`, `scrubs`, `jacket`, `sweater` or `dress`.
+  Colours for `top`, `bottom` and `skin` use six hex digits with the hash escaped in the URI, as in `top %232f8791`.
+- To reach over an object, write the person first, then the object, then an empty group named with the person's
+  id plus `-front`. Set `over arms` for just the arms or `over upper` for the upper body.
+
+The editor fills the groups and tracks the result with `data-drawn`. Leave room under the SVG and URI limits
+for the generated paths. To change a pose, edit `data-person` and preserve the rest of the SVG. Keep any
+layer names and the person's paint edits. The **Person** shape in the toolbar is a separate, simple symbol.
 
 ## Words in the picture
 

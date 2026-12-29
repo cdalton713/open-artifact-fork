@@ -8,6 +8,7 @@
 import { uiText } from '../i18n/locale.ts';
 import {
   boardPages,
+  pageAtAddress,
   centerCameraOn,
   elementBoundsWithTitle,
   elementsBounds,
@@ -139,9 +140,12 @@ export function goToGroup(group: string, options: { glide?: boolean; back?: bool
  * Opens a page of the board as a link to it does: Back returns to the view
  * left (unless `back` is false). Returns whether the page is one of the board's.
  */
-export function goToPage(page: PageId, options: { back?: boolean } = {}): boolean {
+export function goToPage(token: PageId, options: { back?: boolean } = {}): boolean {
   const { page: open, whole } = useBoard.getState();
-  const listed = boardPages(whole.content).find((each) => each.id === page);
+  const pages = boardPages(whole.content);
+  const page = pageAtAddress(token, pages);
+  if (page === undefined) return false;
+  const listed = pages.find((each) => each.id === page);
   if (listed === undefined) return false;
   if (page === open) return true;
   const from: JumpView = { page: open, camera: useCamera.getState().camera };

@@ -19,6 +19,19 @@ describe('changes from elsewhere on the item in use', () => {
     assert.equal(remoteEditNotice({ editing: null, on: 'n1' }, board(note('Hi')), board(), warned)?.text, REMOTE_EDIT_MESSAGES.onGone);
   });
 
+  it('treats reuse of an id as removal unless the same editor can stay open', () => {
+    const warned = new WeakSet<TextEditTarget>();
+    const editing: TextEditTarget = { id: 'n1', kind: 'element' };
+    const place = { editing, on: 'n1' };
+    const old = board(note('The hill'));
+    const picture = board({ id: 'n1', type: 'image', x: 0, y: 0, w: 100, h: 100, src: '/_blob/' + 'a'.repeat(32) });
+    const caption = board({ id: 'n1', type: 'shape', kind: 'rect', x: 0, y: 0, w: 120, h: 60, text: 'The hill', color: 'pink' });
+    assert.equal(remoteEditNotice(place, old, picture, warned)?.kind, 'typing-gone');
+    assert.equal(remoteEditNotice({ ...place, editing: null }, old, picture, warned)?.kind, 'on-gone');
+    assert.equal(remoteEditNotice(place, old, caption, warned), undefined);
+    assert.equal(remoteEditNotice(place, caption, board(note('Top')), warned)?.kind, 'overwrite');
+  });
+
   it('warns once per edit that typing replaces a change from elsewhere', () => {
     const warned = new WeakSet<TextEditTarget>();
     const editing: TextEditTarget = { kind: 'element', id: 'n1' };

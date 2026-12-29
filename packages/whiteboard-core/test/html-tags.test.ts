@@ -83,6 +83,8 @@ describe('a copied picture alone', () => {
   it('knows the open artifacts’ own clipboard', () => {
     assert.equal(ownClipboardHtml(`<span ${ARTIFACT_CLIPBOARD_ATTRIBUTE}="x">a</span>`), true);
     assert.equal(ownClipboardHtml('<span data-open-artifacts-object="x">a</span>'), true);
+    const pictureMarker = ARTIFACT_CLIPBOARD_ATTRIBUTE.replace('object', 'copy');
+    assert.equal(ownClipboardHtml(`<img ${pictureMarker}="1">`), true);
     assert.equal(ownClipboardHtml('<span>a</span>'), false);
   });
 });

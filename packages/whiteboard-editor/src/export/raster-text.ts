@@ -184,6 +184,7 @@ export function drawRasterTextLines(ctx: TextCanvas, lines: readonly RasterLine[
 }
 
 /** How tall a table row draws: its cell with the most lines, at the cells' size, with the cell padding. */
-export function rasterTableRowHeight(lineCounts: readonly number[], px: number): number {
-  return Math.max(1, ...lineCounts) * px * TABLE_CELL_PADDING.line + 2 * TABLE_CELL_PADDING.padY + 1;
+export function rasterTableRowHeight(lineCounts: readonly number[], px: number, minimum = 0): number {
+  const natural = Math.max(1, ...lineCounts) * px * TABLE_CELL_PADDING.line + 2 * TABLE_CELL_PADDING.padY + 1;
+  return Math.max(minimum, natural);
 }

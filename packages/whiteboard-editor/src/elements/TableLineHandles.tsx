@@ -1,6 +1,6 @@
 /**
  * A table's row and column handles. A handle shows beside the row and above
- * the column under the pointer (with a finger: of the cell being typed in).
+ * the column under the pointer or at the last cell tapped or edited.
  * A click opens the line's menu (insert, delete, the header row) and picks
  * the line; Shift picks a range and Command (Ctrl) one more or one less,
  * for the bar's color and alignment, the bold and italic keys and Delete to
@@ -11,6 +11,7 @@
 import { uiText } from '../i18n/locale.ts';
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { usePopupBackRef } from '@openartifactsai/ui';
+import { followPress } from '../lib/pointer-end.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { elementTurn, exceedsTableCellLimit, tableColumnIds, tableRowIds, type TableAxis, type TableElement } from '@openartifactsai/whiteboard-core';
 import {
@@ -35,6 +36,7 @@ import { useSelection } from '../state/selection.ts';
 import { clearPickedTableLines, untintPickedTableLines, useTableLines } from '../state/table-lines.ts';
 import { ChromeMenuItem, ChromeMenuSeparator, POPUP, Tip } from '../ui/chrome.tsx';
 import { useCoarsePointer } from '../ui/hooks.ts';
+import { lastTouchOn } from '../tools/select.ts';
 
 /** Where the lines start and end, board units from the table's top left (one more edge than lines). */
 interface LineEdges {
@@ -63,6 +65,7 @@ interface LinePress {
   x: number;
   y: number;
   dragging: boolean;
+  edge?: number | undefined;
   /** The lines the drag moves (indices). */
   lines: number[];
 }
@@ -152,27 +155,40 @@ export function TableLineHandles({ element, scale, controls }: { element: TableE
 
   // The line under the pointer, within a reach around the table.
   useEffect(() => {
-    const onMove = (event: PointerEvent): void => {
-      if (event.pointerType === 'touch') return;
+    const pointAt = (clientX: number, clientY: number): void => {
       const root = rootOf();
       const lines = root && measureEdges(root);
       if (!root || !lines) return;
       const reach = (size.thick + 8) * scale;
-      const { x, y } = tablePoint(root, turn, scale, event.clientX, event.clientY);
+      const { x, y } = tablePoint(root, turn, scale, clientX, clientY);
       const inside = x >= -reach && y >= -reach && x <= root.offsetWidth + reach && y <= root.offsetHeight + reach;
       const next = inside ? { r: lineAt(lines.rows, y), c: lineAt(lines.cols, x) } : undefined;
       setHover((current) => (current?.r === next?.r && current?.c === next?.c ? current : next));
     };
-    const onOut = (event: PointerEvent): void => {
-      if (event.relatedTarget === null) setHover(undefined);
+    const first = lastTouchOn(id);
+    if (first) pointAt(first.x, first.y);
+    const onPointer = (event: PointerEvent): void => {
+      if (press.current || popupOpen()) return;
+      if (event.pointerType === 'touch') {
+        if (event.type !== 'pointerup') return;
+        if (event.target instanceof Element && event.target.closest(`.wb-table-add, ${BAR}`)) return;
+        setOver(undefined);
+      } else if (event.type !== 'pointermove') return;
+      if (event.buttons !== 0) return setHover(undefined);
+      pointAt(event.clientX, event.clientY);
     };
-    window.addEventListener('pointermove', onMove, { capture: true, passive: true });
+    const onOut = (event: PointerEvent): void => {
+      if (event.relatedTarget === null && event.pointerType !== 'touch') setHover(undefined);
+    };
+    window.addEventListener('pointermove', onPointer, { capture: true, passive: true });
+    window.addEventListener('pointerup', onPointer, { capture: true, passive: true });
     document.addEventListener('pointerout', onOut, true);
     return () => {
-      window.removeEventListener('pointermove', onMove, { capture: true });
+      window.removeEventListener('pointermove', onPointer, { capture: true });
+      window.removeEventListener('pointerup', onPointer, { capture: true });
       document.removeEventListener('pointerout', onOut, true);
     };
-  }, [scale, size.thick, stamp, turn]);
+  }, [id, scale, size.thick, stamp, turn]);
 
   // Lines picked here are let go when the table goes.
   useEffect(() => () => clearPickedTableLines(id), [id]);
@@ -269,19 +285,8 @@ export function TableLineHandles({ element, scale, controls }: { element: TableE
     return () => cancelAnimationFrame(frame);
   }, [menu]);
 
-  // Escape drops a drag.
-  useEffect(() => {
-    if (drag === undefined) return undefined;
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      press.current = null;
-      setDrag(undefined);
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [drag === undefined]);
+  const stopDrag = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => stopDrag.current?.(), []);
 
   if (edges === undefined || edges.rows.length !== rows.length + 1 || edges.cols.length !== cols.length + 1) return null;
   const at = menu?.at ?? (coarse && typing ? { r: rows.indexOf(typing.row), c: cols.indexOf(typing.col) } : hover);
@@ -376,13 +381,18 @@ export function TableLineHandles({ element, scale, controls }: { element: TableE
   const onHandleDown = (axis: TableAxis, line: number) => (event: ReactPointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    stopDrag.current?.();
     press.current = { axis, line, x: event.clientX, y: event.clientY, dragging: false, lines: [] };
+    stopDrag.current = followPress(event.nativeEvent, event.currentTarget, {
+      move: onHandleMove,
+      release: onHandleUp,
+      cancel: onHandleCancel,
+    });
   };
 
   const draggable = (axis: TableAxis, line: number): boolean => !(axis === 'rows' && element.head && line === 0);
 
-  const onHandleMove = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+  const onHandleMove = (event: PointerEvent): void => {
     const current = press.current;
     const root = rootOf();
     if (current === null || root === null) return;
@@ -397,15 +407,16 @@ export function TableLineHandles({ element, scale, controls }: { element: TableE
     const point = tablePoint(root, turn, scale, event.clientX, event.clientY);
     const along = current.axis === 'rows' ? point.y : point.x;
     const edge = nearestLineEdge(edges[current.axis], along, current.axis === 'rows' && element.head ? 1 : 0);
+    current.edge = edge;
     setDrag((now) => (now?.edge === edge && now.axis === current.axis ? now : { axis: current.axis, lines: current.lines, edge }));
   };
 
-  const onHandleUp = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+  const onHandleUp = (event: PointerEvent): void => {
     const current = press.current;
     press.current = null;
     if (current === null) return;
     if (current.dragging) {
-      const edge = drag?.edge;
+      const edge = current.edge;
       setDrag(undefined);
       if (edge !== undefined) moveTableLines(id, current.axis, keysOf(current.axis, current.lines), edge);
       return;
@@ -470,12 +481,6 @@ export function TableLineHandles({ element, scale, controls }: { element: TableE
         onPointerEnter={(event) => setOver(event.pointerType === 'touch' ? undefined : axis)}
         onPointerLeave={() => setOver(undefined)}
         onPointerDown={onHandleDown(axis, line)}
-        onPointerMove={onHandleMove}
-        onPointerUp={onHandleUp}
-        onPointerCancel={onHandleCancel}
-        onLostPointerCapture={() => {
-          if (press.current !== null && press.current.dragging) onHandleCancel();
-        }}
         onKeyDown={onHandleKey(axis, line)}
       >
         <span className="wb-table-line-grip" data-axis={axis} style={grip} />

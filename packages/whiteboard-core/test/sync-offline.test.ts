@@ -6,6 +6,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { RecoveryWindow, roomLink } from '../src/sync/room-link.ts';
+import { textRecovery } from '../src/sync/text-recovery.ts';
 import { applyJsonMergePatch } from '../src/json.ts';
 import { documentSha256 } from '../src/sync/doc-hash.ts';
 import { MAX_OFFLINE_CONFLICTS } from '../src/sync/engine.ts';
@@ -105,9 +107,9 @@ const seed = (text = 'Buy milk'): Record<string, Stored> => ({
   'elements/n1': { type: 'note', x: 0, y: 0, w: 200, h: 200, text, color: '#ffe8a3' },
 });
 
-async function open(store: Store): Promise<{ timers: FakeTimers; doc: LiveBoardDocument; note(): NoteElement; type(text: string): void; change(fields: Partial<NoteElement>): void }> {
+async function open(store: Store, connection?: { offline(): boolean; listen(changed: () => void): () => void }): Promise<{ timers: FakeTimers; doc: LiveBoardDocument; note(): NoteElement; type(text: string): void; change(fields: Partial<NoteElement>): void }> {
   const timers = new FakeTimers();
-  const doc = createLiveBoardDocument({ transport: store, timers });
+  const doc = createLiveBoardDocument({ transport: store, timers, ...(connection && { connection }) });
   await timers.advance(10);
   const note = (): NoteElement => doc.getSnapshot().value.content.elements.find((element) => element.id === 'n1') as NoteElement;
   const change = (fields: Partial<NoteElement>): void => {
@@ -303,5 +305,171 @@ describe('words set aside in the stored board', () => {
     await page.timers.advance(WRITTEN);
     const stored = store.docs.get('elements/n1')!;
     assert.deepEqual([stored.text, stored.x, 'late_p1' in stored], ['Buy milk, eggs and bread', 40, false]);
+  });
+});
+
+describe('writing to a board with pending words', () => {
+  const path = 'elements/n1';
+
+  it('keeps the original field while moving a note and restarts the delay only for changed text', async () => {
+    const docs = seed('Buy milk, eggs');
+    docs[path]!.late_a = ['Buy milk and bread', 'Buy milk'];
+    const store = new Store(docs);
+    const page = await open(store);
+    page.change({ x: 40 });
+    await page.timers.advance(14000);
+    assert.equal(store.docs.get(path)?.text, 'Buy milk, eggs');
+    assert.equal(store.docs.get(path)?.x, 40);
+    store.others(path, { late_a: ['Buy milk tonight', 'Buy milk'] });
+    await page.timers.advance(12000);
+    assert.ok(store.docs.get(path)?.late_a);
+    store.others(path, { x: 60 });
+    await page.timers.advance(6000);
+    assert.equal(store.docs.get(path)?.text, 'Buy milk, eggs tonight');
+    assert.equal(store.docs.get(path)?.x, 60);
+    assert.equal(store.docs.get(path)?.late_a, undefined);
+    assert.ok(store.noteWrites().at(-1)?.[0]?.ifMatch);
+    page.doc.dispose();
+  });
+
+  it('saves a separate version for an existing note and keeps typing on the same base', async () => {
+    const store = new Store(seed());
+    let down = false;
+    let notify = (): void => {};
+    const page = await open(store, {
+      offline: () => down,
+      listen(changed) { notify = changed; return () => { notify = () => {}; }; },
+    });
+    down = true;
+    notify();
+    page.type('Buy milk and');
+    await page.timers.advance(4000);
+    const key = Object.keys(store.docs.get(path)!).find(field => field.startsWith('late_'));
+    assert.ok(key);
+    assert.deepEqual(store.docs.get(path)?.[key], ['Buy milk and', 'Buy milk']);
+    page.type('Buy milk and bread');
+    await page.timers.advance(5000);
+    assert.deepEqual(store.docs.get(path)?.[key], ['Buy milk and bread', 'Buy milk']);
+    assert.equal(store.docs.get(path)?.text, 'Buy milk');
+    down = false;
+    notify();
+    await page.timers.advance(42000);
+    assert.ok(store.docs.get(path)?.[key]);
+    await page.timers.advance(6500);
+    assert.equal(store.docs.get(path)?.[key], undefined);
+    assert.equal(store.docs.get(path)?.text, 'Buy milk and bread');
+    page.doc.dispose();
+  });
+
+  it('does not remove a newer edit that arrived between listing and writing', async () => {
+    const docs = seed('Base');
+    docs[path]!.late_a = ['Draft', 'Base'];
+    const store = new Store(docs);
+    const page = await open(store);
+    store.beforeWrite = () => {
+      store.beforeWrite = undefined;
+      store.others(path, { late_a: ['Final', 'Base'] });
+    };
+    await page.timers.advance(20000);
+    assert.deepEqual(store.docs.get(path)?.late_a, ['Final', 'Base']);
+    await page.timers.advance(20000);
+    assert.equal(store.docs.get(path)?.text, 'Final');
+    page.doc.dispose();
+  });
+});
+
+
+describe('connection changes and delayed text', () => {
+  it('allows a reconnect, uses the browser signal immediately and releases both subscriptions', async () => {
+    const clock = new FakeTimers();
+    let down = false;
+    let signal = (_online: boolean): void => {};
+    let browser = (): void => {};
+    let closed = 0;
+    const link = roomLink({
+      offline: () => down,
+      listen(fn) { browser = fn; return () => { closed++; }; },
+    }, fn => {
+      signal = fn;
+      return () => { closed++; };
+    }, clock);
+    const seen: boolean[] = [];
+    const stop = link.listen(() => seen.push(link.offline()));
+    signal(false);
+    await clock.advance(3000);
+    signal(true);
+    signal(false);
+    await clock.advance(1999);
+    signal(true);
+    assert.deepEqual(seen, []);
+    down = true;
+    browser();
+    down = false;
+    browser();
+    signal(false);
+    await clock.advance(2000);
+    signal(true);
+    assert.deepEqual(seen, [true, false, true, false]);
+    signal(false);
+    stop();
+    await clock.advance(2000);
+    assert.equal(closed, 2);
+    assert.equal(seen.length, 4);
+  });
+
+  for (const success of [true, false]) {
+    it(`waits 45 seconds after an outstanding write ${success ? 'commits' : 'fails'}`, async () => {
+      let down = true;
+      let notify = (): void => {};
+      let now = 0;
+      const window = new RecoveryWindow({
+        offline: () => down,
+        listen(changed) { notify = changed; return () => {}; },
+      }, () => now, () => {});
+      let finish!: () => void;
+      const task = new Promise<void>((resolve, reject) => {
+        finish = () => success ? resolve() : reject(new Error('disconnected'));
+      });
+      assert.equal(window.track(task), task);
+      down = false;
+      notify();
+      now = 50000;
+      assert.equal(window.offline(), true);
+      finish();
+      await settle();
+      now = 94999;
+      assert.equal(window.offline(), true);
+      now++;
+      assert.equal(window.offline(), false);
+      window.cached();
+      notify();
+      now += 60000;
+      window.snapshot(true);
+      assert.equal(window.offline(), true);
+      window.snapshot(false);
+      assert.equal(window.offline(), false);
+      window.dispose();
+    });
+  }
+
+  it('dates each version by its value, not by a move or a read', () => {
+    for (const changed of [true, false]) {
+      const clock = new FakeTimers();
+      const text = textRecovery(clock);
+      const path = 'elements/n1';
+      const a = { type: 'shape', text: 'A', late_x: ['B', 'A'] };
+      const b = { ...a, x: 40, late_x: [changed ? 'C' : 'B', 'A'] };
+      text.read(new Map([[path, a]]));
+      clock.time += 14999;
+      text.read(new Map([[path, b]]));
+      clock.time++;
+      assert.equal(!!text.ready(path), !changed);
+      if (changed) clock.time += 14999;
+      const patch = text.ready(path)!;
+      assert.deepEqual(patch(b), { text: changed ? 'C' : 'B', late_x: null });
+      assert.equal(patch({ ...b, text: 'D' }), undefined);
+      text.read(new Map([[path, { ...b, late_y: ['E'] }]]));
+      assert.equal(patch(b), undefined);
+    }
   });
 });

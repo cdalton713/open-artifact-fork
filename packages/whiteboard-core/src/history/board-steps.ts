@@ -8,9 +8,9 @@
  */
 
 import { canonicalValuesEqual } from '../json.ts';
-import { tryNormalizeElement } from '../normalize.ts';
+import { gestureBase, PLACING_STEP_LABELS, type GeometryGesture } from './gesture.ts';
 import type { BoardContent, BoardElement, ContainerElement, ElementId } from '../schema.ts';
-import { applyBoardDiff, diffBoardContents, diffChangesSeveral, diffFitsBoardLimit, mergeChangedFields, type BoardDiff, type DiffDirection } from './board-diff.ts';
+import { applyBoardDiff, diffBoardContents, diffChangesSeveral, diffFitsBoardLimit, type BoardDiff, type DiffDirection } from './board-diff.ts';
 import type { HistoryStep } from './command-history.ts';
 import { applyGroupChanges, normalizeBoardContent, restoreGroupsFrom, sameGroupList } from './content.ts';
 
@@ -69,6 +69,8 @@ export interface BoardStepCommitterOptions {
   /** Told why a step could not be done, undone or redone. */
   onRefused?: (message: string) => void;
   growth?: SectionGrowthHooks;
+  /** Names in the active language for the four placement tools. */
+  gestureLabels?: ReadonlyMap<string, GeometryGesture>;
   /** Called after each committed step. */
   onCommitted?: (diff: BoardDiff, label: string) => void;
   /** Told when an undo or redo left items alone because their text was edited elsewhere since. */
@@ -80,35 +82,6 @@ export const TEXT_KEPT_MESSAGES = {
   undo: 'The text was edited elsewhere, so your earlier changes to it can\u2019t be undone.',
   redo: 'The text was edited elsewhere, so changes you undid in it can\u2019t be redone.',
 } as const;
-
-/** Steps that only place items: they never carry what an item says or its colors. */
-export const PLACING_STEP_LABELS: ReadonlySet<string> = new Set(['Move', 'Turn', 'Resize', 'Crop']);
-
-/** Fields a placing step leaves out of what it records. */
-const WORDING_FIELDS = ['author', 'color', 'hollow', 'ink', 'label', 'stroke', 'text', 'words'] as const;
-
-function wordingOf(element: object): Record<string, unknown> {
-  const fields = new Map(Object.entries(element));
-  return Object.fromEntries(WORDING_FIELDS.flatMap((key) => (fields.has(key) ? [[key, fields.get(key)]] : [])));
-}
-
-/** `before` with each item's wording and colors taken from `after`, so a placing step records geometry only. */
-function placementBase(before: BoardContent, after: BoardContent): BoardContent {
-  const later = new Map(after.elements.map((element) => [element.id, element]));
-  let differs = false;
-  const elements = before.elements.map((element) => {
-    const twin = later.get(element.id);
-    if (twin === undefined || twin.type !== element.type) return element;
-    const was = wordingOf(element);
-    const now = wordingOf(twin);
-    if (canonicalValuesEqual(was, now)) return element;
-    const aligned = tryNormalizeElement(mergeChangedFields(element, was, now));
-    if (aligned === undefined) return element;
-    differs = true;
-    return aligned;
-  });
-  return differs ? { ...before, elements } : before;
-}
 
 /** The words an item shows: an arrow's label, another item's text. */
 function shownWords(element: BoardElement | undefined): unknown {
@@ -169,7 +142,9 @@ export function createBoardStepCommitter(doc: StepDocument, history: StepHistory
   return (label, before, change, scope) => {
     const after = normalizeBoardContent(restoreGroupsFrom(change, before));
     if (after === before) return false;
-    const diff = diffBoardContents(PLACING_STEP_LABELS.has(label) ? placementBase(before, after) : before, after, scope);
+    const gesture = options.gestureLabels?.get(label) ?? (PLACING_STEP_LABELS.has(label) ? label as GeometryGesture : undefined);
+    const base = gesture ? gestureBase(before, after, gesture) : before;
+    const diff = diffBoardContents(base, after, scope);
     if (diff === null) return false;
     const current = doc.content();
     if (current !== before && !diffFitsBoardLimit(current, diff, 'forward')) {

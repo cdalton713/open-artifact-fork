@@ -49,6 +49,7 @@ import { useCamera } from '../state/camera.ts';
 import { canEditBoard, viewerAuthor } from './actions.ts';
 import { BOARD_FULL_MESSAGE, announce, refuse } from './announce.ts';
 import { currentMeasures } from '../state/measures.ts';
+import { usePresence } from '../state/presence.ts';
 import { useSelection } from '../state/selection.ts';
 import { notify } from './announce.ts';
 import { fitOpenPage, revealElements } from './navigation.ts';
@@ -132,6 +133,13 @@ export const PAGE_MESSAGES = {
   showingAs: (look: string): string => uiFormat`Show as ${look}`,
   look: { link: uiText('Link'), mention: uiText('Mention'), card: uiText('Card') },
 } as const;
+
+const DELETION_WAIT_MS = 10 * 60_000;
+let settleUntil = 0;
+
+export function pageRemovalPendingUntil(now: number): number | undefined {
+  return now < settleUntil ? settleUntil : undefined;
+}
 
 /** Why a page cannot be deleted now. */
 export type PageStays = 'last' | 'locked';
@@ -219,20 +227,22 @@ function showPageView(page: PageId): void {
  * Opens a page here: the view goes back to where it was on that page, or
  * fits what is on it the first time. Returns whether another page opened.
  */
-export function switchPage(page: PageId): boolean {
+export function switchPage(page: PageId, reason: 'hand' | 'led' | 'step' = 'hand'): boolean {
   const before = useBoard.getState().page;
   const camera = useCamera.getState().camera;
   setOpenPage(page);
   const open = useBoard.getState().page;
   if (open === before) return false;
+  const presence = usePresence.getState();
+  if (reason !== 'led' && presence.following !== null) presence.follow(null);
   cameras.set(before, camera);
   showPageView(open);
   return true;
 }
 
 /** Opens a page here and says which. Returns whether another page opened. */
-export function openPage(page: PageId): boolean {
-  if (!switchPage(page)) return false;
+export function openPage(page: PageId, reason: 'hand' | 'led' | 'step' = 'hand'): boolean {
+  if (!switchPage(page, reason)) return false;
   const listed = listedPage(useBoard.getState().page);
   if (listed) announce(PAGE_MESSAGES.shown(listed.name));
   return true;
@@ -508,6 +518,7 @@ export function deletePage(page: PageId): boolean {
   const doc = pageDocument(page);
   const diff = diffBoardContents(doc.content(), { elements: [] });
   const remove = (): void => {
+    settleUntil = Date.now() + DELETION_WAIT_MS;
     if (diff !== null) doc.setContent(applyBoardDiff(doc.content(), diff, 'forward'));
     markGone(page);
   };

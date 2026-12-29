@@ -25,6 +25,28 @@ describe('illustration jobs', () => {
       assert.equal(useBoard.getState().board, after);
     } finally { stop(); }
   });
+  it('defers saves during outstanding edits and collaborative claims, then resumes', async () => {
+    const content = { elements: [image] };
+    const scene = { title: 'Portrait', content };
+    setBoardSnapshot(scene, { status: 'ready', pending: 1 });
+    const stop = startPeople();
+    try {
+      await wait(100);
+      assert.equal(source('cam'), svg);
+      setBoardSnapshot({ ...scene, content: { ...content, claimed: [{ key: 'desk', ids: [image.id] }] } }, { pending: 0 });
+      await wait(450);
+      assert.equal(source('cam'), svg);
+      setBoardSnapshot(scene, { refusal: 'save' });
+      await wait(450);
+      assert.equal(source('cam'), svg);
+      setBoardSnapshot(scene, { refusal: null });
+      await wait(500);
+      assert.match(source('cam')!, /data-drawn=/);
+    } finally {
+      stop();
+      setBoardSnapshot(scene, { pending: 0, refusal: null });
+    }
+  });
   it('drops a queued job after a replacement or teardown', async () => {
     load([image]);
     const stop = startPeople();

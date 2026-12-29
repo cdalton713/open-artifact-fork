@@ -37,6 +37,10 @@ describe('the place the host is told about', () => {
     assert.deepEqual(gotoCommand('sheets', '#sheet-s2'), { cmd: 'goto_sheet', page: 's2' });
     assert.deepEqual(gotoCommand('whiteboard', '#element=e12'), { cmd: 'goto_element', id: 'e12' });
     assert.deepEqual(gotoCommand('whiteboard', '#page-p3'), { cmd: 'goto_board_page', page: 'p3' });
+    assert.deepEqual(gotoCommand('whiteboard', '#page-837abcef9190'), { cmd: 'goto_board_page', page: '837abcef9190' });
+    for (const id of ['80e', '01234567890', '0123456789012', '88zzabcd9090', '9a9ABCDEF890']) {
+      assert.equal(gotoCommand('whiteboard', '#page-' + id), null);
+    }
     assert.deepEqual(gotoCommand('whiteboard', '#group=g1'), { cmd: 'goto_group', group: 'g1' });
     assert.equal(gotoCommand('whiteboard', '#group=..'), null);
     assert.equal(gotoCommand('whiteboard', '#page-P3'), null);

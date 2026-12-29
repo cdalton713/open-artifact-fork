@@ -13,7 +13,7 @@
  * or the layer being drawn on.
  */
 
-import { useEffect, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, type CSSProperties, type ReactNode } from 'react';
 import {
   drawingPlacement,
   drawingStrokePen,
@@ -31,24 +31,30 @@ import type { DrawnPen } from '../export/drawn-svg.ts';
 import {
   drawingLayerSeats,
   drawingSize,
+  editCoordinates,
+  strokePlacement,
+  visibleStrokes,
   drawingStrokePoints,
   editsDescription,
   editsOnLayerMessage,
   editsShown,
   layerCovers,
   layerUnders,
-  pictureCutStrokes,
+  pictureBehind,
+  withUnderlayHints,
+  erasedDrawing,
   drawingPaintPasses,
-  strokeSeated,
   PAINT_MESSAGES,
   type LayerSeat,
   type LayerUnder,
 } from '../lib/drawing-paint.ts';
-import { inFrameCapture, wetStrokeKey } from '../lib/wet-strokes.ts';
+import { inFrameCapture, wetPreviewFits, wetStrokeKey } from '../lib/wet-strokes.ts';
 import { layerNameOf, paintColor } from '../services/drawing-paint.ts';
 import { useBoardRecovery } from '../services/load-recovery.ts';
 import { requestWetStroke, retainWetStroke, wetPaintReady } from '../services/wet-strokes.ts';
 import { useDrawingLooks } from '../state/drawing-looks.ts';
+import { useSelection } from '../state/selection.ts';
+import { useUnderlays } from '../state/underlays.ts';
 import { useDrawingPaint } from '../state/drawing-paint.ts';
 import { useWetStrokes } from '../state/wet-strokes.ts';
 import { BrushPaint } from './BrushPaint.tsx';
@@ -88,18 +94,24 @@ function maskImage(element: ImageElement, ground: string, content: string): stri
 /** The mask for the picture: opaque but where the eraser took it away. */
 function cutMask(cuts: readonly DrawingStroke[], seats: ReadonlyMap<string, LayerSeat>, element: ImageElement, size: readonly [number, number]): string | undefined {
   if (cuts.length === 0) return undefined;
-  return maskImage(element, '#fff', cutLines(cuts, seats, drawingPlacement(element.w, element.h, size, element.crop), '#000'));
+  return maskImage(element, '#fff', cutLines(cuts, seats, strokePlacement(element, size), '#000'));
 }
 
 /** Each piece shows through other layers' cuts, except where it too was erased. */
 function underMask(under: LayerUnder, seats: ReadonlyMap<string, LayerSeat>, element: ImageElement, size: readonly [number, number]): string {
-  const place = drawingPlacement(element.w, element.h, size, element.crop);
-  return maskImage(element, '#000', cutLines(under.reveal, seats, place, '#fff', 1) + cutLines(under.remove, seats, place, '#000'));
+  const place = strokePlacement(element, size);
+  let content = cutLines(under.reveal, seats, place, '#fff', 1);
+  for (const [index, paths] of under.intersections.entries()) {
+    const mask = cutLines(paths, seats, place, '#fff', 1);
+    content = `<mask id="i${index}" maskUnits="userSpaceOnUse" x="0" y="0" width="${element.w}" height="${element.h}">${mask}</mask><g mask="url(#i${index})">${content}</g>`;
+  }
+  return maskImage(element, '#000', content + cutLines(under.remove, seats, place, '#000'));
 }
 
 /** The drawing without a layer rubbed out on its own, and where it shows. */
 export interface DrawingUnder {
   layer: string;
+  preparing?: true;
   src: string;
   style: CSSProperties;
 }
@@ -110,7 +122,7 @@ function maskStyle(mask: string): CSSProperties {
   return { maskImage: mask, WebkitMaskImage: mask, maskSize: '100% 100%', WebkitMaskSize: '100% 100%' };
 }
 
-/** What the edits on a drawing add to its view: a mask for the picture, what shows under it where single layers were rubbed out, and the paint over it. */
+/** The mask, exposed parts of lower layers and brush marks that compose the edited picture. */
 export interface DrawingEditsView {
   clipStyle: CSSProperties | undefined;
   unders: readonly DrawingUnder[];
@@ -118,28 +130,56 @@ export interface DrawingEditsView {
 }
 
 /** The edits on `element` as its view draws them. */
-export function useDrawingEdits(saved: ImageElement, pen: DrawnPen): DrawingEditsView {
+export function useDrawingEdits(saved: ImageElement, pen: DrawnPen, thumbnailScale?: number): DrawingEditsView {
   const preview = useDrawingPaint((state) => state.on?.id === saved.id ? state.preview : undefined);
   const element = useMemo(() => preview ? { ...saved, brushed: { ...saved.brushed, ...preview } } : saved, [saved, preview]);
   const paused = useBoardRecovery((state) => state.paused);
   const shown = editsShown(element, paused, wetPaintReady(), inFrameCapture());
-  const size = shown === 'none' ? undefined : drawingSize(element.src);
-  const entries = useMemo(() => Object.entries(element.brushed ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)) as Entry[], [element.brushed]);
-  const seats = drawingLayerSeats(shown === 'none' ? '' : element.src);
-  const cuts = useMemo(() => pictureCutStrokes(element.brushed).filter((stroke) => strokeSeated(stroke, seats)), [element.brushed, seats]);
+  const active = useDrawingPaint(state => state.on?.id === saved.id ? state.on : null);
+  const hovered = useDrawingPaint(state => active && state.kit.tool === 'away' ? state.preload : undefined);
+  const extra = useMemo(() => {
+    if (!active || paused || thumbnailScale !== undefined) return undefined;
+    return active.layer ? [active.layer] : hovered;
+  }, [active, hovered, paused, thumbnailScale]);
+  const size = shown === 'none' && !extra ? undefined : drawingSize(element.src);
+  const strokes = visibleStrokes(element);
+  const entries = useMemo(() => Object.entries(strokes).sort(([a], [b]) => (a < b ? -1 : 1)) as Entry[], [strokes]);
+  const seats = drawingLayerSeats(size ? element.src : '');
+  const { cuts, keys } = erasedDrawing(element);
+  const selected = useSelection(state => state.ids.includes(element.id));
+  const wanted = useMemo(() => withUnderlayHints(keys, seats, extra), [keys, seats, extra]);
+  const grant = useUnderlays(element.id, active ? 2 : selected ? 1 : 0, size ? wanted.singles.length : 0, size ? wanted.groups.length : 0, thumbnailScale !== undefined);
   const mask = useMemo(() => (shown === 'none' || size === undefined ? undefined : cutMask(cuts, seats, element, size)), [shown, size, cuts, seats, element.w, element.h, element.crop]);
   const unders = useMemo(
-    () => (shown === 'none' || size === undefined ? NO_UNDERS : layerUnders(element).map((under) => ({ layer: under.layer, src: under.src, style: maskStyle(underMask(under, seats, element, size)) }))),
-    [shown, size, seats, element.src, element.brushed, element.w, element.h, element.crop],
+    () => {
+      if (!size || !(grant.singles || grant.groups)) return NO_UNDERS;
+      const granted = wanted.singles.slice(0, grant.singles).concat(wanted.groups.slice(0, grant.groups));
+      const visible = new Set([...keys.singles, ...keys.groups]);
+      const result: DrawingUnder[] = [];
+      for (const layer of granted) {
+        if (visible.has(layer)) continue;
+        const src = pictureBehind(element.src, new Set(layer.split('\n')));
+        if (src) result.push({ layer, src, preparing: true, style: { visibility: 'hidden' } });
+      }
+      if (shown !== 'none') {
+        for (const under of layerUnders(element, granted.filter(id => visible.has(id))).reverse()) {
+          result.push({ layer: under.layer, src: under.src, style: maskStyle(underMask(under, seats, element, size)) });
+        }
+      }
+      return result;
+    },
+    [shown, size, seats, element.src, element.brushed, element.w, element.h, element.crop, keys, wanted, grant],
   );
   const clipStyle = mask === undefined ? undefined : maskStyle(mask);
-  const over = shown === 'all' && size !== undefined ? <EditsPaint element={element} entries={entries} size={size} pen={pen} /> : null;
+  const over = shown === 'all' && size !== undefined ? <EditsPaint element={element} entries={entries} size={size} pen={pen} cacheScale={thumbnailScale} /> : null;
   return { clipStyle, unders, over };
 }
 
 /** The strokes on a drawing, in the element's own pixels. */
-function EditsPaint({ element, entries, size, pen }: { element: ImageElement; entries: readonly Entry[]; size: readonly [number, number]; pen: DrawnPen }) {
-  const place = drawingPlacement(element.w, element.h, size, element.crop);
+function EditsPaint({ element, entries, size, pen, cacheScale }: { element: ImageElement; entries: readonly Entry[]; size: readonly [number, number]; pen: DrawnPen; cacheScale?: number }) {
+  const instance = useId();
+  const place = strokePlacement(element, size);
+  const { offset } = editCoordinates(element.src);
   const seats = drawingLayerSeats(element.src);
   const groups = useMemo(() => drawingPaintPasses(entries, seats), [entries, seats]);
   const covers = useMemo(() => new Map(layerCovers(element).map((cover) => [cover.layer, cover.src])), [element.src, element.brushed]);
@@ -153,11 +193,11 @@ function EditsPaint({ element, entries, size, pen }: { element: ImageElement; en
     let painted: ReactNode[] = [];
     for (const [key, stroke] of group.entries) {
       if (stroke.tool !== 'away') {
-        painted.push(<EditStroke key={key} id={`${element.id}~${key}`} stroke={stroke} dark={dark && stroke.style !== 'watercolor'} scale={place.scale} />);
+        painted.push(<EditStroke key={key} id={`${element.id}~${key}`} stroke={stroke} dark={dark && stroke.style !== 'watercolor'} scale={cacheScale ?? place.scale} />);
         continue;
       }
       if (painted.length === 0) continue;
-      const maskId = `wb-rub-${element.id}-${index}-${key}`;
+      const maskId = `wb-rub-${instance}-${index}-${key}`;
       const onWhole = stroke.layer === undefined && back !== undefined;
       defs.push(
         <mask key={maskId} id={maskId} maskUnits="userSpaceOnUse" {...region}>
@@ -172,7 +212,7 @@ function EditsPaint({ element, entries, size, pen }: { element: ImageElement; en
       ];
     }
     const above = group.layer === undefined ? undefined : covers.get(group.layer);
-    const coverId = `wb-cover-${element.id}-${index}`;
+    const coverId = `wb-cover-${instance}-${index}`;
     if (above !== undefined) {
       defs.push(
         <filter key={`${coverId}-f`} id={`${coverId}-f`} filterUnits="userSpaceOnUse" {...region}>
@@ -181,7 +221,7 @@ function EditsPaint({ element, entries, size, pen }: { element: ImageElement; en
           </feComponentTransfer>
         </filter>,
         <mask key={coverId} id={coverId} maskUnits="userSpaceOnUse" {...region} style={{ maskType: 'alpha' }}>
-          <image href={above} x={0} y={0} width={size[0]} height={size[1]} preserveAspectRatio="none" filter={`url(#${coverId}-f)`} />
+          <image href={above} x={-offset[0]} y={-offset[1]} width={size[0]} height={size[1]} preserveAspectRatio="none" filter={`url(#${coverId}-f)`} />
         </mask>,
       );
     }
@@ -225,7 +265,8 @@ function WetEdit({ id, stroke, points, width, color, brush, scheme, scale }: { i
     requestWetStroke({ stroke: request, scheme, scale: paintScale, seed: stroke.seed });
     return release;
   }, [key]);
-  return painting === undefined ? <BrushPaint stroke={request} scheme={scheme} /> : <image className="wb-wet" href={painting.url} x={painting.left} y={painting.top} width={painting.w} height={painting.h} preserveAspectRatio="none" />;
+  const clipped = painting && stroke.tool === 'line' && !wetPreviewFits(painting, { points: stroke.points, size: width }, brush, paintScale);
+  return painting === undefined || clipped ? <BrushPaint stroke={request} scheme={scheme} /> : <image className="wb-wet" href={painting.url} x={painting.left} y={painting.top} width={painting.w} height={painting.h} preserveAspectRatio="none" />;
 }
 
 /** What a screen reader hears about a drawing's edits, or `''`. */
@@ -235,9 +276,9 @@ export function useEditsDescription(element: ImageElement): string {
     if (paused || element.brushedOff === true || element.brushed === undefined) return '';
     const size = drawingSize(element.src);
     if (size === undefined) return '';
-    const place = drawingPlacement(element.w, element.h, size, element.crop);
+    const place = strokePlacement(element, size);
     const frame = [-place.x / place.scale, -place.y / place.scale, (element.w - place.x) / place.scale, (element.h - place.y) / place.scale] as const;
-    return editsDescription(element.brushed, frame, elementTurn(element), layerNameOf, drawingLayerSeats(element.src));
+    return editsDescription(visibleStrokes(element), frame, elementTurn(element), layerNameOf, drawingLayerSeats(element.src));
   }, [paused, element.brushed, element.brushedOff, element.src, element.w, element.h, element.crop, element]);
 }
 

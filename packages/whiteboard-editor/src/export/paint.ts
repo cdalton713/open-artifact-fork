@@ -71,6 +71,7 @@ import {
   stickerDrawingKey,
   stickerDrawingOf,
   imageCropNormalizedViewport,
+  imageCropRect,
   isEmojiStickerArt,
   isSvgBase64DataUrl,
   layoutBoxResolver,
@@ -286,7 +287,7 @@ export function layoutRasterTableCells(ctx: Ctx, table: TableElement, scheme: Co
       };
     }),
   );
-  const heights = laid.map((row) => rasterTableRowHeight(row.map((cell) => cell.lines.length), row[0]?.look.px ?? 16));
+  const heights = laid.map((row) => rasterTableRowHeight(row.map((cell) => cell.lines.length), row[0]?.look.px ?? 16, table.rowH));
   return { laid, heights };
 }
 
@@ -484,7 +485,7 @@ function paintShape(scope: PaintScope, el: ShapeElement): void {
   const fill = shapeFillColor(el);
   paintShapeBody(scope, el, fill);
   if (!el.text) return;
-  const insets = shapeTextInsets(el.kind, el.w, el.h);
+  const insets = shapeTextInsets(el.kind, el.w, el.h, el.textAlign);
   const box = {
     x: el.x + el.w * insets.left,
     y: el.y + el.h * insets.top,
@@ -904,10 +905,19 @@ function loadedPicture(options: DrawingPaint, el: ImageElement, key: string): Dr
 /** The picture and every layer used with it share the same crop. */
 function croppedDrawing(el: ImageElement, img: HTMLImageElement): DrawPicture {
   const [w, h] = [img.naturalWidth, img.naturalHeight];
-  const cut = el.crop ? imageCropNormalizedViewport(el, { w, h }, el.crop) : undefined;
+  if (!el.crop) return at => at.drawImage(img, 0, 0, el.w, el.h);
+  // An SVG's intrinsic pixel size may depend on where the browser draws it.
+  // Position the whole image in its frame so the crop and the ink share one scale.
+  const size = drawingSize(el.src);
+  const natural = size ? { w: size[0], h: size[1] } : { w, h };
+  const placed = imageCropRect(el, natural, el.crop);
   return (at) => {
-    if (cut) at.drawImage(img, cut.x * w, cut.y * h, cut.w * w, cut.h * h, 0, 0, el.w, el.h);
-    else at.drawImage(img, 0, 0, el.w, el.h);
+    at.save();
+    at.beginPath();
+    at.rect(0, 0, el.w, el.h);
+    at.clip();
+    at.drawImage(img, placed.x, placed.y, placed.w, placed.h);
+    at.restore();
   };
 }
 

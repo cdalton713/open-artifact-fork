@@ -437,11 +437,20 @@ export function lineSpanText(line: Pick<TextLine, 'spans'>): string {
 export interface TextRunStyle {
   text: string;
   italic: false | 'plain' | 'bold';
+  bold?: boolean;
+  code?: boolean;
+  /** Number of exposed ends of an inline code span when measuring a substring. */
+  ends?: number;
 }
 
-/** A line's spans as styled runs (for measuring italics). */
+/** A run's font and inline code boundaries are needed when measuring part of a line. */
 export function lineSpanStyles(line: Pick<TextLine, 'spans'>): TextRunStyle[] {
-  return line.spans.map((span) => ({ text: span.text, italic: span.kind === 'italic' ? 'plain' : span.kind === 'bolditalic' && 'bold' }));
+  return line.spans.map(span => ({
+    text: span.text,
+    italic: span.kind === 'italic' ? 'plain' : span.kind === 'bolditalic' && 'bold',
+    ...(span.kind === 'bold' ? { bold: true } : {}),
+    ...(span.kind === 'code' ? { code: true } : {}),
+  }));
 }
 
 /** The text as drawn, with each list line's original marker kept and inline marks removed. */

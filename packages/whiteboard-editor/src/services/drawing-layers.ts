@@ -17,6 +17,7 @@ import {
   drawingLayersOf,
   drawingPlacement,
   findDrawingLayer,
+  fitLayerEdit,
   firstSolidDrawingLayer,
   hitSlop,
   imageDrawingLook,
@@ -43,6 +44,7 @@ import {
   type LayerShapes,
 } from '@openartifactsai/whiteboard-core';
 import { focusBoardHome, isInSelectionBar } from '../elements/embed-control.ts';
+import { drawingLayerSeats, pagePoint, pictureCutAt, visibleStrokes } from '../lib/drawing-paint.ts';
 import type { Point } from '../lib/camera.ts';
 import {
   LAYER_EDIT_LABELS,
@@ -186,13 +188,24 @@ export function layersAt(drawing: LayeredDrawing, point: Point, slop: number): D
   const { element, shapes } = drawing;
   const [x, y] = drawingPointAt(element, shapes.size, point);
   const reach = drawingSlop(element, shapes.size, slop);
-  return drawingLayerHits(shapes, x, y, reach).flatMap((hit) => drawing.shown.filter((layer) => layer.n === hit.n));
+  return visibleHits(drawing, x, y, reach).flatMap(hit => drawing.shown.filter(layer => layer.n === hit.n));
+}
+
+function visibleHits(drawing: LayeredDrawing, x: number, y: number, reach: number) {
+  const { element, shapes } = drawing;
+  const marks = element.brushedOff ? undefined : visibleStrokes(element);
+  const seats = drawingLayerSeats(element.src);
+  const at = pagePoint(element.src, [x, y]);
+  return drawingLayerHits(shapes, x, y, reach).filter(hit => {
+    const layer = drawing.shown.find(item => item.n === hit.n);
+    return layer && !pictureCutAt(marks, seats, at, layer.id);
+  });
 }
 
 function topLayerAt(drawing: LayeredDrawing, point: Point, slop: number): DrawingLayer | undefined {
   const { element, shapes } = drawing;
   const [x, y] = drawingPointAt(element, shapes.size, point);
-  const shownHits = drawingLayerHits(shapes, x, y, drawingSlop(element, shapes.size, slop)).filter((hit) => drawing.shown.some((layer) => layer.n === hit.n));
+  const shownHits = visibleHits(drawing, x, y, drawingSlop(element, shapes.size, slop));
   const n = topDrawingLayerHit(shownHits);
   return drawing.shown.find((layer) => layer.n === n);
 }
@@ -386,15 +399,18 @@ export function layerEditBlocked(): string | undefined {
 function writeDrawing(id: ElementId, change: (svg: string) => string | LayerEditRefusal): string | LayerEditRefusal | false {
   const element = useBoard.getState().byId.get(id);
   const svg = element?.type === 'image' ? decodeSvgDataUrl(element.src, true) : undefined;
-  if (element === undefined || svg === undefined) return 'gone';
+  if (element?.type !== 'image' || svg === undefined) return 'gone';
   const next = change(svg);
   if (isLayerEditRefusal(next)) return next;
   if (next === svg) return false;
-  const src = normalizeImageSource(svgToBase64DataUrl(next));
+  const fitted = fitLayerEdit(element, svg, next);
+  if (typeof fitted === 'string') return fitted;
+  const src = normalizeImageSource(svgToBase64DataUrl(fitted.svg));
   if (src === undefined) return 'long';
-  if (!patchElements([id], (item) => (item === element ? { ...element, src } : item), { history: false })) return 'gone';
+  const replacement = { ...element, ...fitted.frame, src };
+  if (!patchElements([id], (item) => item === element ? replacement : item, { history: false })) return 'gone';
   wroteAt = now();
-  return next;
+  return fitted.svg;
 }
 
 /** A layer edit may run now; says why not when it can't. */

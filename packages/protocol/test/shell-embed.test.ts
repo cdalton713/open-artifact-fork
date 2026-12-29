@@ -55,6 +55,20 @@ describe('embed messages', () => {
     }
   });
 
+  it('embed_size: keeps only finite shape and space ratios for a tall part', () => {
+    const base = { openArtifacts: 'embed_size', height: 540 };
+    const aspect = { shape: 2, across: 0.125, room: 0.5 };
+    const valid = { ...base, tall: aspect };
+    assert.deepEqual(pageEmbedOf({ ...base, tall: { ...aspect, others: true } }), valid);
+    assert.deepEqual(shellToHostOf(valid), valid);
+    for (const tall of [null, true, {}, { ...aspect, shape: 0 }, { ...aspect, shape: -3 }, { ...aspect, shape: '1' },
+      { ...aspect, room: NaN }, { ...aspect, room: null }, { ...aspect, across: Infinity }, { shape: 2, room: 0.5 }]) {
+      assert.deepEqual(pageEmbedOf({ ...base, tall }), base);
+      assert.deepEqual(shellToHostOf({ ...base, tall }), base);
+    }
+    assert.equal(pageEmbedOf({ ...valid, height: -10 }), null);
+  });
+
   it('embed_escape: says nothing more', () => {
     assert.deepEqual(shellToHostOf({ openArtifacts: 'embed_escape', key: 'Escape' }), { openArtifacts: 'embed_escape' });
     assert.equal(pageEmbedOf({ openArtifacts: 'embed_escape' }), null, 'no message of an embedded page to the page around it');

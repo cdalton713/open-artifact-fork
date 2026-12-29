@@ -165,3 +165,21 @@ export function zoomShortcutOf(event: Pick<KeyboardEvent, 'code' | 'altKey' | 'c
 
 /** Platform key labels (`@openartifactsai/editor-kit`). */
 export { isApplePlatform, modKey } from '@openartifactsai/editor-kit';
+
+/** Pick the nearest row, then the closest leading edge within that row. */
+export function verticalChoice(boxes: readonly { start: number; top: number }[], at: number, key: 'ArrowUp' | 'ArrowDown'): number | undefined {
+  const here = boxes[at];
+  if (!here) return;
+  let best = Infinity;
+  let next: number | undefined;
+  boxes.forEach(({ start, top }, index) => {
+    const offset = key === 'ArrowUp' ? here.top - top : top - here.top;
+    if (offset < 1) return;
+    const rank = Math.abs(start - here.start) + 1000 * offset;
+    if (rank < best) {
+      best = rank;
+      next = index;
+    }
+  });
+  return next;
+}

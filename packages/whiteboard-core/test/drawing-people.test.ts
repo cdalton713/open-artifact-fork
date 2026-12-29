@@ -36,6 +36,13 @@ describe('people in an illustration', () => {
     assert.equal(drawPeople(offset), offset);
   });
 
+  it('keeps a character in the page coordinate system when other layers extend over its margins', () => {
+    const scene = frame(dancer('speaker', 'wear shirt; legs sit; holds book'));
+    const extend = (xml: string) => xml.replace('viewBox="0 0 480 240"', 'class="of 0 0 480 240" viewBox="-42 -11 560 255"');
+    assert.notEqual(drawPeople(scene), scene);
+    assert.equal(drawPeople(extend(scene)), extend(drawPeople(scene)));
+  });
+
   it('writes a foreground across furniture and preserves placements and unrelated markup', () => {
     const desk = "<g id='desk'  ><rect width='80' height='52' fill='#FFAAEE'/></g>";
     const svg = frame(dancer('guest', 'over upper; legs sit; holds laptop both') + desk + '<g id="guest-front" transform="matrix(1 0 0 1 4 3)"/>');
@@ -52,6 +59,36 @@ describe('people in an illustration', () => {
     const noLift = drawPeople(revised.replace('over upper', ''));
     assert.doesNotMatch(noLift.split('id="guest-front"')[1]!, /<path/);
     assert.equal(drawPeople(noLift), noLift);
+  });
+
+  it('recognizes a saved pose and never replaces more detailed work with a smaller rendering', () => {
+    const pose = (stamp: string) => frame(dancer('one').replace('/>',
+      ` data-drawn="${stamp}"><g><path d="M20 30L90 60"/></g></g>`));
+    const fresh = drawPeople(frame(dancer('one')));
+    assert.match(fresh, /data-drawn="yfw1h8\.192"/);
+    for (const stamp of ['yfw1h8.192', 'yfw1h8.221', '107fe2k.192']) {
+      const kept = pose(stamp);
+      assert.equal(drawPeople(kept), kept);
+      const changed = kept.replace('near wave', 'near hip');
+      assert.notEqual(drawPeople(changed), changed);
+    }
+    const width = (value: string) => drawPeople(frame(dancer('one')).replace('<svg ', `<svg stroke-width="${value}" `));
+    assert.match(width('3px'), /data-drawn="n0my4y\.192"/);
+    assert.match(width('3'), /data-drawn="n0my4y\.192"/);
+    assert.equal(drawPeople(pose('yfw1h8.191')), fresh);
+    assert.equal(drawPeople(pose('yfw1h8.192').replace('<g>', '').replace('</g></g>', '</g>')), fresh);
+  });
+
+  it('keeps matching front and back marks together and repairs a stale pair', () => {
+    const back = '<g id="reader" data-person="floor 200 228; who Jae; over arms" data-drawn="xjcxhb.192"><g><circle r="5"/></g></g>';
+    const front = '<g id="reader-front" data-drawn="xjcxhb.192"><g><circle r="4"/></g></g>';
+    const picture = frame(back + front);
+    assert.equal(drawPeople(picture), picture);
+    const stale = frame(back + front.replace('.192', '.191'));
+    const repaired = drawPeople(stale);
+    assert.notEqual(repaired, stale);
+    assert.equal(repaired.split('xjcxhb.192').length, 3);
+    assert.equal(drawPeople(repaired), repaired);
   });
 
   it('uses stable identities through layer renames and tolerates all profiles', () => {

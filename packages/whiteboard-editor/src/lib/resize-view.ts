@@ -22,3 +22,8 @@ export function cameraForNewWidth(camera: Camera, before: ViewSize, width: numbe
   if (selection === undefined || !lyingAcross(camera, before, selection)) return kept;
   return { ...kept, x: panCameraToReveal(kept, selection, { w: width, h: before.h }).x };
 }
+
+/** A wider viewport is usable before the board's resize observer has published its next width. */
+export function toolStripLimit(observed: number, available: number): number {
+  return Math.max(1, Math.max(observed, available) - 16);
+}

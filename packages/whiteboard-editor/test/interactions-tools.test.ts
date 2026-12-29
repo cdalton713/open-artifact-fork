@@ -6,11 +6,12 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArrowElement, BoardElement, TextElement } from '@openartifactsai/whiteboard-core';
+import { fitTableToBox, tableWidth, type ArrowElement, type BoardElement, type TextElement } from '@openartifactsai/whiteboard-core';
 import '../src/tools/index.ts';
 import { toolPress } from '../src/tools/gesture.ts';
 import type { ToolName } from '../src/lib/tools.ts';
-import { drawnShapeBox } from '../src/tools/blocks.ts';
+import { drawnShapeBox, drawnTableBox } from '../src/tools/blocks.ts';
+import { createTableAt } from '../src/tools/place.ts';
 import { snapEndToFortyFiveDegrees } from '../src/tools/hit.ts';
 import { strokeFromSamples } from '../src/tools/pen.ts';
 import { rectBetween } from '../src/tools/select.ts';
@@ -42,6 +43,27 @@ describe('drawnShapeBox', () => {
 
   it('keeps the smallest size', () => {
     assert.deepEqual(drawnShapeBox({ x: 10, y: 10 }, { x: 12, y: 11 }, false, 8), { x: 10, y: 10, w: 8, h: 8 });
+  });
+});
+
+describe('drawing a table', () => {
+  const press = { x: 500, y: 300 };
+  const table = createTableAt(press);
+
+  it('sizes a new grid in both directions and keeps a click at the default height', () => {
+    assert.equal(table.rowH, undefined);
+    const box = drawnTableBox(table, press, { x: 80, y: 60 }, false);
+    assert.deepEqual(box, { x: 80, y: 60, w: 420, h: 240 });
+    const placed = fitTableToBox(table, box);
+    assert.equal(tableWidth(placed), 420);
+    assert.equal(placed.rowH, 80);
+    assert.deepEqual(drawnTableBox(table, press, { x: 80, y: 60 }, true), { x: 80, y: -120, w: 420, h: 420 });
+  });
+
+  it('bounds both dimensions and leaves the left and top edges for line selection', () => {
+    assert.deepEqual(drawnTableBox(table, press, { x: 499, y: 299 }, false), { x: 356, y: 183, w: 144, h: 117 });
+    assert.deepEqual(drawnTableBox(table, press, { x: 5000, y: 5000 }, false), { ...press, w: 2400, h: 2400 });
+    assert.deepEqual(resizeHandlesFor([table]), ['nw', 'ne', 'e', 'se', 's', 'sw']);
   });
 });
 
@@ -129,7 +151,7 @@ describe('resize handles', () => {
   });
 
   it('re-wraps text at the new width, keeping the far edge', () => {
-    const element = { type: 'text', id: 't', x: 10, y: 0, text: 'hi' } as TextElement;
+    const element: TextElement = { type: 'text', id: 't', x: 10, y: 0, text: 'This line will wrap', size: 'body', color: 'ink' };
     const fromLeft = RESIZE_FITTING.fitTextToWidth(element, { x: 10, y: 0, w: 100, h: 20 }, 'left', 60) as TextElement;
     assert.equal(fromLeft.wrap, 60);
     assert.equal(fromLeft.x, 50);

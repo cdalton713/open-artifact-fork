@@ -21,7 +21,8 @@ import { stickerIconComponent } from '../lib/sticker-icons.ts';
 import { iconStickerColor } from '../ui/StickerGlyph.tsx';
 import { drawnImagePenFor, drawnImageSrc } from './drawn-svg.ts';
 import { paintsDrawingEdits } from './drawing-edits.ts';
-import { layerCoverKey, layerCovers, layerUnderKey, layerUnders } from '../lib/drawing-paint.ts';
+import { exportQuota } from '../lib/eraser-cuts.ts';
+import { erasedDrawing, layerCoverKey, layerCovers, layerUnderKey, layerUnders } from '../lib/drawing-paint.ts';
 
 /** How long pictures may take to load before the export goes on without them, ms. */
 export const RASTER_IMAGE_LOAD_TIMEOUT_MS = 45_000;
@@ -250,13 +251,14 @@ export async function loadPictureAssets(
   timeoutMs = RASTER_IMAGE_LOAD_TIMEOUT_MS,
   looks: ReadonlyMap<string, string> = new Map(),
 ): Promise<PictureAssets> {
+  const quota = exportQuota();
   const imageSources = new Map<string, string>();
   for (const element of elements) {
     if (element.type !== 'image') continue;
     const pen = drawnImagePenFor(element, elements, scheme);
     imageSources.set(element.id, looks.get(element.id) ?? drawnImageSrc(element, pen));
     if (!paintsDrawingEdits(element)) continue;
-    for (const under of layerUnders(element)) {
+    for (const under of layerUnders(element, quota(erasedDrawing(element).keys))) {
       const key = layerUnderKey(element.id, under.layer);
       imageSources.set(key, looks.get(key) ?? drawnImageSrc({ ...element, src: under.src }, pen));
     }

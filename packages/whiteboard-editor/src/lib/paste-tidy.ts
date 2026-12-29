@@ -9,7 +9,7 @@
 
 import { clipboardTextIsFileNames, decodeHtmlEntities, htmlPieces, htmlWithTablesAsLines, lonePictureHtml, ownClipboardHtml } from '@openartifactsai/whiteboard-core';
 import { isImageFile } from './media.ts';
-import { isPastedFileName } from './picture-names.ts';
+import { isPastedFileName, namedByDevice } from './picture-names.ts';
 
 /** The flavors of a paste. */
 export interface PastedFlavors {
@@ -138,11 +138,23 @@ function showsSomething(text: string): boolean {
   return [...text].some((char) => char.trim() !== '' && char !== BRAILLE_BLANK && !/\p{C}|\p{Default_Ignorable_Code_Point}/u.test(char));
 }
 
-/** The description of the one picture pasted HTML holds alone, else `""`. */
-function lonePictureAlt(html: string): string {
-  if (!lonePictureHtml(html) || ownClipboardHtml(html)) return '';
-  for (const piece of htmlPieces(html)) if (piece !== undefined && 'tag' in piece && piece.tag.name === 'img') return pastedAlt(piece.tag.attributes.get('alt'));
-  return '';
+
+/** Other artifacts may pass a caption in plain text alongside the image. */
+export function singlePictureDescription(html: string, text: string): string {
+  if (!lonePictureHtml(html)) return '';
+  const internal = ownClipboardHtml(html);
+  const plain = text.slice(0, 1000).trim();
+  if (!internal || !plain) {
+    for (const piece of htmlPieces(html)) {
+      if (!piece || !('tag' in piece) || piece.tag.name !== 'img') continue;
+      const alt = pastedAlt(piece.tag.attributes.get('alt'));
+      const stem = alt.replace(/^(Pasted|Dropped) /, '').replace(/\.[a-z0-9]+$/i, '');
+      if (alt && (!internal || !namedByDevice(stem))) return alt;
+    }
+  }
+  const webAddress = ['https://', 'http://'].some(prefix => plain.startsWith(prefix) && plain.length > prefix.length);
+  if (webAddress && !/\s/.test(plain)) return '';
+  return Array.from(plain.replace(/\s*[\n\r\t]\s*/g, ', ')).slice(0, PASTED_ALT_LIMIT).join('');
 }
 
 /** Clipboards from apps that share nothing usable: a document's empty selection, a clipping service, a design tool's private data. */
@@ -169,7 +181,14 @@ function sharesNothing(html: string): boolean {
  * (tables among the words become lines of tab-separated cells).
  */
 export function tidyPaste(pasted: PastedFlavors, plain: boolean, inText = false): PastedFlavors | 'nothing' {
-  if (pasted.html.length > TIDY_HTML_LIMIT || ownClipboardHtml(pasted.html)) return pasted;
+  if (pasted.html.length > TIDY_HTML_LIMIT) return pasted;
+  if (ownClipboardHtml(pasted.html)) {
+    if (pasted.files.length === 1) {
+      const label = singlePictureDescription(pasted.html, pasted.text);
+      if (label) pictureWords.set(pasted.files[0], label);
+    }
+    return pasted;
+  }
   const { html: cleanHtml, emoji } = withoutChatClutter(pasted.html);
   let html = cleanHtml;
   const text = pasted.text.replaceAll('\ufffc', '').replace(/:[^\s":]+:(?::skin-tone-\d:)?/g, (name) => emoji.get(name) ?? name);
@@ -182,7 +201,7 @@ export function tidyPaste(pasted: PastedFlavors, plain: boolean, inText = false)
     html = html.replace(/(\bsrc\s*=\s*["'])data:[^"']*/gi, '$1');
   }
   const pictures = files.filter(isImageFile);
-  const alt = lonePictureAlt(pasted.html);
+  const alt = singlePictureDescription(pasted.html, pasted.text);
   if (pictures.length === 1 && pictures[0] !== undefined && alt !== '') pictureWords.set(pictures[0], alt);
   if (words) return { text, html: inText && !plain ? htmlWithTablesAsLines(text, html) : html, files };
   if (files.length > 0) {

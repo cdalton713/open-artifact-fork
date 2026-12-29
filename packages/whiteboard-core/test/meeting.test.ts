@@ -34,6 +34,38 @@ describe('meeting sections', () => {
     assert.strictEqual(saved.get('layout/2'), records.get('layout/2'));
     assert.deepEqual(read(saved), board);
   });
+  it('continues a saved numbered layout without rebuilding the part already on the board', () => {
+    const docs = example();
+    const progress = { step: 10, count: 1, top: 420, taken: {}, walk: [{ id: 'hand', say: 'Keep me' }] };
+    docs.set('board/layout', progress);
+    const existing = read(docs);
+    assert.deepEqual(words(existing.content.elements), ['Keep me']);
+    const roundTrip = decomposeBoard(existing, docs);
+    assert.deepEqual(roundTrip.get('board/layout'), progress);
+    roundTrip.set('layout/11', { next: ['Order supplies'] });
+    const after = read(roundTrip);
+    const labels = words(after.content.elements);
+    assert.ok(labels.includes('\u2022 Order supplies'));
+    assert.ok(!labels.includes('Summer plans'));
+    assert.ok(!labels.includes('Draft'));
+    const saved = decomposeBoard(after, roundTrip);
+    assert.deepEqual(read(saved), after);
+    for (const name of ['layout/2', 'layout/10', 'layout/11']) assert.deepEqual(saved.get(name), roundTrip.get(name));
+    saved.set('layout/12', { decided: ['Get quotes'] });
+    const next = words(read(saved).content.elements);
+    assert.equal(next.filter(word => word === '\u2022 Order supplies').length, 1);
+    assert.ok(next.includes('\u2022 Get quotes'));
+    assert.ok(!next.includes('Draft'));
+  });
+
+  it('does not let malformed progress hide numbered meeting input', () => {
+    for (const step of [1.5, '10', 1000000000, -1, NaN]) {
+      const docs = example();
+      docs.set('board/layout', { step, top: 0, count: 1, taken: {} });
+      assert.ok(words(read(docs).content.elements).includes('Draft'));
+    }
+  });
+
   it('protects a moved and edited card and a deleted one while refreshing the rest', () => {
     const records = example();
     const board = read(records);

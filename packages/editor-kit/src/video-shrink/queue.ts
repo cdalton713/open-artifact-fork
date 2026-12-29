@@ -121,23 +121,43 @@ const WORKER_RETRY_WINDOW_MS = 30_000;
 
 class WorkerFailedToStart extends Error {}
 
+export function packagedVideoWorker(source: string | URL | undefined): boolean {
+  return typeof source === 'string' && source.startsWith('artifact-type/');
+}
+
+/** The source, when supplied, comes from the application bundle. */
+function openWorker(source?: string | URL): { worker: ShrinkWorkerPort; release?: () => void } {
+  if (source === undefined) return { worker: startWorker() };
+  if (source instanceof URL) return { worker: new Worker(source.href) };
+  if (packagedVideoWorker(source)) return { worker: new Worker(source) };
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  const release = (): void => URL.revokeObjectURL(url);
+  try {
+    return { worker: new Worker(url), release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 /** An H.264 encoder that needed the Baseline profile once gets it from then on. */
 let useBaseline = false;
 
 type Outcome = Exclude<ShrinkAnswer, { kind: 'progress' | 'failed' }>;
 
 /** Runs one job in a new worker; a worker that errors before its first answer rejects with {@link WorkerFailedToStart}. */
-function runOnce(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgress: (value: number) => void): Promise<Outcome> {
+function runOnce(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgress: (value: number) => void, source?: string | URL): Promise<Outcome> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(new ShrinkCancelled());
       return;
     }
     let worker: ShrinkWorkerPort;
+    let release: (() => void) | undefined;
     try {
-      worker = startWorker();
-    } catch {
-      reject(new WorkerFailedToStart());
+      ({ worker, release } = openWorker(source));
+    } catch (error) {
+      reject(source === undefined ? new WorkerFailedToStart() : error);
       return;
     }
     let answered = false;
@@ -149,6 +169,7 @@ function runOnce(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgres
       worker.onmessageerror = null;
       worker.onerror = null;
       worker.terminate();
+      release?.();
     };
     const arm = (): void => {
       clearTimeout(quiet);
@@ -174,14 +195,15 @@ function runOnce(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgres
     worker.onmessage = (event) => {
       answered = true;
       const message = event.data;
-      if (message.kind === 'progress') {
+      if (message?.kind === 'progress') {
         arm();
         onProgress(message.value);
         return;
       }
       finish();
-      if (message.kind === 'failed') reject(new Error(message.message));
-      else resolve(message);
+      if (message?.kind === 'failed') reject(new Error(message.message));
+      else if (message?.kind === 'probed' || message?.kind === 'encoded') resolve(message);
+      else reject(new Error('Invalid reply from the video encoder'));
     };
     arm();
     try {
@@ -222,22 +244,39 @@ async function run(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgr
   }
 }
 
+interface ProbeOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  longest?: boolean;
+  /** Check the local bundle once, without retrying a missing installation. */
+  once?: boolean;
+  /** Probe with a specific worker URL, packaged path or inline script. */
+  source?: string | URL;
+}
+
 /** Decode a video's dimensions. A bad movie has no answer. A missing
  * installed worker is actionable, so let the caller report that separately. */
-export async function probeVideoSize(file: Blob, options: { signal?: AbortSignal; timeoutMs?: number; longest?: boolean } = {}): Promise<ShrinkProbe | null> {
+export async function probeVideoSize(file: Blob, options: ProbeOptions = {}): Promise<ShrinkProbe | null> {
   const signal = options.signal ?? new AbortController().signal;
-  const timeout = embedded ? options.timeoutMs ?? PROBE_QUIET_MS : ENCODE_QUIET_MS;
+  const once = options.once || options.source !== undefined;
+  const installed = once ? packagedVideoWorker(options.source) : !embedded;
+  const timeout = installed ? ENCODE_QUIET_MS : options.timeoutMs ?? PROBE_QUIET_MS;
+  const job: ShrinkJob = { kind: 'probe', file, ...(options.longest ? { longest: true } : {}) };
   try {
-    const result = await run({ kind: 'probe', file, ...(options.longest ? { longest: true } : {}) }, timeout, signal, () => {});
-    return result.kind === 'probed' ? result.probe : null;
+    const result = once
+      ? await runOnce(job, timeout, signal, () => {}, options.source)
+      : await run(job, timeout, signal, () => {});
+    return result.kind === 'probed' ? result.probe ?? null : null;
   } catch (error) {
-    if (error instanceof ShrinkCancelled || (!embedded && error instanceof EncoderMissing)) throw error;
+    if (error instanceof ShrinkCancelled || (installed && error instanceof EncoderMissing)) throw error;
+    if (installed && error instanceof WorkerFailedToStart) throw new EncoderMissing();
     return null;
   }
 }
 
 interface Queued {
   longest?: boolean;
+  probeOnce?: boolean;
   entry: ShrinkEntry;
   file: File;
   abort: AbortController;
@@ -292,7 +331,7 @@ const baseName = (name: string): string => name.replace(/\.[^./\\]+$/, '') || 'V
 /** Probes, then writes smaller until it fits or the tries run out. */
 async function shrink(job: Queued): Promise<ShrunkVideo> {
   const { signal } = job.abort;
-  const probe = await probeVideoSize(job.file, { signal, longest: job.longest });
+  const probe = await probeVideoSize(job.file, { signal, longest: job.longest, once: job.probeOnce });
   if (!probe) throw new ShrinkFailed('too-large');
   const limit = videoLimit();
   const target = shrinkTarget(limit);
@@ -344,7 +383,7 @@ function startNext(): void {
 }
 
 /** Queues `file` to be made small enough to store. */
-export function queueShrink(file: File, options: { longest?: boolean } = {}): ShrinkTicket {
+export function queueShrink(file: File, options: { longest?: boolean; probeOnce?: boolean } = {}): ShrinkTicket {
   const abort = new AbortController();
   let resolve!: (video: ShrunkVideo) => void;
   let reject!: (error: unknown) => void;
@@ -354,7 +393,7 @@ export function queueShrink(file: File, options: { longest?: boolean } = {}): Sh
   });
   // Callers handle the result; a cancelled or failed one is still settled here.
   result.catch(() => undefined);
-  const job: Queued = { longest: options.longest, entry: { id: nextId++, name: file.name, phase: 'queued', attempt: 1, progress: 0, waiting: false }, file, abort, resolve, reject };
+  const job: Queued = { longest: options.longest, probeOnce: options.probeOnce, entry: { id: nextId++, name: file.name, phase: 'queued', attempt: 1, progress: 0, waiting: false }, file, abort, resolve, reject };
   queue.push(job);
   releaseGuard ??= holdTab();
   publish();

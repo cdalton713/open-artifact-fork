@@ -44,7 +44,7 @@ import { createPortal } from 'react-dom';
 import { cn, isComposingKey } from '@openartifactsai/ui';
 import { Card, ChromeButton, Tip } from './chrome.tsx';
 import { markMoreEdges } from './scroll-edges.ts';
-import { FOLD_OWNS_ESCAPE, arrowStep, firstInCard, focusExit, foldItems, placeCard, scrollToShow, shownRuns, takesEscape, type FoldRole, type FoldRun } from './toolbar-fold.ts';
+import { FOLD_OWNS_ESCAPE, affectsStrip, arrowStep, firstInCard, focusExit, foldItems, placeCard, scrollToShow, shownRuns, takesEscape, type FoldRole, type FoldRun } from './toolbar-fold.ts';
 
 const MORE_TOOLS = 'More tools';
 /** Controls the arrow keys visit, and those they pass over. */
@@ -207,26 +207,27 @@ function refoldStrip(strip: HTMLElement, row: HTMLElement, cardRow: HTMLElement,
 /** One control of a group: on a folding strip it lives in a host node that moves between its place and the card. */
 function FoldSlot({ children }: { children: ReactNode }): ReactNode {
   const fold = useContext(FoldContext);
-  const slot = useRef<HTMLSpanElement>(null);
   const [host] = useState(() => {
     const node = document.createElement('span');
     node.style.display = 'contents';
     return node;
   });
+  const attach = useCallback((slot: HTMLSpanElement | null) => {
+    if (!slot) return;
+    hostOf.set(slot, host);
+    slot.append(host);
+    return () => {
+      hostOf.delete(slot);
+      host.remove();
+    };
+  }, [host]);
   const changed = fold?.changed;
   useLayoutEffect(() => {
-    const place = slot.current;
-    if (!place) return;
-    hostOf.set(place, host);
-    place.append(host);
     changed?.();
-    return () => {
-      host.remove();
-      changed?.();
-    };
-  }, [host, changed]);
+    return changed;
+  }, [changed]);
   return (
-    <span ref={slot} data-fold-slot="" className="contents">
+    <span ref={attach} data-fold-slot="" className="contents">
       {createPortal(children, host)}
     </span>
   );
@@ -236,14 +237,17 @@ function FoldSlot({ children }: { children: ReactNode }): ReactNode {
 export interface FoldGroupProps extends HTMLAttributes<HTMLSpanElement> {
   /** The strip's last group (lead control, Delete, properties): it stays on the strip, apart from a `data-fold-more` button. */
   tail?: boolean;
+  /** A panel anchored before the group's regular controls, outside the folding order. */
+  beside?: ReactNode;
 }
 
 /** A group of related controls; each of its children folds as one item. */
-export function FoldGroup({ tail, className, children, ...rest }: FoldGroupProps): ReactNode {
+export function FoldGroup({ tail, beside, className, children, ...rest }: FoldGroupProps): ReactNode {
   const fold = useContext(FoldContext);
   const items = fold ? Children.toArray(children).map((child, index) => <FoldSlot key={isValidElement(child) && child.key !== null ? child.key : index}>{child}</FoldSlot>) : children;
   return (
-    <span data-fold-group="" data-fold-tail={tail ? '' : undefined} className={cn('flex shrink-0 items-center data-[fold-gone]:hidden', !/(?:^|\s)gap-/.test(className ?? '') && 'gap-0.5', className)} {...rest}>
+    <span data-fold-group="" data-fold-tail={tail ? '' : undefined} className={cn('flex shrink-0 items-center data-[fold-gone]:hidden', beside != null && 'relative', !/(?:^|\s)gap-/.test(className ?? '') && 'gap-0.5', className)} {...rest}>
+      {beside == null ? null : <span data-fold-beside="" className="contents">{beside}</span>}
       {items}
     </span>
   );
@@ -370,8 +374,8 @@ export const FoldToolbar = forwardRef<HTMLDivElement, FoldToolbarProps>(function
         measure();
       }, IDLE_POLL_MS);
     };
-    const observer = new MutationObserver(() => {
-      if (contentKey(strip) !== measuredKey.current) run();
+    const observer = new MutationObserver((records) => {
+      if (affectsStrip(records) && contentKey(strip) !== measuredKey.current) run();
     });
     observer.observe(row, { childList: true, subtree: true, characterData: true });
     observer.observe(cardRow, { childList: true, subtree: true, characterData: true });

@@ -1,9 +1,10 @@
 
 /** Turn a sequence of meeting updates into ordinary, individually editable elements. */
 import { elementLayoutBox } from './geometry.ts';
-import { collectMinutes, layoutSteps, MEETING_PATH, readMeetingState, type Discussion, type Entry, type MeetingState, type Minutes } from './meeting-records.ts';
+import { collectMinutes, completedStep, layoutSteps, MEETING_PATH, meetingRecord, readMeetingState, type Discussion, type Entry, type MeetingState, type Minutes } from './meeting-records.ts';
+import { scaleMetrics } from './meeting-metrics.ts';
 import { normalizeElement } from './normalize.ts';
-import { MAX_BOARD_ELEMENTS, type BoardContent, type BoardElement, type NoteColor } from './schema.ts';
+import { MAX_BOARD_ELEMENTS, TEXT_SIZE_STYLES, type BoardContent, type BoardElement, type NoteColor } from './schema.ts';
 import { documentSha256 } from './sync/doc-hash.ts';
 import type { DocumentMap } from './sync/engine.ts';
 import { escapeInlineMarkdown } from './text/inline-markdown.ts';
@@ -35,8 +36,8 @@ const summaryTitles: Record<string, string> = {
 
 /** Read labels as text. Never activate a pasted URL or interpret a participant's name as markup. */
 function entryText(entry: Entry, omit: Minutes['omit']): string {
-  if (omit(entry.text) || omit(entry.value)) return '';
-  const label = [entry.mark === '+' ? '\u2713' : entry.mark, entry.text].filter(Boolean).join(' ');
+  if (omit(entry.text) || omit(entry.value) || (entry.owner && omit(entry.owner))) return '';
+  const label = [entry.owner, entry.mark === '+' ? '\u2713' : entry.mark, entry.text].filter(Boolean).join(' ');
   const line = escapeInlineMarkdown(entry.value ? `${label}: ${entry.value}` : label);
   const items = entry.children.map(child => entryText(child, omit)).filter(Boolean);
   return [line, ...items.map(item => `\u2022 ${item}`)].join('\n').slice(0, 1100);
@@ -49,7 +50,7 @@ function* sections(story: Minutes): Generator<Discussion> {
   for (const [key, items] of story.summary) {
     if (items.size === 0) continue;
     yield {
-      id: `summary:${key}`, title: summaryTitles[key] ?? key, subtitle: '', parked: false,
+      id: `summary:${key}`, title: story.labels.get(key) ?? summaryTitles[key] ?? key, subtitle: '', parked: false,
       blocks: new Map([[key, { mode: key === 'small' ? 'cards' : 'bullets', items, title: '', links: [] }]]),
     };
   }
@@ -66,7 +67,12 @@ function drawMinutes(story: Minutes, left: number, top: number, room: number): B
   const cover = story.omit(story.title) ? '' : escapeInlineMarkdown(story.title);
   if (cover) {
     append({ type: 'text', id: idOf('cover'), text: cover, x: left, y: top, color: 'ink', wrap: WIDTH * 2, size: 'huge', by: 'agent' });
-    top += height(cover, WIDTH * 2, 52) + 14;
+    top += height(cover, WIDTH * 2, TEXT_SIZE_STYLES.huge.px) + 14;
+  }
+  if (story.tagline && !story.omit(story.tagline)) {
+    const text = escapeInlineMarkdown(story.tagline);
+    append({ type: 'text', id: idOf('description'), text, x: left, y: top, color: 'ink', wrap: WIDTH * 2, size: 'large', by: 'agent' });
+    top += height(text, WIDTH * 2, 30) + GAP;
   }
   if (story.people.length) {
     const text = escapeInlineMarkdown(story.people.join(' \u00b7 ')).slice(0, 1400);
@@ -130,7 +136,45 @@ function drawMinutes(story: Minutes, left: number, top: number, room: number): B
       const columns = Math.min(nodes.length, strips ? 1 : graph ? 3 : 2);
       const gap = graph ? 42 : GAP;
       const w = Math.floor((WIDTH - PAD * 2 - (columns - 1) * gap) / columns);
-      const max = Math.max(1, ...nodes.map(n => Math.abs(parseFloat(n.item.value)) || 0));
+      if (mode === 'bars') {
+        const samples: Array<{ id: string; item: Entry }> = [];
+        function sample(item: Entry, id: string): void {
+          if (!entryText(item, story.omit)) return;
+          if (item.value) samples.push({ item, id });
+          for (const child of item.children) sample(child, idOf('sub', id, child.id));
+        }
+        for (const { item, id } of nodes) sample(item, id);
+        const scale = scaleMetrics(samples.map(node => node.item.value));
+        if (scale && samples.length) {
+          const captionWidth = Math.round(w * 0.3);
+          const font = (item: Entry) => item.mark === '!' && item.value.length * 18 < w / 4 ? 32 : 18;
+          const numbersWidth = Math.min(w * 0.3, Math.max(40, ...samples.map(({ item }) => item.value.length * font(item) * .6)) + 6);
+          const track = w - captionWidth - numbersWidth - 24;
+          for (const [index, { item, id }] of samples.entries()) {
+            const text = escapeInlineMarkdown(item.text);
+            const value = escapeInlineMarkdown(item.value);
+            const ratio = scale.bars[index];
+            const length = ratio === undefined ? 36 : Math.max(8, Math.abs(ratio) * track);
+            const labelHeight = height(text, captionWidth, 18);
+            const valueHeight = height(value, numbersWidth, font(item));
+            const rowHeight = Math.max(48, labelHeight, valueHeight);
+            const emphasized = item.mark === '!' || item.mark === '-';
+            ensureRoom(rowHeight);
+            const origin = x + PAD + captionWidth + 8 + scale.zero * track;
+            const start = ratio !== undefined && ratio < 0 ? origin - length : origin;
+            const mid = current + rowHeight / 2;
+            append({ type: 'text', id: idOf('label', id), x: x + PAD, y: mid - labelHeight / 2, wrap: captionWidth,
+              text, textAlign: 'right', color: 'ink', size: 18, by: 'agent' });
+            append({ type: 'shape', kind: 'rect', id, x: Math.trunc(start), y: mid - 18, w: Math.trunc(length), h: 36,
+              text: ratio === undefined ? '?' : '', color: emphasized ? 'peach' : hue,
+              ...(ratio === undefined ? { hollow: true, stroke: 'ink' } : {}), by: 'agent' });
+            append({ type: 'text', id: idOf('metric', id), x: Math.trunc(Math.max(origin, start + length) + 10), y: mid - valueHeight / 2,
+              wrap: numbersWidth, text: value, color: emphasized ? 'terracotta' : 'ink', size: font(item), by: 'agent' });
+            current += rowHeight + 6;
+          }
+          continue;
+        }
+      }
       const visible = new Map<string, string>();
       for (let row = 0; row < nodes.length; row += columns) {
         if (output.length >= room) break;
@@ -142,10 +186,6 @@ function drawMinutes(story: Minutes, left: number, top: number, room: number): B
           const here = { id, x: x + PAD + offset * (w + gap), y: current };
           if (mode === 'bullets') {
             append({ type: 'text', ...here, wrap: w, color: 'ink', text: `\u2022 ${text}`, size: 'body', by: 'agent' });
-          } else if (mode === 'bars' && Number.isFinite(parseFloat(item.value))) {
-            const bar = Math.max(8, Math.round(w * Math.abs(parseFloat(item.value)) / max));
-            append({ type: 'shape', ...here, w: bar, h: 14, text: '', kind: 'rect', color: hue, by: 'agent' });
-            append({ type: 'text', ...here, id: idOf('label', id), y: current + 18, wrap: w, size: 'body', text, color: 'ink', by: 'agent' });
           } else {
             const color = item.mark === '+' ? 'green' : item.mark === '?' ? 'yellow' : item.mark === '-' ? 'pink' : hue;
             const card = { ...here, w, h, color, text, by: 'agent' } as const;
@@ -196,9 +236,13 @@ function origin(content: BoardContent): { left: number; top: number } {
  * a move to another page) in its own stacking position. A missing item that once
  * belonged to us has been deliberately deleted and remains absent on later turns.
  */
-export function projectMeeting(content: BoardContent, documents: DocumentMap): BoardContent {
-  const records = layoutSteps(documents);
-  const saved = readMeetingState(documents.get(MEETING_PATH));
+export function projectMeeting(content: BoardContent, documents: DocumentMap, enabled = true): BoardContent {
+  const checkpoint = documents.get(MEETING_PATH);
+  const stored = readMeetingState(checkpoint);
+  const afterStep = stored ? stored.afterStep : completedStep(checkpoint);
+  const records = enabled ? layoutSteps(documents, afterStep) : [];
+  const activity = enabled && documents.has('layout/paused') ? { paused: true as const } : {};
+  const saved = stored && { ...meetingRecord(stored), ...activity };
   if (!records.length) return saved ? { ...content, meeting: saved } : content;
   const digest = documentSha256(records).slice(0, 24);
   if (saved?.digest === digest) return { ...content, meeting: saved };
@@ -237,7 +281,8 @@ export function projectMeeting(content: BoardContent, documents: DocumentMap): B
   }
   elements.push(...next.values());
   const meeting: MeetingState = {
-    digest, left, top, managed,
+    digest, left, top, managed, ...activity,
+    ...(afterStep !== undefined ? { afterStep } : {}),
     ...(story.at !== undefined ? { at: story.at } : {}),
     ...(story.latest ? { latest: idOf('frame', story.latest, '0') } : {}),
     ...(story.finished ? { finished: true } : {}),

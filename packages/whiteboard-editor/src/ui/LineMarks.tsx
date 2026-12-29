@@ -31,8 +31,8 @@ export interface LineMarksControlProps {
   side: ChromeSide;
   /** Prefix of the `data-wb-lines` names the parts carry. */
   name?: string;
-  /** Called once the menu has closed and given focus back (to put it back in the text being typed). */
-  onMenuClosed?: () => void;
+  /** The text field that owned the selection when this menu opened. */
+  editor?: HTMLElement;
 }
 
 /** The name of the menu. */
@@ -52,7 +52,7 @@ function shortcutOf(choice: LineChoice, keys: LineMarksControlProps['keys'], coa
   return apple ? '⇧⌘X' : 'Ctrl+Shift+X';
 }
 
-export function LineMarksControl({ underline, strike, clear, keys, side, name = 'lines', onMenuClosed }: LineMarksControlProps): ReactNode {
+export function LineMarksControl({ underline, strike, clear, keys, side, name = 'lines', editor }: LineMarksControlProps): ReactNode {
   const coarse = useCoarsePointer();
   const lines: Readonly<Record<LineChoice, LineChoiceProps>> = { underline, strike };
   const shown: LineChoice = underline.pressed === strike.pressed ? lastChosen : underline.pressed ? 'underline' : 'strike';
@@ -66,7 +66,7 @@ export function LineMarksControl({ underline, strike, clear, keys, side, name = 
       side={side}
       align="start"
       tip={{ label: MORE_FORMATTING_LABEL, side }}
-      {...(onMenuClosed !== undefined ? { onOpenChange: (open: boolean) => void (open || requestAnimationFrame(onMenuClosed)) } : {})}
+      finalFocus={editor ? () => editor.isConnected ? editor : false : undefined}
       trigger={
         coarse ? (
           <ChromeButton size="xl" aria-label={MORE_FORMATTING_LABEL} aria-pressed={underline.pressed || strike.pressed} data-wb-lines={`${name}-menu`} className="wb-caret-button">

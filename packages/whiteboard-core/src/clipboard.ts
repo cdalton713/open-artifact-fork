@@ -38,6 +38,9 @@ export const BOARD_CLIPBOARD_KIND = 'whiteboard-elements';
 /** The HTML attribute holding an artifact clipboard payload. */
 export const ARTIFACT_CLIPBOARD_ATTRIBUTE = 'data-appifact-object';
 
+// Other clipboard flavors, including picture descriptions, use this same namespace.
+const CLIPBOARD_PREFIX = ARTIFACT_CLIPBOARD_ATTRIBUTE.slice(0, -'object'.length);
+
 /**
  * Finds the payload attribute in clipboard HTML; group 1 is the base64 payload. `data-open-artifact-object` is the
  * name a copy from before the rename carries (it also carries `data-appifact-object`, first).
@@ -166,7 +169,7 @@ export function clipboardTextIsFileNames(files: readonly { name: string }[], tex
 
 /** Whether clipboard HTML was written by an open artifact (a board, a text field, another artifact). */
 export function ownClipboardHtml(html: string): boolean {
-  return html.includes(ARTIFACT_CLIPBOARD_ATTRIBUTE) || html.includes('data-open-artifacts-');
+  return html.includes(CLIPBOARD_PREFIX) || html.includes('data-open-artifacts-');
 }
 
 /** Opening tags a page wraps a copied picture in. */

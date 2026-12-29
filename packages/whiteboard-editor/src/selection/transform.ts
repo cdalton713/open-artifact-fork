@@ -8,6 +8,8 @@
  * Each writes the board on every frame under one coalesced undo step.
  */
 
+import { RESIZE_FITTING } from './resize-fitting.ts';
+export { RESIZE_FITTING } from './resize-fitting.ts';
 import { uiText } from '../i18n/locale.ts';
 import {
   ARROW_LEG_GRAB_PX,
@@ -23,7 +25,6 @@ import {
   guidesTouchingEdges,
   isElementLocked,
   layoutBoxResolver,
-  minResizeSizeForText,
   nextNoteBeside,
   nextShapeBeside,
   normalizeArrow,
@@ -32,6 +33,11 @@ import {
   placeNextItemAtSide,
   planResize,
   resizeCropViewport,
+  resizeImageCropFromCorner,
+  cropImageToRect,
+  limitCropFrame,
+  savedImageCrop,
+  supportsImageCrop,
   zoomImageCrop,
   resizeRectFromEdges,
   resizedBox,
@@ -51,6 +57,7 @@ import {
   type ArrowSide,
   type BoardElement,
   type Box,
+  type CropCorner,
   type CropHandle,
   type CropRect,
   type ElementId,
@@ -62,7 +69,6 @@ import {
   type ResizeEdges,
   type ResizePlan,
   type RoutePoint,
-  type TextResizeFitting,
   detouredArrow,
 } from '@openartifactsai/whiteboard-core';
 import { create } from 'zustand';
@@ -85,7 +91,7 @@ import { cropPreview } from './crop-guard.ts';
 import { dragSteps, heldKeys } from './drag-steps.ts';
 import { offerNextItem } from './next-offer.ts';
 import { useInteraction } from './store.ts';
-import { wordsHeight } from './words-height.ts';
+import { tableContentHeights, wordsHeight } from './words-height.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Resize                                                                   */
@@ -109,10 +115,12 @@ export const HANDLE_EDGES: Readonly<Record<HandleName, ResizeEdges>> = {
 const CORNERS: readonly HandleName[] = ['nw', 'ne', 'se', 'sw'];
 const SIDES_X: readonly HandleName[] = ['w', 'e'];
 const ALL_HANDLES: readonly HandleName[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+// The table's left and top edges belong to its row and column grips.
+const TABLE_HANDLES: readonly HandleName[] = ['nw', 'ne', 'e', 'se', 's', 'sw'];
 
 /**
  * The resize handles a selection gets: some when an unlocked item in it can
- * be resized (a text only counts alone); a text or a table only changes
+ * be resized (a text only counts alone); a text only changes
  * width; what only ever scales ({@link resizesInProportion}) has its
  * corners, a picture alone its sides too.
  */
@@ -120,7 +128,8 @@ export function resizeHandlesFor(selected: readonly BoardElement[]): readonly Ha
   const sole = selected.length === 1 ? selected[0] : undefined;
   if (!selected.some((element) => supportsResize(element) && !isElementLocked(element) && (sole !== undefined || element.type !== 'text'))) return [];
   const boxes = selected.filter((element) => element.type !== 'arrow');
-  if (boxes.length === 1 && (boxes[0]!.type === 'text' || boxes[0]!.type === 'table')) return SIDES_X;
+  if (boxes.length === 1 && boxes[0]!.type === 'text') return SIDES_X;
+  if (sole?.type === 'table') return TABLE_HANDLES;
   if (sole?.type === 'image') return ALL_HANDLES;
   return resizesInProportion(selected, selected.length > 1) ? CORNERS : ALL_HANDLES;
 }
@@ -136,14 +145,6 @@ export function fingerHandles(handles: readonly HandleName[], frame: SelectionFr
   if (across * zoom >= FINGER_HANDLES_MIN_PX) return handles;
   return handles.filter((handle) => handle === (onlySides ? 'e' : 'se'));
 }
-
-/** Text fitting while resizing: text re-wraps at the new width, keeping the edge across from the dragged one; shapes and notes keep their words inside. */
-export const RESIZE_FITTING: TextResizeFitting = {
-  fitTextToWidth(element, frame, edge, width) {
-    return { ...element, wrap: width, x: edge === 'left' ? frame.x + frame.w - width : frame.x };
-  },
-  minResizeSizeForText,
-};
 
 /** The frame drawn around a selection: its box, before it is turned by `turn` degrees. */
 export interface SelectionFrame {
@@ -184,7 +185,7 @@ export function planSelectionResize(edge: ResizeEdges): SelectionResize | undefi
     if (box) members.set(element.id, box);
   }
   if (!frame || members.size === 0) return undefined;
-  const drag: ResizeDrag = { before, members, start: frame.box, edge, freeEnds: carriedArrowEnds(before.elements, new Set(members.keys()), []) };
+  const drag: ResizeDrag = { before, members, start: frame.box, edge, freeEnds: carriedArrowEnds(before.elements, new Set(members.keys()), []), rowWords: tableContentHeights };
   return { drag, plan: planResize(drag, { turn: frame.turn, several: selected.length > 1, wordsHeight }) };
 }
 
@@ -226,8 +227,10 @@ export function resizeGesture(sample: PointerSample, handle: HandleName): Gestur
     const shown = snaps ? selectionFrame(boardElements().filter((element) => members.has(element.id)))?.box : undefined;
     useInteraction.getState().setGuides(shown ? guideLines(guidesTouchingEdges(shown, edge, candidates), still, shown, view, zoom) : []);
   });
+  let paused = false;
   const onKey = (event: KeyboardEvent): void => {
-    if (RESIZE_KEYS.has(event.key) && !event.repeat) steps.again(heldKeys(event));
+    if (event.key === 'Alt') event.preventDefault();
+    if (!paused && RESIZE_KEYS.has(event.key) && !event.repeat) steps.again(heldKeys(event));
   };
   const stop = (): void => {
     window.removeEventListener('keydown', onKey, true);
@@ -239,7 +242,9 @@ export function resizeGesture(sample: PointerSample, handle: HandleName): Gestur
   window.addEventListener('keyup', onKey, true);
   useInteraction.getState().setTransform('resize');
   return {
+    pause() { paused = true; },
     move(next) {
+      paused = false;
       scrollAtEdges();
       if (dragged(next)) steps.move(next);
     },
@@ -598,11 +603,12 @@ export function cropPanGesture(sample: PointerSample, id: ElementId): Gesture | 
   const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
   return {
     cursor: 'grabbing',
+    keepLast: true,
     move(next) {
       // The drag in the image's own (unturned) frame.
       const dx = next.board.x - origin.x;
       const dy = next.board.y - origin.y;
-      writeImageCrop(id, panImageCrop(frame, natural, crop, dx * cos + dy * sin, -dx * sin + dy * cos), key);
+      writeImageCrop(id, savedImageCrop(frame, natural, panImageCrop(frame, natural, crop, dx * cos + dy * sin, -dx * sin + dy * cos)), key);
     },
     cancel() {
       writeImageCrop(id, image.crop, key);
@@ -636,28 +642,64 @@ export function writeImageFrame(id: ElementId, box: Pick<ImageElement, 'x' | 'y'
   );
 }
 
-/** Starts moving one side or corner of an image's crop frame (the picture stays put). */
-export function cropFrameGesture(sample: PointerSample, id: ElementId, handle: CropHandle): Gesture | null {
+type CropGrip = { edge: CropHandle } | { zoom: CropCorner };
+
+/** Frame grips crop the paper. Round grips scale the picture under it. */
+export function cropGripGesture(sample: PointerSample, id: ElementId, grip: CropGrip, signal?: AbortSignal): Gesture | null {
   const image = useBoard.getState().byId.get(id);
-  if (image?.type !== 'image' || isElementLocked(image)) return null;
-  const frame = { w: image.w, h: image.h };
+  if (image?.type !== 'image' || isElementLocked(image) || !supportsImageCrop(image)) return null;
+  const frame = { x: 0, y: 0, w: image.w, h: image.h };
   const natural = naturalImageSize(id, frame);
   const crop = image.crop ?? { zoom: 1, x: 0.5, y: 0.5 };
   const turn = (elementTurn(image) * Math.PI) / 180;
   const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
   const key = gestureKey('crop-frame', id);
   const origin = sample.board;
+  let moved = false;
+  const drag = dragSteps(({ at, keys }) => {
+    const dx = at.x - origin.x;
+    const dy = at.y - origin.y;
+    if (!moved && dx === 0 && dy === 0) return;
+    moved = true;
+    const x = dx * cos + dy * sin;
+    const y = dy * cos - dx * sin;
+    if ('zoom' in grip) {
+      const zoomed = resizeImageCropFromCorner(frame, natural, crop, grip.zoom, x, y, keys.alt);
+      writeImageCrop(id, savedImageCrop(frame, natural, zoomed), key);
+      return;
+    }
+    const min = Math.max(MIN_CROP_FRAME_SIZE, 16 / hitContext().zoom);
+    const resized = resizeCropViewport(frame, natural, crop, grip.edge, x, y, min, keys.alt);
+    const local = limitCropFrame(resized.frame, frame);
+    const next = cropImageToRect(frame, natural, crop, local);
+    writeImageFrame(id, cropFrameOnBoard(image, local), savedImageCrop(local, natural, next), key);
+  });
+  let paused = false;
+  const refresh = (event: KeyboardEvent): void => {
+    if (event.key !== 'Alt') return;
+    event.preventDefault();
+    if (moved && !paused && !event.repeat) drag.again(heldKeys(event));
+  };
+  const stop = (): void => {
+    window.removeEventListener('keydown', refresh, true);
+    window.removeEventListener('keyup', refresh, true);
+    signal?.removeEventListener('abort', stop);
+    drag.stop();
+  };
+  window.addEventListener('keydown', refresh, true);
+  window.addEventListener('keyup', refresh, true);
+  signal?.addEventListener('abort', stop, { once: true });
   return {
+    keepLast: true,
+    pause() { paused = true; },
     move(next) {
-      // The drag in the image's own (unturned) frame.
-      const dx = next.board.x - origin.x;
-      const dy = next.board.y - origin.y;
-      const local = { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
-      const result = resizeCropViewport(frame, natural, crop, handle, local.x, local.y, MIN_CROP_FRAME_SIZE);
-      writeImageFrame(id, cropFrameOnBoard(image, result.frame), result.crop, key);
+      paused = false;
+      drag.move(next);
     },
+    up: stop,
     cancel() {
-      writeImageFrame(id, { x: image.x, y: image.y, w: image.w, h: image.h }, image.crop, key);
+      stop();
+      if (moved) writeImageFrame(id, { x: image.x, y: image.y, w: image.w, h: image.h }, image.crop, key);
     },
   };
 }
@@ -670,7 +712,9 @@ export function panImageCropBy(id: ElementId, dx: number, dy: number, key: strin
   const image = useBoard.getState().byId.get(id);
   if (image?.type !== 'image' || isElementLocked(image)) return false;
   const frame = { w: image.w, h: image.h };
-  return writeImageCrop(id, panImageCrop(frame, naturalImageSize(id, frame), image.crop ?? { zoom: 1, x: 0.5, y: 0.5 }, dx, dy), key);
+  const natural = naturalImageSize(id, frame);
+  const next = panImageCrop(frame, natural, image.crop ?? { zoom: 1, x: 0.5, y: 0.5 }, dx, dy);
+  return writeImageCrop(id, savedImageCrop(frame, natural, next), key);
 }
 
 /** Zooms the picture inside its crop frame by `factor` around the frame's middle. */
@@ -678,7 +722,9 @@ export function zoomImageCropBy(id: ElementId, factor: number, key: string): boo
   const image = useBoard.getState().byId.get(id);
   if (image?.type !== 'image' || isElementLocked(image)) return false;
   const frame = { w: image.w, h: image.h };
-  return writeImageCrop(id, zoomImageCrop(frame, naturalImageSize(id, frame), image.crop ?? { zoom: 1, x: 0.5, y: 0.5 }, factor), key);
+  const natural = naturalImageSize(id, frame);
+  const next = zoomImageCrop(frame, natural, image.crop ?? { zoom: 1, x: 0.5, y: 0.5 }, factor);
+  return writeImageCrop(id, savedImageCrop(frame, natural, next), key);
 }
 
 /** Zooms an image inside its crop frame by `factor` around a board point. */
@@ -691,5 +737,7 @@ export function zoomImageCropAt(id: ElementId, factor: number, at: { x: number; 
   const dy = at.y - (image.y + image.h / 2);
   const local = { x: frame.w / 2 + dx * Math.cos(turn) - dy * Math.sin(turn), y: frame.h / 2 + dx * Math.sin(turn) + dy * Math.cos(turn) };
   const crop = image.crop ?? { zoom: 1, x: 0.5, y: 0.5 };
-  return writeImageCrop(id, zoomImageCrop(frame, naturalImageSize(id, frame), crop, factor, local), key);
+  const natural = naturalImageSize(id, frame);
+  const next = zoomImageCrop(frame, natural, crop, factor, local);
+  return writeImageCrop(id, savedImageCrop(frame, natural, next), key);
 }

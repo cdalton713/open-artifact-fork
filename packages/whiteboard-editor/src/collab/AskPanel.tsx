@@ -36,6 +36,7 @@ import {
   takeAttachedFiles,
   useAttachedFiles,
 } from './attached-files.ts';
+import { followAskFocus } from './ask-focus.ts';
 import { isTypingTarget } from './cursor-chat.ts';
 
 /** The request target for a panel scope. */
@@ -165,8 +166,12 @@ export function startAskKeys(): () => void {
     event.preventDefault();
     toggleAskPanel();
   };
+  const releaseFocus = followAskFocus();
   window.addEventListener('keydown', onKey);
-  return () => window.removeEventListener('keydown', onKey);
+  return () => {
+    releaseFocus();
+    window.removeEventListener('keydown', onKey);
+  };
 }
 
 /** The Ask panel (renders nothing while closed). */

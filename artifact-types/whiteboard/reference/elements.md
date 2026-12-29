@@ -75,6 +75,8 @@ pill fit fewer words, so make them larger.
   // on every side, and no more if the table stands alone there. Its words sit on the left; "textAlign" moves the
   // words of the whole table. For a single column use "aligns": {"c2": "right"}.
   // Each entry takes left, center, right or "" to return to the table setting.
+  // Use "rowH": 68 on the table to reserve at least 68 units per row. Omit it for natural height.
+  // A row grows to fit its contents. The board caps the requested minimum at 800 and ignores nonpositive values.
 ```
 
 Read `by` literally: `"by": "agent"` marks what an agent made; anything else, or none, is a person's, whatever

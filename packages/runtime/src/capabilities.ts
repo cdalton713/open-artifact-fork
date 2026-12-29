@@ -499,6 +499,8 @@ export interface RoomCapability {
   presence(patch: Record<string, unknown>): Promise<void>;
   peers(): Promise<Peer[]>;
   onPeers(listener: (peers: Peer[]) => void): () => void;
+  /** Current push connection, then changes while the room reconnects. */
+  onConnection?(listener: (online: boolean) => void): () => void;
   /** Who has the artifact, present or not (names only). A host that keeps no such list leaves it out. */
   participants?(): Promise<Participant[]>;
   /** Relays an ephemeral message to every other page of the artifact. */
