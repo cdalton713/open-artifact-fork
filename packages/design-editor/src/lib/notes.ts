@@ -5,6 +5,7 @@
 
 import type { CanvasNote, NoteColor, Rect } from '@openartifactsai/design-core';
 
+import { escapeSkippedNumbers, visibleNoteNumbers } from './note-lists.ts';
 import { handleOf, lineLimits, noteBend, shaftFor, shaftTouches, type Pair } from './line-route.ts';
 import { noteFontSize } from '@openartifactsai/design-core';
 export { noteFontSize };
@@ -140,14 +141,14 @@ export type MarkdownBlock =
 /** Splits sticky text into headings, list items and paragraphs. */
 export function markdownBlocks(text: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
-  for (const line of text.split('\n')) {
+  for (const line of escapeSkippedNumbers(text).split('\n')) {
     const heading = /^#{1,3}\s+(.*)$/.exec(line);
     const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
     const ordered = /^\s*(\d+[.)])\s+(.*)$/.exec(line);
     if (heading) blocks.push({ kind: 'heading', text: heading[1]! });
     else if (bullet) blocks.push({ kind: 'item', text: bullet[1]!, marker: '•' });
     else if (ordered) blocks.push({ kind: 'item', text: ordered[2]!, marker: ordered[1]! });
-    else blocks.push({ kind: 'paragraph', text: line });
+    else blocks.push({ kind: 'paragraph', text: visibleNoteNumbers(line) });
   }
   return blocks;
 }

@@ -8,7 +8,7 @@ import { uiFormat, uiText } from '../i18n/locale.ts';
 import { Popover } from '@base-ui/react/popover';
 import { Check, ChevronDown } from 'lucide-react';
 import { useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { ColorPicker, cn, type ColorSwatch } from '@openartifactsai/ui';
+import { ColorPicker, cn, type ColorSwatch, watchPopupBack } from '@openartifactsai/ui';
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { useDocument } from '../state/document.ts';
 import { useDesignSystems } from '../services/design-systems.ts';
@@ -230,7 +230,7 @@ function LookPicker({ tab, options, disabledReason }: { tab: ThemeTab; options: 
       />
       <Popover.Portal>
         <Popover.Positioner side="left" align="start" sideOffset={8} collisionPadding={8} className="z-[1000]">
-          <Popover.Popup aria-label={uiText("Design system")} className="max-h-[min(32rem,70vh)] w-[min(26rem,calc(100vw-2rem))] overflow-y-auto rounded-[12px] bg-chrome p-3 text-chrome-fg shadow-chrome-popup outline-none">
+          <Popover.Popup ref={watchPopupBack} aria-label={uiText("Design system")} className="max-h-[min(32rem,70vh)] w-[min(26rem,calc(100vw-2rem))] overflow-y-auto rounded-[12px] bg-chrome p-3 text-chrome-fg shadow-chrome-popup outline-none">
             <span id={hintId} hidden>
               {uiText("Arrow keys move between looks.")}
             </span>

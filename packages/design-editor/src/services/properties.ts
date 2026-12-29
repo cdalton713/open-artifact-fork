@@ -40,7 +40,7 @@ import { boardApi } from './frames.ts';
  * A frameless artboard as its one root element (it is copied and pasted
  * onto like an element), or null for a framed artboard.
  */
-function framelessRoot(path: string): ResolvedGroup | null {
+export function framelessRoot(path: string): ResolvedGroup | null {
   const { canvas, boards } = useDocument.getState();
   const source = boards[path]?.source;
   if (!canvas.boards[path]?.frameless || !source) return null;

@@ -14,7 +14,7 @@ Options:
 
 | Option | What it does |
 | --- | --- |
-| `--only design,design-system` | Run some suites only (file names in `e2e/` without `.test.mjs`). A suite run in parts brings its parts (`design` brings `design-2` and `design-3`; `docs` brings `docs-2` and `docs-3`; `motion` brings `motion-2`; `slides` brings `slides-2` to `slides-8`; `whiteboard` brings `whiteboard-2`). |
+| `--only design,design-system` | Run some suites only (file names in `e2e/` without `.test.mjs`). A suite run in parts brings its parts (`design` brings `design-2` through `design-7`; `docs` brings `docs-2` and `docs-3`; `motion` brings `motion-2`; `slides` brings `slides-2` to `slides-8`; `whiteboard` brings `whiteboard-2`). |
 | `--concurrency 4` | Run that many suites at once (`E2E_CONCURRENCY`). The default is two for every three cores and one for every 3 GB of memory, at least 2 and at most 12. |
 | `--no-browser` | Skip the Chrome checks (`E2E_BROWSER=0`). |
 | `--keep` | Keep the temporary folders and print their paths (`E2E_KEEP=1`). |
@@ -222,6 +222,13 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
   - a picture pasted while an element with `data-picture-slot` is selected, and another dropped on a slot, each become an `<img>` that fills the slot's box, the slot mark is gone from the page, and no image note is added;
   - with nothing selected, N selects the first artboard of the page in reading order and N again the next; at the last one it says "This is the last artboard", and ⇧N goes back. The zoom menu offers Next artboard and Previous artboard, which step the same way, and S picks the Note tool;
   - Tidy up on two artboards lines them up with the note beside one, and one ⌘Z puts all three back. Move ▸ To a new page takes the selected artboard to a new page, which shows with it and says "Moved 1 item to “Page 2”."; ⌘Z brings it back to the first page with both artboards in view, and ⇧⌘Z moves it again and shows the new page;
+
+**Design interaction and rendering** (`design-4.test.mjs` through `design-7.test.mjs`)
+
+- Use the canvas menus, select across layers, handle touch input and undo while assets load.
+- Edit text, styles and selections, move content between boards and check previews.
+- Save PDF and image downloads, check rendered pixels and copy content between projects.
+- Watch partial files load, exercise the toolbar options and search during composition, and run the video worker.
 
 **Design: comment marks** (`design.test.mjs`, dealt across its three parts; each case opens a design of its own in the Shell, real pointer and key events, Chrome only)
 

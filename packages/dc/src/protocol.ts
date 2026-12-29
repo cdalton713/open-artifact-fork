@@ -151,11 +151,15 @@ export interface CommentAreaPick {
   enclosing: PickResult | null;
   hits: { tid: number; tag: string; words: string }[];
   total: number;
+  page?: BoardRect;
+  windowShare?: number;
 }
 
 /** What a pick at a point found. */
 export interface PickResult {
   tid: number;
+  /** This instance, or a container above it, is marked as cut. */
+  cut?: boolean;
   /** Rect of the rendered instance that was hit. */
   rect: BoardRect;
   /** Index of that instance among the template node's rendered instances. */
@@ -209,6 +213,8 @@ export interface ElementInspection {
   rect: BoardRect;
   /** Selected computed style properties (kebab case). */
   computed: Record<string, string>;
+  /** Physical sides with a non-auto inset, before layout resolves auto to a pixel length. */
+  pinned?: string[];
   /** The custom properties its own style attribute reads, as the element sees them (`''`: not set). */
   vars: Record<string, string>;
   /** The parent's display (to offer flex/grid child controls). */
@@ -314,6 +320,8 @@ export interface BoardApi {
    * or its logic throws.
    */
   importValues(name: string, props: Record<string, unknown>): Record<string, unknown> | null;
+  /** Serializable inputs of the root template, limited to the fields requested by an edit. */
+  copyValues?(fields: readonly string[]): Record<string, unknown>;
   /** Content size. */
   size(): BoardSize;
   /** Current errors. */

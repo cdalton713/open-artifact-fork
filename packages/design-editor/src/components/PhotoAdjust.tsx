@@ -8,7 +8,8 @@
 
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { useRef } from 'react';
-import { SliderInput, cn, type SliderLook } from '@openartifactsai/ui';
+import { InspectorSlider } from './InspectorSlider.tsx';
+import { cn, type SliderLook } from '@openartifactsai/ui';
 import { ADJUSTMENTS, ADJUST_UNREADABLE, RESET_ADJUSTMENTS, isAdjusted, readAdjustments, writeAdjustments, type Adjustment } from '../lib/photo-adjust.ts';
 import { attributeValue, resolveElement } from '@openartifactsai/dc';
 import { useDocument } from '../state/document.ts';
@@ -54,7 +55,7 @@ export function AdjustSliders({
       {ADJUSTMENTS.map(([key, label]) => (
         <div key={key} className="flex h-7 items-center gap-2">
           <span className="w-[72px] shrink-0 text-[12px] text-chrome-muted">{label}</span>
-          <SliderInput
+          <InspectorSlider
             aria-label={label}
             look={SLIDER}
             min={-100}

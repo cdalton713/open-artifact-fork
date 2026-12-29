@@ -17,7 +17,7 @@ import {
   nudgeSelection,
   redo,
   runAlign,
-  selectAllSiblings,
+  selectAllHere,
   selectChild,
   selectParent,
   selectSibling,
@@ -25,9 +25,9 @@ import {
   undo,
   wrapSelection,
 } from './services/commands.ts';
-import { alignSelection } from './services/card-text.ts';
-import { boardsOnPage, notesOnPage } from '@openartifactsai/design-core';
-import { copyToSystem, pasteFromSystem } from './services/clipboard.ts';
+import { alignSelection, stepSelectedText } from './services/card-text.ts';
+import { keyboardNode, watchCanvasFocus } from './services/canvas-focus.ts';
+import { copyToSystem, pasteFromSystem, refuseBoardCut } from './services/clipboard.ts';
 import { touchClipboardCommand } from './lib/touch-clipboard.ts';
 import { copyProperties, pasteProperties } from './services/properties.ts';
 import { armScale, cancelScale, commitScale, useScale } from './services/scale.ts';
@@ -40,16 +40,16 @@ import { commentModeOffered, leaveCommentMode, runCollabShortcut, toggleCommentM
 import { designComments } from './services/comments.ts';
 import { FOLD_OWNS_ESCAPE, isApplePlatform, isTextField } from '@openartifactsai/editor-kit';
 import { copyAs } from './services/capture.ts';
-import { historyShortcutOf, isCopyPngKey, isSaveKey, paintKeyOf, zoomKeyOf } from './lib/physical-keys.ts';
+import { opacityKey, historyShortcutOf, isCopyPngKey, isSaveKey, paintKeyOf, zoomKeyOf } from './lib/physical-keys.ts';
+import { watchTyping } from './services/resume-typing.ts';
 import { flush } from './services/sync.ts';
 import { stackOrderOf } from './lib/stacking.ts';
 import { alignActionOfKey } from './lib/align.ts';
-import { swapSelectionPaint, unfillSelection } from './services/paint.ts';
+import { changeOpacity, swapSelectionPaint, unfillSelection } from './services/paint.ts';
 import { isLockKey } from './lib/locks.ts';
 import { toggleSelectionLock } from './services/locks.ts';
 import { alignKeyAction, textAlignOfKey } from './lib/text-align-keys.ts';
 import { pasteToReplace, selectionHoldsWords } from './services/paste-replace.ts';
-import { unlockedObjects } from '@openartifactsai/design-core';
 import { altHeldAfter, spacePanAfter, type HeldKeyEvent } from './lib/held-keys.ts';
 import { DIALOG_SELECTOR, controlTakesKey, controlTakesTab, dialogKeepsKey } from './lib/dialog-keys.ts';
 import { spacePressesTarget } from '@openartifactsai/canvas-engine';
@@ -228,17 +228,25 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
   if (runHistoryOrStacking({ key, code, meta, shift, alt, ctrl }, view.mode === 'focused')) return true;
 
   if (meta) {
+    if (shift && !alt && !scaling && !view.playing && view.mode !== 'focused') {
+      if (code === 'Period' || key === '.' || key === '>') return stepSelectedText(1);
+      if (code === 'Comma' || key === ',' || key === '<') return stepSelectedText(-1);
+    }
     if (handleZoomKey(key)) return true;
-    switch (lower) {
+    switch (letter) {
       case 'c':
       case 'x':
         if (shift || alt) return false;
-        if (!fromFrame) return askForClipboard(lower, ctrl, repeat);
-        copyToSystem(lower === 'x');
+        if (letter === 'x' && view.selection.kind === 'objects' && view.selection.boards.length) {
+          if (!repeat && !doc.readOnly) refuseBoardCut();
+          return true;
+        }
+        if (!fromFrame) return askForClipboard(letter, ctrl, repeat);
+        copyToSystem(letter === 'x');
         return true;
       case 'v':
         if (shift || alt) return false;
-        if (!fromFrame) return askForClipboard(lower, ctrl, repeat);
+        if (!fromFrame) return askForClipboard(letter, ctrl, repeat);
         void pasteFromSystem();
         return true;
       case 'd':
@@ -246,19 +254,10 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
         return true;
       case 'b':
         return !shift && !alt && boldSelection(Boolean(repeat));
-      case 'a': {
-        if (view.selection.kind === 'elements') {
-          selectAllSiblings();
-          return true;
-        }
-        // Prototype view has nothing else to select.
-        if (view.screen) return true;
-        // Locked artboards and notes are left out.
-        const page = view.page;
-        const free = unlockedObjects(doc.canvas, boardsOnPage(doc.canvas, page), notesOnPage(doc.canvas, page));
-        view.select({ kind: 'objects', boards: free.boards, notes: free.notes });
+      case 'a':
+        if (shift || alt || document.querySelector(BLOCKING_POPUP)) return false;
+        selectAllHere(fromFrame ? null : keyboardNode());
         return true;
-      }
       case '\\':
         view.togglePanel();
         return true;
@@ -336,6 +335,8 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
     if (!repeat) runAlign(align);
     return true;
   }
+  const digit = opacityKey({ key, code, meta, shift, alt, ctrl, repeat });
+  if (digit !== null && !scaling && !document.querySelector(BLOCKING_POPUP)) return changeOpacity(digit);
   if (runPaintKey({ key, code, meta, shift, alt })) return true;
   if ((view.selection.kind === 'mixed' || view.selection.kind === 'objects') && !alt && shift && !doc.readOnly && (letter === 'h' || letter === 'v')) {
     flipSelection(letter === 'h' ? 'x' : 'y');
@@ -363,7 +364,8 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
     if (!repeat && !view.playing) toggleGuides();
     return true;
   }
-  if (!alt && shift && lower === 'l' && !doc.readOnly) {
+  if ((repeat || ctrl) && letter !== 'n') return false;
+  if (!alt && shift && letter === 'l' && !doc.readOnly) {
     view.setTool('arrow');
     return true;
   }
@@ -391,10 +393,10 @@ export function runShortcut({ key, code, meta, shift, alt, repeat, ctrl }: KeyPr
     stepArtboard(shift ? -1 : 1);
     return true;
   }
-  if (!alt && !shift && TOOL_KEYS[lower] && (!doc.readOnly || TOOL_KEYS[lower] === 'select' || TOOL_KEYS[lower] === 'hand')) {
+  if (!alt && !shift && TOOL_KEYS[letter] && (!doc.readOnly || TOOL_KEYS[letter] === 'select' || TOOL_KEYS[letter] === 'hand')) {
     // V also ends comment mode, even with Select already picked.
-    if (TOOL_KEYS[lower] === 'select') leaveCommentMode();
-    view.setTool(TOOL_KEYS[lower]);
+    if (TOOL_KEYS[letter] === 'select') leaveCommentMode();
+    view.setTool(TOOL_KEYS[letter]);
     return true;
   }
   return false;
@@ -435,6 +437,7 @@ function swallowedAfterCard(press: { key: string; repeat?: boolean }): boolean {
 
 /** Installs the window listeners. */
 export function installKeyboard(): () => void {
+  const endTyping = watchTyping(window);
   const inDialog = (target: EventTarget | null): boolean => Boolean((target as Element | null)?.closest?.(DIALOG_SELECTOR));
   const held = (event: KeyboardEvent): void => {
     const view = useView.getState();
@@ -444,6 +447,7 @@ export function installKeyboard(): () => void {
   };
   const down = (event: KeyboardEvent): void => {
     held(event);
+    if (isComposingKey(event) || event.defaultPrevented) return;
     // A focused row of the layers list walks the list with these; Delete, ⌘C and the rest still reach the canvas.
     if ((event.target as Element | null)?.matches?.('[role="treeitem"]') && outlineKeepsKey({ key: event.key, shift: event.shiftKey, meta: event.metaKey || event.ctrlKey, alt: event.altKey })) return;
     if (event.key === ' ' && !isTextField(event.target) && !inDialog(event.target)) {
@@ -497,6 +501,11 @@ export function installKeyboard(): () => void {
       if (runShortcut(press)) event.preventDefault();
       return;
     }
+    if (event.defaultPrevented || isComposingKey(event) || event.getModifierState('AltGraph')) return;
+    const control = event.target instanceof Element && event.target.closest('[role="listbox"], [role="combobox"], [role="option"], select');
+    if (control && isCharacterPress(press)) return;
+    if (opacityKey(press) !== null && event.target instanceof Element &&
+        event.target.closest('[role="treeitem"], [data-focus-region="panel"], [role="menu"], [role="slider"]')) return;
     // Escape in an open menu or popover closes just that, not the selection (or a text edit).
     if (!fromCard && event.key === 'Escape' && (event.target as Element | null)?.closest?.('[role="menu"], [role="dialog"], [role="listbox"]')) return;
     // Enter on a focused button presses it, not a canvas shortcut (Space did above).
@@ -598,6 +607,7 @@ export function installKeyboard(): () => void {
   window.addEventListener('keydown', escapeHome, true);
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
+  const stopFollowingTitles = watchCanvasFocus();
   document.addEventListener('focusin', rememberRegionFocus);
   window.addEventListener('blur', blur);
   window.addEventListener('pointerdown', cancelCard, true);
@@ -605,10 +615,12 @@ export function installKeyboard(): () => void {
     window.removeEventListener('keydown', fullScreenKey, true);
     window.removeEventListener('keydown', annotateKeys, true);
     offCrop();
+    endTyping();
     window.removeEventListener('pointerdown', cancelCard, true);
     window.removeEventListener('keydown', escapeHome, true);
     window.removeEventListener('keydown', down);
     window.removeEventListener('keyup', up);
+    stopFollowingTitles();
     document.removeEventListener('focusin', rememberRegionFocus);
     window.removeEventListener('blur', blur);
   };

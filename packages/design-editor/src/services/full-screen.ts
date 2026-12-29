@@ -18,6 +18,7 @@ import { steppableArtboards, stepEndMessage } from '../lib/artboard-steps.ts';
 import { afterFullscreenLoss, EDITOR_HIDDEN, presentingTurn, screenTurn, scrollsFurther, scrollsSideways, settleTime, turnOrder, turnTarget, type Turn } from '../lib/full-screen.ts';
 import { useDocument } from '../state/document.ts';
 import { editorIsHidden, FULL_SCREEN_OFF, useFullScreen } from '../state/full-screen.ts';
+import { previewScale } from '../lib/touch.ts';
 import { useView } from '../state/view.ts';
 import { announce, boardTitle } from './announce.ts';
 import { useComments } from './comments.ts';
@@ -57,10 +58,11 @@ let start: Start = { origin: null, keyboard: false };
 let stop: (() => void) | null = null;
 /** Escape left full screen and is still down: its repeats do nothing. */
 let escapeHeld = false;
-const moved = new Set<(y: number) => void>();
+type ScreenMotion = (x: number, y: number, interactive: boolean) => void;
+const moved = new Set<ScreenMotion>();
 
-/** Calls `listener` whenever the pointer moves in the playing artboard, with its height in the window; returns the way to stop. */
-export function onScreenPointerMove(listener: (y: number) => void): () => void {
+/** Calls `listener` whenever the pointer moves in the playing artboard, with its window coordinates; returns the way to stop. */
+export function onScreenPointerMove(listener: ScreenMotion): () => void {
   moved.add(listener);
   return () => moved.delete(listener);
 }
@@ -463,9 +465,13 @@ function listenIn(path: string, frame: HTMLIFrameElement): () => void {
   let pointer = '';
   win.addEventListener('pointerdown', (event) => void (pointer = event.pointerType), { signal, capture: true });
   win.addEventListener('pointermove', (event) => {
-    const { top, height } = frame.getBoundingClientRect();
-    const y = top + event.clientY * (height / (frame.offsetHeight || height));
-    for (const listener of moved) listener(y);
+    const box = frame.getBoundingClientRect();
+    const scale = previewScale(box.height, frame.offsetHeight);
+    const x = box.left + event.clientX * scale;
+    const y = box.top + event.clientY * scale;
+    const hit = elementAt(event);
+    const interactive = pageKeeps(event, true) || Boolean(hit && (hit.closest('a') || win.getComputedStyle(hit).cursor === 'pointer'));
+    for (const listener of moved) listener(x, y, interactive);
   }, { signal, capture: true, passive: true });
   win.addEventListener('click', (event) => {
     if (!event.isTrusted || event.defaultPrevented || pageKeeps(event, true)) return;

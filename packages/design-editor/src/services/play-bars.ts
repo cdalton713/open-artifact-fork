@@ -15,10 +15,21 @@ const BARS = `${TOP}, ${FOOT}`;
 
 const bars = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(BARS)];
 
-function overBars(y: number): boolean {
-  return bars().some((bar) => {
-    const { top, bottom, height } = bar.getBoundingClientRect();
-    return height > 0 && (bar.matches(TOP) ? y < bottom : y >= top);
+function overBars(x: number, y: number, inPreview: boolean): boolean {
+  return bars().some(bar => {
+    const { top, bottom, height, left, right } = bar.getBoundingClientRect();
+    if (!height) return false;
+    const near = x >= left - 8 && x <= right + 8;
+    if (bar.matches(TOP)) {
+      if (y < 8) return true;
+      if (!near || y > bottom + 4) return false;
+      if (!bar.closest('[data-bars-resting]')) return true;
+      return [...bar.querySelectorAll('button, [role=radio]')].some(control => {
+        const r = control.getBoundingClientRect();
+        return x >= r.left && x < r.right && y < (inPreview ? r.top + r.height * 0.5 + 2 : r.bottom);
+      });
+    }
+    return y >= window.innerHeight - 8 || (near && y >= top - 4);
   });
 }
 
@@ -42,8 +53,11 @@ export function usePlayBars(): { away: boolean; reach(): void } {
   const [away, setAway] = useState(false);
   const rest = useRef<BarsRest | null>(null);
   useEffect(() => {
+    let x = 0;
+    let interactive = false;
+    let inPreview = false;
     const machine = restBars({
-      overBars,
+      overBars: y => !interactive && overBars(x, y, inPreview),
       inUse: () => popupOpen() || bars().some((bar) => bar.matches(':hover, :has(:focus-visible)')),
       letGo,
       changed: setAway,
@@ -51,12 +65,18 @@ export function usePlayBars(): { away: boolean; reach(): void } {
     rest.current = machine;
     const listening = new AbortController();
     const { signal } = listening;
-    window.addEventListener('pointermove', (event) => machine.pointer(event.clientY), { signal, passive: true });
+    const move = (left: number, top: number, busy: boolean, fromFrame = true) => {
+      inPreview = fromFrame;
+      x = left;
+      interactive = busy;
+      machine.pointer(top);
+    };
+    window.addEventListener('pointermove', (event) => move(event.clientX, event.clientY, false, false), { signal, passive: true });
     document.documentElement.addEventListener('pointerleave', () => machine.pointer(null), { signal });
     window.addEventListener('focusin', (event) => {
       if (event.target instanceof Element && event.target.closest(BARS) && event.target.matches(':focus-visible')) machine.reached();
     }, { signal });
-    signal.addEventListener('abort', onScreenPointerMove((y) => machine.pointer(y)));
+    signal.addEventListener('abort', onScreenPointerMove(move));
     return () => {
       listening.abort();
       machine.stop();

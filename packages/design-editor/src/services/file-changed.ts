@@ -62,6 +62,13 @@ export function answerFileChanged(choice: FileChangedChoice): void {
   release(board, hash);
 }
 
+export function withdrawFileChange(board: string): void {
+  answers.delete(board);
+  if (waiting.delete(board) && useFileChanged.getState().board === board) {
+    useFileChanged.setState({ board: waiting.keys().next().value ?? null });
+  }
+}
+
 /** Forgets every question (a new load). */
 export function resetFileChanged(): void {
   waiting.clear();

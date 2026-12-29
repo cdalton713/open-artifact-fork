@@ -10,6 +10,7 @@ import { uiFormat, uiText } from '../i18n/locale.ts';
 import { useOthersCursors } from '../services/others-cursors.ts';
 import { useMemo, type ReactNode } from 'react';
 import { PeerBoxes, PeerCursors, PresenceAvatars as SharedAvatars, type PeerBox } from '@openartifactsai/editor-kit/react';
+import { readableCaption } from '@openartifactsai/design-core';
 import { AGENT_COLOR } from '@openartifactsai/editor-kit';
 import { noteRect } from '../lib/scene.ts';
 import { useDocument } from '../state/document.ts';
@@ -22,9 +23,14 @@ import { Tip } from '@openartifactsai/editor-kit/react';
 
 const NONE: string[] = [];
 
+function useNamedPeers(): DesignPeer[] {
+  const peers = usePresence((s) => s.peers);
+  return useMemo(() => peers.map(peer => ({ ...peer, name: readableCaption(peer.name) })), [peers]);
+}
+
 /** Peers' pointers, selections and editing notes on the current page. */
 export function PresenceLayer(): ReactNode {
-  const peers = usePresence((s) => s.peers);
+  const peers = useNamedPeers();
   const agentWrote = usePresence((s) => s.agentWrote);
   const working = useAgent((s) => (s.status.busy && !s.status.waitingForPerson ? s.workingOn : NONE));
   const agentName = useAgent((s) => s.status.name);
@@ -83,7 +89,7 @@ export function PresenceLayer(): ReactNode {
 
 /** Avatars of the people and the agent here now. */
 export function PresenceAvatars(): ReactNode {
-  const peers = usePresence((s) => s.peers);
+  const peers = useNamedPeers();
   const agentWrote = usePresence((s) => Boolean(s.agentWrote));
   return <SharedAvatars peers={peers} agentWrote={agentWrote} status={(peer) => (peer.state?.editing ? 'editing' : null)} noun="design" Tip={Tip} />;
 }

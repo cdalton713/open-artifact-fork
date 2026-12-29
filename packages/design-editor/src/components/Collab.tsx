@@ -5,7 +5,7 @@ import { useComments } from '../services/comments.ts';
 import { toggleHistoryPanel, useCollabAsideKind } from '../services/collab.ts';
 import { useHistory } from '../services/history.ts';
 import { usePresence } from '../services/presence.ts';
-import { session } from '../services/session.ts';
+import { session, toolbarMode } from '../services/session.ts';
 import { Card, ChromeButton, ChromeDivider, Tip } from '@openartifactsai/editor-kit/react';
 import { PresenceAvatars } from './Presence.tsx';
 import { HistoryAside } from './HistoryPreview.tsx';
@@ -33,7 +33,7 @@ export function CollabCard(): ReactNode {
   const historyAvailable = useHistory((s) => s.available);
   const historyOpen = useHistory((s) => s.open);
   const shell = Boolean(session().shell);
-  const showHistory = !shell && historyAvailable;
+  const showHistory = !shell && historyAvailable && toolbarMode !== 'canvas';
   const role = session().viewer.role;
   const badge = role !== 'owner' && role !== 'editor';
   // The divider separates History from the avatars or the badge, so it shows only beside them.

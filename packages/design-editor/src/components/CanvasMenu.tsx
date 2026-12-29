@@ -6,11 +6,14 @@
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { useMemo, type ReactElement, type SyntheticEvent } from 'react';
-import { cn, toast } from '@openartifactsai/ui';
+import { watchPopupBack, cn, toast } from '@openartifactsai/ui';
 import { commitTextEdit } from '../services/text-commit.ts';
 import { KEEP_TEXT_EDIT } from '../services/text-edit.ts';
-import { boardsOnPage, notesOnPage, unlockedObjects } from '@openartifactsai/design-core';
+import { unlockedObjects } from '@openartifactsai/design-core';
 import { hasDrawing } from '../lib/flip-annotation.ts';
+import { mayExportHere } from '@openartifactsai/editor-kit';
+import { session } from '../services/session.ts';
+import { zoomToFit } from '../services/viewport.ts';
 import { announce } from '../services/announce.ts';
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
@@ -24,13 +27,13 @@ import {
   noteGroupingFor,
   noteGroupMenu,
   renameBoardOnCanvas,
-  selectAllSiblings,
+  selectAllHere,
   selectionIsStacked,
   wrapSelection,
 } from '../services/commands.ts';
 import { pasteToReplace, replaceMenuRow } from '../services/paste-replace.ts';
 import { VIEW_ONLY_REASON } from './PropertiesPanel.tsx';
-import { canPasteHere, copyToSystem, menuPasteRefusal, pasteFromSystem, pasteHere, pasteIntoLocked } from '../services/clipboard.ts';
+import { menuArtboard, canPasteHere, copyToSystem, menuPasteRefusal, pasteFromSystem, pasteHere, pasteIntoLocked } from '../services/clipboard.ts';
 import { toggleSelectionLock, useDeleteLockedWhy, useSelectionLock } from '../services/locks.ts';
 import { LOCKED_REASON, UNLOCKABLE_REASON } from '../lib/locks.ts';
 import { canCaptureSelection, canCopyAs, copyAs } from '../services/capture.ts';
@@ -132,7 +135,7 @@ function MenuPopup() {
     }
   };
   return (
-    <ContextMenu.Popup
+    <ContextMenu.Popup ref={watchPopupBack}
       className={cn(POPUP, 'min-w-[220px]')}
       style={menuFit()}
       aria-label={title}
@@ -179,17 +182,7 @@ function MenuItems() {
   const pasteOff = pasteLocked ? LOCKED_REASON : menuPasteRefusal();
   const mixed = selection.kind === 'mixed';
 
-  const selectAll = () => {
-    if (elements) {
-      selectAllSiblings();
-      return;
-    }
-    const { canvas } = useDocument.getState();
-    const { page, screen } = useView.getState();
-    if (screen) return;
-    const free = unlockedObjects(canvas, boardsOnPage(canvas, page), notesOnPage(canvas, page));
-    useView.getState().select({ kind: 'objects', boards: free.boards, notes: free.notes });
-  };
+  const selectAll = () => selectAllHere(null);
 
   const replace = useView.getState().noteCrop || usePathEdit.getState().edit !== null ? null : replaceMenuRow(VIEW_ONLY_REASON);
 
@@ -226,8 +219,64 @@ function MenuItems() {
 
   const ask = !readOnly && <ChromeMenuItem onSelect={() => useView.getState().setComposer(true)}>{uiText("Add to chat")}</ChromeMenuItem>;
 
-  // Elements of several artboards with or without canvas objects: what
-  // each file does for its own part, as one undo step.
+  if (readOnly) {
+    const pointed = menuArtboard();
+    const board = pointed && (selection.kind === 'elements' ? selection.board
+      : selection.kind === 'objects' && selection.boards.length === 1 ? selection.boards[0]
+      : mixed ? pointed : null);
+    if (!board) {
+      return (
+        <>
+          <ChromeMenuItem shortcut={`${MOD}A`} onSelect={selectAll}>{uiText('Select all')}</ChromeMenuItem>
+          <ChromeMenuItem shortcut={'\u2325\u2318L'} onSelect={() => void copyPageLink()}>{uiText('Copy link to page')}</ChromeMenuItem>
+          <ChromeMenuItem shortcut={'\u21e71'} onSelect={zoomToFit}>{uiText('Fit artboards')}</ChromeMenuItem>
+        </>
+      );
+    }
+    const whole = (selection.kind === 'objects' || selection.kind === 'mixed') && selection.boards.includes(board);
+    const group = selection.kind === 'mixed' ? selection.elements.find(part => part.board === board) : null;
+    const entry = useDocument.getState().canvas.boards[board];
+    const { viewer, downloads } = session();
+    const formats = !mixed && canCopyAs() && canCaptureSelection() && mayExportHere(viewer.role, downloads);
+    return (
+      <>
+        <ChromeMenuItem shortcut={`${MOD}C`} onSelect={() => copyToSystem(false, whole ? { kind: 'objects', boards: [board], notes: [] } : group ? { kind: 'elements', ...group } : selection)}>
+          {uiText('Copy')}
+        </ChromeMenuItem>
+        <ChromeMenuItem shortcut={'\u2325\u2318L'} onSelect={() => void copyArtboardLink(board)}>
+          {uiText('Copy link to artboard')}
+        </ChromeMenuItem>
+        {formats && (['png', 'svg', 'html'] as const).map(format =>
+          <ChromeMenuItem key={format} onSelect={() => void copyAs(format)}>{uiFormat`Copy as ${format.toUpperCase()}`}</ChromeMenuItem>
+        )}
+        {whole && entry && <ChromeMenuItem onSelect={() => openBoardAlone(board)}>
+          {playsInPrototype(entry, playing === board) ? uiText('Play full screen') : uiText('Open full window')}
+        </ChromeMenuItem>}
+      </>
+    );
+  }
+
+  if (mixed && selection.boards.length) {
+    return (
+      <>
+        <ChromeMenuItem shortcut={`${MOD}D`} onSelect={duplicateSelection}>{uiText('Duplicate')}</ChromeMenuItem>
+        <ChromeMenuItem shortcut={`${MOD}L`} disabled={!lock.lockable} reason={lock.lockable ? undefined : UNLOCKABLE_REASON} onSelect={toggleSelectionLock}>
+          {lock.next ? uiText('Lock') : uiText('Unlock')}
+        </ChromeMenuItem>
+        <ChromeMenuSeparator />
+        {flipRows(Boolean(lock.locked), lockedWhy).map(row =>
+          <ChromeMenuItem key={row.key} shortcut={row.shortcut} disabled={row.disabled} reason={row.title} onSelect={row.onSelect}>
+            {row.label}
+          </ChromeMenuItem>
+        )}
+        <ChromeMenuItem shortcut={'\u21e7X'} onSelect={swapSelectionPaint}>{uiText('Swap fill and border')}</ChromeMenuItem>
+        <ChromeMenuSeparator />
+        <ChromeMenuItem shortcut={'\u232b'} danger disabled={Boolean(deleteLocked)} reason={deleteLocked} onSelect={deleteSelection}>{uiText('Delete')}</ChromeMenuItem>
+      </>
+    );
+  }
+
+  // Selections across files without a whole artboard can act on each layer group.
   if (mixed) {
     const blockedMixed = readOnly || Boolean(lockedWhy);
     return (
@@ -322,9 +371,11 @@ function MenuItems() {
   const editingPoints = usePathEdit.getState().edit !== null;
   return (
     <>
-      <ChromeMenuItem shortcut="⌘X" disabled={readOnly || Boolean(lockedWhy)} title={lockedWhy} onSelect={() => (typing ? toast.add({ title: CUT_AGAIN }) : copyToSystem(true))}>
-        {uiText("Cut")}
-      </ChromeMenuItem>
+      {(!objects || !selection.boards.length) && (
+        <ChromeMenuItem shortcut={`${MOD}X`} disabled={Boolean(lockedWhy)} reason={lockedWhy} onSelect={() => (typing ? toast.add({ title: CUT_AGAIN }) : copyToSystem(true))}>
+          {uiText("Cut")}
+        </ChromeMenuItem>
+      )}
       <ChromeMenuItem shortcut="⌘C" onSelect={() => copyToSystem(false)}>
         {uiText("Copy")}
       </ChromeMenuItem>

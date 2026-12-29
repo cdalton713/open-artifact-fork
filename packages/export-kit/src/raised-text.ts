@@ -17,13 +17,15 @@ const CLOSE = 0.15;
 const samePlace = (a: TextTags, b: TextTags): boolean => a.block === b.block && a.item === b.item && a.turn === b.turn && a.label === b.label && a.describes === b.describes;
 
 /** How high a word's baseline is, in the direction its letters point up. */
-function height(word: Word): number {
+function height(word: Word, baseline?: (word: Word) => number): number {
+  if (baseline) return (word.turn === 'down' ? 1 : -1) * baseline(word);
   if (word.turn) return ((word.left + word.right) / 2) * (word.turn === 'up' ? -1 : 1);
   return -baselineOf(word);
 }
 
 function follows(word: Word | undefined, before: Word | undefined): boolean {
-  if (!word || !before || before.space || !samePlace(word, before)) return false;
+  if (!word || !before || word.breakBefore || before.space || !samePlace(word, before)) return false;
+  if (word.joinsPrevious !== undefined) return word.joinsPrevious;
   const gap = word.turn === 'up' ? before.top - word.bottom : word.turn === 'down' ? word.top - before.bottom : word.left - before.right;
   return Math.abs(gap) <= CLOSE * Math.max(word.size, before.size);
 }
@@ -63,20 +65,23 @@ function readsAsPower(group: readonly Word[], before: Word | undefined, beforeTh
 }
 
 /** The words with their superscripts and subscripts on the line of the text beside them, in small characters where those read right. */
-export function levelScripts(words: readonly Word[]): Word[] {
+export function levelScripts(words: readonly Word[], baseline?: (word: Word) => number): Word[] {
   const out = [...words];
   for (let from = 0, to = 0; from < words.length; from = to) {
     to = from + 1;
     if (!words[from]!.shift) continue;
-    while (words[to]?.shift && samePlace(words[from]!, words[to]!)) to++;
+    while (words[to]?.shift && !words[to]!.breakBefore && samePlace(words[from]!, words[to]!)) {
+      if (words[to]!.joinsPrevious === undefined && words[to - 1]!.space) break;
+      to++;
+    }
     const group = words.slice(from, to);
-    const before = out[from - 1];
-    const after = words[to];
+    const before = words[from]!.breakBefore ? undefined : out[from - 1];
+    const after = words[to]?.breakBefore ? undefined : words[to];
     const besides = follows(group[0], before) || !follows(after, group.at(-1)) ? [before, after] : [after, before];
 
     let shifted = true;
     const placed = group.map((word) => {
-      const rise = (beside: Word): number => (height(word) - height(beside)) * (word.shift === 'sup' ? 1 : -1);
+      const rise = (beside: Word): number => (height(word, baseline) - height(beside, baseline)) * (word.shift === 'sup' ? 1 : -1);
       const beside = besides.find((other) => other && samePlace(word, other) && rise(other) > -other.size / 20 && rise(other) < other.size / 2);
       if (!beside || rise(beside) < word.size / 10) shifted = false;
       return beside ? levelled(word, beside) : word;

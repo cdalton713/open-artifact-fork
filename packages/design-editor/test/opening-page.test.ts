@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { openingPage } from '../src/lib/opening-page.ts';
+import { openingPage, resumesPrototype } from '../src/lib/opening-page.ts';
+
+it('only resumes a matching running prototype from a valid saved view', () => {
+  const file = 'Orange.dc.html';
+  const saved = (plays: unknown) => JSON.stringify({ v: 1, file, plays });
+  assert.ok(resumesPrototype(saved(true), file));
+  assert.equal(resumesPrototype(saved(true), 'Purple.dc.html'), false);
+  for (const record of [null, '', 'invalid', saved(false), saved(1), saved(undefined), saved('true')]) {
+    assert.equal(resumesPrototype(record, file), false);
+  }
+});
 
 const pages = [{ id: 'first', name: 'First' }, { id: 'review', name: 'Review' }, { id: 'print', name: 'Print' }];
 

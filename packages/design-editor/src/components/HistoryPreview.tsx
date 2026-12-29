@@ -10,12 +10,13 @@
  */
 
 import { uiFormat, uiText } from '../i18n/locale.ts';
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NoteStill } from './NotePicture.tsx';
 import type { BoardBoot } from '@openartifactsai/dc';
 import { boardsOnPage, notesOnPage, unionRect, type BoardEntry, type Canvas, type CanvasNote, boardRadiusCss } from '@openartifactsai/design-core';
 import { cn } from '@openartifactsai/ui';
 import { HistoryAside as SharedAside, VersionPreview } from '@openartifactsai/editor-kit/react';
+import { savedPreview } from '../lib/saved-preview.ts';
 import { frameDocument } from '../lib/frame.ts';
 import { DEFAULT_STICKY, dashArray, noteBounds, noteColor } from '../lib/notes.ts';
 import { noteRect } from '../lib/scene.ts';
@@ -35,13 +36,15 @@ const urls = () => ({ runtime: new URL('support.js', location.href).toString(), 
 /** One artboard of a past version, rendered static. */
 function PreviewBoard({ path, source, entry }: { path: string; source: string; entry: BoardEntry }) {
   const ref = useRef<HTMLIFrameElement>(null);
+  const [ended, setEnded] = useState<{ path: string; source: string } | null>(null);
+  const expired = ended?.path === path && ended.source === source;
   useLayoutEffect(() => {
     const iframe = ref.current;
     if (!iframe) return;
     const boot: BoardBoot = { path, source, mode: 'static', props: {}, load: previewSource, report: () => undefined };
-    iframe.__dcBoot = boot;
-    iframe.srcdoc = frameDocument(path, source, urls(), { canvas: true, watched: true });
-  }, [path, source]);
+    return savedPreview(iframe, boot, frameDocument(path, source, urls(), { canvas: true, watched: true }), () => setEnded({ path, source }));
+  }, [path, source, expired]);
+  if (expired) return null;
   return <iframe ref={ref} title={uiFormat`${path} (earlier version)`} sandbox="allow-scripts allow-same-origin" className="pointer-events-none block border-0 bg-white" style={{ width: entry.w, height: entry.h }} />;
 }
 

@@ -31,7 +31,9 @@ import { designComments, draggedArea, elementAnchorAt, highlightOf, liveElementR
 import { liveCamera, measuredNoteSize } from './engine.ts';
 import { boardApi, frameOf } from './frames.ts';
 import { currentSnapshot } from './live.ts';
-import { screenFills, shownBoards, shownNotes } from './prototype.ts';
+import { atOffset } from '../lib/comment-view.ts';
+import { commentCamera, pageContent, previewFile, scrollOf, visibleBoards } from './comment-view.ts';
+import { shownBoards, shownNotes } from './prototype.ts';
 
 /** The space a new comment's marks go in, from the last press while none waited. */
 let chosen: Place = CANVAS;
@@ -62,28 +64,24 @@ function pageNow(): string | null {
   return useView.getState().page ?? canvas.pages[0]?.id ?? null;
 }
 
-/** The canvas surface is up: not the focused view, and not a screen filling the window. */
-function canvasUp(): boolean {
-  const view = useView.getState();
-  return view.mode === 'canvas' && !screenFills(view);
-}
-
 /** An artboard is drawn on the canvas now (on this page, and the screen in Prototype view). */
 function boardShown(board: string): BoardEntry | null {
   const { canvas } = useDocument.getState();
-  const entry = canvas.boards[board];
-  if (!entry || !canvasUp()) return null;
-  return shownBoards(canvas, useView.getState().page).includes(board) ? entry : null;
+  const only = previewFile();
+  if (only) return only === board ? visibleBoards(canvas)[board] ?? null : null;
+  return shownBoards(canvas, useView.getState().page).includes(board) ? canvas.boards[board] ?? null : null;
 }
 
 /** The space of a place. */
 export function spaceOf(place: Place): AnnotationSpace {
-  return spaceOfPlace(place, pageNow(), place.kind === 'artboard' ? useDocument.getState().canvas.boards[place.board] : undefined);
+  const entry = place.kind === 'artboard' ? boardShown(place.board) : null;
+  return spaceOfPlace(place, pageNow(), entry && place.kind === 'artboard' ? { ...pageContent(place.board, entry) } : undefined);
 }
 
 /** The place marks go in now: the waiting marks' own, else the one the last press picked; the canvas when it is not shown. */
 function current(): Place | null {
-  if (!canvasUp()) return null;
+  const only = previewFile();
+  if (only) return { kind: 'artboard', board: only };
   const tools = designComments.annotate?.store.getState();
   const waiting = tools && tools.history.present.length > 0 && tools.space ? placeOf(tools.space) : null;
   const place = waiting ?? chosen;
@@ -99,32 +97,33 @@ export function chooseSpaceAt(world: { x: number; y: number }): void {
   const tools = designComments.annotate;
   if (!tools || tools.pending()) return;
   const { canvas } = useDocument.getState();
-  const board = artboardAt(canvas.boards, shownBoards(canvas, useView.getState().page), world);
+  const board = previewFile() ?? artboardAt(canvas.boards, shownBoards(canvas, useView.getState().page), world);
   chosen = board ? { kind: 'artboard', board } : CANVAS;
   if (board) useView.getState().setPeek(board);
 }
 
 /** Layer pixels and a place's units now, or `null` while it is not shown. */
 function cameraOf(place: Place): Camera | null {
-  if (!canvasUp()) return null;
-  const cam = liveCamera();
-  if (place.kind === 'canvas') return cam;
+  const cam = commentCamera();
+  if (place.kind === 'canvas') return previewFile() ? null : cam;
   const entry = boardShown(place.board);
-  return entry ? { x: cam.x + entry.x * cam.zoom, y: cam.y + entry.y * cam.zoom, zoom: cam.zoom } : null;
+  if (!entry) return null;
+  const origin = atOffset(entry, scrollOf(place.board), -1);
+  return atOffset(cam, origin, cam.zoom);
 }
 
 /** A canvas box in a place's units. */
 function intoPlace(box: Rect, place: Place): AnnotationBox | null {
   if (place.kind === 'canvas') return { ...box };
   const entry = useDocument.getState().canvas.boards[place.board];
-  return entry ? { x: box.x - entry.x, y: box.y - entry.y, w: box.w, h: box.h } : null;
+  return entry ? atOffset(atOffset(box, entry, -1), scrollOf(place.board)) : null;
 }
 
 /** A box in a place's units on the canvas. */
 function outOfPlace(box: AnnotationBox, place: Place): Rect | null {
   if (place.kind === 'canvas') return { ...box };
   const entry = useDocument.getState().canvas.boards[place.board];
-  return entry ? { x: box.x + entry.x, y: box.y + entry.y, w: box.w, h: box.h } : null;
+  return entry ? atOffset(atOffset(box, entry), scrollOf(place.board), -1) : null;
 }
 
 /** How much two boxes overlap, over the area they take together (0 to 1). */
@@ -215,7 +214,8 @@ function addressOf(board: string, model: TemplateModel, tid: number, instance: n
 }
 
 /** The elements of a live artboard drawn near a box (artboard px), measured as shown. */
-function boardElements(board: string, box: AnnotationBox | null): Found[] {
+function boardElements(board: string, box: AnnotationBox | null, inContent = false): Found[] {
+  const scroll = inContent ? scrollOf(board) : { x: 0, y: 0 };
   const api = boardApi(board);
   const doc = frameOf(board)?.contentDocument;
   const source = useDocument.getState().boards[board]?.source;
@@ -240,7 +240,7 @@ function boardElements(board: string, box: AnnotationBox | null): Found[] {
     let shown: Element[] | null = null;
     copies.forEach((rect, instance) => {
       if (rect.width <= 0 || rect.height <= 0) return;
-      const raw: [number, number, number, number] = [rect.x, rect.y, rect.width, rect.height];
+      const raw: [number, number, number, number] = [rect.x + scroll.x, rect.y + scroll.y, rect.width, rect.height];
       if (box && !near(raw, box)) return;
       shown ??= elementsFor<Element>(doc, tid);
       const el = shown[instance];
@@ -253,7 +253,7 @@ function boardElements(board: string, box: AnnotationBox | null): Found[] {
         id,
         kind: component ? 'component' : elementKind(element),
         label: elementName(model, tid, el),
-        bounds: asBounds(drawn),
+        bounds: asBounds(atOffset(drawn, scroll)),
         anchor: () => elementAnchorAt(page, board, tid, instance, model, { x: rect.x, y: rect.y, w: rect.width, h: rect.height }),
       });
     });
@@ -263,7 +263,7 @@ function boardElements(board: string, box: AnnotationBox | null): Found[] {
 
 /** An artboard as a target, in the units of `place`. */
 function boardFound(board: string, entry: BoardEntry, place: Place): Found | null {
-  const box = intoPlace({ x: entry.x, y: entry.y, w: entry.w, h: entry.h }, place);
+  const box = place.kind === 'artboard' ? pageContent(board, entry) : entry;
   if (!box) return null;
   const page = useView.getState().page;
   return { id: board, kind: 'artboard', label: short(boardName(board, entry)), bounds: asBounds(box), anchor: () => boardAnchor(page, board), whole: true };
@@ -276,7 +276,7 @@ function foundNear(place: Place, box: AnnotationBox | null): Found[] {
     const entry = boardShown(place.board);
     if (!entry) return [];
     const self = boardFound(place.board, entry, place);
-    return [...boardElements(place.board, box), ...(self ? [self] : [])];
+    return [...boardElements(place.board, box, true), ...(self ? [self] : [])];
   }
   const page = useView.getState().page;
   const out: Found[] = [];
@@ -325,8 +325,9 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
  * draws it with. Resolves whether it was drawn.
  */
 async function drawBoard(ctx: CanvasRenderingContext2D, board: string, part: Rect, at: { x: number; y: number }, scale: number, prefer: 'live' | 'snapshot'): Promise<boolean> {
-  const entry = useDocument.getState().canvas.boards[board];
-  if (!entry || part.w <= 0 || part.h <= 0) return false;
+  const boardEntry = boardShown(board);
+  if (!boardEntry || part.w <= 0 || part.h <= 0) return false;
+  const entry = pageContent(board, boardEntry);
   const snapshot = async (): Promise<boolean> => {
     const url = currentSnapshot(board);
     if (!url) return false;
@@ -437,7 +438,10 @@ async function placePicture(place: Place, box: AnnotationBox, scale: number): Pr
       const right = Math.min(box.x + box.w, e.x + e.w);
       const bottom = Math.min(box.y + box.h, e.y + e.h);
       if (right <= x || bottom <= y) continue;
-      const ok = await drawBoard(ctx, path, { x: x - e.x, y: y - e.y, w: right - x, h: bottom - y }, { x: (x - box.x) * scale, y: (y - box.y) * scale }, scale, 'snapshot');
+      const scroll = scrollOf(path);
+      const part = atOffset({ x: x - e.x, y: y - e.y, w: right - x, h: bottom - y }, scroll);
+      const ok = await drawBoard(ctx, path, part, { x: (x - box.x) * scale, y: (y - box.y) * scale }, scale,
+        scroll.x || scroll.y ? 'live' : 'snapshot');
       if (ok) drawn++;
       else missed++;
     }
@@ -494,8 +498,9 @@ export function designAnnotate(): AnnotateSurface<DesignAnchor> {
   },
   bounds() {
     const place = current();
-    const entry = place?.kind === 'artboard' ? useDocument.getState().canvas.boards[place.board] : undefined;
-    return entry ? { x: 0, y: 0, w: entry.w, h: entry.h } : null;
+    if (place?.kind !== 'artboard') return null;
+    const entry = boardShown(place.board);
+    return entry ? pageContent(place.board, entry) : null;
   },
   anchorOf(box) {
     const place = current() ?? CANVAS;
@@ -520,7 +525,7 @@ export function designAnnotate(): AnnotateSurface<DesignAnchor> {
     // Else the area the marks take, on the canvas (cut to the artboard they are kept with).
     let world = outOfPlace(box, place) ?? box;
     if (place.kind === 'artboard') {
-      const e = useDocument.getState().canvas.boards[place.board];
+      const e = boardShown(place.board);
       if (e) {
         const x = Math.max(e.x, world.x);
         const y = Math.max(e.y, world.y);
@@ -556,9 +561,12 @@ export function designAnnotate(): AnnotateSurface<DesignAnchor> {
 /** The artboard a canvas box lies on whole, if one does (the topmost shown). */
 function boardHolding(world: Rect, page: string | null): string | null {
   const { canvas } = useDocument.getState();
-  const paths = shownBoards(canvas, page);
+  const names = previewFile();
+  const paths = names ? [names] : shownBoards(canvas, page);
+  const entries = visibleBoards(canvas);
   for (const path of [...paths].reverse()) {
-    const e = canvas.boards[path]!;
+    const e = entries[path];
+    if (!e) continue;
     if (world.x >= e.x - HOLD_SLACK && world.y >= e.y - HOLD_SLACK && world.x + world.w <= e.x + e.w + HOLD_SLACK && world.y + world.h <= e.y + e.h + HOLD_SLACK) return path;
   }
   return null;
@@ -574,7 +582,8 @@ export function designPlace(anchor: DesignAnchor): CommentPlace {
   const page = anchor.page ?? canvas.pages[0]?.id ?? null;
   const canvasSpace: AnnotationSpace = { kind: 'canvas', unit: 'px', ...(page ? { at: { page } } : {}) };
   const boardSpace = (board: string): AnnotationSpace => {
-    const e = canvas.boards[board];
+    const entry = boardShown(board) ?? canvas.boards[board];
+    const e = entry && pageContent(board, entry);
     return { kind: 'artboard', unit: 'px', ...(e ? { width: Math.round(e.w), height: Math.round(e.h) } : {}), at: { artboard: board, ...(page ? { page } : {}) } };
   };
   switch (anchor.kind) {
@@ -598,7 +607,7 @@ export function designPlace(anchor: DesignAnchor): CommentPlace {
           id,
           kind: component ? 'component' : element ? elementKind(element) : (anchor.tag ?? 'element'),
           label: short(component ?? anchor.text ?? anchor.tag ?? ''),
-          ...(box ? { bounds: asBounds(shown ?? box) } : {}),
+          ...(box ? { bounds: asBounds(atOffset(shown ?? box, scrollOf(anchor.board))) } : {}),
         },
         space: boardSpace(anchor.board),
       };
@@ -615,14 +624,14 @@ export function designPlace(anchor: DesignAnchor): CommentPlace {
     case 'point': {
       const board = boardHolding({ x: anchor.x, y: anchor.y, w: 0, h: 0 }, anchor.page);
       const e = board ? canvas.boards[board] : undefined;
-      if (board && e) return { target: { id: board, kind: 'point', bounds: [round(anchor.x - e.x), round(anchor.y - e.y), 0, 0] }, space: boardSpace(board) };
+      if (board && e) return { target: { id: board, kind: 'point', bounds: [round(anchor.x - e.x + scrollOf(board).x), round(anchor.y - e.y + scrollOf(board).y), 0, 0] }, space: boardSpace(board) };
       return { target: { id: page ?? 'canvas', kind: 'point', bounds: [anchor.x, anchor.y, 0, 0] }, space: canvasSpace };
     }
     case 'area': {
       const world = highlightOf(anchor) ?? { x: anchor.x, y: anchor.y, w: anchor.w, h: anchor.h };
       const board = boardHolding(world, anchor.page);
       const e = board ? canvas.boards[board] : undefined;
-      if (board && e) return { target: { id: board, kind: 'area', bounds: asBounds({ x: world.x - e.x, y: world.y - e.y, w: world.w, h: world.h }) }, space: boardSpace(board) };
+      if (board && e) return { target: { id: board, kind: 'area', bounds: asBounds(atOffset(atOffset(world, e, -1), scrollOf(board))) }, space: boardSpace(board) };
       return { target: { id: page ?? 'canvas', kind: 'area', bounds: asBounds(world) }, space: canvasSpace };
     }
   }

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { breakMargin, flowPages, flowPaper, keepTogetherSpans, MAX_FLOW_PAGES, paginate, pageSlices, PAPER, type Interval, type KeepBlock } from '../src/lib/pagination.ts';
+import { breakMargin, flowPages, flowPaper, flowPictureScale, keepTogetherSpans, MAX_FLOW_PAGES, paginate, pageSlices, PAPER, type Interval, type KeepBlock } from '../src/lib/pagination.ts';
 import { groupLines, type Word } from '@openartifactsai/export-kit';
-import { pageBookmark, pageLinks, pageRuns } from '../src/lib/pdf-text.ts';
-import { assetName, blobRefs, canvasIndexHtml, exportReadme, relativePath, rewriteRefs, standaloneBootstrap, standaloneDocument } from '../src/lib/export-html.ts';
+import { artboardLines, pageBookmark, pageLinks, pageRuns } from '../src/lib/pdf-text.ts';
+import { assetName, blobRefs, canvasIndexHtml, diskBootstrap, exportReadme, relativePath, rewriteRefs, standaloneBootstrap, standaloneDocument } from '../src/lib/export-html.ts';
 
 const PAGE = PAPER.letter.height;
 const MARGIN = breakMargin(PAGE);
@@ -17,6 +17,10 @@ const lines = (from: number, to: number, step = 24, height = 20): Interval[] => 
 const inside = (cut: number, bands: readonly Interval[]) => bands.some(([a, b]) => a < cut && cut < b);
 
 describe('Flow pagination', () => {
+  it('keeps small pages sharp and stops increasing resolution at each print width', () => {
+    assert.deepEqual([0, 794, 816, 1274.9, 1275, 1440, 2549.9, 2550, 3840].map(flowPictureScale), [3, 3, 3, 3, 2, 2, 2, 1, 1]);
+  });
+
   it('reads the paper from the artboard entry', () => {
     assert.deepEqual(flowPaper({ print: 'flow', paper: 'a4' }), { paper: 'a4', width: 794, height: 1123 });
     assert.deepEqual(flowPaper({ print: 'flow' }), { paper: 'letter', width: 816, height: 1056 });
@@ -101,6 +105,28 @@ describe('the PDF text layer', () => {
     const second = pageRuns(grouped, { top: 984, bottom: 1934, offset: 53 }, 816, 0.75);
     assert.deepEqual(second.map((r) => r.text), ['Next']);
     assert.equal(second[0]!.baseline, (1216 - 984 + 53) * 0.75);
+  });
+
+  it('centers selectable text on the actual ink for different font metrics and writing directions', () => {
+    const label = { ...word('AB', 10, 28, false), bottom: 50 };
+    const compact = { ...label, bottom: 40 };
+    const [line] = artboardLines([label]);
+    assert.equal(line!.baseline, 43.088);
+    const [small] = artboardLines([compact]);
+    assert.equal(small!.size, 12);
+    assert.equal(small!.baseline, 37.066);
+    for (const turn of ['up', 'down'] as const) {
+      const [across] = artboardLines([{ ...label, left: 28, right: 50, turn }]);
+      assert.equal(across!.x, turn === 'up' ? 43.088 : 34.912);
+    }
+  });
+
+  it('keeps an exponent with its base even when the base has more leading', () => {
+    const number: Word = { text: 'x', left: 0, right: 14, top: 10, bottom: 40, size: 20, space: false };
+    const power: Word = { ...number, text: '2', left: 14, right: 21, top: 12, bottom: 26, size: 12, shift: 'sup' };
+    const lines = artboardLines([number, power]);
+    assert.deepEqual(lines.map(line => line.text), ['x\u00b2']);
+    assert.equal(lines[0]!.baseline, 30.11);
   });
 
   it('keeps web links only, clipped to the page', () => {
@@ -201,6 +227,29 @@ describe('the HTML exports', () => {
     });
     assert.ok(!html.includes('<link rel="stylesheet" href="./look.css?v=2">') && html.includes('<style>\n.look { color: red }\n</style>'), html);
     assert.ok(!html.includes('<script src="app.js#x">') && /<script\s*>\s*window\.APP = 1;\s*<\/script>/.test(html), html);
+  });
+
+  it('previews the artboards in one folder from disk and leaves server loads alone', () => {
+    const source = '<x-dc>\u591c\u7a7a</x-dc><script>const label = "A";</script>';
+    const folder = 'Screens/';
+    const files = { 'Screens/\u591c #1.dc.html': source, 'Screens/Part.dc.html': '<x-dc>Seat 12</x-dc>' };
+    const boot = diskBootstrap(folder, [
+      ...Object.entries(files).map(([name, data]) => ({ name, data })),
+      { name: 'Screens/Private.txt', data: 'not a component' },
+      { name: 'Other/Part.dc.html', data: 'another folder' },
+      { name: 'Screens/font.woff', data: new Uint8Array(32) },
+    ]);
+    assert.doesNotMatch(boot, /not a component|another folder|<script>/);
+    const run = (href: string, page: { __dcExport?: unknown } = {}) => {
+      new Function('location', 'window', boot)(new URL(href), page);
+      return page.__dcExport;
+    };
+    const file = 'file:///tmp/folder/Screens/%E5%A4%9C%20%231.dc.html?ticket=1#place';
+    assert.deepEqual(run(file), { path: 'Screens/\u591c #1.dc.html', source, files });
+    assert.equal(run(file, { __dcExport: 'embedded' }), 'embedded');
+    assert.equal(run(file.replace('file://', 'https://example.org')), undefined);
+    assert.equal(run('file:///tmp/Other.dc.html'), undefined);
+    assert.equal(diskBootstrap('Screens/', []), '');
   });
 
   it('serves the embedded copies to the runtime’s fetch', async () => {

@@ -4,12 +4,14 @@
  * controls.
  */
 
+import { characterPrefix } from '../lib/character-limit.ts';
 import { tweakLabels, tweakTitle } from '../lib/tweaks/builtins.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ArrowUp, Bookmark, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { resolveElement } from '@openartifactsai/dc';
-import { SliderInput, SwitchInput, cn, isComposingKey } from '@openartifactsai/ui';
+import { InspectorSlider } from './InspectorSlider.tsx';
+import { SwitchInput, cn, isComposingKey } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { templateOf } from '../services/agent.ts';
@@ -158,7 +160,7 @@ function ControlRow({ control, labelOf, value, onChange, disabled }: { control: 
           if (Number.isFinite(n)) onChange(toValue(Math.min(max, Math.max(min, n))));
         }}
       />
-      <SliderInput aria-label={label} look={PANEL_SLIDER} thumbAlignment="edge-client-only" unit={unit} min={min} max={max} step={step} value={shown} disabled={disabled} onChange={(n) => live(toValue(n))} onCommit={(n) => done(toValue(n))} />
+      <InspectorSlider aria-label={label} look={PANEL_SLIDER} thumbAlignment="edge-client-only" unit={unit} min={min} max={max} step={step} value={shown} disabled={disabled} onChange={(n) => live(toValue(n))} onCommit={(n) => done(toValue(n))} />
     </PRow>
   );
   switch (control.type) {
@@ -206,7 +208,7 @@ function ControlRow({ control, labelOf, value, onChange, disabled }: { control: 
     case 'text':
       return (
         <PRow label={control.label}>
-          <PInput aria-label={control.label} value={String(value)} disabled={disabled} onCommit={(next) => onChange(next.slice(0, 40))} />
+          <PInput aria-label={control.label} value={String(value)} disabled={disabled} onCommit={(next) => onChange(characterPrefix(next, 40))} />
         </PRow>
       );
   }

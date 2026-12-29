@@ -29,6 +29,10 @@ export interface ShrinkProbe {
   duration: number;
   /** Frames a second; 0 when unknown. */
   fps: number;
+  /** A burst of faster frames makes the mean a poor description of the cadence. */
+  uneven?: true;
+  /** The source has a sound track, whether or not this browser can keep it. */
+  soundTrack?: boolean;
   decodable: boolean;
   /** What this browser can write the picture as; null when nothing. */
   codec: ShrinkCodec | null;
@@ -56,6 +60,12 @@ export interface ShrinkPlan {
   /** Index into {@link SHRINK_STEPS}. */
   step: number;
   withSound: boolean;
+  /** Seconds of playback to keep after the file's own edit list is applied. */
+  trim?: { start?: number; end?: number };
+  fit?: 'fill' | 'contain' | 'cover';
+  standardRange?: boolean;
+  /** Maximum distance between key frames, in seconds. */
+  keyFrameInterval?: number;
 }
 
 /** Why there is no plan at all. */
@@ -133,7 +143,12 @@ export function smallerShrinkPlan(probe: ShrinkProbe, plan: ShrinkPlan, bytes: n
   for (let step = plan.step + 1; step < SHRINK_STEPS.length; step++) {
     const { minBitrate, maxBitrate } = SHRINK_STEPS[step]!;
     const next = planAtStep(probe, step, Math.min(Math.max(scaled, minBitrate), maxBitrate), plan.withSound);
-    if (next.height < plan.height) return next.fps === undefined && plan.fps !== undefined ? { ...next, fps: plan.fps } : next;
+    if (next.height >= plan.height) continue;
+    if (plan.trim) next.trim = plan.trim;
+    if (plan.fit) next.fit = plan.fit;
+    if (plan.standardRange) next.standardRange = true;
+    if (next.fps === undefined && plan.fps !== undefined) next.fps = plan.fps;
+    return next;
   }
   if (!plan.withSound) return null;
   return { ...plan, withSound: false, bitrate: Math.min(plan.bitrate, SHRINK_STEPS[plan.step]?.minBitrate ?? plan.bitrate) };

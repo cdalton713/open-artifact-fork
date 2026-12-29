@@ -7,6 +7,7 @@
  * Only what the viewer typed goes in as their own words.
  */
 
+import { characterPrefix } from '../lib/character-limit.ts';
 import { markOtherCopy } from './own-copy.ts';
 import { hasTranslation, uiFormat, uiText } from '../i18n/locale.ts';
 import { boardsOnPage, buildViewContext, framesInView, type DesignViewContext, type SelectedElement } from '@openartifactsai/design-core';
@@ -287,7 +288,7 @@ export function problemsKey(problems: readonly BoardProblem[]): string {
 export async function askAgentToFixIndex(error: string): Promise<void> {
   const { agent } = session();
   if (!agent) return;
-  const text = 'Fix project/canvas.json so that the design can open.\n\n' + fenceUntrusted(error.slice(0, 1800), { label: 'canvas.json parse error' });
+  const text = 'Fix project/canvas.json so that the design can open.\n\n' + fenceUntrusted(characterPrefix(error, 1800), { label: 'canvas.json parse error' });
   try {
     reportResult(await agent.send({ title: 'Ask agent to fix', text, context: { file: 'project/canvas.json' } }));
   } catch (error) {

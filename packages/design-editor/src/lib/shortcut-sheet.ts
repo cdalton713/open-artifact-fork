@@ -92,7 +92,8 @@ export function designHelpGroups(offer: SheetOffer, apple: boolean): HelpGroup[]
     },
     {
       name: uiText('Text'),
-      rows: [row(uiText('Bold'), mod('B')), row(uiText('Italic'), mod('I')), row(uiText('Underline'), mod('U')), row(uiText('Strikethrough'), mod('X', { shift: true })), row(uiText('Link'), mod('K'))],
+      rows: [row(uiText('Bold'), mod('B')), row(uiText('Italic'), mod('I')), row(uiText('Underline'), mod('U')), row(uiText('Strikethrough'), mod('X', { shift: true })), row(uiText('Link'), mod('K')),
+        row(uiText('Bigger text'), mod('.', { shift: true })), row(uiText('Smaller text'), mod(',', { shift: true }))],
     },
     {
       name: uiText('Objects'),
@@ -118,6 +119,8 @@ export function designHelpGroups(offer: SheetOffer, apple: boolean): HelpGroup[]
         row(uiText('Flip vertical'), key('V', { shift: true })),
         row(uiText('Swap fill and border'), key('X', { shift: true })),
         row(uiText('Remove fill'), key('X')),
+        row(uiText('Set opacity to 10\u201390%'), key('1\u20139')),
+        row(uiText('Set opacity to 0% or 100%'), key('0')),
         row(uiText('Align left'), key('A', { alt: true })),
         row(uiText('Align horizontal centers'), key('H', { alt: true })),
         row(uiText('Align right'), key('D', { alt: true })),
@@ -132,7 +135,10 @@ export function designHelpGroups(offer: SheetOffer, apple: boolean): HelpGroup[]
 
 /** The rows as the sheet shows them, single keys left out while they are off. */
 export const shownGroups = (offer: SheetOffer, singleKeys: boolean, apple: boolean): ShownGroup[] =>
-  sheetGroups(designHelpGroups(offer, apple), singleKeys, (chord) => chordLabel(chord, apple));
+  sheetGroups(designHelpGroups(offer, apple).map((group) => ({
+    ...group,
+    rows: group.rows.filter((entry) => singleKeys || entry.keys[0]?.key !== '1\u20139'),
+  })), singleKeys, (chord) => chordLabel(chord, apple));
 
 /** A key press that is one character alone (no ⌘, Ctrl or Alt; Shift may be held), which single-key shortcuts off leaves alone. */
 export function isCharacterPress(press: { key: string; meta: boolean; ctrl?: boolean; alt: boolean }): boolean {

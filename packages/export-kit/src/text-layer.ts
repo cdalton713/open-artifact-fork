@@ -39,6 +39,10 @@ export interface Word extends TextTags {
   size: number;
   /** A space follows it in the source. */
   space: boolean;
+  /** A hard line break before this word prevents joining a power to a previous line. */
+  breakBefore?: boolean;
+  /** At an inline exponent or subscript, whether the source has no space before it. */
+  joinsPrevious?: boolean;
   /** Written as a superscript or subscript. */
   shift?: 'sup' | 'sub';
 }
@@ -77,6 +81,12 @@ export interface LinkArea {
 
 /** Half the glyph box of the text layer's font above its baseline, less half below it, per unit of size. */
 const BASELINE_FROM_MIDDLE = 0.2555;
+
+/** Place the font's glyph box in the middle of the measured text, across its reading direction. */
+export function centeredBaseline(word: Word): number {
+  if (!word.turn) return (word.top + word.bottom) / 2 + word.size * BASELINE_FROM_MIDDLE;
+  return (word.left + word.right) / 2 + (word.turn === 'up' ? word.size : -word.size) * BASELINE_FROM_MIDDLE;
+}
 
 /** How much of a word's box is below its baseline. */
 const BELOW_BASELINE = 0.2;
@@ -126,7 +136,7 @@ const tagsOf = ({ block, item, link, turn, after, label, describes }: TextTags):
  * reading direction, and words with different tags are never joined. Empty
  * words are skipped.
  */
-export function groupLines(words: Iterable<Word>): TextLine[] {
+export function groupLines(words: Iterable<Word>, baseline?: (word: Word) => number): TextLine[] {
   interface Open {
     first: Word;
     text: string;
@@ -145,24 +155,27 @@ export function groupLines(words: Iterable<Word>): TextLine[] {
     const { first, text, start, end, size } = current;
     let x = first.left;
     let top = current.top;
-    let baseline = baselineOf(first);
+    const position = baseline?.(first);
+    let lineBase = position ?? baselineOf(first);
     if (first.turn) {
       const up = first.turn === 'up';
-      x = (first.left + first.right) / 2 + (up ? size : -size) * BASELINE_FROM_MIDDLE;
+      x = position ?? centeredBaseline({ ...first, size });
       top = up ? -end : start;
-      baseline = up ? first.bottom : first.top;
+      lineBase = up ? first.bottom : first.top;
     }
     const bottom = first.turn ? (first.turn === 'up' ? -start : end) : current.bottom;
-    lines.push({ text, x, top, bottom, baseline, size, width: end - start, ...tagsOf(first) });
+    lines.push({ text, x, top, bottom, baseline: lineBase, size, width: end - start, ...tagsOf(first) });
     current = null;
   };
   for (const word of words) {
     if (!word.text) continue;
     const at = reading(word);
     const line = current as Open | null;
-    if (line && sameTags(line.first, word) && Math.abs(at.cross - line.cross) < word.size * 0.5 && at.start >= line.end - word.size * 0.3 && at.start - line.end < word.size * 2.5) {
-      const gap = at.start - line.end > word.size * 0.15;
-      line.text += (line.space || gap ? ' ' : '') + word.text;
+    const separateScript = line && baseline && (word.shift || line.first.shift) &&
+      (line.first.size !== word.size || Math.abs(baseline(line.first) - baseline(word)) > 0.01);
+    if (line && !separateScript && sameTags(line.first, word) && Math.abs(at.cross - line.cross) < word.size * 0.5 && at.start >= line.end - word.size * 0.3 && at.start - line.end < word.size * 2.5) {
+      const separated = word.joinsPrevious === undefined ? line.space || at.start - line.end > word.size * 0.15 : !word.joinsPrevious;
+      line.text += (separated ? ' ' : '') + word.text;
       line.end = Math.max(line.end, at.end);
       line.bottom = Math.max(line.bottom, word.bottom);
       line.space = word.space;

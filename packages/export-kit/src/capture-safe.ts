@@ -15,22 +15,25 @@
  *   pins those lengths to user units while the capture runs.
  */
 
-/** Splits `text` at commas that are not inside parentheses. */
+/** Split CSS lists, respecting nested functions, attribute selectors and escaped or quoted commas. */
 export function splitTopLevel(text: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '(') depth++;
-    else if (c === ')') depth--;
-    else if (c === ',' && depth === 0) {
-      parts.push(text.slice(start, i).trim());
-      start = i + 1;
+  const groups: string[] = [];
+  let start = 0, depth = 0;
+  // Consume quoted strings and CSS escapes in one token, even when they contain delimiters.
+  const punctuation = /\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[()[\],]/g;
+  for (const match of text.matchAll(punctuation)) {
+    switch (match[0]) {
+      case '(':
+      case '[': depth++; break;
+      case ')':
+      case ']': depth = Math.max(0, depth - 1); break;
+      case ',':
+        if (depth) break;
+        groups.push(text.substring(start, match.index).trim());
+        start = match.index + 1;
     }
   }
-  parts.push(text.slice(start).trim());
-  return parts;
+  return groups.concat(text.slice(start).trim());
 }
 
 /** Colour functions dom-to-svg's gradient parser reads. */

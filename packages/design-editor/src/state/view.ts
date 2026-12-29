@@ -54,8 +54,15 @@ export type HoverObject = { board: string; note?: undefined } | { note: string; 
 
 export interface FrameInfo {
   booted: boolean;
+  /** A temporary picture can occupy its canvas slot before a board API exists. */
+  preview?: boolean;
   errors: BoardError[];
   size: BoardSize | null;
+}
+
+function finishPanelField(): void {
+  const node = typeof document === 'undefined' ? null : document.activeElement;
+  if (node && node instanceof HTMLElement && node.closest('[data-properties-panel]')) node.blur();
 }
 
 export interface ViewState {
@@ -389,10 +396,12 @@ export const useView = create<ViewState & ViewActions>()((set, get) => ({
     set({ playing: path, hover: null, selection: NO_SELECTION, tool: 'select', noteEdit: null, textEdit: null });
   },
   setPanel(panel, open = true) {
+    if (!open || get().panel !== panel) finishPanelField();
     set({ panel, panelOpen: open, ...(get().screen ? { playing: screenPlaying(get().screen, open) } : {}) });
   },
   togglePanel() {
     const open = !get().panelOpen;
+    if (!open) finishPanelField();
     set({ panelOpen: open, ...(get().screen ? { playing: screenPlaying(get().screen, open) } : {}) });
   },
   frame(path, patch) {
@@ -417,7 +426,11 @@ export const useView = create<ViewState & ViewActions>()((set, get) => ({
   },
   setOverride(path, key, value) {
     const overrides = get().overrides;
-    set({ overrides: { ...overrides, [path]: { ...(overrides[path] ?? {}), [key]: value } } });
+    const next = { ...overrides[path] };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    if (!Object.keys(next).length) return get().clearOverrides(path);
+    set({ overrides: { ...overrides, [path]: next } });
   },
   clearOverrides(path) {
     const { [path]: _, ...rest } = get().overrides;

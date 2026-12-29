@@ -4,7 +4,7 @@ import { unionRect, type BoardEntry, type CanvasNote, type Rect } from '@openart
 
 type Point = { x: number; y: number };
 export type AreaFrame = { box: Rect } & (
-  | { kind: 'boards'; boards: string[] }
+  | { kind: 'boards'; boards: string[]; reference?: string }
   | { kind: 'element'; board: string; tid: number; path: number[]; tag: string; id?: string; text?: string; instance: number; measured: Rect }
   | { kind: 'note'; note: string }
 );

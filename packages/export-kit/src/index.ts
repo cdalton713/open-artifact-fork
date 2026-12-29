@@ -45,6 +45,8 @@ export * from './list-marker.ts';
 export * from './measure.ts';
 export * from './outline.ts';
 export * from './page-image.ts';
+export * from './page-paint.ts';
+export * from './print-faces.ts';
 export * from './pagination.ts';
 export * from './pdf-language.ts';
 export * from './pdf-text.ts';

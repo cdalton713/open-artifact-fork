@@ -57,6 +57,7 @@ export function FindBar() {
     <KitFindBar
       label={uiText("Find in design")}
       maxLength={200}
+      goOnEnter
       closeLabel={uiText("Close find")}
       // ⌘F while open focuses the field again (F3 elsewhere is keyboard.ts).
       focusEvent="open-artifacts-design:focus-find"
@@ -109,7 +110,7 @@ export function FindBar() {
             className="min-w-20 flex-1 rounded-md bg-chrome-hover px-2 py-1 text-[13px] outline-offset-1"
             onChange={event => useFindOptions.setState({ replacement: event.target.value, feedback: '', lastEdit: undefined })}
             onKeyDown={event => {
-              if (isComposingKey(event.nativeEvent)) return;
+              if (isComposingKey(event.nativeEvent, 'search')) return;
               if (event.key !== 'Enter' && event.key !== 'Escape') return;
               event.preventDefault();
               event.stopPropagation();

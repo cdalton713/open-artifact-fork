@@ -16,9 +16,10 @@ import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import type { Address, BoardOp } from '../lib/ops.ts';
 import { isPaintProperty, loneShapeOf, paintTargetOf } from '../lib/lone-shape.ts';
-import { boxSwap, clipsToText, noteFilled, noteSwap, noteUnfill, REMOVE_FILL_PATCH, shapeSwap, SHAPE_UNFILL_PATCH, NOTHING_TO_UNFILL, SWAP_MESSAGES, swapReport, UNFILL_PATCH, type SwapRefusal } from '../lib/paint.ts';
+import { framelessRoot } from './properties.ts';
+import { dialOpacity, hasOpacityField, takesOpacity, boxSwap, clipsToText, noteFilled, noteSwap, noteUnfill, REMOVE_FILL_PATCH, shapeSwap, SHAPE_UNFILL_PATCH, NOTHING_TO_UNFILL, SWAP_MESSAGES, swapReport, UNFILL_PATCH, type SwapRefusal } from '../lib/paint.ts';
 import { edit, resolvedGroups, selectedElements, tryEdit, type ResolvedGroup } from './commands.ts';
-import { paintKindOf, paintProperty, type MixedSelection, type PaintKind, type PaintRole } from '../lib/selection.ts';
+import { selectionParts, paintKindOf, paintProperty, type MixedSelection, type PaintKind, type PaintRole } from '../lib/selection.ts';
 import { boardApi } from './frames.ts';
 import { announce } from './announce.ts';
 
@@ -381,4 +382,52 @@ export function paintMixed(selection: PaintAcross, role: PaintRole, color: strin
     }
   });
   return painted;
+}
+
+/** Source models are available before their frames mount. Read and write them in one synchronous step. */
+export function changeOpacity(digit: number): boolean {
+  const { selection, textEdit, noteEdit, crop, noteCrop } = useView.getState();
+  const doc = useDocument.getState();
+  if (selection.kind === 'none' || doc.readOnly || textEdit || noteEdit || crop || noteCrop) return false;
+  const parts = selectionParts(selection);
+  const layers = resolvedGroups(parts.elements);
+  for (const path of parts.boards) {
+    const piece = framelessRoot(path);
+    if (piece) layers.push(piece);
+  }
+  const current: (string | undefined)[] = [];
+  const byBoard = new Map<string, Address[]>();
+  for (const { model, board, elements } of layers) {
+    const targets = elements.filter(hasOpacityField);
+    if (!targets.length) continue;
+    const list = byBoard.get(board) ?? [];
+    for (const target of targets) {
+      list.push(address(model, target));
+      current.push(styleMap(attributeValue(target, 'style') ?? '').opacity);
+    }
+    byBoard.set(board, list);
+  }
+  const shapes = parts.notes.filter((id) => {
+    const shape = doc.canvas.notes[id];
+    if (!shape || !takesOpacity(shape)) return false;
+    current.push(shape.css?.opacity);
+    return true;
+  });
+  if (!current.length) {
+    toast.add({ title: uiText('This selection\u2019s opacity can\u2019t be changed.') });
+    return true;
+  }
+  const opacity = dialOpacity(digit, current);
+  doc.transact(() => {
+    for (const [board, targets] of byBoard) tryEdit(board, { kind: 'style', targets, patch: { opacity } });
+    if (shapes.length) doc.updateCanvas((canvas) => {
+      const notes = { ...canvas.notes };
+      for (const id of shapes) {
+        const note = notes[id]!;
+        notes[id] = { ...note, css: { ...note.css, opacity } };
+      }
+      return { ...canvas, notes };
+    });
+  });
+  return true;
 }

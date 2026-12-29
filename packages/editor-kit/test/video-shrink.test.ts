@@ -19,7 +19,7 @@ import {
   type ShrinkPlan,
   type ShrinkProbe,
 } from '../src/video-shrink/plan.ts';
-import { cancelShrink, EncoderMissing, queueShrink, shrinkCancelled, setShrinkWorkerFactory, ShrinkCancelled, ShrinkFailed, useVideoShrink, type ShrinkWorkerPort } from '../src/video-shrink/queue.ts';
+import { cancelShrink, EncoderMissing, probeVideoSize, queueShrink, shrinkCancelled, setShrinkWorkerFactory, ShrinkCancelled, ShrinkFailed, useVideoShrink, type ShrinkWorkerPort } from '../src/video-shrink/queue.ts';
 import type { ShrinkAnswer, ShrinkJob } from '../src/video-shrink/protocol.ts';
 
 const probe = (change: Partial<ShrinkProbe> = {}): ShrinkProbe => ({ width: 1920, height: 1080, duration: 20, fps: 60, decodable: true, codec: 'avc', sound: true, ...change });
@@ -112,7 +112,7 @@ describe('shrink words', () => {
 });
 
 /** A worker that answers each job with `reply(job)`; a function that throws makes it fail to load. */
-function fakeWorkers(reply: (job: ShrinkJob) => ShrinkAnswer[] | 'load-error'): { started: () => number } {
+function fakeWorkers(reply: (job: ShrinkJob) => ShrinkAnswer[] | 'load-error', mode: 'file' | 'embedded' = 'file'): { started: () => number } {
   let started = 0;
   setShrinkWorkerFactory(() => {
     started++;
@@ -132,7 +132,7 @@ function fakeWorkers(reply: (job: ShrinkJob) => ShrinkAnswer[] | 'load-error'): 
       terminate() {},
     };
     return port;
-  });
+  }, mode);
   return { started: () => started };
 }
 
@@ -270,5 +270,61 @@ describe('encoders and sound the shrink works around', () => {
     assert.equal(encoderQueueSize(3, 12, 4, false), 8);
     assert.equal(encoderQueueSize(0, 12, 4, true), 0);
     assert.equal(encoderQueueSize(2, 12, 12, false), 2);
+  });
+});
+
+describe('video sizes', () => {
+  it('can ask for the size shown for the longest time', async () => {
+    const requests: ShrinkJob[] = [];
+    fakeWorkers(job => {
+      requests.push(job);
+      return [{ kind: 'probed', probe: probe() }];
+    });
+    const file = source();
+    assert.deepEqual(await probeVideoSize(file, { longest: true }), probe());
+    assert.deepEqual(requests, [{ kind: 'probe', file, longest: true }]);
+  });
+
+  it('closes the probe immediately if a reply cannot be decoded, even after progress', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const mode of ['file', 'embedded'] as const) {
+      let stopped = 0;
+      const port: ShrinkWorkerPort = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        postMessage() {
+          port.onmessage?.(new MessageEvent<ShrinkAnswer>('message', { data: { kind: 'progress', value: 0 } }));
+          port.onmessageerror?.(new MessageEvent('messageerror'));
+        },
+        terminate() { stopped++; },
+      };
+      setShrinkWorkerFactory(() => port, mode);
+      const answer = probeVideoSize(source());
+      assert.equal(stopped, 1, mode);
+      assert.equal(await answer, null);
+      assert.deepEqual([port.onmessage, port.onerror, port.onmessageerror], [null, null, null]);
+      t.mock.timers.tick(90_000);
+      assert.equal(stopped, 1);
+    }
+  });
+
+  it('distinguishes a bad movie from a missing worker', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    fakeWorkers(() => [{ kind: 'failed', message: 'no track' }]);
+    assert.equal(await probeVideoSize(source()), null);
+    fakeWorkers(() => []);
+    const quiet = probeVideoSize(source());
+    t.mock.timers.tick(89_999);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1);
+    await assert.rejects(quiet, EncoderMissing);
+    fakeWorkers(() => [], 'embedded');
+    const short = probeVideoSize(source());
+    t.mock.timers.tick(8000);
+    assert.equal(await short, null);
+    const custom = probeVideoSize(source(), { timeoutMs: 31 });
+    t.mock.timers.tick(31);
+    assert.equal(await custom, null);
   });
 });

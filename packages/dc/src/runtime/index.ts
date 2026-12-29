@@ -11,17 +11,27 @@
 import { respectMotion } from '@openartifactsai/ui/svg-motion';
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
+import { prepareBrowser } from '../browser-features.ts';
+import { listenForPreview } from './preview.ts';
 import { startBoardRuntime } from './board.tsx';
 
 declare global {
   interface Window {
     React?: unknown;
     ReactDOM?: unknown;
+    __dcRuntimeMode?: 'draft';
   }
 }
 
+prepareBrowser();
 window.React ??= React;
 window.ReactDOM ??= ReactDOM;
 
-startBoardRuntime();
-if (document.documentElement.hasAttribute('data-dc-watched')) respectMotion(document);
+const preview = document.documentElement.hasAttribute('data-board-preview') || window.__dcRuntimeMode === 'draft';
+if (preview && window.origin === 'null' && window !== parent) {
+  document.currentScript?.remove();
+  listenForPreview();
+} else {
+  startBoardRuntime();
+  if (document.documentElement.hasAttribute('data-dc-watched')) respectMotion(document);
+}

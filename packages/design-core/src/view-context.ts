@@ -205,7 +205,7 @@ export function buildViewContext(input: ViewContextInput): DesignViewContext {
   }
   if (addressed.length) {
     record.selection = addressed.slice(-VIEW_LIMITS.selection).map(({ element, id }) => {
-      const label = element.label ? clip(element.label, VIEW_LIMITS.label) : undefined;
+      const label = element.label ? readableCaption(clip(element.label, VIEW_LIMITS.label)) : undefined;
       return label ? { id, kind: element.kind, label } : { id, kind: element.kind };
     });
   }
@@ -218,6 +218,52 @@ const NOTE_ID = /^[\w-]{1,64}$/;
 /** Zero-width joiners and variation selectors: they shape how a character is drawn, not what it says. */
 const invisible = (code: number): boolean =>
   code === 0x200c || code === 0x200d || code === 0x180f || (code >= 0x180b && code <= 0x180d) || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0xe0100 && code <= 0xe01ef);
+
+// Scripts where a joiner after a base and its marks changes the written word.
+const joiningScript = new RegExp([
+  'Adlam', 'Arabic', 'Bengali', 'Chorasmian', 'Devanagari', 'Gujarati', 'Gurmukhi',
+  'Hanifi_Rohingya', 'Kannada', 'Khmer', 'Malayalam', 'Manichaean', 'Mongolian',
+  'Myanmar', 'Nko', 'Oriya', 'Phags_Pa', 'Psalter_Pahlavi', 'Sinhala', 'Sogdian',
+  'Syriac', 'Tamil', 'Telugu', 'Tibetan',
+].map(name => '\\p{sc=' + name + '}').join('|'), 'u');
+
+/** Keep at most eight meaningful shaping controls in each display name. */
+export function readableCaption(text: string): string {
+  const characters = Array.from(text);
+  let budget = 8;
+  let caption = '';
+  for (let index = 0; index < characters.length; ++index) {
+    const base = characters[index]!;
+    if (invisible(base.codePointAt(0)!)) continue;
+    caption += base;
+    if (budget <= 0 || !characters[index + 1]) continue;
+    let cost = 0;
+    const after = characters[index + 1]!;
+    if (/\p{Extended_Pictographic}|\p{Emoji_Modifier}/u.test(base)) {
+      if (after === '\ufe0f') cost++;
+      if (characters[index + cost + 1] === '\u200d') cost++;
+    } else if (/[#*\d]/.test(base) && after === '\ufe0f') {
+      cost = 1;
+    } else if (!/\p{Mark}/u.test(base)) {
+      if (/\p{sc=Han}/u.test(base) && after.codePointAt(0)! >= 0xe0100 && after.codePointAt(0)! <= 0xe01ef) cost = 1;
+      if (joiningScript.test(base)) {
+        while (index + 1 < characters.length) {
+          const mark = characters[index + 1]!;
+          if (mark === '\u200c' || mark === '\u200d') cost = 1;
+          if (invisible(mark.codePointAt(0)!) || !/\p{Mark}/u.test(mark)) break;
+          caption += mark;
+          index++;
+        }
+      }
+    }
+    if (cost) {
+      budget -= cost;
+      if (budget >= 0) caption += characters.slice(index + 1, index + 1 + cost).join('');
+      index += cost;
+    }
+  }
+  return caption.trim().split(/ +/).join(' ');
+}
 
 /** Highlighted words as sent: invisible joiners dropped, white space runs as one space, a long run as its start and end around ` … `. */
 export function pickedWordsText(text: string): string {
@@ -297,7 +343,15 @@ export function validateViewContext(value: unknown): DesignViewContext | null {
       if (label !== undefined && (typeof label !== 'string' || label.length > 80)) return null;
     }
   }
-  return record as unknown as DesignViewContext;
+  const context = value as DesignViewContext;
+  const words = context.words === undefined ? undefined : readableCaption(context.words);
+  const selection = context.selection?.map(entry => {
+    if (entry.label === undefined) return entry;
+    const label = readableCaption(entry.label);
+    return label === entry.label ? entry : { ...entry, label };
+  });
+  if (words === context.words && !selection?.some((entry, i) => entry !== context.selection?.[i])) return context;
+  return { ...context, ...(selection && { selection }), ...(words !== undefined && { words }) };
 }
 
 /**

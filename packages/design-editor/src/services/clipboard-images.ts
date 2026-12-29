@@ -1,6 +1,7 @@
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { toast } from '@openartifactsai/ui';
 import { OUT_OF_ROOM, type CachedPicture, IMAGE_COUNT, IMAGE_LENGTH, TOTAL_LENGTH, imageKeys, packImages, unpackImages } from '../lib/clipboard-images.ts';
+import { anonymousPaths } from '../lib/project-paths.ts';
 import type { ClipboardPayload } from '../lib/clipboard-data.ts';
 import { imageFile } from './image-file.ts';
 import { maybeSession } from './session.ts';
@@ -99,11 +100,14 @@ export async function bringImages(payload: ClipboardPayload): Promise<ClipboardP
   const { assets } = maybeSession() ?? {};
   const count = payload.transfer?.images?.length;
   if (count) announce(count === 1 ? uiText('Pasting an image from another canvas\u2026') : uiFormat`Pasting ${count} images from another canvas\u2026`);
+  const aliases = new URLSearchParams(location.search).get('pasteNames') === 'anonymous'
+    ? anonymousPaths(imageKeys(payload), new Set(Object.keys(useDocument.getState().boards)))
+    : undefined;
   const result = await unpackImages(payload, async file => {
     if (!assets || useDocument.getState().readOnly) throw new Error(uiText('No upload destination'));
     const { file: checked } = await imageFile(file);
     return (await assets.upload(checked, { name: checked.name })).url;
-  });
+  }, aliases);
   if (useDocument.getState().readOnly || useView.getState().page !== page || useView.getState().selection !== selection) {
     toast.add({ title: uiText('The paste destination changed. Select where to paste and try again.') });
     return null;

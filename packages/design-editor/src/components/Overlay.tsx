@@ -29,6 +29,8 @@ import { noticeClosed } from '../lib/board-errors.ts';
 import { isPathNote, noteBounds } from '../lib/notes.ts';
 import { measureLines, rectWithin } from '../lib/measure.ts';
 import { noteRect } from '../lib/scene.ts';
+import { titleSpace, captionPlacement } from '../lib/board-chrome.ts';
+import { isLive, snapshotStalled, useLive } from '../services/live.ts';
 import { boardChromeBox, projectBox } from '../lib/overlay.ts';
 import { elementsKeepRatio } from '../lib/element-resize.ts';
 import { objectsKeepRatio } from '../lib/resize-rect.ts';
@@ -40,6 +42,8 @@ import { LayoutGuides } from './LayoutGuides.tsx';
 import { HoverLink } from './HoverLink.tsx';
 import { linkAround } from '../lib/hover-link.ts';
 import { templateOf } from '../services/agent.ts';
+import { useNoteCrop } from '../services/note-crop.ts';
+import { placeFrame } from '../lib/note-crop.ts';
 import { NoteBar, NoteTypingBar, SelectionBar } from './SelectionBar.tsx';
 import { HANDLE_ROOM, useHandledTableRect } from './TableHandles.tsx';
 import { tableBarBox } from '../lib/table-bar.ts';
@@ -154,6 +158,10 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
   const problems = useBoardProblems(boards);
   const closedNotices = useView((s) => s.closedNotices);
   const canAsk = useCanAskAgent();
+  const spaces = useMemo(() => {
+    const neighbours = boards.map(path => canvas.boards[path]!);
+    return new Map(boards.map(path => [path, titleSpace(canvas.boards[path]!, neighbours)]));
+  }, [boards, canvas.boards]);
   const problemOf = useMemo(() => new Map(problems.map((problem) => [problem.path, problem])), [problems]);
   const tweakable = useMemo(() => {
     const out = new Set<string>();
@@ -174,10 +182,15 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
   useLayoutEffect(() => {
     const nodes = Array.from(layer.current!.children, (node) => {
       const element = node as HTMLDivElement;
-      return { element, entry: canvas.boards[element.dataset.boardChrome!]! };
+      const path = element.dataset.boardChrome!;
+      const title = element.querySelector<HTMLElement>('[data-board-title]');
+      return { element, entry: canvas.boards[path]!, path, title };
     });
+    const small = matchMedia('(max-width: 599px), (pointer: coarse)');
     const place = (camera: Camera): void => {
-      for (const { element, entry } of nodes) {
+      const view = useView.getState();
+      const { live, resting, snapshots } = useLive.getState();
+      for (const { element, entry, path, title } of nodes) {
         const box = boardChromeBox(camera, entry, viewportSize);
         element.hidden = !box;
         if (!box) continue;
@@ -185,19 +198,38 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
         element.style.width = `${box.width}px`;
         element.style.height = `${box.height}px`;
         if (entry.guides?.length) element.style.setProperty('--board-zoom', String(camera.zoom));
+        if (!title) continue;
+        const card = !isLive(path, live) || resting.has(path);
+        const image = card && snapshots[path]?.url ? snapshotStalled(path) ? 'stale' : 'current' : 'absent';
+        const placement = captionPlacement({
+          room: spaces.get(path)! * camera.zoom,
+          pixels: box.height,
+          compact: small.matches,
+          active: boardTakesPart(view.selection, path) || renamingBoard === path || view.playing === path ||
+            view.hoverObject?.board === path || view.hover?.board === path,
+          card, image, finding: view.findOpen,
+        });
+        if (title.dataset.placement !== placement) title.dataset.placement = placement;
+        const pass = placement === 'inside' && (view.tool !== 'select' || readOnly);
+        if (title.hasAttribute('data-pass') !== pass) title.toggleAttribute('data-pass', pass);
       }
     };
     place(cameraFrame());
     const stopCamera = onCameraFrame(place);
     const stopLayout = useView.subscribe((state, previous) => {
       // The canvas ticks the view store after it resizes.
-      if (state.layoutTick !== previous.layoutTick) place(cameraFrame());
+      if (state.layoutTick !== previous.layoutTick || state.selection !== previous.selection ||
+          state.playing !== previous.playing || state.hoverObject !== previous.hoverObject ||
+          state.findOpen !== previous.findOpen || state.tool !== previous.tool ||
+          state.hover?.board !== previous.hover?.board) place(cameraFrame());
     });
+    const stopPictures = useLive.subscribe(() => place(cameraFrame()));
     return () => {
+      stopPictures();
       stopCamera();
       stopLayout();
     };
-  }, [boards, canvas.boards]);
+  }, [boards, canvas.boards, spaces, renamingBoard, readOnly]);
 
   const singleBoard = selection.kind === 'objects' && selection.boards.length === 1 && selection.notes.length === 0 ? selection.boards[0] : null;
   return (
@@ -224,7 +256,10 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
               role="group"
               aria-label={name}
               tabIndex={-1}
-              className={cn('@container/hdr pointer-events-auto absolute -top-[22px] left-0 flex h-5 items-center gap-1 text-[11px] leading-5 transition-opacity', selected ? 'text-accent' : 'text-fg-muted')}
+              className={cn('@container/hdr pointer-events-auto absolute -top-[22px] left-0 flex h-5 items-center gap-1 text-[11px] leading-5 transition-opacity',
+                'data-[placement=hidden]:not-focus-within:pointer-events-none data-[placement=hidden]:not-focus-within:opacity-0',
+                'data-[placement=inside]:translate-y-[30px] data-[placement=inside]:pl-1.5 data-[pass]:pointer-events-none data-[placement=backed]:bg-canvas',
+                selected ? 'text-accent' : 'text-fg-muted')}
               style={{ width: 'max(60px, 100%)' }}
             >
               {isLockedObject(entry) ? (
@@ -374,6 +409,10 @@ function SelectionOverlay({ engine, renamingBoard }: Pick<OverlayProps, 'engine'
   // A mixed selection has no handles: it moves, it doesn't resize.
   const single = objectBoxes.length === 1 && selection.kind === 'objects' ? objectBoxes[0]! : null;
   const singleNote = single?.note ? canvas.notes[single.note] : undefined;
+  const draft = useNoteCrop((s) => s.draft);
+  const cropBounds = draft && singleNote && single?.note === draft.note
+    ? noteBounds({ ...singleNote, ...placeFrame({ ...singleNote, w: singleNote.w ?? 320, h: singleNote.h ?? 240 }, draft.frame) })
+    : null;
   const singleLocked = single ? isLockedObject(single.board ? canvas.boards[single.board] : singleNote) : false;
   // With the note tool a press on a note's corner places a new one, so no handles show there.
   const resizable = Boolean(single && !readOnly && !singleLocked && !(singleNote && (tool === 'sticky' || singleNote.kind === 'pen' || singleNote.kind === 'line' || singleNote.kind === 'arrow')));
@@ -478,7 +517,7 @@ function SelectionOverlay({ engine, renamingBoard }: Pick<OverlayProps, 'engine'
         </div>
       ) : single?.note && singleNote && !readOnly && !scaling && !playing && !(noteEdit === single.note && singleNote.kind === 'title1') ? (
         <div data-camera-bound="">
-          {noteEdit === single.note && (!singleNote.kind || singleNote.kind === 'sticky') ? <NoteTypingBar box={single.box} id={single.note} /> : <NoteBar box={single.box} id={single.note} />}
+          {noteEdit === single.note && (!singleNote.kind || singleNote.kind === 'sticky') ? <NoteTypingBar box={single.box} id={single.note} /> : <NoteBar box={cropBounds ? projectBox(camera, cropBounds) : single.box} id={single.note} />}
         </div>
       ) : null}
 

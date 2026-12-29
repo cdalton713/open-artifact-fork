@@ -50,6 +50,10 @@ function mapImages(payload: ClipboardPayload, visit: MapSource, moving = false):
   const elements = (part: ElementsPayload): ElementsPayload => ({
     ...part,
     html: part.html.map(html => mapMarkup(html, part.board, visit)),
+    ...(Array.isArray(part.fields) ? { fields: part.fields.map(field => field && Array.isArray(field.loops) ? {
+      ...field,
+      loops: field.loops.map(loop => ({ ...loop, html: mapMarkup(loop.html, part.board, visit) })),
+    } : null) } : {}),
     ...(part.rendered ? { rendered: part.rendered.map(html => html ? mapMarkup(html, part.board, visit) : html) } : {}),
   });
   if (payload.kind === 'elements') return elements(payload);
@@ -116,18 +120,18 @@ export function pastedFromCanvas(payload: ClipboardPayload): string {
   return uiFormat`Pasted ${label} from another canvas`;
 }
 
-function asFile(data: string): File | null {
+function asFile(data: string, name?: string): File | null {
   const match = MIME.exec(data);
   if (!match) return null;
   const kind = match[1]!.toLowerCase();
   const raw = atob(data.slice(match[0].length));
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
-  return new File([bytes], `Image.${kind === 'svg+xml' ? 'svg' : kind}`, { type: 'image/' + kind });
+  return new File([bytes], `${name ?? 'Image'}.${kind === 'svg+xml' ? 'svg' : kind}`, { type: 'image/' + kind });
 }
 
 /** Reuse a new upload for every occurrence of the image. Missing pictures never resolve to an unrelated local file. */
-export async function unpackImages(payload: ClipboardPayload, upload: (file: File) => Promise<string>) {
+export async function unpackImages(payload: ClipboardPayload, upload: (file: File) => Promise<string>, aliases?: ReadonlyMap<string, string>) {
   const { transfer, ...local } = payload;
   const wanted = new Set(imageKeys(local));
   const placed = new Map<string, string>();
@@ -139,7 +143,8 @@ export async function unpackImages(payload: ClipboardPayload, upload: (file: Fil
     if (!wanted.has(key) || placed.has(key) || typeof data !== 'string' || data.length > IMAGE_LENGTH || data.length > room) continue;
     room -= data.length;
     try {
-      const file = asFile(data);
+      const alias = aliases?.get(key)?.split('/').at(-1)?.replace(/\.[^.]+$/, '');
+      const file = asFile(data, alias);
       if (file) placed.set(key, await upload(file));
     } catch {
       // Other pictures and text can still be pasted.

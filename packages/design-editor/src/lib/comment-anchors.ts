@@ -23,6 +23,7 @@
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { attributeValue, elementAtPath, elementLabel, elementPath, resolveElement, type TemplateModel } from '@openartifactsai/dc';
 import { unionRect, type BoardEntry, type Canvas, type CanvasNote, type Rect } from '@openartifactsai/design-core';
+import { pageReference, type Position } from './comment-view.ts';
 import { cornerOf, expand, intersection, noteAreaPlace, type AreaAnchor, type AreaFrame } from './comment-area.ts';
 import type { AnchorState } from '@openartifactsai/editor-kit';
 
@@ -88,7 +89,10 @@ function areaFrameOf(raw: unknown): AreaFrame | undefined {
   const f = raw as Record<string, unknown>;
   const box = rectOf(f.box);
   if (!box || box.x < 0 || box.y < 0 || box.w <= 0 || box.h <= 0 || box.x + box.w > 1.000001 || box.y + box.h > 1.000001) return undefined;
-  if (f.kind === 'boards' && Array.isArray(f.boards) && f.boards.length > 0 && f.boards.length <= 7 && f.boards.every(isStr)) return { kind: 'boards', boards: f.boards, box };
+  if (f.kind === 'boards' && Array.isArray(f.boards) && f.boards.length > 0 && f.boards.length <= 7 && f.boards.every(isStr)) {
+    const reference = f.boards.length === 1 && pageReference(f.reference) ? f.reference : undefined;
+    return compact<AreaFrame>({ kind: 'boards', boards: f.boards, box, reference });
+  }
   if (f.kind === 'note' && isStr(f.note)) return { kind: 'note', note: f.note, box };
   if (f.kind !== 'element' || !isStr(f.board) || !isStr(f.tag)) return undefined;
   const measured = rectOf(f.measured);
@@ -196,10 +200,12 @@ export function parseAnchor(text: string): DesignAnchor {
       if (!isNum(a.x) || !isNum(a.y)) break;
       return { kind: 'point', page, x: a.x, y: a.y };
     case 'area': {
-      const r = rectOf(a);
+      const pageBox = isStr(a.file) && pageReference(a.path)
+        ? areaFrameOf({ kind: 'boards', boards: [a.file], box: a.box, reference: a.path }) : undefined;
+      const r = rectOf(a) ?? pageBox?.box;
       if (!r) break;
       const corner = Number.isInteger(a.corner) && (a.corner as number) >= 0 && (a.corner as number) <= 3 ? (a.corner as number) : undefined;
-      return compact({ kind: 'area', page, ...r, corner, frame: areaFrameOf(a.frame) });
+      return compact({ kind: 'area', page, ...r, corner, frame: areaFrameOf(a.frame) ?? pageBox });
     }
   }
   return { kind: 'canvas' };
@@ -402,6 +408,8 @@ export interface PinContext {
   noteRect(note: CanvasNote, id?: string): Rect;
   /** The last live measurement of a dragged area's container, kept while the frame shows a snapshot. */
   areaMeasurements?: WeakMap<AreaFrame, Rect | null>;
+  scroll?(file: string): Position;
+  content?(file: string, entry: BoardEntry): Rect;
   /** An element's box in artboard px. For area anchors, undefined means no live frame and null means a missing instance. */
   elementRect?(board: string, tid: number, instance?: number): Rect | null | undefined;
 }
@@ -417,7 +425,14 @@ function areaPlace(anchor: AreaAnchor, element: ResolvedAnchor['element'], ctx: 
     return note ? noteAreaPlace(f.box, ctx.noteRect(note, f.note), note, corner) : null;
   } else if (f.kind === 'boards') {
     const bounds = unionRect(f.boards.flatMap((path) => ctx.boards[path] ? [ctx.boards[path]!] : []));
-    if (bounds) rect = expand(f.box, bounds);
+    if (bounds && f.reference && f.boards.length === 1) {
+      const name = f.boards[0]!;
+      const board = ctx.boards[name]!;
+      const page = ctx.content?.(name, board) ?? board;
+      const scroll = ctx.scroll?.(name);
+      const content = { ...page, x: board.x - (scroll?.x ?? 0), y: board.y - (scroll?.y ?? 0) };
+      rect = expand(f.box, content);
+    } else if (bounds) rect = expand(f.box, bounds);
   } else if (element) {
     const board = ctx.boards[f.board];
     if (!board) return null;
@@ -472,7 +487,8 @@ export function pinWorld(resolved: ResolvedAnchor, ctx: PinContext): { x: number
       const entry = ctx.boards[anchor.board];
       if (!entry) return null;
       if (anchor.x === undefined || anchor.y === undefined) return { x: entry.x + entry.w, y: entry.y };
-      return { x: entry.x + clamp(anchor.x, 0, entry.w), y: entry.y + clamp(anchor.y, 0, entry.h) };
+      const offset = ctx.scroll?.(anchor.board);
+      return { x: entry.x + clamp(anchor.x - (offset?.x ?? 0), 0, entry.w), y: entry.y + clamp(anchor.y - (offset?.y ?? 0), 0, entry.h) };
     }
     case 'element': {
       const entry = ctx.boards[anchor.board];

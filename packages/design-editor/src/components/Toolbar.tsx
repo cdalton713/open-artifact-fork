@@ -10,6 +10,7 @@
  * controls 32px.
  */
 
+import { characterPrefix } from '../lib/character-limit.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { Popover } from '@base-ui/react/popover';
 import {
@@ -30,14 +31,14 @@ import {
   TriangleAlert,
   Undo2,
 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { MAX_PAGES, boardsOnPage } from '@openartifactsai/design-core';
-import { CommitInput, ConfirmDialog, cn, isComposingKey } from '@openartifactsai/ui';
+import { CommitInput, ConfirmDialog, cn, isComposingKey, watchPopupBack } from '@openartifactsai/ui';
 import { duplicatePage, TOO_MANY_PAGES } from '../services/arrange.ts';
 import { canTakeStep, useDocument, type SaveState } from '../state/document.ts';
 import { PEN_WEIGHTS, toggleCanvasFps, toggleGuides, useView, type PenStyle, type Tool } from '../state/view.ts';
 import { useAgent } from '../services/agent.ts';
-import { session } from '../services/session.ts';
+import { session, toolbarMode } from '../services/session.ts';
 import { addBoardFromKeyboard, addPage, deletePage, movePage, redo, pageContent, renamePage, stepPage, undo } from '../services/commands.ts';
 import { addFromKeyboard, placeWithEnter } from '../services/board-draw.ts';
 import { leaveCommentMode, toggleCommentMode } from '../services/collab.ts';
@@ -74,7 +75,7 @@ import { useChangedPages } from '../services/remote-changes.ts';
 export function StartCard({ compact = false }: { compact?: boolean }) {
   const screen = useView((s) => s.screen?.file ?? null);
   return (
-    <Card className="h-9 px-1 py-px">
+    <Card className="h-9 min-w-0 px-1 py-px">
       {screen === null ? <PagePill /> : (
         <>
           <Tip label={uiText("Back to canvas")} shortcut="Esc">
@@ -102,7 +103,7 @@ function ScreenPill({ file }: { file: string }) {
       className="max-h-[min(30rem,60vh)] min-w-60 max-w-[28rem] overflow-y-auto"
       tip={{ label: uiText('Choose a screen') }}
       trigger={
-        <ChromeButton data-focus-landing="" data-play-control="picker" className="pr-2" aria-label={uiFormat`Screens, ${title}`}>
+        <ChromeButton data-focus-landing="" data-play-control="picker" className="min-w-0 shrink pr-2" aria-label={uiFormat`Screens, ${title}`}>
           <span className="max-w-[min(20rem,clamp(10rem,50cqw-11rem,20rem))] truncate">{title}</span>
           <ChevronDown className="-mx-0.5 size-3 text-chrome-muted" strokeWidth={2} />
         </ChromeButton>
@@ -170,7 +171,7 @@ function PagePill() {
         <Tip label={<span className="flex flex-col"><span>{current.name}</span><span className="opacity-70">{hint}</span></span>} shortcut={undefined}>
           <Popover.Trigger
             render={
-              <ChromeButton data-focus-landing="" className="relative pr-2" aria-label={changedElsewhere ? uiFormat`${named}, changes elsewhere` : named} aria-description={hint}>
+              <ChromeButton data-focus-landing="" className="relative min-w-0 shrink pr-2" aria-label={changedElsewhere ? uiFormat`${named}, changes elsewhere` : named} aria-description={hint}>
                 {list.length > 1 ? (
                   <span className="min-w-[18px] rounded-full bg-chrome-hover px-1.5 text-[11px] leading-[18px] tabular-nums text-chrome-muted">{list.length}</span>
                 ) : null}
@@ -183,13 +184,13 @@ function PagePill() {
         </Tip>
         <Popover.Portal>
           <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-[1000]">
-            <Popover.Popup className="min-w-60 max-w-[28rem] rounded-[12px] bg-chrome p-1 text-[14px] font-control leading-5 text-chrome-fg shadow-chrome-popup outline-none transition-[opacity,transform] duration-100 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
+            <Popover.Popup ref={watchPopupBack} className="min-w-60 max-w-[28rem] rounded-[12px] bg-chrome p-1 text-[14px] font-control leading-5 text-chrome-fg shadow-chrome-popup outline-none transition-[opacity,transform] duration-100 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
               {!shellActions && <CommitInput aria-label={uiText("Design title")} value={title} disabled={readOnly} className="mb-1 w-full px-2 py-1 text-[13px] font-medium" onCommit={value => {
-                const clean = value.trim().slice(0, 200);
+                const clean = characterPrefix(value.trim(), 200);
                 useDocument.getState().setTitle(clean);
                 useDocument.getState().updateCanvas(c => ({ ...c, title: clean || undefined }));
               }} />}
-              <div ref={drag.listRef} className="relative max-h-[min(30rem,60vh)] overflow-y-auto">
+              <div ref={drag.listRef} className="relative max-h-[min(30rem,60vh)] overflow-y-auto -mb-1.5 pb-1.5">
               {list.map((p, i) => (
                 <div key={p.id || 'implicit'} data-page-row="" className={cn('group relative flex items-center gap-0.5', drag.dragged === p.id && 'opacity-50')}>
                   <button
@@ -845,12 +846,13 @@ function ShapesButton() {
 }
 
 /** "Ask <agent>": opens the composer. */
-function AskButton() {
+function AskButton({ short }: { short: boolean }) {
   const tipSide = useTipSide();
   const status = useAgent((s) => s.status);
   const composer = useView((s) => s.composer);
   const setComposer = useView((s) => s.setComposer);
-  const compact = useView(s => s.toolbarTop);
+  const atTop = useView(s => s.toolbarTop);
+  const compact = short || (atTop && !status.available);
   const name = status.available ? status.name : 'agent';
   return (
     <Tip
@@ -861,12 +863,12 @@ function AskButton() {
       <ChromeButton
         size="lg"
         pressed={composer}
-        className={cn(compact ? 'px-1.5' : 'ml-1 min-w-[100px] gap-1.5 bg-chrome-hover px-3 hover:bg-chrome-line', !status.available && !composer && 'text-chrome-muted')}
+        className={cn(compact ? 'relative px-1.5' : atTop ? 'px-1.5' : 'ml-1 min-w-[100px] max-w-40 gap-1.5 bg-chrome-hover px-3 hover:bg-chrome-line', !status.available && !composer && 'text-chrome-muted')}
         onClick={() => setComposer(!composer)}
       >
-        {status.busy ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-warning" /> : null}
-        <span className={compact && !status.available ? 'sr-only' : undefined}>{status.available ? uiFormat`Ask ${name}` : uiText('Ask agent')}</span>
-        {compact && !status.available ? <Ellipsis className="size-4" /> : null}
+        {status.busy ? <span className={cn('size-1.5 shrink-0 animate-pulse rounded-full bg-warning', compact && 'absolute right-1 top-1')} /> : null}
+        <span className={compact ? 'sr-only' : 'truncate'}>{status.available ? uiFormat`Ask ${name}` : uiText('Ask agent')}</span>
+        {compact ? <Ellipsis className="size-4" /> : null}
       </ChromeButton>
     </Tip>
   );
@@ -921,15 +923,71 @@ function UndoRedoButton() {
   );
 }
 
+/** Measure the open canvas beside the inspector. The top strip can use the whole window. */
+function useToolRoom(top: boolean) {
+  const row = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(Infinity);
+  useLayoutEffect(() => {
+    const strip = top ? document.documentElement : row.current?.closest('[data-canvas-tools]');
+    if (!strip) return;
+    const fit = () => setRoom(strip.clientWidth - (top ? 24 : 16));
+    const observer = new ResizeObserver(fit);
+    observer.observe(strip);
+    fit();
+    return () => observer.disconnect();
+  }, [top]);
+  return { row, room };
+}
+
+function ToolMenu({ includeNavigation }: { includeNavigation: boolean }) {
+  const side = useTipSide();
+  const tool = useView(s => s.tool);
+  const label = uiText('More tools');
+  const tools = [...(includeNavigation ? [SELECT, HAND] : []), ...CREATE, ...SHAPES];
+  const chosen = tools.find(spec => spec.tool === tool);
+  return (
+    <span className="inline-flex">
+      <ChromeMenu
+        side={side}
+        tip={{ label, side }}
+        trigger={
+          <ChromeButton size="lg" square aria-label={label} pressed={!!chosen}>
+            {chosen?.icon ?? <Plus {...ICON} />}
+          </ChromeButton>
+        }
+      >
+        {tools.map(spec => (
+          <ChromeMenuItem key={spec.tool} icon={spec.icon} shortcut={spec.key} checked={spec.tool === tool} checkAt="end" onSelect={() => pick(spec.tool)}>
+            {spec.label}
+          </ChromeMenuItem>
+        ))}
+        {includeNavigation && <><ChromeMenuSeparator /><HistoryRows /></>}
+      </ChromeMenu>
+      {tool === 'pen' || tool === 'path' ? <PenOptions label={tool === 'path' ? uiText('Pen options') : uiText('Pencil options')} /> : null}
+    </span>
+  );
+}
+
 export function FootToolbar({ compact = false }: { compact?: boolean }) {
   const readOnly = useDocument((s) => s.readOnly);
   const tool = useView((s) => s.tool);
-  const comment = useComments((s) => s.available) && canComment() && !compact;
+  const comment = useComments((s) => s.available) && canComment() && !compact && toolbarMode !== 'canvas';
+  const { row, room } = useToolRoom(compact);
+  const coarse = useCoarsePointer();
+  // Leave a full slot for history on touch screens. The comment toggle also has a divider.
+  const tools = 2 + CREATE.length + 1 + Number(coarse) + Number(comment);
+  const trim = 8 + 4 + (1 + Number(comment)) * 5;
+  const short = room < tools * 36 + 160 + trim;
+  const folded = !readOnly && room < (tools + 1) * 30 + trim;
+  const minimal = folded && room < (tools - CREATE.length + 1) * 30 + trim;
   return (
-    <div role="toolbar" aria-label={uiText("Canvas tools")} data-focus-region="tools" className={cn("pointer-events-auto flex items-center text-chrome-fg", compact ? "dc-compact-tools gap-0.5" : "gap-1 rounded-[12px] bg-chrome p-1 shadow-chrome")}>
-      <ToolButton spec={SELECT} />
-      <ToolButton spec={HAND} />
-      {readOnly ? null : (
+    <div ref={row} role="toolbar" aria-label={uiText("Canvas tools")} data-focus-region="tools"
+      className={cn('pointer-events-auto flex items-center text-chrome-fg',
+        compact ? 'dc-compact-tools gap-0.5' : 'gap-1 rounded-[12px] bg-chrome p-1 shadow-chrome',
+        short && 'dc-short-tools',
+      )}>
+      {!minimal && <><ToolButton spec={SELECT} /><ToolButton spec={HAND} /></>}
+      {folded ? <ToolMenu includeNavigation={minimal} /> : readOnly ? null : (
         <>
           <ChromeDivider className="mx-0" />
           {CREATE.map((spec) => (
@@ -938,16 +996,16 @@ export function FootToolbar({ compact = false }: { compact?: boolean }) {
             </ToolButton>
           ))}
           <ShapesButton />
-          <UndoRedoButton />
         </>
       )}
+      {!readOnly && !minimal && <UndoRedoButton />}
       {comment ? (
         <>
-          <ChromeDivider className="mx-0" />
+          {!minimal && <ChromeDivider className="mx-0" />}
           <CommentButton />
         </>
       ) : null}
-      {readOnly ? null : <AskButton />}
+      {readOnly ? null : <AskButton short={short} />}
     </div>
   );
 }

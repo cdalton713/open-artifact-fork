@@ -22,6 +22,8 @@ import {
   type HtmlNode,
   type TemplateModel,
 } from '@openartifactsai/dc';
+import { pastedImageAlt } from './replace-picture.ts';
+import { replaceGrid } from './paste-table.ts';
 import { isElementLocked, lockMark } from './locks.ts';
 import { fillableSlotOf, slotPictureHtml, type SlotBox, type SlotLook } from './picture-slot.ts';
 
@@ -134,7 +136,9 @@ interface Pasted {
 
 function readPasted(markup: string): Pasted | null {
   let model = parseTemplate(markup.trim());
-  const dropped = model.elements.filter((element) => UNPASTABLE.has(element.tag) && !ancestors(element).some((up) => UNPASTABLE.has(up.tag)));
+  const dropped = model.elements.filter((element) => UNPASTABLE.has(element.tag) && !ancestors(element).some((up) =>
+    UNPASTABLE.has(up.tag) || (up.tag === 'table' && ['caption', 'col', 'colgroup'].includes(element.tag)),
+  ));
   if (dropped.length) model = parseTemplate(applySplices(model.text, dropped.map(({ start, end }) => ({ start, end, text: '' }))).trim());
   let tops = elementChildren(model.nodes);
   const loose = model.nodes.some((node) => node.type === 'text' && node.value.trim() !== '');
@@ -257,7 +261,7 @@ function withPhoto(model: TemplateModel, target: HtmlElement, picture: HtmlEleme
       patch['object-fit'] = paintedBox(computed) || /[1-9]/.test(computed['border-top-left-radius'] ?? '') ? 'cover' : 'contain';
     }
   }
-  const alt = attributeValue(picture, 'alt');
+  const alt = pastedImageAlt(attributeValue(picture, 'alt'));
   const current = attributeValue(target, 'alt');
   return outer(model, target, {
     src: attributeValue(picture, 'src')!,
@@ -410,9 +414,23 @@ export function planReplacement({ model, tids, markup, drawn = () => null, slot 
     if (repeated(root) || root.tag === 'helmet' || isElementLocked(root)) return null;
     if (photo && slot && fillableSlotOf(root) === root) {
       const { box, look } = slot(root);
-      const alt = attributeValue(element, 'alt');
+      const alt = pastedImageAlt(attributeValue(element, 'alt'));
       out.push({ element: root, html: slotPictureHtml(root, { src: attributeValue(element, 'src')!, ...(alt ? { alt } : {}) }, box, look) });
       continue;
+    }
+    if (element.tag === 'table' && pasted.blocks.length === 1) {
+      const table = sole(root, (node) => node.tag === 'table');
+      if (table && !repeated(table) && !lockedAround(table) && !ancestors(table).some(isElementLocked)) {
+        const html = replaceGrid(model, table, element, {
+          computed: node => drawn(node)?.computed,
+          fill: (target, content) => withWords(model, target, { ...pasted, blocks: [content] }),
+          clearWidth: (cell) => startTag(cell, { style: styleText(cell, { width: null }) }),
+        });
+        if (html !== null) {
+          out.push({ element: table, html });
+          continue;
+        }
+      }
     }
     const inner = photo ? sole(root, (each) => each.tag === 'img') : words ? sole(root, takesWords) : null;
     if (inner) {

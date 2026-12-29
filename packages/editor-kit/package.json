@@ -24,7 +24,8 @@
     "@openartifactsai/runtime": "0.40.5",
     "@openartifactsai/ui": "0.40.5",
     "clsx": "^2.1.1",
-    "mediabunny": "1.63.0"
+    "mediabunny": "1.63.0",
+    "mediabunny-shrink": "npm:mediabunny@1.27.3"
   },
   "license": "Apache-2.0"
 }

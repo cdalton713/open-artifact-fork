@@ -3,18 +3,20 @@
  * paste, which only a key press can send.
  */
 
-import { elementChildren, elementAtPath, elementPath, elementSource, parseTemplate, resolveElement, type TemplateModel } from '@openartifactsai/dc';
+import { decodeEntities, elementChildren, elementAtPath, elementPath, elementSource, parseTemplate, resolveElement, type TemplateModel } from '@openartifactsai/dc';
 import { isLockedObject, type CanvasNote } from '@openartifactsai/design-core';
 import { toast } from '@openartifactsai/ui';
 import { modKey } from '@openartifactsai/editor-kit';
 import { uiText } from '../i18n/locale.ts';
 import { systemPayload } from '../lib/board-paste.ts';
 import type { ClipboardPayload, ElementsPayload } from '../lib/clipboard-data.ts';
+import { sanitizeHtml } from '../lib/sanitize.ts';
 import { pasteVerdict } from '../lib/host-paste.ts';
 import { isElementLocked } from '../lib/locks.ts';
 import type { Address } from '../lib/ops.ts';
 import { holdsWords, planReplacement, replaceRoots, type Drawn } from '../lib/paste-replace.ts';
-import { cleanAlt, altFromName, refitCss } from '../lib/replace-picture.ts';
+import { clipboardPictureDescription, pictureDescription } from '../lib/paste-words.ts';
+import { cleanAlt, pastedImageAlt, refitCss } from '../lib/replace-picture.ts';
 import {
   CANNOT_REPLACE,
   createPasteWait,
@@ -39,15 +41,16 @@ import { fromAnotherTab } from './clipboard-images.ts';
 import { edit, viewportCenter } from './commands.ts';
 import { boardApi, frameOf } from './frames.ts';
 import { imageFile } from './image-file.ts';
-import { placeImages } from './images.ts';
+import { describeImage, placeImages } from './images.ts';
 import { refuseLocked } from './locks.ts';
 import { measureSlot } from './picture-slots.ts';
 import { maybeSession } from './session.ts';
+import { settle } from './sync.ts';
 import { patchNote } from './video-note.ts';
 
 /** What stands in for the selection. */
 type Source =
-  | { kind: 'file'; file: File }
+  | { kind: 'file'; file: File; alt?: string }
   | { kind: 'picture'; src: string; alt?: string }
   | { kind: 'markup'; markup: string; helmet?: string; board?: string };
 
@@ -83,7 +86,7 @@ export function replaceMenuRow(viewOnly: string): { reason: string | null; short
   const { selection } = useView.getState();
   const target = currentTarget();
   const own = ownCopy();
-  if (!target || !replaceOffered(own)) return null;
+  if (!target || !replaceOffered(own, target.kind === 'picture')) return null;
   return {
     reason: replaceDisabledReason({ readOnly: useDocument.getState().readOnly, viewOnly, locked: isLocked(target), touch: touchDevice(), own: own !== null }),
     shortcut: !selectionHoldsWords(selection),
@@ -103,7 +106,7 @@ function loneImage(markup: string): { src: string; alt?: string } | null {
 
 function fromPayload(payload: ClipboardPayload, target: ReplaceTarget): Source | null {
   const picture = lonePicture(payload);
-  if (picture) return { kind: 'picture', src: picture.src, alt: cleanAlt(picture.alt) };
+  if (picture) return { kind: 'picture', src: picture.src, alt: pastedImageAlt(picture.alt) };
   if (payload.kind !== 'elements') return null;
   const board = target.kind === 'elements' ? target.board : (payload as ElementsPayload).board;
   const { html, helmet } = markupFor(payload, board);
@@ -113,17 +116,27 @@ function fromPayload(payload: ClipboardPayload, target: ReplaceTarget): Source |
 /** The source a system paste carries, or `null` when nothing in it can replace. */
 async function fromData(data: PasteData, target: ReplaceTarget): Promise<Source | null> {
   const images = data.files.filter((file) => file.type.startsWith('image/'));
-  if (images.length === 1) return { kind: 'file', file: images[0]! };
+  if (images.length === 1) {
+    const file = images[0]!;
+    const description = clipboardPictureDescription(data.html, data.text);
+    const fallback = data.text.trim() === file.name ? '' : data.text;
+    return { kind: 'file', file, alt: pastedImageAlt(description, fallback) };
+  }
   if (data.files.length) return null;
   const payload = systemPayload(data.html);
   if (payload) {
     const copy = fromAnotherTab(payload) ? await receiveCopy(payload) : payload;
     return copy ? fromPayload(copy, target) : null;
   }
+  if (target.kind === 'elements' && /<table[\s>]/i.test(data.html)) {
+    const markup = sanitizeHtml(data.html);
+    const roots = elementChildren(parseTemplate(markup).nodes);
+    if (roots.length === 1 && roots[0]?.tag === 'table') return { kind: 'markup', markup };
+  }
   const verdict = pasteVerdict({ html: data.html, text: data.text });
   if (verdict?.kind === 'pictures') {
     const [only, ...more] = verdict.pictures;
-    return only && !more.length ? { kind: 'file', file: new File([only.bytes as BlobPart], only.name, { type: only.type }) } : null;
+    return only && !more.length ? { kind: 'file', alt: pastedImageAlt(pictureDescription(decodeEntities(only.alt)), data.text), file: new File([only.bytes as BlobPart], only.name, { type: only.type }) } : null;
   }
   return data.text.trim() ? { kind: 'markup', markup: textMarkup(data.text) } : null;
 }
@@ -218,8 +231,10 @@ async function replaceElements(target: Extract<ReplaceTarget, { kind: 'elements'
   let helmet: string | undefined;
   if (source.kind === 'file') {
     const src = await uploaded(source.file);
-    if (!src || latest.get(key) !== turn) return;
-    markup = imageTag(src, altFromName(source.file.name));
+    if (!src) return;
+    await settle();
+    if (latest.get(key) !== turn) return;
+    markup = imageTag(src, source.alt);
   } else if (source.kind === 'picture') markup = imageTag(source.src, source.alt);
   else ({ markup, helmet } = source);
 
@@ -227,7 +242,7 @@ async function replaceElements(target: Extract<ReplaceTarget, { kind: 'elements'
   const now = stillThere(target.board, marks);
   if (!now) {
     // The elements went while the picture uploaded: it still arrives, as an ordinary paste.
-    if (source.kind === 'file') await placeImages([source.file], viewportCenter(), target.board);
+    if (source.kind === 'file') await placeImages([describeImage(source.file, source.alt)], viewportCenter(), target.board);
     else say(CANNOT_REPLACE);
     return;
   }
@@ -240,7 +255,7 @@ async function replaceElements(target: Extract<ReplaceTarget, { kind: 'elements'
     slot: (element) => measureSlot(target.board, now.model.tidOf.get(element)!, element),
   });
   if (!plan || !api) {
-    if (source.kind === 'file') await placeImages([source.file], viewportCenter(), target.board);
+    if (source.kind === 'file') await placeImages([describeImage(source.file, source.alt)], viewportCenter(), target.board);
     else say(CANNOT_REPLACE);
     return;
   }
@@ -263,12 +278,14 @@ async function replacePicture(id: string, source: Source): Promise<void> {
   let picture: { src: string; alt?: string } | null;
   if (source.kind === 'file') {
     const src = await uploaded(source.file);
-    if (!src || latest.get(key) !== turn) return;
-    picture = { src, alt: altFromName(source.file.name) };
+    if (!src) return;
+    await settle();
+    if (latest.get(key) !== turn) return;
+    picture = { src, alt: source.alt };
   } else if (source.kind === 'picture') picture = source;
   else {
     const found = loneImage(source.markup);
-    picture = found && { src: found.src, alt: cleanAlt(found.alt) };
+    picture = found && { src: found.src, alt: pastedImageAlt(found.alt) };
   }
   if (!picture || /[{}<]/.test(picture.src)) return say(CANNOT_REPLACE);
   const note: CanvasNote | undefined = useDocument.getState().canvas.notes[id];

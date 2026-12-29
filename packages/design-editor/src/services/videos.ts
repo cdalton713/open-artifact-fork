@@ -5,10 +5,12 @@
  * by name, header and size before the browser reads them.
  */
 
+import { afterParagraph, type TextDestination } from './insert-place.ts';
 import { create } from 'zustand';
 import { escapeAttribute } from '@openartifactsai/dc';
 import { toast } from '@openartifactsai/ui';
-import { freshId, isLockedObject, type CanvasNote } from '@openartifactsai/design-core';
+import { uiText } from '../i18n/locale.ts';
+import { isLockedObject } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { session } from './session.ts';
@@ -35,6 +37,7 @@ import {
 import {
   canShrinkVideos,
   EncoderMissing,
+  prepareVideoWorker,
   queueShrink,
   setShrinkWaiting,
   ShrinkCancelled,
@@ -165,6 +168,8 @@ export interface UploadedVideo {
 async function prepareVideo(file: File): Promise<{ file: File; shrink?: ShrinkTicket; soundDropped?: boolean }> {
   const refused = await checkVideoFile(file);
   if (refused === 'size' && canShrinkVideos()) {
+    const direct = document.documentElement.hasAttribute('data-worker-files') && !!document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce;
+    await prepareVideoWorker(direct);
     const shrink = queueShrink(file);
     try {
       const shrunk = await shrink.result;
@@ -237,7 +242,7 @@ const tellRefusal = (error: unknown, how: 'dropped' | 'pasted'): void => {
 };
 
 /** Puts dropped or pasted video files on the canvas around `at`, or into the artboard `board` as `<video>` elements. */
-export async function placeVideos(files: readonly File[], at: { x: number; y: number }, how: 'dropped' | 'pasted', board?: string): Promise<void> {
+export async function placeVideos(files: readonly File[], at: { x: number; y: number }, how: 'dropped' | 'pasted', board?: string, paragraph?: TextDestination): Promise<void> {
   const doc = useDocument.getState();
   if (!files.length) return;
   if (doc.readOnly) {
@@ -253,16 +258,18 @@ export async function placeVideos(files: readonly File[], at: { x: number; y: nu
     return;
   }
   if (!board && !canAddNotes(doc.canvas, files.length)) return;
-  const selectionBefore = useView.getState().selection;
-  const pending = videoRow(files.map(() => ({ w: 320, h: 180 })), at).map((place, i) => ({ id: `upload-${Date.now()}-${i}`, ...place, w: 320, h: 180 }));
+  const start = useView.getState();
+  const pending = videoRow(files.map(() => ({ w: 320, h: 180 })), at).map((place, i) => ({ id: board ? `upload-${Date.now()}-${i}` : doc.reserveUpload(uiText('New image')), ...place, w: 320, h: 180 }));
   if (!board) useVideoUploads.setState({ boxes: [...useVideoUploads.getState().boxes, ...pending] });
   announce(VIDEO_MESSAGES.uploading(files.length));
-  const done: UploadedVideo[] = [];
+  const done: DroppedVideo[] = [];
   try {
-    for (const file of files) {
+    for (const [i, file] of files.entries()) {
+      const id = pending[i]!.id;
       try {
-        done.push(await uploadVideo(file));
+        done.push({ ...await uploadVideo(file), id });
       } catch (error) {
+        if (!board) doc.finishUpload(id, null);
         tellRefusal(error, how);
       }
     }
@@ -278,15 +285,20 @@ export async function placeVideos(files: readonly File[], at: { x: number; y: nu
       for (const shrink of shrinks) setShrinkWaiting(shrink.id, false);
     }
     const kept = done.filter((video) => !video.shrink || !shrinkCancelled(video.shrink.id));
-    putVideos(kept, at, how, board, selectionBefore);
+    putVideos(kept, at, how, board, start, paragraph);
   } finally {
+    if (!board) for (const { id } of pending) doc.finishUpload(id, null);
     for (const shrink of shrinks) shrink.placed();
   }
   if (done.some((video) => video.soundDropped)) toast.add({ title: shrinkFailureMessage('sound-dropped') });
 }
 
+interface DroppedVideo extends UploadedVideo {
+  id: string;
+}
+
 /** Puts uploaded videos into the artboard `board`, or on the canvas as video notes. */
-function putVideos(done: readonly UploadedVideo[], at: { x: number; y: number }, how: 'dropped' | 'pasted', board: string | undefined, selectionBefore: unknown): void {
+function putVideos(done: readonly DroppedVideo[], at: { x: number; y: number }, how: 'dropped' | 'pasted', board: string | undefined, start: ReturnType<typeof useView.getState>, paragraph?: TextDestination): void {
   if (!done.length) return;
   const sizes = done.map((video) => videoNoteSize(video.w, video.h));
   const places = videoRow(sizes, at);
@@ -296,11 +308,20 @@ function putVideos(done: readonly UploadedVideo[], at: { x: number; y: number },
     return;
   }
   if (board && entry) {
+    const siblings: string[] = [];
     for (const [i, video] of done.entries()) {
       const { w, h } = sizeInBoard(video, entry.w);
       const { x, y } = stackedSpot({ x: at.x - entry.x, y: at.y - entry.y }, { w, h }, entry, i, done.length);
-      const html = `<video src="${escapeAttribute(video.video)}" poster="${escapeAttribute(video.src)}" aria-label="${escapeAttribute(video.alt)}" autoplay loop muted playsinline style="position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;object-fit:contain"></video>`;
-      edit(board, { kind: 'insert', target: null, position: 'last-child', html }, { selectCreated: true });
+      const position = paragraph ? '' : `position:absolute;left:${x}px;top:${y}px;`;
+      const html = `<video src="${escapeAttribute(video.video)}" poster="${escapeAttribute(video.src)}" aria-label="${escapeAttribute(video.alt)}" autoplay loop muted playsinline style="${position}width:${w}px;height:${h}px;object-fit:contain"></video>`;
+      if (paragraph) siblings.push(html);
+      else edit(board, { kind: 'insert', target: null, position: 'last-child', html }, { selectCreated: true });
+    }
+    if (paragraph && siblings.length) {
+      const html = siblings.join('\n');
+      const where = afterParagraph(paragraph, html);
+      if (where) edit(board, { kind: 'insert', ...where, html }, { selectCreated: true });
+      else toast.add({ title: VIDEO_MESSAGES.boardGone(how) });
     }
     return;
   }
@@ -309,23 +330,16 @@ function putVideos(done: readonly UploadedVideo[], at: { x: number; y: number },
     for (let i = 0; i < done.length; i++) toast.add({ title: VIDEO_MESSAGES.noNote(how) });
     return;
   }
-  const view = useView.getState();
-  const page = view.page && current.canvas.pages.length > 1 && view.page !== current.canvas.pages[0]?.id ? view.page : undefined;
+  const page = start.page && start.page !== current.canvas.pages[0]?.id ? start.page : undefined;
   const ids: string[] = [];
-  if (!canAddNotes(current.canvas, done.length)) return;
-  const used = new Set(Object.keys(current.canvas.notes));
-  const notes: Record<string, CanvasNote> = {};
-  done.forEach((video, i) => {
-    const id = freshId('n', used);
-    used.add(id);
-    ids.push(id);
-    notes[id] = { kind: 'image', x: places[i]!.x, y: places[i]!.y, w: sizes[i]!.w, h: sizes[i]!.h, src: video.src, video: video.video, alt: video.alt, ...(page ? { page } : {}) };
+  done.forEach(({ id, src, video, alt }, i) => {
+    const result = current.finishUpload(id, {
+      kind: 'image', ...places[i]!, ...sizes[i]!, src, video, alt, ...(page ? { page } : {}),
+    });
+    if (result === 'placed') ids.push(id);
   });
-  current.updateCanvas((canvas) => ({ ...canvas, notes: { ...canvas.notes, ...notes } }));
-  if (!ids.every((id) => useDocument.getState().canvas.notes[id])) {
-    toast.add({ title: VIDEO_MESSAGES.noNote(how) });
-    return;
+  const view = useView.getState();
+  if (ids.length && view.selection === start.selection && view.page === start.page) {
+    view.select({ kind: 'objects', boards: [], notes: ids });
   }
-  // The new notes are selected, unless something else was selected meanwhile.
-  if (useView.getState().selection === selectionBefore) useView.getState().select({ kind: 'objects', boards: [], notes: ids });
 }

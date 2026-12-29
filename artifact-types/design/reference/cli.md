@@ -12,6 +12,17 @@ If no canvas exists yet: `<root>` = a new folder `designs/<slug>/` named for the
 the working directory, or where the person says; the canvas's name (REQUIRED; as the person says it; not "Design" or
 "Untitled") goes in `title`.
 
+## Editor URL options
+
+Add a query before the `#` in the URL. Keep parameters already there, for example `?lang=zh-CN&toolbar=canvas`.
+These choices apply to that view only. The files and access rights stay the same.
+
+- `toolbar=canvas` keeps drawing and artboard controls in the standalone editor. It hides the local comment
+  and history buttons, plus export and width controls in full-window view. Remove it to restore the usual layout.
+  A host can request `toolbar=local` to include the full-window Export menu even when the Shell offers export.
+- `pasteNames=anonymous` assigns neutral names to unfamiliar files and folders on paste and adjusts their
+  references together. Common names may survive. Review file contents and captions separately before sharing.
+
 ## The commands
 
 Write files with your file tool, straight at `<root>/project/<path>`; a file you leave alone stays as it is, and

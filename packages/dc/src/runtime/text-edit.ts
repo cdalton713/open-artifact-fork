@@ -1105,6 +1105,7 @@ export class TextEditor {
         }
         selection.removeAllRanges();
         const after = document.createRange();
+        session.newLink = link;
         after.setStartAfter(link);
         after.collapse(true);
         selection.addRange(after);

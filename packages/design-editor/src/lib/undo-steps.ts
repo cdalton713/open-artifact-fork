@@ -53,7 +53,7 @@ export interface ClearedBoard {
 /** One undo step. */
 export type HistoryEntry =
   /** `label` names the action when undoing or redoing it is announced ("Crop undone."). */
-  | { scope: 'canvas'; before: Canvas; after: Canvas; label?: string }
+  | { scope: 'canvas'; before: Canvas; after: Canvas; label?: string; upload?: string }
   | BoardHistory
   | { scope: 'boards'; changes: BoardHistory[] }
   | FilesHistory;

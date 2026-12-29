@@ -6,7 +6,7 @@
 
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { androidBack, isComposingKey } from '@openartifactsai/ui';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Card, ChromeButton, Tip } from './chrome.tsx';
 
 /** Props of {@link FindBar}. */
@@ -34,6 +34,8 @@ export interface FindBarProps {
   /** Announce "n of m" through a polite live region. */
   liveStatus?: boolean;
   literalSpaces?: boolean;
+  /** Wait for composed text and let a mobile keyboard step through the matches. */
+  goOnEnter?: boolean;
   /** Editors with a local dictionary can supply the other labels too. */
   words?: { previous: string; next: string; close: string; empty: string; count(current: number, total: number): string };
   /** Extra search controls placed beside the query. */
@@ -42,8 +44,9 @@ export interface FindBarProps {
   children?: ReactNode;
 }
 
-export function FindBar({ label, query, maxLength, count, index, onQuery, onStep, onClose, focusEvent, className, closeLabel = 'Close', f3, stopEscape, liveStatus, literalSpaces, words, actions, children }: FindBarProps): ReactNode {
+export function FindBar({ label, query, maxLength, count, index, onQuery, onStep, onClose, focusEvent, className, closeLabel = 'Close', f3, stopEscape, liveStatus, literalSpaces, goOnEnter, words, actions, children }: FindBarProps): ReactNode {
   const input = useRef<HTMLInputElement>(null);
+  const [candidate, setCandidate] = useState<string | null>(null);
 
   useEffect(() => {
     const focus = (): void => {
@@ -70,12 +73,25 @@ export function FindBar({ label, query, maxLength, count, index, onQuery, onStep
         ref={input}
         aria-label={label}
         placeholder={label}
-        value={query}
+        value={candidate ?? query}
+        enterKeyHint={goOnEnter ? 'go' : undefined}
         maxLength={maxLength}
         className="w-48 min-w-0 bg-transparent text-[13px] text-chrome-fg outline-none placeholder:text-chrome-muted"
-        onChange={(event) => onQuery(event.target.value)}
+        onCompositionEnd={goOnEnter ? (event) => {
+          setCandidate(null);
+          onQuery(event.currentTarget.value);
+        } : undefined}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          if (goOnEnter && event.nativeEvent instanceof InputEvent && isComposingKey(event.nativeEvent, 'search')) {
+            setCandidate(value);
+            return;
+          }
+          if (candidate !== null) setCandidate(null);
+          onQuery(value);
+        }}
         onKeyDown={(event) => {
-          if (isComposingKey(event.nativeEvent)) return;
+          if (isComposingKey(event.nativeEvent, goOnEnter ? 'search' : undefined)) return;
           if (event.key === 'Enter' || (f3 && event.key === 'F3')) {
             event.preventDefault();
             onStep(event.shiftKey ? -1 : 1);

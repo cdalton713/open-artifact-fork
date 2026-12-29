@@ -12,6 +12,7 @@ import { uiFormat, uiText } from '../i18n/locale.ts';
 import {
   applySplices,
   attributeValue,
+  decodeEntities,
   elementChildren,
   elementPath,
   elementSource,
@@ -33,10 +34,12 @@ import { markOtherCopy, ownFreshness } from './own-copy.ts';
 import { pastedFromCanvas } from '../lib/clipboard-images.ts';
 import { bringImages, fromAnotherTab, portableCopy, prepareImages } from './clipboard-images.ts';
 import { canAddNotes } from './canvas-room.ts';
-import { placeImages } from './images.ts';
+import { describeImage, placeImages } from './images.ts';
 import { placeVideos } from './videos.ts';
 import { looksLikeVideo, VIDEO_MESSAGES } from '../lib/video-files.ts';
+import { anonymousPaths, renamedParts } from '../lib/project-paths.ts';
 import { freeBoardName } from '../lib/frame.ts';
+import { clipboardEntities, clipboardMarkup, clipboardPictureDescription, pastedTable, pictureDescription } from '../lib/paste-words.ts';
 import { looksLikeHtml, sanitizeHtml, textParagraphs } from '../lib/sanitize.ts';
 import { isTouchDevice, menuPasteWords } from '../lib/replace-gate.ts';
 import { pasteRoute, type PasteContext, type PasteField } from '../lib/paste-route.ts';
@@ -53,12 +56,15 @@ import { maybeSession } from './session.ts';
 import { localPage, useLinkedArtifacts } from './linked-artifacts.ts';
 import { liveElementOf, standaloneHtml } from './capture.ts';
 import { writtenDrawingHrefs } from '../lib/still-drawings.ts';
+import { prepareFields, transferredLayers } from './transfer.ts';
 import { carriedCss, dependsOnArtboard, helmetFor, renderedMarkup } from './carry.ts';
 import { isTextField, modKey, writeClipboard, writeClipboardText } from '@openartifactsai/editor-kit';
 import { refuseIfLocked, refuseLocked } from './locks.ts';
 import { noteTextOf, staggeredSpot, textNoteSize } from '../lib/notes.ts';
 import { announce } from './announce.ts';
-import { settledInsert } from './insert-place.ts';
+import { pendingTextTarget } from './resume-typing.ts';
+import { commitTextEdit } from './text-commit.ts';
+import { afterParagraph, type TextDestination, settledInsert } from './insert-place.ts';
 import { layerPasteBoard, pasteAsLayers, type LayerPlace } from './paste-into.ts';
 import { boundsOf } from '../lib/paste-layers.ts';
 
@@ -128,6 +134,8 @@ export function elementsPayload(board: string, model: TemplateModel, elements: H
     const lives = elements.map((el) => liveElementOf(board, itemOf(el), { descend: false, svg: false }));
     const rendered = elements.map((_el, index) => (lives[index] && dependsOnArtboard(html[index]!) ? unlocked(renderedMarkup(model, lives[index]!)) : null));
     if (rendered.some((markup) => markup !== null)) payload.rendered = rendered;
+    const fields = prepareFields(board, html, rendered, options.keepLocks === true);
+    if (fields.some(Boolean)) payload.fields = fields;
     const present = lives.filter((live): live is Element => live !== null);
     const css = carriedCss(present);
     if (css.length) payload.css = css;
@@ -149,7 +157,7 @@ export function markupFor(payload: ElementsPayload, board: string, html = payloa
   const same = payload.board === board && (payload.from ?? here()) === here();
   if (same) return { html: html.join('\n') };
   return {
-    html: html.map((markup, index) => payload.rendered?.[index] ?? markup).join('\n'),
+    html: transferredLayers(payload, board, html).join('\n'),
     helmet: helmetFor(payload.css, frameOf(board)?.contentDocument),
   };
 }
@@ -194,13 +202,17 @@ async function clipboardNow(): Promise<PasteData | null> {
 }
 
 /** Copies the selection into memory; returns what was copied. */
-export function copySelection(): ClipboardPayload | null {
-  const payload = selectionPayload();
+export function copySelection(selection?: Selection): ClipboardPayload | null {
+  const payload = selectionPayload(selection);
   if (payload) {
     memory = payload;
     ownFreshness.copied();
   }
   return payload;
+}
+
+export function refuseBoardCut(): void {
+  announce(uiText('This selection can\u2019t be cut, but you can copy it.'));
 }
 
 /**
@@ -211,6 +223,10 @@ export function copySelection(): ClipboardPayload | null {
 export function cutSelection(): ClipboardPayload | null {
   if (useDocument.getState().readOnly) return null;
   const { selection } = useView.getState();
+  if (selection.kind === 'objects' && selection.boards.length) {
+    refuseBoardCut();
+    return null;
+  }
   if (selection.kind === 'mixed') {
     if (anyElementLocked(selection.elements)) {
       refuseLocked();
@@ -240,8 +256,8 @@ export function cutSelection(): ClipboardPayload | null {
  * when the browser (or, where it keeps the clipboard from the framed editor,
  * the Shell) lets us. The in-page copy is kept either way.
  */
-export function copyToSystem(cut = false): void {
-  const payload = cut ? cutSelection() : copySelection();
+export function copyToSystem(cut = false, selection?: Selection): void {
+  const payload = cut ? cutSelection() : copySelection(selection);
   if (!payload) return;
   const { html, text } = clipboardData(portableCopy(payload));
   const shell = maybeSession()?.shell;
@@ -320,8 +336,8 @@ function pastePlace(fallbackBoard: string | null, html: string): PasteTarget | n
 }
 
 /** Inserts copied elements at the paste target and selects them. */
-function pasteElements(payload: ElementsPayload): boolean {
-  const where = pasteTarget(payload.board, payload.html.join('\n'));
+function pasteElements(payload: ElementsPayload, point?: TextDestination): boolean {
+  const where = point ?? pasteTarget(payload.board, payload.html.join('\n'));
   if (where === 'locked') {
     refuseLocked();
     return false;
@@ -331,7 +347,8 @@ function pasteElements(payload: ElementsPayload): boolean {
     return false;
   }
   const { html, helmet } = markupFor(payload, where.board);
-  const at = settledInsert(where.board, where, html);
+  const at = 'source' in where ? afterParagraph(where, html) : settledInsert(where.board, where, html);
+  if (!at) return false;
   return edit(where.board, { kind: 'insert', target: at.target, position: at.position, html, helmet }, { selectCreated: true });
 }
 
@@ -351,15 +368,23 @@ function pasteObjects(payload: ObjectsPayload, at?: { x: number; y: number }): v
   const taken = new Set([...Object.keys(doc.boards), ...Object.keys(doc.canvas.boards)]);
   const boards: string[] = [];
   const names = new Map<string, string>();
+  const aliases = new URLSearchParams(location.search).get('pasteNames') === 'anonymous'
+    ? anonymousPaths(payload.boards.map(board => board.path), taken)
+    : null;
   for (const { path } of payload.boards) {
-    const name = freeBoardName(path.replace(/\.dc\.html$/, '').replace(/^.*\//, ''), taken);
+    const candidate = aliases?.get(path);
+    const name = candidate && !taken.has(candidate) ? candidate : freeBoardName((candidate ?? path).replace(/\.dc\.html$/, '').replace(/^.*\//, ''), taken);
     taken.add(name);
     names.set(path, name);
   }
+  const parts = aliases && renamedParts(names);
+  const encoder = new TextEncoder();
+  const growth = { left: Math.max(0, 8 * 1024 * 1024 - payload.boards.reduce((size, board) => size + encoder.encode(board.source).length, 0)) };
   for (const { path, entry, source } of payload.boards) {
     const name = names.get(path)!;
     const { page: _page, ...rest } = withoutLock(entry);
-    useDocument.getState().createBoard(name, remapBoardReferences(source, path, names), { ...rest, x: entry.x + (shift?.x ?? 40), y: entry.y + (shift?.y ?? 40), ...(page ? { page } : {}) });
+    const contents = remapBoardReferences(source, path, names, parts ?? undefined, growth);
+    useDocument.getState().createBoard(name, contents, { ...rest, x: entry.x + (shift?.x ?? 40), y: entry.y + (shift?.y ?? 40), ...(page ? { page } : {}) });
     boards.push(name);
   }
   let notes: string[] = [];
@@ -475,6 +500,14 @@ export function pastePayload(payload: ClipboardPayload, menuBoard: string | null
     useBoardPaste.setState({ pending: { payload, page: useView.getState().page, menuBoard } });
     return;
   }
+  const point = menuBoard ? null : pasteWhileTyping();
+  if (point === false) return;
+  if (point && payload.kind === 'elements') {
+    if (fromAnotherTab(payload)) {
+      void receiveCopy(payload).then(copy => { if (copy?.kind === 'elements') pasteElements(copy, point); });
+    } else pasteElements(payload, point);
+    return;
+  }
   pasteAccepted(payload, menuBoard);
 }
 
@@ -508,7 +541,7 @@ function placePayload(payload: ClipboardPayload, menuBoard: string | null): void
 /** Markup for pasted plain text: sanitized HTML when it is markup, else paragraphs. */
 export function textMarkup(text: string): string {
   if (looksLikeHtml(text)) {
-    const html = sanitizeHtml(text);
+    const html = sanitizeHtml(clipboardEntities(text));
     if (html) {
       // Inline-only markup gets a paragraph of its own.
       const tops = elementChildren(parseTemplate(html).nodes);
@@ -516,15 +549,15 @@ export function textMarkup(text: string): string {
       return blocks ? html : `<p style="margin: 0">${html}</p>`;
     }
   }
-  return textParagraphs(text);
+  return clipboardMarkup(text) ?? textParagraphs(text);
 }
 
 const INLINE = new Set(['a', 'abbr', 'b', 'br', 'cite', 'code', 'em', 'i', 'img', 'kbd', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u']);
 
 /** Pastes plain text from another app: a paragraph (or sanitized markup) in an artboard, or a sticky note. */
-export function pasteText(text: string): void {
-  if (useDocument.getState().readOnly || !text.trim()) return;
-  const html = textMarkup(text);
+export function pasteText(text: string, table?: string | null): void {
+  if (useDocument.getState().readOnly || (!text.trim() && !table)) return;
+  const html = table || textMarkup(text);
   const where = pasteTarget(null, html);
   if (where === 'locked') refuseLocked();
   else if (where) {
@@ -596,9 +629,12 @@ export async function pasteFromSystem(fromMenu = false): Promise<void> {
   const menuBoard = fromMenu ? (menuPoint?.board ?? null) : null;
   try {
     const items = await navigator.clipboard.read();
+    const markup = new Map<ClipboardItem, string>();
     for (const item of items) {
       if (item.types.includes('text/html')) {
-        const payload = systemPayload(await (await item.getType('text/html')).text());
+        const html = await (await item.getType('text/html')).text();
+        markup.set(item, html);
+        const payload = systemPayload(html);
         if (payload) {
           memory = payload;
           pastePayload(payload, menuBoard);
@@ -617,7 +653,8 @@ export async function pasteFromSystem(fromMenu = false): Promise<void> {
       if (!type) continue;
       const blob = await item.getType(type);
       const file = new File([blob], `Pasted image.${type.slice(6).replace('jpeg', 'jpg')}`, { type });
-      await placeImages([file], menuPoint?.world ?? viewportCenter(), menuPoint?.board);
+      describeImage(file, clipboardPictureDescription(markup.get(item) ?? '', ''));
+      if (!pasteWhileWriting([file])) await placeImages([file], menuPoint?.world ?? viewportCenter(), menuPoint?.board);
       return;
     }
     for (const item of items) {
@@ -669,10 +706,14 @@ export function layerPlace(board: string): LayerPlace | null {
 
 /* ------------------------------- paste here ------------------------------- */
 
+let menuFile: string | null = null;
+export const menuArtboard = (): string | null => menuFile;
+
 let menuPoint: { board: string; world: { x: number; y: number } } | null = null;
 
 /** Records where the context menu was opened (an artboard and a world point), or `null`. */
-export function setMenuPoint(point: typeof menuPoint): void {
+export function setMenuPoint(point: typeof menuPoint, file: string | null = point?.board ?? null): void {
+  menuFile = file;
   menuPoint = point;
 }
 
@@ -793,6 +834,7 @@ function nativeTarget(event: ClipboardEvent): boolean {
 /** A control's kind for routing a paste. */
 function fieldOf(node: EventTarget | null): PasteField {
   if (!(node instanceof HTMLElement)) return 'none';
+  if (node.matches('[data-inspector-words]')) return 'input';
   if (node instanceof HTMLTextAreaElement || node.isContentEditable) return 'text';
   return isTextField(node) || node instanceof HTMLSelectElement ? 'input' : 'none';
 }
@@ -816,6 +858,66 @@ function pasteContext(event: ClipboardEvent): PasteContext {
 
 /** Open menus, lists, popups and dialogs (a toast is not one). */
 const POPUP_SELECTOR = '[role="menu"], [role="listbox"], [role="dialog"]:not([data-toast]), [role="alertdialog"]:not([data-toast])';
+
+/** Save any pending input before inserting a sibling. Refuse a stale or locked target. */
+function pasteWhileTyping(): TextDestination | null | false {
+  const { selection } = useView.getState();
+  if (selection.kind !== 'elements') return null;
+  const path = selection.board;
+  const item = pendingTextTarget(path);
+  if (!item) return null;
+  const doc = useDocument.getState();
+  const source = doc.boards[path]?.source;
+  if (!source || !commitTextEdit()) return false;
+  if (isLockedObject(doc.canvas.boards[path])) {
+    refuseLocked();
+    return false;
+  }
+  return { board: path, source, target: item };
+}
+
+/** Files do not replace the selected image while a paragraph still owns the paste. */
+function pasteWhileWriting(files: File[]): boolean {
+  const point = pasteWhileTyping();
+  if (point === null) return false;
+  if (!point) return true;
+  const images = files.filter(file => file.type.startsWith('image/'));
+  const videos = files.filter(looksLikeVideo);
+  const at = viewportCenter();
+  if (images.length) void placeImages(images, at, point.board, point);
+  if (videos.length) void placeVideos(videos, at, 'pasted', point.board, point);
+  return true;
+}
+
+function mediaFromPaste(data: DataTransfer): File[] {
+  const files = [...data.files].filter(file => file.type.startsWith('image/') || looksLikeVideo(file));
+  const images = files.filter(file => file.type.startsWith('image/'));
+  if (images.length === 1) describeImage(images[0]!, clipboardPictureDescription(data.getData('text/html'), data.getData('text/plain')));
+  return files;
+}
+
+/** The iframe keeps ordinary text. Canvas copies and media are handled by the editor. */
+export function watchTextPastes(doc: Document, board: string): () => void {
+  const paste = (event: ClipboardEvent): void => {
+    const editing = useView.getState().textEdit;
+    const data = event.clipboardData;
+    if (!data || editing?.board !== board || event.defaultPrevented) return;
+    const payload = systemPayload(data.getData('text/html'));
+    const files = mediaFromPaste(data);
+    if (!payload && !files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (editing.plain && files.length) {
+      const route = pasteRoute({ ...pasteContext(event), focus: 'text', popupOpen: false });
+      if (route.to === 'none') toast.add({ title: route.message });
+      return;
+    }
+    if (payload) pastePayload(payload);
+    else pasteWhileWriting(files);
+  };
+  doc.addEventListener('paste', paste, true);
+  return () => doc.removeEventListener('paste', paste, true);
+}
 
 /** Installs the window's copy / cut / paste handlers. */
 export function installClipboard(onFiles: (files: File[]) => void): () => void {
@@ -852,10 +954,10 @@ export function installClipboard(onFiles: (files: File[]) => void): () => void {
       return;
     }
     if (useDocument.getState().readOnly || !data) return;
-    const files = [...data.files].filter((file) => file.type.startsWith('image/') || looksLikeVideo(file));
+    const files = mediaFromPaste(data);
     if (files.length) {
       event.preventDefault();
-      onFiles(files);
+      if (!pasteWhileWriting(files)) onFiles(files);
       return;
     }
     const html = data.getData('text/html');
@@ -868,6 +970,12 @@ export function installClipboard(onFiles: (files: File[]) => void): () => void {
     }
     const text = data.getData('text/plain');
     // Another app's paste: pictures only in its HTML, or nothing at all behind its marker.
+    const table = pastedTable(html);
+    if (table && pasteTarget(null, table)) {
+      event.preventDefault();
+      pasteText(text, table);
+      return;
+    }
     const verdict = pasteVerdict({ html, text });
     if (verdict?.kind === 'nothing') {
       event.preventDefault();
@@ -876,7 +984,10 @@ export function installClipboard(onFiles: (files: File[]) => void): () => void {
     }
     if (verdict?.kind === 'pictures') {
       event.preventDefault();
-      onFiles(verdict.pictures.map((picture) => new File([picture.bytes as BlobPart], picture.name, { type: picture.type })));
+      onFiles(verdict.pictures.map(picture => {
+        const file = new File([picture.bytes as BlobPart], picture.name, { type: picture.type });
+        return describeImage(file, pictureDescription(decodeEntities(picture.alt)));
+      }));
       return;
     }
     if (text) {

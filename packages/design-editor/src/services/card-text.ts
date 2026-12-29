@@ -1,6 +1,9 @@
 /** Text styles of the selection that are written on other elements: the texts in selected boxes, a text's inner size wrapper. */
 
-import { attributeValue, elementPath, resolveElement, styleMap, type HtmlElement, type StylePatch, type TemplateModel } from '@openartifactsai/dc';
+import { fontSizeChoices } from '@openartifactsai/ui';
+import { noteFontSize, isLockedObject } from '@openartifactsai/design-core';
+import { stepTypeSize } from '../lib/number-field.ts';
+import { attributeValue, hasDynamicStyle, elementPath, resolveElement, styleMap, type HtmlElement, type StylePatch, type TemplateModel } from '@openartifactsai/dc';
 import { contrastVerdict, isLargeText, type ContrastVerdict } from '../lib/contrast.ts';
 import { boldWeights, cardTexts, MAX_CARD_TEXTS, sizerOf, textEdits, type StyleOf, type TextPlace } from '../lib/card-texts.ts';
 import { shownStyle } from '../lib/css-vars.ts';
@@ -164,5 +167,41 @@ export function toggleBoldSelection(held = false): boolean {
   const targets = textTargets(selection.board, model, selection.items) ?? ownTexts(selection.board, model, selection.items);
   if (!targets) return false;
   if (!held) boldTexts(targets);
+  return true;
+}
+
+/** Move each selected text through the type scale, respecting a size on an inner span. */
+export function stepSelectedText(direction: -1 | 1): boolean {
+  const { selection, textEdit, noteEdit } = useView.getState();
+  const doc = useDocument.getState();
+  if (doc.readOnly || textEdit || noteEdit) return false;
+  const choices = fontSizeChoices(undefined);
+  if (selection.kind === 'objects' && !selection.boards.length && selection.notes.length === 1) {
+    const id = selection.notes[0]!;
+    const note = doc.canvas.notes[id];
+    if (!note || isLockedObject(note) || (note.kind && !['sticky', 'title1', 'rect', 'oval'].includes(note.kind))) return false;
+    const old = noteFontSize(note.size, note.kind);
+    const size = stepTypeSize(old, direction, choices, 8, 400);
+    if (size !== old) doc.updateCanvas(canvas => ({ ...canvas, notes: { ...canvas.notes, [id]: { ...note, size } } }));
+    return true;
+  }
+  if (selection.kind !== 'elements') return false;
+  const { board, items } = selection;
+  const source = doc.boards[board]?.source;
+  if (!source) return false;
+  const model = templateOf(source);
+  const targets = textTargets(board, model, items) ?? ownTexts(board, model, items);
+  if (!targets || targets.over) return false;
+  const edits = targets.places.flatMap(place => {
+    const node = place.sizer ?? place.element;
+    if (hasDynamicStyle(node)) return [];
+    const inline = place.inline['font-size'];
+    const value = inline?.endsWith('px') ? inline : place.computed['font-size'];
+    const old = Number.parseFloat(value ?? '');
+    if (!Number.isFinite(old)) return [];
+    const size = stepTypeSize(old, direction, choices, 1, 400);
+    return old === size ? [] : [{ target: addressOf(targets, node), patch: { 'font-size': size + 'px' } }];
+  });
+  if (edits.length) edit(board, { kind: 'styles', edits });
   return true;
 }

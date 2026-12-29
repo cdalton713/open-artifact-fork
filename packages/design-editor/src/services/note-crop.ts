@@ -120,10 +120,10 @@ export function endNoteCrop(how: 'confirm' | 'cancel' | 'drop'): void {
   const doc = useDocument.getState();
   const note = doc.canvas.notes[draft.note];
   if (!note || doc.readOnly) return;
-  const crop = cropOf(draft.natural, draft.frame, draft.picture);
+  const crop = cropOf(draft.natural, draft.frame, draft.picture, draft.from);
   const framed = draft.frame.x !== draft.start.x || draft.frame.y !== draft.start.y || draft.frame.w !== draft.start.w || draft.frame.h !== draft.start.h;
   const same = (a: NoteCrop, b: NoteCrop) => a.zoom === b.zoom && a.x === b.x && a.y === b.y;
-  if (!framed && same(crop, cropOf(draft.natural, draft.start, pictureRect(draft.natural, draft.start, draft.from)))) return;
+  if (!framed && same(crop, draft.from) && !note.css?.['object-position']) return;
   let box: Box | null = null;
   if (framed) {
     const size = noteSize(note);

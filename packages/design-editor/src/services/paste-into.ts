@@ -19,6 +19,7 @@ import { templateOf } from './agent.ts';
 import { tryEdit } from './commands.ts';
 import { liveElementOf } from './capture.ts';
 import { carriedCss, dependsOnArtboard, helmetFor, renderedMarkup } from './carry.ts';
+import { transferredLayers } from './transfer.ts';
 import { frameOf } from './frames.ts';
 import { refuseLocked } from './locks.ts';
 import { visibleRect } from './viewport.ts';
@@ -137,9 +138,10 @@ function mixedLayers(payload: MixedPayload, board: string): { layers: Layer[]; c
   for (const part of payload.elements) {
     if (!part.at || !part.boxes || part.boxes.length !== part.html.length) return null;
     const home = pastesHome(part, board);
-    for (const [index, html] of part.html.entries()) {
+    const transferred = home ? part.html : transferredLayers(part, board);
+    for (const [index, html] of transferred.entries()) {
       const box = part.boxes[index]!;
-      layers.push({ html: home ? html : (part.rendered?.[index] ?? html), box: { x: part.at.x + box.left, y: part.at.y + box.top, w: box.width, h: box.height }, root: true });
+      layers.push({ html, box: { x: part.at.x + box.left, y: part.at.y + box.top, w: box.width, h: box.height }, root: true });
     }
     if (!home) css.push(...(part.css ?? []));
   }
@@ -151,7 +153,7 @@ export function elementLayers(payload: ElementsPayload, board: string, place: La
   const boxes = payload.boxes;
   if (!boxes || boxes.length !== payload.html.length) return null;
   const same = pastesHome(payload, board);
-  const markups = payload.html.map((html, index) => (same ? html : (payload.rendered?.[index] ?? html)));
+  const markups = same ? payload.html : transferredLayers(payload, board);
   const group = boundsOf(boxes.map((box) => ({ x: box.left, y: box.top, w: box.width, h: box.height })));
   const stay = same && staysInPlace(group, { x: place.box.x, y: place.box.y, w: place.box.w, h: place.box.h });
   const shift = stay

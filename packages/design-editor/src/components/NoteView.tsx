@@ -6,6 +6,8 @@
  * would be on its body, which the engine draws (services/engine.ts).
  */
 
+import { droppedOffset } from '../lib/note-drop.ts';
+import { escapeSkippedNumbers, visibleNoteNumbers } from '../lib/note-lists.ts';
 import { uiText } from '../i18n/locale.ts';
 import { imageLook, NOTE_BORDER_WIDTH, noteOpacity, reactStyle, shapeLook, shapeRadius } from '../lib/note-look.ts';
 import { NotePicture } from './NotePicture.tsx';
@@ -95,17 +97,21 @@ function removeNote(id: string): void {
 
 /** The in-place text editor. */
 function NoteEditor({ id, note, style }: { id: string; note: CanvasNote; style: CSSProperties }) {
-  const [draft, setDraft] = useState(note.text ?? '');
+  const sticky = !note.kind || note.kind === 'sticky';
+  const initial = note.text ?? '';
+  const displayed = sticky ? visibleNoteNumbers(initial) : initial;
+  const [draft, setDraft] = useState(displayed);
   const ref = useRef<HTMLTextAreaElement>(null);
   const latest = useRef(draft);
   latest.current = draft;
   /** The selection to make once a rewritten draft shows (a format from the typing strip). */
-  const pending = useRef<{ start: number; end: number } | null>(null);
+  const pending = useRef<{ start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] } | null>(null);
   const done = useRef(false);
   const commit = () => {
     if (done.current) return;
     done.current = true;
-    commitText(id, latest.current);
+    const next = latest.current;
+    commitText(id, next === displayed ? initial : sticky ? escapeSkippedNumbers(next) : next);
   };
   useEffect(() => {
     const area = ref.current;
@@ -115,7 +121,7 @@ function NoteEditor({ id, note, style }: { id: string; note: CanvasNote; style: 
       id,
       area,
       replace: ({ text, start, end }) => {
-        pending.current = { start, end };
+        pending.current = { start, end, direction: area.selectionDirection };
         latest.current = text;
         setDraft(text);
       },
@@ -129,7 +135,7 @@ function NoteEditor({ id, note, style }: { id: string; note: CanvasNote; style: 
     if (!area || !at) return;
     pending.current = null;
     area.focus({ preventScroll: true });
-    area.setSelectionRange(at.start, at.end);
+    area.setSelectionRange(at.start, at.end, at.direction);
     reportNoteTyping(id, area);
   }, [draft, id]);
   useEffect(() => {
@@ -155,7 +161,26 @@ function NoteEditor({ id, note, style }: { id: string; note: CanvasNote; style: 
       ref={ref}
       aria-label={note.kind === 'title1' ? uiText('Edit title text') : !note.kind || note.kind === 'sticky' ? uiText('Edit note text') : undefined}
       value={draft}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('text/plain')) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onDrop={(event) => {
+        const words = event.dataTransfer.getData('text/plain').replace(/\r\n?/g, '\n');
+        if (!words || event.dataTransfer.files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const area = event.currentTarget;
+        area.focus({ preventScroll: true });
+        const at = droppedOffset(area, event.clientX, event.clientY);
+        const cursor = at + words.length;
+        pending.current = { start: cursor, end: cursor, direction: 'none' };
+        latest.current = draft.slice(0, at) + words + draft.slice(at);
+        setDraft(latest.current);
+      }}
       onChange={(event) => {
+        latest.current = event.target.value;
         setDraft(event.target.value);
         reportNoteTyping(id, event.target);
       }}

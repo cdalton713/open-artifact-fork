@@ -4,6 +4,7 @@ import { isTextField } from '@openartifactsai/editor-kit';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { controlTakesKey, DIALOG_SELECTOR } from '../lib/dialog-keys.ts';
 import { spacePanAfter, type HeldKeyEvent } from '../lib/held-keys.ts';
+import { previewScale } from '../lib/touch.ts';
 import { scrollsToward } from '../lib/swipe.ts';
 import { editorIsHidden } from '../state/full-screen.ts';
 import { useView } from '../state/view.ts';
@@ -66,7 +67,7 @@ export function watchBoardGestures(root: HTMLIFrameElement | HTMLElement, gestur
   const point = (event: { clientX: number; clientY: number }): [number, number] => {
     if (!frame) return [event.clientX, event.clientY];
     const box = frame.getBoundingClientRect();
-    return [box.left + event.clientX * box.width / (frame.offsetWidth || 1), box.top + event.clientY * box.height / (frame.offsetHeight || 1)];
+    return [box.left + event.clientX * previewScale(box.width, frame.offsetWidth), box.top + event.clientY * previewScale(box.height, frame.offsetHeight)];
   };
 
   let pinchAt = -Infinity;

@@ -206,6 +206,9 @@ export interface DesignSystemRecord {
   [key: string]: unknown;
 }
 
+// Keep forward-compatible records out of the set that can be drawn, selected or deleted.
+const otherNotes = Symbol('unrecognized notes');
+
 /** The whole index. */
 export interface Canvas {
   v: number;
@@ -219,6 +222,7 @@ export interface Canvas {
   /** Board paths, back to front. */
   order: string[];
   notes: Record<string, CanvasNote>;
+  [otherNotes]?: Record<string, unknown>;
   designSystems: DesignSystemRecord[];
   [key: string]: unknown;
 }
@@ -287,9 +291,15 @@ export function normalizeCanvas(input: unknown): Canvas {
     .slice(0, MAX_PAGES);
 
   const notes: Record<string, CanvasNote> = {};
+  const keep = new Map(Object.entries((raw as Partial<Canvas>)[otherNotes] ?? {}));
   if (isRecord(raw.notes)) {
     for (const [id, note] of Object.entries(raw.notes)) {
       if (!isRecord(note)) continue;
+      if (note.kind !== undefined && !NOTE_KINDS.some(kind => kind === note.kind)) {
+        keep.set(id, note);
+        continue;
+      }
+      keep.delete(id);
       const { groups: rawGroups, ...rest } = note;
       const groups = normalizeNoteGroups(rawGroups);
       const x = finite(note.x, 0);
@@ -356,6 +366,7 @@ export function normalizeCanvas(input: unknown): Canvas {
   const { cover, ...rest } = raw;
   return {
     ...rest,
+    ...(keep.size ? { [otherNotes]: Object.fromEntries(keep) } : {}),
     ...(typeof cover === 'string' && Object.hasOwn(boards, cover) ? { cover } : {}),
     v: finite(raw.v, CANVAS_VERSION),
     ...(launch ? { launch } : {}),
@@ -414,6 +425,14 @@ function penDash(dash: CanvasNote['dash'], width: number): NoteCss {
   return {};
 }
 
+/** Use the newest file's opaque records when replaying edits or restoring a draft. */
+export function retainOtherNotes(next: Canvas, current: Canvas): Canvas {
+  const kept = current[otherNotes];
+  if (!kept && !next[otherNotes]) return next;
+  const { [otherNotes]: _previous, ...visible } = next;
+  return kept ? { ...visible, [otherNotes]: kept } : visible;
+}
+
 /** Serializes the index the way it is stored: two-space JSON with a trailing newline. */
 export function serializeCanvas(canvas: Canvas): string {
   const notes = Object.fromEntries(Object.entries(canvas.notes).map(([id, note]) => {
@@ -439,7 +458,7 @@ export function serializeCanvas(canvas: Canvas): string {
     }
     return [id, note];
   }));
-  return `${JSON.stringify({ ...canvas, notes }, null, 2)}\n`;
+  return `${JSON.stringify({ ...canvas, notes: { ...canvas[otherNotes], ...notes } }, null, 2)}\n`;
 }
 
 /* -------------------------------------------------------------------------- */

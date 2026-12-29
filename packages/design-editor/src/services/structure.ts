@@ -15,6 +15,7 @@ import {
   MOVE_UNMEASURED,
   UNGROUP_REFUSALS,
   flowGroupStyle,
+  intoLayout,
   isImportTag,
   isTablePart,
   liftedOnUngroup,
@@ -380,8 +381,8 @@ function layoutParent(parent: HtmlElement | null): HtmlElement | null {
 
 /**
  * Moves layers (an outline drag) and selects them. When their laying-out
- * parent changes, positioned ones keep their place on screen, and flow
- * ones dropped into a free container become positioned where they were.
+ * parent changes, a flex or grid container takes over placement. On a free
+ * canvas, the moved elements keep their previous screen positions.
  */
 export function moveLayers(board: string, op: Extract<BoardOp, { kind: 'move' }>): boolean {
   const source = useDocument.getState().boards[board]?.source;
@@ -408,13 +409,14 @@ export function moveLayers(board: string, op: Extract<BoardOp, { kind: 'move' }>
     return false;
   }
   const container = containerFacts(board, model, newLayout, elements);
+  const inLayout = ['flex', 'inline-flex', 'grid', 'inline-grid'].includes(container.display);
   const inherited = inheritedIn(board, model, newLayout);
   const patches = new Map<number, StylePatch>();
   movable.forEach(({ element, shown }, i) => {
     const box = boxes[i]!;
     const stays = isPositioned(box.computed.position) || staysByPosition({ tag: shown.tag, display: box.computed.display ?? '', repeated: isRepeated(element) }, container);
-    const patch = stays ? writeBackPatch(measured(shown, box), inherited) : null;
-    if (patch) patches.set(op.targets.indexOf(op.targets.find((address) => address.tid === model.tidOf.get(element))!), patch);
+    const patch = inLayout ? intoLayout(shown) : stays ? writeBackPatch(measured(shown, box), inherited) : null;
+    if (patch && Object.keys(patch).length) patches.set(elements.indexOf(element), patch);
   });
   const moved = useDocument.getState().transact((cancel) => {
     const outcome = tryEdit(board, op);

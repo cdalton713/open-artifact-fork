@@ -1,7 +1,7 @@
 /**
  * Collaboration on the design: starts comments, version history and
  * presence, and connects them to the Shell and the keyboard through the
- * shared glue (`@openartifactsai/editor-kit`, collab.ts). Comment mode is a canvas mode.
+ * shared glue (`@openartifactsai/editor-kit`, collab.ts).
  */
 
 import type { ChromeCommand, ChromeReport } from '@openartifactsai/runtime';
@@ -20,8 +20,7 @@ export const designCollab = createCollab({
   comments: designComments,
   history: designHistory,
   adapter: {
-    onSurface: () => useView.getState().mode === 'canvas',
-    showSurface: () => useView.getState().focus(null),
+    onSurface: () => useView.getState().mode === 'canvas' || Boolean(useView.getState().focused),
     commentOnSelection,
     requestCommentMode(on) {
       const shell = session().shell;
@@ -43,10 +42,10 @@ export function startCollab(): void {
   void startComments();
   void startHistory();
   void startCollabPresence().catch(() => undefined);
-  // Leaving the canvas, or picking a drawing tool, ends comment mode.
+  // Picking a drawing tool ends comment mode.
   useView.subscribe((state, previous) => {
     if (!useComments.getState().on) return;
-    if ((state.mode !== previous.mode && state.mode !== 'canvas') || (state.tool !== previous.tool && state.tool !== 'select' && state.tool !== 'hand')) useComments.getState().setOn(false);
+    if (state.tool !== previous.tool && state.tool !== 'select' && state.tool !== 'hand') useComments.getState().setOn(false);
   });
 }
 
@@ -59,9 +58,9 @@ export function toggleCommentMode(): void {
   else state.setOn(!state.on);
 }
 
-/** Comment mode can be turned on or off from the keyboard: comments work here and the canvas is up (not Prototype view). */
+/** Both the canvas and an open preview support the comment shortcut. */
 export function commentModeOffered(): boolean {
-  return useComments.getState().available && canComment() && useView.getState().mode === 'canvas';
+  return useComments.getState().available && canComment();
 }
 
 /** Ends comment mode (V, or the Select tool picked again). */

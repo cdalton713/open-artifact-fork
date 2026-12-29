@@ -15,6 +15,7 @@
  */
 
 import { elementToSVG, inlineResources } from 'dom-to-svg';
+import { sizePagePaint } from './page-paint.ts';
 import { withCaptureSafeDom } from './capture-safe.ts';
 import { cssUrls } from './fonts.ts';
 import { drawOutlines, markOutlines } from './outline.ts';
@@ -335,11 +336,21 @@ export async function elementSvg(element: Element, area?: CaptureArea, options: 
   const fits = imageFits(element);
   const outlines = markOutlines(element);
   let doc: XMLDocument;
+  const page = element.ownerDocument;
+  // A vector copy with no font sheet must not even resolve font URLs. The converter reads this list synchronously.
+  const prior = Object.getOwnPropertyDescriptor(page, 'styleSheets');
+  const omitFonts = options.fontCss === '' && (prior?.configurable ?? true);
   try {
+    if (omitFonts) Object.defineProperty(page, 'styleSheets', { configurable: true, value: [] });
     doc = withCaptureSafeDom(element, () => elementToSVG(element, { captureArea: new view.DOMRect(box.x, box.y, box.width, box.height), keepLinks: false }));
   } finally {
+    if (omitFonts) {
+      if (prior) Object.defineProperty(page, 'styleSheets', prior);
+      else Reflect.deleteProperty(page, 'styleSheets');
+    }
     outlines.release();
   }
+  if (element === page.documentElement) sizePagePaint(doc.documentElement, page, box);
   drawOutlines(doc.documentElement, outlines.outlined);
   linkImages(doc.documentElement);
   fitImages(doc.documentElement, fits);

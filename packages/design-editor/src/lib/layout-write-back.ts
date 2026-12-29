@@ -9,7 +9,7 @@
  */
 
 import { uiText } from '../i18n/locale.ts';
-import type { StylePatch } from '@openartifactsai/dc';
+import { attributeValue, elementChildren, styleMap, type HtmlElement, type StylePatch } from '@openartifactsai/dc';
 
 /** An element measured before the change: its box in the new container, and what it computes. */
 export interface MeasuredElement {
@@ -274,7 +274,7 @@ export function flowGroupStyle(flex: FlexLayout | null): string {
 export function positionedGroup(members: readonly MeasuredElement[]): Extract<GroupPlan, { kind: 'positioned' }> | null {
   const left = Math.min(...members.map((member) => member.box.left));
   const top = Math.min(...members.map((member) => member.box.top));
-  const right = Math.max(...members.map((member) => member.box.left + member.box.width));
+  const width = members.reduce((extent, { box }) => Math.max(extent, Math.round(box.left - left) + box.width), 0);
   const bottom = Math.max(...members.map((member) => member.box.top + member.box.height));
   const stacks = members.map((member) => member.computed['z-index']).filter((z): z is string => Boolean(z) && z !== 'auto');
   const z = stacks.length ? Math.max(...stacks.map(Number).filter(Number.isFinite)) : null;
@@ -284,13 +284,13 @@ export function positionedGroup(members: readonly MeasuredElement[]): Extract<Gr
     'margin: 0px',
     `left: ${pixels(left)}`,
     `top: ${pixels(top)}`,
-    `width: ${pixels(right - left)}`,
+    `width: ${pixels(Math.ceil(width))}`,
     `height: ${pixels(bottom - top)}`,
     ...(z !== null && Number.isFinite(z) ? [`z-index: ${z}`] : []),
   ].join('; ');
   const patches: StylePatch[] = [];
   for (const member of members) {
-    const patch = writeBackPatch({ ...member, box: { ...member.box, left: member.box.left - left, top: member.box.top - top } });
+    const patch = writeBackPatch({ ...member, box: { ...member.box, left: Math.round(member.box.left - left), top: Math.round(member.box.top - top) } });
     if (!patch) return null;
     patches.push(patch);
   }
@@ -326,4 +326,23 @@ export function liftedOnUngroup(group: { position: string; blocked?: boolean }, 
   const hidden = (child: { display: string }): boolean => child.display === 'none';
   const lifts = isPositioned(group.position) && !group.blocked && children.every((child) => isPositioned(child.position) || hidden(child) || canLeaveFlow(child));
   return children.map((child) => !hidden(child) && (isPositioned(child.position) || lifts));
+}
+
+/** A wrapper supplies layout. Keep the child's containing block if its own children need it. */
+export function intoLayout(element: HtmlElement): StylePatch {
+  const style = attributeValue(element, 'style') ?? '';
+  const fields = styleMap(style);
+  const drop: Record<string, string | null> = {};
+  for (const side of [...INSETS, 'top', 'right', 'bottom', 'left']) {
+    if (fields[side]) drop[side] = null;
+  }
+  if (!fields.position || fields.position === 'relative') return drop;
+  function anchors(node: HtmlElement): boolean {
+    return elementChildren(node).some((child) =>
+      styleMap(attributeValue(child, 'style') ?? '').position === 'absolute' || anchors(child));
+  }
+  const fixedSize = [fields.width, fields.height].every((length) => length?.endsWith('px') && Number(length.slice(0, -2)) >= 0);
+  const canAnchor = fields.position === 'absolute' && fixedSize && attributeValue(element, 'class') === undefined && !style.includes('{{');
+  drop.position = canAnchor && anchors(element) ? 'relative' : null;
+  return drop;
 }

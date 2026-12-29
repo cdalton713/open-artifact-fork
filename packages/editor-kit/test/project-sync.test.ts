@@ -5,6 +5,12 @@ import { describe, it } from 'node:test';
 import { ArtifactError, type FilesChangedEvent, type PublishBatch, type PublishResult } from '@openartifactsai/runtime';
 import { createProjectSync, readProject, type ProjectSaveState } from '../src/project-sync.ts';
 
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { resolve, promise };
+}
+
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
 };
@@ -204,7 +210,7 @@ function toyEditor(host: ReturnType<typeof fakeHost>, options: { maxRetries?: nu
         const doc = docs.get(path);
         return {
           hash: doc?.hash,
-          held: held === path,
+          get held() { return held === path; },
           apply(text, hash, settled) {
             if (options.doubt?.(text) && !settled) return 'again';
             const current = docs.get(path);
@@ -246,6 +252,48 @@ function toyEditor(host: ReturnType<typeof fakeHost>, options: { maxRetries?: nu
 }
 
 describe('createProjectSync', () => {
+  it('a completed listing outranks a push that was still downloading', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    const earlier = pending<string>(), later = pending<string>();
+    let reads = 0;
+    host.artifact.readText = () => ++reads === 1 ? earlier.promise : later.promise;
+    host.theirs('page', 'previous');
+    host.theirs('page', 'current', false);
+    const catching = editor.sync.catchUp();
+    await settle();
+    earlier.resolve('previous');
+    await settle();
+    later.resolve('current');
+    await catching;
+    assert.equal(editor.docs.get('page')!.text, 'current');
+  });
+
+  it('an unchanged listing cancels a pending download for a superseded edit', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    const loading = pending<string>();
+    host.artifact.readText = () => loading.promise;
+    const original = host.files.get('page')!;
+    host.theirs('page', 'previous');
+    host.files.set('page', original);
+    await editor.sync.catchUp();
+    loading.resolve('previous');
+    await settle();
+    assert.equal(editor.docs.get('page')!.text, 'start');
+  });
+
+  it('drops a deferred deletion when the latest listing puts the file back', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    editor.holdEdit('page');
+    await editor.sync.applyRemote({ page: null });
+    await editor.sync.catchUp();
+    editor.holdEdit(null);
+    await settle();
+    assert.equal(editor.docs.get('page')!.text, 'start');
+  });
+
   it('debounces saves: one publish after the last change', async () => {
     const host = fakeHost({ 'project/a.txt': 'a' });
     const editor = toyEditor(host);
@@ -467,6 +515,81 @@ describe('createProjectSync', () => {
     assert.deepEqual(editor.docs.get('project/b.txt'), { text: 'new B', saved: 'new B', hash });
   });
 
+  it('shares a pending read only while the file version is current', async () => {
+    const host = fakeHost({ page: 'initial' });
+    const { sync, docs } = toyEditor(host, { rereads: true });
+    const wait = pending<void>();
+    const read = host.artifact.readText;
+    host.artifact.readText = async path => {
+      const text = await read(path);
+      if (text === 'previous') await wait.promise;
+      return text;
+    };
+    const older = { page: host.theirs('page', 'previous', false) };
+    const a = sync.applyRemote(older);
+    const b = sync.applyRemote(older);
+    const latest = host.theirs('page', 'latest', false);
+    await sync.applyRemote({ page: latest });
+    wait.resolve();
+    await Promise.all([a, b]);
+    assert.equal(host.reads.length, 2);
+    assert.equal(docs.get('page')?.text, 'latest');
+    assert.equal(docs.get('page')?.hash, latest);
+  });
+
+  it('a completed publish retires reads and retries made against an older file', async () => {
+    const host = fakeHost({ page: 'start' });
+    const { sync, docs, edit } = toyEditor(host, { rereads: true });
+    const wait = pending<string>();
+    let calls = 0;
+    host.artifact.readText = () => ++calls === 1 ? wait.promise : Promise.resolve('latest');
+    const stale = sync.applyRemote({ page: 'old' });
+    edit('page', '+local');
+    await sync.flush();
+    const written = host.files.get('page')!;
+    wait.resolve('too late');
+    await stale;
+    assert.equal(docs.get('page')?.saved, 'start+local');
+    assert.equal(docs.get('page')?.hash, written.hash);
+    await sync.applyRemote({ page: 'old' });
+    assert.equal(calls, 2);
+    assert.equal(docs.get('page')?.text, 'latest');
+  });
+
+  it('a newer push during a listing supersedes the listing before any file is applied', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    const listed = pending<void>();
+    const list = host.artifact.list;
+    host.artifact.list = async () => {
+      const snapshot = await list();
+      await listed.promise;
+      return snapshot;
+    };
+    host.theirs('page', 'old', false);
+    const catchUp = editor.sync.catchUp();
+    const hash = host.theirs('page', 'current');
+    listed.resolve();
+    await catchUp;
+    assert.equal(editor.docs.get('page')?.hash, hash);
+    assert.deepEqual(editor.log.filter(entry => entry.startsWith('remote:')), ['remote:page']);
+  });
+
+  it('does not deliver a late answer after this editor stops listening', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    const wait = pending<string>();
+    host.artifact.readText = () => wait.promise;
+    const old = editor.sync.applyRemote({ page: 'before' });
+    editor.sync.stop();
+    wait.resolve('late');
+    await old;
+    host.theirs('page', 'even later');
+    await settle();
+    assert.equal(editor.docs.get('page')?.text, 'start');
+    assert.equal(editor.log.length, 0);
+  });
+
   it('defers a remote change to a file held by a text edit until the edit ends', async () => {
     const host = fakeHost({ 'project/a.txt': 'a', 'project/b.txt': 'b' });
     const editor = toyEditor(host);
@@ -481,6 +604,42 @@ describe('createProjectSync', () => {
     await settle();
     assert.equal(editor.docs.get('project/a.txt')?.text, 'A');
   });
+
+  it('input that begins while downloading holds the file until typing ends', async () => {
+    const host = fakeHost({ a: 'first' });
+    const editor = toyEditor(host);
+    const request = pending<string>();
+    host.artifact.readText = () => request.promise;
+    const reading = editor.sync.applyRemote({ a: host.theirs('a', 'second', false) });
+    editor.holdEdit('a');
+    request.resolve('second');
+    await reading;
+    assert.equal(editor.docs.get('a')?.text, 'first');
+    editor.holdEdit(null);
+    await settle();
+    assert.equal(editor.docs.get('a')?.text, 'second');
+  });
+
+  for (const removed of [true, false]) {
+    it('finishing input between files in a batch takes only the latest version' + (removed ? ' after a deletion' : ''), async () => {
+      const host = fakeHost({ a: 'start', b: 'typing' });
+      const editor = toyEditor(host);
+      editor.holdEdit('b');
+      if (removed) {
+        host.remove('b');
+        await editor.sync.applyRemote({ b: null });
+      }
+      const first = pending<string>();
+      host.artifact.readText = path => path === 'a' ? first.promise : Promise.resolve(host.files.get(path)!.text);
+      const reading = editor.sync.applyRemote({ a: host.theirs('a', 'done', false), b: host.theirs('b', 'current', false) });
+      editor.holdEdit(null);
+      await settle();
+      assert.equal(editor.docs.get('b')?.text, 'typing');
+      first.resolve('done');
+      await reading;
+      assert.equal(editor.docs.get('b')?.text, 'current');
+    });
+  }
 
   it('does not defer while resolving a conflict (forced)', async () => {
     const host = fakeHost({ 'project/a.txt': 'a' });

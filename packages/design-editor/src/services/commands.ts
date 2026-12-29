@@ -7,6 +7,8 @@ import { uiFormat, uiText } from '../i18n/locale.ts';
 import {
   addNoteCopies,
   anyLockedObject,
+  boardsOnPage,
+  notesOnPage,
   freshGroupId,
   freshId,
   groupItems,
@@ -49,6 +51,7 @@ import {
   type TemplateModel,
 } from '@openartifactsai/dc';
 import { withRectRadius } from '../lib/note-look.ts';
+import { layerStep } from '../lib/layer-step.ts';
 import { placedPx } from '../lib/placed-px.ts';
 import { recalledRadius } from './radius-memory.ts';
 import { toast } from '@openartifactsai/ui';
@@ -63,7 +66,9 @@ import { flipTransform } from '../lib/transform.ts';
 import { layerOf } from '../lib/lone-shape.ts';
 import { neighborPage, pageDeletedMessage } from '../lib/page-delete.ts';
 import { pinnedAxes } from '../lib/drag-axis.ts';
-import { isImportTag } from '../lib/layout-write-back.ts';
+import { characterPrefix } from '../lib/character-limit.ts';
+import { buildOutline } from '../lib/outline.ts';
+import { intoLayout, isImportTag } from '../lib/layout-write-back.ts';
 import { stackMessage, stacksUp, type StackOrder } from '../lib/stacking.ts';
 import { ALREADY_ALIGNED, alignInfo, alignOffsets, DISTRIBUTE, DISTRIBUTE_MIN, distributeOffsets, isAligned, notPositionedMessage, parentAlign, TRANSFORMED_MESSAGE, type AlignAction, type AlignBox, type AlignSubject, type DistributeAxis, type ParentAlign } from '../lib/align.ts';
 import { retargetCopy } from '../lib/page-copy.ts';
@@ -82,7 +87,7 @@ import { commitTextEdit } from './text-commit.ts';
 import { boardApi } from './frames.ts';
 import { artifactPath, session } from './session.ts';
 import { boardTitleRect, revealRect, visibleBoards, visibleRect, zoomToBoards, zoomToFit } from './viewport.ts';
-import { announce, boardTitle } from './announce.ts';
+import { announce, boardTitle, describeSelection } from './announce.ts';
 import { refuseLocked } from './locks.ts';
 import { followCopies } from './copy-focus.ts';
 import { refuseWhileCropping } from './note-crop.ts';
@@ -180,12 +185,26 @@ export function styleEach(make: (element: StyledElement) => StylePatch, options:
 }
 
 /** Sets an attribute on the (first) selected element. */
-export function attributeSelection(name: string, value: string | null): void {
+export function attributeSelection(name: string, value: string | null): boolean {
   const selected = selectedAddresses();
-  if (selected) edit(selected.board, { kind: 'attr', target: selected.targets[0]!, name, value });
+  return !!selected && edit(selected.board, { kind: 'attr', target: selected.targets[0]!, name, value });
 }
 
 /* ------------------------------ selection ------------------------------- */
+
+/** A loose piece is known by its layer. Read that label before removing the file. */
+function deletedBoardName(file: string): string {
+  const { canvas, boards } = useDocument.getState();
+  const source = boards[file]?.source;
+  if (source && canvas.boards[file]?.frameless) {
+    const roots = buildOutline(templateOf(source));
+    if (roots.length === 1) {
+      const root = roots[0]!;
+      return [root.name, root.detail].filter(Boolean).join(', ');
+    }
+  }
+  return boardTitle(file);
+}
 
 /** Deletes whatever is selected. */
 export function deleteSelection(): void {
@@ -216,11 +235,13 @@ export function deleteSelection(): void {
     const note = free.notes.length === 1 && !free.boards.length ? doc.canvas.notes[free.notes[0]!] : undefined;
     const section = selection.notes.length === 1 && !selection.boards.length && doc.canvas.notes[selection.notes[0]!]?.kind === 'section';
     const held = section && free.boards.length + free.notes.length > 1 ? sectionHolds(doc.canvas, selection.notes[0]!, { boards: free.boards, notes: free.notes }) : undefined;
+    const removedBoard = free.boards.length === 1 && !free.notes.length ? deletedBoardName(free.boards[0]!) : null;
     const label = section ? uiText('Section delete') : note?.kind === 'image' && !note.video ? uiText('Image delete') : undefined;
     doc.transact(() => removeObjects(free.boards, free.notes), { label });
     view.select(remaining.boards.length || remaining.notes.length ? { kind: 'objects', ...remaining } : NO_SELECTION);
     const count = free.notes.length + free.boards.length;
-    if (held) announce(sectionDeletedSentence(held));
+    if (removedBoard) announce(uiFormat`${removedBoard} deleted`);
+    else if (held) announce(sectionDeletedSentence(held));
     else if (section) announce(uiText('Section deleted'));
     else if (count > 1) announce(uiFormat`${count} objects deleted`);
     else if (note?.video) announce(uiText('Video deleted'));
@@ -596,9 +617,15 @@ export function moveMixed(selection: MixedSelection, dx: number, dy: number, opt
 export function nudgeMixed(dx: number, dy: number): void {
   const { selection } = useView.getState();
   if (selection.kind !== 'mixed') return;
-  if (!moveMixed(selection, dx, dy, { key: 'nudge' })) {
-    if (selectionHasLockedOnly(selection)) refuseLocked();
-  }
+  if (selectionHasLockedOnly(selection)) return refuseLocked();
+  const doc = useDocument.getState();
+  if (doc.readOnly) return;
+  doc.transact(() => {
+    const free = unlockedObjects(doc.canvas, selection.boards, selection.notes);
+    doc.updateCanvas((canvas) => moveObjects(canvas, free.boards, free.notes, dx, dy));
+    const elements = selection.elements.map((group) => stepInside(group, dx, dy, true));
+    if (elements.some((group, i) => group !== selection.elements[i])) useView.getState().select(selectionFrom({ ...selection, elements }));
+  }, { key: 'nudge' });
 }
 
 /** True when every member of a mixed selection is locked. */
@@ -736,7 +763,16 @@ export function wrapSelection(display: 'flex' | 'grid' | 'block'): void {
   const selected = selectedAddresses();
   if (!selected) return;
   const style = display === 'flex' ? 'display: flex; gap: 8px;' : display === 'grid' ? 'display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;' : '';
-  edit(selected.board, { kind: 'wrap', targets: selected.targets, open: style ? `<div style="${style}">` : '<div>', close: '</div>' }, { selectCreated: true });
+  const group = selectedElements();
+  if (!group) return;
+  useDocument.getState().transact((cancel) => {
+    if (display !== 'block') {
+      const edits = group.elements.map((node) => ({ target: addressIn(group.model, node), patch: intoLayout(node) })).filter(({ patch }) => Object.keys(patch).length);
+      if (edits.length && !edit(selected.board, { kind: 'styles', edits })) return cancel();
+    }
+    const wrapped = edit(selected.board, { kind: 'wrap', targets: selected.targets, open: style ? `<div style="${style}">` : '<div>', close: '</div>' }, { selectCreated: true });
+    if (!wrapped) cancel();
+  });
 }
 
 /** Removes the selected container, keeping its children. */
@@ -826,7 +862,7 @@ export function reorderSelection(direction: -1 | 1, toEnd = false): 'moved' | 'e
  * the next stacked sibling instead (see `stepNeighbour`). Runs apart are one move each, last first: a move changes
  * nothing before it, so the addresses of the others still hold.
  */
-function reorderPlan(direction: -1 | 1, toEnd: boolean, selected: ResolvedGroup | null = selectedElements()): ReorderPlan | 'end' | null {
+function reorderPlan(direction: -1 | 1, toEnd: boolean, selected: ResolvedGroup | null = selectedElements(), held?: ReadonlySet<HtmlElement>): ReorderPlan | 'end' | null {
   if (!selected) return null;
   const { model } = selected;
   // A shape that is its graphic's only layer stacks as the graphic.
@@ -852,6 +888,7 @@ function reorderPlan(direction: -1 | 1, toEnd: boolean, selected: ResolvedGroup 
     board: selected.board,
     ops,
     parent: parent ? model.tidOf.get(parent)! : null,
+    order,
     picked: elements.map((el) => order.indexOf(el)),
   });
   if (toEnd) {
@@ -871,7 +908,7 @@ function reorderPlan(direction: -1 | 1, toEnd: boolean, selected: ResolvedGroup 
   const ops: BoardOp[] = [];
   for (const run of runs) {
     const neighbour = stepNeighbour(siblings, run, direction, stacked, stackedOnly);
-    if (neighbour) {
+    if (neighbour && !held?.has(neighbour)) {
       ops.push(moveOp(run, neighbour));
       place(run, neighbour);
     }
@@ -886,6 +923,7 @@ interface ReorderPlan {
   ops: BoardOp[];
   parent: number | null;
   picked: number[];
+  order: HtmlElement[];
 }
 
 /**
@@ -906,15 +944,40 @@ export function stackRoom(order: StackOrder): boolean | null {
   return plan === null ? null : plan !== 'end';
 }
 
-/** Selects every sibling of the selected element that is not locked (⌘A inside an artboard). */
-export function selectAllSiblings(): void {
-  const selected = selectedElements();
-  if (!selected) return;
-  const { model, elements, board } = selected;
-  const items = siblingsOf(model, elements[0]!)
-    .filter((el) => !isElementLocked(el))
-    .map((el) => ({ ...addressIn(model, el), instance: 0 }));
-  if (items.length) useView.getState().select({ kind: 'elements', board, items });
+/** Select peers at the current keyboard location, or use the selection when no row has focus. */
+export function selectAllHere(target: HTMLElement | null): void {
+  const view = useView.getState();
+  const { canvas, boards, readOnly } = useDocument.getState();
+  const { selection, page } = view;
+  const row = !view.screen && target?.closest<HTMLElement>('[data-row-key]') || null;
+  const objectRow = row && !row.dataset.outlineBoard && !row.dataset.outlineRow;
+  const title = target?.closest<HTMLElement>('[data-board-title]')?.dataset.boardTitle;
+  const board = row?.dataset.outlineRow ?? row?.dataset.outlineBoard ?? title;
+  if (!objectRow && (board || selection.kind === 'elements')) {
+    const file = board ?? (selection.kind === 'elements' && selection.board);
+    if (!file || !canvas.boards[file]) return;
+    if (board && canvas.boards[file]?.frameless && !row?.dataset.outlineRow) {
+      view.select({ kind: 'objects', boards: [file], notes: [] });
+      return;
+    }
+    const source = boards[file]?.source;
+    if (!source || view.playing === file) return announce(describeSelection(selection));
+    const model = templateOf(source);
+    const el = row?.dataset.outlineTid !== undefined ? model.elements[Number(row.dataset.outlineTid)]
+      : board ? null : selectedElements()?.elements[0];
+    if (el === undefined) return;
+    const peers = el ? siblingsOf(model, el) : elementChildren(model.nodes).filter(node => node.tag !== 'helmet');
+    const items = peers.filter(node => readOnly || !isElementLocked(node)).map(node => ({ ...addressIn(model, node), instance: 0 }));
+    if (items.length) view.select({ kind: 'elements', board: file, items });
+    else announce(describeSelection(selection));
+    return;
+  }
+  if (view.screen) return;
+  const paths = objectRow ? [] : boardsOnPage(canvas, page);
+  const notes = notesOnPage(canvas, page).filter(id => !objectRow || canvas.notes[id]?.kind !== 'section');
+  if (objectRow && !notes.length) return announce(describeSelection(selection));
+  const free = readOnly ? { boards: paths, notes } : unlockedObjects(canvas, paths, notes);
+  view.select({ kind: 'objects', boards: free.boards, notes: free.notes });
 }
 
 /* -------------------------------- moving -------------------------------- */
@@ -999,20 +1062,70 @@ export function selectionIsStacked(): boolean {
 
 /** An arrow key on selected elements: positioned ones move; the others step among their siblings. */
 export function arrowSelectedElements(dx: number, dy: number, repeat: boolean): void {
-  const selected = selectedElements();
-  if (!selected) return;
-  if (elementMoveEdits(selected, dx, dy) !== 'flow') {
-    if (moveSelectedElements(dx, dy, { coalesce: 'nudge' }) && !repeat) {
-      announce(dx < 0 ? uiText('Moved left') : dx > 0 ? uiText('Moved right') : dy < 0 ? uiText('Moved up') : uiText('Moved down'));
-    }
-    return;
+  const { selection } = useView.getState();
+  if (selection.kind !== 'elements' || useDocument.getState().readOnly) return;
+  useDocument.getState().transact(() => {
+    const changed = stepInside(selection, dx, dy, repeat);
+    if (changed !== selection) useView.getState().select({ kind: 'elements', ...changed });
+  }, { key: 'nudge:' + selection.items.map((item) => item.tid).join() });
+}
+
+/** Offsets never change the tree. Write those first, then work from the last sibling list towards the first. */
+function stepInside(group: BoardElements, dx: number, dy: number, quiet: boolean): BoardElements {
+  const { board, items } = group;
+  const source = useDocument.getState().boards[board]?.source;
+  if (!source) return group;
+  const model = templateOf(source);
+  const nodes = items.map((item) => resolveElement(model, item.tid, item.path));
+  const editable = nodes.filter((node): node is HtmlElement => !!node && !isElementLocked(node) && !isElementLocked(layerOf(node)));
+  if (!editable.length) {
+    if (!quiet && nodes.some(Boolean)) refuseLocked();
+    return group;
   }
-  const stacked = selectionIsStacked();
+  const api = boardApi(board);
+  const { offsets, flow } = layerStep(editable, dx, dy, (node) => {
+    const box = api?.inspect(model.tidOf.get(node)!);
+    return { inline: styleMap(attributeValue(node, 'style') ?? ''), computed: box?.computed ?? {}, pinned: box?.pinned };
+  });
+  const moves = [...offsets].map(([node, patch]) => ({ target: addressIn(model, node), patch }));
+  const byParent = new Map<HtmlElement | null, HtmlElement[]>();
+  for (const node of flow) {
+    const list = byParent.get(node.parent) ?? [];
+    list.push(node);
+    byParent.set(node.parent, list);
+  }
+  const stacked = flow.length > 0 && flow.every(stackedIn(board, model));
   const direction = arrowStep(dx, dy, stacked);
-  const result = reorderSelection(direction);
-  if (!result || repeat) return;
-  if (stacked) announce(stackMessage(direction > 0 ? 'forward' : 'backward', result === 'moved'));
-  else if (result === 'moved') announce(direction < 0 ? uiText('Moved up') : uiText('Moved down'));
+  const anchored = new Set(offsets.keys());
+  const plans = [...byParent.values()].map((elements) => reorderPlan(direction, false, { model, board, elements }, anchored))
+    .filter((plan): plan is ReorderPlan => !!plan && plan !== 'end')
+    .sort((a, b) => (b.parent ?? -1) - (a.parent ?? -1));
+  if (useDocument.getState().boards[board]?.source !== source) return group;
+  const moved = moves.length > 0 && tryEdit(board, { kind: 'styles', edits: moves }).kind === 'done';
+  const destinations = new Map<HtmlElement, number>();
+  for (const plan of plans) {
+    if (!plan.ops.every((op) => tryEdit(board, op).kind === 'done')) continue;
+    const first = Math.min(...plan.order.map((node) => elementPath(model, node).at(-1)!));
+    plan.order.forEach((node, index) => destinations.set(node, first + index));
+  }
+  if (!quiet) {
+    if (moved) announce(dx ? (dx < 0 ? uiText('Moved left') : uiText('Moved right')) : (dy < 0 ? uiText('Moved up') : uiText('Moved down')));
+    else if (stacked) announce(stackMessage(direction > 0 ? 'forward' : 'backward', destinations.size > 0));
+    else if (destinations.size) announce(direction < 0 ? uiText('Moved up') : uiText('Moved down'));
+  }
+  const after = useDocument.getState().boards[board]?.source;
+  if (!destinations.size || !after) return group;
+  const updated = templateOf(after);
+  return { board, items: items.flatMap((item, index) => {
+    const path = [...item.path];
+    let at = path.length;
+    for (let node = nodes[index]; node; node = node.parent) {
+      at--;
+      path[at] = destinations.get(node) ?? path[at]!;
+    }
+    const found = elementAtPath(updated, path);
+    return found ? [{ ...addressIn(updated, found), instance: item.instance }] : [];
+  }) };
 }
 
 /** True when every selected element is absolutely positioned. */
@@ -1256,7 +1369,7 @@ export function startTextEdit(board: string, item: ElementSelection, caret: 'all
   view.select({ kind: 'elements', board, items: [item] });
   if (!options.fontAsked && askAboutMissingFont(board, item)) return false;
   view.setTextEdit({ board, tid: item.tid });
-  if (!api.editText(item.tid, item.instance, textEditOptions(source, model.text, element, view.overrides[board], caret))) {
+  if (api.editText(item.tid, item.instance, textEditOptions(source, model.text, element, view.overrides[board], caret)) !== true) {
     view.setTextEdit(null);
     return false;
   }
@@ -1453,7 +1566,7 @@ export function renameBoardOnCanvas(path: string): void {
 
 /** Renames a page. */
 export function renamePage(id: string, name: string): void {
-  const clean = name.trim().slice(0, 80);
+  const clean = characterPrefix(name.trim(), 80);
   if (!clean) return;
   useDocument.getState().updateCanvas((canvas) => ({ ...canvas, pages: canvas.pages.map((p) => (p.id === id ? { ...p, name: clean } : p)) }));
 }

@@ -15,6 +15,7 @@
  */
 
 import { uiFormat, uiText } from '../i18n/locale.ts';
+import { ElementExport } from './ElementExport.tsx';
 import { attributeBlock, linkBlock } from '../lib/link-edit.ts';
 import { LINK_INVALID, linkAddress } from '../lib/link-address.ts';
 import { hasTextControls, TEXT_PRESET_TAGS } from '../lib/text-controls.ts';
@@ -79,12 +80,15 @@ import { cleanNoteCss, SECTION_MIN, SECTION_MAX, sectionSide, isLockedObject, no
 import { KEEP_RATIO_ATTRIBUTE, elementRatio, ratioLocked, shapeRatioLocked, shapeSize, sizeWrite, takesRatio, type RatioMemo } from '../lib/keep-ratio.ts';
 import { LOCK_ATTRIBUTE, LOCKED_REASON } from '../lib/locks.ts';
 import { useLockedWhy } from '../services/locks.ts';
-import { GradientEditor, SliderInput, SwitchInput, cn, isComposingKey, toast, type SliderLook } from '@openartifactsai/ui';
+import { InspectorSlider } from './InspectorSlider.tsx';
+import { GradientEditor, SwitchInput, cn, isComposingKey, toast, type SliderLook } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { boardApi } from '../services/frames.ts';
 import { templateOf } from '../services/agent.ts';
-import { attributeSelection, alignMode, moveObjects, anyElementLocked, distributeSelection, edit, mixedComputed, runAlign, selectedElements, styleEach, styleMixed, styleSelection, updateBoard, type StyledElement } from '../services/commands.ts';
+import { saveDefaults } from '../services/tweak-save.ts';
+import { PropText } from './PropText.tsx';
+import { selectedComponentPath, attributeSelection, alignMode, moveObjects, anyElementLocked, distributeSelection, edit, mixedComputed, runAlign, selectedElements, styleEach, styleMixed, styleSelection, updateBoard, type StyledElement } from '../services/commands.ts';
 import { rememberRadius } from '../services/radius-memory.ts';
 import { fitPatch, hasCssBorder, NOTE_RECT_RADIUS, shapeFill } from '../lib/note-look.ts';
 import { ALIGN_ACTIONS, alignShortcut, alignTip, DISTRIBUTE, DISTRIBUTE_MIN, type AlignAction, type DistributeAxis } from '../lib/align.ts';
@@ -354,6 +358,12 @@ function SizeSection({ ctx }: { ctx: ElementContext }) {
       <PRow label={uiText("Position")}>
         <PSelect aria-label={uiText("Position")} value={ctx.mixed('position') ? '' : position} placeholder={MIXED} options={POSITIONS} disabled={ctx.locked || piece} onChange={(next) => ctx.set({ position: next === 'static' ? null : next })} />
       </PRow>
+      {position !== 'static' || parentFlex ? (
+        <PRow label={uiText("Z-index")}>
+          <PInput aria-label={uiText("Z-index")} value={ctx.inline['z-index'] ?? ''} placeholder={ctx.computed['z-index'] ?? 'auto'}
+            numeric disabled={ctx.locked} onCommit={(next) => ctx.set({ 'z-index': next ? String(Math.trunc(Number(next))) : null })} />
+        </PRow>
+      ) : null}
       {position !== 'static' ? (
         <PRow label={uiText("Offsets")} className="items-start py-1">
           <div className="grid min-w-0 flex-1 grid-cols-2 gap-1.5">
@@ -819,7 +829,7 @@ function TextSection({ ctx, colorCtx, solidOnly, contrast, source }: { ctx: Elem
   const heightMixed = ctx.mixed('line-height');
   const spacingMixed = ctx.mixed('letter-spacing');
   const styleMixed = familyMixed || sizeMixed;
-  const systemStyle = ctx.inline['font-size'] ? matchSystemStyle(systems, ctx.inline) : undefined;
+  const systemStyle = ctx.inline['font-size'] || ctx.inline.font ? matchSystemStyle(systems, ctx.inline) : undefined;
   const preset = systemStyle
     ? undefined
     : (presets.find((p) => p.tag === ctx.element.tag && !ctx.inline['font-size'] && !ctx.inline['font-family']) ??
@@ -936,7 +946,7 @@ function TextSection({ ctx, colorCtx, solidOnly, contrast, source }: { ctx: Elem
       </PRow>
       <PRow label={uiText("Size")}>
         <span className="flex min-w-0 flex-1 items-center rounded-[8px] bg-chrome-hover pr-2 [&_svg]:size-3">
-          <PInput aria-label={uiText("Font size")} min={1} max={400} className="bg-transparent! pr-0!" source={sizeMixed ? undefined : ctx.varSources['font-size']} value={sizeMixed ? '' : withoutUnit(ctx.shown['font-size'])} placeholder={sizeMixed ? MIXED : roundPx(size)} unit="px" disabled={ctx.locked} onCommit={(next) => ctx.set({ 'font-size': next || null })} />
+          <PInput typeScale aria-label={uiText("Font size")} min={1} max={400} className="bg-transparent! pr-0!" source={sizeMixed ? undefined : ctx.varSources['font-size']} value={sizeMixed ? '' : withoutUnit(ctx.shown['font-size'])} placeholder={sizeMixed ? MIXED : roundPx(size)} unit="px" disabled={ctx.locked} onCommit={(next) => ctx.set({ 'font-size': next || null })} />
           <FontSizes current={sizeMixed ? undefined : pxNumber(size)} min={1} max={400} disabled={ctx.locked} onPick={(next) => ctx.set({ 'font-size': `${next}px` })} />
         </span>
       </PRow>
@@ -984,6 +994,29 @@ function TextSection({ ctx, colorCtx, solidOnly, contrast, source }: { ctx: Elem
         </PRow>
       ) : null}
     </PSection>
+  );
+}
+
+/** React may temporarily detach the active stop when the sorted list changes. */
+function GradientControls(props: React.ComponentProps<typeof GradientEditor>) {
+  const root = useRef<HTMLDivElement>(null);
+  const focus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const selected = focus.current;
+    const panel = root.current;
+    if (!panel || !selected || document.activeElement !== document.body) return;
+    const row = panel.querySelector('.bg-hover');
+    const fallback = selected.matches('[role="slider"]')
+      ? panel.querySelector<HTMLElement>('[role="slider"][class*="color-accent"]')
+      : row?.querySelector<HTMLElement>('input');
+    (panel.contains(selected) ? selected : fallback)?.focus({ preventScroll: true });
+  }, [props.value]);
+  return (
+    <div ref={root} className="px-3 pb-2"
+      onFocusCapture={e => { focus.current = e.target; }}
+      onBlurCapture={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) focus.current = null; }}>
+      <GradientEditor {...props} />
+    </div>
   );
 }
 
@@ -1035,8 +1068,7 @@ function TextColorRows({ ctx, solidOnly, swatches }: { ctx: ElementContext; soli
         </div>
       </PRow>
       {clipped && !ctx.locked ? (
-        <div className="px-3 pb-2">
-          <GradientEditor
+        <GradientControls
             aria-label={uiText("Text gradient")}
             value={gradient ?? ctx.inline.background ?? ctx.inline['background-image'] ?? ''}
             swatches={swatches.map((swatch) => ({ name: swatch.label, value: swatch.color, group: swatch.group, css: swatch.value }))}
@@ -1048,8 +1080,7 @@ function TextColorRows({ ctx, solidOnly, swatches }: { ctx: ElementContext; soli
               paint(css, drag.current ?? undefined);
               drag.current = null;
             }}
-          />
-        </div>
+        />
       ) : null}
     </>
   );
@@ -1206,7 +1237,7 @@ function OpacityRow({ ctx, opacity }: { ctx: ElementContext; opacity: string | u
           ctx.set({ opacity: !next || !Number.isFinite(value) || value >= 100 ? null : String(Math.max(0, value) / 100) });
         }}
       />
-      <SliderInput
+      <InspectorSlider
         aria-label={uiText("Opacity slider")}
         look={PANEL_SLIDER}
         thumbAlignment="edge-client-only"
@@ -1373,6 +1404,37 @@ function LinkSection({ ctx, readOnly }: { ctx: ElementContext; readOnly: boolean
   );
 }
 
+function InstanceWords({ ctx }: { ctx: ElementContext }) {
+  const path = selectedComponentPath();
+  const source = useDocument((s) => path ? s.boards[path]?.source : null);
+  const readOnly = useDocument((s) => s.readOnly);
+  const entries = useMemo(() => source ? tweakEntries(parseDcDocument(source).props) : [], [source]);
+  if (!source || ctx.many) return null;
+  const { element, model } = ctx;
+  const target = { tid: model.tidOf.get(element)!, path: elementPath(model, element) };
+  for (let parent: HtmlElement | null = element; parent; parent = parent.parent) {
+    if (parent.tag === 'sc-for' || attributeValue(parent, 'data-uneditable') !== undefined) return null;
+  }
+  const rows = entries.flatMap(([key, spec]) => {
+    if (spec.editor !== 'text' || !/^[a-zA-Z][\w-]*$/.test(key)) return [];
+    const attr = key.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
+    if (/^(?:component|component-from-global-scope|name|style|class|id|key|ref|slot|dc-slot|src|href|on.*|data-.*)$/.test(attr)) return [];
+    const value = attributeValue(element, attr);
+    if (value?.includes('{{')) return [];
+    return [(
+      <PRow key={key} label={spec.label ?? key} title={key}>
+        <PropText name={key} value={value} disabled={readOnly || ctx.locked}
+          placeholder={typeof spec.default === 'string' ? spec.default : undefined}
+          onChange={(text) => {
+            if (text?.includes('{{')) return;
+            edit(ctx.board, { kind: 'attr', target, name: attr, value: text ?? null }, { coalesce: `component:${target.tid}:${attr}` });
+          }} />
+      </PRow>
+    )];
+  });
+  return rows.length ? <PSection title={uiText("Component")}>{rows}</PSection> : null;
+}
+
 function AttributesSection({ ctx, many, readOnly }: { ctx: ElementContext; many: boolean; readOnly: boolean }) {
   const { element } = ctx;
   const media = element.tag === 'img' || element.tag === 'video' || element.tag === 'svg';
@@ -1482,26 +1544,31 @@ function ElementInspector({ board }: { board: string }) {
   const color = !targets ? text : colorable.length ? textContext(ctx, { ...targets, places: colorable }, readOnly) : null;
   const layout = ctx.lockedWhy ? { ...ctx, locked: true } : ctx;
   return (
-    <div key={key} ref={body}>
-      {ctx.dynamic ? <PNote className="mx-3 mt-2 rounded-[8px] bg-chrome-hover text-chrome-secondary">{uiText("This element\u2019s style comes from code. Change it in Tweaks, or ask the agent.")}</PNote> : null}
-      {ctx.lockedWhy ? <PNote className="mx-3 mt-2 rounded-[8px] bg-chrome-hover text-chrome-secondary">{uiFormat`${ctx.lockedWhy}: its size, position and layout stay as they are.`}</PNote> : null}
-      {text ? <TextSection ctx={text} colorCtx={color} solidOnly={targets?.boxes === true} contrast={<ContrastNote targets={judged} subject={key} className="px-3 pb-1.5" />} source={ctx.source} /> : null}
-      {/* Locked: the size and layout rows are disabled, the rest stays editable. */}
-      <SizeSection ctx={layout} />
-      <LayoutSection ctx={layout} text={texty} />
-      {ctx.element.tag === 'img' || ctx.element.tag === 'video' ? <MediaSection ctx={ctx} readOnly={readOnly} /> : null}
-      {ctx.element.tag === 'img' ? (
-        <PSection title={uiText("Photo")}>
-          <PictureTools target={{ board: ctx.board, tid: ctx.model.tidOf.get(ctx.element)!, path: elementPath(ctx.model, ctx.element) }} blocked={readOnly || ctx.locked || ctx.lockedWhy !== null} />
-          <AdjustSliders className="px-3" filter={ctx.inline.filter} disabled={readOnly || ctx.locked} onWrite={(filter, coalesce) => ctx.set({ filter }, coalesce ? { coalesce } : {})} />
-        </PSection>
-      ) : null}
-      <PathRoute ctx={ctx} />
-      <AppearanceSection ctx={ctx} />
-      <EffectsSection ctx={ctx} />
-      {texty && !ctx.many ? <LinkSection ctx={ctx} readOnly={readOnly} /> : null}
-      <AttributesSection ctx={ctx} many={ctx.many} readOnly={readOnly} />
-    </div>
+    <>
+      <div key={key} ref={body}>
+        {ctx.dynamic ? <PNote className="mx-3 mt-2 rounded-[8px] bg-chrome-hover text-chrome-secondary">{uiText("This element\u2019s style comes from code. Change it in Tweaks, or ask the agent.")}</PNote> : null}
+        {ctx.lockedWhy ? <PNote className="mx-3 mt-2 rounded-[8px] bg-chrome-hover text-chrome-secondary">{uiFormat`${ctx.lockedWhy}: its size, position and layout stay as they are.`}</PNote> : null}
+        {text ? <TextSection ctx={text} colorCtx={color} solidOnly={targets?.boxes === true} contrast={<ContrastNote targets={judged} subject={key} className="px-3 pb-1.5" />} source={ctx.source} /> : null}
+        {/* Locked: the size and layout rows are disabled, the rest stays editable. */}
+        {!ctx.many && (ctx.element.tag === 'dc-import' || ctx.element.tag === 'x-import') ?
+          <InstanceWords key={`${board}:${key}`} ctx={ctx} /> : null}
+        <SizeSection ctx={layout} />
+        <LayoutSection ctx={layout} text={texty} />
+        {ctx.element.tag === 'img' || ctx.element.tag === 'video' ? <MediaSection ctx={ctx} readOnly={readOnly} /> : null}
+        {ctx.element.tag === 'img' ? (
+          <PSection title={uiText("Photo")}>
+            <PictureTools target={{ board: ctx.board, tid: ctx.model.tidOf.get(ctx.element)!, path: elementPath(ctx.model, ctx.element) }} blocked={readOnly || ctx.locked || ctx.lockedWhy !== null} />
+            <AdjustSliders className="px-3" filter={ctx.inline.filter} disabled={readOnly || ctx.locked} onWrite={(filter, coalesce) => ctx.set({ filter }, coalesce ? { coalesce } : {})} />
+          </PSection>
+        ) : null}
+        <PathRoute ctx={ctx} />
+        <AppearanceSection ctx={ctx} />
+        <EffectsSection ctx={ctx} />
+        {texty && !ctx.many ? <LinkSection ctx={ctx} readOnly={readOnly} /> : null}
+        <AttributesSection ctx={ctx} many={ctx.many} readOnly={readOnly} />
+      </div>
+      <ElementExport />
+    </>
   );
 }
 
@@ -2414,7 +2481,8 @@ function useTweakBoard(): string | null {
 }
 
 function TweakControl({ board, name, spec, value }: { board: string; name: string; spec: PropSpec; value: unknown }) {
-  const set = (next: unknown) => useView.getState().setOverride(board, name, next);
+  const readOnly = useDocument(s => s.readOnly);
+  const set = (next: unknown) => { if (!readOnly) useView.getState().setOverride(board, name, next); };
   switch (spec.editor) {
     case 'boolean':
       return <Switch label={name} checked={Boolean(value)} onChange={set} />;
@@ -2448,7 +2516,7 @@ function TweakControl({ board, name, spec, value }: { board: string; name: strin
             }}
           />
           {/* A range with no step drags in a thousand steps; its keys still move by the field's step. */}
-          <SliderInput aria-label={name} look={PANEL_SLIDER} thumbAlignment="edge-client-only" unit={spec.unit} min={spec.min ?? 0} max={spec.max ?? 100}
+          <InspectorSlider aria-label={name} look={PANEL_SLIDER} thumbAlignment="edge-client-only" unit={spec.unit} min={spec.min ?? 0} max={spec.max ?? 100}
             step={spec.step ?? ((spec.max ?? 100) - (spec.min ?? 0)) / 1000} {...(spec.step === undefined ? { keyStep: 1 } : {})}
             value={Number(value ?? spec.min ?? 0)} onChange={set} />
         </>
@@ -2469,7 +2537,9 @@ function TweakControl({ board, name, spec, value }: { board: string; name: strin
         />
       );
     default:
-      return <PInput aria-label={name} value={value === undefined || value === null ? '' : String(value)} onCommit={set} />;
+      return <PropText name={name} value={typeof value === 'string' ? value : undefined}
+        placeholder={typeof spec.default === 'string' ? spec.default : undefined}
+        disabled={readOnly} onChange={set} />;
   }
 }
 
@@ -2543,7 +2613,8 @@ function TweaksBody() {
           <PSection key={section || '_'} title={section || undefined}>
             {list.map(([name, spec]) => (
               <PRow key={name} label={spec.label ?? name} title={name}>
-                <TweakControl board={board} name={name} spec={spec} value={overrides && name in overrides ? overrides[name] : spec.default} />
+                <TweakControl key={`${board}:${item?.tid ?? ''}:${item?.instance ?? ''}`} board={board} name={name} spec={spec}
+                  value={overrides && Object.hasOwn(overrides, name) ? overrides[name] : spec.editor === 'text' ? undefined : spec.default} />
               </PRow>
             ))}
           </PSection>
@@ -2559,7 +2630,7 @@ function TweaksBody() {
             primary
             disabled={!changed}
             onClick={() => {
-              if (edit(board, { kind: 'props', values: overrides! })) useView.getState().clearOverrides(board);
+              void saveDefaults(board);
             }}
           >
             <Save className="size-3.5" /> {uiText("Save as defaults")}
@@ -2761,7 +2832,7 @@ function SheetGrip({ height, onHeight }: { height: number; onHeight(height: numb
   );
 }
 
-const TAB = 'h-7 shrink-0 rounded-lg px-2 text-[13px] font-control text-chrome-secondary outline-none transition-colors hover:text-chrome-fg data-[active]:bg-chrome-selected data-[active]:text-chrome-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-chrome-accent';
+const TAB = 'h-7 min-w-12 truncate rounded-lg px-1.5 text-[13px] font-control data-[active]:shrink-0 text-chrome-secondary outline-none transition-colors hover:text-chrome-fg data-[active]:bg-chrome-selected data-[active]:text-chrome-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-chrome-accent';
 
 export function PropertiesPanel() {
   const panel = useView((s) => s.panel);
@@ -2808,16 +2879,16 @@ export function PropertiesPanel() {
       <BaseTabs.Root value={panel} onValueChange={(value) => setPanel(value as typeof panel)} className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit]">
         <div className="flex shrink-0 items-center gap-1 p-2">
           <BaseTabs.List className="flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none]">
-            <BaseTabs.Tab value="properties" className={TAB}>
+            <BaseTabs.Tab value="properties" title={uiText("Properties")} className={TAB}>
               {uiText("Properties")}
             </BaseTabs.Tab>
-            <BaseTabs.Tab value="code" className={TAB}>
+            <BaseTabs.Tab value="code" title={uiText("Code")} className={TAB}>
               {uiText("Code")}
             </BaseTabs.Tab>
-            <BaseTabs.Tab value="tweaks" className={TAB}>
+            <BaseTabs.Tab value="tweaks" title={uiText("Tweaks")} className={TAB}>
               {uiText("Tweaks")}
             </BaseTabs.Tab>
-            <BaseTabs.Tab value="theme" className={TAB}>
+            <BaseTabs.Tab value="theme" title={uiText("Theme")} className={TAB}>
               {uiText("Theme")}
             </BaseTabs.Tab>
           </BaseTabs.List>

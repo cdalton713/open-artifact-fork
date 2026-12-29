@@ -234,6 +234,10 @@ describe('isComposingKey', () => {
     const field = (value: string): EventTarget => Object.assign(new EventTarget(), { ownerDocument: { defaultView: android }, value, selectionStart: value.length });
     assert.equal(isComposingKey({ isComposing: true, keyCode: 13, key: 'Enter', target: field('abc')}), false);
     assert.equal(isComposingKey({ isComposing: true, keyCode: 13, key: 'Enter', target: field('안녕')}), true);
+    const search = { isComposing: true, keyCode: 13, key: 'Enter', target: field('\uc548\ub155') };
+    assert.equal(isComposingKey(search, 'search'), false);
+    assert.equal(isComposingKey({ ...search, keyCode: 229 }, 'search'), true);
+    assert.equal(isComposingKey({ ...search, target: null }, 'search'), true);
     assert.equal(isComposingKey({ isComposing: true, keyCode: 27, key: 'Escape', target: field('안녕')}), false);
     assert.equal(isComposingKey({ isComposing: false, keyCode: 229, key: 'Enter', target: field('abc')}), true);
   });

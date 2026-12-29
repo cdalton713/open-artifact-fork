@@ -3,10 +3,20 @@
  * clip shows longest (phone videos can change size partway).
  */
 
-import { EncodedPacketSink, VideoSampleSink, type EncodedPacket, type InputVideoTrack, type Output, type PacketRetrievalOptions } from 'mediabunny';
+import { EncodedPacketSink, VideoSampleSink, type EncodedPacket, type InputVideoTrack, type PacketRetrievalOptions } from 'mediabunny';
+
+type Packet = Pick<EncodedPacket, 'timestamp' | 'type'>;
+
+interface PacketReader<P extends Packet> {
+  getFirstPacket(options?: PacketRetrievalOptions): Promise<P | null>;
+  getNextPacket(packet: P, options?: PacketRetrievalOptions): Promise<P | null>;
+  getPacket(timestamp: number, options?: PacketRetrievalOptions): Promise<P | null>;
+  getKeyPacket(timestamp: number, options?: PacketRetrievalOptions): Promise<P | null>;
+  getNextKeyPacket(packet: P, options?: PacketRetrievalOptions): Promise<P | null>;
+}
 
 /** Timestamps of the key packets at or before `until`, from the first packet on, latest first. */
-async function keyTimesBefore(sink: EncodedPacketSink, until: number): Promise<number[]> {
+async function keyTimesBefore<P extends Packet>(sink: PacketReader<P>, until: number): Promise<number[]> {
   const times: number[] = [];
   let packet = await sink.getFirstPacket({ metadataOnly: true });
   while (packet && packet.timestamp <= until) {
@@ -17,7 +27,7 @@ async function keyTimesBefore(sink: EncodedPacketSink, until: number): Promise<n
 }
 
 /** The latest packet at or before `timestamp` that really is a key packet, found by walking the packets. */
-async function walkedKeyPacket(sink: EncodedPacketSink, timestamp: number, options: PacketRetrievalOptions | undefined): Promise<EncodedPacket | null> {
+async function walkedKeyPacket<P extends Packet>(sink: PacketReader<P>, timestamp: number, options: PacketRetrievalOptions | undefined): Promise<P | null> {
   for (const at of await keyTimesBefore(sink, timestamp)) {
     const packet = await sink.getPacket(at, options);
     if (packet?.type === 'key') return packet;
@@ -25,18 +35,22 @@ async function walkedKeyPacket(sink: EncodedPacketSink, timestamp: number, optio
   return null;
 }
 
-let keyPacketsPatched = false;
+const patched = new WeakSet<object>();
+
+export function findMissedKeyPackets(): void {
+  repairKeyIndex(EncodedPacketSink.prototype);
+}
 
 /**
  * When a file's index lists no key packet before a time, `getKeyPacket` answers null and a seek there fails. Then the
  * packets are walked and the latest one that really is a key packet is used.
  */
-export function findMissedKeyPackets(): void {
-  if (keyPacketsPatched) return;
-  keyPacketsPatched = true;
-  const fromIndex = EncodedPacketSink.prototype.getKeyPacket;
-  const busy = new WeakSet<EncodedPacketSink>();
-  async function getKeyPacket(this: EncodedPacketSink, timestamp: number, options?: PacketRetrievalOptions): Promise<EncodedPacket | null> {
+export function repairKeyIndex<P extends Packet>(reader: PacketReader<P>): void {
+  if (patched.has(reader)) return;
+  patched.add(reader);
+  const fromIndex = reader.getKeyPacket;
+  const busy = new WeakSet<PacketReader<P>>();
+  async function getKeyPacket(this: PacketReader<P>, timestamp: number, options?: PacketRetrievalOptions): Promise<P | null> {
     // While a sink is walked, its own calls go straight to the index.
     if (busy.has(this)) return fromIndex.call(this, timestamp, options);
     busy.add(this);
@@ -46,11 +60,20 @@ export function findMissedKeyPackets(): void {
       busy.delete(this);
     }
   }
-  EncodedPacketSink.prototype.getKeyPacket = getKeyPacket;
+  reader.getKeyPacket = getKeyPacket;
+}
+
+interface TrackFlags {
+  disposition?: { default?: boolean };
+}
+
+interface TrackWriter<V, A> {
+  addVideoTrack(source: V, metadata?: TrackFlags): void;
+  addAudioTrack(source: A, metadata?: TrackFlags): void;
 }
 
 /** Every track `output` gets is marked a default track. */
-export function defaultTracks<O extends Output>(output: O): O {
+export function defaultTracks<O, V, A>(output: O & TrackWriter<V, A>): O {
   const addVideo = output.addVideoTrack.bind(output);
   const addAudio = output.addAudioTrack.bind(output);
   output.addVideoTrack = (source, metadata) => addVideo(source, { ...metadata, disposition: { ...metadata?.disposition, default: true } });
@@ -65,10 +88,27 @@ export interface ShownSize {
   height: number;
 }
 
+type Size = Pick<ShownSize, 'width' | 'height'>;
+
+export function aspectDifference(frame: Size, target: Size): number {
+  return (frame.height * target.width) / (frame.width * target.height) - 1;
+}
+
+/** A phone can lose a narrow strip of controls just after recording starts. */
+export function hasExtraRows(frame: Size, target: Size): boolean {
+  const extra = aspectDifference(frame, target);
+  return extra > 0.02 && extra <= 0.12;
+}
+
 /** Of sizes sampled at times through a `duration`-second clip, the one shown longest; null with no samples. */
 export function longestShown(samples: ShownSize[], duration: number): { width: number; height: number } | null {
+  const start = samples[0];
+  if (!start) return null;
+  const change = samples.find(sample => Math.abs(aspectDifference(sample, start)) > 0.01);
+  const opening = change && change.at <= 10 && hasExtraRows(start, change) ? change.at : -Infinity;
   const seconds = new Map<string, { width: number; height: number; seconds: number }>();
   samples.forEach((sample, index) => {
+    if (sample.at < opening) return;
     const until = samples[index + 1]?.at ?? duration;
     const key = `${sample.width}x${sample.height}`;
     const size = seconds.get(key) ?? { width: sample.width, height: sample.height, seconds: 0 };
@@ -100,9 +140,16 @@ function spreadKeys(keys: number[], duration: number): number[] {
  * longer than twenty seconds.
  */
 export async function longestShownSize(track: InputVideoTrack, duration: number): Promise<{ width: number; height: number } | null> {
+  return measureShownSize(new EncodedPacketSink(track), new VideoSampleSink(track), duration);
+}
+
+interface FrameReader {
+  getSample(timestamp: number): Promise<{ displayWidth: number; displayHeight: number; close(): void } | null>;
+}
+
+export async function measureShownSize<P extends Packet>(sink: PacketReader<P>, frames: FrameReader, duration: number): Promise<Size | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const measure = async (): Promise<{ width: number; height: number } | null> => {
-    const sink = new EncodedPacketSink(track);
+  const measure = async (): Promise<Size | null> => {
     const keys: number[] = [];
     let packet = await sink.getFirstPacket({ metadataOnly: true });
     if (packet && packet.type !== 'key') packet = await sink.getNextKeyPacket(packet, { metadataOnly: true });
@@ -110,7 +157,6 @@ export async function longestShownSize(track: InputVideoTrack, duration: number)
       keys.push(packet.timestamp);
       packet = await sink.getNextKeyPacket(packet, { metadataOnly: true });
     }
-    const frames = new VideoSampleSink(track);
     const sizes: ShownSize[] = [];
     for (const at of spreadKeys(keys, duration)) {
       const frame = await frames.getSample(at).catch(() => null);

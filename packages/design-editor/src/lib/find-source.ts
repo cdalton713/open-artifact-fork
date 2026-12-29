@@ -1,4 +1,4 @@
-import { attributeValue, elementPath, holeRanges, type HtmlElement, type HtmlNode, type PropsSpec, type TemplateModel } from '@openartifactsai/dc';
+import { attributeValue, elementPath, holeRanges, lineSeparatesWords, type HtmlElement, type HtmlNode, type PropsSpec, type TemplateModel } from '@openartifactsai/dc';
 import { lockMark } from './locks.ts';
 import { continuesLine, spaceMode, WordLine, type SpaceMode } from './find-text.ts';
 import type { Address } from './ops.ts';
@@ -134,6 +134,8 @@ export function boardLines(model: TemplateModel, fields: BoardWords = {}): WordL
   function walk(nodes: HtmlNode[], parent?: HtmlElement, spacing: SpaceMode = 'normal'): void {
     for (const [i, node] of nodes.entries()) {
       if (node.type === 'text' && parent) {
+        if (spacing === 'normal' && !node.value.includes(' ') && !node.value.trim() &&
+            !lineSeparatesWords(model, nodes, i, parent)) continue;
         read(parent, model.tidOf.get(parent)!, node.value, i, spacing);
       } else if (node.type === 'element' && !hiddenTags.has(node.tag) && attributeValue(node, 'hidden') === undefined) {
         const style = attributeValue(node, 'style') ?? '';

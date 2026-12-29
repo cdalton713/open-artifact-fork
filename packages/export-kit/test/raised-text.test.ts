@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { levelScripts } from '../src/raised-text.ts';
-import { groupLines, type Word } from '../src/text-layer.ts';
+import { centeredBaseline, groupLines, type Word } from '../src/text-layer.ts';
 
 /** Words one after another on a line: `^2` raised, `_2` lowered, a space where the source has one. */
 function line(...parts: string[]): Word[] {
@@ -56,6 +56,42 @@ describe('superscripts and subscripts in a text layer', () => {
     assert.deepEqual(levelScripts(words), words);
     const above = [{ ...line('^2')[0]!, top: -40, bottom: -22 }, ...line('text')];
     assert.deepEqual(levelScripts(above), above);
+  });
+
+  it('respects hard breaks even if the glyphs appear to touch', () => {
+    const [base, raised] = line('10', '^\u22122');
+    assert.equal(levelScripts([base!, raised!])[1]?.text, '\u207b\u00b2');
+    assert.equal(levelScripts([base!, { ...raised!, breakBefore: true }])[1]?.text, '\u22122');
+    assert.equal(read('H', '_2', 'O'), 'H2O');
+  });
+
+  it('uses inline spacing for powers when the author adds a margin or a separate space', () => {
+    const [base, exponent] = line('m', '^2');
+    const padded = { ...exponent!, left: 19, right: 29 };
+    const joined = levelScripts([base!, { ...padded, joinsPrevious: true }]);
+    assert.equal(groupLines(joined)[0]?.text, 'm\u00b2');
+    const spaced = levelScripts([base!, { ...exponent!, joinsPrevious: false }]);
+    assert.equal(groupLines(spaced)[0]?.text, 'm 2');
+    assert.equal(levelScripts([base!, padded])[1]?.text, '2');
+  });
+
+  it('preserves the actual baseline when nested styles put a digit on the other side', () => {
+    const [base, digit] = line('P', '^9');
+    const lowered = { ...digit!, top: 10, bottom: 28, joinsPrevious: true };
+    const words = levelScripts([base!, lowered], centeredBaseline);
+    const lines = groupLines(words, centeredBaseline);
+    assert.deepEqual(lines.map(line => [line.text, line.size, line.baseline]), [
+      ['P', base!.size, centeredBaseline(base!)],
+      ['9', lowered.size, centeredBaseline(lowered)],
+    ]);
+  });
+
+  it('reads a group of small digits together even with a space between them', () => {
+    const [base, first, second] = line('x', '^1 ', '^3');
+    const words = levelScripts([base!, { ...first!, joinsPrevious: true }, { ...second!, joinsPrevious: false }]);
+    assert.equal(groupLines(words)[0]?.text, 'x\u00b9 \u00b3');
+    const newline = levelScripts([base!, first!, { ...second!, breakBefore: true, joinsPrevious: false }]);
+    assert.equal(newline[2]?.text, '3');
   });
 
   it('are not joined with another block, item or marker', () => {

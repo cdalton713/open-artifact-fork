@@ -136,6 +136,20 @@ Keyed by id (`[A-Za-z0-9_-]{1,40}`), with a 1 MiB ceiling on the full index. The
 Use notes sparingly: a title per group, a sticky for a decision the person should see. Rationale and
 options go in your reply, never on the canvas.
 
+### Editing shapes and drawings
+
+Only stickies and headings use `text`. Put a label in a separate note so a shape, picture or link keeps its
+own behavior. Use a palette name for `color`. For a custom ink use `css.stroke` on a line, arrow or pen.
+For a solid shape use `css` with `"background-color"`. Set rotation with `rotate` in degrees.
+
+Lines and arrows run from `x,y` to `x2,y2`. A pen stores `points` as pairs relative to its origin. Keep the
+drawn path (`d`), any control points and the box together. To put a picture inside an outline, place an image
+behind the stroke. Keep the original drawing in front.
+
+To replace a picture, run `open-artifacts upload` and use the returned `/_blob/<id>` for `src`.
+Clear the old `cutout`. For a sharper copy with the same framing, keep `crop` and `css`.
+If the composition changes, clear `crop` and choose a fit such as `"object-fit": "contain"` to show the whole photo.
+
 ### A note's `css`
 
 A drawn note keeps its look in `css`, an object of style keys to string values. Only these keys are kept:

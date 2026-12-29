@@ -38,6 +38,7 @@ import { AnnotateToolbar, TipGroup } from '@openartifactsai/editor-kit/react';
 import { Composer } from './components/Composer.tsx';
 import { PropertiesPanel, useSheetLayout } from './components/PropertiesPanel.tsx';
 import { CrashBoundary } from './components/CrashBoundary.tsx';
+import { ZoomReadout } from './components/ZoomReadout.tsx';
 import { FollowChip, PeerFollowChip } from './components/FollowChip.tsx';
 import { FullScreenBar } from './components/FullScreen.tsx';
 import { CollabAside, CollabCard, useCollabAside } from './components/Collab.tsx';
@@ -79,13 +80,13 @@ import { startPeerFollow } from './services/peer-follow.ts';
  * project is loaded, before the canvas first renders, so its first fit frames
  * that page and not every page at once.
  */
-function openLaunchView(kept: string | null): void {
+function openLaunchView(kept: string | null, prototype: string | null): void {
   const { canvas } = useDocument.getState();
   const view = useView.getState();
   const launch = canvas.launch;
   // A link to a place (`#artboard-<name>`, `#page-<id>`) or a page (`#page=<id>`) wins over the launch view.
   const linked = pageInAddress();
-  if (!openPlaceInAddress()) {
+  if (!openPlaceInAddress(prototype)) {
     view.setPage(openingPage(canvas, linked, kept));
     if (!linked && launch?.view === 'focused' && canvas.boards[launch.file]) view.focus(launch.file);
   }
@@ -102,11 +103,12 @@ async function boot(): Promise<void> {
   // Framed at one artboard, or a preview: that artboard alone, read-only, and none of the canvas's own services.
   let part = false;
   const pages = lastSeen('page', session().shell?.artifactId);
+  const prototype = lastSeen('design-screen', session().shell?.artifactId ?? location.pathname, () => globalThis.sessionStorage);
   await loadProject(() => {
     part = startPartView();
     if (part) return;
     startEmbedSurface(session().canEdit);
-    openLaunchView(pages.read());
+    openLaunchView(pages.read(), prototype.read());
   });
   if (useDocument.getState().status !== 'ready') return;
   startPartReport({
@@ -123,6 +125,14 @@ async function boot(): Promise<void> {
   startPrototype();
   startExpandReturn();
   startPageHistory();
+  const remember = (view: ReturnType<typeof useView.getState>) => {
+    const file = view.screen?.file;
+    prototype.keep(JSON.stringify({ v: 1, file, plays: !!file && view.playing === file }));
+  };
+  remember(useView.getState());
+  useView.subscribe((view, previous) => {
+    if (view.screen?.file !== previous.screen?.file || view.playing !== previous.playing) remember(view);
+  });
   watchAddress((page) => {
     if (page) pages.keep(page);
   });
@@ -153,13 +163,23 @@ let booted = false;
 const SLOW_LOAD_MS = 20_000;
 
 function Loading() {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = root.current;
+    // A page loading inside a link card must leave focus in the surrounding editor.
+    if (!box || !document.hasFocus() || document.activeElement !== document.body) return;
+    const first = box.querySelector<HTMLElement>('button:enabled, a[href], input:enabled, [tabindex="0"]');
+    if (!first) box.tabIndex = -1;
+    (first ?? box).focus({ preventScroll: true });
+    if (!first) box.removeAttribute('tabindex');
+  }, []);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setSlow(true), SLOW_LOAD_MS);
     return () => clearTimeout(timer);
   }, []);
   return (
-    <div data-editor-loading="" className="flex h-full flex-col items-center justify-center gap-3 bg-canvas">
+    <div ref={root} data-editor-loading="" className="flex h-full flex-col items-center justify-center gap-3 bg-canvas">
       <Loader2 className="size-5 animate-spin text-fg-subtle" aria-label={uiText("Loading")} />
       <div role="status" aria-live="polite" className="sr-only">
         {slow ? uiText('Still loading.') : ''}
@@ -274,7 +294,7 @@ export function App() {
     );
   }
 
-  if (thumbnail.path && thumbnail.requested) return <CrashBoundary><Thumbnail path={thumbnail.path} /></CrashBoundary>;
+  if (thumbnail.path && thumbnail.requested) return <CrashBoundary><Thumbnail path={thumbnail.path} pixels={thumbnail.pixels} /></CrashBoundary>;
 
   if (part) {
     return (
@@ -308,12 +328,14 @@ export function App() {
               <TipGroup>
                 {/* Over an artboard whose pointer the page cannot hear, the corner still brings the bars back. */}
                 {bars.away ? <div aria-hidden className="absolute right-0 top-0 z-10 size-3" onPointerEnter={bars.reach} /> : null}
-                <div data-focus-region="top" data-play-bar="top" className={cn('pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-24px)] gap-2', barLook)}>
-                  <StartCard compact={toolbarTop} />
-                </div>
-                <div data-focus-region="top" data-play-bar="top" className={cn('pointer-events-none right-3 top-3 flex gap-2', floatingPanel ? 'fixed' : 'absolute', barLook)}>
-                  <CollabCard />
-                  <EndCard />
+                <div className={cn('pointer-events-none inset-x-3 top-3 flex items-start justify-between gap-2', floatingPanel ? 'fixed' : 'absolute')}>
+                  <div data-focus-region="top" data-play-bar="top" className={cn('flex min-w-0 gap-2', barLook)}>
+                    <StartCard compact={toolbarTop} />
+                  </div>
+                  <div data-focus-region="top" data-play-bar="top" className={cn('flex shrink-0 gap-2', barLook)}>
+                    <CollabCard />
+                    <EndCard />
+                  </div>
                 </div>
                 {/* Below the corner cards: the toolbar when it sits at the top, find, the restore offer. */}
                 <div data-canvas-tools="" className="pointer-events-none absolute inset-x-0 top-[56px] flex flex-col items-center gap-2 px-2">
@@ -323,12 +345,13 @@ export function App() {
                   <RecoveryBanner />
                 </div>
                 <div data-canvas-tools="" className={cn('pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 px-2 pb-3', sheetOpen && 'fixed z-50')}>
+                  <ZoomReadout />
                   <PeerFollowChip />
                   <FollowChip />
                   <div data-focus-region="composer" className="contents">
                     <Composer />
                   </div>
-                  {marking && !fills ? (
+                  {marking ? (
                     <AnnotateToolbar comments={designComments} className="pointer-events-none flex w-full justify-center" />
                   ) : toolbarTop || fills ? null : (
                     <div data-play-bar="foot" className={barLook}>
@@ -345,7 +368,8 @@ export function App() {
                   </div>
                   <RecoveryBanner />
                 </div>
-                <div data-canvas-tools="" className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div data-canvas-tools="" className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center gap-2">
+                  {marking && <AnnotateToolbar comments={designComments} className="pointer-events-none flex w-full justify-center" />}
                   <Composer />
                 </div>
               </>

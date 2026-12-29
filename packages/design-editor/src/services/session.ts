@@ -28,6 +28,9 @@ export interface Session {
 
 const slot = sessionSlot<Session>();
 
+/** Chrome chosen by this link. Never changes access or what is saved. */
+export const toolbarMode = new URLSearchParams(globalThis.location?.search).get('toolbar');
+
 /** The session; throws before {@link startSession} resolved. */
 export const session = slot.session;
 

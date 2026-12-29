@@ -67,12 +67,12 @@ export function pictureRect(natural: Size, frame: Box, crop: NoteCrop): Box {
   return { x: frame.x + (frame.w - w) * crop.x, y: frame.y + (frame.h - h) * crop.y, w, h };
 }
 
-/** The crop that puts the picture at `picture` behind `frame`; an axis that overflows less than half a pixel sits centred. */
-export function cropOf(natural: Size, frame: Box, picture: Box): NoteCrop {
+/** A gesture keeps the last alignment on an axis that exactly fits. Imported positions tolerate pixel rounding. */
+export function cropOf(natural: Size, frame: Box, picture: Box, prior?: NoteCrop): NoteCrop {
   const cover = coverScale(natural, frame);
   const zoom = natural.w > 0 ? picture.w / (natural.w * cover) : 1;
-  const align = (spare: number, offset: number): number => (Math.abs(spare) < 0.5 ? 0.5 : Math.min(1, Math.max(0, offset / spare)));
-  const crop = { zoom: Math.min(MAX_CROP_ZOOM, Math.max(1, zoom)), x: align(frame.w - picture.w, picture.x - frame.x), y: align(frame.h - picture.h, picture.y - frame.y) };
+  const align = (spare: number, offset: number, at: number): number => Math.abs(spare) < (prior ? 1e-6 : 0.5) ? at : Math.min(1, Math.max(0, offset / spare));
+  const crop = { zoom: Math.min(MAX_CROP_ZOOM, Math.max(1, zoom)), x: align(frame.w - picture.w, picture.x - frame.x, prior?.x ?? 0.5), y: align(frame.h - picture.h, picture.y - frame.y, prior?.y ?? 0.5) };
   return cleanCrop(crop) ?? UNCROPPED;
 }
 
@@ -117,20 +117,27 @@ export function zoomPicture(picture: Box, frame: Box, natural: Size, factor: num
 
 export type Corner = 'nw' | 'ne' | 'se' | 'sw';
 
-/** The picture zoomed by dragging `corner` to `px`,`py`, its opposite corner held still; never smaller than covering the frame. */
-export function zoomFromCorner(picture: Box, frame: Box, natural: Size, corner: Corner, px: number, py: number, max = Math.min(MAX_CROP_ZOOM, cropZoomLimit(natural, frame))): Box {
+/** Project a pointer onto the diagonal through the corner and its fixed point. */
+export function zoomFromCorner(picture: Box, frame: Box, natural: Size, corner: Corner, px: number, py: number, max = Math.min(MAX_CROP_ZOOM, cropZoomLimit(natural, frame)), centered = false): Box {
   const right = corner === 'ne' || corner === 'se';
   const bottom = corner === 'se' || corner === 'sw';
   const ax = right ? picture.x : picture.x + picture.w;
   const ay = bottom ? picture.y : picture.y + picture.h;
   const ratio = picture.h / picture.w;
-  const wanted = Math.max(Math.abs(px - ax), Math.abs(py - ay) / ratio);
+  const along = ((right ? px - ax : ax - px) + (bottom ? py - ay : ay - py) * ratio) / (1 + ratio ** 2);
+  if (centered) {
+    const midX = picture.x + picture.w * 0.5;
+    const midY = picture.y + picture.h * 0.5;
+    const grow = (size: number, center: number, origin: number) => size + Math.abs(2 * (origin - center) + size);
+    const span = Math.max(grow(frame.w, midX, frame.x), grow(frame.h, midY, frame.y) / ratio);
+    return zoomPicture(picture, frame, natural, Math.max(span, 2 * along - picture.w) / picture.w, midX, midY, max);
+  }
   // The frame must stay inside: the anchored picture has to reach past the frame's far edges.
   const reachX = right ? frame.x + frame.w - ax : ax - frame.x;
   const reachY = bottom ? frame.y + frame.h - ay : ay - frame.y;
   const cover = natural.w * coverScale(natural, frame);
   const least = Math.max(cover, reachX, reachY / ratio);
-  const w = Math.min(Math.max(cover * max, picture.w), Math.max(least, wanted));
+  const w = Math.min(Math.max(cover * max, picture.w), Math.max(least, along));
   const h = w * ratio;
   return { x: right ? ax : ax - w, y: bottom ? ay : ay - h, w, h };
 }
@@ -139,9 +146,20 @@ export type Edge = 'n' | 'e' | 's' | 'w' | 'ne' | 'se' | 'sw' | 'nw';
 export const MIN_CROP_FRAME = 16;
 
 /** The frame after dragging `edge` by `dx`,`dy`: within the picture, at least 16 by 16, on whole units. */
-export function dragFrameEdge(frame: Box, picture: Box, edge: Edge, dx: number, dy: number): Box {
+export function dragFrameEdge(frame: Box, picture: Box, edge: Edge, dx: number, dy: number, centered = false): Box {
   const minW = Math.min(frame.w, Math.max(MIN_CROP_FRAME, Math.ceil(picture.w / 100)));
   const minH = Math.min(frame.h, Math.max(MIN_CROP_FRAME, Math.ceil(picture.h / 100)));
+  if (centered) {
+    const trim = (direction: string, value: number, start: number, size: number, min: number, before: number, full: number) => {
+      if (!edge.includes(direction[0]!) && !edge.includes(direction[1]!)) return 0;
+      const slack = Math.min(start - before, before + full - start - size);
+      const distance = edge.includes(direction[0]!) ? value : -value;
+      return Math.max(-Math.floor(slack), Math.min(Math.floor((size - min) / 2), Math.round(distance)));
+    };
+    const x = trim('we', dx, frame.x, frame.w, minW, picture.x, picture.w);
+    const y = trim('ns', dy, frame.y, frame.h, minH, picture.y, picture.h);
+    return { x: frame.x + x, y: frame.y + y, w: frame.w - x * 2, h: frame.h - y * 2 };
+  }
   let left = frame.x;
   let top = frame.y;
   let right = frame.x + frame.w;

@@ -6,6 +6,7 @@
 
 import { uiText } from '../i18n/locale.ts';
 import { writtenDrawingHrefs } from '../lib/still-drawings.ts';
+import { followLink, pauseTyping } from './resume-typing.ts';
 import { linkBlock } from '../lib/link-edit.ts';
 import { importTextOutcome, isTextEditable, resolveElement, type BoardEvent, type TextFormat } from '@openartifactsai/dc';
 import { toast } from '@openartifactsai/ui';
@@ -76,7 +77,8 @@ export function textEditEvent(board: string, event: BoardEvent): boolean {
         if (current?.board !== board) return;
         // Dropped to the page itself, only the editor's own controls keep the edit.
         if (document.hasFocus() && (event.dropped ? focusInKeepChrome() : focusKeepsTextEdit(board))) return;
-        commitTextEdit();
+        if (document.hidden || !document.hasFocus()) pauseTyping();
+        else commitTextEdit();
       }, 0);
       return true;
     case 'text-commit': {
@@ -114,7 +116,9 @@ export function textEditEvent(board: string, event: BoardEvent): boolean {
       }
       if (event.target?.kind === 'script') {
         const { start, end, quote, value } = event.target;
-        return finish(event.text === value || edit(board, { kind: 'scriptText', start, end, quote, value, text: event.text }));
+        const saved = event.text === value || tryEdit(board, { kind: 'scriptText', start, end, quote, value, text: event.text }).kind === 'done';
+        if (!saved && value.length > 0) textNotSaved([event.text]);
+        return finish(saved);
       }
       const empty = event.text.trim() === '' && !/<(img|svg|video|picture)\b/i.test(event.html);
       // New text emptied in its first edit goes away.
@@ -126,7 +130,10 @@ export function textEditEvent(board: string, event: BoardEvent): boolean {
       if (outcome?.kind === 'locked') refuseLocked();
       else if (outcome?.kind !== 'done') textNotSaved([event.text]);
       // A link just set is selected next.
-      else if (event.link != null && outcome.created.length) view.select({ kind: 'elements', board, items: outcome.created.map((address) => ({ ...address, instance: 0 })) });
+      else if (event.link != null && outcome.created.length) {
+        view.select({ kind: 'elements', board, items: outcome.created.map((address) => ({ ...address, instance: 0 })) });
+        if (item) followLink(board, item);
+      }
       return finish(outcome?.kind === 'done');
     }
     case 'text-cancel':
@@ -185,7 +192,7 @@ function reopenText(board: string, op: Extract<BoardOp, { kind: 'richText' }>): 
   const item = { tid: op.target.tid, path: op.target.path, instance: 0 };
   view.select({ kind: 'elements', board, items: [item] });
   view.setTextEdit({ board, tid: item.tid });
-  if (!api.editText(item.tid, 0, { caret: 'all', seed: op.html, props: {}, literals: [] })) {
+  if (api.editText(item.tid, 0, { caret: 'all', seed: op.html, props: {}, literals: [] }) !== true) {
     view.setTextEdit(null);
     return false;
   }
@@ -216,7 +223,11 @@ export function applyEditedTextLink(href: string): void {
   if (host) {
     // The edited element is the link: end the edit, then set its own address.
     if (!commitTextEdit()) return;
-    attributeSelection('href', href.trim() || null);
+    if (attributeSelection('href', href.trim() || null) && href.trim()) {
+      const { selection } = useView.getState();
+      const item = selection.kind === 'elements' ? selection.items[0] : undefined;
+      if (item) followLink(textEdit.board, item);
+    }
     return;
   }
   api?.applyLink(href.trim());

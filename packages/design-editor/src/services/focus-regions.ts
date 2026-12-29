@@ -4,6 +4,9 @@
  * else its first visible control), and moving there with a visible ring.
  */
 
+import { useView } from '../state/view.ts';
+import { announce, describeSelection } from './announce.ts';
+import { keyboardNode, selectionBoard, titleOf } from './canvas-focus.ts';
 import { focusAnnotateToolbar } from '@openartifactsai/editor-kit';
 import { HOME_REGION, REGION_ATTRIBUTE, REGION_ORDER, nextRegion, type RegionId } from '../lib/focus-regions.ts';
 
@@ -56,6 +59,15 @@ function entryOf(id: RegionId): HTMLElement | null {
   // In comment mode the annotation toolbar stands in for the tools at the foot: its seat is the region's way in.
   const seat = id === 'tools' ? document.querySelector<HTMLElement>('[data-annotate-toolbar]') : null;
   if (seat && seat.getClientRects().length > 0) return seat;
+  if (id === 'canvas') {
+    const previous = last.get(id)?.closest<HTMLElement>('[data-board-title]');
+    if (previous && visible(previous, id)) return previous;
+    const file = selectionBoard();
+    if (file) {
+      const title = titleOf(file);
+      if (title && visible(title, id)) return title;
+    }
+  }
   const anchor = find(id, ANCHORS[id]);
   if (anchor) return anchor;
   const previous = last.get(id);
@@ -84,6 +96,10 @@ function enter(id: RegionId): boolean {
   if (target.hasAttribute('data-annotate-toolbar')) return focusAnnotateToolbar(document);
   if (target.hasAttribute(REGION_ATTRIBUTE) && !target.hasAttribute(RING_ATTRIBUTE)) ringUntilLeft(target);
   target.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+  if (target.matches('[data-canvas-surface]')) {
+    const { selection } = useView.getState();
+    if (selection.kind !== 'none') announce(describeSelection(selection));
+  }
   return document.activeElement === target;
 }
 
@@ -104,5 +120,6 @@ export function focusHome(): boolean {
 export function rememberRegionFocus(event: FocusEvent): void {
   const target = event.target instanceof HTMLElement ? event.target : null;
   const id = target ? regionAt(target) : null;
+  if (id === 'canvas' && !keyboardNode()) return;
   if (id && target && !target.hasAttribute(REGION_ATTRIBUTE)) last.set(id, target);
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createBoardMerger, type BoardMerge } from '../src/lib/merge-board.ts';
+import { coversWrite, createBoardMerger, type BoardMerge } from '../src/lib/merge-board.ts';
 
 interface Rest {
   script?: string;
@@ -138,6 +138,18 @@ describe('changes inside elements that all versions have', () => {
 describe('elements they put in another order', () => {
   const card = (id: string, words: string, style = ''): string => `<div id="${id}"${style ? ` style="${style}"` : ''}><b>${words}</b></div>`;
 
+  it('retains a single text edit on a reordered sibling in either direction, including line breaks', () => {
+    const list = (a: string, b: string) => '<div>\n<p>' + a + '</p>\n<p>' + b + '</p>\n</div>';
+    const base = list('A', 'B');
+    const edited = list('Edited', 'B');
+    const reordered = list('B', 'A');
+    for (const [left, right] of [[edited, reordered], [reordered, edited]] as const) {
+      assert.deepEqual(edits(base, left, right), { ok: true, source: file(list('B', 'Edited')), contested: true });
+    }
+    assert.deepEqual(edits(base, edited, list('Other', 'B')), { ok: true, source: file(edited), contested: true });
+    assert.deepEqual(edits(base, reordered, list('X', 'Y')), { ok: true, source: file(reordered), contested: true });
+  });
+
   it('takes my change along to where its element went', () => {
     const base = `<section>${card('a', 'One')}${card('b', 'Two')}${card('c', 'Three')}</section>`;
     const mine = `<section>${card('a', 'One', 'color: red')}${card('b', 'Two')}${card('c', 'Three')}</section>`;
@@ -263,6 +275,22 @@ describe('the parts of a file', () => {
     assert.deepEqual(both, { ok: true, source: file(t, props({ a: 2 })), contested: true });
   });
 
+  it('fits a new default into the latest control in its current key order', () => {
+    const prop = { editor: 'range', default: 4, label: 'Offset', min: 0, max: 10, step: 1, unit: 'px', tsType: 'number' };
+    const a = { editor: 'text', default: 'Label' };
+    const board = (data: object, body = 'Left') => file('<p>' + body + '</p>', { props: JSON.stringify(data) });
+    const base = board({ x: prop, a });
+    const mine = board({ x: { ...prop, default: 8 }, a });
+    const incoming = { ...prop, label: 'Gap', description: 'Between rows' };
+    assert.deepEqual(merge(base, mine, board({ a, x: incoming }, 'Middle')), {
+      ok: true, contested: false, source: board({ a, x: { ...incoming, default: 8 } }, 'Middle'),
+    });
+    for (const [key, next] of Object.entries({ editor: 'color', min: 3, max: 9, unit: 'pt', step: 5, options: [0], tsType: 'string' })) {
+      assert.deepEqual(merge(base, mine, board({ x: { ...incoming, [key]: next } })), REFUSED, key);
+    }
+    assert.deepEqual(merge(base, mine, board({ a })), REFUSED);
+  });
+
   it('refuses a script or a page head both rewrote, settings it can’t read and a file with no template', () => {
     const t = '<p>x</p>';
     assert.deepEqual(merge(file(t, { script: 'a' }), file(t, { script: 'b' }), file(t, { script: 'c' })), REFUSED);
@@ -275,5 +303,40 @@ describe('the parts of a file', () => {
     assert.deepEqual(merge('A', 'A', 'C'), { ok: true, source: 'C', contested: false });
     assert.deepEqual(merge('A', 'B', 'A'), { ok: true, source: 'B', contested: false });
     assert.deepEqual(merge('A', 'B', 'B'), { ok: true, source: 'B', contested: false });
+  });
+});
+
+describe('edits while a save is in flight', () => {
+  const card = (name: string, count = 0, extra = '', checked = false) => file(
+    `<div><h2>${name}</h2>${extra}<span>Details</span></div>`,
+    { props: JSON.stringify({ count: { editor: 'number', default: count }, checked: { default: checked } }) },
+  );
+  const base = card('Oak');
+  const remote = card('Oak', 0, '', true).replace('Details', 'Read more');
+
+  it('distinguishes a later edit from restoring a single saved field', () => {
+    const sent = card('Ash', 3);
+    assert.equal(coversWrite(base, sent, card('Birch', 4), remote), true);
+    assert.equal(coversWrite(base, sent, card('Oak', 4), remote), false);
+    assert.equal(coversWrite(base, sent, card('Birch', 0), remote), false);
+    assert.equal(coversWrite(base, sent, card('Birch', 0), base), false);
+    assert.equal(coversWrite(base, sent, card('Ash', 3, '', true), remote), true);
+  });
+
+  it('takes the position of new floating artwork into account', () => {
+    const ink = '<svg style="position:absolute"><path d="M1 1"/></svg>';
+    const sent = card('Oak', 0, ink);
+    assert.equal(coversWrite(base, sent, sent, remote), true);
+    assert.equal(coversWrite(base, sent, sent, card('Oak', 0, '<svg width="24"></svg>')), false);
+    const label = card('Oak', 0, '<div style="position:absolute">Label</div>');
+    assert.equal(coversWrite(base, label, label, remote), true);
+    assert.equal(coversWrite(base, label, label, card('Oak', 0, '<b>New</b>')), false);
+  });
+
+  it('requires a removal to survive and rejects incomplete files', () => {
+    const cut = base.replace('<span>Details</span>', '');
+    assert.equal(coversWrite(base, cut, cut, remote), true);
+    assert.equal(coversWrite(base, cut, base, remote), false);
+    assert.equal(coversWrite(base, cut, '<x-dc><span', remote), false);
   });
 });

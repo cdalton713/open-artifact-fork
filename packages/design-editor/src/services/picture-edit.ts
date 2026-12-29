@@ -9,6 +9,7 @@
  * which asked, then cuts the picture along it and removes the attribute.
  */
 
+import { settle } from './sync.ts';
 import { uiText } from '../i18n/locale.ts';
 import { attributeValue, elementPath, resolveElement, styleMap, walkElements, type HtmlElement } from '@openartifactsai/dc';
 import { fenceUntrusted } from '@openartifactsai/runtime';
@@ -246,6 +247,7 @@ async function uploadKept(pictures: Working, name: string): Promise<string> {
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error(uiText('The picture could not be encoded.'));
   const record = await assets.upload(new File([blob], name, { type: 'image/png' }), { name });
+  await settle();
   return record.url;
 }
 

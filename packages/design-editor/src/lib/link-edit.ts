@@ -1,5 +1,5 @@
 import { uiText } from '../i18n/locale.ts';
-import { attributeValue, type HtmlElement } from '@openartifactsai/dc';
+import { applySplices, attributeValue, formatAttribute, parseTemplate, type HtmlElement, type Splice } from '@openartifactsai/dc';
 
 const DIRECT_MEDIA = new Set(['img', 'picture', 'svg', 'video', 'canvas', 'audio']);
 const CONTROLS = new Set(['a', 'button', 'label', 'input', 'select', 'textarea', 'iframe', 'x-import']);
@@ -28,4 +28,34 @@ export function linkBlock(element: HtmlElement, whole = false): string | null {
 export function attributeBlock(element: HtmlElement, name: string): string | null {
   if (name === 'srcdoc') return uiText('This embedded page\u2019s HTML can\u2019t be edited here. Ask the agent to change it.');
   return name === 'href' && element.tag === 'a' ? linkBlock(element) : null;
+}
+
+interface LinkContent {
+  html: string;
+  change?: { anchor: HtmlElement; href: string };
+}
+
+/** HTML copied into an existing link can include another link, which HTML cannot nest. */
+export function insideLink(element: HtmlElement, html: string): LinkContent {
+  if (!html.toLowerCase().includes('<a')) return { html };
+  let anchor: HtmlElement | null = element;
+  while (anchor && anchor.tag !== 'a') anchor = anchor.parent;
+  if (!anchor) return { html };
+  const edits: Splice[] = [];
+  let change: LinkContent['change'];
+  const writable = !linkBlock(anchor);
+  for (const inner of parseTemplate(html).elements) {
+    if (inner.tag !== 'a') continue;
+    const address = attributeValue(inner, 'href');
+    if (writable && address && URL.canParse(address) && /^https?:\/\//i.test(address) && !/[\s<>]/.test(address) && !address.includes('{{')) {
+      change = { anchor, href: address };
+    }
+    const style = attributeValue(inner, 'style');
+    const styled = inner.attrs.some(attr => !['href', 'target', 'rel'].includes(attr.name.toLowerCase()));
+    edits.push(
+      { start: inner.start, end: inner.openEnd, text: styled ? `<span ${formatAttribute('style', style ?? '')}>` : '' },
+      { start: inner.closeStart, end: inner.end, text: styled ? '</span>' : '' },
+    );
+  }
+  return { html: applySplices(html, edits), ...(change ? { change } : {}) };
 }

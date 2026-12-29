@@ -21,8 +21,10 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { inlineTags as INLINE_TAGS, lineSeparatesWords } from './word-spacing.ts';
 import { VOID_ELEMENTS, attributeValue, type HtmlAttribute, type HtmlElement, type HtmlNode } from './html.ts';
 import { evaluateHole, holeText, interpolate, parseHole, splitHoles, wholeHole, type Scope } from './holes.ts';
+import { previewRepetitions } from './preview.ts';
 import { fillStylesheet } from './stylesheet.ts';
 import { camelCase, kebabCase, parseStyle, toReactStyle } from './style.ts';
 import { STATE_STYLE_ATTRIBUTE, stateOfAttribute, stateStyleSheet, type StateStyle } from './pseudo-style.ts';
@@ -160,7 +162,6 @@ const NAMING_ROLES = new Set([
   'button', 'link', 'heading', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'treeitem',
   'checkbox', 'radio', 'switch', 'tooltip', 'gridcell', 'columnheader', 'rowheader',
 ]);
-const INLINE_TAGS = new Set('a abbr b bdi bdo br cite code del dfn em i ins kbd mark q s samp small span strike strong sub sup u var wbr'.split(' '));
 
 function roleTokens(role: unknown): string[] {
   return typeof role === 'string' ? role.toLowerCase().split(/\s+/).filter(Boolean) : [];
@@ -573,9 +574,10 @@ function renderNodes(
           return;
         }
         if (inPre) return;
-        // Formatting whitespace: one space between inline siblings, nothing at the edges.
-        const atEdge = index === 0 || index === nodes.length - 1;
-        if (!atEdge && !(parent && NO_TEXT_PARENTS.has(parent.tag)) && node.value.length > 0) out.push(' ');
+        if (parent && NO_TEXT_PARENTS.has(parent.tag)) return;
+        if (node.value.includes(' ')) {
+          if (index > 0 && index + 1 < nodes.length) out.push(node.value);
+        } else if (lineSeparatesWords(model, nodes, index, parent)) out.push('\t\n');
         return;
       }
       out.push(...renderText(node.value, scopes, index, parent, host.streaming));
@@ -647,8 +649,7 @@ function renderElement(
       const as = attributeValue(element, 'as') || 'item';
       let items: unknown[] | null = Array.isArray(list) ? list : null;
       if (!items && host.streaming) {
-        const count = Number(attributeValue(element, 'hint-placeholder-count') ?? 0);
-        items = Number.isFinite(count) && count > 0 ? Array.from({ length: Math.min(count, 50) }, () => undefined) : [];
+        items = Array.from({ length: previewRepetitions(element) }, () => undefined);
       }
       return listFragment(
         { key },

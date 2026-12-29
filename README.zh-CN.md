@@ -48,7 +48,7 @@ Sheets 帮你写公式），用的是你选定并允许的来源：你自己的 
 | 类型 | 你得到什么 | 标识文件 | 导出格式 | 指南 |
 |---|---|---|---|---|
 | **Slides** | 演示文稿支持自定义画幅，导入 PowerPoint 和 PDF 时可中断后继续，还提供幻灯片栏、总览、演讲者备注、逐项动画、转场、演示模式、可编辑图表、布局检查和多边形相框 | `project/deck.json` | PDF、PPTX、HTML、PNG | [指南](docs/types/slides.zh-CN.md) · [SKILL](artifact-types/slides/SKILL.md) |
-| **Design** | 由实时 `.dc.html` 画板组成的无限画布：界面、组件、可点击原型、便签、多页面 | `project/canvas.json` | PNG、JPEG、PDF、HTML | [指南](docs/types/design.zh-CN.md) · [SKILL](artifact-types/design/SKILL.md) |
+| **Design** | 由实时 `.dc.html` 画板组成的无限画布：界面、组件、可点击原型、便签、多页面 | `project/canvas.json` | PNG、JPEG（画板或单个元素）、PDF、HTML（单文件或 ZIP） | [指南](docs/types/design.zh-CN.md) · [SKILL](artifact-types/design/SKILL.md) |
 | **Design System** | 可搜索的品牌手册，含主题令牌、对比度检查、字体、独立 HTML 页面、组件预览和素材。Design、Slides、Data 和 Motion 均可安装副本 | `project/design-system.json` | 整个文件夹（.zip） | [指南](docs/types/design-system.zh-CN.md) · [SKILL](artifact-types/design-system/SKILL.md) |
 | **Whiteboard** | 多人共享的无限白板：便利贴、形状、箭头、手绘、图片、表格、嵌入网页、实时光标、计时器 | `db/board/meta.json` | PNG、GIF、MP4 | [指南](docs/types/whiteboard.zh-CN.md) · [SKILL](artifact-types/whiteboard/SKILL.md) |
 | **Sheets** | 多人共享的电子表格：多工作表单元格、完整公式引擎、数字格式、边框、合并单元格、带筛选的数据表、下拉菜单、复选框、条件格式、冻结与分组行列、基于单元格的图表、CSV 导入、单元格历史、用你自己的模型按一句话写公式、规则和图表 | `sheet/sheet.json` | XLSX、CSV | [指南](docs/types/sheets.zh-CN.md) · [SKILL](artifact-types/sheets/SKILL.md) |

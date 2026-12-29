@@ -28,6 +28,13 @@ export function fontFaceRule(face: AddedFace): string {
   return `@font-face{font-family:"${face.family}";font-style:${face.style};font-weight:${face.weight};font-display:swap;src:${local}url("${face.src}") format("${face.format}")}`;
 }
 
+export function fontRulesFor(
+  faces: readonly AddedFace[],
+  matches: (family: string, style: string, weight: string) => boolean,
+): string[] {
+  return faces.filter(face => matches(face.family, face.style, face.weight)).map(fontFaceRule);
+}
+
 /** A rule this module wrote; null for anything else. */
 export function readFontFaceRule(line: string): AddedFace | null {
   const text = line.trim();
@@ -98,4 +105,26 @@ export function withFontFaces(template: string, rules: readonly string[]): strin
   }
   const tail = /\s*$/.exec(template)!.index;
   return `${template.slice(0, tail)}\n<helmet><style>\n${lines}</style></helmet>${template.slice(tail)}`;
+}
+
+/** The font menu reads the aggregate list and any family files in this directory. */
+export const FONT_DIRECTORY = 'added-fonts/';
+
+export async function familyFile(family: string, present: ReadonlySet<string>): Promise<string> {
+  const name = family.toLowerCase();
+  const letters = [...encodeURIComponent(name)].filter(ch => /[a-z0-9-]/i.test(ch));
+  const old = (letters.join('') + '-font').slice(-120).replace(/^-+/, '') + '.css';
+  if (present.has(old)) return old;
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(name)));
+  return Array.from(bytes.subarray(0, 8), byte => byte.toString(16).padStart(2, '0')).join('') + '.css';
+}
+
+/** An import only rewrites families it touched. Keep any previously imported weights. */
+export async function changedFamilies(faces: readonly AddedFace[], added: readonly AddedFace[], present: ReadonlySet<string>): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  for (const family of addedFamilies(added)) {
+    const name = await familyFile(family, present);
+    files.set(name, writeAddedFonts(facesOf(faces, family)));
+  }
+  return files;
 }

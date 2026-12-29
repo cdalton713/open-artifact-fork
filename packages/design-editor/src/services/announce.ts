@@ -11,7 +11,8 @@ import { boardsOnPage, isLockedObject, type Canvas, type CanvasNote } from '@ope
 import { useDocument } from '../state/document.ts';
 import { useView, type Selection } from '../state/view.ts';
 import { templateOf } from './agent.ts';
-import { describeElement } from '../lib/outline.ts';
+import { shortLabel } from '../lib/character-limit.ts';
+import { describeElement, detailOf } from '../lib/outline.ts';
 import { noteName } from '../lib/comment-anchors.ts';
 import { sectionHolds, sectionSelectedSentence } from '../lib/section-holds.ts';
 import { selectionCounts, selectionSummary } from '../lib/selection.ts';
@@ -45,13 +46,13 @@ export function describeSelection(selection: Selection): string {
   }
   if (selection.kind === 'mixed') return uiFormat`${selectionSummary(selectionCounts(selection), 'in')} selected`;
   const source = useDocument.getState().boards[selection.board]?.source;
-  if (selection.items.length !== 1 || !source) return uiFormat`${selection.items.length} elements selected in ${boardTitle(selection.board)}`;
-  const item = selection.items[0]!;
-  const element = resolveElement(templateOf(source), item.tid, item.path);
-  if (element?.tag === 'table') return uiText('Whole table selected');
-  if (element?.tag === 'img') return uiText('An image selected');
-  const name = element ? describeElement(element).name : uiText('Element');
-  return uiFormat`${name} selected in ${boardTitle(selection.board)}`;
+  const title = boardTitle(selection.board);
+  if (selection.items.length > 1) return uiFormat`${selection.items.length} layers selected in artboard \u201c${title}\u201d`;
+  const item = selection.items[0];
+  const element = source && item ? resolveElement(templateOf(source), item.tid, item.path) : null;
+  if (!element) return uiFormat`1 layer selected in artboard \u201c${title}\u201d`;
+  const name = [describeElement(element).name, detailOf(element)].filter(Boolean).join(', ');
+  return uiFormat`${name} selected in artboard \u201c${shortLabel(title, 56)}\u201d`;
 }
 
 const COUNTED = [

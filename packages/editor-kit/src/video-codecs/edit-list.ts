@@ -158,7 +158,7 @@ export function framePlace(parts: readonly PlayedPart[], start: number, end: num
 /** Moves a frame to when it is played; null for one that is not, telling `skipped`. */
 export const placeFrame =
   (parts: readonly PlayedPart[], fps: number | undefined, skipped: () => void) =>
-  (frame: VideoSample): VideoSample | null => {
+  <F extends Pick<VideoSample, 'timestamp' | 'duration' | 'setTimestamp' | 'setDuration'>>(frame: F): F | null => {
     const place = framePlace(parts, frame.timestamp, frame.timestamp + frame.duration, fps);
     if (!place) {
       skipped();

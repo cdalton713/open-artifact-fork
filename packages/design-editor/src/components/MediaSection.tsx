@@ -26,6 +26,7 @@ import { previewVideo, renderedVideo } from '../services/video-play.ts';
 import { VideoTime } from './VideoTime.tsx';
 import { imageFile } from '../services/image-file.ts';
 import { session } from '../services/session.ts';
+import { settle } from '../services/sync.ts';
 import { announce } from '../services/announce.ts';
 import { PButton, PIconButton, PNote, PRow, PSection, PSelect } from './fields.tsx';
 import type { ElementContext } from './PropertiesPanel.tsx';
@@ -66,6 +67,7 @@ export function MediaSection({ ctx, readOnly }: { ctx: ElementContext; readOnly:
     try {
       const prepared = video ? picked : (await imageFile(picked)).file;
       const record = await assets.upload(prepared, { name: prepared.name });
+      await settle();
       const source = useDocument.getState().boards[ctx.board]?.source;
       const model = source ? templateOf(source) : null;
       const now = model ? relocateMedia(model, before) : null;

@@ -1,3 +1,4 @@
+import { afterParagraph, type TextDestination } from './insert-place.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { unopenableFormat, unopenableNotice } from '../lib/host-paste.ts';
 import { escapeAttribute } from '@openartifactsai/dc';
@@ -5,7 +6,8 @@ import { toast } from '@openartifactsai/ui';
 import { roomForNotes } from '../lib/canvas-room.ts';
 import { canAddNotes } from './canvas-room.ts';
 import { imageFile } from './image-file.ts';
-import { addNote, edit } from './commands.ts';
+import { useView } from '../state/view.ts';
+import { edit } from './commands.ts';
 import { useDocument } from '../state/document.ts';
 import { session } from './session.ts';
 import { isLockedObject } from '@openartifactsai/design-core';
@@ -18,12 +20,28 @@ import { useVideoUploads } from './videos.ts';
 const PREVIEWS = 6;
 const STEP = 24;
 
+function pictureFileName(type: string): string {
+  const ext = type === 'image/jpeg' ? 'jpg' : type === 'image/svg+xml' ? 'svg' : type.split('/')[1]?.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const name = crypto.randomUUID?.().split('-').join('').substring(0, 16)
+    ?? Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+  return `${name}.${ext || 'png'}`;
+}
+
 const couldNotAdd = (error: unknown): void => {
   toast.add({ title: uiText('Couldn\u2019t add the image.'), description: error instanceof Error ? error.message : String(error) });
 };
 
+const descriptions = new WeakMap<File, string>();
+
+/** Hold the clipboard description on the original file, even if encoding creates a new file. */
+export function describeImage(file: File, description: string | undefined): File {
+  if (description) descriptions.set(file, description);
+  else descriptions.delete(file);
+  return file;
+}
+
 /** Uploads dropped or pasted images and places them on the canvas or inside the target artboard. */
-export async function placeImages(files: readonly File[], at: { x: number; y: number }, board?: string): Promise<void> {
+export async function placeImages(files: readonly File[], at: { x: number; y: number }, board?: string, paragraph?: TextDestination): Promise<void> {
   const { assets } = session();
   if (!assets) {
     toast.add({ title: uiText('Images cannot be added here'), description: uiText('This host does not accept uploads.') });
@@ -55,7 +73,7 @@ export async function placeImages(files: readonly File[], at: { x: number; y: nu
   const read = await Promise.all(
     images.slice(0, allowed).map((file) =>
       inMediaQueue(() => imageFile(file)).then(
-        (image) => ({ name: file.name, ...image }),
+        (image) => ({ alt: descriptions.get(file), ...image }),
         (error: unknown) => {
           couldNotAdd(error);
           return null;
@@ -65,6 +83,8 @@ export async function placeImages(files: readonly File[], at: { x: number; y: nu
   );
   const entry = board ? useDocument.getState().canvas.boards[board] : undefined;
   const stamp = Date.now();
+  const view = useView.getState();
+  const page = canvas.pages.length > 1 && view.page !== canvas.pages[0]?.id ? view.page : null;
   const pending = read.flatMap((image, index) => {
     if (!image) return [];
     let w: number, h: number, x: number, y: number;
@@ -78,19 +98,24 @@ export async function placeImages(files: readonly File[], at: { x: number; y: nu
       x = at.x + index * STEP;
       y = at.y + index * STEP;
     }
-    const box = { id: `upload-${stamp}-${index}`, x: x + (entry?.x ?? 0), y: y + (entry?.y ?? 0), w, h, ...(index < PREVIEWS ? { preview: URL.createObjectURL(image.file) } : {}) };
+    const id = board ? `upload-${stamp}-${index}` : useDocument.getState().reserveUpload(uiText('New image'));
+    const box = { id, x: x + (entry?.x ?? 0), y: y + (entry?.y ?? 0), w, h, ...(index < PREVIEWS ? { preview: URL.createObjectURL(image.file) } : {}) };
     return [{ ...image, box, place: { x, y } }];
   });
   useVideoUploads.setState({ boxes: [...useVideoUploads.getState().boxes, ...pending.map((image) => image.box)] });
+  const active = new Set(pending.map(image => image.box.id));
   const finished = (box: { id: string; preview?: string }): void => {
+    if (!active.delete(box.id)) return;
+    if (!board) useDocument.getState().finishUpload(box.id, null);
     useVideoUploads.setState({ boxes: useVideoUploads.getState().boxes.filter((other) => other.id !== box.id) });
     if (box.preview) URL.revokeObjectURL(box.preview);
   };
 
+  const siblings: string[] = [];
   try {
-    for (const { name, file, box, place } of pending) {
+    for (const { alt, file, box, place } of pending) {
       try {
-        const record = await assets.upload(file, { name: file.name });
+        const record = await assets.upload(file, { name: pictureFileName(file.type) });
         const doc = useDocument.getState();
         if (doc.readOnly) return;
         const target = board && doc.canvas.boards[board];
@@ -99,10 +124,19 @@ export async function placeImages(files: readonly File[], at: { x: number; y: nu
           return;
         }
         if (board) {
-          const html = `<img src="${escapeAttribute(record.url)}" alt="${escapeAttribute(name)}" style="position:absolute;left:${place.x}px;top:${place.y}px;width:${box.w}px;height:${box.h}px;object-fit:contain">`;
-          edit(board, { kind: 'insert', target: null, position: 'last-child', html }, { selectCreated: true });
+          const position = paragraph ? '' : `position:absolute;left:${place.x}px;top:${place.y}px;`;
+          const label = alt ? ` alt="${escapeAttribute(alt)}"` : '';
+          const html = `<img src="${escapeAttribute(record.url)}"${label} style="${position}width:${box.w}px;height:${box.h}px;object-fit:contain">`;
+          if (paragraph) siblings.push(html);
+          else edit(board, { kind: 'insert', target: null, position: 'last-child', html }, { selectCreated: true });
         } else {
-          addNote('image', place, { src: record.url, alt: name, w: box.w, h: box.h });
+          const result = doc.finishUpload(box.id, {
+            kind: 'image', x: Math.round(place.x), y: Math.round(place.y), text: '',
+            src: record.url, ...(alt ? { alt } : {}), w: box.w, h: box.h, ...(page ? { page } : {}),
+          });
+          if (result === 'placed' && useView.getState().page === view.page) {
+            view.select({ kind: 'objects', boards: [], notes: [box.id] });
+          }
         }
       } catch (error) {
         couldNotAdd(error);
@@ -110,7 +144,13 @@ export async function placeImages(files: readonly File[], at: { x: number; y: nu
         finished(box);
       }
     }
+    if (paragraph && siblings.length) {
+      const html = siblings.join('\n');
+      const where = afterParagraph(paragraph, html);
+      if (where) edit(paragraph.board, { kind: 'insert', ...where, html }, { selectCreated: true });
+      else toast.add({ title: uiText('The artboard changed while the image uploaded. Add the image again.') });
+    }
   } finally {
-    pending.forEach((image) => finished(image.box));
+    for (const { box } of pending) finished(box);
   }
 }

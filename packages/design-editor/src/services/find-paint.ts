@@ -1,4 +1,5 @@
 import { paintFindRanges } from '@openartifactsai/editor-kit';
+import { showHiddenMatches } from './selectable-matches.ts';
 import { FIND_LIMIT, type FindMatch } from '../lib/find.ts';
 import type { DisplayRun } from '../lib/find-source.ts';
 import { continuesLine, searchText, spaceMode, WordLine, wordPositions, type SpaceMode } from '../lib/find-text.ts';
@@ -110,5 +111,6 @@ export function paintWords(
     }
   }
   paintFindRanges(doc, normal, strong);
+  showHiddenMatches(doc, normal, strong);
   return strong[0];
 }

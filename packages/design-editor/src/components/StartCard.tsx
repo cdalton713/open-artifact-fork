@@ -1,5 +1,7 @@
 import { uiText } from '../i18n/locale.ts';
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
+import { starterTips } from '../lib/starter-tips.ts';
+import { session } from '../services/session.ts';
 import { moveAmongCards } from '@openartifactsai/editor-kit';
 import { Card } from '@openartifactsai/editor-kit/react';
 import { PLAIN_CARD, PLAIN_PAINT, START_HEADING, START_LINE, START_SYSTEM_LINE, starterLabel, starterSizes, systemPaint, type StarterPaint, type StarterSize } from '../lib/starter.ts';
@@ -51,6 +53,19 @@ function cardName(title: string): string {
 
 const CARD_CLASS =
   'flex w-[84px] flex-col items-center gap-1.5 rounded-[8px] px-1 pt-2 pb-1.5 text-[12px] hover:bg-chrome-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-chrome-focus';
+
+/** Progress stays available to the screen reader while the visual hint changes. */
+export function StarterHint() {
+  const { canEdit, viewer } = session();
+  const [tips] = useState(() => starterTips(matchMedia('(pointer: coarse)').matches, canEdit, viewer.role !== 'owner'));
+  const [step, setStep] = useState(-1);
+  useEffect(() => {
+    if (step >= tips.length) return;
+    const timer = setTimeout(() => setStep(step + 1), step < 0 ? 8000 : 5000);
+    return () => clearTimeout(timer);
+  }, [step, tips]);
+  return tips[step] ? <span aria-hidden="true" data-creation-tip="">{tips[step]}</span> : null;
+}
 
 /** On an empty canvas the viewer can edit: pick a size for the first artboard, or a design system for it. */
 export function StartCard(): ReactElement {

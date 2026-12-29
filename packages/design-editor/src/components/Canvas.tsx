@@ -19,6 +19,7 @@
  * template element under the pointer.
  */
 
+import { DragRelease } from '../services/drag-release.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { contains, elementPath, isTextEditable, resolveElement } from '@openartifactsai/dc';
@@ -40,16 +41,17 @@ import {
 } from '@openartifactsai/design-core';
 import { imageLook, shapeLook } from '../lib/note-look.ts';
 import { SpacingMarks } from './SpacingMarks.tsx';
-import { StartCard } from './StartCard.tsx';
+import { Loader2 } from 'lucide-react';
+import { StartCard, StarterHint } from './StartCard.tsx';
 import { cn, toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { NO_SELECTION, toWorld, useView, type Camera, type ElementSelection, type ViewState } from '../state/view.ts';
 import { commitTextEdit } from '../services/text-commit.ts';
-import { boardApi } from '../services/frames.ts';
+import { boardApi, frameOf } from '../services/frames.ts';
 import { addBoard, addNote, copyMixed, copyObjects, copySelectedElements, edit, moveMixed, moveObjects, moveSelectedElements, resizeObject, selectionIsPositioned, selectionPinnedAxes, startTextEdit, editTextAt, type ResizeTarget } from '../services/commands.ts';
 import { combineSelection, flowDropAt, freezeInherited, marqueeCandidates, marqueeHits, rootAddress, templateRoot, type FlowDrop, type MarqueeCandidate } from '../services/gestures.ts';
 import { pickDepth, type PickMode } from '../lib/pick-depth.ts';
-import { staysTap, TOUCH_TAP_SLOP } from '../lib/touch.ts';
+import { previewScale, rejectContact, staysTap, TOUCH_TAP_SLOP } from '../lib/touch.ts';
 import { resizeRect, type Handle } from '../lib/resize-rect.ts';
 import { dragKeepsRatio, shapeRatioLocked } from '../lib/keep-ratio.ts';
 import { drawSpan, drawStart, drewShape, hoverGuides, snapTargets, spanBox, type DrawStart, type DrawTool, type SnapTargets } from '../lib/draw-snap.ts';
@@ -393,8 +395,8 @@ function engineTakes(event: ReactPointerEvent, hit: Hit, world: { x: number; y: 
   if (hit.kind === 'note') return hit.note !== view.noteEdit && useDocument.getState().canvas.notes[hit.note]?.kind !== 'section';
   if (hit.kind !== 'board') return true;
   const deep = event.metaKey || event.ctrlKey;
-  // A piece is picked up like a note; ⌘ reaches into it.
-  if ((selectedObjects(view).boards.includes(hit.board) || isFragmentBoard(hit.board)) && !deep) return true;
+  // A loose piece is picked up as a whole, including a modified click.
+  if (isFragmentBoard(hit.board) || (!deep && selectedObjects(view).boards.includes(hit.board))) return true;
   return !pickElement(hit.board, world, deep ? 'deep' : 'plain');
 }
 
@@ -504,13 +506,16 @@ function sameElement(a: ElementSelection, b: ElementSelection): boolean {
   return a.tid === b.tid && a.instance === b.instance;
 }
 
-/** Whether the element's text is written in the template (so it can be edited in place). */
-function textEditable(path: string, item: ElementSelection): boolean {
+/** Opens the selected instance for editing if its words are written in the template. */
+function editPressedWords(path: string, item: ElementSelection): boolean {
   const doc = useDocument.getState();
   const source = doc.boards[path]?.source;
   if (!source || doc.readOnly) return false;
   const element = resolveElement(templateOf(source), item.tid, item.path);
-  return Boolean(element && isTextEditable(element));
+  if (!element || !isTextEditable(element)) return false;
+  const inList = element.tag === 'li' || element.parent?.tag === 'li';
+  startTextEdit(path, item, inList ? 'end' : 'all');
+  return true;
 }
 
 function rectInside(inner: { x: number; y: number; width: number; height: number }, outer: { x: number; y: number; width: number; height: number }): boolean {
@@ -545,6 +550,11 @@ export function Canvas() {
   /** Who draws the canvas: the engine, or the DOM (`?open_artifacts_engine=off`, or the engine could not start). */
   const [renderer, setRenderer] = useState<'engine' | 'dom'>(engineEnabled ? 'engine' : 'dom');
   const drag = useRef<Drag | null>(null);
+  const stroke = useRef<{ id: number; pen: boolean; point: Offset } | null>(null);
+  const penLiftedAt = useRef<number | null>(null);
+  const ignored = useRef(new Set<number>());
+  const release = useRef<DragRelease | null>(null);
+  useEffect(() => () => release.current?.dispose(), []);
   const fingers = useRef(new Map<number, { x: number; y: number }>());
   const touchTap = useRef<{ hit: Hit; target: HTMLElement; x: number; y: number } | null>(null);
   /** The element last pressed: pointer capture retargets the later click events to the root. */
@@ -675,6 +685,11 @@ export function Canvas() {
     const element = root.current;
     if (!element) return;
     const onWheel = (event: WheelEvent): void => {
+      if (stroke.current?.pen) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (!event.ctrlKey && !event.metaKey) {
         const sticky = (event.target as Element)?.closest<HTMLElement>('[data-sticky-scroll]');
         if (sticky && sticky.scrollHeight > sticky.clientHeight) return;
@@ -708,7 +723,7 @@ export function Canvas() {
     const area = surface?.parentElement;
     if (!surface || !area) return;
     return watchCanvasPinches(area, surface, {
-      enabled: () => useHistory.getState().previewing === null && !fingers.current.size,
+      enabled: () => useHistory.getState().previewing === null && !fingers.current.size && !stroke.current?.pen,
       wheel(event) {
         frameTouched();
         input.wheel(event, event.clientX, event.clientY);
@@ -737,6 +752,16 @@ export function Canvas() {
     const point = local(event);
     return toWorld(liveCamera(), point.x, point.y);
   };
+  const penPoint = (event: ReactPointerEvent, board: string, fallback: Offset): Offset => {
+    const entry = useDocument.getState().canvas.boards[board];
+    const frame = frameOf(board);
+    if (!entry || !frame) return fallback;
+    const rect = frame.getBoundingClientRect();
+    if (!rect.width || !rect.height) return fallback;
+    const scale = previewScale(rect.height, frame.offsetHeight);
+    return { x: entry.x + (event.clientX - rect.left) / scale, y: entry.y + (event.clientY - rect.top) / scale };
+  };
+
   /** What is under the pointer: the engine's hit test on its canvas, DOM markers elsewhere. */
   const hitOf = (target: EventTarget, event: { clientX: number; clientY: number }): Hit => {
     const engine = activeEngine();
@@ -761,7 +786,7 @@ export function Canvas() {
   const selectForMenu = (event: ReactPointerEvent<HTMLDivElement>, hit: Hit): void => {
     const view = useView.getState();
     const { selection } = view;
-    setMenuPoint(null);
+    setMenuPoint(null, hit.kind === 'title' ? hit.board : null);
     menuOff.current = spansBoards(selection) && (hit.kind === 'empty' || (hit.kind === 'title' && !selectedBoardsOf(selection).includes(hit.board)));
     if (menuOff.current) return;
     if (hit.kind === 'note' || hit.kind === 'title') {
@@ -800,10 +825,37 @@ export function Canvas() {
   // Both renderers share touch navigation. Delay selection until release so a
   // swipe or a second finger cannot start moving the element under the hand.
   const startTouch = (event: ReactPointerEvent<HTMLDivElement>): boolean => {
-    if (event.pointerType !== 'touch') return false;
+    const isPen = event.pointerType === 'pen';
+    if (event.pointerType !== 'touch' && !isPen) return false;
     const target = event.target as HTMLElement;
     const view = useView.getState();
     const point = local(event);
+    const active = stroke.current;
+    const elapsed = penLiftedAt.current === null ? null : performance.now() - penLiftedAt.current;
+    const block = () => {
+      ignored.current.add(event.pointerId);
+      event.stopPropagation();
+      return true;
+    };
+    ignored.current.delete(event.pointerId);
+    if (!isPen && rejectContact(Boolean(active?.pen), elapsed, event.width, event.height)) return block();
+    if (view.tool === 'pen' && !view.spacePan && !event.button &&
+        !target.closest('button,input,textarea,select,[contenteditable="true"]')) {
+      if (active) {
+        if (active.pen) return block();
+        cancelDrag();
+        stroke.current = null;
+        fingers.current.set(active.id, active.point);
+      }
+      if (isPen || !fingers.current.size) {
+        if (!event.isPrimary) return block();
+        for (const id of fingers.current.keys()) ignored.current.add(id);
+        fingers.current.clear();
+        stroke.current = { id: event.pointerId, point, pen: isPen };
+        return false;
+      }
+    }
+    if (isPen) return false;
     const hit = hitOf(target, event);
     if (!fingers.current.size) {
       if (view.tool !== 'select' && view.tool !== 'hand') return false;
@@ -823,12 +875,18 @@ export function Canvas() {
       touchTap.current = { hit, target, ...point };
     } else touchTap.current = null;
     fingers.current.set(event.pointerId, point);
-    event.currentTarget.setPointerCapture(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A canceled pointer may already have disappeared.
+    }
     event.stopPropagation();
     return true;
   };
 
   const moveTouch = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (ignored.current.has(event.pointerId)) return event.stopPropagation();
+    if (stroke.current?.id === event.pointerId) stroke.current.point = local(event);
     const points = fingers.current;
     const previous = points.get(event.pointerId);
     if (!previous) return;
@@ -854,6 +912,16 @@ export function Canvas() {
   };
 
   const endTouch = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (ignored.current.delete(event.pointerId)) return event.stopPropagation();
+    if (stroke.current?.id === event.pointerId) {
+      if (stroke.current.pen) penLiftedAt.current = performance.now();
+      stroke.current = null;
+      if (event.type !== 'pointerup') {
+        cancelDrag();
+        event.stopPropagation();
+      }
+      return;
+    }
     if (!fingers.current.delete(event.pointerId)) return;
     event.stopPropagation();
     const tap = touchTap.current;
@@ -951,6 +1019,13 @@ export function Canvas() {
 
   /** Starts what a press does here, given what it landed on. */
   const begin = (event: ReactPointerEvent<HTMLDivElement>, hit: Hit): void => {
+    startDrag(event, hit);
+    if (!drag.current) return;
+    release.current?.dispose();
+    release.current = new DragRelease(event.nativeEvent, finishDrag);
+  };
+
+  const startDrag = (event: ReactPointerEvent<HTMLDivElement>, hit: Hit): void => {
     useView.getState().setHoverObject(null);
     if (event.button === 2) {
       if (!commitTextEdit()) return;
@@ -962,7 +1037,7 @@ export function Canvas() {
     pressed.current = event.target as HTMLElement;
     const point = local(event);
     const camera = liveCamera();
-    const world = toWorld(camera, point.x, point.y);
+    let world = toWorld(camera, point.x, point.y);
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -983,6 +1058,7 @@ export function Canvas() {
       const into = drawBoardOf(hit, view.tool);
       if (into) {
         const place = placeOf(view.tool);
+        if (place === 'pen') world = penPoint(event, into, world);
         // Snapping to its boxes, except for text, the Pencil, and inside the artboard being edited.
         const snaps = place !== 'text' && place !== 'pen' && !editingInside(into);
         const targets = snaps ? boardDrawTargets(into) : { xs: [], ys: [] };
@@ -1110,8 +1186,8 @@ export function Canvas() {
       const deep = event.metaKey || event.ctrlKey;
       // A selected artboard, or a piece, moves as a whole; otherwise a click selects inside it.
       // A reader's shift-click takes elements in the artboard worked in only, and any other whole.
-      const whole = objects.boards.includes(path) || isFragmentBoard(path) || (doc.readOnly && event.shiftKey && path !== workingBoard());
-      if (whole && !deep) {
+      const whole = objects.boards.includes(path) || (doc.readOnly && event.shiftKey && path !== workingBoard());
+      if (isFragmentBoard(path) || (whole && !deep)) {
         grab({ board: path });
         return;
       }
@@ -1373,9 +1449,11 @@ export function Canvas() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       const current = drag.current;
-      if (!current) return;
+      if (!current || release.current?.waiting) return;
       if (event.type === 'keydown' && event.key === 'Escape') {
         if (!dragKeys.current.cancel()) return;
+        release.current?.dispose();
+        release.current = null;
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1401,7 +1479,13 @@ export function Canvas() {
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const current = drag.current;
+    if (current && release.current && !release.current.move(event.nativeEvent)) return;
     const view = useView.getState();
+    if (current && event.pointerType === 'mouse' && !event.buttons &&
+        (current.kind === 'marquee' || current.kind === 'move' || current.kind === 'elementMove' || current.kind === 'mixedMove')) {
+      onPointerUp(event);
+      return;
+    }
     if (!current && view.tool === 'path' && pathDraft.current) {
       showPath({ ...pathDraft.current, hover: worldOf(event) });
       return;
@@ -1454,7 +1538,9 @@ export function Canvas() {
     }
     const point = local(event);
     const camera = liveCamera();
-    const world = toWorld(camera, point.x, point.y);
+    const projected = toWorld(camera, point.x, point.y);
+    const world = current.kind === 'create' && current.tool === 'pen' && current.board
+      ? penPoint(event, current.board, projected) : projected;
     const doc = useDocument.getState();
     switch (current.kind) {
       case 'pan':
@@ -1515,9 +1601,14 @@ export function Canvas() {
   };
 
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (release.current) release.current.release(event.nativeEvent);
+    else finishDrag(event.nativeEvent, event.type === 'pointerup');
+  };
+
+  const finishDrag = (event: PointerEvent, update: boolean): void => {
+    release.current = null;
     const current = drag.current;
-    // The keys held at release decide: a last step with them (Alt let go just before is a move).
-    if (current && (current.kind === 'move' || current.kind === 'mixedMove' || current.kind === 'elementMove') && current.moved) dragStep(current, worldOf(event), keysOf(event));
+    if (update && current && (current.kind === 'move' || current.kind === 'mixedMove' || current.kind === 'elementMove') && current.moved) dragStep(current, worldOf(event), keysOf(event));
     drag.current = null;
     lastWorld.current = null;
     if (root.current?.hasPointerCapture(event.pointerId)) root.current.releasePointerCapture(event.pointerId);
@@ -1607,8 +1698,7 @@ export function Canvas() {
       return;
     }
     if (current.kind === 'resizeSet') {
-      // The keys held at release are the ones that count.
-      dragStep(current, worldOf(event), keysOf(event));
+      if (update) dragStep(current, worldOf(event), keysOf(event));
       current.resize.end();
       lastWorld.current = null;
       showGuides([]);
@@ -1725,17 +1815,13 @@ export function Canvas() {
       const plain = pickElement(board, world, deep ? 'deep' : 'click');
       // A path, or a drawing of one: its points.
       if (single && plain && sameElement(plain, single) && startPathEdit(board, single)) return;
-      if (single && plain && sameElement(plain, single) && textEditable(board, single)) {
-        startTextEdit(board, single);
-        return;
-      }
+      if (single && plain && sameElement(plain, single) && editPressedWords(board, single)) return;
       const picked = pickElement(board, world, deep ? 'deep' : 'deeper');
       if (!picked) return;
       if (single && sameElement(picked, single)) {
         // Nothing deeper: edit it when it holds its own text; otherwise the words under the pointer.
         const entry = doc.canvas.boards[board];
-        if (textEditable(board, picked)) startTextEdit(board, picked);
-        else if (entry) editTextAt(board, picked, { x: world.x - entry.x, y: world.y - entry.y });
+        if (!editPressedWords(board, picked) && entry) editTextAt(board, picked, { x: world.x - entry.x, y: world.y - entry.y });
         return;
       }
       view.select({ kind: 'elements', board, items: [picked] });
@@ -1851,7 +1937,13 @@ export function Canvas() {
       {boards.length === 0 && notes.length === 0 ? (
         <div className="pointer-events-none absolute inset-0 z-[3] flex flex-col items-center justify-center gap-3 text-[13px] text-fg-subtle">
           {agentStatus.busy ? (
-            uiFormat`${agentStatus.name} is working\u2026`
+            <>
+              <span role="status" className="flex items-center gap-2">
+                <Loader2 aria-hidden="true" className="block visible size-4 opacity-100 motion-safe:animate-spin" />
+                {uiFormat`${agentStatus.name} is working\u2026`}
+              </span>
+              <StarterHint />
+            </>
           ) : readOnly ? (
             uiText('This page is empty.')
           ) : (
@@ -1951,7 +2043,7 @@ function DomWorld({ boards, notes, draw }: { boards: string[]; notes: string[]; 
               className={cn('absolute overflow-hidden', !entry.frameless && BOARD_PAGE)}
               style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h, borderRadius: boardRadiusCss(entry.radius) }}
             >
-              {snapshot && !(shown && frames[path]?.booted && !rests) ? (
+              {snapshot && !(shown && (frames[path]?.booted || frames[path]?.preview) && !rests) ? (
                 <img data-board-snapshot="" src={snapshot} alt="" draggable={false} className="pointer-events-none absolute left-0 top-0 block select-none" style={{ width: entry.w, height: entry.h }} />
               ) : null}
               {shown ? <BoardFrame path={path} mode={playing === path ? 'play' : 'edit'} onNavigate={playTarget} width={entry.w} height={entry.h} interactive={textEdit?.board === path || playing === path} hideUntilBooted={Boolean(snapshot)} hidden={rests} tabSkips={playing !== path} /> : null}

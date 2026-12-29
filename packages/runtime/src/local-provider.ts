@@ -6,6 +6,7 @@
  * against the page base, and pushed changes arrive over one EventSource.
  */
 
+import { fileText } from './file-text.ts';
 import {
   ArtifactError,
   canEdit,
@@ -396,7 +397,15 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
         } : {}),
         title: async () => (await json<SessionResponse>(API.session)).artifact.title,
         list: async () => (await json<FilesResponse>(API.files)).files,
-        readText: async (path) => new TextDecoder().decode(await readBytes(path)),
+        readText: async (path) => {
+          if (artifact.type !== 'design') return new TextDecoder().decode(await readBytes(path));
+          return fileText(async (init) => {
+            const response = await request(url(API.file, { path }), init);
+            void filesAnswered(response.status);
+            if (!response.ok) throw await toError(response);
+            return response;
+          });
+        },
         readBytes: (path) => readBytes(path),
         publish: async (files) => {
           const body: PublishRequest = { files, client };

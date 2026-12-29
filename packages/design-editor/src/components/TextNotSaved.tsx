@@ -5,6 +5,7 @@
  * them.
  */
 
+import { characterPrefix } from '../lib/character-limit.ts';
 import { markOtherCopy } from '../services/own-copy.ts';
 import { uiText } from '../i18n/locale.ts';
 import { useState } from 'react';
@@ -19,9 +20,7 @@ const SHOWN_CHARS = 240;
 /** The words as the toast shows them: at most {@link SHOWN_CHARS}, not ending inside a character pair. */
 export function shownWords(words: string): string {
   if (words.length <= SHOWN_CHARS) return words;
-  const last = words.charCodeAt(SHOWN_CHARS - 1);
-  const end = last >= 0xd800 && last <= 0xdbff ? SHOWN_CHARS - 1 : SHOWN_CHARS;
-  return `${words.slice(0, end)}…`;
+  return `${characterPrefix(words, SHOWN_CHARS)}\u2026`;
 }
 
 const BUTTON = 'h-6 rounded-md border border-chrome-line px-2 text-[12px] font-medium text-chrome-fg hover:bg-chrome-hover';

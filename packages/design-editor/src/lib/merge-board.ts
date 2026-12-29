@@ -45,6 +45,8 @@ export type BoardMerge =
 export interface BoardMerger {
   /** Changes inside elements that all three versions have. */
   edits(base: string, mine: string, theirs: string): BoardMerge;
+  /** When positional replay would put words on the wrong sibling. */
+  relocated(base: string, mine: string, theirs: string): string | null;
   /** The same, for a `mine` that added or removed whole elements. */
   elements(base: string, mine: string, theirs: string): BoardMerge;
 }
@@ -270,9 +272,11 @@ function mergeStyle(base: string | null, mine: string | null, theirs: string | n
 }
 
 /** My changes to elements all three have, as splices of their markup. */
-function mergeEdits(base: Tree, mine: Tree, theirs: Tree, keys: Keys): { text: string; contested: boolean } | null {
+function applyEdits(base: Tree, mine: Tree, theirs: Tree, keys: Keys) {
   const splices: Splice[] = [];
   let contested = false;
+  let movedEdit = false;
+  let wordConflict = false;
 
   const mergeWords = (parent: number, at: number): boolean => {
     const [was, own, other] = [wordRuns(inside(base, parent)), wordRuns(inside(mine, parent)), wordRuns(inside(theirs, at))];
@@ -283,6 +287,7 @@ function mergeEdits(base: Tree, mine: Tree, theirs: Tree, keys: Keys): { text: s
       if (now !== from) {
         if (parent >= 0 && RAW_CONTENT.has(base.elements[parent]!.tag)) return false;
         contested = true;
+        wordConflict = true;
       }
       const written = runSplices(theirs, at, i, run.map((node) => mine.text.slice(node.start, node.end)).join(''));
       if (!written) return false;
@@ -323,11 +328,34 @@ function mergeEdits(base: Tree, mine: Tree, theirs: Tree, keys: Keys): { text: s
     if (style.style !== styleOf(other)) splices.push(...setAttribute(theirs, other, 'style', style.style));
 
     if (!mergeWords(at, place)) return null;
-    if (moved.has(at) && splices.length > before) contested = true;
+    if (moved.has(at) && splices.length > before) movedEdit = true;
   }
-  if (!splices.length) return { text: theirs.text, contested };
-  const text = applySplices(theirs.text, joinInsertions(splices));
-  return sameStructure(treeOf(text), theirs) ? { text, contested } : null;
+  const text = splices.length ? applySplices(theirs.text, joinInsertions(splices)) : theirs.text;
+  if (splices.length && !sameStructure(treeOf(text), theirs)) return null;
+  return { text, contested, movedEdit, wordConflict };
+}
+
+/** If I reordered the list, apply their edit to my version. Undoing the
+ * reorder must recover their version, including the original whitespace. */
+function mergeEdits(base: Tree, mine: Tree, theirs: Tree, keys: Keys) {
+  const forward = applyEdits(base, mine, theirs, keys);
+  if (!forward?.wordConflict) return forward;
+  let one = false;
+  for (let parent = -1; parent < base.elements.length; parent++) {
+    if (parent >= 0 && sameContent(base, base.elements[parent]!, mine, mine.elements[parent]!)) {
+      parent += keys.count(base.elements[parent]!);
+      continue;
+    }
+    if (!theirMoves(base, theirs, mine, parent, keys).length) continue;
+    const edited = childrenOf(base, parent).filter(id => !sameContent(base, base.elements[id]!, theirs, theirs.elements[id]!));
+    if (edited.length > 1) return forward;
+    if (edited.length) one = true;
+  }
+  if (!one) return forward;
+  const candidate = applyEdits(base, theirs, mine, keys);
+  if (!candidate?.movedEdit || candidate.contested) return forward;
+  const replay = applyEdits(mine, treeOf(candidate.text), base, keys);
+  return replay?.text === theirs.text ? candidate : forward;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -530,6 +558,23 @@ const recordOf = (json: string | null): Record<string, unknown> | null => {
   }
 };
 
+const isSetting = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const definition = ['editor', 'tsType', 'options', 'min', 'max', 'step', 'unit'];
+
+/** A value can follow a new label or help text, but not a different control. */
+export function compatibleControl(before: unknown, after: unknown): boolean {
+  if (!isSetting(before) || !isSetting(after)) return false;
+  return definition.every(name => JSON.stringify(before[name] ?? null) === JSON.stringify(after[name] ?? null));
+}
+
+function withoutDefault(setting: Record<string, unknown>): string {
+  const fields = { ...setting };
+  delete fields.default;
+  return JSON.stringify(fields);
+}
+
 /** Tweak settings both changed, key by key; `null` when one side's are not an object. */
 function mergeProps(base: string | null, mine: string | null, theirs: string | null): { json: string; contested: boolean } | null {
   const [was, own, other] = [recordOf(base), recordOf(mine), recordOf(theirs)];
@@ -539,11 +584,116 @@ function mergeProps(base: string | null, mine: string | null, theirs: string | n
     const reads = (record: Record<string, unknown>): string | undefined => (Object.hasOwn(record, key) ? JSON.stringify(record[key]) : undefined);
     const [from, to, now] = [reads(was), reads(own), reads(other)];
     if (from === to || to === now) continue;
-    if (now !== from) contested = true;
-    if (to === undefined) delete other[key];
-    else other[key] = own[key];
+    const before = was[key];
+    const edit = own[key];
+    const incoming = other[key];
+    if (isSetting(before) && isSetting(edit) && withoutDefault(before) === withoutDefault(edit)) {
+      if (!isSetting(incoming) || !compatibleControl(before, incoming)) return null;
+      if (JSON.stringify(incoming.default) !== JSON.stringify(before.default) &&
+          JSON.stringify(incoming.default) !== JSON.stringify(edit.default)) contested = true;
+      other[key] = { ...incoming, default: edit.default };
+    } else {
+      if (now !== from) contested = true;
+      if (to === undefined) delete other[key];
+      else Object.defineProperty(other, key, { value: edit, writable: true, enumerable: true, configurable: true });
+    }
   }
   return { json: JSON.stringify(other), contested };
+}
+
+/** Detect a step the person took back while a write was still in flight.
+ * Checks the affected fields individually, so typing a third value counts
+ * as a later edit, while undoing that field does not. */
+function containsChanges(base: Map<string, string>, sent: Map<string, string>, live: Map<string, string>): boolean {
+  for (const field of new Set([...base.keys(), ...sent.keys()])) {
+    if (base.get(field) !== sent.get(field) && live.get(field) === base.get(field)) return false;
+  }
+  return true;
+}
+
+function settings(part: Parts): Map<string, string> {
+  const props = recordOf(part.props);
+  if (!props) throw Error('Invalid controls');
+  const fields = new Map(Object.entries(props).map(([name, value]) => [name, JSON.stringify(value)]));
+  fields.set(' script', JSON.stringify([part.shell, part.script]));
+  return fields;
+}
+
+function nodeFields(tree: Tree, index: number): Map<string, string> {
+  const fields = new Map<string, string>();
+  for (const attr of tree.elements[index]?.attrs ?? []) {
+    if (attr.name === 'style') {
+      for (const declaration of declared(spoken(attr)).values()) {
+        fields.set('css ' + declaration.property, JSON.stringify([declaration.value, declaration.important]));
+      }
+    } else fields.set(attr.name, spoken(attr));
+  }
+  fields.set(' words', JSON.stringify(wordRuns(inside(tree, index)).map(wordsOf)));
+  return fields;
+}
+
+function floating(tree: Tree, index: number): boolean {
+  const inline = tree.elements[index]?.attrs.find(attr => attr.name === 'style');
+  return !!inline && declared(inline.value).get('position')?.value === 'absolute';
+}
+
+function geometry(tree: Tree, drawings: boolean): string {
+  if (drawings) return JSON.stringify(tree.elements.flatMap((element, i) => element.tag === 'svg'
+    ? [[tree.text.slice(element.start, element.end), floating(tree, i) ? tree.parents[i] : null]] : []));
+  const affectsBox = new Set(['width', 'height', 'position', 'transform', 'left', 'top', 'right', 'bottom', 'inset']);
+  return JSON.stringify(tree.elements.map((element, i) => [
+    element.tag, tree.parents[i],
+    floating(tree, i) && [...nodeFields(tree, i)].filter(([field]) => affectsBox.has(field.slice(4))),
+  ]));
+}
+
+export function coversWrite(base: string, sent: string, live: string, remote: string): boolean {
+  try {
+    const from = partsOf(base), write = partsOf(sent), local = partsOf(live), latest = partsOf(remote);
+    if (!from || !write || !local || !latest) return false;
+    const surround = (part: Parts) => JSON.stringify([part.shell, part.script, part.props]);
+    if (surround(write) !== surround(from)) {
+      if (surround(local) === surround(from)) return false;
+      if (surround(latest) !== surround(from) && surround(latest) !== surround(local) &&
+          !containsChanges(settings(from), settings(write), settings(local))) return false;
+    }
+    if (from.template === write.template) return true;
+    const old = treeOf(from.template);
+    const other = treeOf(latest.template);
+    const keys = createKeys();
+    let sameArtwork: boolean | undefined;
+    let sameLayout: boolean | undefined;
+    // A new drawing need not match an old element as long as the artwork
+    // around it stayed in place. Use the layout for floating text or media.
+    const comparable = (part: Parts) => {
+      const next = treeOf(part.template);
+      if (next.elements.length <= old.elements.length) return next;
+      const added = extraElements(next, old, false, keys);
+      if (!added) return next;
+      const ignorable = added.filter(i => {
+        if (!floating(next, i)) return false;
+        if (next.elements[i]!.tag === 'svg') return sameArtwork ??= geometry(old, true) === geometry(other, true);
+        return sameLayout ??= geometry(old, false) === geometry(other, false);
+      });
+      return ignorable.length ? treeOf(without(next, ignorable)) : next;
+    };
+    const written = comparable(write);
+    const current = comparable(local);
+    if (!sameStructure(old, written)) {
+      if (written.elements.length >= old.elements.length) return false;
+      return sameStructure(written, current) && !!extraElements(old, written, true, keys);
+    }
+    for (let i = -1; i < old.elements.length; i++) {
+      if (i >= 0 && old.elements[i]?.tag !== current.elements[i]?.tag) continue;
+      const before = nodeFields(old, i);
+      const after = nodeFields(written, i);
+      if (!containsChanges(before, after, nodeFields(current, i))) return false;
+      if (before.get(' words') !== after.get(' words') && childrenOf(written, i).length !== childrenOf(current, i).length) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** `make` for the texts asked for last: a run of versions goes back to a few of them again and again. */
@@ -592,7 +742,7 @@ export function createBoardMerger(): BoardMerger {
         const merged = mergeEdits(was, own, other, keys);
         if (!merged) return REFUSED;
         template = merged.text;
-        contested ||= merged.contested;
+        contested ||= merged.contested || merged.movedEdit;
       } else {
         const merged = whole ? mergeElements(was, own, other, keys) : null;
         if (merged === null) return { ok: false, wholeElements: !whole };
@@ -620,6 +770,21 @@ export function createBoardMerger(): BoardMerger {
   };
   return {
     edits: (base, mine, theirs) => safely(base, mine, theirs, false),
+    relocated(base, mine, theirs) {
+      try {
+        const before = parts(base), ours = parts(mine), latest = parts(theirs);
+        if (!before || !ours || !latest || before.shell !== ours.shell ||
+            before.props !== ours.props || before.script !== ours.script) return null;
+        const original = tree(before.template);
+        const changed = tree(ours.template);
+        const incoming = tree(latest.template);
+        if (!sameStructure(original, changed) || !sameStructure(original, incoming)) return null;
+        const result = mergeEdits(original, changed, incoming, keys);
+        return result?.movedEdit && !result.contested ? replaceTemplate(latest.doc, result.text) : null;
+      } catch {
+        return null;
+      }
+    },
     elements: (base, mine, theirs) => safely(base, mine, theirs, true),
   };
 }

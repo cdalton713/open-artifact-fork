@@ -10,7 +10,8 @@
  * path disagree) is dropped instead of landing on the wrong element.
  */
 
-import { attributeBlock, linkBlock } from './link-edit.ts';
+import { compatibleControl } from './merge-board.ts';
+import { attributeBlock, linkBlock, insideLink } from './link-edit.ts';
 import { withFontFaces } from './font-files.ts';
 import { writeChange, type ThemeChange } from './theme/apply.ts';
 import type { Look } from './theme/look.ts';
@@ -334,8 +335,9 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
       case 'richText': {
         const element = resolveElement(model, op.target.tid, op.target.path);
         if (!element || !isTextEditable(element)) return null;
-        const html = sanitizeTextHtml(op.html);
+        const { html, change } = insideLink(element, sanitizeTextHtml(op.html));
         splices = [{ start: element.openEnd, end: element.closeStart, text: html }];
+        if (change) splices.push(...setAttribute(model, change.anchor, 'href', change.href));
         if (element.tag === 'p' && hasBlockContent(html)) {
           const name = element.start + 1;
           splices.push({ start: name, end: name + element.rawTag.length, text: 'div' });
@@ -484,11 +486,19 @@ export function applyOp(source: string, op: BoardOp): OpResult | null {
 }
 
 /** Replays operations on a newer source; reports those that no longer apply. */
-export function replayOps(source: string, ops: readonly BoardOp[]): { source: string; kept: BoardOp[]; dropped: number; lost: BoardOp[] } {
+export function replayOps(source: string, ops: readonly BoardOp[], base?: string | null): { source: string; kept: BoardOp[]; dropped: number; lost: BoardOp[] } {
   let current = source;
   const kept: BoardOp[] = [];
   const lost: BoardOp[] = [];
   for (const op of ops) {
+    if (op.kind === 'props' && base != null) {
+      const before = parseDcDocument(base).props;
+      const incoming = parseDcDocument(current).props;
+      if (Object.keys(op.values).some(key => !compatibleControl(before?.[key], incoming?.[key]))) {
+        lost.push(op);
+        continue;
+      }
+    }
     const result = applyOp(current, op);
     if (!result) {
       lost.push(op);

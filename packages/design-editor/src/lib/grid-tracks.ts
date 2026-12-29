@@ -1,3 +1,4 @@
+import { numberToken } from './number-field.ts';
 import { uiText } from '../i18n/locale.ts';
 /**
  * Grid fields: a track list read as a count of equal tracks when it is one,
@@ -53,7 +54,7 @@ export function trackCount(value: string | undefined): number | null {
  * number fields do); other text is a track list, written as it is.
  */
 export function tracksValue(typed: string): string | null {
-  const text = typed.trim();
+  const text = numberToken(typed.trim(), false);
   if (!text) return null;
   const count = /^[-+−]?(\d*\.?\d+)$/.exec(text);
   if (count) return `repeat(${Math.min(MAX_TRACKS, Math.max(1, Math.round(Number(count[1]))))}, minmax(0, 1fr))`;
@@ -111,7 +112,7 @@ export function readSpan(value: string | undefined): GridSpan {
 /** What a typed span writes, keeping a written start line: `3 / span n`, `span n`; empty: back to auto (or the start line alone). */
 export function spanValue(current: string | undefined, typed: string): string | null {
   const { start } = readSpan(current);
-  const text = typed.trim();
+  const text = numberToken(typed.trim(), false);
   if (!text || text === 'auto') return start;
   const n = Math.min(MAX_TRACKS, Math.max(1, Math.round(Number(text))));
   if (!Number.isFinite(n)) return current ?? null;

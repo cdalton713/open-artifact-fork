@@ -53,17 +53,18 @@ function hangulBeforeCaret(target: unknown): boolean {
  * key code 229 with `isComposing` already false.
  *
  * Chrome on Android leaves `isComposing` on after the keyboard has committed,
- * so there only an Enter right after Hangul text counts as composing.
+ * so there only an Enter right after Hangul text counts as composing. A search field
+ * can still take Enter to move between matches.
  *
  * Pass the browser's own event: React's keyboard event has no `isComposing`,
  * so for it only the key code would count. `event.nativeEvent` is what a
  * React handler passes; the type refuses React's event itself.
  */
-export function isComposingKey(event: ComposingLike & { nativeEvent?: never }): boolean {
+export function isComposingKey(event: ComposingLike & { nativeEvent?: never }, field?: 'search'): boolean {
   // Key code 229 is an input method's key whatever `isComposing` says.
   if (event.keyCode === 229 || !event.isComposing) return event.keyCode === 229;
   if (!composingUnreliable(event.target)) return true;
-  return event.key === 'Enter' && hangulBeforeCaret(event.target);
+  return field !== 'search' && event.key === 'Enter' && hangulBeforeCaret(event.target);
 }
 
 /** True for an auto-repeated Enter or Space. */

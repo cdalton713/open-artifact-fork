@@ -72,7 +72,7 @@ export function formatInset(insets: Insets): string | null {
  * with. Edges move their side; corners two sides; `move` slides the frame,
  * keeping its size. `shift` on a corner keeps the frame's aspect ratio.
  */
-export function dragCrop(start: Insets, handle: CropHandle, dx: number, dy: number, width: number, height: number, shift = false): Insets {
+export function dragCrop(start: Insets, handle: CropHandle, dx: number, dy: number, width: number, height: number, shift = false, centered = false): Insets {
   if (handle === 'move') {
     const frameW = width - start.left - start.right;
     const frameH = height - start.top - start.bottom;
@@ -90,6 +90,15 @@ export function dragCrop(start: Insets, handle: CropHandle, dx: number, dy: numb
     const scale = Math.abs(sx / frameW) > Math.abs(sy / frameH) ? sx / frameW : sy / frameH;
     dx = (handle.includes('e') ? 1 : -1) * frameW * scale;
     dy = (handle.includes('s') ? 1 : -1) * frameH * scale;
+  }
+  if (centered) {
+    const shrink = (edge: string, delta: number, near: number, far: number, size: number) => {
+      const amount = handle.includes(edge[0]!) ? delta : handle.includes(edge[1]!) ? -delta : 0;
+      return Math.max(-Math.min(near, far), Math.min(amount, (size - near - far - MIN_CROP) / 2));
+    };
+    const across = shrink('we', dx, left, right, width);
+    const down = shrink('ns', dy, top, bottom, height);
+    return { left: left + across, right: right + across, top: top + down, bottom: bottom + down };
   }
   if (handle.includes('n')) top = start.top + dy;
   if (handle.includes('s')) bottom = start.bottom - dy;

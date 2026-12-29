@@ -25,6 +25,8 @@ import {
 } from '../lib/preview-mounting.ts';
 import { shownBoards } from './prototype.ts';
 import { liveViewportEnabled, nearbyLiveBoards, snapshotScale, LIVE_RESUME_ZOOM } from '../lib/scene.ts';
+import { useExportProgress } from '../state/export-progress.ts';
+import { visiblePart } from '../lib/export-visibility.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { hash, snapshotSourceKey } from '../lib/snapshot-sources.ts';
@@ -77,6 +79,8 @@ export interface Snapshot {
   url: string | null;
   /** What it was taken from (see {@link snapshotKey}). */
   key: string;
+  /** A later capture failed. Keep showing the earlier picture until the next successful capture. */
+  failedKey?: string;
 }
 
 interface LiveState {
@@ -109,6 +113,11 @@ export function currentSnapshot(path: string): string | null {
   return snapshot.key === snapshotKey(path) ? snapshot.url : null;
 }
 
+export function snapshotStalled(path: string): boolean {
+  const image = useLive.getState().snapshots[path];
+  return Boolean(image?.url && image.failedKey && image.failedKey === snapshotKey(path));
+}
+
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 
 /** Reports when the camera starts and stops moving; returns the unsubscribe function. */
@@ -135,6 +144,14 @@ export function startLive(motion?: MotionSource, snapshotReady?: (path: string) 
   const warming = new Map<string, number>();
   /** Key an artboard could not be warmed or captured with: not tried again until it changes. */
   const failed = new Map<string, string>();
+  const failedCapture = (path: string, key: string) => {
+    failed.set(path, key);
+    const { snapshots } = useLive.getState();
+    const previous = snapshots[path];
+    if (previous?.url && previous.key !== key) {
+      useLive.setState({ snapshots: { ...snapshots, [path]: { ...previous, failedKey: key } } });
+    }
+  };
   /** When each live artboard last booted or changed. */
   const changedAt = new Map<string, number>();
   /** Since when each artboard's snapshot has waited for web fonts. */
@@ -297,6 +314,17 @@ export function startLive(motion?: MotionSource, snapshotReady?: (path: string) 
     return out;
   };
 
+  // Exporting every page can outlast the normal frame lease. Hold only frames already on screen.
+  let held: string[] = [];
+  const releaseHold = useExportProgress.subscribe(({ job }, old) => {
+    if (job?.pages === old.job?.pages || !('showPopover' in HTMLElement.prototype)) return;
+    held = job?.pages ? [...useLive.getState().live].filter(path => {
+      const frame = frameOf(path);
+      return frame?.isConnected && visiblePart(frame).visible;
+    }) : [];
+    recompute();
+  });
+
   const recompute = (): void => {
     if (stopped) return;
     const current = useLive.getState();
@@ -304,11 +332,14 @@ export function startLive(motion?: MotionSource, snapshotReady?: (path: string) 
     const paths = shownBoards(canvas, useView.getState().page);
     const page = new Set(paths);
     for (const path of warming.keys()) if (!page.has(path)) warming.delete(path);
+    held = held.filter(path => page.has(path) && current.live.has(path) && frameOf(path)?.isConnected);
     if (paths.length > cap) {
       if (!largePage) warming.clear();
       largePage = true;
       choosePreviews(paths);
-      syncFrames(withWarmingSlots(paths));
+      const mount = withWarmingSlots(paths);
+      held.forEach(path => mount.add(path));
+      syncFrames(mount);
       return;
     }
     if (largePage) {
@@ -350,6 +381,10 @@ export function startLive(motion?: MotionSource, snapshotReady?: (path: string) 
         live.add(p);
         resting.add(p);
       }
+    }
+    for (const path of held) {
+      live.add(path);
+      resting.delete(path);
     }
     if (!sameSet(current.live, live) || !sameSet(current.resting, resting)) useLive.setState({ live, resting });
   };
@@ -415,7 +450,7 @@ export function startLive(motion?: MotionSource, snapshotReady?: (path: string) 
         const since = warming.get(path);
         // A reserved frame still missing here has already exceeded the boot scheduler's timeout.
         if (path === toCover || (since !== undefined && now - since > WARM_TIMEOUT_MS)) {
-          failed.set(path, key);
+          failedCapture(path, key);
           warming.delete(path);
           recompute();
           schedule(0);
@@ -478,7 +513,7 @@ export function startLive(motion?: MotionSource, snapshotReady?: (path: string) 
         url = URL.createObjectURL(blob);
       } catch {
         if (stale()) return;
-        failed.set(path, key);
+        failedCapture(path, key);
       }
       const took = performance.now() - started;
       stats.captures++;
@@ -558,7 +593,7 @@ export function startLive(motion?: MotionSource, snapshotReady?: (path: string) 
       const now = performance.now();
       for (const [path, info] of Object.entries(state.frames)) if (info !== prev.frames[path]) {
         changedAt.set(path, now);
-        if (info.booted && !prev.frames[path]?.booted) scheduler.done(path);
+        if ((info.booted || info.preview) && !prev.frames[path]?.booted && !prev.frames[path]?.preview) scheduler.done(path);
       }
       schedule(0);
     }
@@ -615,6 +650,7 @@ export function startLive(motion?: MotionSource, snapshotReady?: (path: string) 
     clearTimeout(expiryTimer);
     scheduler.stop();
     stopMotion?.();
+    releaseHold();
     unsubscribeView();
     unsubscribeDocument();
     choices.cancel();

@@ -69,6 +69,7 @@ const loader = createSystemsLoader<DesignSystemRecord, InstalledSystem>({
   records: () => installedRecords(useDocument.getState().canvas.designSystems),
   subscribe: (listener) => useDocument.subscribe(listener),
   read: systemFromTokens,
+  readCss: true,
   loaded: ({ systems, missing }) => useDesignSystems.setState({ systems, missing, loaded: true }),
 });
 

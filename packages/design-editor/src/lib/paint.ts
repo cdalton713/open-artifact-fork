@@ -268,3 +268,27 @@ export function removableFill(element: HtmlElement, computed: Record<string, str
   const image = inline['background-image'] ?? (LAYERED.test(inline.background ?? '') ? inline.background : undefined) ?? computed['background-image'];
   return !isClearColor(color) || LAYERED.test(image ?? '');
 }
+
+const DRAWN = new Set(['image', 'line', 'arrow', 'rect', 'oval', 'pen']);
+
+export function takesOpacity(note: CanvasNote): boolean {
+  return DRAWN.has(note.kind ?? '');
+}
+
+export function hasOpacityField(element: HtmlElement): boolean {
+  return !COMPONENTS.has(element.tag) && element.tag !== 'sc-if' && element.tag !== 'sc-for';
+}
+
+/** Zero alternates between the two extremes only for a completely transparent group. */
+export function dialOpacity(key: number, current: readonly (string | undefined)[]): string {
+  if (key > 0) return String(key / 10);
+  for (const css of current) {
+    if (!css?.trim()) return '0';
+    const value = css.trim();
+    const numeric = value.replace(/[a-z%]+$/i, '');
+    if (!/^-?(?:\d+|\d*\.\d+)$/.test(numeric)) return '0';
+    const halfPercent = value.slice(numeric.length) === '%' ? 0.5 : 0.005;
+    if (Number(numeric) >= halfPercent) return '0';
+  }
+  return '1';
+}

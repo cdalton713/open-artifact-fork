@@ -16,6 +16,7 @@ interface Press {
   alt: boolean;
   /** Ctrl without ⌘. */
   ctrl?: boolean;
+  repeat?: boolean;
 }
 
 /** Shift+1 fits the page, Shift+0 is 100%, Shift+2 fits the selection. */
@@ -58,4 +59,12 @@ export function paintKeyOf(press: Press): 'swap' | 'unfill' | null {
 /** ⌘S / Ctrl+S (with or without Shift): save now, by the physical key. */
 export function isSaveKey(press: Press): boolean {
   return press.meta && !press.alt && letterOf(press) === 's';
+}
+
+/** Digits on an international layout may be printed above a symbol. Brackets still stack layers. */
+export function opacityKey(press: Press): number | null {
+  const { key, code } = press;
+  if (press.repeat || press.shift || press.alt || press.meta || press.ctrl || key.length !== 1 || '[]'.includes(key)) return null;
+  if (key >= '0' && key <= '9') return Number(key);
+  return code?.length === 6 && code.startsWith('Digit') && /\d/.test(code.at(-1)!) ? Number(code[5]) : null;
 }

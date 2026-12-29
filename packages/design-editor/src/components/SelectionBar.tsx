@@ -59,7 +59,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { attributeValue, elementChildren, hasDynamicStyle, hasTextHoles, isTextHighlighted, isTextEditable, resolveElement, styleMap, type HtmlElement, type StylePatch, type TextFormat } from '@openartifactsai/dc';
-import { cn, isComposingKey, fontSizeChoices } from '@openartifactsai/ui';
+import { watchPopupBack, cn, isComposingKey, fontSizeChoices } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView, type ElementSelection } from '../state/view.ts';
 import { boardApi } from '../services/frames.ts';
@@ -74,6 +74,7 @@ import { ALIGN_ACTIONS, ALIGN_ITEMS, alignActionOfKey, alignItemsTip, alignShort
 import { rememberRadius } from '../services/radius-memory.ts';
 import { crossFileActionLabel, MIXED, paintRoles, selectionCounts, type MixedSelection, type PaintRole } from '../lib/selection.ts';
 import { commitTextEdit } from '../services/text-commit.ts';
+import { followLink } from '../services/resume-typing.ts';
 import { KEEP_TEXT_EDIT, applyEditedTextLink, cancelEditedTextLink, formatEditedText } from '../services/text-edit.ts';
 import { cancelScale, commitScale, setScaleFactor, useScale } from '../services/scale.ts';
 import { announce } from '../services/announce.ts';
@@ -110,7 +111,7 @@ import { layerPaint, mixedPaintKinds, paintMixed, paintSelection } from '../serv
 import { addressCardKeys } from './address-card.ts';
 import { NOTE_COLORS, type CanvasNote, type NoteColor } from '@openartifactsai/design-core';
 import { DEFAULT_STICKY, NOTE_PALETTE, noteColor, noteStroke } from '../lib/notes.ts';
-import { linkDisplay } from '../lib/link-card.ts';
+import { linkCardKind, linkDisplay } from '../lib/link-card.ts';
 import { useInlinePage, useLinkedArtifact } from '../services/linked-artifacts.ts';
 import { shapeFill } from '../lib/note-look.ts';
 import { NOTE_TEXT_COLOR } from '../lib/style-clipboard.ts';
@@ -274,7 +275,7 @@ function StripPopup({
       </Tip>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="start" sideOffset={8} className="z-[1000]">
-          <Popover.Popup
+          <Popover.Popup ref={watchPopupBack}
             aria-label={popupLabel ?? tip}
             {...{ [KEEP_TEXT_EDIT]: '' }}
             onKeyDown={cardKeys}
@@ -771,7 +772,7 @@ function TypographyPopup({ ctx }: { ctx: StripContext }) {
   const sizeText = size && Number.isFinite(parseFloat(size)) ? String(Math.round(parseFloat(size) * 10) / 10) : '';
   const systems = useDesignSystems((s) => s.systems);
   const styles = useSystemTextStyles();
-  const matched = ctx.inline['font-size'] ? matchSystemStyle(systems, ctx.inline) : undefined;
+  const matched = ctx.inline['font-size'] || ctx.inline.font ? matchSystemStyle(systems, ctx.inline) : undefined;
   const [tab, setTab] = useState<'styles' | 'custom'>(styles.length && (matched || !ctx.inline['font-size']) ? 'styles' : 'custom');
   // Pressing the size on the chip opens just the size.
   const [sizeOnly, setSizeOnly] = useState(false);
@@ -785,7 +786,7 @@ function TypographyPopup({ ctx }: { ctx: StripContext }) {
       <PInput aria-label={uiText("Font family")} value={own('font-family')} placeholder={shownAs('font-family', ctx.computed['font-family'])} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-family': v || null })} />
       <div className="grid grid-cols-2 gap-1.5">
         <span className="flex min-w-0 items-center">
-          <PInput aria-label={uiText("Font size")} prefix={uiText("Size")} value={fieldValue(own('font-size'))} placeholder={shownAs('font-size', sizeText)} unit="px" disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-size': v || null })} />
+          <PInput typeScale aria-label={uiText("Font size")} prefix={uiText("Size")} value={fieldValue(own('font-size'))} placeholder={shownAs('font-size', sizeText)} unit="px" disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-size': v || null })} />
           <FontSizes current={sizeText && !sizeMixed ? Number(sizeText) : undefined} min={1} max={400} disabled={ctx.locked} onPick={(next) => ctx.set({ 'font-size': `${next}px` })} />
         </span>
         <PInput aria-label={uiText("Font weight")} prefix="Wt" value={own('font-weight')} placeholder={shownAs('font-weight', ctx.computed['font-weight'])} disabled={ctx.locked} onCommit={(v) => ctx.set({ 'font-weight': v || null })} />
@@ -818,7 +819,7 @@ function TypographyPopup({ ctx }: { ctx: StripContext }) {
           <>
             <SourceTabs<'styles' | 'custom'> tabs={STYLE_TABS} value={tab} onChange={setTab} />
             {tab === 'styles' ? (
-              <div role="group" aria-label={uiText("Text styles")} className="flex max-h-[280px] flex-col overflow-y-auto">
+              <div role="group" aria-label={uiText("Text styles")} className="flex max-h-[280px] flex-col overflow-y-auto -mb-1.5 pb-1.5">
                 {groups.map((group) => (
                   <div key={group} role="group" aria-label={group} className="flex flex-col">
                     {groups.length > 1 ? <div className="px-1.5 pb-0.5 pt-1.5 text-[11px] font-medium text-chrome-muted">{group}</div> : null}
@@ -873,9 +874,9 @@ function SizePanel({ ctx, shown, close }: { ctx: StripContext; shown: string; cl
       }}
     >
       <div className="flex" title={uiText("Font size (px); clear it for the style\u2019s own")}>
-        <PInput aria-label={uiText("Font size")} value={ctx.differs?.('font-size') ? '' : fieldValue(ctx.inline['font-size'])} placeholder={ctx.differs?.('font-size') ? MIXED : shown} unit="px" min={1} max={400} disabled={ctx.locked} onCommit={(v) => set(v || null)} />
+        <PInput typeScale aria-label={uiText("Font size")} value={ctx.differs?.('font-size') ? '' : fieldValue(ctx.inline['font-size'])} placeholder={ctx.differs?.('font-size') ? MIXED : shown} unit="px" min={1} max={400} disabled={ctx.locked} onCommit={(v) => set(v || null)} />
       </div>
-      <div ref={list} role="group" aria-label={uiText("Common sizes")} className="flex min-h-0 flex-col overflow-y-auto tabular-nums">
+      <div ref={list} role="group" aria-label={uiText("Common sizes")} className="flex min-h-0 flex-col overflow-y-auto -mb-1.5 pb-1.5 tabular-nums">
         {fontSizeChoices(current, 1, 400).map((size) => (
           <button
             key={size}
@@ -944,9 +945,10 @@ function LinkPopup({ ctx, board, item, single, readOnly }: { ctx: StripContext; 
             label={uiText("Link")}
             saved={href}
             onSave={(next) => {
-              if (own) attributeSelection('href', next);
-              else edit(board, { kind: 'linkText', target: { tid: item.tid, path: item.path }, href: next });
+              const saved = own ? attributeSelection('href', next)
+                : edit(board, { kind: 'linkText', target: { tid: item.tid, path: item.path }, href: next });
               close();
+              if (saved && next) followLink(board, item);
             }}
             {...(own && href
               ? {
@@ -1058,7 +1060,7 @@ function EditingLinkPopup({ disabled, reason }: { disabled: boolean; reason: str
       </Tip>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="start" sideOffset={8} className="z-[1000]">
-          <Popover.Popup
+          <Popover.Popup ref={watchPopupBack}
             aria-label={uiText("Link")}
             {...{ [KEEP_TEXT_EDIT]: '' }}
             onKeyDown={addressCardKeys({ saved: link?.href ?? '', close: cancelEditedTextLink, guardDelete: false })}
@@ -1981,7 +1983,7 @@ function NoteShapeControls({ id, note }: { id: string; note: CanvasNote }) {
         {inline || note.live ? (
           <CardControls
             live={!!note.live}
-            type={linked?.type}
+            type={linked?.type ?? linkCardKind(note, linked)}
             offersEdits={!!inline}
             editable={!!note.live?.editable}
             words={CARD_WORDS}

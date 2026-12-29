@@ -20,8 +20,9 @@ import { MAX_ZOOM, MIN_ZOOM, useView, type Camera } from '../state/view.ts';
 import { SCREEN_WIDTHS, exportFormats, exportJob } from '../lib/export-formats.ts';
 import { runJob } from '../services/export.ts';
 import { exportScene } from '../services/shell.ts';
-import { session } from '../services/session.ts';
+import { session, toolbarMode } from '../services/session.ts';
 import { fittedBoard, focusedFit, inspectBoard, storedFit, storeFit } from '../lib/focused-fit.ts';
+import { PreviewComments } from './comments/CommentPins.tsx';
 import { BoardFrame, BoardViewport } from './BoardFrame.tsx';
 import { watchBoardGestures } from '../services/board-gestures.ts';
 import { viewportInput } from '../services/viewport-input.ts';
@@ -46,6 +47,8 @@ export function FocusedView({ path }: { path: string }) {
   // A Shell lists the exports in its Share panel; without one, this view has its own Export menu.
   const allowed = useExportAllowed(session().downloads);
   const shellExports = useShellDraw(session().shell, 'formats');
+  const canvasOnly = toolbarMode === 'canvas';
+  const showExport = !canvasOnly && allowed && (!shellExports || toolbarMode === 'local');
   const only = useMemo(() => [path], [path]);
   const problem = useBoardProblems(only)[0];
   const closedNotices = useView((s) => s.closedNotices);
@@ -182,11 +185,11 @@ export function FocusedView({ path }: { path: string }) {
           <h1 className="min-w-0 flex-1 truncate px-1 text-[14px] font-medium leading-5">{entry ? title : ''}</h1>
           {entry ? (
             <>
-              {shellExports || !allowed ? null : <ExportMenu />}
+              {showExport ? <ExportMenu /> : null}
               {preview ? (
                 <InspectionMenu zoom={frame.scale} minimum={preview.home.zoom} setZoom={preview.zoom} step={preview.step} />
               ) : null}
-              {!fit ? <PreviewWidthMenu value={previewWidth} onChange={setPreviewWidth} shown={frame.width} scale={frame.scale} boardWidth={entry.w} /> : null}
+              {!canvasOnly && !fit ? <PreviewWidthMenu value={previewWidth} onChange={setPreviewWidth} shown={frame.width} scale={frame.scale} boardWidth={entry.w} /> : null}
               <FillFit
                 fit={fit}
                 onChange={(next) => {
@@ -199,7 +202,7 @@ export function FocusedView({ path }: { path: string }) {
           ) : null}
         </header>
       </TipGroup>
-      <div ref={box} className={cn('relative min-h-0 flex-1 overflow-hidden', preview && 'touch-none')}>
+      <div ref={box} data-comment-view="" className={cn('relative min-h-0 flex-1 overflow-hidden', preview && 'touch-none')}>
         {!entry ? (
           <div className="flex size-full items-center justify-center text-fg-muted">{uiText("This artboard is no longer on the canvas.")}</div>
         ) : size.width > 0 ? (
@@ -220,6 +223,7 @@ export function FocusedView({ path }: { path: string }) {
             </BoardViewport.Provider>
           </div>
         ) : null}
+        <PreviewComments path={path} />
         {problem && !noticeClosed(closedNotices, problem) ? <ErrorNotice problem={problem} canAsk={canAsk} className="absolute inset-x-3 bottom-3" /> : null}
       </div>
     </div>

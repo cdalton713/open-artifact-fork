@@ -3,6 +3,8 @@
  * selected, why the menu row is off, and the wait for the next system paste.
  */
 
+import { attributeValue, elementChildren, parseTemplate } from '@openartifactsai/dc';
+import { imageKey } from './clipboard-images.ts';
 import type { CanvasNote } from '@openartifactsai/design-core';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import type { ClipboardPayload } from './clipboard-data.ts';
@@ -72,8 +74,14 @@ export function lonePicture(payload: ClipboardPayload): (CanvasNote & { src: str
  * Whether the menu shows Paste to replace. `own` is what was copied here while it is still the newest thing on the
  * clipboard: then it has to be something that can stand in for a selection.
  */
-export function replaceOffered(own: ClipboardPayload | null): boolean {
-  return !own || own.kind === 'elements' || lonePicture(own) !== null;
+export function replaceOffered(own: ClipboardPayload | null, pictureOnly = false): boolean {
+  if (!own) return true;
+  if (own.kind !== 'elements') return lonePicture(own) !== null;
+  if (!pictureOnly) return true;
+  const elements = elementChildren(parseTemplate(own.html.join('')).nodes);
+  if (elements.length !== 1 || elements[0]!.tag !== 'img') return false;
+  const src = attributeValue(elements[0]!, 'src') ?? '';
+  return imageKey(src, own.board) !== null || src.startsWith('data:image/');
 }
 
 export function replaceDisabledReason(state: { readOnly: boolean; viewOnly: string; locked: boolean; touch: boolean; own: boolean }): string | null {

@@ -5,6 +5,7 @@ import { excerpt } from '@openartifactsai/editor-kit';
 import { boardLines, type BoardWords, type TextOrigin } from './find-source.ts';
 import { searchText, substitute, wordPositions, WordLine, type Substitution } from './find-text.ts';
 import { inlineRuns, markdownBlocks, noteBounds } from './notes.ts';
+import { escapeSkippedNumbers, visibleNoteNumbers } from './note-lists.ts';
 import { readingRows } from './prototype-screens.ts';
 import type { TextChange, TextDefault } from './ops.ts';
 
@@ -44,8 +45,8 @@ export function noteWords(note: CanvasNote): string {
 /** Match a sticky's displayed words, keeping the list markers, emphasis and link destinations out of the edit. */
 function noteLines(note: CanvasNote): WordLine<null>[] {
   const text = noteWords(note);
-  const raw = text.split('\n');
   const blocks = !note.kind || note.kind === 'sticky' ? markdownBlocks(text) : null;
+  const raw = (blocks ? visibleNoteNumbers(text) : text).split('\n');
   let offset = 0;
   return raw.map((line, i) => {
     const words = new WordLine<null>();
@@ -172,15 +173,27 @@ export function changeLabels(canvas: Canvas, matches: readonly FindMatch[], quer
     if (!matched || !raw?.trim() || (label ? raw.trim().length > 120 : raw.length > 5000)) return;
     const next = label ? raw.replace(/[\x00-\x1f\x7f]/g, '').trim() : raw;
     if (!next || next === before) return;
+    let stored = next;
+    if (note && (!note.kind || note.kind === 'sticky')) {
+      const previous = noteWords(note).split('\n');
+      const lines = next.split('\n').map((line, i) => {
+        const was = previous[i] ?? '';
+        const marker = was.indexOf('\\.');
+        if (marker < 0 || visibleNoteNumbers(was) === was || !line.startsWith(was.slice(0, marker) + '.')) return line;
+        return line.slice(0, marker) + '\\' + line.slice(marker);
+      });
+      stored = escapeSkippedNumbers(lines.join('\n'));
+      if (stored.length > 5000) return;
+    }
     if (note && !label) {
       // Check how Markdown will render the edit. Deleting a whole link label,
       // for example, must not turn its URL into visible text.
       const expected = lines.map((line, i) => searchText(substitute(line.text, visible.get(i) ?? []) ?? ''));
-      const actual = noteLines({ ...note, text: next }).map(line => searchText(line.text));
+      const actual = noteLines({ ...note, text: stored }).map(line => searchText(line.text));
       if (!expected.some(Boolean) || expected.length !== actual.length || expected.some((line, i) => line !== actual[i])) return;
     }
     count += matched;
-    return next;
+    return stored;
   }
   const updated = { ...canvas, boards: { ...canvas.boards }, notes: { ...canvas.notes } };
   for (const [file, hits] of names) {
@@ -197,7 +210,8 @@ export function changeLabels(canvas: Canvas, matches: readonly FindMatch[], quer
   for (const [id, hits] of notes) {
     const note = canvas.notes[id];
     if (!note || note.kind === 'link' || isLockedObject(note)) continue;
-    const text = revise(noteWords(note), noteLines(note), hits, note.kind === 'section', note);
+    const original = noteWords(note);
+    const text = revise(!note.kind || note.kind === 'sticky' ? visibleNoteNumbers(original) : original, noteLines(note), hits, note.kind === 'section', note);
     if (text !== undefined) updated.notes[id] = note.kind === 'section' ? { ...note, name: text } : { ...note, text };
   }
   return { canvas: count ? updated : canvas, count };

@@ -8,6 +8,7 @@
 
 import { uiText } from '../i18n/locale.ts';
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { followCropModifiers } from '../services/crop-modifiers.ts';
 import { useStillPicture } from '@openartifactsai/editor-kit/react';
 import { svgPicture } from '../lib/note-look.ts';
 import { useDocument } from '../state/document.ts';
@@ -97,7 +98,7 @@ export function NoteCropOverlay() {
   const s = (box: Box) => ({ left: box.x * z, top: box.y * z, width: box.w * z, height: box.h * z });
 
   /** Follows a drag of the pointer, in the note's space, until release; cancel puts the draft back. */
-  const follow = (event: ReactPointerEvent, move: (dx: number, dy: number, start: CropDraft) => void, handle = true): void => {
+  const follow = (event: ReactPointerEvent, move: (dx: number, dy: number, start: CropDraft, centered: boolean) => void, handle = true): void => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -110,11 +111,13 @@ export function NoteCropOverlay() {
     }
     const x0 = event.clientX;
     const y0 = event.clientY;
-    const onMove = (e: PointerEvent): void => {
+    const modifiers = followCropModifiers((e, alt) => {
       const d = intoNote(e.clientX - x0, e.clientY - y0, note.rotate, useView.getState().camera.zoom);
-      move(d.dx, d.dy, start);
-    };
+      move(d.dx, d.dy, start, alt);
+    });
+    const onMove = modifiers.track;
     const stop = (): void => {
+      modifiers.stop();
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', stop);
       target.removeEventListener('pointercancel', restore);
@@ -192,7 +195,7 @@ export function NoteCropOverlay() {
               style={{ left: p.x - HIT / 2, top: p.y - HIT / 2, width: HIT, height: HIT, cursor: CURSOR[edge] }}
               onPointerDown={(event) => {
                 patchNoteCrop({ zoomHandles: false });
-                follow(event, (dx, dy, start) => patchNoteCrop({ frame: dragFrameEdge(start.frame, start.picture, edge, dx, dy) }));
+                follow(event, (dx, dy, start, alt) => patchNoteCrop({ frame: dragFrameEdge(start.frame, start.picture, edge, dx, dy, alt) }));
               }}
             >
               {corner ? (
@@ -220,11 +223,11 @@ export function NoteCropOverlay() {
                   className="absolute flex items-center justify-center"
                   style={{ left: x - HIT / 2, top: y - HIT / 2, width: HIT, height: HIT, cursor: CURSOR[corner] }}
                   onPointerDown={(event) =>
-                    follow(event, (dx, dy, start) => {
+                    follow(event, (dx, dy, start, alt) => {
                       const from = start.picture;
                       const px = (corner.includes('w') ? from.x : from.x + from.w) + dx;
                       const py = (corner.includes('n') ? from.y : from.y + from.h) + dy;
-                      patchNoteCrop({ picture: zoomFromCorner(from, start.frame, start.natural, corner, px, py) });
+                      patchNoteCrop({ picture: zoomFromCorner(from, start.frame, start.natural, corner, px, py, undefined, alt) });
                     })
                   }
                 >

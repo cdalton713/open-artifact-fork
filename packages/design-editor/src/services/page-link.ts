@@ -13,6 +13,7 @@ import { uiText } from '../i18n/locale.ts';
 import { pageOf } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
+import { resumesPrototype } from '../lib/opening-page.ts';
 import { pageFromHash, writeClipboardText } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { artboardFragment, namesMissingArtboard, placeFromHash, shownAddress } from '../lib/place-link.ts';
@@ -38,8 +39,8 @@ export function pageInAddress(): string | null {
  * full window). Returns whether it did. A link to an artboard that is not on
  * the canvas says so.
  */
-export function openPlaceInAddress(): boolean {
-  return openPlace(location.hash);
+export function openPlaceInAddress(previous: string | null = null): boolean {
+  return openPlace(location.hash, previous);
 }
 
 /**
@@ -47,7 +48,7 @@ export function openPlaceInAddress(): boolean {
  * preview opens as the canvas opens a playing screen: the preview itself is the part view, which only a canvas opened at
  * one shows (services/part-view.ts).
  */
-export function openPlace(hash: string): boolean {
+export function openPlace(hash: string, previous: string | null = null): boolean {
   const { canvas } = useDocument.getState();
   const place = placeFromHash(hash, canvas);
   if (!place) {
@@ -57,7 +58,7 @@ export function openPlace(hash: string): boolean {
   const view = useView.getState();
   const page = place.kind === 'page' ? place.page : pageOf(canvas, canvas.boards[place.path]!);
   const plays = place.kind === 'play' || place.kind === 'preview';
-  if (plays && playsInPrototype(canvas.boards[place.path]!)) {
+  if (plays && playsInPrototype(canvas.boards[place.path]!, resumesPrototype(previous, place.path))) {
     openScreen(place.path);
     return true;
   }
@@ -212,6 +213,7 @@ async function copyPlaceLink(hash: string): Promise<void> {
 export async function copyPageLink(named?: string): Promise<void> {
   const page = named !== undefined && exists(named) ? named : linkablePage();
   if (page) await copyPlaceLink(`#page-${encodeURIComponent(page)}`);
+  else if (named === undefined && !useDocument.getState().canvas.pages.length) await copyPlaceLink('');
 }
 
 /** Copies a link to an artboard: opening it shows the artboard selected, or playing when `play`. */

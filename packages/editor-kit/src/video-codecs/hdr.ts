@@ -203,8 +203,11 @@ function toneMapFor(width: number, height: number, transfer: HdrTransfer): ToneM
   return kept.map;
 }
 
+type ColourTrack = Pick<InputVideoTrack, 'getColorSpace' | 'getFirstTimestamp' | 'hasHighDynamicRange'>;
+type ReadColour = (at: number) => Promise<{ colorSpace: { transfer: string | null }; close(): void } | null>;
+
 /** "pq" or "hlg" from the track's colour space, or from the file's `colr` box when the track says nothing. */
-async function transferOf(track: InputVideoTrack, file: Blob): Promise<HdrTransfer | null> {
+async function transferOf(track: ColourTrack, file: Blob): Promise<HdrTransfer | null> {
   // The DOM's list of transfers leaves out the HDR ones the decoders report.
   const transfer: string | null | undefined = (await track.getColorSpace().catch(() => null))?.transfer;
   if (transfer === 'pq' || transfer === 'hlg') return transfer;
@@ -212,10 +215,10 @@ async function transferOf(track: InputVideoTrack, file: Blob): Promise<HdrTransf
 }
 
 /** Whether the first frame comes out of the decoder without an HDR transfer (so the browser didn't map it). */
-async function decodedAsStandard(track: InputVideoTrack): Promise<boolean> {
+async function decodedAsStandard(track: ColourTrack, read: ReadColour): Promise<boolean> {
   const frame = await track
     .getFirstTimestamp()
-    .then((at) => new VideoSampleSink(track).getSample(at))
+    .then(read)
     .catch(() => null);
   if (!frame) return false;
   try {
@@ -226,19 +229,23 @@ async function decodedAsStandard(track: InputVideoTrack): Promise<boolean> {
   }
 }
 
-export type FrameStep = (sample: VideoSample) => OffscreenCanvas;
+export type FrameStep = (sample: Pick<VideoSample, 'draw'>) => OffscreenCanvas;
 
 /**
  * How each frame of an HDR video reaches standard range at `width` × `height`; null for a standard range video. The
  * frame is drawn onto a canvas, and through the tone map when the browser decodes it unmapped and WebGL2 works.
  */
 export async function standardRangeStep(track: InputVideoTrack, file: Blob, width: number, height: number): Promise<FrameStep | null> {
+  return mapToStandardRange(track, at => new VideoSampleSink(track).getSample(at), file, width, height);
+}
+
+export async function mapToStandardRange(track: ColourTrack, read: ReadColour, file: Blob, width: number, height: number): Promise<FrameStep | null> {
   const transfer = await transferOf(track, file);
   const high = transfer !== null || (await track.hasHighDynamicRange().catch(() => false));
   if (!high) return null;
   const flat = new OffscreenCanvas(width, height);
   const paint = flat.getContext('2d', { alpha: false });
-  const toneMap = transfer === null || !(await decodedAsStandard(track)) ? null : toneMapFor(width, height, transfer);
+  const toneMap = transfer === null || !(await decodedAsStandard(track, read)) ? null : toneMapFor(width, height, transfer);
   return (sample) => {
     if (paint !== null) sample.draw(paint, 0, 0, width, height);
     return toneMap === null ? flat : toneMap(flat);

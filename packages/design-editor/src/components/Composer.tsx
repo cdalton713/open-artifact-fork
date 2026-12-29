@@ -8,6 +8,7 @@ import { uiFormat, uiText } from '../i18n/locale.ts';
 import { Bot, Copy, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, IconButton, isComposingKey } from '@openartifactsai/ui';
+import { watchComposerFocus } from '../services/composer-focus.ts';
 import { useView } from '../state/view.ts';
 import { session } from '../services/session.ts';
 import { useDocument } from '../state/document.ts';
@@ -49,6 +50,12 @@ export function Composer() {
   const [manual, setManual] = useState<string | null>(null);
   const attempt = useRef(0);
   const area = useRef<HTMLTextAreaElement>(null);
+  const focus = useRef<ReturnType<typeof watchComposerFocus> | null>(null);
+  useEffect(() => {
+    const watcher = watchComposerFocus();
+    focus.current = watcher;
+    return watcher.dispose;
+  }, []);
 
   useEffect(() => {
     if (open) requestAnimationFrame(() => area.current?.focus());
@@ -78,12 +85,13 @@ export function Composer() {
     setSending(false);
     if (result && result.status !== 'failed') {
       setText('');
+      focus.current?.sent();
       setComposer(false);
     }
   };
 
   return (
-    <div className="pointer-events-auto w-[min(560px,calc(100vw-32px))] rounded-xl bg-surface p-2 shadow-popup">
+    <div data-agent-request="" className="pointer-events-auto w-[min(560px,calc(100vw-32px))] rounded-xl bg-surface p-2 shadow-popup">
       <div className="flex items-center gap-2 px-1 pb-1.5 text-[12px] text-fg-muted">
         <Bot className="size-3.5" />
         <span className="flex-1 truncate">

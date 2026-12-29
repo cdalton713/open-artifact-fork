@@ -18,9 +18,9 @@ one for this.
 
 Then hand it over on the canvas: add one entry to `notes` in `project/canvas.json`, under a key not already there,
 `"deck1":{"kind":"link","x":0,"y":680,"href":"<the new artifact's link>","linkKind":"slides"}`: `href` is the
-new artifact's link verbatim (its page's url, or its folder path when it has none). Write no `title`: the card looks
-the name up. Set `linkKind` to the new artifact's type (slides, motion, doc or design) when it is one of those; otherwise omit it. It draws a card 640 × 112 px that opens the
-artifact. Put it on bare canvas under what it
+address the person can open. Omit `text` and `title`. The card resolves its own label. Use `linkKind`
+when known (`slides`, `motion`, `doc`, `sheet`, `design`, `dashboard` or `whiteboard`). A link card occupies
+640 × 112 px on the canvas. It stays out of PNGs and PDFs. Put it on bare canvas under what it
 was made from: 120 px under that artboard, left edges level (made from a whole row: under the row's first
 artboard). If something stands there or a row below leaves it no room, go down its column to the first bare
 ground, 120 px under the last artboard there. Never right of the rightmost artboard: that is where the next
@@ -43,6 +43,8 @@ Open **Share › Export** in the global frame shell to choose the file format an
   picture. Canva imports a PDF as pages it can edit, swapping fonts it lacks. Never hand an import tool the
   canvas's local url: it is on this machine only.
 - An artboard's HTML (**HTML**, a .zip, or **single file**) is what to give a developer or another page.
+  The **HTML** option by the artboard title downloads a zip. Keep the extracted files together and open the
+  `.dc.html` file for an offline preview. To see edits made to the files, follow the README to serve that folder.
 
 ## A page at another width
 
@@ -53,6 +55,19 @@ tall as the page runs at that width (taller beats clipped). Place it beside the 
 to `Home.dc.html` show in both. Never copy the page's markup into a second file: the two drift apart.
 
 ## What the person exports
+
+Use the artboard link from `SKILL.md` to put the right board in view. If the design opens full window,
+the back arrow takes the person to the canvas. On a small screen or at low zoom, zoom in to reveal the
+controls or expand the board. In a Shell, **Share → Export** offers the download choices.
+
+- For a single printable file, choose **PDF** for that artboard, then print the PDF. Check which boards
+  are included before saving. A page export can include the other artboards too.
+- For the exact pixel dimensions use the download button by the board title and choose **PNG 1×**.
+  At **2×**, a 600 × 400 design gives a 1200 × 800 file. Empty areas of a board export come out white.
+- For transparency keep the root background clear. In **Layers**, select the first element inside the
+  artboard. Open **Properties**, expand **Export** with **+**, and save a PNG. This captures the chosen
+  element, so selecting a child gives a smaller image. Scale starts at 2× and ranges from 0.5× to 4×.
+  JPEG fills empty areas with white.
 
 Point the person to the export menu. Downloads use shortened titles with unsupported file characters removed.
 A page of PNGs comes in a ZIP. When two names would coincide, including on a case-insensitive disk, the later file

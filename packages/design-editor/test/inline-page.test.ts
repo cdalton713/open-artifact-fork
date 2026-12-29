@@ -19,6 +19,14 @@ test('a link starts view only and returns to its own card size', () => {
   assert.deepEqual(linkDisplay({ ...note, ...open }), { w: 580, h: 120, live: undefined });
 });
 
+test('a fetched card without a recognized type drops an out-of-date hint', () => {
+  const note = { linkKind: 'slides' as const };
+  assert.equal(linkCardKind(note), 'slides');
+  assert.equal(linkCardKind(note, {}), undefined);
+  assert.equal(linkCardKind(note, { type: 'page' }), undefined);
+  assert.equal(linkCardKind(note, { type: 'motion' }), 'motion');
+});
+
 test('a live spreadsheet supplies its own kind even when the card was made without one', () => {
   assert.equal(linkCardKind({}, { type: 'sheets', title: 'Revenue' }), 'sheet');
 });

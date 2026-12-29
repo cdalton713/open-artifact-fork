@@ -3,10 +3,12 @@
  * `window.__dc` to the editor. Bundled as the classic script `support.js`.
  */
 
+import { isComposingKey } from '@openartifactsai/ui/keys';
 import * as React from 'react';
 import { Component as ReactComponent, type ComponentType, type ErrorInfo, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseDcDocument, type DcDocument } from '../document.ts';
+import { copyFields } from './copy-fields.ts';
 import { defaultProps } from '../props.ts';
 import { TID_ATTRIBUTE, renderTemplate, type RenderHost } from '../render.ts';
 import { parseTemplate, type TemplateModel } from '../template.ts';
@@ -33,6 +35,7 @@ import type {
 import { backdropOf, withAncestors } from './backdrop.ts';
 import { TextEditor, textNodeAt } from './text-edit.ts';
 import { guardFocus } from './focus-guard.ts';
+import { previewFragment } from '../preview.ts';
 import { isIPad } from './ipad.ts';
 import { createLogicBase, evaluateLogic, type DCLogicClass, type MountHolder, type TemplateRenderer } from './logic.ts';
 import { MountMarker } from './mount-marks.ts';
@@ -221,6 +224,7 @@ function normalizePath(path: string): string {
 class Board implements BoardApi {
   private unit: Unit | null = null;
   private overrides: Record<string, unknown>;
+  private templateInputs: Record<string, unknown> = {};
   private mode: BoardMode;
   private root: Root;
   private renderErrors: BoardError[] = [];
@@ -265,7 +269,7 @@ class Board implements BoardApi {
     // as they arrive, but a partial logic class is never evaluated.
     const draft = doc.script ? doc.script.end === doc.script.body.end : !/<\/(?:body|html)\s*>/i.test(source);
     const start = draft && !doc.template ? /<x-dc(?:\s[^>]*)?>/i.exec(source) : null;
-    const fragment = start ? source.slice(start.index + start[0].length, doc.script?.start).replace(/<[^>]*$|\{\{[^}]*$/g, '') : '';
+    const fragment = start ? previewFragment(source.slice(start.index + start[0].length, doc.script?.start)) : '';
     if (!doc.template && !start) errors.push({ source: 'template', message: 'No <x-dc> template found.' });
     if (doc.propsError) errors.push({ source: 'props', message: doc.propsError });
 
@@ -287,6 +291,7 @@ class Board implements BoardApi {
     };
     rendererRef.current = (values, logic) => {
       const inputs = draft ? { ...unit.defaults, ...(depth === 0 && this.overrides), ...values } : values;
+      if (depth === 0) this.templateInputs = inputs;
       return renderTemplate(unit.model, inputs, this.host(unit, depth, logic));
     };
 
@@ -586,9 +591,9 @@ class Board implements BoardApi {
     return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
   }
 
-  private toPick(element: HTMLElement): PickResult {
-    const tid = Number(element.getAttribute(TID_ATTRIBUTE));
-    return { tid, rect: this.rectOf(element), instance: Math.max(0, this.instances(tid).indexOf(element)) };
+  private toPick(element: HTMLElement, tid = Number(element.getAttribute(TID_ATTRIBUTE)), rect = this.rectOf(element)): PickResult {
+    const instance = Math.max(0, this.instances(tid).indexOf(element));
+    return { tid, rect, instance, cut: Boolean(element.closest('[data-dc-cut]')) };
   }
 
   pick(x: number, y: number): PickResult | null {
@@ -626,7 +631,15 @@ class Board implements BoardApi {
       const words = text.trim().replace(/\s+/g, ' ').slice(0, 120);
       return { tid: Number(node.getAttribute(TID_ATTRIBUTE)), tag: node.localName, words };
     });
-    return { enclosing: enclosing ? this.toPick(enclosing) : null, hits, total: top.length };
+    const sheet = document.documentElement;
+    const page = { x: -window.scrollX, y: -window.scrollY, width: sheet.scrollWidth, height: sheet.scrollHeight };
+    const portion = (start: number, size: number, extent: number) => Math.max(0, Math.min(start + size, extent) - Math.max(start, 0));
+    const visible = portion(area.x, area.width, innerWidth) * portion(area.y, area.height, innerHeight);
+    const fraction = visible / (area.width * area.height);
+    return {
+      enclosing: enclosing ? this.toPick(enclosing) : null, hits, total: Math.min(10_000, top.length), page,
+      windowShare: fraction > 0 ? Math.min(1, fraction) : 1,
+    };
   }
 
   pickAll(x: number, y: number, skip?: readonly number[]): PickResult[] {
@@ -651,7 +664,7 @@ class Board implements BoardApi {
         continue;
       }
       const rect = this.rectOf(element);
-      for (const tid of ids.toReversed()) out.push({ tid, rect, instance: Math.max(0, this.instances(tid).indexOf(element)) });
+      for (const tid of ids.toReversed()) out.push(this.toPick(element, tid, rect));
     }
     return out;
   }
@@ -689,6 +702,10 @@ class Board implements BoardApi {
     return matches.size === 1 ? this.rectOf([...matches][0]!) : null;
   }
 
+  copyValues(fields: readonly string[]) {
+    return copyFields(this.templateInputs, fields);
+  }
+
   importValues(name: string, props: Record<string, unknown>): Record<string, unknown> | null {
     const parent = this.unit;
     if (!parent) return null;
@@ -721,6 +738,9 @@ class Board implements BoardApi {
       tag: isMount(element) && idsOf(element).includes(tid) ? 'div' : element.tagName.toLowerCase(),
       rect: this.rectOf(element),
       computed,
+      pinned: typeof element.computedStyleMap === 'function'
+        ? ['top', 'right', 'bottom', 'left'].filter((edge) => String(element.computedStyleMap().get(edge)) !== 'auto')
+        : undefined,
       vars,
       parentDisplay: element.parentElement ? getComputedStyle(element.parentElement).display : 'block',
       parentDirection: element.parentElement ? getComputedStyle(element.parentElement).flexDirection : 'row',
@@ -839,7 +859,9 @@ class Board implements BoardApi {
       // turn or scale keeps, less what the transform moves it by.
       const rect = this.rectOf(element);
       const layout = style.display !== 'contents';
-      const width = layout ? element.offsetWidth : rect.width;
+      // offsetWidth has already rounded away a fraction the new group's right edge must cover.
+      const precise = there?.wrap && !transformed && !turnsOrScales(style);
+      const width = layout && !precise ? element.offsetWidth : rect.width;
       const height = layout ? element.offsetHeight : rect.height;
       const shift = ownShift(style);
       const left = rect.x + rect.width / 2 - width / 2 - shift.x - originX;
@@ -1025,6 +1047,7 @@ class Board implements BoardApi {
           return;
         }
         if (this.mode !== 'edit' && event.key !== 'Escape') return;
+        if (isComposingKey(event) || event.getModifierState('AltGraph')) return;
         const target = event.target as HTMLElement | null;
         if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
         forward();

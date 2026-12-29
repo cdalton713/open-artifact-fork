@@ -305,7 +305,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
       const texture = shown.get(path) ?? wantedTexture(path);
       const editing = view.textEdit?.board === path || view.playing === path;
       const showSnapshot = resting.has(path) && shown.has(path) && !editing;
-      const hole = isLive(path, live) && Boolean(view.frames[path]?.booted) && !showSnapshot;
+      const hole = isLive(path, live) && Boolean(view.frames[path]?.booted || view.frames[path]?.preview) && !showSnapshot;
       const locked = isLockedObject(entry);
       // A locked artboard nothing is selected in lets presses through to the canvas.
       const passThrough = locked && !boardIsActive(view.selection, path);

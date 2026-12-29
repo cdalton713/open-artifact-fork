@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildStash, readStash, STASH_KEEP_MS, stashDiff, stashPrompt } from '../src/lib/stash.ts';
+import { buildStash, recoverStash, readStash, STASH_KEEP_MS, stashDiff, stashPrompt } from '../src/lib/stash.ts';
 
 const NOW = 1_700_000_000_000;
 
@@ -15,6 +15,47 @@ describe('unsaved-edit stash', () => {
   it('copies only what differs from the saved files', () => {
     assert.deepEqual(buildStash(input, NOW), { v: 1, at: NOW, title: 'Landing', canvas: '{"v":1,"a":2}', boards: { 'A.dc.html': 'A2' } });
     assert.equal(buildStash({ ...input, canvasText: input.canvasSavedText, boards: { 'B.dc.html': { source: 'B', saved: 'B' } } }, NOW), null);
+  });
+
+  it('replays a local deletion and a default change without losing new notes or text', () => {
+    const canvas = (ids: string[]) => JSON.stringify({ v: 1, notes: Object.fromEntries(ids.map(id => [id, { text: id, x: 1, y: 2 }])) });
+    const art = (label: string, x: number) => '<x-dc><p>' + label + '</p></x-dc><script data-dc-script data-props=\'{"x":{"default":' + x + '}}\'></script>';
+    const stash = buildStash({
+      title: 'A', canvasText: canvas([]), canvasSavedText: canvas(['before']),
+      boards: { 'A.dc.html': { source: art('Oak', 7), saved: art('Oak', 1) } },
+    }, NOW, { keepBase: true })!;
+    const result = recoverStash(readStash(JSON.parse(JSON.stringify(stash)))!, {
+      canvasText: canvas(['before', 'after']), boards: { 'A.dc.html': art('Ash', 1) },
+    });
+    assert.deepEqual(Object.keys(JSON.parse(result.canvas!).notes), ['after']);
+    assert.equal(result.boards['A.dc.html'], art('Ash', 7));
+    assert.equal(stashDiff(stash, { canvasText: result.canvas!, boards: result.boards }, NOW), null);
+  });
+
+  it('keeps the undo of an in-flight save until its outcome is known', () => {
+    const stash = buildStash({ title: 'A', canvasText: '{}', canvasSavedText: '{}',
+      boards: { a: { source: 'before', saved: 'before' } } }, NOW, { keepBase: true, sending: { a: 'sent' } })!;
+    assert.equal(stashDiff(stash, { canvasText: '{}', boards: { a: 'before' } }, NOW), null);
+    assert.deepEqual(stashDiff(stash, { canvasText: '{}', boards: { a: 'sent' } }, NOW), { canvas: false, boards: ['a'] });
+    assert.equal(recoverStash(stash, { canvasText: '{}', boards: { a: 'sent' } }).boards.a, 'before');
+  });
+
+  it('undo while a layout save is in transit keeps another person\u2019s additions', () => {
+    const layout = (x: number, extra = false) => JSON.stringify({
+      v: 1, boards: { a: { x, y: 0, w: 360, h: 240 } }, notes: extra ? { one: { x: 0, y: 1, text: 'added' } } : {},
+    });
+    const before = layout(1);
+    const stash = buildStash({
+      title: 'Example', canvasText: before, canvasSavedText: before,
+      boards: { a: { source: 'content', saved: 'content' } },
+    }, NOW, { keepBase: true, sendingCanvas: layout(80), restored: ['a'] })!;
+    const later = readStash(JSON.parse(JSON.stringify(stash)))!;
+    const result = recoverStash(later, { canvasText: layout(80, true), boards: { a: null } });
+    assert.equal(JSON.parse(result.canvas!).boards.a.x, 1);
+    assert.equal(JSON.parse(result.canvas!).notes.one.text, 'added');
+    assert.equal(result.boards.a, 'content');
+    const elsewhere = recoverStash(later, { canvasText: layout(45), boards: {} });
+    assert.equal(JSON.parse(elsewhere.canvas!).boards.a.x, 45);
   });
 
   it('validates what it reads back', () => {

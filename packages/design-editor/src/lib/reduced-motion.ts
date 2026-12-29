@@ -11,6 +11,17 @@ export const REDUCED_MOTION_CSS = `@layer{@media ${REDUCED_MOTION_QUERY}{*,*::be
 
 export const REDUCED_MOTION_STYLE = `<style data-reduced-motion>${REDUCED_MOTION_CSS}</style>`;
 
+/** Read artboard geometry without the motion preferences of the editor. */
+export async function withAuthoredMotion<T>(doc: Document, read: () => Promise<T>): Promise<T> {
+  const paused = [...doc.querySelectorAll<HTMLStyleElement>('style[data-reduced-motion]')].filter(sheet => !sheet.disabled);
+  for (const sheet of paused) sheet.disabled = true;
+  try {
+    return await read();
+  } finally {
+    for (const sheet of paused) sheet.disabled = false;
+  }
+}
+
 /**
  * Jumps every CSS animation that ends to its end, so an export shows where it
  * settles. One that only ends because of Reduce Motion (it loops otherwise)

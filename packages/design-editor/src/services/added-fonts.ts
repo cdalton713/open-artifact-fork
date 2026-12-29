@@ -9,7 +9,7 @@ import { create } from 'zustand';
 import { createInstalledFonts, fontFormat, localFontAccess, sharedRefusal, splitRefusals, storeFontFile, type FontRefusal, type LocalFontAccess, type StoredFontFace } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '../i18n/locale.ts';
-import { ADDED_FONTS_FILE, addedFamilies, facesOf, fontFaceRule, readAddedFonts, withAddedFaces, writeAddedFonts, type AddedFace } from '../lib/font-files.ts';
+import { changedFamilies, FONT_DIRECTORY, ADDED_FONTS_FILE, addedFamilies, facesOf, fontFaceRule, fontRulesFor, readAddedFonts, withAddedFaces, writeAddedFonts, type AddedFace } from '../lib/font-files.ts';
 import { artifactPath, maybeSession } from './session.ts';
 
 interface AddedFontsState {
@@ -41,18 +41,24 @@ function register(faces: readonly AddedFace[]): void {
 }
 
 let loading: Promise<void> | null = null;
+const existingKeys = new Set<string>();
+const byName = (a: AddedFace, b: AddedFace): number => a.family.localeCompare(b.family);
 
 /** Reads the project's font list once, and whether installed fonts can be listed. */
 export function loadAddedFonts(): Promise<void> {
   loading ??= (async () => {
     const session = maybeSession();
-    let text = '';
+    let faces: AddedFace[] = [];
     if (session) {
-      // Read only a file that is there: most designs have no added fonts.
       const path = artifactPath(ADDED_FONTS_FILE);
-      if (await session.artifact.list().then(files => path in files, () => false)) text = await session.artifact.readText(path).catch(() => '');
+      const directory = artifactPath(FONT_DIRECTORY);
+      const files: string[] = await session.artifact.list().then(each => Object.keys(each), () => []);
+      const families = files.filter(file => file.startsWith(directory) && file.endsWith('.css'));
+      for (const file of families) existingKeys.add(file.slice(directory.length));
+      const read = async (file: string): Promise<AddedFace[]> => readAddedFonts(await session.artifact.readText(file).catch(() => ''));
+      const indexed = files.includes(path) ? await read(path) : [];
+      faces = withAddedFaces((await Promise.all(families.map(read))).flat(), indexed).sort(byName);
     }
-    const faces = readAddedFonts(text);
     register(faces);
     const access = await localFontAccess();
     useAddedFonts.setState({ faces, loaded: true, access });
@@ -64,13 +70,19 @@ export function loadAddedFonts(): Promise<void> {
 export const addedFamilyNames = (faces: readonly AddedFace[]): string[] => addedFamilies(faces);
 
 /** The rules an artboard needs to show this family; none for a family no one added. */
-export const fontFacesFor = (family: string): string[] => facesOf(useAddedFonts.getState().faces, family).map(fontFaceRule);
+export const fontFacesFor = (family: string): string[] =>
+  fontRulesFor(useAddedFonts.getState().faces, name => name.toLowerCase() === family.toLowerCase());
 
 async function saveFaces(added: readonly AddedFace[]): Promise<void> {
   const session = maybeSession();
   if (!session) throw new Error('no session');
-  const faces = withAddedFaces(useAddedFonts.getState().faces, added);
-  await session.artifact.publish({ [artifactPath(ADDED_FONTS_FILE)]: { content: writeAddedFonts(faces) } });
+  await loadAddedFonts();
+  const faces = withAddedFaces(useAddedFonts.getState().faces, added).sort(byName);
+  const files = await changedFamilies(faces, added, existingKeys);
+  const batch = Object.fromEntries([...files].map(([name, content]) => [artifactPath(FONT_DIRECTORY + name), { content }]));
+  batch[artifactPath(ADDED_FONTS_FILE)] = { content: writeAddedFonts(faces) };
+  await session.artifact.publish(batch);
+  for (const name of files.keys()) existingKeys.add(name);
   register(added);
   useAddedFonts.setState({ faces });
 }
@@ -84,10 +96,14 @@ function report(families: readonly string[], refused: readonly FontRefusal[]): v
   if (reason) toast.add({ title: refusalMessage(reason, refused.length), ...(reason === 'failed' ? { type: 'error' } : {}) });
 }
 
-/** Lists the faces in the design; the refusals of all of them when that fails. */
+let pendingWrite: Promise<void> = Promise.resolve();
+
+/** Each import merges with the last completed family write, including concurrent uploads. */
 async function keepFaces(faces: readonly StoredFontFace[]): Promise<FontRefusal[]> {
   if (!faces.length) return [];
-  return saveFaces(faces.map(addedFace)).then(
+  const run = pendingWrite.then(() => saveFaces(faces.map(addedFace)));
+  pendingWrite = run.catch(() => {});
+  return run.then(
     () => [],
     () => faces.map((): FontRefusal => 'failed'),
   );

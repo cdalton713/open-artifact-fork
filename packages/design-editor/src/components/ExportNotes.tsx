@@ -2,12 +2,24 @@
 
 import { uiText } from '../i18n/locale.ts';
 import { Button, Dialog } from '@openartifactsai/ui';
-import type { ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
+import { useExportProgress } from '../state/export-progress.ts';
 import { useExportNotes } from '../state/export-notes.ts';
 
 export function ExportNotesDialog(): ReactNode {
   const notes = useExportNotes((s) => s.notes);
   const close = useExportNotes((s) => s.close);
+  useLayoutEffect(() => {
+    const sync = () => useExportNotes.getState().hold(document.hidden || Boolean(useExportProgress.getState().job?.pages));
+    const unsubscribe = useExportProgress.subscribe(sync);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', sync);
+      useExportNotes.getState().close();
+    };
+  }, []);
   return (
     <Dialog
       open={notes !== null}

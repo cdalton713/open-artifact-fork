@@ -13,6 +13,7 @@
  */
 
 import { sectionFacts } from '../lib/section-holds.ts';
+import { useOutlineCursor } from './outline-cursor.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { Box, ChevronRight, Eye, EyeOff, GitBranch, Image, LayoutGrid, Lock, Repeat, Shapes, Video } from 'lucide-react';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
@@ -39,6 +40,7 @@ import { rowsCanLeave } from '../lib/outline-into.ts';
 import { outlineKeepsKey, outlineKeyStep, type OutlineRowState } from '../lib/outline-keys.ts';
 import { linkCardTitle } from '../lib/link-card.ts';
 import { useLinkedArtifacts } from '../services/linked-artifacts.ts';
+import { workingBoard } from '../services/working-board.ts';
 import { setMenuPoint } from '../services/clipboard.ts';
 import { CanvasMenu } from './CanvasMenu.tsx';
 import { FrameIcon, TableIcon, TextIcon } from './tool-icons.tsx';
@@ -604,6 +606,11 @@ function BoardTree({ path, flipped, flip, unflip, carry, autoOpen, inSection }: 
     }
   };
   const selectNode = (node: OutlineNode, additive: boolean, forMenu = false) => {
+    if (forMenu && workingBoard() !== path) {
+      selectBoard(false, true);
+      return;
+    }
+    if (!forMenu && !additive) view().workIn(path);
     const item: ElementSelection = { tid: node.tid, path: node.path, instance: 0 };
     const current = view().selection;
     if (additive && current.kind !== 'none') {
@@ -708,6 +715,7 @@ export function Outline() {
   const facts = useMemo(() => sectionFacts(canvas, shown.notes), [canvas, shown]);
   const [flipped, setFlipped] = useState<Set<string>>(() => new Set());
   const scroller = useRef<HTMLDivElement>(null);
+  useOutlineCursor(scroller, focusRow);
   const [stop, setStop] = useState<string | null>(null);
   const tabStop = useMemo(() => ({ key: stop, set: setStop }), [stop]);
   // The list keeps one tab stop: the row last focused or clicked while it shows, else the selected row, else the first.
@@ -838,7 +846,10 @@ export function Outline() {
       onContextMenuCapture={(event) => {
         // Only a row opens the menu, for what is selected; it pastes nowhere in particular.
         if (!(event.target as Element).closest('[role="treeitem"]')) event.stopPropagation();
-        else setMenuPoint(null);
+        else {
+          const row = (event.target as Element).closest<HTMLElement>('[data-row-key]');
+          setMenuPoint(null, row?.dataset.outlineBoard ?? row?.dataset.outlineRow ?? null);
+        }
       }}
     >
       {units.map(({ group, ids }) => {

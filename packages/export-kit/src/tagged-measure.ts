@@ -54,6 +54,8 @@ export interface TaggedOptions {
   page?: Element;
   /** Writes out the marker of each list item, and tags a list inside a list as one. */
   listMarkers?: boolean;
+  /** Read superscripts and subscripts from inline styles as well as tags, keeping the source spacing. */
+  inlineScripts?: boolean;
   /** Puts a blank in empty table cells, and what the pictures of a cell show among its words. */
   tables?: boolean;
   /** The text of an element that is a formula. */
@@ -182,6 +184,8 @@ export function measureTagged(body: Element, options: TaggedOptions): TaggedDocu
   const view = doc.defaultView!;
   const range = doc.createRange();
   const words: Word[] = [];
+  let hardBreak = false;
+  let spaceBefore = false;
   const blocks: TaggedBlock[] = [];
   const links: LinkArea[] = [];
   const { page } = options;
@@ -262,7 +266,9 @@ export function measureTagged(body: Element, options: TaggedOptions): TaggedDocu
   };
 
   const text = (node: Text, scope: Scope, style: CSSStyleDeclaration): void => {
-    const trimmed = (node.nodeValue ?? '').trim();
+    const value = node.nodeValue ?? '';
+    if (options.inlineScripts && /^\s/.test(value)) spaceBefore = true;
+    const trimmed = value.trim();
     if (!trimmed) return;
     const size = parseFloat(style.fontSize) || 16;
     const turn = turnFor(node, trimmed, scope, size);
@@ -272,7 +278,18 @@ export function measureTagged(body: Element, options: TaggedOptions): TaggedDocu
     const tags = tagsFor(scope);
     startItem(scope, tags);
     if (scope.inMarker) found = found.map((word) => ({ ...word, text: `${word.text} ` }));
-    for (const word of found) words.push({ ...placed(word), ...tags, ...(scope.shift ? { shift: scope.shift } : {}) });
+    for (const word of found) {
+      const next: Word = { ...placed(word), ...tags };
+      if (scope.shift) next.shift = scope.shift;
+      if (hardBreak) next.breakBefore = true;
+      const previous = words.at(-1);
+      if (options.inlineScripts && previous && (scope.shift || previous.shift)) {
+        next.joinsPrevious = !spaceBefore && !previous.space && !hardBreak;
+      }
+      words.push(next);
+      hardBreak = false;
+      spaceBefore = false;
+    }
   };
 
   const formula = (element: Element, said: string, scope: Scope, style: CSSStyleDeclaration): void => {
@@ -360,7 +377,12 @@ export function measureTagged(body: Element, options: TaggedOptions): TaggedDocu
       delete next.reads;
     }
     if (element === next.marker) next.inMarker = true;
-    if (element.localName === 'sup' || element.localName === 'sub') next.shift = element.localName;
+    if (element.localName === 'br' && !next.hidden) hardBreak = true;
+    const tag = element.localName;
+    if (options.inlineScripts && !inline && !style.display.startsWith('ruby')) delete next.shift;
+    else if (tag === 'sup' || tag === 'sub') next.shift = tag;
+    else if (options.inlineScripts && style.verticalAlign === 'super') next.shift = 'sup';
+    else if (options.inlineScripts && style.verticalAlign === 'sub') next.shift = 'sub';
     const link = next.hidden ? null : linkOf(element);
     if (link) next.link = linkTo(element, link);
     if (element.getAttribute('aria-hidden') === 'true' && !next.inMarker) next.artifact = true;

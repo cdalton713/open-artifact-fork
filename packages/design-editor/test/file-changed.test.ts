@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { answerFileChanged, awaitingAnswer, onFileChangedAnswer, resetFileChanged, takeAnswer, useFileChanged, waitForAnswer } from '../src/services/file-changed.ts';
+import { answerFileChanged, awaitingAnswer, onFileChangedAnswer, resetFileChanged, takeAnswer, useFileChanged, waitForAnswer, withdrawFileChange } from '../src/services/file-changed.ts';
 import { useDocument } from '../src/state/document.ts';
 
 describe('an artboard changed outside the editor', () => {
@@ -44,6 +44,15 @@ describe('an artboard changed outside the editor', () => {
     assert.equal(waitForAnswer('a.dc.html', 'h2', 'h1', 1), true);
   });
 
+  it('withdraws a superseded change without applying an old answer', () => {
+    waitForAnswer('a.dc.html', 'new', 'old', 1);
+    waitForAnswer('b.dc.html', 'new', 'old', 1);
+    withdrawFileChange('a.dc.html');
+    assert.equal(useFileChanged.getState().board, 'b.dc.html');
+    assert.equal(awaitingAnswer('a.dc.html'), false);
+    assert.deepEqual(released, []);
+  });
+
   it('asks about one artboard at a time', () => {
     waitForAnswer('a.dc.html', 'h1', 'h0', 1);
     waitForAnswer('b.dc.html', 'h1', 'h0', 1);
@@ -65,6 +74,43 @@ describe('taking their version of an artboard', () => {
     doc().remoteBoard('a.dc.html', '<p>Theirs</p>', 'b');
     assert.equal(doc().boards['a.dc.html']?.source, '<p>Ours</p>');
     assert.equal(doc().boards['a.dc.html']?.pending.length, 1);
+  });
+
+  it('replays typed words at their new location and undoes just that edit', () => {
+    const file = (a: string, b: string) => '<x-dc><div><p>' + a + '</p><p>' + b + '</p></div></x-dc>';
+    const before = file('first', 'second');
+    const theirs = file('second', 'first');
+    doc().load({ title: 'T', readOnly: false, canvas: { text: '{}', hash: '1' }, boards: { a: { text: before, hash: 'a' } } });
+    doc().editBoard('a', { kind: 'text', target: { tid: 1, path: [0, 0] }, text: 'adjusted' });
+    assert.equal(doc().remoteBoard('a', theirs, 'b'), 0);
+    assert.equal(doc().boards.a?.source, file('second', 'adjusted'));
+    doc().undoLast();
+    assert.equal(doc().boards.a?.source, theirs);
+    doc().redoLast();
+    assert.equal(doc().boards.a?.source, file('second', 'adjusted'));
+  });
+
+  it('refuses to send a pending value to a control whose limits changed', () => {
+    const board = (limit: number) => '<x-dc><p>Step</p></x-dc><script data-dc-script data-props=\'{"step":{"editor":"range","default":1,"max":' + limit + '}}\'></script>';
+    doc().load({ title: 'T', readOnly: false, canvas: { text: '{}', hash: '1' }, boards: { a: { text: board(10), hash: 'a' } } });
+    doc().editBoard('a', { kind: 'props', values: { step: 7 } });
+    assert.equal(doc().remoteBoard('a', board(5), 'b'), 1);
+    assert.equal(doc().boards.a?.source, board(5));
+  });
+
+  it('an acknowledgment only retires the edits that were actually sent', () => {
+    load();
+    const key = 'a.dc.html';
+    const board = doc().boards[key]!;
+    const sent = { canvas: null, deleted: [], boards: { [key]: { source: board.source!, pendingCount: 1, operations: board.pending } } };
+    doc().undoLast();
+    const revision = { kind: 'source' as const, text: '<p>Revised</p>' };
+    doc().editBoard(key, revision);
+    doc().acknowledge(sent, { [key]: 'landed' });
+    const after = doc().boards[key]!;
+    assert.deepEqual(after.pending, [revision]);
+    assert.equal(after.saved, board.source);
+    assert.equal(after.source, revision.text);
   });
 
   it('drops them when asked to discard', () => {

@@ -37,9 +37,9 @@ export function linkKindOfType(type: string | undefined): LinkKind | undefined {
   }
 }
 
-/** The kind a card shows: the linked artifact's own, else the stored one. */
-export function linkCardKind(note: Pick<CanvasNote, 'linkKind'>, live?: LinkedArtifact): LinkKind | undefined {
-  return linkKindOfType(live?.type) ?? note.linkKind;
+/** Use the stored hint only until the host answers, including when it reports an unknown type. */
+export function linkCardKind(note: Pick<CanvasNote, 'linkKind'>, live?: Partial<LinkedArtifact>): LinkKind | undefined {
+  return live === undefined ? note.linkKind : linkKindOfType(live.type);
 }
 
 /** The card's kind as words: `Artifact` when unknown. */

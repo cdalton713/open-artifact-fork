@@ -7,10 +7,11 @@
  */
 
 import { uiText } from '../i18n/locale.ts';
-import { useEffect, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { dragNode, removeNode, splitSegment, toggleSmooth, type NodePart } from '../lib/bezier.ts';
 import { applyMatrix, inverseMove, type PathRun } from '../lib/path-points.ts';
 import { useDocument } from '../state/document.ts';
+import { DragRelease } from '../services/drag-release.ts';
 import { useView } from '../state/view.ts';
 import { announce } from '../services/announce.ts';
 import { endPathEdit, followPathSource, usePathEdit, writePath } from '../services/path-edit.ts';
@@ -22,6 +23,7 @@ export function PathPoints() {
   const entry = useDocument((s) => (edit ? s.canvas.boards[edit.board] : undefined));
   const source = useDocument((s) => (edit ? s.boards[edit.board]?.source : undefined));
   const editing = edit !== null;
+  const finish = useRef<(() => void) | null>(null);
 
   useEffect(() => followPathSource(source), [source]);
 
@@ -44,6 +46,7 @@ export function PathPoints() {
     window.addEventListener('keydown', key, { capture: true, signal: listening.signal });
     window.addEventListener('pointerdown', press, { capture: true, signal: listening.signal });
     return () => {
+      finish.current?.();
       listening.abort();
       stop();
     };
@@ -72,18 +75,25 @@ export function PathPoints() {
     const key = `path-points:${Date.now()}`;
     const zoom = camera.zoom;
     const from = { x: event.clientX, y: event.clientY };
-    const move = (e: PointerEvent): void => {
+    const change = (e: PointerEvent): void => {
       const [dx, dy] = back((e.clientX - from.x) / zoom, (e.clientY - from.y) / zoom);
       writePath(withRun(start, r, { ...run, nodes: dragNode(run.nodes, index, part, dx, dy, e.altKey) }), key);
     };
-    const up = (): void => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
+    const events = new AbortController();
+    const watch = new DragRelease(event.nativeEvent, (released, update) => {
+      finish.current = null;
+      events.abort();
+      if (update && (released.clientX !== from.x || released.clientY !== from.y)) change(released);
+    });
+    finish.current = () => {
+      watch.dispose();
+      events.abort();
+      finish.current = null;
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
+    const opts = { signal: events.signal };
+    window.addEventListener('pointermove', pointer => { if (watch.move(pointer)) change(pointer); }, opts);
+    window.addEventListener('pointerup', pointer => watch.release(pointer), opts);
+    window.addEventListener('pointercancel', pointer => watch.release(pointer), opts);
   };
 
   return (

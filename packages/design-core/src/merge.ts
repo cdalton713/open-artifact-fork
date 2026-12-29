@@ -8,7 +8,7 @@
  * the same entry, ours (the later writer) wins.
  */
 
-import { normalizeCanvas, type Canvas } from './canvas.ts';
+import { normalizeCanvas, retainOtherNotes, type Canvas } from './canvas.ts';
 
 /** Structural equality of JSON values. */
 export function jsonEqual(a: unknown, b: unknown): boolean {
@@ -108,5 +108,5 @@ export function mergeCanvas(base: Canvas, ours: Canvas, theirs: Canvas): Canvas 
     }
   }
   // Normalizing re-establishes `order` ⇔ `boards` consistency after the merge.
-  return normalizeCanvas(out);
+  return retainOtherNotes(normalizeCanvas(out), theirs);
 }

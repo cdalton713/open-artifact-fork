@@ -19,7 +19,7 @@ export function FontSizes({ current, min, max, disabled, onPick }: { current: nu
         </button>
       }
     >
-      <div className="max-h-[17rem] overflow-y-auto tabular-nums">
+      <div className="max-h-[17rem] overflow-y-auto -mb-1.5 pb-1.5 tabular-nums">
         {fontSizeChoices(current, min, max).map((size) => (
           <ChromeMenuItem key={size} checked={size === current} onSelect={() => size !== current && onPick(size)}>
             {String(size)}

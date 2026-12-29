@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildViewContext,
+  readableCaption,
   framesInView,
   checkDesignProject,
   MAX_INDEX_BYTES,
@@ -50,6 +51,15 @@ describe('canvas', () => {
     assert.equal(mergeCanvas(base, chosen, emptyCanvas()).cover, undefined);
     const invalid = { ...chosen, cover: 'Missing.dc.html' };
     assert.ok(checkDesignProject(new Map([['canvas.json', serializeCanvas(invalid)]])).some(d => d.message.includes('thumbnail') && d.level === 'error'));
+  });
+
+  it('keeps a replacement the editor cannot represent when a pending delete is merged', () => {
+    const base = normalizeCanvas({ notes: { a: { x: 1, y: 2, text: 'a' }, b: { x: 1, y: 2, text: 'b' } } });
+    const replacement = { kind: 'diagram', color: 'teal', css: { customValue: true }, points: 'stored' };
+    const newer = normalizeCanvas({ notes: { a: replacement, b: base.notes.b } });
+    const result = mergeCanvas(base, { ...base, notes: {} }, newer);
+    assert.deepEqual(notesOnPage(result, null), []);
+    assert.deepEqual(JSON.parse(serializeCanvas(result)).notes, { a: replacement });
   });
 
   it('keeps unreadable layout collections out of the save path', () => {
@@ -214,6 +224,19 @@ describe('view context', () => {
     assert.equal(big.selectedCount, 40);
     assert.ok(new TextEncoder().encode(JSON.stringify(big)).length <= 3072);
     assert.ok(validateViewContext(big));
+  });
+
+  it('keeps a bounded number of meaningful controls in peer names and labels', () => {
+    const family = '\u{1f468}\u200d\u{1f466}';
+    assert.equal(readableCaption('  \u200dsoft\u200c   sand\ufe00'), 'soft sand');
+    assert.equal(readableCaption(family.repeat(10)), family.repeat(8) + '\u{1f468}\u{1f466}'.repeat(2));
+    assert.equal(readableCaption('1\ufe0f \u0628\u0651\u200c \u5b57\u{e0110}'), '1\ufe0f \u0628\u0651\u200c \u5b57\u{e0110}');
+    const picked = buildViewContext({
+      mode: 'canvas', page: null, visible: [], selectedBoards: [], errored: [], dirty: false,
+      selectedElements: [{ board: 'Jump.dc.html', tid: 8, path: [0], kind: 'text', label: 'to\u200d go' }],
+    });
+    assert.equal(picked.selection?.[0]?.label, 'to go');
+    assert.equal(validateViewContext({ ...picked, words: 'la\u200dmp' })?.words, 'lamp');
   });
 
   it('lists the selected canvas items and the highlighted words', () => {

@@ -15,11 +15,14 @@
  * (the dashboard's PDF).
  */
 
+import { collapsedTop, generatedBoxes, layoutStyles, scrollContents } from './capture-style.ts';
+import { rearFace } from './print-faces.ts';
 import { canvasArea, SAFE_CANVAS_AREA } from './canvas-area.ts';
 import { BLANK_GIF, elementSvg, foreignObjectSvg, loadSvgImage, maxCaptureScale, SVG_NS, type CaptureLimits } from './capture.ts';
 import { embeddedFontCss, type EmbeddedFonts } from './font-embed.ts';
 import { cssUrls, type SilentAddresses } from './fonts.ts';
 import { INHERITED, makeTagRules, saysInherited, type ProbeResult } from './inherited-styles.ts';
+import { localPosition, paintDependency, selectionMirror, type Mirror } from './page-paint.ts';
 import { blobToDataUrl } from './pictures.ts';
 
 const PNG_SCALE = 2;
@@ -105,7 +108,10 @@ function portableSymbolPaints(source: Element, copy: SVGElement): void {
 
 export interface RasterOptions {
   scale?: number;
+  mirror?: Mirror;
   type?: 'image/png' | 'image/jpeg';
+  /** JPEG quality, from 0 to 1. Defaults to 0.92 for single images. */
+  quality?: number;
   /** A background drawing can wait for input after the SVG loads, before painting its pixels. */
   yieldToInput?: () => Promise<void>;
   /** Painted under the drawing (JPEG has no transparency). */
@@ -121,7 +127,7 @@ export interface RasterOptions {
 }
 
 /** One drawing of `image` on a canvas; `blob` is null when the browser gave back an empty canvas. */
-async function drawOnCanvas(image: HTMLImageElement, width: number, height: number, scale: number, { type = 'image/png', background, keep }: RasterOptions): Promise<{ blob: Blob | null; pixels: number }> {
+async function drawOnCanvas(image: HTMLImageElement, width: number, height: number, scale: number, { type = 'image/png', quality = 0.92, background, keep, mirror }: RasterOptions): Promise<{ blob: Blob | null; pixels: number }> {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
@@ -132,7 +138,13 @@ async function drawOnCanvas(image: HTMLImageElement, width: number, height: numb
     context.fillStyle = background;
     context.fillRect(0, 0, canvas.width, canvas.height);
   }
+  if (mirror) {
+    context.save();
+    context.translate(mirror[0] < 0 ? canvas.width : 0, mirror[1] < 0 ? canvas.height : 0);
+    context.scale(...mirror);
+  }
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  if (mirror) context.restore();
   if (keep) {
     context.fillStyle = background ?? '#ffffff';
     const k = canvas.height / height;
@@ -141,7 +153,7 @@ async function drawOnCanvas(image: HTMLImageElement, width: number, height: numb
     if (from > 0) context.fillRect(0, 0, canvas.width, from);
     if (to < canvas.height) context.fillRect(0, to, canvas.width, canvas.height - to);
   }
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
   if (blob) canvasPixels.drawn(pixels);
   return { blob, pixels };
 }
@@ -171,7 +183,7 @@ export async function rasterize(svg: string, width: number, height: number, opti
 
 /** dom-to-svg cannot paint CSS masks or SVG use shadow trees. */
 export function needsBrowserPaint(element: Element): boolean {
-  const selector = 'svg use, [style*="mask"]';
+  const selector = 'svg use, [style*="mask"], input, select, textarea, progress, meter, table, [style*="column-count"], [style*="flex-wrap"], [style*="line-clamp"]';
   return element.matches(selector) || !!element.querySelector(selector) || [...element.ownerDocument.styleSheets].some(sheet => {
     try { return [...sheet.cssRules].some(rule => /mask(?:-image)?\s*:/.test(rule.cssText)); } catch { return false; }
   });
@@ -188,18 +200,37 @@ let paintReadable = true;
  * Paint the computed HTML, with embedded images and the fonts of `fontCss`, so shadows, masks and ::before survive.
  * `margin` (px) is room left around the element on every side, for what it draws outside its box (an outline).
  */
-export async function browserDrawing(element: Element, width: number, height: number, top = 0, fontCss = '', html?: string, margin = 0): Promise<string> {
+export async function browserDrawing(element: Element, width: number, height: number, top = 0, fontCss = '', html?: string, margin: number | { x: number; y: number } = 0): Promise<string> {
   const holder = document.createElement('div');
   holder.innerHTML = html ?? (await captureHtml(element, 'raster'));
   const root = holder.firstElementChild as HTMLElement | SVGElement | null;
   if (root && element !== element.ownerDocument.body) {
-    Object.assign(root.style, { position: 'relative', inset: 'auto', margin: '0' });
+    Object.assign(root.style, { inset: 'auto', margin: '0' });
+    const css = element.ownerDocument.defaultView!.getComputedStyle(element);
+    root.style.cssText += ';' + localPosition(css).join(';');
+    if (css.display === 'inline' || css.display.startsWith('inline-')) root.style.verticalAlign = 'top';
+    const parent = element.parentElement;
+    if (css.display === 'block' && (css.position === 'fixed' || css.position === 'absolute' || (parent && /flex|grid/.test(getComputedStyle(parent).display)))) {
+      root.style.display = 'flow-root';
+    } else if (root.namespaceURI !== SVG_NS) {
+      const margin = collapsedTop(element as HTMLElement);
+      if (margin) root.style.marginTop = `${-margin}px`;
+    }
   }
-  holder.style.marginTop = `-${top}px`;
-  if (margin > 0) holder.style.padding = `${margin}px`;
+  if (root && element === element.ownerDocument.body) {
+    const view = element.ownerDocument.defaultView!;
+    const page = view.getComputedStyle(element.ownerDocument.documentElement);
+    const color = page.backgroundColor;
+    holder.style.backgroundColor = color && color !== 'rgba(0, 0, 0, 0)' ? color : view.getComputedStyle(element).backgroundColor;
+    holder.style.minHeight = `${height}px`;
+    holder.style.display = 'flow-root';
+  }
+  holder.style.marginTop = `${-top}px`;
+  const { x, y } = typeof margin === 'number' ? { x: margin, y: margin } : margin;
+  if (x || y) holder.style.padding = `${y}px ${x}px`;
   // Laid out at the device pixels the element was measured at, so its text is as wide in the drawing.
   const zoom = element.ownerDocument.defaultView?.devicePixelRatio ?? 1;
-  return foreignObjectSvg(new XMLSerializer().serializeToString(holder), fontCss, { width: width + margin * 2, height: height + margin * 2, zoom });
+  return foreignObjectSvg(new XMLSerializer().serializeToString(holder), fontCss, { width: width + x * 2, height: height + y * 2, zoom });
 }
 
 /**
@@ -219,6 +250,7 @@ export async function pageImage(
   options: {
     scale: number;
     type?: 'image/png' | 'image/jpeg';
+    quality?: number;
     /** Top of the captured area, CSS px from the document's top (the frame is never scrolled). */
     top?: number;
     /** Paper under the drawing (default white). */
@@ -286,7 +318,7 @@ export async function pageImage(
 /* ---------------------------------- HTML ---------------------------------- */
 
 /** Shorthand-free duplicates (logical properties mirror physical ones). */
-const SKIPPED = /^(inline-size|block-size|min-inline-size|min-block-size|max-inline-size|max-block-size|margin-(block|inline)|padding-(block|inline)|border-(block|inline)|inset-(block|inline)|border-(start|end)-|overflow-(block|inline)|contain-intrinsic|-webkit-(?!text-fill|text-stroke|font-smoothing)|transition|animation|will-change|view-transition|anchor|position-(try|anchor|visibility)|user-select|pointer-events|cursor|perspective-origin|transform-origin)/;
+const SKIPPED = /^(inline-size|block-size|min-inline-size|min-block-size|max-inline-size|max-block-size|margin-(block|inline)|padding-(block|inline)|border-(block|inline)|inset-(block|inline)|border-(start|end)-|overflow-(block|inline)|contain-intrinsic|-webkit-(?!text-fill|text-stroke|font-smoothing)|transition|animation|will-change|view-transition|anchor|position-(try|anchor|visibility)|user-select|pointer-events|cursor)/;
 
 /**
  * What a stylesheet says about a shape or a label inside an `<svg>`, written on its copy (which has no stylesheet):
@@ -405,6 +437,7 @@ const PREVIEW_SLICE_MS = 6;
 function* standalone(element: Element, mode: CaptureHtmlMode, background = false, cssImages = false): Generator<undefined, { html: string; images: string[] }> {
   let deadline = background ? performance.now() + PREVIEW_SLICE_MS : Infinity;
   const keepPosition = mode !== 'clipboard';
+  const boxes = generatedBoxes(element.ownerDocument);
   const view = element.ownerDocument.defaultView!;
   const images = new Map<string, number>();
   const imageToken = (src: string) => {
@@ -444,11 +477,13 @@ function* standalone(element: Element, mode: CaptureHtmlMode, background = false
       if (!portable(value.replace(IMAGE_TOKEN, 'data:image/embedded'))) continue;
       // A drawn side's width is always said: a side that is `solid` but 0 px wide (a reset's `border: 0 solid`)
       // computes to the default's 0 px, and left unsaid the copy would draw it `medium` wide.
-      const drawnSide = /^(border-(?:top|right|bottom|left)|outline)-width$/.exec(name);
-      const drawnWidth = drawnSide !== null && computed.getPropertyValue(`${drawnSide[1]}-style`) !== 'none';
-      if (INHERITED.has(name) && parent) {
+      const needed = paintDependency(name, prop => computed.getPropertyValue(prop), defaults);
+      if (!needed && (name === 'perspective-origin' || name === 'transform-origin')) continue;
+      // A generic family such as monospace can change the browser's default size in a copy.
+      const keepSize = name === 'font-size' && computed.fontFamily !== (parent?.fontFamily ?? defaults.get('font-family'));
+      if (!keepSize && INHERITED.has(name) && parent) {
         if (!saysInherited(name, value, parent.getPropertyValue(name), setByBrowser!)) continue;
-      } else if (!drawnWidth && defaults.get(name) === value) continue;
+      } else if (!needed && !keepSize && defaults.get(name) === value) continue;
       if (root && !keepPosition && /^(margin-|top$|left$|right$|bottom$|transform$|rotate$|scale$|translate$)/.test(name)) continue;
       // A side or outline that is not drawn needs no color or width.
       const side = /^(border-(?:top|right|bottom|left)|outline)-(?:color|width)$/.exec(name);
@@ -456,9 +491,11 @@ function* standalone(element: Element, mode: CaptureHtmlMode, background = false
       out.push(`${name}: ${value}`);
     }
     if (root && !keepPosition) {
-      if (computed.position === 'static' || computed.position === 'absolute' || computed.position === 'fixed') out.push('position: relative');
-      out.push('margin: 0');
+      const mirror = selectionMirror(node, el => view.getComputedStyle(el));
+      out.push(...localPosition(computed), 'margin: 0');
+      if (mirror) out.push(`transform: scale(${mirror.join(', ')})`, 'transform-origin: center');
     }
+    if (keepPosition && !pseudo) out.push(...layoutStyles(node, computed, parent));
     // Keep the rendered size of replaced and sized boxes.
     return out.filter((decl) => !(root && decl === 'position: static')).join('; ');
   };
@@ -473,7 +510,8 @@ function* standalone(element: Element, mode: CaptureHtmlMode, background = false
     if (node.nodeType !== Node.ELEMENT_NODE) return '';
     const el = node as Element;
     const computed = view.getComputedStyle(el);
-    if (computed.display === 'none') return '';
+    if (computed.display === 'none' || el.hasAttribute('data-dc-svg-mark')) return '';
+    if (mode === 'raster' && computed.backfaceVisibility === 'hidden' && rearFace(el, node => view.getComputedStyle(node))) return '';
     if (el.namespaceURI === SVG_NS) {
       const copy = el.cloneNode(true) as SVGElement;
       // A symbol is styled in the shadow tree of each <use>. Keep inherited
@@ -484,6 +522,13 @@ function* standalone(element: Element, mode: CaptureHtmlMode, background = false
         const source = original as SVGElement;
         const styles = view.getComputedStyle(source);
         const inherited = source.parentElement && view.getComputedStyle(source.parentElement);
+        // The SVG loses its classes. Each shape still needs its own transform, even if it matches the group's.
+        if (source !== el && (source.hasAttribute('transform') || styles.transform !== 'none' ||
+            styles.rotate !== 'none' || styles.translate !== 'none' || styles.scale !== 'none')) {
+          for (const name of ['transform', 'transform-box', 'transform-origin', 'rotate', 'translate', 'scale']) {
+            twins[i]!.style.setProperty(name, styles.getPropertyValue(name));
+          }
+        }
         for (const name of SVG_STYLED) {
           let value = styles.getPropertyValue(name);
           if (!value || (name !== 'opacity' && inherited?.getPropertyValue(name) === value)) continue;
@@ -519,7 +564,7 @@ function* standalone(element: Element, mode: CaptureHtmlMode, background = false
       return html;
     }
     const pseudo = (name: string): string => {
-      if (!keepPosition) return '';
+      if (!keepPosition || !boxes.hasBox(el, name)) return '';
       const css = view.getComputedStyle(el, name);
       const content = css.content;
       if (!content || content === 'none' || content === 'normal' || css.display === 'none') return '';
@@ -529,23 +574,57 @@ function* standalone(element: Element, mode: CaptureHtmlMode, background = false
     let inner: string | null = null;
     let attrs = keepPosition && el.id ? ` id="${escapeAttr(el.id)}"` : '';
     let picture = '';
+    const native = mode === 'raster';
+    const part = native ? boxes.native(el, computed) : undefined;
+    if (part) attrs += part.attrs;
     switch (tag) {
       case 'input': {
         const input = el as HTMLInputElement;
-        if (input.type === 'checkbox' || input.type === 'radio') {
+        if (input.type === 'file') {
+          tag = 'span';
+          const label = [...(input.files ?? [])].map(file => file.name).join(', ');
+          inner = escapeText(label || input.placeholder);
+        } else if (!native && input.type === 'checkbox' && input.indeterminate) {
+          tag = 'span';
+          inner = '&#8863;';
+        } else if (native && !['password', 'image'].includes(input.type)) {
+          attrs += ` type="${escapeAttr(input.type)}" value="${escapeAttr(input.value)}"`;
+          if (input.checked && !part?.mixed) attrs += ' checked';
+          for (const key of ['min', 'max', 'step', 'placeholder', 'disabled', 'readonly', 'multiple']) {
+            if (input.hasAttribute(key)) attrs += ` ${key}="${escapeAttr(input.getAttribute(key)!)}"`;
+          }
+        } else if (input.type === 'checkbox' || input.type === 'radio') {
           tag = 'span';
           inner = input.checked ? '☑' : '☐';
         } else {
           tag = 'span';
-          inner = escapeText(input.value || input.placeholder);
+          inner = escapeText(input.type === 'password' && input.value ? '\u2022'.repeat(input.value.length) : input.value || input.placeholder);
         }
         break;
       }
       case 'textarea':
+        if (native) {
+          inner = escapeText((el as HTMLTextAreaElement).value);
+          attrs += ` placeholder="${escapeAttr((el as HTMLTextAreaElement).placeholder)}"`;
+          break;
+        }
         tag = 'div';
         inner = escapeText((el as HTMLTextAreaElement).value || (el as HTMLTextAreaElement).placeholder);
         break;
+      case 'progress':
+      case 'meter':
+        for (const key of ['min', 'max', 'low', 'high', 'optimum']) {
+          if (el.hasAttribute(key)) attrs += ` ${key}="${escapeAttr(el.getAttribute(key)!)}"`;
+        }
+        break;
       case 'select':
+        if (native) {
+          const select = el as HTMLSelectElement;
+          if (select.multiple) attrs += ' multiple';
+          if (select.size) attrs += ` size="${select.size}"`;
+          inner = [...select.options].map(option => `<option${option.selected ? ' selected' : ''}>${escapeText(option.label)}</option>`).join('');
+          break;
+        }
         tag = 'span';
         inner = escapeText((el as HTMLSelectElement).selectedOptions[0]?.text ?? '');
         break;
@@ -577,7 +656,7 @@ function* standalone(element: Element, mode: CaptureHtmlMode, background = false
         break;
       }
     }
-    for (const attr of el.attributes) if (KEPT_ATTRIBUTES.has(attr.name) && !(tag !== el.localName && attr.name === 'value')) attrs += ` ${attr.name}="${escapeAttr(attr.value)}"`;
+    for (const attr of el.attributes) if (KEPT_ATTRIBUTES.has(attr.name) && !((tag !== el.localName || tag === 'input') && attr.name === 'value')) attrs += ` ${attr.name}="${escapeAttr(attr.value)}"`;
     // The language picks the fonts of Han text (and so how wide it is): the copy's root says the one it had from
     // an element above it (`<html lang>`), which the copy leaves behind.
     if (root && !el.hasAttribute('lang')) {
@@ -586,17 +665,19 @@ function* standalone(element: Element, mode: CaptureHtmlMode, background = false
     }
     const style = styleOf(el, el.localName === tag ? key : 'div', parent, parentTag, root) + picture;
     if (style) attrs += ` style="${escapeAttr(style)}"`;
-    if (tag === 'img' || tag === 'br' || tag === 'hr' || tag === 'wbr') return `<${tag}${attrs}>`;
+    if (tag === 'input' || tag === 'img' || tag === 'br' || tag === 'hr' || tag === 'wbr') return `<${tag}${attrs}>`;
     if (inner === null) {
       inner = pseudo('::before');
       for (const child of [...el.childNodes]) inner += yield* walk(child, computed, key, false);
       inner += pseudo('::after');
+      if (native) inner = scrollContents(el, computed, inner);
     }
     return `<${tag}${attrs}>${inner}</${tag}>`;
   }
 
   // The root inherits from its real parent, so its own inherited values are kept unless default.
-  return { html: yield* walk(element, null, 'div', true), images: [...images.keys()] };
+  const html = yield* walk(element, null, 'div', true);
+  return { html: html + boxes.sheet(), images: [...images.keys()] };
 }
 
 /** The element as standalone HTML, images by URL (for a synchronous clipboard write). */

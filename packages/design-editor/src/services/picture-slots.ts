@@ -3,6 +3,7 @@
  * slot, replaces the slot with an `<img>` of the uploaded picture (see `lib/picture-slot.ts`).
  */
 
+import { settle } from './sync.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { attributeValue, elementPath, type HtmlElement } from '@openartifactsai/dc';
 import { imageFile } from './image-file.ts';
@@ -142,6 +143,7 @@ export async function fillSlot(slot: SlotTarget, file: File): Promise<boolean> {
   try {
     const { file: prepared } = await imageFile(file);
     url = (await assets.upload(prepared, { name: prepared.name })).url;
+    await settle();
   } catch (error) {
     toast.add({ title: uiFormat`Could not upload ${file.name}`, description: error instanceof Error ? error.message : String(error) });
     return true;

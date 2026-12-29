@@ -9,9 +9,9 @@
 
 import { uiText } from '../i18n/locale.ts';
 import { create } from 'zustand';
-import { parseCanvas, serializeCanvas } from '@openartifactsai/design-core';
-import { isDirty, useDocument } from '../state/document.ts';
-import { STASH_KEEP_MS, buildStash, stashDiff, stashKey, stashPrompt, stashStorage, type Stash, type StashDiff } from '../lib/stash.ts';
+import { parseCanvas, retainOtherNotes, serializeCanvas } from '@openartifactsai/design-core';
+import { isDirty, useDocument, type SentBatch } from '../state/document.ts';
+import { STASH_KEEP_MS, buildStash, recoverStash, stashDiff, stashKey, stashPrompt, stashStorage, type Stash, type StashDiff } from '../lib/stash.ts';
 import { announce } from './announce.ts';
 import { session } from './session.ts';
 import { delayedNotice, SAVE_NOTICE_DELAY_MS } from '../lib/delayed-notice.ts';
@@ -50,6 +50,12 @@ const offlineNotice = delayedNotice<SaveProblem>((problem) => {
 const readStored = (): Stash | null => stored().read();
 const clearStored = (): void => stored().clear();
 
+let sending: SentBatch | undefined;
+
+export function trackSave(batch?: SentBatch): void {
+  sending = batch;
+}
+
 function writeNow(check = false): boolean {
   const state = useDocument.getState();
   if (state.readOnly || state.canvasError || state.status !== 'ready') return false;
@@ -63,10 +69,23 @@ function writeNow(check = false): boolean {
       boards: Object.fromEntries(Object.entries(state.boards).map(([path, board]) => [path, { source: board.source, saved: board.saved }])),
     },
     Date.now(),
+    {
+      keepBase: true,
+      sending: sending && Object.fromEntries(Object.entries(sending.boards).map(([path, file]) => [path, file.source])),
+      sendingCanvas: sending?.canvas?.text,
+      restored: sending?.deleted.filter(path => Object.hasOwn(state.canvas.boards, path)),
+    },
   );
   if (!stash) return false;
   const storage = stored();
   storage.write(stash);
+  if (storage.read()?.at !== stash.at) {
+    // Keep the edits even when there isn't room for their merge bases.
+    delete stash.base;
+    delete stash.sending;
+    delete stash.sendingCanvas;
+    storage.write(stash);
+  }
   return !check || JSON.stringify(storage.read()) === JSON.stringify(stash);
 }
 
@@ -123,7 +142,7 @@ export function startRecovery(): void {
     }, WRITE_DELAY);
   });
   window.addEventListener('pagehide', () => {
-    if (isDirty(useDocument.getState())) writeNow();
+    if (sending || isDirty(useDocument.getState())) writeNow();
   });
 }
 
@@ -131,7 +150,12 @@ export function startRecovery(): void {
 export function restoreRecovery(): void {
   const offer = useRecovery.getState().offer;
   if (!offer || useDocument.getState().canvasError || useDocument.getState().readOnly) return;
-  const { stash, diff } = offer;
+  const { diff } = offer;
+  const state = useDocument.getState();
+  const stash = recoverStash(offer.stash, {
+    canvasText: serializeCanvas(state.canvas),
+    boards: Object.fromEntries(Object.entries(state.boards).map(([path, board]) => [path, board.source])),
+  });
   const layout = diff.canvas && stash.canvas !== undefined ? parseCanvas(stash.canvas) : null;
   if (layout?.error) {
     announce(uiText('The saved layout could not be read. Your copy is still in this browser.'));
@@ -139,7 +163,7 @@ export function restoreRecovery(): void {
   }
   useRecovery.setState({ offer: null });
   const doc = useDocument.getState();
-  if (layout) doc.updateCanvas(() => layout.canvas);
+  if (layout) doc.updateCanvas(current => retainOtherNotes(layout.canvas, current));
   for (const path of diff.boards) {
     const text = stash.boards[path]!;
     const state = useDocument.getState();

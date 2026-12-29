@@ -18,6 +18,7 @@
  *   the file's own text).
  */
 
+import { fontVariables } from './type-variables.ts';
 import { readSystemLooks } from './theme/system.ts';
 import type { Look } from './theme/look.ts';
 import { styleDeclarations, styleTag, type NormalizedStyle, type NormalizedTokens } from '@openartifactsai/design-system-core';
@@ -49,6 +50,8 @@ export interface SystemTextStyle {
   /** The heading level the style reads as (`p` for body styles). */
   tag: 'h1' | 'h2' | 'h3' | 'p';
   declarations: Record<string, string>;
+  /** A shorthand the selected element may already be using. */
+  variable?: string;
   sample?: string;
 }
 
@@ -106,7 +109,7 @@ function convertStyle(tokens: NormalizedTokens, style: NormalizedStyle, id: stri
 }
 
 /** Reads a tokens file (normalized, and its text) into what the editor offers. */
-export function systemFromTokens(record: Pick<DesignSystemRecord, 'namespace' | 'title'> & Partial<DesignSystemRecord>, tokens: NormalizedTokens, text = ''): InstalledSystem {
+export function systemFromTokens(record: Pick<DesignSystemRecord, 'namespace' | 'title'> & Partial<DesignSystemRecord>, tokens: NormalizedTokens, text = '', css = ''): InstalledSystem {
   const theme = tokens.themes[0]?.id;
   const colors: SystemColor[] = [];
   const seen = new Set<string>();
@@ -119,10 +122,11 @@ export function systemFromTokens(record: Pick<DesignSystemRecord, 'namespace' | 
   }
   const title = record.title || tokens.name || record.namespace;
   const styles: SystemTextStyle[] = [];
+  const variables = fontVariables(tokens, css);
   for (const group of tokens.groups) {
     for (const style of group.styles) {
       const converted = convertStyle(tokens, style, `${SYSTEM_STYLE_PREFIX}${record.namespace}:${styles.length}`, title);
-      if (converted) styles.push(converted);
+      if (converted) styles.push({ ...converted, variable: variables.get(style.name) });
     }
   }
   return {
@@ -173,6 +177,7 @@ const MATCHED = ['font-size', 'font-weight', 'line-height', 'letter-spacing', 't
 export function matchSystemStyle(systems: readonly InstalledSystem[], inline: Readonly<Record<string, string>>): SystemTextStyle | undefined {
   for (const system of systems) {
     for (const candidate of system.styles) {
+      if (candidate.variable && inline.font?.trim() === 'var(' + candidate.variable + ')') return candidate;
       if (MATCHED.every((key) => (inline[key] ?? undefined) === candidate.declarations[key])) return candidate;
     }
   }

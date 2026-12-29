@@ -16,3 +16,10 @@ can be sent to, and the Apache License does not cover them.
 
 Motion uses Natural Earth 1:110m land outlines, version 5.1.2, in the public domain.
 https://www.naturalearthdata.com/about/terms-of-use/
+
+The video tools include Mediabunny under the Mozilla Public License 2.0.
+https://mozilla.org/MPL/2.0/
+Video compression uses 1.27.3, Copyright (c) 2025-present, Vanilagy and contributors.
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.27.3.tgz
+Other video tools use 1.63.0, Copyright (c) 2026-present, Vanilagy and contributors.
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.63.0.tgz

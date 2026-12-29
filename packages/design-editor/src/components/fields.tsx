@@ -7,9 +7,9 @@ import { uiFormat, uiText } from '../i18n/locale.ts';
 import { Select as BaseSelect } from '@base-ui/react/select';
 import { Check, ChevronDown, Palette } from 'lucide-react';
 import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { cn, isComposingKey, SearchSelect, useSelectAnnouncement, type SearchSelectLook, type SearchSelectOption, type SliderLook } from '@openartifactsai/ui';
+import { watchPopupBack, cn, fontSizeChoices, isComposingKey, SearchSelect, useSelectAnnouncement, type SearchSelectLook, type SearchSelectOption, type SliderLook } from '@openartifactsai/ui';
 import { historyKeyOf, stepLength } from '../lib/field-keys.ts';
-import { DESIGN_ENTRY_WORDS, negativeSizeRefusal, refusesKey, settleField, stepField, type NumberFieldRule } from '../lib/number-field.ts';
+import { numberToken, stepTypeSize, DESIGN_ENTRY_WORDS, negativeSizeRefusal, refusesKey, settleField, stepField, type NumberFieldRule } from '../lib/number-field.ts';
 import { announce } from '../services/announce.ts';
 import { blurEndsCommitted, COMMITTED_ATTRIBUTE, endsCommitted } from '../lib/input-handoff.ts';
 import { isSaveKey } from '../lib/physical-keys.ts';
@@ -87,6 +87,7 @@ export interface PInputProps {
   mono?: boolean;
   /** What an arrow key adds (Shift: ten times it, Alt: a tenth); 1 when not given. */
   step?: number;
+  typeScale?: boolean;
   /** Lowest number: a value below it is held at it; at 0 or more a minus sign is refused. */
   min?: number;
   /** Highest number: a value above it is held at it. */
@@ -117,7 +118,7 @@ function numberRule({ min, max, unit, numeric }: Pick<PInputProps, 'min' | 'max'
  * canvas shortcuts with a modifier (⇧X, ⌘L, ⌘]) work from it until it is
  * typed in or left.
  */
-export function PInput({ value, onCommit, onDraftChange, placeholder, unit, prefix, disabled, className, mono, step = 1, min, max, numeric, size, name, source, ...aria }: PInputProps) {
+export function PInput({ value, onCommit, onDraftChange, placeholder, unit, prefix, disabled, className, mono, step = 1, typeScale, min, max, numeric, size, name, source, ...aria }: PInputProps) {
   const rule = numberRule({ min, max, unit, numeric });
   const width = fill(className);
   const describedBy = useId();
@@ -152,7 +153,7 @@ export function PInput({ value, onCommit, onDraftChange, placeholder, unit, pref
       if (settled.shown !== value && settled.text !== value) onCommit(settled.text);
       return;
     }
-    const trimmed = text.trim();
+    const trimmed = unit ? numberToken(text.trim(), unit === 'px') : text.trim();
     const next = unit && /^-?\d*\.?\d+$/.test(trimmed) ? `${trimmed}${unit}` : trimmed;
     if (next !== value && trimmed !== value) onCommit(next);
   };
@@ -214,7 +215,11 @@ export function PInput({ value, onCommit, onDraftChange, placeholder, unit, pref
           } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
             const delta = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 10 : event.altKey ? 0.1 : 1) * step;
             const result = rule ? stepField(draft, placeholder ?? '', delta, rule, said) : null;
-            const stepped = rule ? (result?.text ?? null) : stepLength(draft, placeholder ?? '', delta, unit !== undefined);
+            const token = numberToken(draft.trim(), unit === 'px');
+            const sizeNow = Number((token || placeholder || '').replace(/px$/, ''));
+            const scale = typeScale && !event.altKey && !event.shiftKey && Number.isFinite(sizeNow) && sizeNow > 0;
+            const stepped = scale ? String(stepTypeSize(sizeNow, delta, fontSizeChoices(undefined), min ?? 1, max ?? 400))
+              : rule ? (result?.text ?? null) : stepLength(token, placeholder ?? '', delta, unit !== undefined);
             if (stepped === null) return;
             event.preventDefault();
             if (result?.say) announce(result.say);
@@ -330,7 +335,7 @@ export function PSelect({
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner sideOffset={4} alignItemWithTrigger={false} className="z-[1000]">
-          <BaseSelect.Popup className="max-h-[min(420px,var(--available-height))] min-w-[var(--anchor-width)] overflow-auto rounded-[14px] bg-chrome p-1.5 text-[13px] text-chrome-fg shadow-chrome-popup outline-none">
+          <BaseSelect.Popup ref={watchPopupBack} className="max-h-[min(420px,var(--available-height))] min-w-[var(--anchor-width)] overflow-auto rounded-[14px] bg-chrome p-1.5 text-[13px] text-chrome-fg shadow-chrome-popup outline-none">
             <BaseSelect.List>
               {options.map((option) => {
                 const heading = option.group && option.group !== lastGroup ? option.group : null;

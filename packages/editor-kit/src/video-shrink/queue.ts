@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+
 /**
  * Videos over the upload limit are written again smaller before they are
  * stored: one at a time, in a worker, in order. While any are queued, the
@@ -81,20 +83,37 @@ export function canShrinkVideos(): boolean {
 /** What a job needs of a worker (tests give their own). */
 export interface ShrinkWorkerPort {
   onmessage: ((event: MessageEvent<ShrinkAnswer>) => void) | null;
+  onmessageerror?: ((event: MessageEvent<unknown>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
   postMessage(job: ShrinkJob): void;
   terminate(): void;
 }
 
-let startWorker = (): ShrinkWorkerPort => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'video-shrink' });
+const fileWorker = (): ShrinkWorkerPort => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'video-shrink' });
 
-/** Replaces how workers are made (tests). */
-export function setShrinkWorkerFactory(make: () => ShrinkWorkerPort): void {
-  startWorker = make;
+let startWorker = fileWorker;
+let embedded = false;
+
+/** Hosts permitting worker files use the module packaged with the editor.
+ * Otherwise Vite wraps the very same build in a Blob. No project URL
+ * or source text is accepted from the page. */
+export async function prepareVideoWorker(files: boolean): Promise<void> {
+  if (files) {
+    setShrinkWorkerFactory(fileWorker);
+    return;
+  }
+  if (embedded) return;
+  const { default: InlineWorker } = await import('./worker.js?worker&inline');
+  setShrinkWorkerFactory(() => new InlineWorker({ name: 'video-shrink' }), 'embedded');
 }
 
-/** How long a worker may stay silent: a probe answers once, an encode reports progress as it goes. */
-const PROBE_QUIET_MS = 30_000;
+export function setShrinkWorkerFactory(make: () => ShrinkWorkerPort, mode: 'file' | 'embedded' = 'file'): void {
+  startWorker = make;
+  embedded = mode === 'embedded';
+}
+
+/** Probe timeout without an external worker file. */
+const PROBE_QUIET_MS = 8_000;
 const ENCODE_QUIET_MS = 90_000;
 /** When a worker that never answered is started again, and for how long that is tried. */
 export const WORKER_RETRY_MS = [1500, 6000] as const;
@@ -127,6 +146,7 @@ function runOnce(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgres
       clearTimeout(quiet);
       signal.removeEventListener('abort', cancel);
       worker.onmessage = null;
+      worker.onmessageerror = null;
       worker.onerror = null;
       worker.terminate();
     };
@@ -134,7 +154,7 @@ function runOnce(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgres
       clearTimeout(quiet);
       quiet = setTimeout(() => {
         finish();
-        reject(new Error('the video worker stopped answering'));
+        reject(new EncoderMissing());
       }, quietMs);
     };
     const cancel = (): void => {
@@ -145,7 +165,11 @@ function runOnce(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgres
     worker.onerror = (event) => {
       event.preventDefault();
       finish();
-      reject(answered ? new Error('the video worker failed') : new WorkerFailedToStart());
+      reject(answered ? new EncoderMissing() : new WorkerFailedToStart());
+    };
+    worker.onmessageerror = () => {
+      finish();
+      reject(new Error('Cannot read a reply from the video encoder'));
     };
     worker.onmessage = (event) => {
       answered = true;
@@ -160,7 +184,12 @@ function runOnce(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgres
       else resolve(message);
     };
     arm();
-    worker.postMessage(job);
+    try {
+      worker.postMessage(job);
+    } catch (error) {
+      finish();
+      reject(error);
+    }
   });
 }
 
@@ -193,7 +222,22 @@ async function run(job: ShrinkJob, quietMs: number, signal: AbortSignal, onProgr
   }
 }
 
+/** Decode a video's dimensions. A bad movie has no answer. A missing
+ * installed worker is actionable, so let the caller report that separately. */
+export async function probeVideoSize(file: Blob, options: { signal?: AbortSignal; timeoutMs?: number; longest?: boolean } = {}): Promise<ShrinkProbe | null> {
+  const signal = options.signal ?? new AbortController().signal;
+  const timeout = embedded ? options.timeoutMs ?? PROBE_QUIET_MS : ENCODE_QUIET_MS;
+  try {
+    const result = await run({ kind: 'probe', file, ...(options.longest ? { longest: true } : {}) }, timeout, signal, () => {});
+    return result.kind === 'probed' ? result.probe : null;
+  } catch (error) {
+    if (error instanceof ShrinkCancelled || (!embedded && error instanceof EncoderMissing)) throw error;
+    return null;
+  }
+}
+
 interface Queued {
+  longest?: boolean;
   entry: ShrinkEntry;
   file: File;
   abort: AbortController;
@@ -248,15 +292,8 @@ const baseName = (name: string): string => name.replace(/\.[^./\\]+$/, '') || 'V
 /** Probes, then writes smaller until it fits or the tries run out. */
 async function shrink(job: Queued): Promise<ShrunkVideo> {
   const { signal } = job.abort;
-  let probed: Outcome;
-  try {
-    probed = await run({ kind: 'probe', file: job.file }, PROBE_QUIET_MS, signal, () => undefined);
-  } catch (error) {
-    if (error instanceof ShrinkCancelled || error instanceof EncoderMissing) throw error;
-    throw new ShrinkFailed('too-large');
-  }
-  if (probed.kind !== 'probed') throw new ShrinkFailed('too-large');
-  const probe: ShrinkProbe = probed.probe;
+  const probe = await probeVideoSize(job.file, { signal, longest: job.longest });
+  if (!probe) throw new ShrinkFailed('too-large');
   const limit = videoLimit();
   const target = shrinkTarget(limit);
   const first = firstShrinkPlan(probe, target);
@@ -307,7 +344,7 @@ function startNext(): void {
 }
 
 /** Queues `file` to be made small enough to store. */
-export function queueShrink(file: File): ShrinkTicket {
+export function queueShrink(file: File, options: { longest?: boolean } = {}): ShrinkTicket {
   const abort = new AbortController();
   let resolve!: (video: ShrunkVideo) => void;
   let reject!: (error: unknown) => void;
@@ -317,7 +354,7 @@ export function queueShrink(file: File): ShrinkTicket {
   });
   // Callers handle the result; a cancelled or failed one is still settled here.
   result.catch(() => undefined);
-  const job: Queued = { entry: { id: nextId++, name: file.name, phase: 'queued', attempt: 1, progress: 0, waiting: false }, file, abort, resolve, reject };
+  const job: Queued = { longest: options.longest, entry: { id: nextId++, name: file.name, phase: 'queued', attempt: 1, progress: 0, waiting: false }, file, abort, resolve, reject };
   queue.push(job);
   releaseGuard ??= holdTab();
   publish();

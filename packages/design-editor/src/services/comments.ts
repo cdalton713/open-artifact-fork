@@ -47,12 +47,15 @@ import {
 import { coveredBoards, coveredNote, describeArea, fractions, intersection, type AreaContents, type AreaFrame } from '../lib/comment-area.ts';
 import { noteTouches } from '../lib/notes.ts';
 import { onSectionEdge } from '../lib/sections.ts';
-import { liveCamera, measuredNoteSize } from './engine.ts';
+import { atOffset, includesPoint } from '../lib/comment-view.ts';
+import { commentCamera, pageContent, previewFile, scrollOf, visibleBoards } from './comment-view.ts';
+import { focusedBoard, keyboardNode, titleOf } from './canvas-focus.ts';
+import { measuredNoteSize } from './engine.ts';
 import { noteRect } from '../lib/scene.ts';
 import { useDocument } from '../state/document.ts';
 import { toScreen, useView } from '../state/view.ts';
 import { templateOf, useAgent } from './agent.ts';
-import { boardApi } from './frames.ts';
+import { boardApi, frameOf } from './frames.ts';
 import { session } from './session.ts';
 import { glideTo, viewportSize } from './viewport.ts';
 import { exitPrototype, setScreenFit, shownBoards, shownNotes } from './prototype.ts';
@@ -63,6 +66,24 @@ import { designAnnotate, designPlace } from './annotate.ts';
 export { openCount };
 
 /** The design's comments. */
+let returnTitle: string | null = null;
+
+function commentFocus(open: boolean): void {
+  if (typeof document === 'undefined') return;
+  if (open) {
+    returnTitle = focusedBoard();
+    return;
+  }
+  const file = returnTitle;
+  returnTitle = null;
+  const from = keyboardNode();
+  if (!file || !from) return;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== from && document.activeElement !== document.body) return;
+    titleOf(file)?.focus({ preventScroll: true });
+  });
+}
+
 export const designComments = createComments<DesignAnchor>({
   parse: parseAnchor,
   serialize: serializeAnchor,
@@ -85,6 +106,7 @@ export const designComments = createComments<DesignAnchor>({
   agentUnowned: () => useAgent.getState().status.unowned,
   agentSyncedAt: () => useAgent.getState().status.syncedAt,
   onModeChange(on) {
+    commentFocus(on);
     if (!on) return;
     const view = useView.getState();
     view.setTextEdit(null);
@@ -175,7 +197,7 @@ const areaMeasurements = new WeakMap<AreaFrame, Rect | null>();
 export function pinContext(): PinContext {
   const { canvas } = useDocument.getState();
   return {
-    boards: canvas.boards, notes: canvas.notes, areaMeasurements,
+    boards: visibleBoards(canvas), notes: canvas.notes, areaMeasurements, scroll: scrollOf, content: pageContent,
     noteRect: (note, id) => noteRect(note, id ? measuredNoteSize(id) : undefined),
     elementRect: (board, tid, instance) => boardApi(board) ? liveElementRect(board, tid, instance) : undefined,
   };
@@ -220,9 +242,10 @@ function liveRow(anchor: DesignAnchor): DesignAnchor {
 export function anchorAt(world: { x: number; y: number }): DesignAnchor {
   const { canvas, boards } = useDocument.getState();
   const page = useView.getState().page;
-  const inside = (r: Rect): boolean => world.x >= r.x && world.x <= r.x + r.w && world.y >= r.y && world.y <= r.y + r.h;
+  const only = previewFile();
+  const entries = visibleBoards(canvas);
   // Titles live outside their objects and keep a fixed screen size. Use the visible label, including truncation.
-  const camera = liveCamera();
+  const camera = commentCamera();
   const surface = typeof document !== 'undefined' && document.querySelector('[data-canvas-surface]');
   if (surface) {
     const bounds = surface.getBoundingClientRect();
@@ -238,16 +261,16 @@ export function anchorAt(world: { x: number; y: number }): DesignAnchor {
   // A section sits behind artboards. Only its border and title are comment targets.
   const point = { ...world, w: 0, h: 0 };
   let border: DesignAnchor | undefined;
-  for (const id of [...shownNotes(canvas, page)].reverse()) {
+  for (const id of only ? [] : [...shownNotes(canvas, page)].reverse()) {
     const note = canvas.notes[id]!;
     const rect = noteRect(note, measuredNoteSize(id));
     if (note.kind === 'section') {
       if (!border && onSectionEdge(rect, world, camera.zoom)) border = noteAnchor(page, id, rect, world);
     } else if (noteTouches(note, rect, point, 4 / camera.zoom)) return noteAnchor(page, id, rect, world);
   }
-  for (const path of [...shownBoards(canvas, page)].reverse()) {
-    const entry = canvas.boards[path]!;
-    if (!inside(entry)) continue;
+  for (const path of only ? [only] : [...shownBoards(canvas, page)].reverse()) {
+    const entry = entries[path];
+    if (!entry || !includesPoint(entry, world)) continue;
     const local = { x: world.x - entry.x, y: world.y - entry.y };
     const api = boardApi(path);
     const source = boards[path]?.source;
@@ -265,7 +288,7 @@ export function anchorAt(world: { x: number; y: number }): DesignAnchor {
         return elementAnchor({ page, board: path, tid, path: elementPath(model, element), model, box: designRect(hit.rect), local, row: rowAt(path, tid, instance) });
       }
     }
-    return boardAnchor(page, path, local);
+    return boardAnchor(page, path, atOffset(local, scrollOf(path)));
   }
   return border ?? { kind: 'point', page, x: Math.round(world.x), y: Math.round(world.y) };
 }
@@ -282,8 +305,10 @@ export function draggedArea(start: { x: number; y: number }, end: { x: number; y
   const page = useView.getState().page;
   const area = areaAnchor(page, start, end);
   if (area.w <= 0 || area.h <= 0) return area;
-  const covered = coveredBoards(area, canvas.boards, shownBoards(canvas, page));
-  const notes = shownNotes(canvas, page).map((id) => {
+  const only = previewFile();
+  const entries = visibleBoards(canvas);
+  const covered = coveredBoards(area, entries, only ? [only] : shownBoards(canvas, page));
+  const notes = (only ? [] : shownNotes(canvas, page)).map((id) => {
     const note = canvas.notes[id]!;
     return { id, note, rect: noteRect(note, measuredNoteSize(id)) };
   });
@@ -299,8 +324,14 @@ export function draggedArea(start: { x: number; y: number }, end: { x: number; y
     groups.push(group);
     const api = boardApi(path);
     const source = boards[path]?.source;
+    const local = atOffset(clip, board, -1);
+    const content = pageContent(path, board);
+    if (covered.length === 1 && (only || content.h > board.h || content.w > board.w)) {
+      const onPage = intersection(atOffset(local, scrollOf(path)), content);
+      if (onPage) frame = { kind: 'boards', boards: [path], box: fractions(onPage, content), reference: 'page-area:nth-of-type(1)' };
+      if (content.h > board.h || content.w > board.w) group.whole = false;
+    }
     if (group.whole || !api || !source) continue;
-    const local = { x: clip.x - board.x, y: clip.y - board.y, w: clip.w, h: clip.h };
     const pick = api.pickCommentArea?.({ x: local.x, y: local.y, width: local.w, height: local.h });
     if (!pick) continue;
     const model = templateOf(source);
@@ -394,6 +425,26 @@ function revealAnchor(anchor: DesignAnchor): void {
   const screen = useView.getState().screen;
   // On the whole design, or on something gone: there is no place to go to, and the card opens by the list.
   const nowhere = anchor.kind === 'canvas' || isGone(anchor);
+  if (!nowhere) {
+    const board = anchor.kind === 'element' || anchor.kind === 'board' ? anchor.board
+      : anchor.kind === 'area' && anchor.frame?.kind === 'element' ? anchor.frame.board
+      : anchor.kind === 'area' && anchor.frame?.kind === 'boards' ? anchor.frame.boards[0] : null;
+    if (board && keyboardNode()?.matches(':focus-visible')) returnTitle = board;
+    const only = previewFile();
+    if (only && anchorOnScreen(anchor, only)) {
+      const element = frameOf(only);
+      const entry = useDocument.getState().canvas.boards[only];
+      const rect = highlightOf(anchor);
+      if (element && entry && rect) {
+        const center = atOffset(rect, entry, -1);
+        element.contentWindow?.scrollBy({
+          left: center.x + rect.w / 2 - element.clientWidth / 2,
+          top: center.y + rect.h / 2 - element.clientHeight / 2,
+        });
+      }
+      return;
+    }
+  }
   // In Prototype view a comment on the screen shows it at its own size; one elsewhere leaves the view.
   if (screen && !nowhere) {
     if (anchorOnScreen(anchor, screen.file)) setScreenFit(true);

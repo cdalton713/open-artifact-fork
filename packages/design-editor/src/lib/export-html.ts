@@ -141,6 +141,24 @@ export function standaloneBootstrap(self: string, files: Readonly<Record<string,
   })();`;
 }
 
+/**
+ * A file URL cannot fetch its own markup. Keep the exported board and its sibling components
+ * in the same folder's support script. A served page still reads the files, including edits.
+ */
+export function diskBootstrap(folder: string, entries: readonly { name: string; data: unknown }[]): string {
+  const sources = new Map<string, string>();
+  for (const { name, data } of entries) {
+    if (typeof data === 'string' && name.endsWith('.dc.html') && dirOf(name) === folder) sources.set(name, data);
+  }
+  if (!sources.size) return '';
+  return `if (location.protocol === 'file:' && !window.__dcExport) {
+    const path = ${scriptJson(folder)} + decodeURIComponent(location.pathname.split('/').pop());
+    const files = ${scriptJson(Object.fromEntries(sources))};
+    if (Object.hasOwn(files, path)) window.__dcExport = {path, source: files[path], files};
+  }
+`;
+}
+
 /** What {@link standaloneDocument} embeds. */
 export interface StandaloneInput {
   /** The artboard's project path. */
@@ -335,6 +353,11 @@ export function exportReadme({ title, boards, resources, assets, missing, runtim
     lines.push('');
   }
   const open = boards.length > 1 ? 'index.html' : (boards[0]?.path ?? 'index.html');
-  lines.push('## Viewing', '', `Serve the folder (for example \`python3 -m http.server\`) and open \`${open}\`;`, 'browsers block the scripts of pages opened straight from disk (file://).', '');
+  lines.push('## Viewing', '');
+  if (boards.length === 1) {
+    lines.push(`Unzip the folder and open \`${open}\` in a browser to preview the saved artboard.`,
+      'Keep the files together. The offline preview uses a snapshot in the support script.', '');
+  }
+  lines.push(`To see edits to the source files, serve the folder (for example with \`python3 -m http.server\`) and open \`${open}\`.`, '');
   return lines.join('\n');
 }

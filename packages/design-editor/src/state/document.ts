@@ -14,7 +14,7 @@
  */
 
 import { create } from 'zustand';
-import { emptyCanvas, jsonEqual, mergeCanvas, parseCanvas, type Canvas } from '@openartifactsai/design-core';
+import { emptyCanvas, jsonEqual, mergeCanvas, parseCanvas, type Canvas, type CanvasNote } from '@openartifactsai/design-core';
 import { roomRefusal } from '../lib/canvas-room.ts';
 import { createBoardMerger, type BoardMerger } from '../lib/merge-board.ts';
 import { applyOp, replayOps, type BoardOp, type OpResult } from '../lib/ops.ts';
@@ -105,6 +105,9 @@ export interface DocumentActions {
   /** Changes the canvas. Outside a gesture each call is one undo step. */
   /** `label` names the step for undo and redo announcements ("Crop" → "Crop undone."). */
   updateCanvas(recipe: (canvas: Canvas) => Canvas, label?: string): void;
+  /** Reserve a place in undo before any media or URL can be saved. */
+  reserveUpload(label: string): string;
+  finishUpload(id: string, note: CanvasNote | null): 'placed' | 'undone' | 'discarded';
   /** Starts coalescing canvas changes into one undo step. */
   beginGesture(): void;
   /** Ends the gesture, recording one undo step when something changed. */
@@ -133,13 +136,22 @@ export interface DocumentActions {
 /** What one save sent, to reconcile when it returns. */
 export interface SentBatch {
   canvas: { canvas: Canvas; text: string } | null;
-  boards: Record<string, { source: string; pendingCount: number }>;
+  boards: Record<string, { source: string; pendingCount: number; operations?: readonly BoardOp[] }>;
   deleted: string[];
 }
 
 const parse = (text: string | null) => text === null ? { canvas: emptyCanvas(), error: null } : parseCanvas(text);
 
-const push = (list: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] => [...list.slice(-(HISTORY_LIMIT - 1)), entry];
+/** Removing a pending step would discard the corresponding file when it arrives. */
+function trimHistory(list: HistoryEntry[]): HistoryEntry[] {
+  if (list.length <= HISTORY_LIMIT) return list;
+  const waiting = (entry: HistoryEntry) => entry.scope === 'canvas' && entry.upload;
+  let excess = list.length - HISTORY_LIMIT - list.filter(waiting).length;
+  if (excess <= 0) return list;
+  return list.filter(entry => waiting(entry) || --excess < 0);
+}
+
+const push = (list: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] => trimHistory([...list, entry]);
 
 /** The step `transact` has open, if any. Changes made while it is open push no entries of their own. */
 let step: OpenStep | null = null;
@@ -266,6 +278,35 @@ export const useDocument = create<DocumentState & DocumentActions>()((set, get) 
       ...(state.gesture || step ? {} : { undo: push(state.undo, { scope: 'canvas', before: state.canvas, after: next, ...(label ? { label } : {}) }), redo: [] }),
       revision: state.revision + 1,
     });
+  },
+
+  reserveUpload(label) {
+    const { canvas, undo } = get();
+    const upload = 'n' + crypto.getRandomValues(new Uint32Array(3)).join('');
+    set({ undo: push(undo, { scope: 'canvas', before: canvas, after: canvas, label, upload }), redo: [] });
+    return upload;
+  },
+
+  finishUpload(id, note) {
+    const { undo, redo, canvas, readOnly, canvasError, revision } = get();
+    const pending = (step: HistoryEntry) => step.scope === 'canvas' && step.upload === id;
+    const placed = undo.some(pending);
+    if (!placed && !redo.some(pending)) return 'discarded';
+    if (!note || readOnly || canvasError || canvas.notes[id] || (placed && roomRefusal(canvas, 1, 'redo'))) {
+      set({ undo: undo.filter(entry => !pending(entry)), redo: redo.filter(entry => !pending(entry)) });
+      return 'discarded';
+    }
+    // The drop keeps its position among edits made while the file was in flight.
+    const after = { ...canvas, notes: { ...canvas.notes, [id]: note } };
+    const settle = (entry: HistoryEntry): HistoryEntry => entry.scope === 'canvas' && entry.upload === id
+      ? { scope: 'canvas', before: canvas, after, label: entry.label }
+      : entry;
+    if (placed) {
+      set({ canvas: after, undo: trimHistory(undo.map(settle)), revision: revision + 1 });
+      return 'placed';
+    }
+    set({ redo: trimHistory(redo.map(settle)) });
+    return 'undone';
   },
 
   beginGesture() {
@@ -395,10 +436,13 @@ export const useDocument = create<DocumentState & DocumentActions>()((set, get) 
   acknowledge(sent, hashes) {
     const state = get();
     const boards = { ...state.boards };
-    for (const [path, { source, pendingCount }] of Object.entries(sent.boards)) {
+    for (const [path, { source, pendingCount, operations }] of Object.entries(sent.boards)) {
       const board = boards[path];
       if (!board || !(path in hashes)) continue;
-      boards[path] = { ...board, saved: source, hash: hashes[path] ?? null, pending: board.pending.slice(pendingCount) };
+      // Undo can replace the pending prefix while this save travels.
+      const matches = !operations || operations.every((op, index) => board.pending[index] === op);
+      const pending = matches ? board.pending.slice(pendingCount) : board.pending;
+      boards[path] = { ...board, saved: source, hash: hashes[path] ?? null, pending };
     }
     for (const path of sent.deleted) {
       const board = boards[path];
@@ -439,7 +483,11 @@ function withUnsaved(board: BoardDoc, text: string, merger: BoardMerger): { sour
   const { source, saved, pending } = board;
   if (source === null || source === text || !unsavedEdits(board)) return { source: text, pending: [], lost: [], ahead: false };
   if (saved === null || (pending.length > 0 && replayOps(saved, pending).source === source)) {
-    const replay = replayOps(text, pending);
+    if (saved !== null && pending.some(op => ['move', 'words', 'richText', 'text'].includes(op.kind))) {
+      const relocated = merger.relocated(saved, source, text);
+      if (relocated !== null) return { source: relocated, pending: [], lost: [], ahead: relocated !== text };
+    }
+    const replay = replayOps(text, pending, saved);
     return { source: replay.source, pending: replay.kept, lost: replay.lost, ahead: replay.kept.length > 0 };
   }
   const merged = merger.edits(saved, source, text);
@@ -484,6 +532,7 @@ export function historyRoomMessage(state: DocumentState, direction: 'undo' | 're
  * goes three-way, keeping whatever else changed since.
  */
 function reverted(state: DocumentState, entry: HistoryEntry, side: 'before' | 'after'): Partial<DocumentState> | null {
+  if (entry.scope === 'canvas' && entry.upload) return {};
   const other = side === 'before' ? 'after' : 'before';
   const boards = { ...state.boards };
   const changes = boardChanges(entry);
@@ -511,7 +560,7 @@ function reverted(state: DocumentState, entry: HistoryEntry, side: 'before' | 'a
  * A notice still has something to say.
  */
 export function stepChangesNothing(state: DocumentState, entry: HistoryEntry, side: 'before' | 'after'): boolean {
-  if (isNotice(entry)) return false;
+  if (isNotice(entry) || (entry.scope === 'canvas' && entry.upload)) return false;
   const files = reverted(state, entry, side);
   if (!files) return false;
   if (files.boards && boardChanges(entry).some((change) => files.boards![change.path]?.source !== state.boards[change.path]?.source)) return false;

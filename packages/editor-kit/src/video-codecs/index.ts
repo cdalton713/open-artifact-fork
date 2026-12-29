@@ -29,12 +29,17 @@ let installed: EncoderWatch | undefined;
 
 /** Puts every fix in place (once) and answers the encoders' controls. */
 export function installCodecFixes(): EncoderWatch {
+  const controls = installEncoderFixes();
+  findMissedKeyPackets();
+  return controls;
+}
+
+export function installEncoderFixes(): EncoderWatch {
   if (installed) return installed;
   hideBufferResize();
   firefoxI420Frames();
   installed = watchEncoders();
   steadyWebKitDecoder();
-  findMissedKeyPackets();
   return installed;
 }
 

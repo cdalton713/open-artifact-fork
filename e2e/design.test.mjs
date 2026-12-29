@@ -332,10 +332,7 @@ editorSuite({
         };
       })()`;
       await withDesignShell(ctx, root, board, async page => {
-        await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: watch });
-        await page.cdp('Page.reload', {});
         // The board and the event stream may live in different frames of the Shell.
-        assert.ok(await page.waitFor(board, 15000), 'Design loaded again');
         assert.ok(await page.waitFor('window.__streams?.some(s => s.readyState === 1)', 15000), 'its event stream is open');
         const bounds = async () => (await page.evaluateAll(`(() => {
           const rect = ${board}?.getBoundingClientRect();
@@ -372,7 +369,7 @@ editorSuite({
         assert.ok((await page.evaluateAll(`${draft}?.value`)).includes('Keep this draft'), 'the draft stayed');
         assert.deepEqual(await bounds(), camera, 'the camera stayed in place');
         assert.ok(await page.waitFor(`${board}?.querySelector('.text-accent')`), 'the board stayed selected');
-      });
+      }, { beforeLoad: watch });
     });
 
     // A link card is titled by what it opens, as the host says; its stored title is not kept.
@@ -1536,9 +1533,9 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         const png = await exported(page, 'Selected artboard, 1×', 'Web font.png');
         const image = await pixelsOf(page, `'data:image/png;base64,${fs.readFileSync(png).toString('base64')}'`, points);
         assert.deepEqual(image, { width: 880, height: 560, pixels: [INK, INK, PAPER] }, 'the PNG lost the web font');
-        // A PDF page is the artboard at 2×.
-        const pdf = await pixelsOf(page, pdfPagePicture(await exported(page, 'Selected artboard', 'Web font.pdf')), points, 2);
-        assert.equal(pdf.width, 1760);
+        // Both the fixed board and this narrow print layout use three pixels per CSS pixel.
+        const pdf = await pixelsOf(page, pdfPagePicture(await exported(page, 'Selected artboard', 'Web font.pdf')), points, 3);
+        assert.deepEqual([pdf.width, pdf.height], [880 * 3, 560 * 3]);
         assert.ok(near(pdf.pixels[0], INK) && near(pdf.pixels[1], INK) && near(pdf.pixels[2], PAPER), `the PDF lost the web font: ${JSON.stringify(pdf.pixels)}`);
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
@@ -1547,7 +1544,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       const flow = await ctx.openNew('web-font-flow', (_ctx, root) => webFontBoard(root, { print: 'flow', paper: 'letter' }));
       const paged = await focus(flow.url);
       try {
-        const pdf = await pixelsOf(paged, pdfPagePicture(await exported(paged, 'Selected artboard', 'Web font.pdf')), points, 2);
+        const pdf = await pixelsOf(paged, pdfPagePicture(await exported(paged, 'Selected artboard', 'Web font.pdf')), points, 3);
+        assert.deepEqual([pdf.width, pdf.height], [816 * 3, 1056 * 3]);
         assert.ok(near(pdf.pixels[0], INK) && near(pdf.pixels[1], INK) && near(pdf.pixels[2], PAPER), `the paged PDF lost the web font: ${JSON.stringify(pdf.pixels)}`);
         assert.deepEqual(paged.problems, []);
       } finally { await paged.close(); }
@@ -4699,7 +4697,9 @@ class Component extends DCLogic { ${logic} }
         assert.ok(await page.evaluate(`document.activeElement === document.querySelector('[data-focus-region="selection"] button')`), 'the focus is on the bar’s first button');
         await page.press('Escape');
         assert.ok(await page.waitFor(`${region} === 'canvas'`, 5000), `Escape in the bar: ${await page.evaluate(region)}`);
-        assert.ok(await page.evaluate(ringed), 'the canvas shows no ring when the focus comes home');
+        const title = `document.querySelector('[data-board-title="Main.dc.html"]')`;
+        assert.ok(await page.evaluate(`document.activeElement === ${title}`), 'Escape returns to the selected artboard title');
+        assert.ok(await page.evaluate(`${title}.matches(':focus-visible') && getComputedStyle(${title}).outlineStyle !== 'none'`), 'the title has a visible keyboard focus ring');
         assert.ok(await page.evaluate(`!!(${buttonNamed('Lock')})`), 'Escape in the bar kept the selection');
         const seen = [];
         for (let i = 0; i < 6; i++) {
@@ -10179,21 +10179,26 @@ renderVals() {`)
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Smoke canvas'), settle: 650 });
       const notes = () => Object.values(canvasOf(root).notes).filter(n => n.kind === 'image');
       const gif = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-      const paste = (name, padding) => page.evaluate(`(() => {
+      const paste = (name, padding, markup = '') => page.evaluate(`(() => {
         const dt = new DataTransfer();
         const file = new File([Uint8Array.from(atob('${gif}'), c => c.charCodeAt(0)), new Uint8Array(${padding})], '${name}.gif', { type: 'image/gif' });
         dt.items.add(file);
+        if (${Boolean(markup)}) dt.setData('text/html', ${JSON.stringify(markup)});
         document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
       })()`);
       const bytes = async note => Buffer.from(await (await fetch(new URL(note.src, url))).arrayBuffer());
       try {
         await paste('tiny', 0);
         assert.ok(await until(() => notes().length === 1, 6100));
-        assert.deepEqual(await bytes(notes()[0]), Buffer.from(gif, 'base64'));
-        await paste('large', 2 * 1024 * 1024);
+        const first = notes()[0];
+        assert.deepEqual(await bytes(first), Buffer.from(gif, 'base64'));
+        assert.equal(first.alt, undefined, 'a bare file has no description');
+        await paste('large', 2 * 1024 * 1024, '<img src="large.gif" alt="Moon &amp; stars">');
         assert.ok(await page.waitFor(`document.body.innerText.includes('GIFs over 2 MB are added as still images.')`, 4400), 'conversion is reported');
         assert.ok(await until(() => notes().length === 2, 6100));
-        const converted = await bytes(notes().find(n => n.alt === 'large.gif'));
+        const second = notes().find(n => n.src !== first.src);
+        assert.equal(second?.alt, 'Moon & stars', 'the description survives conversion');
+        const converted = await bytes(second);
         assert.equal(converted.subarray(1, 4).toString(), 'PNG');
         const field = `document.querySelector('input[aria-label="Alt text"]')`;
         await clickOn(page, `document.querySelector('button[aria-label="Show the properties panel"]')`, 'image properties');
@@ -10202,7 +10207,7 @@ renderVals() {`)
         const alt = 'a'.repeat(499) + '\ud83c\udf19';
         await page.type(alt + 'more');
         await page.press('Enter');
-        assert.ok(await until(() => notes().some(n => n.alt === alt), 6000), 'the full final character is kept');
+        assert.ok(await until(() => notes().some(n => n.src === second.src && n.alt === alt), 6000), 'the full final character is kept');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });
@@ -11907,6 +11912,7 @@ if (PART.index === 1) describe('design live cards', { skip: skipFor('design') ||
     assert.ok(await read(`${note('gone')}.querySelector('[data-part-missing] a').href.endsWith('#artboard-gone')`), 'Open keeps the place');
     assert.ok(await read(`!!${note('gone')}.querySelector('iframe')`), 'the frame is kept');
     assert.ok(!(await read(`!!${note('edit')}.querySelector('[data-part-missing]')`)));
+    assert.ok(!(await read(`document.activeElement?.hasAttribute('data-card-frame')`)), 'loading a linked design leaves focus in the canvas');
     await shots(page, 'card-part-missing.png');
   });
 

@@ -14,7 +14,7 @@ export const leaveCard = (): void => watch?.done();
 
 export function startCardInUse(): () => void {
   const started = watchCardInUse({
-    card: (node) => (node instanceof HTMLIFrameElement && node.hasAttribute('data-card-frame') ? node : null),
+    card: (node) => (node instanceof HTMLIFrameElement && !node.inert && node.hasAttribute('data-card-frame') ? node : null),
     bar: '[data-card-bar]',
     paused: () => useDocument.getState().gesture !== null,
     changed: (frame) => {

@@ -4,6 +4,7 @@
  * its label, a short text preview or its id/class.
  */
 
+import { characterPrefix } from './character-limit.ts';
 import { uiText } from '../i18n/locale.ts';
 import { INLINE_TEXT_TAGS, attributeValue, elementChildren, elementPath, isTextEditable, styleMap, textContent, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 import { isToolMade, isToolWord } from './tweaks/apply.ts';
@@ -317,7 +318,7 @@ export function reorderOp(model: TemplateModel, dragged: readonly number[], targ
 export function renameOp(model: TemplateModel, tid: number, name: string): BoardOp | null {
   const element = model.elements[tid];
   if (!element) return null;
-  const clean = name.replace(/\s+/g, ' ').trim().slice(0, 80);
+  const clean = characterPrefix(name.replace(/\s+/g, ' ').trim(), 80);
   const current = attributeValue(element, 'data-label') ?? null;
   if ((clean || null) === current) return null;
   return { kind: 'attr', target: addressOf(model, element), name: 'data-label', value: clean || null };

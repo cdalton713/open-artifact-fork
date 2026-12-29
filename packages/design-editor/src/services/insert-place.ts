@@ -1,3 +1,4 @@
+import { carryTids } from '../lib/outline.ts';
 import { elementPath, resolveElement, type InsertPosition } from '@openartifactsai/dc';
 import { climbInsert, insertMoves, MARK, type ParsedMarks } from '../lib/insert-climb.ts';
 import type { Address } from '../lib/ops.ts';
@@ -46,4 +47,22 @@ export function settledInsert(board: string, where: InsertAt, html: string): Ins
     target: spot.target ? { tid: model.tidOf.get(spot.target)!, path: elementPath(model, spot.target) } : null,
     position: spot.position,
   };
+}
+
+/** Snapshot of the paragraph a file or copied layer is meant to follow. */
+export interface TextDestination {
+  board: string;
+  source: string;
+  target: Address;
+}
+
+/** Recover a paragraph after text edits, an upload, or an edit of an earlier sibling. */
+export function afterParagraph(point: TextDestination, html: string): InsertAt | null {
+  const source = useDocument.getState().boards[point.board]?.source;
+  if (!source) return null;
+  const model = templateOf(source);
+  const tid = source === point.source ? point.target.tid : carryTids(templateOf(point.source), model).get(point.target.tid);
+  const element = tid === undefined ? null : model.elements[tid];
+  if (!element || tid === undefined) return null;
+  return settledInsert(point.board, { target: { tid, path: elementPath(model, element) }, position: 'after' }, html);
 }

@@ -7,13 +7,17 @@
  */
 
 import { uiText } from '../i18n/locale.ts';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef } from 'react';
-import type { BoardBoot, BoardEvent, BoardMode } from '@openartifactsai/dc';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { WritingBoard } from './WritingBoard.tsx';
+import { writingBoard, type BoardBoot, type BoardEvent, type BoardMode } from '@openartifactsai/dc';
 import { frameDocument } from '../lib/frame.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { useTryOn } from '../state/try-on.ts';
+import { followCommentScroll } from '../services/comment-view.ts';
 import { boardApi, registerFrame } from '../services/frames.ts';
+import { watchTextPastes } from '../services/clipboard.ts';
+import { watchTyping } from '../services/resume-typing.ts';
 import { textEditEvent } from '../services/text-edit.ts';
 import { artifactPath, session } from '../services/session.ts';
 import { handleFrameKey, handleZoomKey } from '../keyboard.ts';
@@ -21,6 +25,7 @@ import { isTextField } from '@openartifactsai/editor-kit';
 import { watchBoardGestures, type BoardGestures } from '../services/board-gestures.ts';
 import { liveAll } from '../services/live.ts';
 import { noteMediaDrop } from '../services/media-drop.ts';
+import { watchPrint } from '@openartifactsai/export-kit';
 import { watchSwipes } from '../services/swipe.ts';
 import type { SwipeStep } from '../lib/swipe.ts';
 
@@ -70,8 +75,11 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
   const shown = tried ?? source;
   const frameless = useDocument((s) => s.canvas.boards[path]?.frameless === true);
   const overrides = useView((s) => s.overrides[path]);
-  const hasSource = source !== null;
+  const writing = useMemo(() => source !== null && writingBoard(source), [source]);
+  const hasSource = source !== null && !writing;
   const booted = useView((s) => s.frames[path]?.booted ?? false);
+
+  const keepCover = useView(s => mode === 'static' && s.frames[path]?.preview === true && !s.frames[path]?.booted);
 
   // Boot once the source is known; never reboot for later changes.
   useLayoutEffect(() => {
@@ -79,6 +87,7 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
     const initial = useDocument.getState().boards[path]?.source;
     if (!iframe || initial == null) return;
     const view = useView.getState();
+    let stopPrint: (() => void) | undefined;
     let stopSwipes: (() => void) | null = null;
     const report = (event: BoardEvent): void => {
       const v = useView.getState();
@@ -87,8 +96,9 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
         case 'booted': {
           boardApi(path)?.setMode(liveMode.current);
           iframe.contentDocument?.documentElement?.toggleAttribute('data-dc-canvas', liveMode.current === 'edit');
-          v.frame(path, { booted: true, size: event.size, errors: boardApi(path)?.errors() ?? [] });
+          v.frame(path, { booted: true, preview: false, size: event.size, errors: boardApi(path)?.errors() ?? [] });
           const doc = iframe.contentDocument;
+          if (doc) stopPrint ??= watchPrint(doc);
           if (swipes && doc && !stopSwipes) {
             // Swipes inside the frame arrive in its own (possibly scaled) pixels.
             const scale = (): number => iframe.getBoundingClientRect().width / (iframe.offsetWidth || 1);
@@ -143,6 +153,7 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
     iframe.srcdoc = frameDocument(path, initial, urls(), { canvas: mode === 'edit', watched: true });
     const unregister = registerFrame(path, iframe);
     return () => {
+      stopPrint?.();
       stopSwipes?.();
       unregister();
       // An artboard that stays on the canvas keeps its errors while it has no frame (services/live.ts).
@@ -151,6 +162,28 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
     };
     // `mode` and props are applied by the effects below; booting again would lose state.
   }, [path, hasSource]);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!booted || !interactive || !element) return;
+    const inside = (event: WheelEvent) => {
+      if (!event.isTrusted) return;
+      event.stopPropagation();
+      event.preventDefault();
+    };
+    element.addEventListener('wheel', inside, { passive: false });
+    return () => element.removeEventListener('wheel', inside);
+  }, [booted, interactive]);
+
+  useEffect(() => booted ? followCommentScroll(path) : undefined, [path, booted]);
+
+  useEffect(() => {
+    const child = ref.current?.contentWindow;
+    if (!booted || mode !== 'edit' || !child) return;
+    const off = watchTyping(child);
+    const endPaste = watchTextPastes(child.document, path);
+    return () => { off(); endPaste(); };
+  }, [booted, mode, path]);
 
   const viewport = useContext(BoardViewport);
   useEffect(() => {
@@ -198,22 +231,29 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
     boardApi(path)?.setProps(overrides ?? {});
   }, [path, overrides]);
 
-  if (!hasSource) {
+  if (source === null) {
     return (
       <div className="flex size-full items-center justify-center bg-surface text-xs text-fg-subtle" style={{ width, height }}>
         {uiText("Waiting for the artboard\u2026")}
       </div>
     );
   }
-  return (
-    <iframe
-      ref={ref}
-      title={path}
-      data-board={path}
-      tabIndex={tabSkips ? -1 : undefined}
-      sandbox="allow-scripts allow-same-origin allow-popups"
-      className={frameless ? 'block border-0 bg-transparent' : 'block border-0 bg-white'}
-      style={{ width, height, pointerEvents: interactive ? 'auto' : 'none', ...(hideUntilBooted && !booted ? { opacity: 0 } : {}), ...(hidden ? { visibility: 'hidden' } : {}) }}
-    />
-  );
+  // Keep the visible cover in place until the saved artboard has painted.
+  return <>
+    {(writing || keepCover) && (
+      <WritingBoard key={path} path={path} width={width} height={height} hidden={hidden}
+        source={source} whole={!writing} runtime={urls().runtime} />
+    )}
+    {!writing && (
+      <iframe
+        ref={ref}
+        title={path}
+        data-board={path}
+        tabIndex={tabSkips ? -1 : undefined}
+        sandbox="allow-scripts allow-same-origin allow-popups"
+        className={frameless ? 'block border-0 bg-transparent' : 'block border-0 bg-white'}
+        style={{ width, height, pointerEvents: interactive ? 'auto' : 'none', ...(hideUntilBooted && !booted ? { opacity: 0 } : {}), ...(hidden || keepCover ? { visibility: 'hidden' } : {}) }}
+      />
+    )}
+  </>;
 }

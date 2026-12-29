@@ -16,10 +16,19 @@ const sources = (): string[] =>
 
 describe('editor kit isolation', () => {
   it('imports nothing of an editor', () => {
-    const allowed = /^(\.\.?\/[\w/-]+\.tsx?|@openartifactsai\/(runtime|ui|ui\/keys|design-system-core)|@openartifactsai\/motion-core\/ink|react|react-dom|zustand|lucide-react|clsx|mediabunny|@base-ui\/react\/[\w-]+)$/;
+    const allowed = /^(\.\.?\/[\w/-]+\.tsx?|@openartifactsai\/(runtime|ui|ui\/keys|design-system-core)|@openartifactsai\/motion-core\/ink|react|react-dom|zustand|lucide-react|clsx|mediabunny(?:-shrink)?|@base-ui\/react\/[\w-]+)$/;
     for (const file of sources()) {
       const text = readFileSync(new URL(file, SRC), 'utf8');
       for (const [, from] of text.matchAll(/from '([^']+)'/g)) assert.match(from!, allowed, `${file} imports ${from}`);
+    }
+  });
+
+  it('leaves no TypeScript-only paths in worker imports with query strings', () => {
+    // The library compiler rewrites bare extensions but leaves paths with a query unchanged.
+    for (const file of sources()) {
+      const text = readFileSync(new URL(file, SRC), 'utf8');
+      const sourceWorker = /\b(?:import\s*\(?|from)\s*['"]\.\.?\/[^'"]+\.tsx?\?worker\b/.exec(text);
+      assert.equal(sourceWorker?.[0], undefined, file);
     }
   });
 

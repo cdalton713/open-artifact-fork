@@ -28,7 +28,7 @@ rename leaves the HTML intact. Editing the page's `<title>` gives it a new name.
 
 To start from a PowerPoint file or a PDF, drop it into an empty [Slides deck](types/slides.md). PowerPoint layouts can be reused. Each PDF page becomes an image. Choose **Import the rest** with the same file to finish a partially saved import. Editable PowerPoint can retain timed builds, and offline HTML plays styled transitions.
 
-On a Design page with many artboards, click a preview to load that artboard first.
+On a Design page with many artboards, click a preview to load that artboard first. To save a single element, select it in Layers and use **Properties → Export**. Choose PNG to keep transparency. To preview a saved artboard offline, download HTML by its title, unpack the ZIP and open the `.dc.html` file.
 Turn on **Canvas FPS** in the zoom menu to check canvas redraws and the longest frame gap while panning or zooming.
 
 In Design, use the floating toolbar to format text and **Properties → Tweaks** to preview effects on a selected element. You can zoom and pan while a prototype runs. In a [multi-screen prototype](types/design.md#multi-screen-prototypes), edit screens separately and play the whole flow from Main. Design also supports area comments that follow the reviewed part of a layout and tell your agent which elements were inside.

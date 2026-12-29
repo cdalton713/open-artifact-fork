@@ -20,6 +20,7 @@
  * it lists come from `lib/export-formats.ts`.
  */
 
+import { exportVisibility, type DrawingGate } from '../lib/export-visibility.ts';
 import { finishAnimations } from '../lib/reduced-motion.ts';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText, type BoardBoot } from '@openartifactsai/dc';
@@ -27,7 +28,7 @@ import { boardsOnPage, pageOf, serializeCanvas, type BoardEntry } from '@openart
 import { announce, assertMayExport, handOverExport, saveExport, saveFile, saveRefusal, type SavedFile, type SaveRefusal } from '@openartifactsai/editor-kit';
 import { beginExport, exportBusy, exportSignal, finishExport, progress, reading, writing } from '../state/export-progress.ts';
 import { toast } from '@openartifactsai/ui';
-import { contentBottom, groupLines, maxCaptureScale, measureTagged, pageBlocks, pdfLanguage, SilentAddresses } from '@openartifactsai/export-kit';
+import { contentBottom, maxCaptureScale, measureTagged, pageBlocks, pdfLanguage, SilentAddresses } from '@openartifactsai/export-kit';
 import { buildPdf, optimizePng, packZip, PT_PER_PX, type PdfPage, type ZipEntry } from '@openartifactsai/wasm-export';
 import { ExportFonts } from '../lib/export-fonts.ts';
 import { blankTail, blankTailNotice, clippedNote, coveringCount, coveringNote, exportNotesTitle, fontsLeftOutNote, fontSubstitutionNote, missingBoardsNote, overflowsFrame, unsavedAnswer, type BlankTail, type MissingBoard } from '../lib/export-notices.ts';
@@ -35,16 +36,16 @@ import { exportPages, PAGES_TIME_BUDGET, pageFolders, PNG_LIMITS, pngWithin, sti
 import { FAILED, INCOMPLETE, keptInProjectZip, runsCodeInFolder, leftOutNotice, OVER_LIMIT, planZipParts, PREPARING, preparingPart, PROJECT_ZIP_LIMITS, projectReadme, readmeName, savedAll, savedSome, UNREADABLE, WAITING, zipPartName, type LeftOut } from '../lib/project-zip.ts';
 import { exportStem, fileName, pngNames } from '../lib/export-names.ts';
 import type { ExportJob } from '../lib/export-formats.ts';
-import { assetName, blobRefs, canvasIndexHtml, dataUrl, exportReadme, relativePath, rewriteRefs, standaloneCanvas, standaloneDocument, TEXT_FILE, type ExportedBoard } from '../lib/export-html.ts';
+import { assetName, blobRefs, canvasIndexHtml, dataUrl, diskBootstrap, exportReadme, relativePath, rewriteRefs, standaloneCanvas, standaloneDocument, TEXT_FILE, type ExportedBoard } from '../lib/export-html.ts';
 import { componentFiles, dirOf, frameDocument } from '../lib/frame.ts';
-import { flowPages, flowPaper, type PageSlice } from '../lib/pagination.ts';
+import { flowPages, flowPaper, flowPictureScale, type PageSlice } from '../lib/pagination.ts';
 import { readUploadFiles, SKIP_REASONS, type ReadUpload } from '../lib/upload-reader.ts';
-import { pageBookmark, pageLinks, pageRuns } from '../lib/pdf-text.ts';
+import { artboardLines, pageBookmark, pageLinks, pageRuns } from '../lib/pdf-text.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { useExportNotes } from '../state/export-notes.ts';
 import { withoutThemeComments } from '../lib/theme/memory.ts';
-import { captureFigmaHtml, captureLimits, pageImage } from './capture.ts';
+import { captureFigmaHtml, captureLimits, elementImage, liveElementOf, pageImage } from './capture.ts';
 import { documentBackground, documentBands, documentHeight, documentKeepBlocks } from './print.ts';
 import { artifactPath, projectPath, session } from './session.ts';
 import { unfoldPage } from '../lib/unfold-page.ts';
@@ -95,7 +96,7 @@ const BOOT_TIMEOUT = 15000;
  * `capture` on its document once it settled. `fullLength` unfolds the page
  * (see {@link unfoldPage}) and grows the frame to its full height first.
  */
-async function withBoard<T>(path: string, size: { width: number; height: number; fullLength?: boolean }, capture: (doc: Document, width: number, height: number) => Promise<T>): Promise<T> {
+async function withBoard<T>(path: string, size: { width: number; height: number; fullLength?: boolean }, capture: (doc: Document, width: number, height: number) => Promise<T>, gate?: DrawingGate): Promise<T> {
   const source = useDocument.getState().boards[path]?.source;
   if (source == null) throw new Error(uiText('The artboard has not loaded.'));
   const iframe = document.createElement('iframe');
@@ -129,14 +130,15 @@ async function withBoard<T>(path: string, size: { width: number; height: number;
       document.body.appendChild(iframe);
     }));
     const doc = iframe.contentDocument!;
-    await reading(settle(doc));
+    const wait = () => reading(gate ? gate.stable(() => settle(doc)) : settle(doc));
+    await wait();
     let height = size.height;
     if (size.fullLength) {
       unfoldPage(doc);
-      await reading(settle(doc));
+      await wait();
       height = Math.max(size.height, Math.ceil(doc.documentElement.scrollHeight));
       iframe.style.height = `${height}px`;
-      await reading(settle(doc));
+      await wait();
       height = Math.max(height, Math.ceil(doc.documentElement.scrollHeight));
       iframe.style.height = `${height}px`;
     }
@@ -304,10 +306,11 @@ function noteClip(path: string, doc: Document, kind: 'png' | 'pdf'): void {
 }
 
 /** One toast for what an export could not do as asked; its Details lists every note. */
-function showExportNotes(list: readonly string[], fontNotes: number): void {
+function showExportNotes(list: readonly string[], fontNotes: number, onClose: () => void) {
   const title = exportNotesTitle(list, fontNotes);
   if (title === null) return;
-  toast.add({ title, actionProps: { children: uiText('Details'), onClick: () => useExportNotes.getState().show(list) } });
+  const id = toast.add({ title, onClose, actionProps: { children: uiText('Details'), onClick: () => useExportNotes.getState().show(list) } });
+  return () => toast.close(id);
 }
 
 /** What became of an export. */
@@ -352,7 +355,7 @@ async function run(label: string, work: (status: (title: string) => void) => Pro
     ];
     const list = [...new Set([missingBoardsNote(missing), clippedNote(clipped, clippedKind), ...fontNotes, tail, ...notes, coveringNote(coveringCount(useDocument.getState().canvas, pictured))].filter((text) => text !== null))];
     // The title counts the notes about fonts among those after the first.
-    const show = () => showExportNotes(list, list.slice(1).filter((note) => fontNotes.includes(note)).length);
+    const show = () => useExportNotes.getState().result(list, dismiss => showExportNotes(list, list.slice(1).filter((note) => fontNotes.includes(note)).length, dismiss));
     const refused = unsaved as Unsaved | null;
     if (refused) {
       answerUnsaved(refused, show);
@@ -385,7 +388,7 @@ export function runJob(job: ExportJob, title?: string): Promise<ExportOutcome> {
     case 'pngPages':
       return exportPagesPng();
     case 'pdfPages':
-      return exportPagesPdf();
+      return exportPagesPdf(null, true);
     case 'png':
       return exportPng(job.path, job.scale, job.width);
     case 'pngAll':
@@ -409,6 +412,31 @@ export function runJob(job: ExportJob, title?: string): Promise<ExportOutcome> {
     case 'site':
       return exportCanvasZip();
   }
+}
+
+export type ElementFormat = 'png' | 'jpg';
+
+/** Capture the first selected layer in document order. Keep a later selection out of an export in progress. */
+export function exportElement(format: ElementFormat, scale: number): Promise<ExportOutcome> {
+  const selection = useView.getState().selection;
+  const stale = uiText('Couldn\u2019t export \u2014 try re-selecting');
+  if (selection.kind !== 'elements') return Promise.resolve({ state: 'failed', reason: stale });
+  const { board, items } = selection;
+  let element: Element | null = null;
+  for (const item of items) {
+    const live = liveElementOf(board, item);
+    if (live && (!element || (element.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_PRECEDING))) element = live;
+  }
+  const subject = element;
+  const png = format === 'png';
+  return run(png ? 'PNG' : 'JPEG', async () => {
+    if (!subject?.isConnected || selection !== useView.getState().selection) throw new Error(stale);
+    const name = fileName(boardStem(board) + '-selection', format);
+    const blob = await elementImage(subject, {
+      scale, type: png ? 'image/png' : 'image/jpeg', background: png ? undefined : '#ffffff', onSmaller: noteSmaller,
+    }, noteLostFonts);
+    await save(name, png ? blobOf(await optimizePng(blob), 'image/png') : blob);
+  });
 }
 
 /** The artboard as a PNG at its own size (`scale` 1 or 2), or at `width` wide and full length. */
@@ -457,8 +485,8 @@ const MAX_PDF_PAGES = 2000;
  * PDF pages of artboards. A fixed artboard is one page at its size; a Flow
  * artboard is laid out at its paper's width, full length, and cut into
  * paper pages between lines (lib/pagination.ts). Every page carries the
- * words it shows as invisible text, its web links, and its artboard's first
- * page a bookmark.
+ * words it shows as invisible text and its web links. When several artboards
+ * share the PDF, each starts with a bookmark.
  */
 async function pdfPages(paths: readonly string[], title: string, each?: EachBoard): Promise<{ pages: PdfPage[]; lang: string }> {
   const pages: PdfPage[] = [];
@@ -477,7 +505,7 @@ async function pdfPages(paths: readonly string[], title: string, each?: EachBoar
     const paper = flowPaper(entry);
     const width = paper?.width ?? entry.w;
     const pageHeight = paper?.height ?? entry.h;
-    const scale = Math.min(2, maxCaptureScale(width, pageHeight, captureLimits()));
+    const scale = Math.min(paper ? flowPictureScale(entry.w) : 3, maxCaptureScale(width, pageHeight, captureLimits()));
     const out = await withBoard(path, { width, height: paper ? paper.height : entry.h, fullLength: Boolean(paper) }, async (doc, w, h) => {
       if (paper) pictured.push(path);
       else {
@@ -485,20 +513,22 @@ async function pdfPages(paths: readonly string[], title: string, each?: EachBoar
         noteClip(path, doc, 'pdf');
       }
       declared.push(doc.documentElement.getAttribute('lang'));
-      const tagged = measureTagged(doc.body, { firstBlock: nextBlock, firstLink: nextLink, unnamedImage: uiText('Image, no alt text') });
+      const tagged = measureTagged(doc.body, { inlineScripts: true, firstBlock: nextBlock, firstLink: nextLink, unnamedImage: uiText('Image, no alt text') });
       ({ nextBlock, nextLink } = tagged);
-      const lines = groupLines(tagged.words);
+      const lines = artboardLines(tagged.words);
       const slices: PageSlice[] = paper
         ? flowPages({ contentHeight: flowHeight(doc, h), bands: documentBands(doc), blocks: documentKeepBlocks(doc) }, paper.height)
         : [{ top: 0, bottom: entry.h, offset: 0 }];
       const background = paper ? documentBackground(doc) : '#ffffff';
       const made: PdfPage[] = [];
       for (const [index, slice] of slices.entries()) {
+        await each?.gate.ready();
         let drawnAt = scale;
         exportSignal()?.throwIfAborted();
         const jpeg = await pageImage(doc, w, pageHeight, {
           scale,
           type: 'image/jpeg',
+          quality: 0.9,
           top: slice.top - slice.offset,
           background,
           onSkippedFonts: noteLostFonts,
@@ -509,7 +539,7 @@ async function pdfPages(paths: readonly string[], title: string, each?: EachBoar
           },
           ...(paper ? { slice: true, keep: { from: slice.offset, to: slice.offset + slice.bottom - slice.top } } : {}),
         });
-        const bookmark = pageBookmark(name, index);
+        const bookmark = paths.length > 1 ? pageBookmark(name, index) : undefined;
         const text = pageRuns(lines, slice, w, PT_PER_PX);
         made.push({
           jpeg,
@@ -524,7 +554,7 @@ async function pdfPages(paths: readonly string[], title: string, each?: EachBoar
         });
       }
       return made;
-    }).catch((error: unknown) => {
+    }, each?.gate).catch((error: unknown) => {
       exportSignal()?.throwIfAborted();
       if (!each) throw error;
       console.error(error);
@@ -573,27 +603,15 @@ export function exportSelectedPdf(paths: readonly string[]): Promise<ExportOutco
 
 /** How an export of every page follows each artboard of its PDF. */
 interface EachBoard {
+  gate: DrawingGate;
   /** Whether to draw it now. */
   take(path: string): Promise<boolean>;
   /** It is not in the file. */
   lost(path: string): void;
 }
 
-/** Resolves once the tab is in view: a hidden tab draws nothing. */
-function inView(): Promise<void> {
-  if (!document.hidden) return Promise.resolve();
-  return new Promise((resolve) => {
-    const look = () => {
-      if (document.hidden) return;
-      document.removeEventListener('visibilitychange', look);
-      resolve();
-    };
-    document.addEventListener('visibilitychange', look);
-  });
-}
-
 /** Where an export of every page is: says which page it is on and which artboards are lost. */
-function pagesWalk(pages: readonly ExportPage[], spent: () => number) {
+function pagesWalk(pages: readonly ExportPage[], spent: () => number, gate: DrawingGate) {
   const pageOfPath = new Map(pages.flatMap((page) => page.boards.map((path) => [path, page] as const)));
   let reached: ExportPage | null = null;
   let count = 0;
@@ -602,7 +620,7 @@ function pagesWalk(pages: readonly ExportPage[], spent: () => number) {
     missing.push({ page: page.id, pageName: page.name });
   };
   return {
-    lost,
+    lost, gate,
     /** Whether `path` can still be drawn; it is lost when not. */
     async take(path: string): Promise<boolean> {
       const page = pageOfPath.get(path)!;
@@ -611,7 +629,7 @@ function pagesWalk(pages: readonly ExportPage[], spent: () => number) {
         progress(uiFormat`Preparing page ${count + 1} of ${pages.length}\u2026`, count, pages.length);
         count++;
       }
-      await reading(inView());
+      await reading(gate.ready());
       if (spent() <= PAGES_TIME_BUDGET && stillOnPage(useDocument.getState().canvas, path, page.id)) return true;
       lost(path);
       return false;
@@ -620,7 +638,7 @@ function pagesWalk(pages: readonly ExportPage[], spent: () => number) {
 }
 
 /** Runs one export of every page behind its dialog, with a fixed sentence for a failure. */
-async function runPages(kind: 'pdf' | 'png', opener: HTMLElement | null, make: (pages: ExportPage[], walk: ReturnType<typeof pagesWalk>) => Promise<void>): Promise<ExportOutcome> {
+async function runPages(kind: 'pdf' | 'png', opener: HTMLElement | null, make: (pages: ExportPage[], walk: ReturnType<typeof pagesWalk>) => Promise<void>, shellPdf = false): Promise<ExportOutcome> {
   if (exportBusy()) return { state: 'busy' };
   // Loaded when it is needed: these reach most of the editor.
   const { flush, readyForPagesExport } = await import('./pages-ready.ts');
@@ -643,7 +661,9 @@ async function runPages(kind: 'pdf' | 'png', opener: HTMLElement | null, make: (
     const spent = viewTime(() => performance.now(), () => document.hidden);
     document.addEventListener('visibilitychange', spent);
     try {
-      await make(pages, pagesWalk(pages, spent));
+      const gate = exportVisibility(exportSignal()!, shellPdf);
+      await make(pages, pagesWalk(pages, spent, gate));
+      if (gate.expired()) note(uiText('Some parts of the pages may be blank because the design was out of view during the export. Export again and stay on the design until it\u2019s done.'));
     } finally {
       document.removeEventListener('visibilitychange', spent);
     }
@@ -655,14 +675,14 @@ async function runPages(kind: 'pdf' | 'png', opener: HTMLElement | null, make: (
 }
 
 /** Every page's artboards as one PDF: pages in order, each in canvas position order. */
-export function exportPagesPdf(opener: HTMLElement | null = null): Promise<ExportOutcome> {
+export function exportPagesPdf(opener: HTMLElement | null = null, fromShell = false): Promise<ExportOutcome> {
   return runPages('pdf', opener, async (pages, walk) => {
     const paths = [...pages].sort((a, b) => a.number - b.number).flatMap((page) => page.boards);
     const name = useDocument.getState().title || 'Design';
     const made = await pdfPages(paths, name, walk);
     if (!made.pages.length) throw new Error('No artboard could be drawn.');
     await save(fileName(name, 'pdf'), blobOf(await buildPdf(made.pages, { title: name, lang: made.lang }), 'application/pdf'));
-  });
+  }, fromShell);
 }
 
 /** Every page's artboards as PNGs (2× where it is small enough) in a .zip with a folder a page. */
@@ -689,7 +709,7 @@ export function exportPagesPng(opener: HTMLElement | null = null): Promise<Expor
               noteClip(path, doc, 'png');
             }
             return blob;
-          });
+          }, walk.gate);
           if (!picture) {
             walk.lost(path);
             continue;
@@ -935,7 +955,10 @@ export function exportHtmlZip(path: string): Promise<ExportOutcome> {
     const taken = new Set(zipped.map((entry) => entry.name));
     const runtime = await runtimeCode();
     const folders = [...new Set([...files.keys()].filter(file => file.endsWith('.dc.html')).map(dirOf))];
-    for (const folder of folders) if (!taken.has(folder + 'support.js')) zipped.push({ name: folder + 'support.js', data: runtime });
+    for (const folder of folders) {
+      const name = folder + 'support.js';
+      if (!taken.has(name)) zipped.push({ name, data: diskBootstrap(folder, zipped) + runtime });
+    }
     zipped.push({
       name: freeName('README.md', taken),
       data: exportReadme({

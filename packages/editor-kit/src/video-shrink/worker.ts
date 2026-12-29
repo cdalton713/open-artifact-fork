@@ -12,32 +12,39 @@ import {
   BufferTarget,
   canEncodeVideo,
   Conversion,
-  EncodedAudioPacketSource,
+  CanvasSink,
   EncodedPacketSink,
+  getFirstEncodableAudioCodec,
   Input,
+  VideoSample,
+  VideoSampleSink,
   Mp4OutputFormat,
   Output,
   WebMOutputFormat,
   type AudioCodec,
   type ConversionAudioOptions,
   type InputVideoTrack,
-} from 'mediabunny';
+} from 'mediabunny-shrink';
 import {
   defaultTracks,
   EncoderSilent,
   fileParts,
-  firstAudioCodec,
-  installCodecFixes,
-  longestShownSize,
+  aacBroken,
+  installEncoderFixes,
   placeFrame,
-  placeSound,
   playedCut,
-  playedSpans,
+  releaseToneMappers,
   watchForSilence,
   type PlayedCut,
-  type PlayedPart,
 } from '../video-codecs/index.ts';
-import { SHRINK_SOUND_BITRATE, soundCopyFits, type ShrinkCodec, type ShrinkPlan, type ShrinkProbe } from './plan.ts';
+import { mapToStandardRange } from '../video-codecs/hdr.ts';
+import { aspectDifference, hasExtraRows, measureShownSize, repairKeyIndex } from '../video-codecs/packets.ts';
+import { attachSound, samplesForEdits } from './sound-export.ts';
+import { followPacketTimes } from './decode-sound.ts';
+import { movieForDecoding, preparationPulse } from './fragment-stream.ts';
+import { movieWindow } from './playback-window.ts';
+import { RATE_SAMPLE, variableRate } from './track-clock.ts';
+import type { ShrinkCodec, ShrinkPlan, ShrinkProbe } from './plan.ts';
 import type { ShrinkAnswer, ShrinkJob, ShrinkSound } from './protocol.ts';
 
 interface ShrinkWorkerScope {
@@ -52,8 +59,32 @@ const answer = (message: ShrinkAnswer, transfer: Transferable[] = []): void => s
 const STALL_MS = 5000;
 /** An H.264 write that fails before this much of it is done is tried as VP9. */
 const EARLY = 0.1;
+const SOUND_RATE = 128_000;
 
-const encoders = installCodecFixes();
+const encoders = installEncoderFixes();
+repairKeyIndex(EncodedPacketSink.prototype);
+
+// When a variable-rate clip needs a duplicate, the converter redraws the next
+// picture before it reads the preceding one. Keep both canvases available.
+const canvases = CanvasSink.prototype.canvases;
+CanvasSink.prototype.canvases = function (start, end) {
+  if ('_canvasPool' in this && Array.isArray(this._canvasPool) && this._canvasPool.length === 1) this._canvasPool.push(null);
+  return canvases.call(this, start, end);
+};
+
+function fitOpening(track: InputVideoTrack, plan: ShrinkPlan): (() => void) | null {
+  const initial = { width: track.displayWidth, height: track.displayHeight };
+  if (plan.fit !== 'contain' || !hasExtraRows(initial, plan)) return null;
+  const fit = VideoSample.prototype.drawWithFit;
+  VideoSample.prototype.drawWithFit = function (context, options) {
+    const frame = { width: this.displayWidth, height: this.displayHeight };
+    if (Math.abs(aspectDifference(frame, initial)) > 0.01) return fit.call(this, context, options);
+    const width = context.canvas.width;
+    this.draw(context, 0, 0, width, width * frame.height / frame.width);
+  };
+  return () => { VideoSample.prototype.drawWithFit = fit; };
+}
+
 /** Whether H.264 is held to the Baseline profile for this job (and, through the page, for the next ones). */
 let baseline = false;
 
@@ -69,12 +100,12 @@ async function soundOptions(input: Input, codec: ShrinkCodec): Promise<Conversio
     if (!track) return null;
     if (typeof AudioEncoder !== 'undefined' && (await track.canDecode())) {
       const numberOfChannels = Math.max(1, Math.min(2, track.numberOfChannels));
-      const written = await firstAudioCodec(SOUND_FOR[codec], { numberOfChannels, sampleRate: 48_000, bitrate: SHRINK_SOUND_BITRATE });
-      if (written) return { codec: written, numberOfChannels, sampleRate: 48_000, bitrate: SHRINK_SOUND_BITRATE, forceTranscode: true };
+      const settings = { numberOfChannels, sampleRate: 48_000, bitrate: SOUND_RATE };
+      let written = await getFirstEncodableAudioCodec(SOUND_FOR[codec], settings);
+      if (written === 'aac' && await aacBroken()) written = await getFirstEncodableAudioCodec(['opus'], settings);
+      if (written) return { codec: written, ...settings, forceTranscode: true };
     }
-    if (track.codec !== SOUND_IN[codec]) return null;
-    const [duration, stats] = await Promise.all([track.computeDuration(), track.computePacketStats(120).catch(() => null)]);
-    return soundCopyFits(stats?.averageBitrate ?? 0, duration) ? {} : null;
+    return track.codec === SOUND_IN[codec] ? {} : null;
   } catch {
     return null;
   }
@@ -86,22 +117,6 @@ async function cutOf(file: Blob, input: Input, picture: InputVideoTrack): Promis
   if (!parts.get(picture.id)) return null;
   const sound = await input.getPrimaryAudioTrack().catch(() => null);
   return playedCut(parts, picture.id, sound?.id ?? null, sound && !parts.has(sound.id) ? await sound.computeDuration() : 0);
-}
-
-/** Adds a sound track to `output` that takes the played packets of the input's as they are; answers what copies them. */
-async function copiedSound(input: Input, output: Output, codec: ShrinkCodec, parts: readonly PlayedPart[]): Promise<() => Promise<void>> {
-  const track = await input.getPrimaryAudioTrack();
-  const decoderConfig = await track?.getDecoderConfig();
-  if (!track || !decoderConfig) throw new Error('the sound cannot be copied');
-  const source = new EncodedAudioPacketSource(SOUND_IN[codec]);
-  output.addAudioTrack(source);
-  return async () => {
-    for await (const packet of new EncodedPacketSink(track).packets()) {
-      const [span] = playedSpans(parts, packet.timestamp, packet.timestamp + packet.duration);
-      if (span?.start === packet.timestamp) await source.add(packet.clone({ timestamp: span.at }), { decoderConfig });
-    }
-    source.close();
-  };
 }
 
 const even = (value: number): number => Math.max(2, Math.round(value / 2) * 2);
@@ -121,25 +136,39 @@ async function encodableSizes(width: number, height: number): Promise<{ codec: S
   return { codec: null };
 }
 
+async function frameTimes(video: InputVideoTrack): Promise<number[]> {
+  const times: number[] = [];
+  const packets = new EncodedPacketSink(video).packets(undefined, undefined, { metadataOnly: true });
+  for await (const frame of packets) {
+    times.push(frame.timestamp);
+    if (times.length >= RATE_SAMPLE) break;
+  }
+  return times;
+}
+
 async function probe(file: Blob, longest: boolean): Promise<ShrinkProbe> {
   const input = openInput(file);
   try {
     const video = await input.getPrimaryVideoTrack();
     if (!video) return { width: 0, height: 0, duration: 0, fps: 0, decodable: false, codec: null, sound: false };
-    const [decodable, duration, stats, cut] = await Promise.all([
+    const [decodable, duration, stats, cut, times, soundTrack] = await Promise.all([
       video.canDecode(),
       input.computeDuration(),
-      video.computePacketStats(120).catch(() => null),
+      video.computePacketStats(RATE_SAMPLE),
       cutOf(file, input, video),
+      frameTimes(video),
+      input.getPrimaryAudioTrack().catch(() => null),
     ]);
-    const size = (longest && decodable ? await longestShownSize(video, duration) : null) ?? { width: video.displayWidth, height: video.displayHeight };
+    const size = (longest && decodable ? await measureShownSize(new EncodedPacketSink(video), new VideoSampleSink(video), duration) : null) ?? { width: video.displayWidth, height: video.displayHeight };
     const { codec, largestShort } = await encodableSizes(size.width, size.height);
     const sound = codec !== null && (await soundOptions(input, codec)) !== null;
     return {
       width: size.width,
       height: size.height,
       duration: cut?.length ?? duration,
-      fps: stats?.averagePacketRate ?? 0,
+      fps: stats.averagePacketRate,
+      ...(variableRate(times, stats.averagePacketRate) ? { uneven: true } : {}),
+      soundTrack: soundTrack !== null,
       decodable,
       codec,
       ...(largestShort !== undefined ? { largestShort } : {}),
@@ -164,14 +193,18 @@ interface Attempt {
 }
 
 async function writeOnce(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, withSound: boolean, attempt: Attempt): Promise<Written> {
+  const format = codec === 'avc' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WebMOutputFormat();
+  const output = defaultTracks(new Output({ format, target: new BufferTarget() }));
   const input = openInput(file);
   attempt.progress = 0;
   encoders.reset(baseline);
   const { silent, stop } = watchForSilence(encoders, STALL_MS);
   let conversion: Conversion | undefined;
-  let filling: Output | undefined;
+  const restore: { decoder?: (() => void) | null; draw?: (() => void) | null } = {};
+  let active = true;
   try {
-    const hadSound = (await input.getPrimaryAudioTrack().catch(() => null)) !== null;
+    const track = await input.getPrimaryAudioTrack().catch(() => null);
+    const hadSound = track !== null;
     const sound = withSound && plan.withSound ? await soundOptions(input, codec) : null;
     attempt.writingSound = sound !== null && sound.codec !== undefined;
     const source = await input.getPrimaryVideoTrack();
@@ -179,29 +212,50 @@ async function writeOnce(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, withS
     encoders.writeColours(matrix === undefined || matrix === null || matrix === 'bt709');
     const sameSize = source !== null && source.displayWidth === plan.width && source.displayHeight === plan.height;
     const cut = source && (await cutOf(file, input, source));
-    const output = defaultTracks(new Output({ format: codec === 'avc' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new WebMOutputFormat(), target: new BufferTarget() }));
-    filling = output;
-    const copied = cut?.sound && sound && !sound.codec ? cut.sound : null;
+    const take = movieWindow(cut, plan.trim, attempt.writingSound);
+    const copied = track && sound && !sound.codec;
+    const transcode = sound?.codec ? sound : null;
+    if (transcode && track) restore.decoder = await followPacketTimes(track, take.trim);
+    if (source) restore.draw = fitOpening(source, plan);
+    const tone = source && plan.standardRange
+      ? await mapToStandardRange(source, at => new VideoSampleSink(source).getSample(at), file, plan.width, plan.height)
+      : null;
+    const place = take.picture && placeFrame(take.picture, plan.fps, () => encoders.rewind());
+    const stopAt = plan.fps && take.trim?.end !== undefined ? take.trim.end - (take.trim.start ?? 0) : undefined;
+    const process = (sample: VideoSample) => {
+      if (place) {
+        if (!place(sample)) return null;
+      } else if (stopAt !== undefined && sample.timestamp >= stopAt) {
+        encoders.rewind();
+        return null;
+      }
+      if (tone) return tone(sample);
+      if (plan.keyFrameInterval !== undefined && sample.duration === 0) sample.setDuration(1 / 30);
+      return sample;
+    };
     conversion = await Conversion.init({
       input,
       output,
-      tracks: 'primary',
-      ...(cut ? { trim: { start: 0, end: cut.end } } : {}),
-      video: {
+      trim: take.trim,
+      video: (_, index) => index > 1 ? { discard: true } : {
         codec,
         width: plan.width,
         height: plan.height,
-        fit: 'fill',
+        fit: plan.fit ?? 'fill',
         allowRotationMetadata: false,
         bitrate: plan.bitrate,
         forceTranscode: true,
         ...(plan.fps !== undefined ? { frameRate: plan.fps } : {}),
         // A Baseline encode at the source's own size could hand the frames through untouched: the crop makes it redraw them.
         ...(baseline && sameSize ? { crop: { left: 0, top: 0, width: plan.width, height: plan.height } } : {}),
-        ...(cut ? { process: placeFrame(cut.picture, plan.fps, () => encoders.rewind()) } : {}),
+        keyFrameInterval: plan.keyFrameInterval,
+        ...(place || tone || stopAt !== undefined || plan.keyFrameInterval !== undefined ? { process } : {}),
       },
-      audio: !sound || copied ? { discard: true } : cut?.sound ? { ...sound, process: placeSound(cut.sound) } : sound,
-      ...(copied ? { composable: true } : { tags: {} }),
+      audio: (_, index) => {
+        if (index > 1 || !transcode) return { discard: true };
+        return take.sound ? { ...transcode, process: samplesForEdits(take.sound) } : transcode;
+      },
+      tags: {},
       showWarnings: false,
     });
     const made = conversion;
@@ -211,29 +265,32 @@ async function writeOnce(file: Blob, plan: ShrinkPlan, codec: ShrinkCodec, withS
     let shown = -1;
     made.onProgress = (progress) => {
       const value = Math.floor(progress * 100) / 100;
-      if (value === shown) return;
+      if (!active || value === shown) return;
       shown = value;
       attempt.progress = value;
       answer({ kind: 'progress', value });
     };
-    const copySound = copied && (await copiedSound(input, output, codec, copied));
-    const write = async (): Promise<void> => {
-      if (!copySound) return made.execute();
-      await output.start();
-      await Promise.all([made.execute(), copySound()]);
-      await output.finalize();
-    };
-    await Promise.race([write(), silent]);
+    await Promise.race([made.execute(), silent]);
     const bytes = output.target.buffer;
     if (!bytes) throw new Error('the encoder wrote nothing');
-    const keptSound = copySound !== null || made.utilizedTracks.some((track) => track.isAudioTrack());
-    return { bytes, type: codec === 'avc' ? 'video/mp4' : 'video/webm', sound: !hadSound ? 'none' : keptSound ? 'kept' : 'dropped' };
+    const type = codec === 'avc' ? 'video/mp4' : 'video/webm';
+    if (copied && track) {
+      const start = plan.trim?.start ?? 0;
+      const parts = take.sound ?? [{ from: start, at: 0, length: (plan.trim?.end ?? Infinity) - start }];
+      const combined = await attachSound(bytes, track, parts, codec);
+      return { bytes: combined ?? bytes, type, sound: combined ? 'kept' : 'dropped' };
+    }
+    const keptSound = made.utilizedTracks.some((track) => track.isAudioTrack());
+    return { bytes, type, sound: !hadSound ? 'none' : keptSound ? 'kept' : 'dropped' };
   } catch (error) {
     encoders.closeAll();
     void conversion?.cancel().catch(() => undefined);
-    if (filling?.state === 'started') void filling.cancel().catch(() => undefined);
+    if (output.state === 'started') void output.cancel().catch(() => undefined);
     throw error;
   } finally {
+    active = false;
+    restore.draw?.();
+    restore.decoder?.();
     stop();
     input.dispose();
   }
@@ -277,12 +334,21 @@ async function encode(file: Blob, plan: ShrinkPlan): Promise<Written> {
 
 const failed = (error: unknown): void => answer({ kind: 'failed', message: error instanceof Error ? error.message : String(error) });
 
-scope.onmessage = (event) => {
-  const job = event.data;
+const pulse = preparationPulse(() => answer({ kind: 'progress', value: 0 }));
+
+async function handle(job: ShrinkJob): Promise<void> {
+  const input = await movieForDecoding(job.file, pulse);
   if (job.kind === 'probe') {
-    probe(job.file, job.longest === true).then((found) => answer({ kind: 'probed', probe: found }), failed);
+    answer({ kind: 'probed', probe: await probe(input, job.longest === true) });
     return;
   }
   baseline = job.baseline;
-  encode(job.file, job.plan).then((written) => answer({ kind: 'encoded', ...written, baseline }, [written.bytes]), failed);
-};
+  try {
+    const written = await encode(input, job.plan);
+    answer({ kind: 'encoded', ...written, baseline }, [written.bytes]);
+  } finally {
+    releaseToneMappers();
+  }
+}
+
+scope.onmessage = event => void handle(event.data).catch(failed);

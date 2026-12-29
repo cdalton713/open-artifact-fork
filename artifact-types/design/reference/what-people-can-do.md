@@ -10,7 +10,9 @@ not sure rather than that something is impossible.
 
 | They want to | Tell them |
 |---|---|
-| save one artboard † | the export button over that artboard, or **Share › Export** |
+| save one artboard † | the download button by its title offers PNG at 1× or 2×, PDF and HTML. In a Shell, use **Share › Export** |
+| save one element | choose it in Layers, then **Properties › Export › +** for PNG or JPEG at 0.5×, 1×, 2× or 4×. PNG preserves transparency |
+| save a selection of artboards † | select them on the canvas, then choose the selected artboards PDF in the download menu |
 | save the whole page † | **Share › Export**: a PDF with a page for each artboard, a .zip of PNGs, or one web page. Notes and other loose objects are not in it |
 | save every page of the canvas † | **All pages**, in the same menus: one PDF, or a .zip with a folder of PNGs for each page. It is there once a second page has artboards |
 | have the source † | **Share › Export › HTML › Entire project**, a .zip of every file |
@@ -48,6 +50,13 @@ not sure rather than that something is impossible.
 | let others in | **Share** in the title menu, where they also say who may edit |
 
 The keys are all listed under ⌘/.
+
+## Touch controls
+
+Use one finger with the drawing tool. Put down a second finger to cancel that stroke and pan or pinch.
+When a pen is drawing, the canvas ignores pinch gestures. On a small screen look for **+** to open the tools
+and **…** for selection actions. A horizontal drag adjusts a slider. Drag vertically to scroll the panel.
+For an exact-size PNG or a print copy see `make-from-this.md`.
 
 ## What needs you
 
