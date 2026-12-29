@@ -390,10 +390,22 @@ describe('MCP events on the host: on', () => {
     );
   });
 
-  it('events/stream: active, what waited, each new wake as it comes, a heartbeat, and nothing after the client left', async () => {
+  it('events/stream: active, what waited, each new wake as it comes, a heartbeat, and nothing after the client left', async (t) => {
+    // A busy runner can take longer than one heartbeat to write a wake. Check each idle cursor
+    // without extending the deadline for the expected event.
+    const nextEvent = async (source: ReturnType<typeof frames>, position: string) => {
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const frame = await source.next(deadline - Date.now());
+        if (frame.method === 'notifications/events/event') return frame;
+        assert.equal(frame.method, 'notifications/events/heartbeat');
+        assert.equal(frame.params.cursor, position);
+      }
+    };
     const cursor = await drain(tokenA);
     const waited = await wake({ requests: [{ id: 'r_waited', text: 'Waited' }] });
     const abort = new AbortController();
+    t.after(() => abort.abort());
     const message = modern('events/stream', { name: FEEDBACK_EVENT, arguments: {}, cursor: null, heartbeatMs: 100 });
     const response = await host.fetch('/mcp', { token: tokenA, headers: modernRequestHeaders(message), body: message, signal: abort.signal });
     assert.equal(response.status, 200);
@@ -402,15 +414,14 @@ describe('MCP events on the host: on', () => {
     const active = await stream.next();
     assert.equal(active.method, 'notifications/events/active');
     assert.deepEqual(active.params, { cursor, truncated: false, heartbeatMs: 100, _meta: { [MCP_META.subscriptionId]: message.id } });
-    const first = await stream.next();
-    assert.equal(first.method, 'notifications/events/event');
+    const first = await nextEvent(stream, cursor);
     assert.equal(first.params.eventId, `fb_${waited.id}`);
     assert.ok(parseEventCursor(first.params.cursor));
     assert.equal(first.params._meta[MCP_META.subscriptionId], message.id);
     // A new wake: the outbox event wakes the stream.
     const later = await wake({ requests: [{ id: 'r_later', text: 'Later' }] });
     host.events.emit('outbox', { userId: ada.id });
-    const second = await stream.next();
+    const second = await nextEvent(stream, first.params.cursor);
     assert.equal(second.params.eventId, `fb_${later.id}`);
     // Someone else's outbox event takes nothing; the next quiet stretch is a heartbeat with where the stream stands.
     host.events.emit('outbox', { userId: 'someone-else' });
@@ -420,9 +431,12 @@ describe('MCP events on the host: on', () => {
     // A stream from the earlier cursor sends both again, with the same ids.
     const replayMessage = modern('events/stream', { name: FEEDBACK_EVENT, arguments: {}, cursor });
     const replayAbort = new AbortController();
+    t.after(() => replayAbort.abort());
     const replay = frames(await host.fetch('/mcp', { token: tokenA, headers: modernRequestHeaders(replayMessage), body: replayMessage, signal: replayAbort.signal }));
     assert.equal((await replay.next()).method, 'notifications/events/active');
-    assert.deepEqual([(await replay.next()).params.eventId, (await replay.next()).params.eventId], [`fb_${waited.id}`, `fb_${later.id}`]);
+    const replayFirst = await nextEvent(replay, cursor);
+    const replaySecond = await nextEvent(replay, replayFirst.params.cursor);
+    assert.deepEqual([replayFirst.params.eventId, replaySecond.params.eventId], [`fb_${waited.id}`, `fb_${later.id}`]);
     replayAbort.abort();
     // The client leaves: the stream stops listening, and a wake after it waits for the next one.
     const listening = host.events.listenerCount('outbox');
@@ -435,13 +449,14 @@ describe('MCP events on the host: on', () => {
     assert.equal(await host.catalog.claimOutbox(after.id, ada.id, 'mcp'), true, 'nobody took it');
   });
 
-  it('events/stream in a batch is Unsupported; an event stream with no id or a bad cursor', async () => {
+  it('events/stream in a batch is Unsupported; an event stream with no id or a bad cursor', async (t) => {
     const message = modern('events/stream', { name: FEEDBACK_EVENT, arguments: {}, cursor: null });
     const batch = await host.fetch('/mcp', { token: tokenA, body: [message] });
     const [answer] = (await batch.json()) as Array<{ error: { code: number } }>;
     assert.equal(answer!.error.code, -32026);
     const bad = modern('events/stream', { name: FEEDBACK_EVENT, arguments: {}, cursor: 'nope', heartbeatMs: 100 });
     const abort = new AbortController();
+    t.after(() => abort.abort());
     const stream = frames(await host.fetch('/mcp', { token: tokenA, headers: modernRequestHeaders(bad), body: bad, signal: abort.signal }));
     const active = await stream.next();
     assert.equal(active.params.truncated, true);

@@ -13,12 +13,13 @@ import type { TestProfile } from './lib/env.ts';
  * Throwaway profile, free port that is not 4800; the daemon is stopped by the pid its own daemon.json names.
  */
 import assert from 'node:assert/strict';
-import { chmodSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
-import { waitForEditorPaint } from './lib/editing.ts';
-import { alive, daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, treeText, until } from './lib/env.ts';
+import { treeText as savedText, waitForEditorPaint } from './lib/editing.ts';
+import { alive, daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, until } from './lib/env.ts';
 
 const T = { timeout: 180_000 };
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
@@ -38,6 +39,22 @@ function chmodTree(dir: string, fileMode: number, dirMode: number) {
   }
   chmodSync(dir, dirMode);
 }
+
+// Windows can write the temporary file while replacement of a read-only document is still being retried.
+it('counts an autosave only when it replaces the document', () => {
+  const root = mkdtempSync(join(tmpdir(), 'oa-autosave-'));
+  try {
+    const file = join(root, 'content.json');
+    const pending = file + '.12345678.tmp';
+    writeFileSync(file, 'before');
+    writeFileSync(pending, 'after');
+    assert.equal(savedText(root), 'before');
+    renameSync(pending, file);
+    assert.equal(savedText(root), 'after');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 describe('a tab with unsaved work when the daemon comes back', () => {
   let profile: TestProfile;
@@ -161,7 +178,7 @@ describe('a tab with unsaved work when the daemon comes back', () => {
     assert.equal(present(await tab()).status, 'ready');
     // The folder still cannot be written: the tab goes on saying that something is not saved.
     assert.ok(await until(async () => (await tab())?.unsaved === true, 5_000), js(await tab()));
-    assert.equal(treeText(folder).includes('Kept over the restart.'), false);
+    assert.equal(savedText(folder).includes('Kept over the restart.'), false);
     assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
     assert.equal(loadedAgain(), false);
     assert.equal(app.lines.some((l) => /cannot be connected again/.test(l)), false, 'the tab asked for Reload');
@@ -169,7 +186,7 @@ describe('a tab with unsaved work when the daemon comes back', () => {
 
     // The folder can be written again: the page saves what was typed before the restart.
     chmodTree(folder, 0o644, 0o755);
-    assert.ok(await until(async () => treeText(folder).includes('Kept over the restart.') && (await tab())?.unsaved === false, 60_000), `not saved: ${js(await tab())}`);
+    assert.ok(await until(async () => savedText(folder).includes('Kept over the restart.') && (await tab())?.unsaved === false, 60_000), `not saved: ${js(await tab())}`);
     assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
   });
 
@@ -185,7 +202,7 @@ describe('a tab with unsaved work when the daemon comes back', () => {
     const from = app.lines.length;
     await service('start');
 
-    assert.ok(await until(async () => (await tab())?.status === 'ready' && treeText(folder).includes('Written while it was away.') && !(await tab())?.unsaved, 60_000), js(await tab()));
+    assert.ok(await until(async () => (await tab())?.status === 'ready' && savedText(folder).includes('Written while it was away.') && !(await tab())?.unsaved, 60_000), js(await tab()));
     const since = app.lines.slice(from);
     assert.ok(since.some((l) => /kept as it was \(something was written while the daemon was away\)/.test(l)), since.join('\n'));
     assert.equal(since.some((l) => /cannot be connected again|loaded again/.test(l)), false, since.join('\n'));
