@@ -1623,7 +1623,8 @@ when its controller is released, another replaces it or the page reloads.
   not running, a missing program or a failed command answers `unavailable` (502). `startedSession` reads the new
   session's id at the profile's `session` path in the JSON printed: with one, that session becomes the owner as after
   an adapter's `session.start`; without, the session adopts the artifact itself. Shipped: `antigravity`
-  (`agentapi new-conversation`; models from the language server's `GetAvailableModels`, else `flash_lite`, `flash`,
+  (`agentapi new-conversation`, on Windows `language_server.exe agentapi …`, since `agentapi` is a `.bat` there and
+  is never run; models from the language server's `GetAvailableModels`, else `flash_lite`, `flash`,
   `pro`). `appHome` in `nudge.ts` is the folder `~/`
   stands for in a profile's `nudge` and `start`: `OPEN_ARTIFACTS_APP_HOME`, else the person's home; the tests point it
   at an empty folder (`scripts/test-env.mjs`, `e2e/lib/target.mjs`), so a daemon under test never offers, wakes or starts a
