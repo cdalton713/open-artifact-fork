@@ -22,6 +22,7 @@ import { DROPDOWN_TEMPLATES, type DropdownTemplate } from './dropdown-model.ts';
 import { askVideoLink, canPickImage, chooseImage } from './image.ts';
 import { languagesFor } from './languages.ts';
 import { type InsertIcon, type MenuOption, type Range, findTrigger, openPicker } from './plugin.ts';
+import { searchWords } from './search-words.ts';
 
 const { nodes } = schema;
 
@@ -301,7 +302,7 @@ export const fitsPlace = (item: SlashItem, place: SlashPlace): boolean => (!item
 
 /** A template is asked for by three letters of its English name, or two characters of the reader's name for it. */
 const namesTemplate = ({ name, english = name }: DropdownTemplate, query: string) =>
-  (query.length >= 3 && english.toLowerCase().startsWith(query)) || (name !== english && query.length >= 2 && name.toLowerCase().startsWith(query));
+  (query.length >= 3 && english.toLowerCase().startsWith(query)) || (name !== english && query.length >= 2 && searchWords(name).startsWith(query));
 
 function templateItems(query: string): SlashItem[] {
   return DROPDOWN_TEMPLATES.filter(template => namesTemplate(template, query)).map(template => ({
@@ -366,7 +367,7 @@ function headingNumberItems(place: SlashPlace): SlashItem[] {
 function blankItems(query: string): SlashItem[] {
   if (query.length < 2) return [];
   const said = uiText('blank placeholder fill');
-  if (!('blank'.startsWith(query) || 'placeholder'.startsWith(query) || (said !== 'blank placeholder fill' && ` ${said}`.includes(` ${query}`)))) return [];
+  if (!('blank'.startsWith(query) || 'placeholder'.startsWith(query) || (said !== 'blank placeholder fill' && ` ${searchWords(said)}`.includes(` ${query}`)))) return [];
   return [
     {
       id: 'blank',
@@ -385,14 +386,14 @@ function blankItems(query: string): SlashItem[] {
   ];
 }
 
-/** The items a query finds, where the caret is. `/code py` finds the language after "code" too. */
+/** The items a query finds, with or without its accents, where the caret is. `/code py` finds the language after "code" too. */
 export function slashItems(rawQuery: string, place: SlashPlace): SlashItem[] {
-  const query = rawQuery.toLowerCase();
+  const query = searchWords(rawQuery);
   const fitting = [...ORDERED_ITEMS.filter(item => fitsPlace(item, place)), ...headingNumberItems(place)];
   const named = (item: SlashItem) =>
-    !query || item.label.toLowerCase().startsWith(query) || !!item.name?.toLowerCase().startsWith(query) || ` ${item.keywords}`.includes(` ${query}`);
+    !query || searchWords(item.label).startsWith(query) || !!item.name?.toLowerCase().startsWith(query) || ` ${searchWords(item.keywords)}`.includes(` ${query}`);
   const direct = [...templateItems(query).filter(item => fitsPlace(item, place)), ...blankItems(query), ...fitting.filter(named)];
-  const codeQuery = new RegExp(`^(?:code|${uiText('code')})\\s+(\\S+)$`).exec(query)?.[1];
+  const codeQuery = new RegExp(`^(?:code|${searchWords(uiText('code'))})\\s+(\\S+)$`).exec(query)?.[1];
   const languages = languageItems(codeQuery ?? query).filter(item => fitsPlace(item, place) && !direct.some(other => other.id === item.id));
   const found = [...direct, ...languages];
   // Asked for LaTeX by name, its block comes before a formula in the line.

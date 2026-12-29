@@ -792,6 +792,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A real daemon, started in the test's own process from source in a temporary home, with a design and a whiteboard.
 - In a Chrome set to `zh-CN` the frame's address carries `lang=zh-CN`, and the design editor and the whiteboard show their tools' names in Simplified Chinese.
 - A doc opens in Chinese, Korean or Brazilian Portuguese in a browser set to it, and a Sheet in Chinese or Korean; in another language (a Sheet in Portuguese, both in Japanese) they are in English.
+- In a doc in Portuguese, `/titulo` finds **Título 1** and `@amanha` finds tomorrow's date, typed without their accents.
 - `?lang=ja-JP` on the artifact's address overrides the browser's language for the editor and the toolbar (which has no Japanese, so it is in English); in an English Chrome the frame's address has no `lang` and the editor stays English.
 - An app's page (`embedArtifact` in a frame, `language: 'zh-Hans'`) shows the toolbar and the board in Chinese in an English Chrome, and `setLanguage('en')` loads them again in English. `zh-CN` after `zh-Hans` loads nothing again, `url()` names no language, and a tab of the person's own stays English.
 - With the board's writes blocked, a language switch waits: the board keeps its document and its unsaved note, and loads in the new language once the write goes through, with the note on it.

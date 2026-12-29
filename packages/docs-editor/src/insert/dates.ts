@@ -1,6 +1,7 @@
 /** Calendar dates as a date chip keeps them (`YYYY-MM-DD`, local), the month grid and the dates words name. */
 import { uiText } from '@openartifactsai/ui/language';
 import { dateLocale } from '../i18n/dates.ts';
+import { searchWords } from './search-words.ts';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -82,16 +83,16 @@ const SAID_WEEKDAYS: ReadonlyArray<readonly string[]> = [
   uiText('thursday'),
   uiText('friday'),
   uiText('saturday'),
-].map(names => names.split(' '));
+].map(names => searchWords(names).split(' '));
 
 /** Days counted from today, each by its English word and the reader's. */
 const RELATIVE_DAYS: ReadonlyArray<readonly [days: number, words: readonly string[]]> = [
-  [0, ['today', uiText('today')]],
-  [1, ['tomorrow', uiText('tomorrow')]],
-  [-1, ['yesterday', uiText('yesterday')]],
+  [0, ['today', searchWords(uiText('today'))]],
+  [1, ['tomorrow', searchWords(uiText('tomorrow'))]],
+  [-1, ['yesterday', searchWords(uiText('yesterday'))]],
 ];
 
-/** How many days from today a word names (`today`, `tomorrow`, `yesterday`), or null. */
+/** How many days from today a word names (`today`, `tomorrow`, `yesterday`, as `searchWords` gives it), or null. */
 export const relativeDay = (word: string): number | null => RELATIVE_DAYS.find(([, words]) => words.includes(word))?.[0] ?? null;
 
 /** The weekday (0 = Sunday) typed words name: three letters of the English name or more, or the reader's name; or -1. */
@@ -103,7 +104,7 @@ function weekdayNamed(query: string): number {
 
 /** The day typed words name (`today`, `tomorrow`, `yesterday`, a weekday = its next one, `YYYY-MM-DD`), or null. */
 export function dateFromWords(words: string, from: Date = today()): string | null {
-  const query = words.trim().toLowerCase();
+  const query = searchWords(words.trim());
   if (!query) return null;
   const days = relativeDay(query);
   if (days !== null) return isoDate(addDays(from, days));

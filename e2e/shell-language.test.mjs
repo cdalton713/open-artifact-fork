@@ -15,6 +15,7 @@ import { embedArtifact, withLanguage } from '@openartifactsai/harness-kit/embed'
 import { buildSync } from 'esbuild';
 import { findChrome, launch } from './lib/browser.mjs';
 import { cli } from './lib/cli.mjs';
+import { until } from './lib/http.mjs';
 import { browserOff, fixtures, removeTmp, repoRoot, tmpDir, typePath } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
@@ -77,10 +78,15 @@ describe('the editors’ language', { skip: skip() }, () => {
     fs.writeFileSync(source, '# Plan\n\nA short plan.\n');
     const doc = path.join(tmp, 'doc');
     await cli(typePath('docs'), env).json(['create', doc, '--markdown', source, '--name', 'Plan']);
+    const notes = path.join(tmp, 'notes');
+    fs.writeFileSync(source, '# Notes\n\nWhat to write next.\n');
+    const { lids } = await cli(typePath('docs'), env).json(['create', notes, '--markdown', source, '--name', 'Notes']);
     const sheet = path.join(tmp, 'sheet');
     fs.mkdirSync(sheet);
     await cli(typePath('sheets'), env).json(['update', sheet, JSON.stringify({ kind: 'applyEdits', base: 1, edits: [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Item']] }] })]);
+    Object.assign(ctx, { env, notesRoot: notes, notesTab: lids.f });
     ctx.docs = ctx.daemon.store.create({ root: doc, type: 'docs', title: 'Plan' }).id;
+    ctx.notes = ctx.daemon.store.create({ root: notes, type: 'docs', title: 'Notes' }).id;
     ctx.sheets = ctx.daemon.store.create({ root: sheet, type: 'sheets', title: 'Plan' }).id;
   });
 
@@ -147,6 +153,41 @@ describe('the editors’ language', { skip: skip() }, () => {
     const sheet = await open(ctx.sheets);
     assert.ok(await sheet.waitFor(EDITOR('sheets', 'en', 'Formula bar'), 20000), 'the sheet editor is in English');
     assert.deepEqual(sheet.problems, []);
+  }));
+
+  it('finds the Portuguese rows of a doc’s / and @ menus typed without their accents', T, () => inBrowser('pt-BR', async open => {
+    const doc = await open(ctx.notes);
+    assert.ok(await doc.waitFor(EDITOR('docs', 'pt-BR', portuguese('docs', 'Insert')), 20000), 'the doc editor is in Portuguese');
+    // The last paragraph's middle, in the tab: where the frame is, and where the paragraph is in it. Clicked once it holds still.
+    const middle = async () => {
+      const inFrame = (await doc.evaluateAll(`(() => { const b = [...document.querySelectorAll('.doc-text p')].at(-1)?.getBoundingClientRect(); return b?.width ? [b.x + b.width / 2, b.y + b.height / 2] : null; })()`)).find(Boolean);
+      const frame = await doc.evaluate(`(() => { const b = document.querySelector('iframe[name]').getBoundingClientRect(); return [b.x, b.y]; })()`);
+      return inFrame && [frame[0] + inFrame[0], frame[1] + inFrame[1]];
+    };
+    let point = null;
+    assert.ok(await until(async () => {
+      const last = point;
+      point = await middle();
+      return !!point && !!last && point[0] === last[0] && point[1] === last[1];
+    }, 10000, 200), 'the doc shows its text');
+    await doc.click(...point);
+
+    /** Types `query` on a line of its own, and picks the row it should have found first. */
+    const pick = async (query, label) => {
+      await doc.press('End');
+      await doc.press('Enter');
+      await doc.type(query);
+      assert.ok(await doc.waitFor(`document.querySelector('[role="option"][aria-selected="true"]')?.textContent.trim() === ${JSON.stringify(label)}`, 10000), `${query} finds ${label}`);
+      await doc.press('Enter');
+    };
+    await pick('/titulo', portuguese('docs', 'Heading 1'));
+    await doc.type('Ideias');
+    assert.ok(await doc.waitFor(`[...document.querySelectorAll('.doc-text h1')].some(h => h.textContent === 'Ideias')`, 10000), 'the line is a heading');
+    await pick('@amanha', portuguese('docs', 'Tomorrow\'s date'));
+    const tomorrow = await doc.evaluate(`(() => { const d = new Date(); d.setDate(d.getDate() + 1); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); })()`);
+    const read = async () => (await cli(typePath('docs'), ctx.env).run(['read', ctx.notesRoot, ctx.notesTab, '--view'])).stdout;
+    assert.ok(await until(async () => (await read()).includes(`ts='${tomorrow}'`), 15000), `the doc keeps tomorrow's date: ${await read()}`);
+    assert.deepEqual(doc.problems, []);
   }));
 
   it('leaves a doc and a Sheet in English where they have no words for the browser’s language', T, () => inBrowser('ja-JP', async open => {

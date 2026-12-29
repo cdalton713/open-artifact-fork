@@ -1,6 +1,7 @@
 /** The languages a code block can be made in from the slash menu. */
 import { LIVE_ALIASES } from '@openartifactsai/docs-core';
 import { uiText } from '@openartifactsai/ui/language';
+import { searchWords } from './search-words.ts';
 
 export interface CodeLanguage {
   /** What the code block's `language` attr is set to. */
@@ -16,13 +17,13 @@ export interface CodeLanguage {
 }
 
 /** Search words in English and in the reader's language, each once. */
-const searchWords = (english: string, said: string): string[] => [...new Set(`${english} ${said}`.split(' '))];
+const slashWords = (english: string, said: string): string[] => [...new Set(searchWords(`${english} ${said}`).split(' '))];
 
 export const CODE_LANGUAGES: readonly CodeLanguage[] = [
   { key: 'csv', label: 'CSV', aliases: LIVE_ALIASES.csv },
-  { key: 'latex', label: 'LaTeX', aliases: LIVE_ALIASES.latex, slashOnly: searchWords('math formula equation', uiText('math formula equation')) },
+  { key: 'latex', label: 'LaTeX', aliases: LIVE_ALIASES.latex, slashOnly: slashWords('math formula equation', uiText('math formula equation')) },
   { key: 'markdown', label: 'Markdown', aliases: LIVE_ALIASES.markdown },
-  { key: 'mermaid', label: 'Mermaid', aliases: LIVE_ALIASES.mermaid, slashOnly: searchWords('diagram flowchart graph', uiText('diagram flowchart graph')) },
+  { key: 'mermaid', label: 'Mermaid', aliases: LIVE_ALIASES.mermaid, slashOnly: slashWords('diagram flowchart graph', uiText('diagram flowchart graph')) },
   { key: 'plain', label: uiText('Plain Text'), name: 'Plain Text', aliases: ['text', 'txt', 'plaintext', 'none'] },
   { key: 'bash', label: 'Bash', aliases: ['sh', 'shell', 'zsh'] },
   { key: 'css', label: 'CSS', aliases: [] },
@@ -40,13 +41,13 @@ export const CODE_LANGUAGES: readonly CodeLanguage[] = [
 
 /** The languages a query of two letters or more names (by key, label, alias or slash word). */
 export function languagesFor(query: string): CodeLanguage[] {
-  const wanted = query.toLowerCase();
+  const wanted = searchWords(query);
   if (wanted.length < 2) return [];
   return CODE_LANGUAGES.filter(
     language =>
       !language.unlisted &&
       (language.key.startsWith(wanted) ||
-      language.label.toLowerCase().startsWith(wanted) ||
+      searchWords(language.label).startsWith(wanted) ||
       language.name?.toLowerCase().startsWith(wanted) ||
       language.aliases.some(alias => alias.startsWith(wanted)) ||
       (language.slashOnly ?? []).some(word => word.startsWith(wanted))),

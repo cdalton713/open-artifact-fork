@@ -7,6 +7,7 @@ import { dateLocale } from '../i18n/dates.ts';
 import { insertDate, insertDropdownChip, insertMention } from './chips.ts';
 import { addDays, dateFromWords, isoDate, parseIsoDate, relativeDay, today } from './dates.ts';
 import type { MenuOption } from './plugin.ts';
+import { searchWords } from './search-words.ts';
 
 export interface Person {
   id: string;
@@ -35,8 +36,7 @@ const DATE_ROW_WORDS: Readonly<Record<string, string>> = {
 };
 
 const wordsStart = (text: string, query: string) =>
-  text
-    .toLowerCase()
+  searchWords(text)
     .split(/[\s'’]+/)
     .some(word => word.startsWith(query));
 
@@ -44,9 +44,9 @@ const MAX_PEOPLE = 6;
 const MAX_TABS = 5;
 
 export function mentionOptions(rawQuery: string, world: MentionWorld): MenuOption[] {
-  const query = rawQuery.trim().toLowerCase();
+  const query = searchWords(rawQuery.trim());
   const day = world.today ?? today();
-  const found = (name: string) => !query || name.toLowerCase().startsWith(query) || wordsStart(name, query);
+  const found = (name: string) => !query || searchWords(name).startsWith(query) || wordsStart(name, query);
   const out: MenuOption[] = [];
   const agent = world.agentName || 'Agent';
   const agentFound = found(agent) || 'agent'.startsWith(query) || wordsStart(`ask agent ${uiText('ask agent')}`, query);
