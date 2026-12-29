@@ -20,6 +20,7 @@ import {
 } from '@openartifactsai/docs-core';
 import { uiFormat, uiLocale, uiText } from '@openartifactsai/ui/language';
 import { findLanguage } from '../code/languages.ts';
+import { uiSense } from '../i18n/sense.ts';
 
 /** A piece of a sentence: plain words, or a quote of the doc's words (drawn in “…”). */
 export interface SentencePart {
@@ -845,7 +846,7 @@ function settingItems(values: Record<string, unknown>, type: string): SettingIte
   }
   if (checked === null && kind === undefined) return undefined;
   if (checked !== undefined && checked !== null) items.push({ words: checked ? uiText('Checked') : uiText('Unchecked') });
-  if (language !== undefined) items.push({ label: uiText('Code language'), value: language ? (findLanguage(String(language))?.label ?? String(language)) : uiText('none') });
+  if (language !== undefined) items.push({ label: uiText('Code language'), value: language ? (findLanguage(String(language))?.label ?? String(language)) : uiSense('none', 'code language') });
   return items.length ? items : undefined;
 }
 

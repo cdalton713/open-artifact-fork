@@ -41,6 +41,7 @@ function freePort() {
 const translated = (editor, pack, key) => JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages', `${editor}-editor`, 'public', 'locales', `${pack}.json`), 'utf8'))[key];
 const chinese = (editor, key) => translated(editor, 'zh-Hans', key);
 const korean = (editor, key) => translated(editor, 'ko-KR', key);
+const portuguese = (editor, key) => translated(editor, 'pt-BR', key);
 
 /** True in the editor's frame once it has its words: its path, the language it took, and one of its buttons. */
 const EDITOR = (type, lang, label) => `location.pathname.startsWith('/${type}/') && document.documentElement.lang === '${lang}'
@@ -134,6 +135,17 @@ describe('the editors’ language', { skip: skip() }, () => {
     const sheet = await open(ctx.sheets);
     assert.equal(await sheet.evaluate('document.documentElement.lang'), 'ko');
     assert.ok(await sheet.waitFor(EDITOR('sheets', 'ko-KR', korean('sheets', 'U+IiKziORG')), 20000), 'the sheet editor is in Korean');
+    assert.deepEqual(sheet.problems, []);
+  }));
+
+  it('opens a doc in Portuguese in a Brazilian browser, and a Sheet, which has no Portuguese, in English', T, () => inBrowser('pt-BR', async open => {
+    const doc = await open(ctx.docs);
+    assert.equal(await doc.evaluate('document.documentElement.lang'), 'pt-BR');
+    assert.ok(await doc.waitFor(EDITOR('docs', 'pt-BR', portuguese('docs', 'Insert')), 20000), 'the doc editor is in Portuguese');
+    assert.deepEqual(doc.problems, []);
+
+    const sheet = await open(ctx.sheets);
+    assert.ok(await sheet.waitFor(EDITOR('sheets', 'en', 'Formula bar'), 20000), 'the sheet editor is in English');
     assert.deepEqual(sheet.problems, []);
   }));
 

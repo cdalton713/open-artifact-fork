@@ -7,6 +7,7 @@ import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Fragment, type Node as PMNode } from 'prosemirror-model';
 import type { Transaction } from 'prosemirror-state';
 import { TableMap } from 'prosemirror-tables';
+import { uiSense } from '../i18n/sense.ts';
 
 export type MoveDir = 'up' | 'down' | 'left' | 'right';
 export type MoveKind = 'row' | 'col';
@@ -57,7 +58,7 @@ export const FULL_WIDTH = 672;
 
 export const COLUMN_WIDTHS: readonly ColumnWidthPreset[] = [
   { key: 'narrow', label: uiText('Narrow'), px: Math.floor(FULL_WIDTH / 6) },
-  { key: 'medium', label: uiText('Medium'), px: Math.floor(FULL_WIDTH / 3) },
+  { key: 'medium', label: uiSense('Medium', 'column width'), px: Math.floor(FULL_WIDTH / 3) },
   { key: 'wide', label: uiText('Wide'), px: Math.floor(FULL_WIDTH / 2) },
   { key: 'extraWide', label: uiText('Extra wide'), px: FULL_WIDTH },
 ];

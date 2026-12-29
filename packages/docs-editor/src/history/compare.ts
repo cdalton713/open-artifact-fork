@@ -14,6 +14,7 @@
  */
 import { type Block, type DocState, type Inline, type Marks, isAtom, isContents, isContentsLanguage, isText } from '@openartifactsai/docs-core';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
+import { uiSense } from '../i18n/sense.ts';
 import { clauses, valueWord } from '../suggest/summary.ts';
 
 export type ChangeOp = 'ins' | 'del';
@@ -544,7 +545,7 @@ const TABLE_LOOK: Record<'align' | 'borders', { said: SaidChange; unset: () => s
     unset: () => uiText('none'),
     words: { left: () => uiText('left'), center: () => uiText('center'), right: () => uiText('right'), full: () => uiText('full page width') },
   },
-  borders: { said: (a, b) => uiFormat`Table borders: ${a} → ${b}`, unset: () => uiText('all'), words: { none: () => uiText('none'), horizontal: () => uiText('row lines only') } },
+  borders: { said: (a, b) => uiFormat`Table borders: ${a} → ${b}`, unset: () => uiText('all'), words: { none: () => uiSense('none', 'borders'), horizontal: () => uiText('row lines only') } },
 };
 function tableWord(key: keyof typeof TABLE_LOOK, value: unknown): string | null {
   if (value === null || value === undefined) return TABLE_LOOK[key].unset();

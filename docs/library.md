@@ -15,7 +15,8 @@ In a browser, the library, Settings and the toolbar around each artifact follow 
 Portuguese (`pt`, including `pt-BR` and `pt-PT`) uses Brazilian Portuguese, Chinese (`zh`) uses Simplified Chinese,
 Korean (`ko`) uses Korean, and other languages use English. An editor opens in the browser's language too, when it has it: Slides, Design, Data,
 Whiteboard and Motion include Chinese, Portuguese and about thirty other languages; Design systems include Simplified
-and Traditional Chinese, Portuguese and nine others. Docs and Sheets include Simplified Chinese and Korean.
+and Traditional Chinese, Portuguese and nine others. Docs includes Simplified Chinese, Korean and Brazilian Portuguese;
+Sheets includes Simplified Chinese and Korean.
 
 To use another language than the browser's, choose it in **Settings → Language**: English, Simplified Chinese,
 Brazilian Portuguese or Korean, for the home page, the toolbar and the editors. On your computer it is also `open-artifacts config

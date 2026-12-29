@@ -59,7 +59,7 @@ export const DROPDOWN_TEMPLATES: readonly DropdownTemplate[] = [
     english: 'Priority',
     options: [
       { name: uiText('Low'), color: 'sky' },
-      { name: uiText('Medium'), color: 'pencil' },
+      { name: uiSense('Medium', 'priority'), color: 'pencil' },
       { name: uiText('High'), color: 'poppy' },
     ],
   },

@@ -17,6 +17,7 @@ import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
 import { drawnThreadBox } from '../code/code-view.ts';
 import { useEditor } from '../editor/format.ts';
+import { uiSense } from '../i18n/sense.ts';
 import { type ColumnCard, newestFocus, setColumnMode, useMarginColumn } from '../margin/column.ts';
 import { marginFloor } from '../margin/floor.ts';
 import { type MarkerRow, markerRows, stackCards } from '../margin/stack.ts';
@@ -427,7 +428,7 @@ function CommentSheet({ tab }: { tab: string }): ReactNode {
       <div className="fixed inset-0 z-40 bg-black/30" aria-hidden="true" onClick={close} />
       <div
         role="dialog"
-        aria-label={writing ? uiText('New comment') : uiText('Comment')}
+        aria-label={writing ? uiText('New comment') : uiSense('Comment', 'thread')}
         className="fixed inset-x-0 bottom-0 z-50 max-h-[70vh] overflow-y-auto rounded-t-2xl bg-chrome p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-chrome-popup"
         // The keyboard is up already when a comment is started from words being edited.
         style={keyboard.cover && !keyboard.tight ? { bottom: keyboard.cover, maxHeight: `min(70vh, ${keyboard.room - 8}px)` } : undefined}

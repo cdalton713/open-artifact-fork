@@ -5,6 +5,7 @@
  */
 import type { JsonRecord } from '@openartifactsai/runtime';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
+import { uiSense } from '../i18n/sense.ts';
 import { type VisualPart, visualPart } from '../visuals/model.ts';
 
 /** Another place of a thread's words: a copy pasted elsewhere in the same tab. */
@@ -221,7 +222,7 @@ const BLOCK_LABELS: Record<string, () => string> = {
   Code: () => uiText('Code'),
   Block: () => uiText('Block'),
   Widget: () => uiText('Widget'),
-  Comment: () => uiText('Comment'),
+  Comment: () => uiSense('Comment', 'thread'),
 };
 
 /** A label made by {@link cellsLabel}, in the viewer's words; a row's or column's header stays as written. */
@@ -233,7 +234,7 @@ function shownCellsLabel(label: string): string {
   const counted = /^Table · (\d+) cells$/.exec(label);
   if (counted) return uiFormat`Table · ${counted[1]} cells`;
   const named = /^Table · (.*) (column|row)$/.exec(label);
-  if (!named) return label === 'Comment' ? uiText('Comment') : label;
+  if (!named) return label === 'Comment' ? uiSense('Comment', 'thread') : label;
   return named[2] === 'column' ? uiFormat`Table · ${named[1]} column` : uiFormat`Table · ${named[1]} row`;
 }
 

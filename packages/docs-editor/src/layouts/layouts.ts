@@ -30,8 +30,8 @@ const h2 = (text: string): LayoutBlock => ({ t: 'h2', text });
 const hint = (text: string): LayoutBlock => ({ t: 'hint', text });
 const list = (t: 'bullets' | 'numbers' | 'checks', ...hints: string[]): LayoutBlock => ({ t, hints });
 
-/** The layouts, with their words as `uiText` gives them. */
-const layoutsIn = (uiText: (words: string) => string): readonly Layout[] => [
+/** The layouts, with their words as `uiText` and `uiSense` give them. */
+const layoutsIn = (uiText: (words: string) => string, uiSense: (words: string, sense: string) => string): readonly Layout[] => [
   {
     id: 'meeting_notes',
     title: uiText('Meeting notes'),
@@ -67,7 +67,7 @@ const layoutsIn = (uiText: (words: string) => string): readonly Layout[] => [
     blocks: [
       h2(uiText('Summary')),
       hint(uiText('The main finding, in two or three sentences')),
-      h2(uiText('Background')),
+      h2(uiSense('Background', 'section')),
       hint(uiText('What prompted this and what you looked at')),
       h2(uiText('Findings')),
       list('bullets', uiText('First finding')),
@@ -200,7 +200,7 @@ const layoutsIn = (uiText: (words: string) => string): readonly Layout[] => [
   },
 ];
 
-export const LAYOUTS = layoutsIn(uiText);
+export const LAYOUTS = layoutsIn(uiText, uiSense);
 
 export const layoutById = (id: string): Layout | undefined => LAYOUTS.find(layout => layout.id === id);
 
@@ -275,7 +275,7 @@ interface HintRun {
 /** Each layout heading and the hints of the block under it. A heading written in English finds its hints too. */
 const HINTS: ReadonlyMap<string, HintRun> = (() => {
   const map = new Map<string, HintRun>();
-  const english = layoutsIn(words => words);
+  const english = layoutsIn(words => words, words => words);
   LAYOUTS.forEach((layout, at) =>
     layout.blocks.forEach((block, index) => {
       const next = layout.blocks[index + 1];
