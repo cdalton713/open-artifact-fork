@@ -568,6 +568,14 @@ export const MIGRATIONS: readonly Migration[] = [
       'ALTER TABLE artifact_agents ADD COLUMN synced_at TEXT',
     ],
   },
+  {
+    version: 23,
+    name: 'answers to requests',
+    // What a person typed for the owner's agent, and what the agent answered, so the Ask pane shows both in any browser
+    // of the owner (`catalog.requestsOf` with `words`, for them alone). `asked_text` is set only for what the Ask pane
+    // lists (`askWordsOf`); such a row is kept longer than the others.
+    statements: ['ALTER TABLE request_states ADD COLUMN asked_text TEXT', 'ALTER TABLE request_states ADD COLUMN reply TEXT', 'ALTER TABLE request_states ADD COLUMN replied_at TEXT'],
+  },
 ];
 
 /** Applies the migrations not yet applied; returns the versions it applied. */

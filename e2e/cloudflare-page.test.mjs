@@ -270,7 +270,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
       fetch(`${app}/api/open-artifacts.link.${name}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${linkToken}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const hello = await (await link('hello')).json();
     // The product Worker runs pages and published types, and shares from the computer.
-    assert.deepEqual(hello.features, { requests: 1, agents: 1, sync: 1, pages: 1, types: 1, share: 1, shared: 1, folders: 1, eventSocket: 1, stores: 1, tidy: 1, here: 1 }, JSON.stringify(hello));
+    assert.deepEqual(hello.features, { requests: 1, replies: 1, agents: 1, sync: 1, pages: 1, types: 1, share: 1, shared: 1, folders: 1, eventSocket: 1, stores: 1, tidy: 1, here: 1 }, JSON.stringify(hello));
     const declared = () => JSON.parse(local('.artifact.json') ?? '{}').capabilities;
     const now = declared();
     assert.equal((await link('capabilities', { id, capabilities: now })).status, 200);

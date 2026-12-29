@@ -18,13 +18,13 @@
  *
  * Settled entries are kept for `keepMs`, long enough for a page to say so, then dropped.
  *
- * What the person typed, in the Ask pane or in an editor's own Ask field, is kept with its entry ({@link wordsOf}), and
+ * What the person typed, in the Ask pane or in an editor's own Ask field, is kept with its entry (`askWordsOf`), and
  * so is the agent's reply to it: the Ask pane lists the entries that have words, for `askKeepMs`.
  */
 
 import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { ARTIFACT_ID, OpenArtifactsError, isAskRequest, isRequestSettled, normalizeUserText, wakeItemsOf, type ArtifactRequest, type RequestState, type WakeItemIds } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, OpenArtifactsError, askWordsOf, isRequestSettled, wakeItemsOf, type ArtifactRequest, type LinkRequestState, type RequestState, type WakeItemIds } from '@openartifactsai/protocol';
 import { cleanReplyText, HOOK_REPLY_MAX_BYTES } from './hook-reply.ts';
 import { ensureDir, files, readJson, writeJson } from './paths.ts';
 
@@ -88,15 +88,11 @@ const keyOf = (item: Pick<ArtifactRequest, 'id' | 'kind'>): string => `${item.ki
 /** A request the Ask pane sent (`WakeRouter.ask`), by its id; an editor's has an id of its type server's. */
 const fromAskPane = (id: string): boolean => id.startsWith('ask_');
 
-/**
- * What the person typed in `request`, for the Ask pane to show as their message; `undefined` when they typed nothing
- * (a button's request, such as Ask agent to fix, or an export to a destination) or it shows elsewhere (a comment, in
- * its thread).
- */
-function wordsOf(request: LedgerRequest): string | undefined {
-  if (typeof request.userText !== 'string' || !isAskRequest(request)) return undefined;
-  // The Ask pane's words are the daemon's own; an editor's are a page's, checked as every reader of them does.
-  return fromAskPane(request.id) ? request.userText.trim() || undefined : normalizeUserText(request.userText, request.text ?? '');
+/** What the site an entry came from is told of it: where it stands, and the agent's answer to what was typed there. */
+export type RequestReport = Pick<LinkRequestState, 'id' | 'kind' | 'state' | 'reply' | 'repliedAt'>;
+
+export function reportOf({ id, kind, state, text, reply, repliedAt }: LedgerEntry): RequestReport {
+  return { id, kind, state, ...(text && reply ? { reply, ...(repliedAt ? { repliedAt } : {}) } : {}) };
 }
 
 /** Where what pages sent to the agent stands. Synchronous, like the inbox it follows. */
@@ -299,9 +295,9 @@ export class RequestLedger {
   }
 
   /** Every entry the remote `origin` sent, as it stands now: what that site is told again after it was out of reach. */
-  sentFrom(origin: string): Array<{ artifactId: string; id: string; kind: ArtifactRequest['kind']; state: RequestState }> {
-    const found: Array<{ artifactId: string; id: string; kind: ArtifactRequest['kind']; state: RequestState }> = [];
-    for (const [artifactId, entries] of this.entries) for (const entry of entries.values()) if (entry.origin === origin) found.push({ artifactId, id: entry.id, kind: entry.kind, state: entry.state });
+  sentFrom(origin: string): Array<{ artifactId: string } & RequestReport> {
+    const found: Array<{ artifactId: string } & RequestReport> = [];
+    for (const [artifactId, entries] of this.entries) for (const entry of entries.values()) if (entry.origin === origin) found.push({ artifactId, ...reportOf(entry) });
     return found;
   }
 
@@ -337,7 +333,7 @@ export class RequestLedger {
       const askTexts = new Map<string, string>();
       const askImages = new Map<string, string[]>();
       for (const req of Array.isArray(message.source?.requests) ? message.source.requests : []) {
-        const words = typeof req?.id === 'string' ? wordsOf(req) : undefined;
+        const words = typeof req?.id === 'string' ? askWordsOf(req) : undefined;
         if (words) {
           askTexts.set(req.id, words);
           // The names only: where the images are kept is the agent's to read, not the pages'.

@@ -21,6 +21,7 @@ import {
   OpenArtifactsError,
   folderLevel,
   folderName,
+  askWordsOf,
   isRequestSettled,
   moveRefusal,
   wakeItemsOf,
@@ -140,6 +141,9 @@ export const SITE_DESIGN_SYSTEM_KEY = 'design.default';
 const REQUEST_SAID_MS = 10 * 60_000;
 /** After how long a request that was taken or drafted, and not heard of since, is no longer listed, ms. */
 const REQUEST_GONE_MS = 2 * 60 * 60_000;
+/** How long what the owner's Ask pane lists (a request with words) is kept after its last change, ms; and the most of one artifact. As on their computer. */
+const ASK_KEPT_MS = 7 * 24 * 60 * 60_000;
+const ASK_MAX_KEPT = 50;
 /** Most requests and threads of one wake the site follows. */
 const REQUEST_MAX_PER_WAKE = 50;
 
@@ -149,6 +153,30 @@ interface RequestStateRow {
   state: string;
   sent_at: string;
   state_at: string;
+  /** 1 for a request with words (`asked_text`). */
+  asks: number;
+  /** Only when asked for. */
+  asked_text?: string | null;
+  reply?: string | null;
+  replied_at?: string | null;
+}
+
+/** The words of a row, as pages of the owner get them. */
+const wordsIn = (row: Pick<RequestStateRow, 'asked_text' | 'reply' | 'replied_at'>): Pick<ArtifactRequest, 'text' | 'reply' | 'repliedAt'> => ({
+  ...(row.asked_text ? { text: row.asked_text } : {}),
+  ...(row.reply ? { reply: row.reply, ...(row.replied_at ? { repliedAt: row.replied_at } : {}) } : {}),
+});
+
+/** What was typed in the requests of a wake's payload, by request id ({@link askWordsOf}, the sender being the payload's `from`). */
+function askedIn(payload: unknown): Map<string, string> {
+  const { requests, from } = (payload ?? {}) as { requests?: unknown; from?: { role?: unknown } };
+  const words = new Map<string, string>();
+  for (const request of Array.isArray(requests) ? (requests as Array<Parameters<typeof askWordsOf>[0] | null>) : []) {
+    if (typeof request?.id !== 'string') continue;
+    const said = askWordsOf(from && from.role !== 'owner' ? { ...request, from } : request);
+    if (said) words.set(request.id, said);
+  }
+  return words;
 }
 
 interface ArtifactAgentRow {
@@ -1401,6 +1429,8 @@ export class Catalog {
       removal(id, now, userId),
       { sql: `UPDATE artifacts SET owner_user = ?, change_seq = ${CHANGE_TAKEN}, changed_at = ? WHERE id = ?`, params: [userId, now, id] },
       { sql: 'DELETE FROM artifact_removals WHERE owner_user = ? AND artifact_id = ?', params: [userId, id] },
+      // What the owner before asked their agent, and was told, is not the next one's to read.
+      { sql: 'UPDATE request_states SET asked_text = NULL, reply = NULL, replied_at = NULL WHERE artifact_id = ?', params: [id] },
       bump(id),
     ]);
     return true;
@@ -2493,10 +2523,11 @@ export class Catalog {
   /** The requests and threads of a wake queued in the same transaction, as outbox row `outboxId` (SQL), wait for the owner's agent. */
   #requestsWait(outboxId: string, artifactId: string, payload: unknown, now: string): SqlStatement[] {
     const items = wakeItemsOf({ source: (payload ?? null) as WakeItemIds | null }).slice(0, REQUEST_MAX_PER_WAKE);
+    const words = askedIn(payload);
     return items.map((item) => ({
-      sql: `INSERT INTO request_states (artifact_id, kind, request_id, state, sent_at, state_at, outbox_id, taker) VALUES (?, ?, ?, 'waiting', ?, ?, ${outboxId}, NULL)
-            ON CONFLICT (artifact_id, kind, request_id) DO UPDATE SET state = 'waiting', state_at = excluded.state_at, outbox_id = excluded.outbox_id, taker = NULL`,
-      params: [artifactId, item.kind, item.id, now, now],
+      sql: `INSERT INTO request_states (artifact_id, kind, request_id, state, sent_at, state_at, outbox_id, taker, asked_text) VALUES (?, ?, ?, 'waiting', ?, ?, ${outboxId}, NULL, ?)
+            ON CONFLICT (artifact_id, kind, request_id) DO UPDATE SET state = 'waiting', state_at = excluded.state_at, outbox_id = excluded.outbox_id, taker = NULL, asked_text = excluded.asked_text`,
+      params: [artifactId, item.kind, item.id, now, now, (item.kind === 'request' && words.get(item.id)) || null],
     }));
   }
 
@@ -2522,45 +2553,69 @@ export class Catalog {
    * Where the artifact's requests and comment threads stand, oldest first: those that wait or were taken, and those
    * settled in the last ten minutes. What was taken or drafted and not heard of for two hours is no longer listed
    * (the site is not told when an MCP caller's turn ends), and is dropped here.
+   *
+   * `words`: for the artifact's owner alone, with what was typed and what the agent answered, as the Ask pane lists
+   * them. Those are listed for seven days, since their answer may come with a sync much later. Without it nothing here
+   * says that there are any.
    */
-  async requestsOf(artifactId: string): Promise<ArtifactRequest[]> {
+  async requestsOf(artifactId: string, options: { words?: boolean } = {}): Promise<ArtifactRequest[]> {
     // Requests sent in one millisecond keep the order they were written in (rowid), not that of their random ids; a
     // request sent again keeps both its sent_at and its rowid, so its place.
-    const rows = await this.driver.all<RequestStateRow>('SELECT kind, request_id, state, sent_at, state_at FROM request_states WHERE artifact_id = ? ORDER BY sent_at, rowid', [artifactId]);
+    const rows = await this.driver.all<RequestStateRow>(
+      `SELECT kind, request_id, state, sent_at, state_at, CASE WHEN asked_text IS NULL THEN 0 ELSE 1 END AS asks${options.words ? ', asked_text, reply, replied_at' : ''} FROM request_states WHERE artifact_id = ? ORDER BY sent_at, rowid`,
+      [artifactId],
+    );
     if (rows.length === 0) return [];
     const now = this.#now().getTime();
     const kept: ArtifactRequest[] = [];
+    const settledAsks: string[] = [];
     let stale = false;
     for (const row of rows) {
       const state = row.state as RequestState;
       const since = now - Date.parse(row.state_at);
-      if ((isRequestSettled(state) && since > REQUEST_SAID_MS) || ((state === 'taken' || state === 'drafted') && since > REQUEST_GONE_MS)) stale = true;
-      else kept.push({ id: row.request_id, kind: row.kind === 'thread' ? 'thread' : 'request', state, at: row.sent_at });
+      const asks = Number(row.asks) === 1;
+      const old = (isRequestSettled(state) && since > REQUEST_SAID_MS) || ((state === 'taken' || state === 'drafted') && since > REQUEST_GONE_MS);
+      if (asks && isRequestSettled(state)) settledAsks.push(row.request_id);
+      if (asks ? state !== 'waiting' && since > ASK_KEPT_MS : old) stale = true;
+      else if (!old || (asks && options.words)) kept.push({ id: row.request_id, kind: row.kind === 'thread' ? 'thread' : 'request', state, at: row.sent_at, ...wordsIn(row) });
     }
     if (stale) {
-      await this.driver.run("DELETE FROM request_states WHERE artifact_id = ? AND ((state IN ('done', 'stopped', 'failed') AND state_at < ?) OR (state IN ('taken', 'drafted') AND state_at < ?))", [
-        artifactId,
-        this.#iso(-REQUEST_SAID_MS),
-        this.#iso(-REQUEST_GONE_MS),
-      ]);
+      await this.driver.run(
+        `DELETE FROM request_states WHERE artifact_id = ? AND ((asked_text IS NULL AND ((state IN ('done', 'stopped', 'failed') AND state_at < ?) OR (state IN ('taken', 'drafted') AND state_at < ?)))
+           OR (asked_text IS NOT NULL AND state <> 'waiting' AND state_at < ?))`,
+        [artifactId, this.#iso(-REQUEST_SAID_MS), this.#iso(-REQUEST_GONE_MS), this.#iso(-ASK_KEPT_MS)],
+      );
     }
-    return kept;
+    const over = new Set(settledAsks.slice(0, Math.max(0, settledAsks.length - ASK_MAX_KEPT)));
+    if (!over.size) return kept;
+    await this.driver.run("DELETE FROM request_states WHERE artifact_id = ? AND kind = 'request' AND state IN ('done', 'stopped', 'failed') AND request_id IN (SELECT value FROM json_each(?))", [artifactId, JSON.stringify([...over])]);
+    return kept.filter((item) => item.kind !== 'request' || !over.has(item.id));
+  }
+
+  /** What was typed in one request and answered to it, for the artifact's owner alone; `undefined` when it has no words. */
+  async askOf(artifactId: string, requestId: string): Promise<Pick<ArtifactRequest, 'at' | 'text' | 'reply' | 'repliedAt'> | undefined> {
+    const row = await this.driver.get<Pick<RequestStateRow, 'sent_at' | 'asked_text' | 'reply' | 'replied_at'>>(
+      "SELECT sent_at, asked_text, reply, replied_at FROM request_states WHERE artifact_id = ? AND kind = 'request' AND request_id = ? AND asked_text IS NOT NULL",
+      [artifactId, requestId],
+    );
+    return row ? { at: row.sent_at, ...wordsIn(row) } : undefined;
   }
 
   /**
-   * The owner's computer says where requests the site sent it stand. Only rows the site has, of artifacts that are
-   * `ownerUser`'s, and not ones an MCP call took (those never went to a computer), change. Returns the ones that
-   * changed.
+   * The owner's computer says where requests the site sent it stand, and what the agent answered (`reply`; without one
+   * the answer the site has stays). Only rows the site has, of artifacts that are `ownerUser`'s, and not ones an MCP
+   * call took (those never went to a computer), change. Returns the ones that changed.
    */
-  async reportRequests<T extends { artifactId: string; id: string; kind: ArtifactRequest['kind']; state: RequestState }>(ownerUser: string, states: readonly T[]): Promise<T[]> {
+  async reportRequests<T extends { artifactId: string; id: string; kind: ArtifactRequest['kind']; state: RequestState; reply?: string; repliedAt?: string }>(ownerUser: string, states: readonly T[]): Promise<T[]> {
     const now = this.#iso();
     const changed: T[] = [];
     for (const item of states) {
+      const answer = item.kind === 'request' && item.reply ? [item.reply, item.repliedAt ?? now] : null;
       const { changes } = await this.driver.run(
-        `UPDATE request_states SET state = ?, state_at = ?, taker = 'link'
-         WHERE artifact_id = ? AND kind = ? AND request_id = ? AND state <> ? AND (taker IS NULL OR taker = 'link')
+        `UPDATE request_states SET state = ?, state_at = CASE WHEN state = ? THEN state_at ELSE ? END, taker = 'link'${answer ? ', reply = ?, replied_at = ?' : ''}
+         WHERE artifact_id = ? AND kind = ? AND request_id = ? AND (state <> ?${answer ? ' OR reply IS NULL OR reply <> ?' : ''}) AND (taker IS NULL OR taker = 'link')
            AND artifact_id IN (SELECT id FROM artifacts WHERE owner_user = ?)`,
-        [item.state, now, item.artifactId, item.kind, item.id, item.state, ownerUser],
+        [item.state, item.state, now, ...(answer ?? []), item.artifactId, item.kind, item.id, item.state, ...(answer ? [answer[0]!] : []), ownerUser],
       );
       if (changes > 0) changed.push(item);
     }
@@ -2745,7 +2800,8 @@ export class Catalog {
 
   /**
    * Removes what nobody will ask for any more (the hourly upkeep): news and old one-time messages a computer never came
-   * for, what was kept of who had them, and what is told of artifacts gone long ago (`changeCounter` keeps up to where).
+   * for, what was kept of who had them, what is told of artifacts gone long ago (`changeCounter` keeps up to where), and
+   * what owners asked and were answered longer ago than it is kept, also of artifacts nobody opens.
    * Returns how many messages went.
    */
   async purgeNews(): Promise<number> {
@@ -2761,6 +2817,7 @@ export class Catalog {
         params: [forget],
       },
       { sql: 'DELETE FROM artifact_removals WHERE removed_at < ?', params: [forget] },
+      { sql: "DELETE FROM request_states WHERE asked_text IS NOT NULL AND state <> 'waiting' AND state_at < ?", params: [this.#iso(-ASK_KEPT_MS)] },
     ]);
     return results[0]!.changes;
   }

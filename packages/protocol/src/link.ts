@@ -556,6 +556,8 @@ export interface LinkHello {
    * `folders: 1`: {@link LINK_FOLDER_ROUTES} (library folders shared from the computer); how the site takes them is its
    * `live.folders` (`SyncCaps.folders`, in its discovery document or {@link capabilities}).
    * `eventSocket: 1`: {@link LINK_ROUTES.events} also takes a WebSocket handshake (see the module comment).
+   * `replies: 1`: with `requests`, {@link LINK_ROUTES.requests} also takes what the agent answered
+   * ({@link LinkRequestState.reply}).
    * `agents: 1`: {@link LINK_ROUTES.agents} (whether the session of an artifact can be woken).
    * `sync: 1`: {@link LINK_ROUTES.changes}, `atomic` writes with `by`, change numbers and events per computer.
    * `stores: 1`: `atomic` writes take joined files of a doc or a workbook (`doc/`, `sheet/`).
@@ -563,7 +565,7 @@ export interface LinkHello {
    * `here: 1`: its page of an artifact leads back to the computer the person came from (`WORK_HERE_PARAMS`).
    * `shared: 1`: a computer may keep a copy of an artifact someone else owns ({@link LinkManifest.role}).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; agents?: 1; share?: 1; folders?: 1; eventSocket?: 1; sync?: 1; stores?: 1; tidy?: 1; shared?: 1; here?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; replies?: 1; agents?: 1; share?: 1; folders?: 1; eventSocket?: 1; sync?: 1; stores?: 1; tidy?: 1; shared?: 1; here?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**
@@ -835,6 +837,13 @@ export interface LinkRequestState {
   id: string;
   kind: ArtifactRequest['kind'];
   state: RequestState;
+  /**
+   * Only with `features.replies`, and only of what was typed for the agent (`isAskRequest`): what the agent answered
+   * (markdown), at most `ASK_REPLY_MAX_BYTES`. The host shows it to the artifact's owner alone. Left out: it stays as it was.
+   */
+  reply?: string;
+  /** When the agent answered (ISO), with `reply`. */
+  repliedAt?: string;
 }
 
 /** `POST link.requests`. */

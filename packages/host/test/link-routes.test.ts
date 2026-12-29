@@ -382,8 +382,8 @@ test('requests: the computer reports where requests stand; only its person\'s ow
   const token = await host.token(ada);
   const mine = await host.artifact(ada);
   const bobs = await host.artifact(bob);
-  const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as { features?: { requests?: number } };
-  assert.equal(hello.features?.requests, 1);
+  const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as { features?: { requests?: number; replies?: number } };
+  assert.deepEqual([hello.features?.requests, hello.features?.replies], [1, 1]);
 
   const wake = await host.catalog.appendOutbox({ artifactId: mine.id, toUser: ada.id, kind: 'wake', payload: { requests: [{ id: 'r1', text: 'Tidy' }] } });
   await host.catalog.appendOutbox({ artifactId: bobs.id, toUser: bob.id, kind: 'wake', payload: { requests: [{ id: 'r1', text: 'Bob\'s own' }] } });
@@ -406,6 +406,15 @@ test('requests: the computer reports where requests stand; only its person\'s ow
   for (const states of [[{ artifact: 'nope', id: 'r1', kind: 'request', state: 'done' }], [{ artifact: mine.id, id: 'r1', kind: 'request', state: 'finished' }], [{ artifact: mine.id, id: '', kind: 'request', state: 'done' }], [{ artifact: mine.id, id: 'r1', kind: 'note', state: 'done' }]])
     assert.equal((await host.call('requests', token.access, { states })).status, 400, JSON.stringify(states));
   assert.equal((await host.call('requests', token.access, {})).status, 400);
+
+  // What the agent answered goes with it; the event says that something changed, and nothing of the answer.
+  await host.catalog.appendOutbox({ artifactId: mine.id, toUser: ada.id, kind: 'wake', payload: { requests: [{ id: 'ask_1', text: 'How long?', userText: 'How long?' }] } });
+  const answered = { artifact: mine.id, id: 'ask_1', kind: 'request', state: 'done', reply: 'Two pages.', repliedAt: '2026-12-29T09:00:00.000Z' };
+  assert.equal((await host.call('requests', token.access, { states: [answered] })).status, 200);
+  assert.deepEqual((await host.catalog.requestsOf(mine.id, { words: true })).filter((r) => r.id === 'ask_1').map((r) => [r.state, r.text, r.reply, r.repliedAt]), [['done', 'How long?', 'Two pages.', '2026-12-29T09:00:00.000Z']]);
+  assert.deepEqual(host.heard['request-state'].at(-1), { id: mine.id, request: 'ask_1', kind: 'request', state: 'done' });
+  for (const [bad, status] of [[{ reply: 7 }, 400], [{ reply: ' ' }, 400], [{ repliedAt: 'soon' }, 400], [{ reply: 'x'.repeat(16 * 1024 + 1) }, 413]] as const)
+    assert.equal((await host.call('requests', token.access, { states: [{ ...answered, ...bad }] })).status, status, JSON.stringify(bad).slice(0, 60));
 });
 
 // 2026-12-25: a comment on a published artifact said "Waiting for the agent" for good, though the session it belongs to
@@ -488,7 +497,7 @@ test('capabilities: only on a site that runs pages (its hello says so), for the 
   const mine = await host.artifact(ada, undefined, { type: 'page' });
   const bobs = await host.artifact(bob, undefined, { type: 'page' });
   const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as { features?: unknown };
-  assert.deepEqual(hello.features, { requests: 1, agents: 1, sync: 1, stores: 1, tidy: 1, here: 1, pages: 1 });
+  assert.deepEqual(hello.features, { requests: 1, replies: 1, agents: 1, sync: 1, stores: 1, tidy: 1, here: 1, pages: 1 });
   assert.equal((await host.call('capabilities', token.access, { id: mine.id, capabilities: { db: true } })).status, 200);
   assert.deepEqual(set, [{ id: mine.id, capabilities: { db: true }, author: 'agent' }]);
   assert.equal((await host.call('capabilities', token.access, { id: bobs.id, capabilities: {} })).status, 404, 'not the token user\'s');
@@ -499,6 +508,6 @@ test('capabilities: only on a site that runs pages (its hello says so), for the 
   const plainToken = await plain.token(cy);
   const old = await plain.artifact(cy);
   const plainHello = (await (await plain.fetch(url('hello'), { token: plainToken.access })).json()) as { features?: unknown };
-  assert.deepEqual(plainHello.features, { requests: 1, agents: 1, sync: 1, stores: 1, tidy: 1, here: 1 }, 'a site without pages does not offer them');
+  assert.deepEqual(plainHello.features, { requests: 1, replies: 1, agents: 1, sync: 1, stores: 1, tidy: 1, here: 1 }, 'a site without pages does not offer them');
   assert.ok((await plain.call('capabilities', plainToken.access, { id: old.id, capabilities: {} })).status >= 400);
 });

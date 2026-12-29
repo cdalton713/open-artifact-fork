@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { COMMENT_HEADER, REQUEST_HEADER, artifactIdOf, type DaemonState, type ShellBoot, type ToolCallResult } from '@openartifactsai/protocol';
+import { COMMENT_HEADER, REQUEST_HEADER, artifactIdOf, type ArtifactRequest, type DaemonState, type LibraryEvent, type ShellBoot, type ToolCallResult } from '@openartifactsai/protocol';
 import type { UserRecord } from '../../host/src/core/types.ts';
 import type { RunningHost } from '../../host/src/node/host.ts';
 import { api, readDaemon } from '../src/client.ts';
@@ -283,6 +283,115 @@ test('a request sent on the site is followed there by its id: waiting, taken by 
   assert.equal(stop.status, 200);
   await waitFor(async () => (await onSite()) === 'done');
   assert.deepEqual([await inView(), await onPage()], ['done', 'done']);
+});
+
+/** Ends the session's turn, as its `Stop` hook does, with the turn's last words when it has any. */
+async function endTurn(reply?: string): Promise<void> {
+  const stop = await fetch(`${state.url}/api/open-artifacts.hook`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` },
+    body: JSON.stringify({ event: 'Stop', harness: caller.harness, session: caller.session, workspace: caller.workspace, pids: [], ...(reply ? { reply } : {}) }),
+  });
+  assert.equal(stop.status, 200);
+}
+
+/** What the site's Ask pane reads of its messages: the artifact as the site gives it to `cookie`'s person. */
+async function askedOnSite(cookie: string, id: string): Promise<ArtifactRequest[]> {
+  const answer = await asPerson(cookie, 'GET', `/api/open-artifacts.artifact?id=${id}`);
+  assert.equal(answer.status, 200, answer.body);
+  return (JSON.parse(answer.body) as { requests?: ArtifactRequest[] }).requests ?? [];
+}
+
+/** The `request/state` events the site's stream sends `cookie`'s person. */
+async function requestEvents(cookie: string): Promise<{ events: Array<Extract<LibraryEvent, { type: 'request/state' }>>; close(): void }> {
+  const abort = new AbortController();
+  const res = await fetch(`${app}/api/open-artifacts.events`, { headers: { cookie }, signal: abort.signal });
+  assert.equal(res.status, 200);
+  const events: Array<Extract<LibraryEvent, { type: 'request/state' }>> = [];
+  void (async () => {
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(chunk, { stream: true });
+      for (let cut = buffer.indexOf('\n\n'); cut >= 0; cut = buffer.indexOf('\n\n')) {
+        const data = buffer.slice(0, cut).split('\n').find((line) => line.startsWith('data: '));
+        buffer = buffer.slice(cut + 2);
+        const event = data ? (JSON.parse(data.slice(6)) as LibraryEvent) : null;
+        if (event?.type === 'request/state') events.push(event);
+      }
+    }
+  })().catch(() => undefined);
+  return { events, close: () => abort.abort() };
+}
+
+// 2026-12-29 (#228): the owner asked from the Ask pane on the site; the agent's answer stayed on the owner's computer,
+// and the site's pane said only that the message was handled, in the browser that asked and in no other.
+test('an answer to what the owner asked on the site shows in its Ask pane: to the owner, in any browser, and to nobody else', async () => {
+  await messages();
+  const owner = await requestEvents(adaCookie);
+  const editor = await requestEvents(bobCookie);
+  const ask = async (text: string): Promise<string> => {
+    const asked = await asPerson(adaCookie, 'POST', '/api/open-artifacts.artifacts.ask', { id: board, text });
+    assert.equal(asked.status, 200, asked.body);
+    await waitFor(async () => (await messages()).some((message) => message.includes(text)));
+    return (JSON.parse(asked.body) as { id: string }).id;
+  };
+  const shown = async (id: string): Promise<Array<string | undefined>> => {
+    const found = (await askedOnSite(adaCookie, board)).find((r) => r.id === id);
+    return [found?.state, found?.text, found?.reply];
+  };
+
+  // Answered in the turn's final response.
+  const second = await ask('How many notes are there?');
+  await endTurn('There are **two** notes.');
+  await waitFor(async () => (await shown(second))[0] === 'done');
+  assert.deepEqual(await shown(second), ['done', 'How many notes are there?', 'There are **two** notes.']);
+
+  // Answered with ArtifactComments while the turn goes on: the state stays, the answer is there at once.
+  const first = await ask('What is on the board?');
+  await waitFor(async () => (await shown(first))[0] === 'taken');
+  const replied = await tool('ArtifactComments', { action: 'reply', url: `open-artifacts://artifact/${board}`, thread_id: first, text: 'A plan.' });
+  assert.equal(replied.replied, true, JSON.stringify(replied));
+  await waitFor(async () => (await shown(first))[2] === 'A plan.');
+  assert.deepEqual(await shown(first), ['taken', 'What is on the board?', 'A plan.']);
+  assert.ok((await askedOnSite(adaCookie, board)).find((r) => r.id === first)?.repliedAt);
+  await waitFor(() => owner.events.some((event) => event.id === first && event.reply === 'A plan.' && event.text === 'What is on the board?'));
+  await endTurn();
+  await waitFor(async () => (await shown(first))[0] === 'done');
+  assert.equal((await shown(first))[2], 'A plan.', 'the end of the turn takes nothing away');
+
+  // An editor may ask the owner's agent too: what the owner asked, and was told, is not theirs to read. Nor the page's.
+  await waitFor(() => editor.events.some((event) => event.id === first && event.state === 'done'));
+  const theirs = [...(await askedOnSite(bobCookie, board)), ...((await host.rooms.typeApi.presence(board)).requests ?? []), ...editor.events];
+  assert.ok(theirs.some((r) => r.id === first));
+  assert.doesNotMatch(JSON.stringify(theirs), /What is on the board|A plan|How many notes|two\*\* notes/);
+  owner.close();
+  editor.close();
+});
+
+// 2026-12-29 (#228): the same for an artifact kept as a local copy, which tells its site something only when it syncs.
+test('an answer to what was asked on the site goes there with the copy’s next sync, also after the daemon restarted', async () => {
+  daemon.link.newMode = 'local';
+  const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Copied board' });
+  const id = artifactIdOf(String(made.url))!;
+  const out = await api<{ code?: string }>(state, 'artifacts.publish', { id, remote: 'cloud' });
+  assert.equal(out.code, undefined, JSON.stringify(out));
+  const sync = (): Promise<unknown> => api(state, 'artifacts.sync', { id });
+  await sync();
+  await messages();
+  const asked = await asPerson(adaCookie, 'POST', '/api/open-artifacts.artifacts.ask', { id, text: 'Is it a copy?' });
+  assert.equal(asked.status, 200, asked.body);
+  const { id: requestId } = JSON.parse(asked.body) as { id: string };
+  await sync();
+  await waitFor(async () => (await messages()).some((message) => message.includes('Is it a copy?')));
+  await endTurn('Yes, it is.');
+  assert.equal(daemon.requests.of(id).find((r) => r.id === requestId)?.reply, 'Yes, it is.');
+  daemon.close();
+  await bootDaemon();
+  await sync();
+  const shown = await waitFor(async () => (await askedOnSite(adaCookie, id)).find((r) => r.id === requestId && r.state === 'done'));
+  assert.deepEqual([shown.text, shown.reply], ['Is it a copy?', 'Yes, it is.']);
+  await waitFor(() => host.link.presence.online(ada.id));
 });
 
 test('the agent replies from the daemon and the reply shows on the cloud page', async () => {

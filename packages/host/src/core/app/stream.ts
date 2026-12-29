@@ -91,7 +91,7 @@ export async function libraryAudienceOf(request: Request, ctx: EventStreamCtx): 
 export interface LibraryFeedCtx {
   events: Pick<HostEvents, 'on'>;
   access: Pick<AccessCache, 'role'>;
-  catalog: Pick<Catalog, 'getArtifacts'>;
+  catalog: Pick<Catalog, 'getArtifacts' | 'askOf'>;
   log(line: string): void;
 }
 
@@ -127,8 +127,12 @@ export class LibraryFeed {
       ctx.events.on('folders-changed', () => {
         if (audience.person) this.#send({ type: 'folders/changed' });
       }),
-      // Where a request sent from the artifact stands on its owner's computer: the Ask pane follows its own by id.
-      ctx.events.on('request-state', ({ id, request, kind, state }) => this.#offer(id, { type: 'request/state', artifactId: id, id: request, kind, state })),
+      // Where a request sent from the artifact stands on its owner's computer: the Ask pane follows its own by id. The
+      // owner's own connections also hear what was typed and answered; nobody else's do.
+      ctx.events.on('request-state', ({ id, request, kind, state }) => {
+        const event = { type: 'request/state' as const, artifactId: id, id: request, kind, state };
+        this.#offer(id, event, kind === 'request' ? async () => ({ ...event, ...(await ctx.catalog.askOf(id, request)) }) : undefined);
+      }),
       // The owner's computer came or went: their artifacts this connection knows change (their `agent`, the Ask pane's
       // words), or only the named ones when it said something new of who has them. Said only of artifacts it may see, so
       // nobody else learns when someone is online.
@@ -160,17 +164,23 @@ export class LibraryFeed {
     if (!this.#closed) this.#options.send(event);
   }
 
-  /** Sends the event when one of the principals may see the artifact; `removed` when the connection loses it. */
-  #offer(id: string, event: LibraryEvent): void {
+  /**
+   * Sends the event when one of the principals may see the artifact; `removed` when the connection loses it.
+   * `forOwner`: what is sent instead when the person of the connection is the one the artifact belongs to.
+   */
+  #offer(id: string, event: LibraryEvent, forOwner?: () => Promise<LibraryEvent>): void {
     const { audience, known, learned, working } = this.#options;
     this.#queue = this.#queue
       .then(async () => {
         if (this.#closed) return;
         let visible = false;
+        let owner = false;
         for (const ref of audience.refs) {
           const access = await this.#ctx.access.role(id, ref);
           if (access && access.artifact.trashedAt === null) {
             visible = true;
+            // Not by the role: a site admin's is `owner` on every artifact.
+            owner = ref.kind === 'user' && ref.id === access.artifact.ownerUser;
             break;
           }
         }
@@ -179,7 +189,7 @@ export class LibraryFeed {
             known.add(id);
             learned?.();
           }
-          this.#send(event);
+          this.#send(owner && forOwner ? await forOwner() : event);
         } else if (known.delete(id)) {
           learned?.();
           this.#send({ type: 'artifacts/changed', id, removed: true });

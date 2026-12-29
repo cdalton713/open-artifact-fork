@@ -278,6 +278,20 @@ export function isAskRequest(request: { id: string; label?: string; userText?: s
   return !!request.userText && !request.from && !request.comment;
 }
 
+/**
+ * What the person typed in `request`, for the Ask pane to show as their message; `undefined` when they typed nothing (a
+ * button's request, such as Ask agent to fix, or an export to a destination) or it shows elsewhere (a comment, in its
+ * thread). `from`: who sent it, when that is not the owner.
+ */
+export function askWordsOf(request: { id: string; label?: string; text?: string; userText?: string; from?: unknown; comment?: unknown }): string | undefined {
+  if (typeof request.userText !== 'string' || !isAskRequest(request)) return undefined;
+  // The Ask pane's words are the daemon's or the site's own; an editor's are a page's, checked as every reader of them does.
+  return request.id.startsWith('ask_') ? request.userText.trim() || undefined : normalizeUserText(request.userText, request.text ?? '');
+}
+
+/** Longest reply kept on what the person asked, UTF-8 bytes. */
+export const ASK_REPLY_MAX_BYTES = 16 * 1024;
+
 /** The structured copy of a wake message, for adapters that render it. */
 export interface WakeSource {
   kind: typeof WAKE_SOURCE_KIND;
@@ -395,8 +409,8 @@ export interface ArtifactRequest {
   /** When it was sent (ISO). */
   at: string;
   /**
-   * What the person typed, in the Ask pane or in an editor's own Ask field (set by the local daemon, for the requests
-   * {@link isAskRequest} says): the Ask pane lists it as their message.
+   * What the person typed, in the Ask pane or in an editor's own Ask field (set by the local daemon, and by a site for
+   * the artifact's owner alone, for the requests {@link isAskRequest} says): the Ask pane lists it as their message.
    */
   text?: string;
   /** The names of the images the person attached to it in the Ask pane (set with `text`). */

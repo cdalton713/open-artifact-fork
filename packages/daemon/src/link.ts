@@ -153,6 +153,8 @@ const REPORT_DELAY_MS = 150;
 /** Most request states in one `link.requests` call, and most kept for a remote that cannot be reached. */
 const REPORT_BATCH = 200;
 const REPORTS_KEEP = 1000;
+/** Most bytes of request states in one `link.requests` call, as JSON: they may carry the agent's answers. */
+const REPORT_BATCH_BYTES = 512 * 1024;
 /** How many times in a row telling a site may fail before what was kept for it is dropped. */
 const REPORT_TRIES = 8;
 /** How long a remote's answer to what it keeps of what this daemon says ({@link SiteKeeps}) is trusted, ms. */
@@ -164,9 +166,10 @@ const AGENTS_RECHECK_MS = 60_000;
 /** Most artifacts in one `link.agents` call. */
 const AGENTS_BATCH = 200;
 
-/** What a remote keeps of what this daemon says, by its `hello`: `link.requests`, `link.agents`, `skip` in `link.ack`. */
+/** What a remote keeps of what this daemon says, by its `hello`: `link.requests` (and answers in it), `link.agents`, `skip` in `link.ack`. */
 interface SiteKeeps {
   requests: boolean;
+  replies: boolean;
   agents: boolean;
   sync: boolean;
 }
@@ -473,7 +476,7 @@ export interface LinkHubOptions {
    */
   fromSite?: (id: string, items: WakeItemIds, name: string) => void;
   /** Where everything the remote `name` sent stands now: said again when its stream connects (a restart, a site that was away). */
-  sentFrom?: (name: string) => Array<{ artifactId: string } & Pick<LinkRequestState, 'id' | 'kind' | 'state'>>;
+  sentFrom?: (name: string) => Array<{ artifactId: string } & Omit<LinkRequestState, 'artifact'>>;
   /**
    * Who has a published artifact here and whether a message starts a turn there now: said to its site, whose pages
    * cannot tell a session that listens from one that was closed. Call {@link LinkHub.agentsChanged} when it may differ.
@@ -648,6 +651,10 @@ export class LinkHub {
   private readonly reportTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly reporting = new Set<string>();
   private readonly reportTries = new Map<string, number>();
+  /** The remotes this daemon told, since it started, where everything they sent stands ({@link tellAll}). */
+  private readonly toldAll = new Set<string>();
+  /** The answers a remote took since this daemon started, by remote: said again, a state goes without them. */
+  private readonly answersTaken = new Map<string, Set<string>>();
   /** What a remote keeps of what this daemon says (its `hello`), and until when that answer is kept. */
   private readonly keeps = new Map<string, SiteKeeps & { until: number }>();
   /** Who has the published artifacts, as each connected remote was told. */
@@ -760,23 +767,30 @@ export class LinkHub {
     const known = this.keeps.get(name);
     if (known && known.until > Date.now()) return known;
     const { features } = await this.hello(name, 0);
-    const keeps = { requests: features?.requests === 1, agents: features?.agents === 1, sync: features?.sync === 1, until: Date.now() + KEEPS_MS };
+    const keeps = { requests: features?.requests === 1, replies: features?.replies === 1, agents: features?.agents === 1, sync: features?.sync === 1, until: Date.now() + KEEPS_MS };
     this.keeps.set(name, keeps);
     return keeps;
   }
 
   /**
-   * A request or comment thread the remote `name` sent here changed state: the site is told, so its pages show it.
+   * A request or comment thread the remote `name` sent here changed state, or the agent answered it: the site is told,
+   * so its pages show it.
    * The latest state of each is kept until the site has it; a site that cannot be reached is tried again, a few
    * times, and a site that keeps no such record is told nothing.
    */
-  requestState(name: string, artifactId: string, item: Pick<LinkRequestState, 'id' | 'kind' | 'state'>): void {
+  requestState(name: string, artifactId: string, item: Omit<LinkRequestState, 'artifact'>): void {
     if (this.closed || !this.remotes.get(name)) return;
     let pending = this.reports.get(name);
     if (!pending) this.reports.set(name, (pending = new Map()));
     const key = `${artifactId}|${item.kind}:${item.id}`;
     pending.delete(key);
-    pending.set(key, { artifact: artifactId, id: item.id, kind: item.kind, state: item.state });
+    pending.set(key, {
+      artifact: artifactId,
+      id: item.id,
+      kind: item.kind,
+      state: item.state,
+      ...(item.reply ? { reply: item.reply, ...(item.repliedAt ? { repliedAt: item.repliedAt } : {}) } : {}),
+    });
     if (pending.size > REPORTS_KEEP) pending.delete(pending.keys().next().value!);
     // One of a local copy is said at its next sync ({@link reportHeld}), unless a stream is open anyway.
     if (this.streamOpen(name) || !this.isCopy(this.o.store.get(artifactId))) this.reportSoon(name, REPORT_DELAY_MS);
@@ -787,9 +801,19 @@ export class LinkHub {
     return !!this.reports.get(name)?.size;
   }
 
-  /** Tells the remote what waited for a sync; what it does not take waits for the next one. */
+  /**
+   * Tells the remote what waited for a sync; what it does not take waits for the next one. The first time, that is where
+   * everything it sent stands: a daemon that stopped before it could say so has it in its ledger only.
+   */
   async reportHeld(name: string): Promise<void> {
+    if (!this.toldAll.has(name)) this.tellAll(name);
     if (this.hasReports(name)) await this.report(name);
+  }
+
+  /** Says again where everything the remote sent stands; the site changes nothing for what it has already. */
+  private tellAll(name: string): void {
+    this.toldAll.add(name);
+    for (const { artifactId, ...item } of this.o.sentFrom?.(name) ?? []) this.requestState(name, artifactId, item);
   }
 
   private reportSoon(name: string, ms: number): void {
@@ -808,15 +832,31 @@ export class LinkHub {
     if (!pending?.size || this.closed) return;
     if (this.reporting.has(name)) return this.reportSoon(name, REPORT_DELAY_MS);
     this.reporting.add(name);
-    const batch = [...pending.entries()].slice(0, REPORT_BATCH);
     try {
-      if (!this.remotes.get(name) || !(await this.keepsOf(name)).requests) {
+      const keeps = this.remotes.get(name) ? await this.keepsOf(name) : null;
+      if (!keeps?.requests) {
         pending.clear();
         return;
       }
-      await this.client(name).requests(batch.map(([, state]) => state));
+      let taken = this.answersTaken.get(name);
+      if (!taken) this.answersTaken.set(name, (taken = new Set()));
+      const batch: Array<[string, LinkRequestState]> = [];
+      const states: LinkRequestState[] = [];
+      let bytes = 0;
+      for (const [key, state] of pending) {
+        const { reply: _reply, repliedAt: _repliedAt, ...stands } = state;
+        // A site from before `features.replies` is told where it stands, and is not sent the agent's words.
+        const said = keeps.replies && !taken.has(`${key}@${state.repliedAt}`) ? state : stands;
+        bytes += Buffer.byteLength(JSON.stringify(said));
+        if (batch.length && (batch.length >= REPORT_BATCH || bytes > REPORT_BATCH_BYTES)) break;
+        batch.push([key, state]);
+        states.push(said);
+      }
+      if (!batch.length) return;
+      await this.client(name).requests(states);
       // One that changed again while this was on its way stays, for the next call.
       for (const [key, state] of batch) if (pending.get(key) === state) pending.delete(key);
+      batch.forEach(([key, state], i) => states[i]!.reply && taken.add(`${key}@${state.repliedAt}`));
       this.reportTries.delete(name);
     } catch (error) {
       if (!this.wantsStream(name)) return;
@@ -2417,7 +2457,7 @@ export class LinkHub {
         // (the site changes nothing for a state it has already).
         this.keeps.delete(name);
         told = this.agentsConnected(name);
-        for (const item of this.o.sentFrom?.(name) ?? []) this.requestState(name, item.artifactId, item);
+        this.tellAll(name);
         const wasAway = stream.away;
         stream.connected = true;
         stream.away = false;

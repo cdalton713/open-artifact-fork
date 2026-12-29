@@ -622,6 +622,73 @@ test('requests: a computer that does not report leaves no row behind; one that d
   assert.deepEqual(await catalog.requestsOf(art), []);
 });
 
+// 2026-12-29 (#228): the site kept no word of what the owner asked and was answered, so its Ask pane could not show it.
+test('requests: what was typed for the agent and its answer are kept for a week, and read only when asked for', async () => {
+  const me = await owner('Asks');
+  const other = await owner('Next');
+  const art = (await catalog.createArtifact({ type: 'docs', title: 'Asks', ownerUser: me })).id;
+  const send = (requests: unknown[], from: unknown = { name: 'Asks', role: 'owner' }): Promise<unknown> => catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests, from } });
+  const words = async (): Promise<string[]> => (await catalog.requestsOf(art, { words: true })).map((r) => [r.id, r.state, r.text, r.reply].filter(Boolean).join(' | '));
+  const plain = async (): Promise<string[]> => (await catalog.requestsOf(art)).map((r) => Object.values(r).slice(0, 3).join(' '));
+
+  await send([{ id: 'ask_1', text: 'How long is it?', userText: 'How long is it?' }]);
+  advance(1);
+  await send([{ id: 'field', text: 'Shorten\n\n> a piece', userText: 'Shorten' }, { id: 'button', text: 'Fix it' }, { id: 'ask_btn', text: 'Fix', userText: 'Fix', label: 'Ask agent to fix' }]);
+  advance(1);
+  await send([{ id: 'editor', text: 'From an editor', userText: 'From an editor' }], { name: 'Eve', role: 'editor' });
+  assert.deepEqual(await words(), ['ask_1 | waiting | How long is it?', 'field | waiting | Shorten', 'button | waiting', 'ask_btn | waiting', 'editor | waiting']);
+  assert.ok((await catalog.requestsOf(art)).every((r) => !('text' in r) && !('reply' in r)));
+
+  const report = (id: string, state: 'taken' | 'done', reply?: string, by = me): Promise<unknown[]> => catalog.reportRequests(by, [{ artifactId: art, id, kind: 'request', state, ...(reply ? { reply, repliedAt: '2026-12-29T09:00:00.000Z' } : {}) }]);
+  assert.equal((await report('ask_1', 'taken')).length, 1);
+  assert.equal((await report('ask_1', 'taken', 'Not yours', other)).length, 0);
+  assert.equal((await report('ask_1', 'taken', 'Two pages.')).length, 1, 'an answer is news, though the state is the same');
+  assert.equal((await report('ask_1', 'taken', 'Two pages.')).length, 0, 'said again: nothing changes');
+  assert.equal((await report('ask_1', 'done')).length, 1);
+  assert.deepEqual((await words())[0], 'ask_1 | done | How long is it? | Two pages.', 'a report without an answer takes none away');
+  assert.deepEqual(await catalog.askOf(art, 'ask_1'), { at: (await catalog.requestsOf(art))[0]!.at, text: 'How long is it?', reply: 'Two pages.', repliedAt: '2026-12-29T09:00:00.000Z' });
+  assert.equal(await catalog.askOf(art, 'button'), undefined);
+
+  // The next sync may be a day away: what waits for its answer is still there. Pages are told no more than before.
+  await report('field', 'taken');
+  await report('button', 'done');
+  advance(24 * HOUR);
+  assert.deepEqual(await plain(), ['ask_btn request waiting', 'editor request waiting']);
+  assert.equal((await report('field', 'done', 'Shorter now.')).length, 1);
+  assert.deepEqual(await words(), ['ask_1 | done | How long is it? | Two pages.', 'field | done | Shorten | Shorter now.', 'ask_btn | waiting', 'editor | waiting']);
+  advance(6 * 24 * HOUR + HOUR);
+  assert.deepEqual(await words(), ['field | done | Shorten | Shorter now.', 'ask_btn | waiting', 'editor | waiting']);
+  assert.equal((await driver.all("SELECT 1 FROM request_states WHERE artifact_id = ? AND request_id = 'ask_1'", [art])).length, 0);
+
+  // The hourly upkeep drops what is older, also when nobody opens the artifact.
+  await catalog.purgeNews();
+  assert.ok(await catalog.askOf(art, 'field'));
+
+  // Handed to someone else: what the owner before asked is not theirs to read.
+  await catalog.setArtifactOwner(art, other);
+  assert.equal(await catalog.askOf(art, 'field'), undefined);
+  assert.doesNotMatch(JSON.stringify(await catalog.requestsOf(art, { words: true })), /Short/);
+
+  await catalog.appendOutbox({ artifactId: art, toUser: other, kind: 'wake', payload: { requests: [{ id: 'ask_2', text: 'And now?', userText: 'And now?' }] } });
+  await report('ask_2', 'done', 'Three.', other);
+  advance(7 * 24 * HOUR + HOUR);
+  await catalog.purgeNews();
+  assert.equal((await driver.all("SELECT 1 FROM request_states WHERE artifact_id = ? AND request_id = 'ask_2'", [art])).length, 0);
+});
+
+test('requests: the last fifty exchanges of an artifact are kept', async () => {
+  const me = await owner('Chatty');
+  const art = (await catalog.createArtifact({ type: 'docs', title: 'Chatty', ownerUser: me })).id;
+  const ids = Array.from({ length: 52 }, (_, i) => `ask_n${i}`);
+  for (const id of ids) {
+    advance(1);
+    await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id, text: id, userText: id }] } });
+  }
+  await catalog.reportRequests(me, ids.slice(1).map((id) => ({ artifactId: art, id, kind: 'request' as const, state: 'done' as const })));
+  assert.deepEqual((await catalog.requestsOf(art, { words: true })).map((r) => r.id), [ids[0], ...ids.slice(2)], 'the oldest settled one goes, not the one that waits');
+  assert.equal((await driver.all('SELECT 1 FROM request_states WHERE artifact_id = ?', [art])).length, 51);
+});
+
 test('outbox: wakes an MCP connection takes as events, in one claim, are its log in the order it took them', async () => {
   const me = await owner('Events');
   const store = new McpStore(catalog, () => clock);

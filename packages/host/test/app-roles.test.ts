@@ -200,6 +200,14 @@ describe('app roles', () => {
     const requestsOf = async (as: string): Promise<ArtifactView['requests']> => ((await (await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: as })).json()) as ArtifactView).requests?.filter((r) => sentIds.includes(r.id));
     assert.deepEqual((await requestsOf(ada.cookie))?.map((r) => `${r.id} ${r.state}`).sort(), sentIds.map((id) => `${id} waiting`).sort());
     assert.equal(await requestsOf(cam.cookie), undefined, 'a commenter sends none and reads none');
+    // What was typed (and answered, #228) is the owner's to read: not an editor's, nor a site admin's, whose role is owner everywhere.
+    const admin = await app.person('Root', 'root@example.com', { siteRole: 'admin' });
+    assert.ok((await requestsOf(ada.cookie))?.every((r) => r.text));
+    await app.catalog.setArtifactSettings(board.id, { editorsCanAskAgent: true });
+    app.ctx.access.invalidate(board.id);
+    for (const as of [eve.cookie, admin.cookie]) assert.deepEqual((await requestsOf(as))?.map((r) => Object.keys(r).sort().join()), sentIds.map(() => 'at,id,kind,state'));
+    await app.catalog.setArtifactSettings(board.id, { editorsCanAskAgent: false });
+    app.ctx.access.invalidate(board.id);
     // Sam: nothing linked, then an MCP client used just now.
     const solo = await app.artifact(sam.user, { title: 'Solo' });
     const none = { state: 'none', name: 'Agent' };

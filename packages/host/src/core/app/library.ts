@@ -156,8 +156,9 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     // Read at the same time (one round trip on D1, not three).
     const [view, requests, agent] = await Promise.all([
       artifactViewFor(ctx, access.artifact, access.role, personOf(principal)),
-      // Where what its pages sent to the owner's agent stands: the Ask pane follows its own requests by id.
-      mayAsk(access.role, access.artifact) ? ctx.catalog.requestsOf(id) : [],
+      // Where what its pages sent to the owner's agent stands: the Ask pane follows its own requests by id. What was
+      // typed and answered is the owner's alone: not an editor's, nor a site admin's, whose role is `owner` everywhere.
+      mayAsk(access.role, access.artifact) ? ctx.catalog.requestsOf(id, { words: principal.kind === 'user' && principal.id === access.artifact.ownerUser }) : [],
       cloudAgent(ctx, access.artifact, access.role === 'owner'),
     ]);
     const detail: ArtifactDetail = {

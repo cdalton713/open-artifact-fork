@@ -14,11 +14,11 @@
  */
 
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import { COMMENT_HEADER, REQUEST_HEADER } from '@openartifactsai/protocol';
+import { ASK_REPLY_MAX_BYTES, COMMENT_HEADER, REQUEST_HEADER } from '@openartifactsai/protocol';
 import type { HookInput } from './hook-dialects.ts';
 
 /** Longest reply kept on a request, UTF-8 bytes (matches `ArtifactComments` `REPLY_MAX_BYTES`). */
-export const HOOK_REPLY_MAX_BYTES = 16 * 1024;
+export const HOOK_REPLY_MAX_BYTES = ASK_REPLY_MAX_BYTES;
 
 /** Most bytes read from the end of a transcript JSONL file on `Stop`. */
 const TRANSCRIPT_TAIL_BYTES = 256 * 1024;

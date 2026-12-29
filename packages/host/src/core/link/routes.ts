@@ -41,7 +41,7 @@
  * same scope, and `hello` says `features.folders`.
  */
 
-import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, HISTORY_ACTIONS, LINK_AGENT_NAME_MAX, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, STORE_ACTIONS, currentActionName, serverWrittenPath, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite, type ShareRole } from '@openartifactsai/protocol';
+import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, ASK_REPLY_MAX_BYTES, HISTORY_ACTIONS, LINK_AGENT_NAME_MAX, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, STORE_ACTIONS, currentActionName, serverWrittenPath, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite, type ShareRole } from '@openartifactsai/protocol';
 import type { ArtifactAgent } from '../catalog/catalog.ts';
 import { fileInDefaultFolder } from '../default-filing.ts';
 import { renameArtifact } from '../titles.ts';
@@ -240,6 +240,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     withAgent<C>(async (_request, ctx, agent) => {
       const features: NonNullable<LinkHello['features']> = {
         requests: 1,
+        replies: 1,
         agents: 1,
         sync: 1,
         stores: 1,
@@ -573,17 +574,27 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     route(LINK_ROUTES.requests),
     withAgent<C>(async (request, ctx, agent) => {
       const body = await readJson<unknown>(request, LINK_JSON_BYTES);
-      if (!isRecord(body) || !Array.isArray(body.states)) throw invalid('The body is {states: [{artifact, id, kind, state}, …]}.');
+      if (!isRecord(body) || !Array.isArray(body.states)) throw invalid('The body is {states: [{artifact, id, kind, state, reply?, repliedAt?}, …]}.');
       if (body.states.length > LINK_MAX_WRITES) throw httpError('too_large', `At most ${LINK_MAX_WRITES} states per request.`);
-      const states: Array<{ artifactId: string; id: string; kind: ArtifactRequest['kind']; state: RequestState }> = [];
+      const states: Array<{ artifactId: string; id: string; kind: ArtifactRequest['kind']; state: RequestState; reply?: string; repliedAt?: string }> = [];
       for (const value of body.states) {
         if (!isRecord(value) || typeof value.artifact !== 'string' || !ARTIFACT_ID.test(value.artifact)) throw invalid('Each state names its artifact by id.');
         if (typeof value.id !== 'string' || !value.id || value.id.length > 128) throw invalid('Each state names a request or thread by its id.');
         if (value.kind !== 'request' && value.kind !== 'thread') throw invalid('kind is "request" or "thread".');
         if (!REQUEST_STATES.includes(value.state as RequestState)) throw invalid(`state is one of ${REQUEST_STATES.join(', ')}.`);
-        states.push({ artifactId: value.artifact, id: value.id, kind: value.kind, state: value.state as RequestState });
+        const answer: { reply?: string; repliedAt?: string } = {};
+        if (value.reply !== undefined) {
+          if (typeof value.reply !== 'string' || !value.reply.trim()) throw invalid('reply is what the agent answered, as text.');
+          if (new TextEncoder().encode(value.reply).byteLength > ASK_REPLY_MAX_BYTES) throw httpError('too_large', `A reply is at most ${ASK_REPLY_MAX_BYTES} bytes.`);
+          const at = typeof value.repliedAt === 'string' ? Date.parse(value.repliedAt) : NaN;
+          if (value.repliedAt !== undefined && !Number.isFinite(at)) throw invalid('repliedAt is when the agent answered (ISO).');
+          answer.reply = value.reply;
+          if (Number.isFinite(at)) answer.repliedAt = new Date(at).toISOString();
+        }
+        states.push({ artifactId: value.artifact, id: value.id, kind: value.kind, state: value.state as RequestState, ...answer });
       }
-      // Rows the site does not have, and other people's artifacts, are left alone (the catalog checks the owner).
+      // Rows the site does not have, and other people's artifacts, are left alone (the catalog checks the owner). The
+      // event says nothing of an answer: the owner's own streams read it (`LibraryFeed`).
       for (const item of await ctx.catalog.reportRequests(agent.user.id, states)) services.events.emit('request-state', { id: item.artifactId, request: item.id, kind: item.kind, state: item.state });
       return json({});
     }),

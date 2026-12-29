@@ -212,7 +212,7 @@ import { embedOrigins, remoteOf, type ViewSink } from './harness-embed.ts';
 import { IdleWaits } from './idle-wait.ts';
 import { Inbox } from './inbox.ts';
 import { linkedArtifacts, linkedRecord } from './linked-artifacts.ts';
-import { RequestLedger } from './requests.ts';
+import { reportOf, RequestLedger } from './requests.ts';
 import { LinkHub, type RemoteArtifactStatus } from './link.ts';
 import { WebShareHub } from './web-share.ts';
 import { copyTypeFinder, keptOrigin } from './web-share-flatten.ts';
@@ -1169,7 +1169,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
           ...(entry.reply ? { reply: entry.reply, ...(entry.repliedAt ? { repliedAt: entry.repliedAt } : {}) } : {}),
         });
         // One a site sent here: its pages read where it stands from the site, which is told.
-        if (entry.origin) this.link?.requestState(entry.origin, artifactId, entry);
+        if (entry.origin) this.link?.requestState(entry.origin, artifactId, reportOf(entry));
       },
     });
     // A session took page requests that waited for it (or an adapter put them back): their pages show it.

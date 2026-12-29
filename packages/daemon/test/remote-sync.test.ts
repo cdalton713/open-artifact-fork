@@ -760,6 +760,55 @@ test('the site is told where a request it sent stands: taken by the session, don
   assert.equal(host.requestStates.some((s) => s.id === 'r_left'), false);
 });
 
+// 2026-12-29 (#228): the site was told that a question was handled, and never what the agent answered.
+test('the site is sent the answer to what was typed there, once; not a button’s, and not a site from before it took answers', async () => {
+  const id = await create('Answered card');
+  await publish(id);
+  await waitFor(() => host.streamCount === 1);
+  daemon.inbox.take(ownerKey);
+  const said = (request: string): string[] => host.requestStates.filter((s) => s.id === request).map((s) => [s.state, s.reply].filter(Boolean).join(': '));
+  const answer = async (request: Record<string, unknown>, reply: string): Promise<void> => {
+    const event = host.emit({ type: 'wake', artifact: id, requests: [request], from: { name: 'Ada', role: 'owner' } } as never);
+    await waitFor(() => host.acked.has(event.id) && daemon.inbox.peek(ownerKey).length > 0);
+    await tool('Artifact', { action: 'list' });
+    await fetch(`${state.url}/api/open-artifacts.hook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` },
+      body: JSON.stringify({ event: 'Stop', harness: caller.harness, session: caller.session, workspace: caller.workspace, pids: [], reply }),
+    });
+    await waitFor(() => said(String(request.id)).some((word) => word.startsWith('done')));
+  };
+  const reconnect = async (): Promise<void> => {
+    const connects = host.connects.length;
+    host.dropStreams();
+    await waitFor(() => host.connects.length > connects && host.streamCount === 1);
+  };
+
+  await answer({ id: 'ask_a1', text: 'How long?', userText: 'How long?' }, 'Two pages.');
+  assert.equal(said('ask_a1').at(-1), 'done: Two pages.');
+  await answer({ id: 'r_button', text: 'Fix the footer' }, 'Fixed; the notes are in ~/private.');
+  assert.equal(said('r_button').at(-1), 'done');
+
+  // Back after a break: where everything stands is said again, without the answers the site has.
+  host.requestStates.length = 0;
+  await reconnect();
+  await waitFor(() => said('ask_a1').length > 0 && said('r_button').length > 0);
+  assert.deepEqual([...said('ask_a1'), ...said('r_button')], ['done', 'done']);
+
+  host.replies = false;
+  try {
+    await reconnect();
+    await answer({ id: 'ask_a2', text: 'And now?', userText: 'And now?' }, 'Three.');
+    assert.equal(said('ask_a2').at(-1), 'done');
+    // The site was updated: the answer it could not take goes there when its stream is back.
+    host.replies = true;
+    await reconnect();
+    await waitFor(() => said('ask_a2').at(-1) === 'done: Three.');
+  } finally {
+    host.replies = true;
+  }
+});
+
 test('a site that keeps no request states is told none, and a wake is acknowledged the plain way', async () => {
   const id = await create('Plain card');
   await publish(id);

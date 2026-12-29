@@ -287,7 +287,7 @@ export class HubSockets {
   #feed(ws: HibernatableWebSocket, attachment: LibraryAttachment, known: Set<string>): void {
     const { access, catalog, events, log, now, sql } = this.#o;
     const feed = new LibraryFeed(
-      { events, log, access: { role: async (...args) => (await access()).role(...args) }, catalog: { getArtifacts: async (ids) => (await catalog()).getArtifacts(ids) } },
+      { events, log, access: { role: async (...args) => (await access()).role(...args) }, catalog: { getArtifacts: async (ids) => (await catalog()).getArtifacts(ids), askOf: async (...args) => (await catalog()).askOf(...args) } },
       {
         audience: attachment.audience,
         known,

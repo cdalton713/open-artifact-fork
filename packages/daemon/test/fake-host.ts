@@ -274,8 +274,10 @@ export class FakeHost {
   pages = false;
   /** Keeps where requests stand: `hello` says `features.requests`, and `link.requests` answers. */
   follows = true;
+  /** Takes the agent's answers with them: `hello` says `features.replies`. */
+  replies = true;
   /** Every state a `link.requests` body carried, in order. */
-  readonly requestStates: Array<{ artifact: string; id: string; kind: string; state: string }> = [];
+  readonly requestStates: Array<{ artifact: string; id: string; kind: string; state: string; reply?: string; repliedAt?: string }> = [];
   /** Is told what agent has each artifact: `hello` says `features.agents`, and `link.agents` answers. */
   agents = true;
   /** Every `link.agents` body's agents, in order. */
@@ -716,7 +718,7 @@ export class FakeHost {
 
   /** `hello.features`. */
   private features(): Record<string, 1> {
-    const on = { agents: this.agents, eventSocket: this.eventSocket, pages: this.pages, requests: this.follows, share: this.share, folders: this.share && this.folders, sync: this.sync, stores: this.sync && this.stores, tidy: this.sync && this.stores && this.tidies, shared: this.sync && this.shared };
+    const on = { agents: this.agents, eventSocket: this.eventSocket, pages: this.pages, requests: this.follows, replies: this.follows && this.replies, share: this.share, folders: this.share && this.folders, sync: this.sync, stores: this.sync && this.stores, tidy: this.sync && this.stores && this.tidies, shared: this.sync && this.shared };
     return Object.fromEntries(Object.entries(on).flatMap(([name, has]) => (has ? [[name, 1 as const]] : [])));
   }
 
