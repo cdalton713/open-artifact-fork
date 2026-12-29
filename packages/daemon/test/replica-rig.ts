@@ -159,6 +159,8 @@ export class Computer {
       stores: {
         merge: (record, request) => this.storeAction(record, STORE_ACTIONS.merge, request),
         apply: (record, request) => this.storeAction(record, STORE_ACTIONS.apply, request),
+        split: (record, request) => this.storeAction(record, STORE_ACTIONS.split, request),
+        tidy: (record, request) => this.storeAction(record, STORE_ACTIONS.tidy, request),
       },
       ...(this.options.pull ? { pull: this.options.pull } : {}),
       ...(this.options.userName ? { userName: this.options.userName } : {}),

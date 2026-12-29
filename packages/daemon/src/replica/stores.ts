@@ -16,6 +16,10 @@ import {
   type StoreFileMap,
   type StoreMergeRequest,
   type StoreMergeResult,
+  type StoreSplitRequest,
+  type StoreSplitResult,
+  type StoreTidyRequest,
+  type StoreTidyResult,
   type StoreWrite,
 } from '@openartifactsai/protocol';
 import type { TypeInfo } from '../types.ts';
@@ -60,6 +64,8 @@ export const STORE_CALL_MS = 5 * 60_000;
 export interface StoreActions {
   merge: (record: ArtifactRecord, request: StoreMergeRequest) => Promise<StoreMergeResult>;
   apply: (record: ArtifactRecord, request: StoreApplyRequest) => Promise<StoreApplyResult>;
+  split: (record: ArtifactRecord, request: StoreSplitRequest) => Promise<StoreSplitResult>;
+  tidy: (record: ArtifactRecord, request: StoreTidyRequest) => Promise<StoreTidyResult>;
 }
 
 const encoded = (files: FileTree): StoreFileMap => Object.fromEntries([...files].map(([path, bytes]) => [path, Buffer.from(bytes).toString('base64')]));
@@ -75,6 +81,19 @@ const known = <T>(call: Promise<T>, record: ArtifactRecord): Promise<T> =>
 export async function mergeStore(actions: StoreActions, record: ArtifactRecord, sides: { base: FileTree; local: FileTree; site: FileTree }, answers: readonly ConflictAnswer[]): Promise<MergeOutput> {
   const joined = await known(actions.merge(record, { base: encoded(sides.base), mine: encoded(sides.local), site: encoded(sides.site), answers: [...answers] }), record);
   return { files: new Map(Object.entries(joined.files).map(([path, content]) => [path, new Uint8Array(Buffer.from(content, 'base64'))])), merged: joined.merged, conflicts: joined.conflicts.map(({ words, ...conflict }) => (words ? { ...conflict, words: { base: words.base, local: words.mine, site: words.site } } : conflict)) };
+}
+
+/** Whether the type keeps a doc: the one store whose changes a site can take in parts. */
+export const hasDoc = (type: Pick<TypeInfo, 'store'> | null): boolean => type?.store === 'doc';
+
+/** Parts what is sent of a doc into requests a site can take one after another; null when the type is installed in a version that cannot. */
+export async function splitStore(actions: StoreActions, record: ArtifactRecord, request: StoreSplitRequest): Promise<StoreSplitResult | null> {
+  try {
+    return await actions.split(record, request);
+  } catch (error) {
+    if ((error as OpenArtifactsError).code !== 'unknown_action') throw error;
+    return null;
+  }
 }
 
 /** Puts files that came from the site in the store's folder, all or none; false when one of them is not the one that was joined any more. */

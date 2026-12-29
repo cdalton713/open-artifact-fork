@@ -70,6 +70,12 @@ class DocJoin extends FilesJoin {
       options: [ours.options, theirs.options].some((options) => sameValue(options, was.enums?.[id]?.options)) ? list.options : this.joinOptions(id, was.enums?.[id]?.options ?? [], ours.options, theirs.options),
     }));
     const visuals = this.joinById('visuals', was.visuals, here.visuals, there.visuals, (drawing) => drawing.description ?? '', (_id, drawing, ours, theirs) => ({ ...drawing, pub: Math.max(ours.pub, theirs.pub) }), ['pub']);
+    // A drawing one side took out, as nothing showed it, and a tab of the other side shows again.
+    const dropped = Object.entries({ ...here.visuals, ...there.visuals }).filter(([id]) => !visuals[id]);
+    if (dropped.length) {
+      const shown = [...this.files].filter(([path]) => path.startsWith(TABS)).map(([, bytes]) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      for (const [id, drawing] of dropped) if (shown.some((tab) => tab.includes(`"node/${id}"`))) visuals[id] = drawing;
+    }
     const joined: Manifest = {
       ...fields,
       updated: here.updated > there.updated ? here.updated : there.updated,

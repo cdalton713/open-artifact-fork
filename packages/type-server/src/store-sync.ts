@@ -1,16 +1,18 @@
 /**
- * The two reserved actions of a sync on the files only this server writes ({@link STORE_ACTIONS}): joining two versions
- * of them, and putting the joined files in the artifact's folder as its one writer. A doc and a workbook go the same
- * way; each names what it does itself ({@link StoreSync}).
+ * The reserved actions of a sync on the files only this server writes ({@link STORE_ACTIONS}): joining two versions of
+ * them, and putting the joined files in the artifact's folder as its one writer. A doc and a workbook go the same way;
+ * each names what it does itself ({@link StoreSync}). Two more are a doc's alone: parting what is sent of a large one
+ * into requests a site can take, and clearing out what it has no use for.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type ConflictAnswer, STORE_ACTIONS, type StoreApplyRequest, type StoreApplyResult, type StoreFileMap, type StoreMergeRequest, type StoreMergeResult, type StoreWrite } from '@openartifactsai/protocol';
+import { type ConflictAnswer, STORE_ACTIONS, type StoreApplyRequest, type StoreApplyResult, type StoreFileMap, type StoreMergeRequest, type StoreMergeResult, type StoreSplitRequest, type StoreSplitResult, type StoreTidyRequest, type StoreTidyResult, type StoreWrite } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { AgentError } from '@openartifactsai/sheets-core';
 import type { DocHost } from './docs/host.ts';
 import { isOwnFile as isDocsOwnFile, mergeDocFiles } from './docs/merge.ts';
+import { splitDoc } from './docs/split.ts';
 import { DOC_DIR, DocStore, docDirOf, LOCKED_WORDS, MANIFEST_FILE, type Manifest, StoreError } from './docs/store.ts';
 import { checkDoc } from './docs/type.ts';
 import { HttpError } from './http.ts';
@@ -20,7 +22,7 @@ import { checkSheet } from './sheets/type.ts';
 import type { StoreFiles, StoreMerge } from './store-merge.ts';
 import type { CheckFinding } from './types.ts';
 
-export const isStoreAction = (name: string): boolean => name === STORE_ACTIONS.merge || name === STORE_ACTIONS.apply;
+export const isStoreAction = (name: string): boolean => (Object.values(STORE_ACTIONS) as string[]).includes(name);
 
 export interface StoreTarget {
   /** What the artifact's type keeps. */
@@ -154,6 +156,8 @@ function filesOf(store: StoreSync, value: unknown, name: string): StoreFiles {
 export async function runStoreAction(name: string, target: StoreTarget, args: Json): Promise<Json> {
   const store = STORES[target.store];
   if (name === STORE_ACTIONS.merge) return { ...merge(store, args as Partial<StoreMergeRequest>) };
+  if (name === STORE_ACTIONS.split) return { ...split(store, target.store, args as Partial<StoreSplitRequest>) };
+  if (name === STORE_ACTIONS.tidy) return { ...tidy(target, args as StoreTidyRequest) };
   return { ...applyStore(target, args as Partial<StoreApplyRequest>) };
 }
 
@@ -169,6 +173,24 @@ function merge(store: StoreSync, request: Partial<StoreMergeRequest>): StoreMerg
   const encoded: StoreFileMap = {};
   for (const [path, bytes] of files) encoded[path] = Buffer.from(bytes).toString('base64');
   return { files: encoded, merged, conflicts };
+}
+
+function split(store: StoreSync, kind: StoreTarget['store'], { site, files, room }: Partial<StoreSplitRequest>): StoreSplitResult {
+  if (!isRecord(site) || !isRecord(files)) throw invalid('site and files are objects of paths and base64 contents.');
+  if (!isRecord(room) || typeof room.bytes !== 'number') throw invalid('room is what one request may take: {bytes, memory}.');
+  const read = (from: Json) => new Map(Object.entries(from).map(([path, content]) => [pathIn(store, path), content === null ? null : bytesOf(content, path)] as const));
+  // A workbook is one log, which a site takes whole.
+  if (kind === 'workbook') return { requests: [Object.keys(files).map((path) => ({ path: pathIn(store, path) }))] };
+  return splitDoc(read(site), read(files), room);
+}
+
+/** Clears a doc out, when that is due. A site's own folder is left alone: its copies do it, and it hears of it. */
+function tidy({ store, root, doc, workspace, hosted }: StoreTarget, { now, drawings }: StoreTidyRequest): StoreTidyResult {
+  if (store !== 'doc' || hosted) return { drawings: 0, versions: 0, freed: 0 };
+  const at = now === undefined ? new Date() : new Date(now);
+  if (Number.isNaN(at.getTime())) throw invalid('now is a time, ISO.');
+  const options = { drawings: drawings !== false };
+  return doc ? doc.tidy(at, options) : DocStore.open(docDirOf(root), workspace ?? new WorkspaceDirectory(root), { lock: 'file' }).tidy(at, options);
 }
 
 /** The files a sync carries, as they are on disk: the ones the store checks, and `more`. */

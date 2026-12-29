@@ -150,8 +150,10 @@ export function visualOf(store: DocStore, id: string): DocVisual {
 }
 
 export function readVisual(store: DocStore, id: string, owner: boolean, editor: boolean, payload: Json): Json {
-  const active = visualOf(store, id);
-  const tab = typeof payload.tab === 'string' ? payload.tab : active.tab;
+  // An earlier version may show a drawing that is not in the doc any more.
+  const inVersion = payload.atRev !== undefined && typeof payload.tab === 'string';
+  const active = inVersion ? null : visualOf(store, id);
+  const tab = typeof payload.tab === 'string' ? payload.tab : active!.tab;
   const item = payload.atRev === undefined ? active : store.drawingAt(tab, Number(payload.atRev), id);
   if (!item) return { id, pub: 0, pending: true, visual: null };
   const { pub, code, visual, draft, proposal } = item;
@@ -475,11 +477,12 @@ export function restoredDrawings(items: Record<string, DocVisual>, tab: string, 
   const next = { ...items };
   for (const id of ids) {
     const item = Object.hasOwn(items, id) ? items[id] : undefined;
-    if (!item || !item.pub || item.tab !== tab) continue;
+    if (item && (!item.pub || item.tab !== tab)) continue;
     const old = publishedAt(snapshot, id, tab);
-    if (!old || old.code === item.code) continue;
+    if (!old || old.code === item?.code) continue;
     renderVisual(old.visual);
-    next[id] = { ...old, draft: item.draft, pub: item.pub + 1 };
+    // One that left the doc since, as nothing showed it, is there again.
+    next[id] = item ? { ...old, draft: item.draft, pub: item.pub + 1 } : { ...old, pub: old.pub + 1 };
   }
   return next;
 }

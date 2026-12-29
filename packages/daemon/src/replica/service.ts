@@ -161,6 +161,8 @@ const BY_ITSELF: ReadonlySet<SyncReason> = new Set(['opened', 'turn', 'closed', 
 const SLOTS = 4;
 /** Between two words on the same copy's status, ms. */
 const STATUS_MS = 250;
+/** How often a doc is asked to clear itself out; it keeps the day itself, over restarts too. */
+const TIDY_MS = 6 * 60 * MINUTE;
 /** Between two saves of when a person last changed the same path, ms. */
 const PEOPLE_SAVE_MS = 60_000;
 
@@ -195,6 +197,8 @@ interface Copy extends SyncedCopy {
   /** Someone else's artifact: when its site was last asked about it, and the answer a sync that starts now goes by. */
   askedAt: number;
   news: LinkManifest | undefined;
+  /** When it was last cleared out, 0: not yet, or not to the end. */
+  tidiedAt: number;
 }
 
 const message = (error: unknown): string => (error as Error)?.message ?? String(error);
@@ -324,7 +328,7 @@ export class ReplicaService implements Replicas, LocalCopies {
     if (!isLocalCopy(record)) return;
     const copy: Copy = {
       id, state: this.kept.read(id), etags: new FolderEtags(), watcher: null, arming: [], rescan: undefined, debounce: undefined, changed: [], seen: null, about: '',
-      quiet: undefined, soon: undefined, retry: undefined, attempt: 0, notTaken: false, halfSince: null, running: null, queued: null, error: null, lastSyncAt: null, went: undefined, askedAt: 0, news: undefined,
+      quiet: undefined, soon: undefined, retry: undefined, attempt: 0, notTaken: false, halfSince: null, running: null, queued: null, error: null, lastSyncAt: null, went: undefined, askedAt: 0, news: undefined, tidiedAt: 0,
     };
     this.copies.set(id, copy);
     // What a daemon stopped right after a sync left of the one before.
@@ -861,6 +865,7 @@ export class ReplicaService implements Replicas, LocalCopies {
         return (copy.went = this.site.ask(name, reason === 'opened' ? this.times.opened : this.times.share));
       },
       keepVersion: (record, paths, whose) => this.keepVersion(record, paths, whose),
+      tidy: (record) => this.tidy(copy, record),
       conflicted: (record, copy) => this.tellConflicts(record, copy),
       settled: (record) => void this.o.inbox.takeWhere(this.sessionOf(record), (item) => item.artifactId === record.id && isConflictNote(item.text ?? '', record.id)),
       step: async (name) => this.o.step?.(name),
@@ -868,6 +873,26 @@ export class ReplicaService implements Replicas, LocalCopies {
       siteName: (remote) => this.nameOf(remote),
       log: this.o.log,
     };
+  }
+
+  /**
+   * Has the doc's type server clear it out ({@link STORE_ACTIONS.tidy}), once a day; whether files a sync carries changed.
+   * It never keeps a sync from going on: what is not cleared out is sent as it is.
+   */
+  private async tidy(copy: Copy, record: Published): Promise<boolean> {
+    if (Date.now() - copy.tidiedAt < TIDY_MS) return false;
+    copy.tidiedAt = Date.now();
+    try {
+      const drawings = await this.hub.takesTidied(record.remote.name, this.times.hello);
+      const done = await this.o.stores.tidy(record, { drawings });
+      // Its time was over: the next sync goes on.
+      if (done.more) copy.tidiedAt = 0;
+      if (done.drawings || done.versions) this.o.log(`${artifactUrl(record.id)}: cleared out ${done.drawings} unused drawing(s) and ${done.versions} version(s), ${done.freed} bytes less`);
+      return done.drawings > 0;
+    } catch (error) {
+      if ((error as OpenArtifactsError).code !== 'unknown_action') this.o.log(`${artifactUrl(record.id)}: not cleared out: ${message(error)}`);
+      return false;
+    }
   }
 
   /** A version of `paths` as they are in the folder, in the artifact's own history: before, and after, the site's go in. */

@@ -374,7 +374,7 @@ describe('cloudflare: Link and remote MCP on the product Worker under wrangler d
     assert.ok(token.access_token, JSON.stringify(token));
     const bearer = { authorization: `Bearer ${token.access_token}` };
     const hello = await (await fetch(`${ctx.app}${LINK}hello`, { headers: bearer })).json();
-    assert.deepEqual(hello.limits, { maxBodyBytes: 32 * MiB, maxFileBytes: 16 * MiB });
+    assert.deepEqual(hello.limits, { maxBodyBytes: 32 * MiB, maxFileBytes: 16 * MiB, storeMemoryBytes: 80_000_000 });
     note('link.hello limits', hello.limits);
 
     const id = `art_${randomBytes(8).toString('hex')}`;

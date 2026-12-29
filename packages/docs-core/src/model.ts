@@ -663,6 +663,8 @@ export interface DiskDoc {
 
 function inlineToDisk(inline: Inline[]): DiskInline[] {
   const out: DiskInline[] = [];
+  /** Characters in the last run: counted as they come, since counting them anew for each makes a long paragraph take minutes. */
+  let count = 0;
   for (const item of inline) {
     if (isAtom(item)) {
       out.push({ id: item.id, atom: item.atom, ...(item.attrs ? { attrs: item.attrs } : {}), ...(item.marks ? { marks: item.marks } : {}), ...(item.suggest ? { suggest: item.suggest } : {}) });
@@ -672,11 +674,13 @@ function inlineToDisk(inline: Inline[]): DiskInline[] {
     if (last && 'text' in last) {
       const lastId = splitId(last.id);
       const id = splitId(item.id);
-      if (lastId && id && lastId.sess === id.sess && id.n === lastId.n + Array.from(last.text).length && sameMarks(last.marks, item.marks) && sameProposal(last.suggest, item.suggest)) {
+      if (lastId && id && lastId.sess === id.sess && id.n === lastId.n + count && sameMarks(last.marks, item.marks) && sameProposal(last.suggest, item.suggest)) {
         last.text += item.ch;
+        count += Array.from(item.ch).length;
         continue;
       }
     }
+    count = Array.from(item.ch).length;
     out.push({ id: item.id, text: item.ch, ...(item.marks ? { marks: item.marks } : {}), ...(item.suggest ? { suggest: item.suggest } : {}) });
   }
   return out;

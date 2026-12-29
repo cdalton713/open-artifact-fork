@@ -1300,6 +1300,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         stores: {
           merge: (record, request) => this.storeAction(record, STORE_ACTIONS.merge, request),
           apply: (record, request) => this.storeAction(record, STORE_ACTIONS.apply, request),
+          split: (record, request) => this.storeAction(record, STORE_ACTIONS.split, request),
+          tidy: (record, request) => this.storeAction(record, STORE_ACTIONS.tidy, request),
         },
         pull: {
           types: this.types,

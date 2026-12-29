@@ -32,7 +32,7 @@
  *   `fetch`, without a lookup, for the same reason.
  */
 
-import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, type LinkHello } from '@openartifactsai/protocol';
+import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, STORE_MEMORY_BYTES, type LinkHello } from '@openartifactsai/protocol';
 import { actionsOfType, isTypeName, TITLE_FROM, TYPES } from '@openartifactsai/type-server';
 import {
   httpError,
@@ -68,8 +68,9 @@ import type { RoomClient } from './room-calls.ts';
  * - `maxBodyBytes` 32 MiB: an import's zip or a `files` push's JSON is read whole by the Worker, sent to the
  *   artifact's object and parsed there again, each inside a 128 MB isolate. The same cap as an uploaded archive.
  * - `maxFileBytes` 16 MiB: one file, base64 in a `files` push (21.4 MiB), fits that body with room for others.
+ * - `storeMemoryBytes`: what the files of a doc in one push may take in that isolate (`store-memory.ts`).
  */
-export const CLOUDFLARE_LINK_LIMITS: LinkHello['limits'] = { maxBodyBytes: 32 * 1024 * 1024, maxFileBytes: 16 * 1024 * 1024 };
+export const CLOUDFLARE_LINK_LIMITS: LinkHello['limits'] = { maxBodyBytes: 32 * 1024 * 1024, maxFileBytes: 16 * 1024 * 1024, storeMemoryBytes: STORE_MEMORY_BYTES };
 /** The largest `/mcp` request body here: the core's 32 MiB (`MCP_MAX_BODY_BYTES`). */
 export const CLOUDFLARE_MCP_MAX_BODY_BYTES = 32 * 1024 * 1024;
 /**

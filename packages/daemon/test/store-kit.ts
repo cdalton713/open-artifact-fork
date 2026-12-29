@@ -6,13 +6,13 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { blockText, docFromDisk, type DocState } from '@openartifactsai/docs-core';
+import { type Block, blockText, docFromDisk, type DocState } from '@openartifactsai/docs-core';
 import { ownStorePath, serverWrittenPath } from '@openartifactsai/protocol';
 import { a1, engineOf, type Json, type JsonObject } from '@openartifactsai/sheets-core';
 import { sheetsEngine } from '@openartifactsai/wasm-sheets/node';
 import { runDocAction } from '../../type-server/src/docs/actions.ts';
 import { birth } from '../../type-server/src/docs/calls.ts';
-import { docDirOf } from '../../type-server/src/docs/store.ts';
+import { DocStore, docDirOf } from '../../type-server/src/docs/store.ts';
 import { readEdits, SHEET_DIR, SheetStore } from '../../type-server/src/sheets/store.ts';
 import type { FakeHost } from './fake-host.ts';
 import type { Computer } from './replica-rig.ts';
@@ -52,6 +52,28 @@ export const renameDoc = async (root: string, name: string): Promise<void> => {
   const { status, body } = await runDocAction('update', { call: { ref: { object: 'project', id: json(root, 'doc.json').id }, payload: { name } } } as never, { root, owner });
   assert.deepEqual([status, (body as { ok?: boolean }).ok], [200, true], JSON.stringify(body));
 };
+
+/** Changes the doc in the folder as its one writer. */
+export const inDoc = <T>(root: string, change: (store: DocStore) => T): T => {
+  const store = DocStore.open(docDirOf(root));
+  return store.exclusive(() => change(store));
+};
+export const PERSON = { by: 'human' as const, user: 'owner', sess: 'page' };
+const wordsIn = (store: DocStore, text: string): Block => {
+  const { sess, next } = store.cliSession();
+  store.cliSession().next += text.length + 1;
+  return { id: `${sess}.${next}`, type: 'paragraph', inline: Array.from(text).map((ch, n) => ({ id: `${sess}.${next + 1 + n}`, ch })) };
+};
+/** A tab with one paragraph; its id. */
+export const addTab = (root: string, name: string, text: string): string => inDoc(root, (store) => store.addTab(name, [wordsIn(store, text)]));
+/** A paragraph at the end of a tab. */
+export const writeTab = (root: string, tab: string, text: string): void =>
+  inDoc(root, (store) => {
+    const doc = structuredClone(store.doc(tab));
+    store.putDoc(tab, { ...doc, rev: doc.rev + 1, blocks: [...doc.blocks, wordsIn(store, text)] }, PERSON);
+  });
+/** The words of each paragraph of a tab. */
+export const wordsOf = (root: string, tab: string): string[] => inDoc(root, (store) => store.doc(tab).blocks.map(blockText));
 
 /** Runs `change` with the folder's workbook open, as an agent's command does. */
 export function inSheet<T>(root: string, change: (store: SheetStore) => T, title?: string): T {

@@ -1588,6 +1588,11 @@ export class LinkHub {
     return (await this.hello(name, maxAgeMs)).features?.stores === 1;
   }
 
+  /** Whether a doc of the site brings back a drawing that left its manifest as unused. */
+  async takesTidied(name: string, maxAgeMs: number): Promise<boolean> {
+    return (await this.hello(name, maxAgeMs)).features?.tidy === 1;
+  }
+
   /** Whether the site lets a computer keep a copy of an artifact someone else owns, asked again as {@link takesStores} is. */
   async sharesCopies(name: string, maxAgeMs: number): Promise<boolean> {
     return (await this.hello(name, maxAgeMs)).features?.shared === 1;

@@ -45,8 +45,8 @@ import { dirname, join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { acceptWebSocket, type WebSocketConnection } from '@openartifactsai/server-sdk/ws';
 import { zipBytes } from '@openartifactsai/server-sdk/zip';
-import type { LinkAgentState, CloudMember, GeneralAccess, LinkArtifact, LinkChanges, LinkEvent, LinkFile, LinkFilesRequest, LinkFilesResult, LinkWrite, LinkWriteResult, ShareGuest, ShareRole, ShareView } from '@openartifactsai/protocol';
-import { ownStorePath, serverWrittenPath, STORE_ACTIONS } from '@openartifactsai/protocol';
+import type { LinkAgentState, CloudMember, GeneralAccess, LinkArtifact, LinkChanges, LinkEvent, LinkFile, LinkFilesRequest, LinkFilesResult, LinkHello, LinkWrite, LinkWriteResult, ShareGuest, ShareRole, ShareView } from '@openartifactsai/protocol';
+import { docFileMemoryBefore, docFileMemoryRefused, ownStorePath, serverWrittenPath, STORE_ACTIONS, STORE_MEMORY_BYTES } from '@openartifactsai/protocol';
 import { isDeepStrictEqual } from 'node:util';
 import { runStoreAction } from '../../type-server/src/store-sync.ts';
 import { parseTitleFrom, TITLE_FROM, valueAtPointer } from '../../type-server/src/title.ts';
@@ -351,8 +351,12 @@ export class FakeHost {
   changesPage = 100;
   /** Artifacts taken off, by id, with the change that did it. */
   readonly removedAt = new Map<string, { change: number; title: string; owner?: FakePerson }>();
-  /** `hello.limits`. */
-  limits = { maxBodyBytes: 50 << 20, maxFileBytes: 20 << 20 };
+  /** `hello.limits`. With `storeMemoryBytes`, a doc that takes more in one request is refused as a Cloudflare site does. */
+  limits: LinkHello['limits'] = { maxBodyBytes: 50 << 20, maxFileBytes: 20 << 20 };
+  /** Refuses a doc as a Cloudflare site from before `limits.storeMemoryBytes` does, and says no limit. */
+  smallBefore = false;
+  /** Brings back a drawing that left a doc's manifest: `hello` says `features.tidy`. */
+  tidies = false;
   /** Every request but sign-ins, in order. */
   readonly requests: Array<{ method: string; route: string; id: string | null; computer: string }> = [];
   /** Runs before a request is answered (a change made on the site just then). */
@@ -712,7 +716,7 @@ export class FakeHost {
 
   /** `hello.features`. */
   private features(): Record<string, 1> {
-    const on = { agents: this.agents, eventSocket: this.eventSocket, pages: this.pages, requests: this.follows, share: this.share, folders: this.share && this.folders, sync: this.sync, stores: this.sync && this.stores, shared: this.sync && this.shared };
+    const on = { agents: this.agents, eventSocket: this.eventSocket, pages: this.pages, requests: this.follows, share: this.share, folders: this.share && this.folders, sync: this.sync, stores: this.sync && this.stores, tidy: this.sync && this.stores && this.tidies, shared: this.sync && this.shared };
     return Object.fromEntries(Object.entries(on).flatMap(([name, has]) => (has ? [[name, 1 as const]] : [])));
   }
 
@@ -1101,6 +1105,15 @@ export class FakeHost {
           return;
         }
         const inStore = store ? ask.writes.filter(({ path }) => serverWrittenPath(path)) : [];
+        const room = this.smallBefore ? STORE_MEMORY_BYTES : this.limits.storeMemoryBytes;
+        if (store === 'doc' && room !== undefined) {
+          const takes = inStore.flatMap(({ path, content }) => {
+            if (content === null) return [];
+            const file = { path, text: Buffer.from(content, 'base64').toString('utf8'), bytes: Buffer.byteLength(content, 'base64'), isNew: !artifact.files.has(path) };
+            return [(this.smallBefore ? docFileMemoryBefore : docFileMemoryRefused)(file)];
+          });
+          if (takes.reduce((sum, one) => sum + one, 0) > room) return fail(413, 'too_large', 'This doc is too large for this site: putting it in place takes more memory than the site has for one artifact.');
+        }
         if (store && inStore.length) {
           const files = inStore.map(({ path, content }) => ({ path, if_match: etagNow(path), content: role === 'owner' ? content : inTheirName(me, path, content, artifact.files.get(path)) }));
           const by = role === 'owner' ? { id: 'owner', name: 'Ada', agent: true as const } : { id: me.id, name: me.name };

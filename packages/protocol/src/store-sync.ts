@@ -12,6 +12,10 @@ export const STORE_ACTIONS = {
   merge: 'open-artifacts.store.merge',
   /** {@link StoreApplyRequest} → {@link StoreApplyResult}. */
   apply: 'open-artifacts.store.apply',
+  /** {@link StoreSplitRequest} → {@link StoreSplitResult}. Writes nothing. */
+  split: 'open-artifacts.store.split',
+  /** {@link StoreTidyRequest} → {@link StoreTidyResult}. Only ever in the folder of this computer. */
+  tidy: 'open-artifacts.store.tidy',
 } as const;
 
 /** Files by path (relative to the artifact, `doc/…` or `sheet/…`), as base64. */
@@ -78,3 +82,52 @@ export interface StoreApplyRequest {
  * that is no valid store is refused as a whole too, with HTTP 422 and why.
  */
 export type StoreApplyResult = { applied: true; files: { path: string; etag: string | null }[] } | { refused: { path: string; etag: string | null }[] };
+
+/**
+ * Parts a doc's changes into requests a site can take one after another, each of which leaves a whole doc there: one that
+ * opens, with every tab its manifest lists. A stop between two of them does no harm.
+ */
+export interface StoreSplitRequest {
+  /**
+   * What the site has now of the files that change, and its manifest, as base64; `null`: a file that is there, whose
+   * content is not at hand. A path that is not named is not there.
+   */
+  site: Record<string, string | null>;
+  /** The files the site is to have, as base64; `null` deletes one. */
+  files: Record<string, string | null>;
+  /** What one request may take. */
+  room: {
+    /** Bytes of the files. */
+    bytes: number;
+    /** Memory (`store-size.ts`). */
+    memory?: number;
+    /** The site is an older one, which counts by `docFileMemoryBefore`. */
+    before?: true;
+  };
+}
+
+export interface StoreSplitResult {
+  /** In the order they go. `content` is there for a file that is another one than `files` has: a manifest for the time between. */
+  requests: { path: string; content?: string }[][];
+  /** The first file that takes more than a request may by itself, by the name the person knows it by. */
+  over?: { path: string; label: string };
+}
+
+export interface StoreTidyRequest {
+  /** `false`: the doc's site cannot bring a drawing back that left the manifest (`LinkHello.features.tidy`), so all stay. */
+  drawings?: boolean;
+  /** Now, ISO (tests). */
+  now?: string;
+}
+
+/** What a tidy did; all zero when it was not due. */
+export interface StoreTidyResult {
+  /** Drawings no tab, deleted tab or suggestion has shown for a while, taken out of the manifest. */
+  drawings: number;
+  /** Versions that keep their drawings in one place now, instead of a copy each. */
+  versions: number;
+  /** Bytes the folder has less. */
+  freed: number;
+  /** Its time was over before the last version: another call goes on. */
+  more?: true;
+}

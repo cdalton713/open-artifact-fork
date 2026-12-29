@@ -5,7 +5,7 @@
  * 4. read its manifest and what it has that is not here; 5. join both sides in memory; 6. what cannot be joined is kept as
  * conflicts and the sync ends there, nothing sent and no file of the folder touched; 7. keep a version of the folder as
  * it is, when the site changed something; 8. send what the site lacks, in one request that goes through whole or not at
- * all; 9. write what the folder lacks, each file only while it is still the one that was joined; 10. keep what both sides
+ * all, or a doc that is too large for one in several ({@link sendParts}); 9. write what the folder lacks, each file only while it is still the one that was joined; 10. keep what both sides
  * have now: the contents, then the record, then the state.
  *
  * The files of a doc (`doc/`) and of a workbook (`sheet/`) are their type server's to write (`stores.ts`). It joins them in
@@ -26,7 +26,7 @@
  * - The site may stop in the middle of a request, with some of its files in place. Those files belong with the ones that
  *   are not: taken by themselves for changes of the site, a copy one of them is would be made a second time. So the join
  *   is done again from what the site had before, with the same answers, and gives the same files; those that are not
- *   there yet are sent.
+ *   there yet are sent. A doc that goes in several requests and stops between two of them is the same case.
  */
 
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -34,7 +34,9 @@ import { basename, dirname } from 'node:path';
 import {
   ANNOTATION_DIR,
   OpenArtifactsError,
+  STORE_MEMORY_BYTES,
   artifactUrl,
+  docFileMemory,
   parseTitleFrom,
   serverWrittenPath,
   titleInFile,
@@ -45,6 +47,7 @@ import {
   type LinkFilesResult,
   type LinkManifest,
   type LinkWrite,
+  type StoreSplitResult,
 } from '@openartifactsai/protocol';
 import { etagNow, etagOf, type FolderEtags } from '../link-files.ts';
 import type { LinkHub } from '../link.ts';
@@ -61,7 +64,7 @@ import { isLocalCopy, isSomeoneElses, mayEdit, ownerOf } from './mode.ts';
 import { commentsAsTheirs, messagesIn, type OnSite } from './own-comments.ts';
 import { FileParts, SHEET_LOG, fileOf, partOf } from './parts.ts';
 import type { Asked } from './site.ts';
-import { applyStore, hasServerStore, mergeStore, pathsOf, type CopyPaths, type StoreActions } from './stores.ts';
+import { applyStore, hasDoc, hasServerStore, mergeStore, pathsOf, splitStore, type CopyPaths, type StoreActions } from './stores.ts';
 import { whenFree, type CopyState, type KeptConflict, type ReplicaStore, type SendingFile } from './store.ts';
 import type { MergeConflict, MergeFiles, MergeOutput } from './types.ts';
 
@@ -86,17 +89,18 @@ const REFUSED = new Set([400, 413, 422, 423]);
 const noStores = (site: string): OpenArtifactsError =>
   new NotTaken('unsupported', `${site} does not take Docs and Sheets that are edited on a computer: it needs an update. The copy stays here with your changes, and they are sent once it does.`, { status: 400 });
 
-/** Why the site did not take a doc or a workbook, in words for the person. */
-async function notTaken(error: OpenArtifactsError, o: SyncOptions, record: Published): Promise<OpenArtifactsError> {
+/** Why the site did not take a doc or a workbook, in words for the person. `partly`: some requests of a large doc went through before. */
+async function notTaken(error: OpenArtifactsError, o: SyncOptions, record: Published, partly = false): Promise<OpenArtifactsError> {
   const site = o.siteName(record.remote);
   const what = record.type === 'sheets' ? 'workbook' : 'doc';
+  const rest = partly ? 'A part of your changes is there already, and the rest stays here.' : 'Nothing was sent, and your changes stay here.';
   switch (error.status) {
     case 422:
-      return new NotTaken('invalid_store', `${site} did not take the ${what}, as it would not be whole there: ${error.message} Nothing was sent, and your changes stay here.`, { status: 422 });
+      return new NotTaken('invalid_store', `${site} did not take the ${what}, as it would not be whole there: ${error.message} ${rest}`, { status: 422 });
     case 423:
       return new NotTaken('locked', `The ${what} is locked, so ${site} takes no changes to it. ${isSomeoneElses(record) ? `Only ${ownerOf(record)} can unlock it there; then sync again.` : 'Unlock it there or here, then sync again.'} Your changes stay here meanwhile.`, { status: 423 });
     case 413:
-      return new NotTaken('too_large', `The ${what} is larger than ${site} takes. Nothing was sent, and your changes stay here.`, { status: 413 });
+      return new NotTaken('too_large', `The ${what} is larger than ${site} takes. ${rest}`, { status: 413 });
   }
   // A site that was put back to an older version since it was asked.
   o.hub.forgetHello(record.remote.name);
@@ -150,6 +154,11 @@ export interface SyncOptions {
   conflicted: (record: ArtifactRecord, copy: SyncedCopy) => void;
   /** Nothing waits for a choice any more. */
   settled: (record: ArtifactRecord) => void;
+  /**
+   * Clears a doc of the person's out before it is sent, when that is due, so that what nobody uses is not sent each time;
+   * whether files a sync carries changed.
+   */
+  tidy: (record: Published) => Promise<boolean>;
   /** Called between two steps (tests stop the daemon there). */
   step: (name: string) => Promise<void>;
   closed: () => boolean;
@@ -276,6 +285,7 @@ export async function syncCopy(copy: SyncedCopy, o: SyncOptions, done: SyncDone)
       await o.hub.reportHeld(name);
       return;
     }
+    if (!others && !unfinished(state) && hasDoc(o.typeOf(record)) && (await o.tidy(record))) continue;
     const x: Exchange = { local, base: baseOf(remote, pathsOf(o.typeOf(record))), since, numbers: asked.numbers, ...(first && !first.same ? { first } : {}), ...(echo ? { echo } : {}), current, step, save };
     const ended = await exchange(copy, o, done, x);
     if (ended === 'folder') continue;
@@ -589,7 +599,7 @@ async function exchangeOnce(copy: SyncedCopy, o: SyncOptions, done: SyncDone, x:
   const taken = (paths: readonly string[]): void => {
     for (const path of paths) if (!done.merged.has(path)) done.sent.add(path);
   };
-  if (writes.length) await send(copy, o, { ...x, local: here }, { client, contents, next, site: there, before: site, writes, isStore, took, taken, ...(others ? { refused: (error, sent) => refusedTheirs(error, o, x, sent) } : {}) });
+  if (writes.length) await send(copy, o, { ...x, local: here }, { client, contents, next, site: there, before: site, writes, isStore, isDoc: hasDoc(type), took, taken, ...(others ? { refused: (error, sent) => refusedTheirs(error, o, x, sent) } : {}) });
   if (others) x.sentStore = new Set(writes.filter(isStore));
   const goal = joinedAbout.about;
   if (!others && goal.title !== siteTitle && !about.fromContent && goal.title !== state.titleRefused) {
@@ -1111,7 +1121,7 @@ async function send(
   copy: SyncedCopy,
   o: SyncOptions,
   { local, numbers, step, save, current }: Exchange,
-  s: { client: LinkClient; contents: Contents; next: Etags; site: Map<string, string>; before: Etags; writes: readonly string[]; isStore: (path: string) => boolean; took: (answer: LinkFilesResult) => void; taken: (paths: readonly string[]) => void; refused?: (error: OpenArtifactsError, sent: readonly string[]) => void },
+  s: { client: LinkClient; contents: Contents; next: Etags; site: Map<string, string>; before: Etags; writes: readonly string[]; isStore: (path: string) => boolean; isDoc: boolean; took: (answer: LinkFilesResult) => void; taken: (paths: readonly string[]) => void; refused?: (error: OpenArtifactsError, sent: readonly string[]) => void },
 ): Promise<void> {
   const { id, state } = copy;
   const { client, contents, next, site, before, writes } = s;
@@ -1180,13 +1190,14 @@ async function send(
   // that ended in the middle, and are there already: they are still of one piece with these.
   const touched = writes.filter((path) => !isBlob(path));
   const earlier = state.sending;
-  const remember = async (): Promise<void> => {
+  /** `between`: files the site has for the time between two requests, which the last one replaces. */
+  const remember = async (between: ReadonlyMap<string, string> = new Map()): Promise<void> => {
     const sending: CopyState['sending'] = {};
     for (const path of new Set([...Object.keys(earlier), ...touched])) {
       const etag = at(next, path);
       const inPlace = at(site, path) !== at(before, path);
       if (!touched.includes(path) && !inPlace) continue;
-      sending[path] = { local: at(local, path), site: at(before, path), sent: inPlace && at(site, path) !== etag ? [at(site, path), etag] : [etag] };
+      sending[path] = { local: at(local, path), site: at(before, path), sent: [...new Set([...(inPlace ? [at(site, path)] : []), ...(between.has(path) ? [between.get(path)!] : [])])].filter((one) => one !== etag).concat(etag) };
       for (const one of [at(local, path), at(before, path)]) if (one && !o.kept.has(id, one) && contents.known(one)) o.kept.put(id, contents.get(one), one);
     }
     await step('kept');
@@ -1195,37 +1206,118 @@ async function send(
     await step('sending');
   };
 
-  /** What a refusal is for the person. The site wrote nothing. */
+  /** Requests of a large doc that went through: what they sent is on the site, and the state goes on saying so. */
+  let landed = 0;
+  const forget = (): void => {
+    if (landed) return;
+    state.sending = earlier;
+    save();
+  };
+  /** What a refusal is for the person. The site wrote nothing of this request. */
   const refusal = async (error: unknown): Promise<never> => {
     const status = (error as OpenArtifactsError).status ?? 0;
     const stores = writes.some(s.isStore) && REFUSED.has(status);
     if (!stores && !(s.refused && status >= 400 && status < 500)) throw error;
-    state.sending = earlier;
-    save();
+    forget();
     s.refused?.(error as OpenArtifactsError, writes);
-    throw stores ? await notTaken(error as OpenArtifactsError, o, current()) : error;
+    throw stores ? await notTaken(error as OpenArtifactsError, o, current(), landed > 0) : error;
   };
   if (!numbers) {
     await remember();
     return sendEach([...writes.filter(isBlob), ...touched], 'answered');
   }
+  const blobs = writes.filter((path) => isBlob(path) && at(next, path));
   let rest = writes;
-  if (weigh(rest) > maxBody) {
-    const blobs = writes.filter((path) => isBlob(path) && at(next, path));
+  const sendBlobs = async (): Promise<void> => {
+    if (rest !== writes) return;
     await sendEach(blobs, 'blobs');
     rest = writes.filter((path) => !blobs.includes(path));
-    if (weigh(rest) > maxBody) throw tooLarge('Its changes are larger together');
+  };
+  /** One request, whole or not at all. `made`: contents that are not the files both sides end with. */
+  const together = async (paths: readonly string[], refused: (error: unknown) => Promise<never>, stepName: string, made: ReadonlyMap<string, string> = new Map()): Promise<void> => {
+    const answer = await client.writeFiles(id, paths.map((path) => ({ ...writeOf(path), ...(made.has(path) ? { content: made.get(path)! } : {}) })), true).catch(refused);
+    await step(stepName);
+    if (answer.refused || (answer.results ?? []).some((result) => 'conflict' in result && result.conflict)) {
+      // Nothing was written: nothing is on its way but what an earlier one left there.
+      forget();
+      throw new Moved('site');
+    }
+    s.took(answer);
+    s.taken(paths.filter((path) => !made.has(path)));
+    for (const { path, etag } of answer.results ?? []) set(site, path, etag);
+  };
+
+  // A doc may take more than one request can: by its bytes, or by the memory the site has to put it in place.
+  const inStore = writes.filter(s.isStore);
+  const memoryOf = (path: string): number => {
+    const etag = at(next, path);
+    if (!etag) return 0;
+    const bytes = contents.get(etag);
+    return docFileMemory({ path, text: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8'), bytes: bytes.byteLength, isNew: !at(site, path) });
+  };
+  const memory = limits?.storeMemoryBytes;
+  /** Its files in several requests, after each of which the site has a whole doc; null when it cannot be parted. */
+  const parted = async (room: { memory?: number; before?: true }): Promise<StoreSplitResult['requests'] | null> => {
+    const encoded = (bytes: Uint8Array): string => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+    const have: Record<string, string | null> = {};
+    for (const path of new Set([DOC_MANIFEST, ...inStore])) {
+      const etag = at(site, path);
+      if (!etag) continue;
+      const bytes = contents.last(etag) ?? (path === DOC_MANIFEST ? await contents.download(path, etag) : null);
+      have[path] = bytes && encoded(bytes);
+    }
+    const files = Object.fromEntries(inStore.map((path) => [path, at(next, path) ? encoded(contents.get(at(next, path)!)) : null]));
+    const bytes = Math.floor(((maxBody - ENVELOPE_BYTES - inStore.reduce((sum, path) => sum + weight(path) - Math.ceil(sizes.get(path)! / 3) * 4, 0)) * 3) / 4);
+    const split = await splitStore(o.stores, current(), { site: have, files, room: { bytes, ...room } });
+    if (!split) return null;
+    if (split.over) {
+      forget();
+      const on = o.siteName(current().remote);
+      const why = split.over.path === DOC_MANIFEST ? `The drawings of the doc are together larger than ${on} takes. Move some of them to another doc` : `The tab “${split.over.label}” is larger than ${on} takes. Part it into two tabs`;
+      throw new NotTaken('too_large', `${why}, then sync again. ${landed ? 'A part of your changes is there already, and the rest stays here.' : 'Nothing was sent, and your changes stay here.'}`, { status: 413 });
+    }
+    return split.requests;
+  };
+  const sendParts = async (requests: StoreSplitResult['requests']): Promise<void> => {
+    const last = writes.filter((path) => !s.isStore(path) && !blobs.includes(path));
+    if (weigh(last) > maxBody) throw tooLarge('Its other changes are larger together');
+    // What the words name first, and what is said about them last.
+    await sendBlobs();
+    const made = requests.map((request) => new Map(request.flatMap(({ path, content }) => (content === undefined ? [] : [[path, content] as const]))));
+    await remember(new Map(made.flatMap((one) => [...one].map(([path, content]) => [path, etagOf(Buffer.from(content, 'base64'))] as const))));
+    const all = last.length ? [...requests.map((request) => request.map(({ path }) => path)), last] : requests.map((request) => request.map(({ path }) => path));
+    o.log(`${artifactUrl(id)}: too large for one request to ${current().remote.name}, sent in ${all.length}`);
+    for (const [n, paths] of all.entries()) {
+      await together(paths, refusal, `part ${n + 1}`, made[n]);
+      landed++;
+    }
+  };
+
+  if (s.isDoc && inStore.length && memory !== undefined && inStore.reduce((sum, path) => sum + memoryOf(path), 0) > memory) {
+    const requests = await parted({ memory });
+    if (requests) return sendParts(requests);
+  }
+  if (weigh(rest) > maxBody) {
+    await sendBlobs();
+    if (weigh(rest) > maxBody) {
+      const requests = s.isDoc && inStore.length ? await parted(memory === undefined ? {} : { memory }) : null;
+      if (requests) return sendParts(requests);
+      throw tooLarge('Its changes are larger together');
+    }
     if (!rest.length) return;
   }
   await remember();
-  const answer = await client.writeFiles(id, rest.map(writeOf), true).catch(refusal);
-  await step('answered');
-  if (answer.refused || (answer.results ?? []).some((result) => 'conflict' in result && result.conflict)) {
-    // Nothing was written: nothing is on its way but what an earlier one left there.
-    state.sending = earlier;
-    save();
-    throw new Moved('site');
-  }
-  s.took(answer);
-  s.taken(rest);
+  let requests: StoreSplitResult['requests'] | null = null;
+  await together(rest, async (error) => {
+    // A site from before it said what it takes: Cloudflare's, which takes as much and counts otherwise.
+    if (s.isDoc && inStore.length && memory === undefined && (error as OpenArtifactsError).status === 413) requests = await parted({ memory: STORE_MEMORY_BYTES, before: true });
+    if (requests && requests.length > 1) throw new Parted();
+    return refusal(error);
+  }, 'answered').catch((error: unknown) => {
+    if (!(error instanceof Parted)) throw error;
+  });
+  if (requests) await sendParts(requests);
 }
+
+/** One request was too large, and the doc is to go in several. */
+class Parted extends Error {}

@@ -769,18 +769,33 @@ when its controller is released, another replaces it or the page reloads.
     change` means something is waiting there. Events (comments, requests to the agent) have one cursor per computer, so
     each computer with a copy gets them.
   - *Docs and Sheets* (`replica/stores.ts`): the daemon has neither the Docs model nor the Sheets engine and never writes
-    `doc/` or `sheet/`. It asks the artifact's own type server through two reserved actions (`STORE_ACTIONS`, protocol
+    `doc/` or `sheet/`. It asks the artifact's own type server through reserved actions (`STORE_ACTIONS`, protocol
     `store-sync.ts`). `open-artifacts.store.merge` joins the three versions and touches no file: a doc by the ids of its
     blocks and characters (`type-server/src/docs/merge.ts`), a workbook by its log of edits, from where the two logs part
     (`sheets/merge.ts`). `open-artifacts.store.apply` with `home: true` puts files in the folder as the store's one
     writer, only while each file has the hash the sync began with, and tells the open pages, so that nobody's next
     keystroke is refused; `refused` means that the folder moved on, and the sync starts over. It is the first write home,
     before the other files: a stop after it finds the store as the site has it (`state.coming`). A call may take 5
-    minutes, and bodies of these two up to 256 MiB. In the request to the site, store files go with the others in the one
+    minutes, and bodies of these actions up to 256 MiB. In the request to the site, store files go with the others in the one
     atomic `link.files`; there too the type server applies them. What the site cannot take (422 `invalid_store`, 423
     `locked`, 413 `too_large`) becomes the copy's error and waits for the longest retry or a change here. Files of one
     copy alone (`ownStorePath`: locks, command line sessions, a doc's versions) are never compared, sent or fetched. In
     `live` mode nothing of this runs: calls are forwarded to the site.
+  - *A large doc*: a Cloudflare object has 128 MB of memory, and refuses a doc that takes more than
+    `hello.limits.storeMemoryBytes` in one request. Both sides count with the protocol's `store-size.ts`. When the changes
+    take more, `open-artifacts.store.split` (`type-server/src/docs/split.ts`, pure) parts them into requests that go one
+    after another (`sendParts` in `replica/sync.ts`): new tabs and the contents of deleted ones, then the manifest, then
+    the tabs that changed. The site has a whole doc after each, also when the new manifest drops a drawing that a waiting
+    tab still shows: a manifest that has both goes first. Each request has the `if_match` of the one before, and
+    `state.sending` says from the start what may be there, so a stop or a change on the site between two of them is the
+    case of a request that landed in part. A site from before the limit was stated answers 413 to the whole, and gets the
+    parts by its older count (`docFileMemoryBefore`).
+  - *Clearing out*: before a doc is sent, at most once a day, `open-artifacts.store.tidy` clears it out
+    (`DocStore.tidy`, `docs/kept.ts`). A drawing that no tab and no deleted tab has shown for a week leaves the manifest,
+    which every change of a drawing sends whole. It is kept in `doc/history/.unused/` and is back as soon as a tab shows
+    it again: an undo, an earlier version, the other side's change. That needs `features.tidy` of the site. Versions name
+    their drawings by content (`doc/history/.drawings/<sha256>.json`) instead of holding a copy each; those from before are
+    written anew, a second's worth per sync, each checked to say the same. No version is taken out.
   - *Replica folder*: `<OPEN_ARTIFACTS_HOME>/replicas/<id>/` (700, files 600) keeps the contents both sides last agreed on
     (`base/<sha256>`) and the open conflicts and their answers (`state.json`). Unpublishing or deleting removes it.
     `replicas/counts.json` counts, for each site, the syncs with changes, the ones with changes on both sides and the ones

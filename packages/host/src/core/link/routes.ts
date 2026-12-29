@@ -77,9 +77,10 @@ export const LINK_REFUSED_ACTIONS: ReadonlySet<string> = new Set(['upload', 'rea
 
 /**
  * Actions only the site itself runs: it records its own writes in the version history, where nobody else names their
- * author, and puts a joined doc or workbook in place for a `files` request, which checks more and tells of it.
+ * author, and puts a joined doc or workbook in place for a `files` request, which checks more and tells of it. What else
+ * a sync asks a type server for is for the computer's own.
  */
-const SITE_ACTIONS: ReadonlySet<string> = new Set([HISTORY_ACTIONS.start, HISTORY_ACTIONS.record, STORE_ACTIONS.merge, STORE_ACTIONS.apply]);
+const SITE_ACTIONS: ReadonlySet<string> = new Set([HISTORY_ACTIONS.start, HISTORY_ACTIONS.record, ...Object.values(STORE_ACTIONS)]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const invalid = (message: string): Error => httpError('invalid_argument', message, { status: 400 });
@@ -242,6 +243,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         agents: 1,
         sync: 1,
         stores: 1,
+        tidy: 1,
         here: 1,
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),

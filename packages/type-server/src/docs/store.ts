@@ -8,6 +8,7 @@
  *   doc/.sessions.json   writing sessions and their id counters (the page predicts ids from them)
  *   doc/.people.json     display names of people who worked on the doc
  *   doc/history/<tab>/   the tab's versions: who wrote each (a person or the agent), when, and its content
+ *   doc/history/.*       what the versions share, and drawings nothing shows any more (kept.ts)
  *
  * The server holds one DocStore for as long as the artifact is open; without a server the CLI opens one per command.
  * Every write lands on disk before it is answered. Another process may write the folder while the server holds it (the
@@ -18,8 +19,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import type { StoreTidyResult } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { type DocVisual, drawingIds, keptDrawings, publishedAt, restoredDrawings } from './visuals.ts';
+import { DRAWINGS_DIR, joinDrawings, keptIn, partDrawings, SWEEP_EVERY_MS, TIDY_BUDGET_MS, TIDY_EVERY_MS, TIDY_FILE, type TidyNote, UNUSED_DIR, unusedDrawings } from './kept.ts';
 import { writeAtomic } from '../write-atomic.ts';
 import { takeWriteLock } from '../write-lock.ts';
 import {
@@ -657,7 +661,7 @@ export class DocStore {
     const recorded = recordWrite(this.history(tabId), before, beforeAt, doc, writer, new Date());
     const dir = this.historyDir(tabId);
     for (const [rev, state] of recorded.write)
-      this.writeTab(path.join(dir, `${rev}.json`), { ...docToDisk(state), ...keptDrawings(drawings, state.blocks) });
+      this.writeVersion(path.join(dir, `${rev}.json`), { ...docToDisk(state), ...keptDrawings(drawings, state.blocks) });
     for (const rev of recorded.remove) {
       const old = path.join(dir, `${rev}.json`);
       this.remember(old);
@@ -665,6 +669,7 @@ export class DocStore {
     }
     this.writeTab(path.join(dir, HISTORY_INDEX), recorded.index);
     this.histories.set(tabId, recorded.index);
+    this.bringBack(drawingIds(doc.blocks));
     this.writeTab(file, docToDisk(doc));
     this.docs.set(tabId, doc);
     this.revs.set(tabId, doc.rev);
@@ -691,10 +696,12 @@ export class DocStore {
       for (const { tabId, before, after } of changed) {
         const recorded = recordWrite(this.history(tabId), before, now.toISOString(), after, writer, now);
         const dir = this.historyDir(tabId);
-        for (const [rev, state] of recorded.write) writeJson(this.files.resolve(path.join(dir, `${rev}.json`), false), { ...docToDisk(state), ...keptDrawings(this.manifest.visuals, state.blocks) });
+        for (const [rev, state] of recorded.write) this.writeVersion(path.join(dir, `${rev}.json`), { ...docToDisk(state), ...keptDrawings(this.manifest.visuals, state.blocks) });
         for (const rev of recorded.remove) fs.rmSync(this.files.resolve(path.join(dir, `${rev}.json`), false), { force: true });
         writeJson(this.files.resolve(path.join(dir, HISTORY_INDEX), false), recorded.index);
       }
+      const manifest = files.get(MANIFEST_FILE);
+      if (manifest) this.setAside((JSON.parse(Buffer.from(manifest).toString('utf8')) as Manifest).visuals ?? {});
       const last = (name: string) => Number(name === MANIFEST_FILE);
       for (const [name, bytes] of [...files].sort(([a], [b]) => last(a) - last(b))) {
         const file = this.files.resolve(path.join(this.root, name), false);
@@ -726,9 +733,156 @@ export class DocStore {
   private savedVersion(tabId: string, rev: number): unknown {
     if (!Number.isSafeInteger(rev) || rev < 1 || !this.tabIds().includes(tabId)) return null;
     try {
-      return JSON.parse(fs.readFileSync(this.files.resolve(path.join(this.historyDir(tabId), `${rev}.json`)), 'utf8'));
+      return this.versionOf(fs.readFileSync(this.files.resolve(path.join(this.historyDir(tabId), `${rev}.json`)), 'utf8'));
     } catch {
       return null;
+    }
+  }
+
+  private inHistory(...names: string[]): string {
+    return path.join(this.root, HISTORY_DIR, ...names);
+  }
+
+  private versionOf(text: string): unknown {
+    return joinDrawings(JSON.parse(text), (kept) => {
+      try {
+        return fs.readFileSync(this.files.resolve(this.inHistory(DRAWINGS_DIR, `${kept}.json`)), 'utf8');
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /** Writes a version: its drawings go in the place all versions share, and it has no indentation, as nobody edits it. */
+  private writeVersion(file: string, value: Record<string, unknown>): void {
+    const { version, contents } = partDrawings(value);
+    for (const [kept, text] of contents) {
+      const content = this.files.resolve(this.inHistory(DRAWINGS_DIR, `${kept}.json`), false);
+      if (!fs.existsSync(content)) writeAtomic(content, text);
+    }
+    this.remember(file);
+    writeAtomic(this.files.resolve(file, false), JSON.stringify(version));
+  }
+
+  // ---- drawings nothing shows (kept.ts) ----
+
+  /** Keeps the drawings that `next` has no more. */
+  private setAside(next: Record<string, DocVisual>): void {
+    for (const [id, drawing] of Object.entries(this.manifest.visuals ?? {}))
+      if (!Object.hasOwn(next, id)) writeAtomic(this.files.resolve(this.inHistory(UNUSED_DIR, `${encodeURIComponent(id)}.json`), false), JSON.stringify(drawing));
+  }
+
+  /** A tab shows these drawings: those that were set aside are the doc's again. */
+  private bringBack(ids: ReadonlySet<string>): void {
+    for (const id of ids) {
+      if (Object.hasOwn(this.manifest.visuals ?? {}, id)) continue;
+      const kept = this.diskText(path.join(HISTORY_DIR, UNUSED_DIR, `${encodeURIComponent(id)}.json`));
+      if (kept) (this.manifest.visuals ??= {})[id] = JSON.parse(kept) as DocVisual;
+    }
+  }
+
+  /**
+   * Clears the doc out, once a day: drawings that nothing has shown for a week leave the manifest, which every sync sends
+   * whole, and are set aside; versions from before drawings were kept once are written anew, and say the same.
+   * `drawings: false` leaves the drawings where they are.
+   */
+  tidy(now: Date, { drawings = true, budgetMs = TIDY_BUDGET_MS }: { drawings?: boolean; budgetMs?: number } = {}): StoreTidyResult {
+    const file = path.join(HISTORY_DIR, TIDY_FILE);
+    const done: StoreTidyResult = { drawings: 0, versions: 0, freed: 0 };
+    const noteOf = (): TidyNote => {
+      try {
+        return (JSON.parse(this.diskText(file) ?? '{}') as TidyNote | null) ?? {};
+      } catch {
+        return {};
+      }
+    };
+    const isDue = (since: string | undefined, every: number): boolean => !since || !(now.getTime() - Date.parse(since) < every);
+    if (!isDue(noteOf().at, TIDY_EVERY_MS)) return done;
+    return this.exclusive(() => {
+      const note = noteOf();
+      if (drawings && !this.manifest.locked) done.drawings = this.tidyDrawings(note, now, done);
+      const until = Date.now() + budgetMs;
+      if (!note.versions && this.tidyVersions(until, done)) note.versions = true;
+      if (note.versions) {
+        if (note.swept && isDue(note.swept, SWEEP_EVERY_MS)) this.sweepDrawings(done);
+        if (isDue(note.swept, SWEEP_EVERY_MS)) note.swept = now.toISOString();
+        note.at = now.toISOString();
+      } else done.more = true;
+      writeAtomic(this.files.resolve(path.join(this.root, file), false), JSON.stringify(note));
+      return done;
+    });
+  }
+
+  private tidyDrawings(note: TidyNote, now: Date, done: { freed: number }): number {
+    const visuals = this.manifest.visuals ?? {};
+    const used = new Set<string>();
+    try {
+      for (const id of this.tabIds()) for (const drawing of drawingIds(this.doc(id).blocks)) used.add(drawing);
+      // A deleted tab can be brought back, here or on the site, and then shows its own.
+      for (const id of this.deletedIds()) for (const drawing of drawingIds(this.deletedSnapshot(id).blocks)) used.add(drawing);
+    } catch {
+      // A tab that does not read: nobody knows what it shows.
+      return 0;
+    }
+    const { gone, unused } = unusedDrawings(visuals, used, note.unused ?? {}, now);
+    note.unused = unused;
+    if (!gone.length) return 0;
+    const next = Object.fromEntries(Object.entries(visuals).filter(([id]) => !gone.includes(id)));
+    this.setAside(next);
+    for (const id of gone) done.freed += Buffer.byteLength(JSON.stringify(visuals[id]));
+    this.manifest.visuals = next;
+    this.touch();
+    return gone.length;
+  }
+
+  /** The versions of every tab, deleted ones too, as {@link writeVersion} has them; false when the time was over before the end. */
+  private tidyVersions(until: number, done: { versions: number; freed: number }): boolean {
+    for (const file of this.versionFiles()) {
+      const text = fs.readFileSync(this.files.resolve(file), 'utf8');
+      // It is one that this wrote: no line but the first.
+      if (!text.includes('\n')) continue;
+      if (Date.now() > until) return false;
+      let version: Record<string, unknown>;
+      try {
+        version = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      this.writeVersion(file, version);
+      const now = fs.readFileSync(this.files.resolve(file), 'utf8');
+      if (!isDeepStrictEqual(this.versionOf(now), version)) {
+        writeAtomic(this.files.resolve(file, false), text);
+        continue;
+      }
+      done.versions++;
+      done.freed += Buffer.byteLength(text) - Buffer.byteLength(now);
+    }
+    return true;
+  }
+
+  private versionFiles(): string[] {
+    const names = (dir: string): string[] => {
+      try {
+        return fs.readdirSync(this.files.resolve(dir));
+      } catch {
+        return [];
+      }
+    };
+    return names(this.inHistory()).filter((tab) => !tab.startsWith('.')).flatMap((tab) => names(this.inHistory(tab)).filter((name) => /^\d+\.json$/.test(name)).map((name) => this.inHistory(tab, name)));
+  }
+
+  /** Takes out the drawings that went with the versions that had them. */
+  private sweepDrawings(done: { freed: number }): void {
+    const kept = new Set(this.versionFiles().flatMap((file) => keptIn(fs.readFileSync(this.files.resolve(file), 'utf8'))));
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.files.resolve(this.inHistory(DRAWINGS_DIR)));
+    } catch {}
+    for (const name of names) {
+      if (!name.endsWith('.json') || kept.has(name.slice(0, -'.json'.length))) continue;
+      const file = this.files.resolve(this.inHistory(DRAWINGS_DIR, name), false);
+      done.freed += fs.statSync(file).size;
+      fs.rmSync(file, { force: true });
     }
   }
 
@@ -778,7 +932,7 @@ export class DocStore {
         }
       }
     }
-    const changed = restored && prior && Object.keys(prior).some(id => restored[id] !== prior[id]);
+    const changed = restored && prior && Object.keys(restored).some(id => restored[id] !== prior[id]);
     if (!changed && JSON.stringify(docToDisk(old).blocks) === JSON.stringify(docToDisk(now).blocks)) return { restored: false, rev: now.rev };
     const doc: DocState = { rev: now.rev + 1, blocks: structuredClone(old.blocks), ...(old.suggestions ? { suggestions: structuredClone(old.suggestions) } : {}) };
     if (changed) this.manifest.visuals = restored;

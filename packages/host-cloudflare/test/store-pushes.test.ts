@@ -218,7 +218,7 @@ describe('a joined store pushed to a Cloudflare site', { skip: POSIX_ROOM }, () 
     const { site, base } = await pair(host, DOC);
     const path = DOC.main(base);
     const disk = JSON.parse(textOf(base[path]!));
-    const large = b64(JSON.stringify({ ...disk, rev: disk.rev + 1, more: 'word '.repeat(120_000) }));
+    const large = b64(JSON.stringify({ ...disk, rev: disk.rev + 1, blocks: [...disk.blocks, { id: 'long', type: 'paragraph', inline: [{ id: 'long.1', text: 'word '.repeat(120_000) }] }] }));
     await untouched(site, async () => {
       const { status, body } = await push(site, writesFrom(base, { ...base, [path]: large }));
       assert.deepEqual([status, body.code], [413, 'too_large'], JSON.stringify(body));

@@ -48,11 +48,20 @@ describe('the memory a joined store takes', () => {
   });
 
   it('a doc is measured by the characters of the tabs that arrive, together', () => {
-    const tab = (id: string, text: string) => file(`doc/tabs/${id}.json`, JSON.stringify({ rev: 1, blocks: [text] }));
+    const tab = (id: string, text: string) => file(`doc/tabs/${id}.json`, JSON.stringify({ rev: 1, blocks: [{ id: 'b', type: 'paragraph', inline: [{ id: 's.1', text }] }] }));
     assert.equal(storeTooLarge([tab('a', 'word '.repeat(50_000))]), null);
     // Three bytes each: as many characters, and as much memory.
     assert.equal(storeTooLarge([tab('a', '\u5b57'.repeat(250_000))]), null);
     assert.match(storeTooLarge([tab('a', 'word '.repeat(50_000)), tab('b', 'word '.repeat(50_000))])!, /doc is too large/);
     assert.equal(storeTooLarge([{ path: 'doc/tabs/a.json', if_match: 'x', content: null }, file('doc/doc.json', '{}')]), null);
+  });
+
+  it('a tab counts by its words, not by the blocks and the spaces around them', () => {
+    const cells = Array.from({ length: 3000 }, (_, n) => ({ id: `c${n}`, type: 'table_cell', children: [{ id: `p${n}`, type: 'paragraph', inline: [{ id: `s.${n * 10}`, text: 'a cell' }] }] }));
+    const table = file('doc/tabs/a.json', JSON.stringify({ rev: 1, blocks: [{ id: 't', type: 'table', children: [{ id: 'r', type: 'table_row', children: cells }] }] }, null, 2));
+    assert.ok(size(table) > 900_000, String(size(table)));
+    assert.equal(storeTooLarge([table, { ...table, path: 'doc/tabs/b.json' }, { ...table, path: 'doc/tabs/c.json' }]), null);
+    // One that does not read counts whole, and is left to the type server to refuse.
+    assert.match(storeTooLarge([file('doc/tabs/a.json', 'x'.repeat(600_000))])!, /doc is too large/);
   });
 });

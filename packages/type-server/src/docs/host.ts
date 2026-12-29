@@ -237,6 +237,13 @@ export class DocHost {
     if (write) this.announce({ project: true, tabs: write.tabs, enums: write.enums }, { by: 'agent', touched: touchedBlocks(write.before, this.store, write.tabs) });
   }
 
+  /** Clears the doc out ({@link DocStore.tidy}): the pages hear of drawings that left it. */
+  tidy(now: Date, options?: Parameters<DocStore['tidy']>[1]): ReturnType<DocStore['tidy']> {
+    const done = this.store.tidy(now, options);
+    if (done.drawings) this.announce({ project: true }, { by: 'agent' });
+    return done;
+  }
+
   /** Looks for another process's writes now (cheaply: it takes the lock only when the doc's files changed). */
   notice(): void {
     try {

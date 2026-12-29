@@ -5,18 +5,14 @@
  * what a push takes is estimated from the files themselves first, and one that takes too much is refused.
  *
  * What a workbook takes follows its cells and not its bytes: 1 MB of log is 4,000 edits of one cell each or 100,000
- * cells written at once. The numbers here were measured on the engine and in workerd, and lean to the high side.
+ * cells written at once. The numbers here were measured on the engine and in workerd, and lean to the high side. What a
+ * doc takes is the protocol's `store-size.ts`, as the computer that sends it counts the same way.
  */
 import { Buffer } from 'node:buffer';
-import type { LinkWrite } from '@openartifactsai/protocol';
+import { docFileMemoryRefused, type LinkWrite, STORE_MEMORY_BYTES } from '@openartifactsai/protocol';
 
-/** What one push may take. */
-export const STORE_MEMORY_BYTES = 80_000_000;
-
-/** A byte of a file: its text in the request, decoded and parsed. */
+/** A byte of a workbook's file: its text in the request, decoded and parsed. */
 const PER_BYTE = 10;
-/** A character of a tab as it is stored: a doc in memory is a list of characters, held as it was and as it becomes. */
-const PER_TAB_CHARACTER = 160;
 const PER_OPERATION = 1400;
 const PER_CELL = 450;
 const PER_FORMULA = 1400;
@@ -24,7 +20,6 @@ const PER_FORMATTED_CELL = 450;
 const PER_ROW = 120;
 
 const EDITS = 'sheet/edits.jsonl';
-const TAB = /^doc\/tabs\/[^/]+\.json$/;
 
 type Json = Record<string, unknown>;
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -78,13 +73,15 @@ function logMemory(log: Buffer): number {
 /** Why the files of a doc or a workbook that a computer joined take more memory than there is, or null. */
 export function storeTooLarge(writes: readonly LinkWrite[]): string | null {
   const held = writes.filter((write): write is LinkWrite & { content: string } => write.content !== null);
-  let memory = held.reduce((sum, { content }) => sum + Buffer.byteLength(content, 'base64') * PER_BYTE, 0);
-  for (const { path, content } of held) {
-    if (memory > STORE_MEMORY_BYTES) break;
-    if (path === EDITS) memory += logMemory(Buffer.from(content, 'base64'));
-    else if (TAB.test(path)) memory += Buffer.from(content, 'base64').toString('utf8').length * PER_TAB_CHARACTER;
+  const isWorkbook = held.some(({ path }) => path === EDITS);
+  let memory = 0;
+  for (const { path, content, if_match } of held) {
+    const bytes = Buffer.byteLength(content, 'base64');
+    // What is past it by its bytes alone is not decoded.
+    if (memory + bytes * PER_BYTE > STORE_MEMORY_BYTES) memory = Infinity;
+    else if (isWorkbook) memory += bytes * PER_BYTE + (path === EDITS ? logMemory(Buffer.from(content, 'base64')) : 0);
+    else memory += docFileMemoryRefused({ path, text: Buffer.from(content, 'base64').toString('utf8'), bytes, isNew: !if_match });
+    if (memory > STORE_MEMORY_BYTES) return `This ${isWorkbook ? 'workbook' : 'doc'} is too large for this site: putting it in place takes more memory than the site has for one artifact.`;
   }
-  if (memory <= STORE_MEMORY_BYTES) return null;
-  const what = held.some(({ path }) => path === EDITS) ? 'workbook' : 'doc';
-  return `This ${what} is too large for this site: putting it in place takes more memory than the site has for one artifact.`;
+  return null;
 }
