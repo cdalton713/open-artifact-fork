@@ -397,6 +397,27 @@ describe('install as app (the packaged app)', { skip: process.platform === 'win3
     await stopArtifactApp(one);
   });
 
+  it('the daemon is killed while the desktop app and an artifact\'s app are open: one daemon starts, for both', T, async () => {
+    await needDesktop();
+    const one = await startArtifactApp(docId);
+    const ready = async () => assert.ok(await until(async () => (await one.info()).status === 'ready', 30_000), js(await one.info()));
+    await ready();
+    const starts = () => readFileSync(join(profile.oaHome, 'logs', 'daemon.log'), 'utf8').match(/ listening at /g)?.length ?? 0;
+    for (let round = 0; round < 3; round++) {
+      const before = starts();
+      const from = one.lines.length;
+      const { pid } = daemonState(profile)!;
+      process.kill(pid, 'SIGKILL');
+      assert.ok(await until(() => one.lines.slice(from).some((l) => /connection connected/.test(l)), 30_000), one.lines.slice(from).join('\n'));
+      await ready();
+      assert.ok(await until(() => daemonState(profile)?.pid !== pid, 5_000));
+      // Time for a second one to show itself.
+      await new Promise((done) => setTimeout(done, 1_000));
+      assert.equal(starts() - before, 1, readFileSync(join(profile.oaHome, 'logs', 'daemon.log'), 'utf8'));
+    }
+    await stopArtifactApp(one);
+  });
+
   it('its menu, "All artifacts" to the desktop app, the question about unsaved work, the desktop app\'s look and language', T, async () => {
     await stopDesktop();
     // The desktop app's settings (a guarded run keeps them in the home): dark, Chinese.

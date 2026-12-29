@@ -10,13 +10,13 @@
 
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { appendFileSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, writeSync, closeSync, type Dirent, type FSWatcher } from 'node:fs';
+import { appendFileSync, copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, type Dirent, type FSWatcher } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { userInfo } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { WorkspaceDirectory, readSharingState } from '@openartifactsai/protocol/workspace-files';
-import { staleLockReason } from './daemon-lock.ts';
+import { holdsLock, lockHolder, takeLock } from './daemon-lock.ts';
 import { Readable, type Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -1813,18 +1813,10 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     ensureDir(openArtifactsHome());
     // One daemon per OPEN_ARTIFACTS_HOME: the lock holds this process's pid.
     const lock = files.lock();
-    try {
-      const fd = openSync(lock, 'wx', 0o600);
-      writeSync(fd, String(process.pid));
-      closeSync(fd);
-    } catch {
-      const other = Number(readFileSync(lock, 'utf8'));
-      // A live process with that id is not enough: the id may now belong to another program (see `daemon-lock.ts`).
-      const stale = await staleLockReason(other, lock, files.daemon());
-      if (stale === null) throw new OpenArtifactsError('conflict', `Another open-artifacts daemon (pid ${other}) runs for ${openArtifactsHome()}.`);
-      writeFileSync(lock, String(process.pid), { mode: 0o600 });
-      if (other !== process.pid) this.log(`took over the lock left by pid ${other}: ${stale}`);
-    }
+    const taken = await takeLock(lock, files.daemon());
+    const conflict = (pid: number): Error => new OpenArtifactsError('conflict', `Another open-artifacts daemon (pid ${pid}) runs for ${openArtifactsHome()}.`);
+    if (taken.heldBy !== null) throw conflict(taken.heldBy);
+    if (taken.left && taken.left.pid !== process.pid) this.log(`took over the lock left by pid ${taken.left.pid}: ${taken.left.reason}`);
     let port = this.wantPort;
     for (let i = 0; ; i++) {
       try {
@@ -1832,11 +1824,15 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE' || i >= 20 || port === 0) {
-          rmSync(lock, { force: true });
+          if (holdsLock(lock)) rmSync(lock, { force: true });
           throw error;
         }
         port += 1;
       }
+    }
+    if (!holdsLock(lock)) {
+      this.server.close();
+      throw conflict(lockHolder(lock) ?? 0);
     }
     this.hosts = new Set([`127.0.0.1:${this.port}`, `localhost:${this.port}`, `[::1]:${this.port}`]);
     const state: DaemonState = { url: this.origin, port: this.port, pid: process.pid, token: this.token, version: VERSION, startedAt: new Date().toISOString(), ...((host) => (host ? { host: host.digest } : {}))(embeddingHost()), ...((types) => (types ? { types } : {}))(packagedTypes()) };

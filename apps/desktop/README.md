@@ -816,8 +816,9 @@ npm run test:electron # builds, then runs Electron tests sequentially
   name, manifest, record, distinct inodes and shared APFS content IDs for over 75% of the bytes in the template); two
   artifacts of one title; a cold start with no `node` and no daemon (the daemon runs the desktop app's executable, an
   edit is saved and the desktop app shows it); the daemon ending while something is not saved, or is written meanwhile
-  (the same page, connected again, no Reload); one instance, and side by side with the desktop app; an agent's open
-  never shown in it; a broken manifest, a removed record, an artifact removed from the library. Its apps are started
+  (the same page, connected again, no Reload); the daemon killed while the desktop app is open too (one starts, for
+  both); one instance, and side by side with the desktop app; an agent's open never shown in it; a broken manifest, a
+  removed record, an artifact removed from the library. Its apps are started
   only through `launchArtifactApp` (their executable, `--test-mode`, a port other than 4800), and the preferences
   macOS keeps for them are forgotten after the run (`defaults delete` of their exact bundle ids clears the keys; macOS
   still leaves an empty `<bundle id>.plist` in the account's `~/Library/Preferences`, which a test never removes).

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'node:test';
 import type { DaemonState } from '@openartifactsai/protocol';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
@@ -92,3 +95,83 @@ test('a lock long past any start, with no daemon.json of its process, is taken o
   await start();
   assert.equal(readFileSync(files.lock(), 'utf8'), String(process.pid));
 });
+
+test('a lock just made, whose process id is not written yet, is not taken for one left behind', async () => {
+  const other = await otherProcess();
+  mkdirSync(TEST_HOME, { recursive: true });
+  writeFileSync(files.lock(), '');
+  const starting = assert.rejects(start(), /Another open-artifacts daemon \(pid \d+\) runs/);
+  await pause(300);
+  writeFileSync(files.lock(), String(other.pid));
+  await starting;
+  assert.equal(readFileSync(files.lock(), 'utf8'), String(other.pid));
+});
+
+test('a lock that stays empty was left behind', async () => {
+  mkdirSync(TEST_HOME, { recursive: true });
+  writeFileSync(files.lock(), '');
+  await start();
+  assert.equal(readFileSync(files.lock(), 'utf8'), String(process.pid));
+});
+
+/**
+ * Starts a daemon in each of `count` processes of its own, all at the same moment, on this test's home. Answers what
+ * each said: the pid of one that listens, or why it does not.
+ */
+async function startTogether(count: number): Promise<Array<{ pid?: number; refused?: string }>> {
+  const go = join(TEST_HOME, `go-${Date.now()}`);
+  const script = `
+    const { existsSync } = await import('node:fs');
+    const { startDaemon } = await import(${JSON.stringify(new URL('../src/daemon.ts', import.meta.url).href)});
+    console.log('here');
+    while (!existsSync(${JSON.stringify(go)})) await new Promise((done) => setImmediate(done));
+    await startDaemon({ port: 0 }).then(() => console.log(JSON.stringify({ pid: process.pid })), (error) => { console.log(JSON.stringify({ refused: String(error.message) })); process.exit(0); });
+  `;
+  const starters = Array.from({ length: count }, () => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: ['ignore', 'pipe', 'inherit'] });
+    others.push(child);
+    const lines: string[] = [];
+    let rest = '';
+    let wake = (): void => {};
+    child.stdout!.on('data', (chunk) => {
+      const parts = (rest + String(chunk)).split('\n');
+      rest = parts.pop()!;
+      lines.push(...parts);
+      wake();
+    });
+    child.once('exit', () => wake());
+    return async (at: number): Promise<string> => {
+      while (lines.length <= at && child.exitCode === null) await new Promise<void>((resolve) => (wake = resolve));
+      return lines[at] ?? '{"refused":"it ended without a word"}';
+    };
+  });
+  for (const said of starters) assert.equal(await said(0), 'here');
+  writeFileSync(go, '');
+  try {
+    return await Promise.all(starters.map(async (said) => JSON.parse(await said(1)) as { pid?: number; refused?: string }));
+  } finally {
+    rmSync(go, { force: true });
+  }
+}
+
+for (const [what, prepare] of [
+  ['no lock', () => {}],
+  ['the lock of a daemon that was killed', () => leftBehind(2 ** 30, 1)],
+] as const) {
+  test(`of several daemons started at the same moment, one runs (${what})`, async () => {
+    for (let round = 0; round < 3; round++) {
+      mkdirSync(TEST_HOME, { recursive: true });
+      prepare();
+      const said = await startTogether(6);
+      const running = said.flatMap((one) => one.pid ?? []);
+      assert.equal(running.length, 1, JSON.stringify(said));
+      for (const { refused } of said) if (refused) assert.match(refused, /Another open-artifacts daemon \(pid \d+\) runs/);
+      assert.equal(readFileSync(files.lock(), 'utf8'), String(running[0]));
+      assert.equal((JSON.parse(readFileSync(files.daemon(), 'utf8')) as DaemonState).pid, running[0]);
+      const gone = others.splice(0).map((child) => child.exitCode !== null || new Promise((resolve) => (child.once('exit', resolve), child.kill('SIGKILL'))));
+      await Promise.all(gone);
+      rmSync(files.lock(), { force: true });
+      rmSync(files.daemon(), { force: true });
+    }
+  });
+}

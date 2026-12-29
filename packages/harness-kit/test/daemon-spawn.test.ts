@@ -132,6 +132,22 @@ describe('ensureDaemon with the host starting the process (spawn)', () => {
     );
   });
 
+  it('a process that ends because another app starts a daemon at the same moment: that daemon is waited for', async () => {
+    const at = home();
+    shared(at, '9.0.0', broken);
+    shared(at, '8.0.0', fakeDaemon('eight', '8.0.0'));
+    const seen: DaemonStart[] = [];
+    // The other app's daemon: it holds the lock, and listens a second later.
+    const slow = join(at, 'slow.mjs');
+    writeFileSync(slow, fakeDaemon('theirs', '9.0.0').replace('server.listen(', 'await new Promise((done) => setTimeout(done, 1000));\nserver.listen('));
+    const theirs = spawn(process.execPath, [slow], { env: cleanEnv(at), stdio: 'ignore' });
+    children.push(theirs);
+    writeFileSync(join(at, 'daemon.lock'), String(theirs.pid));
+    const state = (await ensureDaemon({ env: cleanEnv(at), home: at, timeoutMs: 10_000, spawn: hostSpawn(seen) })) as unknown as { which: string };
+    assert.equal(state.which, 'theirs');
+    assert.equal(seen.length, 1, 'no other runtime is tried');
+  });
+
   it('a start that returns nothing is waited for until the daemon answers', async () => {
     const at = home();
     shared(at, '9.0.0', fakeDaemon('shared', '9.0.0'));

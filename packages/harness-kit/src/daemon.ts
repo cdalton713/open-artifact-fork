@@ -9,7 +9,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { OpenArtifactsError, PROTOCOL_MAX, PROTOCOL_MIN, hostBuiltins, type DaemonHealth, type DaemonState, type ProtocolRange } from '@openartifactsai/protocol';
@@ -398,8 +398,9 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
         exited = true;
         break;
       }
-      // It ended without a daemon (a broken runtime): the next one; one that lost a race to another starter is found above.
-      if (exited) break;
+      // It ended without a daemon: a broken runtime (the next one), or another app's daemon starts at this moment, which
+      // is found above once it listens.
+      if (exited && !othersStart(home)) break;
     }
     if (!exited) break;
   }
@@ -414,6 +415,20 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   if (problem) throw new OpenArtifactsError('invalid_host', `The open-artifacts daemon did not start: ${problem}`);
   const why = thrown.length ? ` The host's start failed: ${thrown.join('; ')}.` : '';
   throw new OpenArtifactsError('daemon_failed', `The open-artifacts daemon did not start; see ${logFile}.${why}`);
+}
+
+/**
+ * Whether a daemon started by somebody else is on its way: a live process took the home's lock within the last minute
+ * (what the daemon itself allows a start, `LOCK_START_MS`). The daemon this process started has ended when this is asked.
+ */
+function othersStart(home: string | undefined): boolean {
+  const lock = join(openArtifactsHome(home), 'daemon.lock');
+  try {
+    const pid = Number(readFileSync(lock, 'utf8'));
+    return Number.isInteger(pid) && pid > 0 && Date.now() - statSync(lock).mtimeMs < 60_000 && alive(pid);
+  } catch {
+    return false;
+  }
 }
 
 /** A line in `<home>/logs/daemon.out`, where the daemon's start goes; nothing when it cannot be written. */

@@ -1311,6 +1311,13 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - (h) The command line still hands over what waits to a session that has run no hook, and to `comments` `read`, once.
 - (i) So does an MCP tool call of the session: `ShowArtifact` has it in `content` and in `structuredContent`, which Claude Code gives its model alone.
 
+**Several apps start the daemon at the same moment** (`daemon-start.test.mjs`, no browser)
+
+- Five processes of the built command line run `daemon ensure` at once on one temporary `OPEN_ARTIFACTS_HOME`, as apps do once the daemon they share is gone. Every app starts a daemon process, and each of these waits right before it writes the lock until all five are there (a small script loaded into it). Every app is told of the same daemon, `daemon.lock` names it, `daemon.log` has one start, and the other four end.
+- (a) On a new home.
+- (b) After the daemon was killed outright, with its lock and `daemon.json` left behind; three times over.
+- The lock alone, with daemons started in the same millisecond, and the kit's wait have tests in `npm test` (`packages/daemon/test/daemon-lock.test.ts`, `packages/harness-kit/test/daemon-spawn.test.ts`); the desktop app beside an artifact's app is in Desktop's `test/packaged/installed-apps.test.ts`.
+
 **Quitting DSH** (`dsh-quit.test.mjs`, no browser)
 
 - The built DSH plugin (`plugins/dsh/lib`, `vendor/`) runs in a process standing in for DSH (`lib/dsh-app.mjs`), in a temporary `OPEN_ARTIFACTS_HOME`. It starts the daemon from the vendored runtime and opens a data dashboard through its own `Artifact` tool, so a Data type server runs too. Skipped when the plugin is not built.

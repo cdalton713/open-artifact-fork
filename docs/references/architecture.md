@@ -1952,6 +1952,11 @@ when its controller is released, another replaces it or the page reloads.
   `HarnessClient.halt` keeps that harness from starting it again (no reconnect; a call that would connect fails with
   `disconnected`; the state is `stopped`) until `daemon.start()`, `daemon.restart()` or `ready()`; its answer lists the
   other connections (`harnesses` adapters) because their kits, with `autoStart`, start the daemon again.
+- **One daemon per home**: apps that shared a daemon each start another once it is gone. `takeLock` (`daemon-lock.ts`)
+  makes `daemon.lock` with the process id already in it (a hard link of a file of its own), and a lock left behind is
+  renamed away by the one process that still finds it as it was judged, so one of them gets it. A daemon that finds
+  the lock is not its own once it listens stops before it writes `daemon.json`. The kit's `ensureDaemon`, whose process
+  ended for that, waits while a live process holds a lock less than a minute old, instead of trying the next runtime.
 - **Ending with an app**: `ensureDaemon({ endWithApp })` puts the caller's pid in the started daemon's environment
   (`OPEN_ARTIFACTS_APP_PID`; an inherited value is dropped otherwise, and a runtime switch passes it on). The daemon
   looks for that process twice a second (`whenProcessGone`, `packages/server-sdk/src/child.ts`) and closes itself once
