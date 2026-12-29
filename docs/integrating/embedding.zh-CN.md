@@ -115,7 +115,7 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 
 | `embedArtifact` 的回调 | Shell 消息 | 你要做的 |
 | --- | --- | --- |
-| `onReady(info)` | `shell_ready` | 用 `goto` 发送你保存的位置；`info` 含 `artifact`、`id`、`title`、`type`、`version`、`protocol` |
+| `onReady(info)` | `shell_ready` | 用你保存的位置调用 `goto`；`info` 含 `artifact`、`id`、`title`、`type`、`version`、`protocol` |
 | `onNewSession({ prompt, artifact })` | `new_session` | 用这个提示新建会话（或放进输入框） |
 | `onOpenSession({ session, harness, artifact })` | `open_session` | 显示拥有该作品的会话（没有时 `session` 为 `null`） |
 | `onCommentSent({ text })` | `comment_summon` | 可以显示会话；评论本身会以唤醒的形式到达 |
@@ -160,6 +160,12 @@ view.webContents.loadURL(withLanguage(embedUrl, app.getLocale()));
 `home: true` 表示你的应用有可以回去的首页（它的作品库）：Shell 顶栏的标题左边多一个首页按钮，它调用 `onClose`（离开会丢失工作时先问人），右边不再有关闭按钮。有 `toolbar: true` 时它被忽略。
 
 `onOpenBrowser(url)` 表示你的应用在电脑的浏览器里打开页面，你的视图自己不开标签页：标题菜单用“在浏览器中打开”（Open in browser）代替“在新标签页打开”（Open in new tab），选它就把 Shell 的地址交给你，带着页面显示的位置，不带视图票据。不管是否已声明你都会收到：它只带着你框入的地址，以及 `onPlace` 本来就告诉你的位置。
+
+## 什么时候调用 `goto`
+
+`goto(hash)` 随时可以调用，包括刚调用完 `embedArtifact` 时和 `onReady` 里，也就是框架里的编辑器还在加载时：位置会先存着，
+作品能跳过去时再显示。多次调用以最后一次为准。`onPlace` 可能先报告作品打开时所在的位置，再报告你要的位置，所以在到达之前
+不要覆盖你保存的位置。0.40.3 及更早的 Shell 会丢掉编辑器就绪前发的 `goto`；面对这样的运行时，在第一次 `onPlace` 时再发一次。
 
 ## 数据看板的位置与嵌入
 

@@ -157,6 +157,9 @@ itself). A turn works on an artifact once it calls an artifact tool on it or mak
 its other artifacts stay as they are, and the turn's end forgets them all. Set it back to `idle` when the turn ends,
 also when it fails or is stopped, or those pages keep saying so.
 
+`skill.get` `form`: `full` (the default) is the whole skill; `entry` is a short one that has the agent call `quickstart`
+for the rest, for an agent that has the tools ([commands and the skill](../integrating.md#commands-and-the-skill)).
+
 `skill.get` `opens` picks the skill's "show it" step: `host` (your app shows the page by itself), `agent-browser` (the
 agent opens `view_url` in its own browser panel), `system` (the computer's browser), `link` (the agent gives the person
 `view_url`). Left out, the daemon uses `host` when your caps (from `hello` or the profile) have `open`, else a general

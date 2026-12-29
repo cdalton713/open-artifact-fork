@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { compareVersions, runtimeInfo } from '@openartifactsai/harness-kit';
+import { PLUGIN_SWITCH, compareVersions, runtimeInfo } from '@openartifactsai/harness-kit';
 import { makeRuntime, sri, startRegistry, tarball, type FakeEntry, type FakeRegistry } from '../../../packages/daemon/test/runtime-fixtures.ts';
 import { LAUNCHER_PROTOCOLS, RUNTIME_PATH_COMMAND, RUNTIME_VERSION, childEnv, downloadRuntime, findRuntime, main, registriesFor } from '../src/launch.ts';
 
@@ -267,4 +267,17 @@ test('child environment: variables pointing into another runtime folder are drop
   assert.equal(out.OPEN_ARTIFACTS_HARNESS, 'doubao');
   assert.equal(out.OPEN_ARTIFACTS_PLUGIN_DIR, home);
   assert.equal(found.chosen?.dir, chosen);
+});
+
+test('with the plugin off in this session it runs and downloads nothing, whether or not a runtime is here', async () => {
+  for (const here of [false, true]) {
+    const { home, env } = task({ [PLUGIN_SWITCH]: 'off', OPEN_ARTIFACTS_REGISTRY: 'http://127.0.0.1:9/' });
+    if (here) sharedRuntime(home, NEWEST);
+    const options = { env, skillDir: tempDir('skill'), say: () => assert.fail('nothing to say') };
+    assert.equal(await main(['hook', 'SessionStart'], options), 0);
+    assert.equal(await main(['watch'], options), 0);
+    let out = '';
+    assert.equal(await main(['artifact', '{"action":"list"}'], { ...options, out: (text) => (out += text) }), 1);
+    assert.equal((JSON.parse(out) as { error: { code: string } }).error.code, 'plugin_off');
+  }
 });

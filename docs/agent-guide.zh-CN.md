@@ -89,6 +89,9 @@ skill 版本的最新运行时；一个都没有时，第一次运行会下载�
 从插件或 skill 自己的文件夹里运行的命令，不把那里当工作区（`OPEN_ARTIFACTS_PLUGIN_DIR`、`PLUGIN_ROOT`、`CLAUDE_PLUGIN_ROOT`
 等变量指的就是这些文件夹）：做出来的作品会放进用户的 Open Artifacts 文件夹。请在你工作的文件夹里运行命令。
 
+返回 `plugin_off`，说明你所在的应用在这个会话里关掉了这个插件（`OPEN_ARTIFACTS_PLUGIN=off`），因为它有自己做作品的办法：
+请用那个应用给你的工具，不要去找另一份命令行。
+
 > **重要：** 在 Open Artifacts daemon/宿主管理下运行时，**切勿**直接调用单个类型目录里的 `artifact-types/<type>/scripts/cli.mjs open | serve | share | wait | stop`。页面服务、打开方式与唤醒路由均由 daemon 统一接管。
 
 ## 3. 标准创建流程

@@ -765,6 +765,11 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A script added before the Shell's own keeps that thread busy for 2.5 s on the page's first `cap_want`, before the Shell reads it: longer than the editor waits for its first grant (1.5 s). The sheet shows, and the editor's frame made no `_api/` request of its own, so it went through the Shell. A wait counted as one timer fell back to the page's own server here. A local type server answers that too; a page with no server of its own behind it cannot (a Sheet then says "Open this Sheet in the host.").
 - A Shell that reads no `cap_want` at all, as one that brokers nothing: the sheet shows, and the editor's frame reads its own `_api/session`.
 
+**A place asked for while the artifact loads** (`early-goto.test.mjs`, Chrome only)
+
+- A real daemon, started in the test's own process from source in a temporary home, with one sample artifact of each type but `design-system`, each shown by a page of an app on another origin through `harness-kit`'s `embedArtifact`.
+- The app asks for a place the artifact does not open at (a slide, a tab, a sheet, a page of a canvas or a board, a moment, a card, a heading), once in `onReady` and once right after `embedArtifact`: every type opens there. Before, no type did: the editor in the frame was still loading and never heard it.
+
 **The language an editor opens in** (`shell-language.test.mjs`, Chrome only)
 
 - A real daemon, started in the test's own process from source in a temporary home, with a design and a whiteboard.

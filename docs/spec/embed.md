@@ -30,7 +30,7 @@ artifact as `open-artifact://artifact/<id>`.
 | Message | Fields | |
 | --- | --- | --- |
 | `host_hello` | `caps` (`sessions?`, `toolbar?`, `artifacts?`, `message?`, `switcher?`, `home?`, `browser?`), `agentName?`, `harness?`, `protocol?`, `theme?` (`scheme`, `accent?`), `destinations?` (`id`, `label`; at most 8), `library?` (`harness?`, `workspace?`), `sidebar?` (`true` shown, `false` hidden), `language?` (a BCP 47 tag; what is none is left out) | the answer to `shell_hello` or `home_hello`; send it again when the theme changes (a theme without `accent` takes back the accent an earlier one set), your sidebar opens or closes, or the person switches your app's language |
-| `goto` | `hash` | show this place; the Shell answers with `place` |
+| `goto` | `hash` | show this place; the Shell answers with `place`. One sent while the artifact is still loading is kept and followed once it can be (the last one wins; Shells up to 0.40.3 lose it) |
 
 `caps.sessions`: you can start and open sessions. `caps.toolbar`: you draw your own toolbar, so the Shell hides its
 close button. `caps.message` (the home page only, with `artifacts`): the page is shown beside a conversation, and you

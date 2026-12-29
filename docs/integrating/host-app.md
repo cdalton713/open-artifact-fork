@@ -217,6 +217,37 @@ Elsewhere our texts send people to the home page or a terminal. In your home the
 follow "in": `places: { templates: 'the Templates page of My App' }` becomes "The person can install it in the Templates
 page of My App." For a place you do not name, the agent is told that your app does not offer it.
 
+## When you run another agent app
+
+Your app may start Claude Code, Codex, Pi or another agent app as its agent, and the person may have that app's own Open
+Artifacts plugin installed. Its tools would stand beside yours and put artifacts in the person's library instead of your
+home. Start the agent with **`OPEN_ARTIFACTS_PLUGIN=off`** in its environment: the plugin then stays out of that session.
+Nothing is written down, and the person's own sessions have the plugin as before.
+
+```js
+import { PLUGIN_SWITCH } from '@openartifactsai/harness-kit';
+
+spawn('pi', args, { env: { ...process.env, [PLUGIN_SWITCH]: 'off' } });
+```
+
+With it off, the plugin's MCP server answers with no tools, its hooks and watcher say nothing, a plugin that runs inside
+its app registers nothing, and none of them starts a daemon. The plugin's skill can still be in the agent's list; the
+commands it gives are refused with `plugin_off` and a sentence that says to use your tools.
+
+| Agent app | The switch |
+| --- | --- |
+| Claude Code, Copilot CLI, Cursor, Grok Build | Reaches the plugin's MCP server from the environment you start the app with |
+| Pi, Oh My Pi, OpenCode, Hermes, ZCode, DeepSeek Harness | The plugin runs inside the app and reads the app's own environment. A gateway or server of that app that was already running keeps what it was started with |
+| MiniMax Code | Its tools go; its hooks do not get the variable, so a waiting comment can still be shown |
+| Codex | **Does not reach its MCP server**, which Codex starts with a short list of variables. Turn the plugin off with Codex's own settings for that run (`-c`) |
+| Antigravity, Devin, Kimi Work, Trae, WorkBuddy | Whether the app passes its environment on is not documented, and was not tried |
+
+- An agent the agent starts inherits the switch, as it should: it is still your session.
+- It leaves alone your own connection (`createHarness`, `open-artifacts harness --stdio`) and a runtime you carry. If you
+  give the agent our MCP server yourself (`open-artifacts mcp`), set `OPEN_ARTIFACTS_PLUGIN=on` in that server's own `env`.
+- A skill the person installed by itself, without a plugin, and an `open-artifacts` on the `PATH` still work.
+- Plugins older than the switch do not know it. Say in your agent's instructions which tools are yours as well.
+
 ## Not in JavaScript
 
 Write `<home>/host.json` yourself before you start the daemon, with the same fields and two more:

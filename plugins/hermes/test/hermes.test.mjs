@@ -67,6 +67,25 @@ print(json.dumps({"harness": a.bridge.harness, "hello": a.bridge._hello}))
     assert.equal(hello.kit.version, version);
   });
 
+  it('registers nothing in a session where the plugin is off (OPEN_ARTIFACTS_PLUGIN=off)', { skip: skip ?? false }, () => {
+    const registered = (value) => {
+      const run = spawnSync('python3', ['-c', `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__init__.py", submodule_search_locations=[sys.argv[1]])
+m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
+class Adapter:
+    def __init__(self, ctx, env=None): print("adapter")
+m.Adapter = Adapter
+m._load_schemas = lambda adapter: sys.exit(0)
+m.register(object())
+`, plugin], { encoding: 'utf8', env: { ...process.env, OPEN_ARTIFACTS_PLUGIN: value, PYTHONDONTWRITEBYTECODE: '1' } });
+      assert.equal(run.status, 0, run.stderr);
+      return run.stdout.trim();
+    };
+    assert.equal(registered('off'), '');
+    assert.equal(registered(''), 'adapter');
+  });
+
   it('reads the names from before 0.23: OPEN_ARTIFACT_* variables, and its old data folder while there is no new one', { skip: skip ?? false }, () => {
     const hermesHome = mkdtempSync(join(tmpdir(), 'oa-hermes-legacy-'));
     try {

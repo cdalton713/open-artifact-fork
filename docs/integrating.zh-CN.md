@@ -355,6 +355,7 @@ const oa = await createHarness({
 人通过输入命令来要一个作品。默认是 `/open-artifacts <类型或模板> <要做什么>`；你的应用可以用自己的命令名，写在 `commands`（`createHarness({ commands: ['artifact'] })`）或 profile 里。
 
 - `installSkill({ dir, agentName, tools, opens })` 写出按你的 harness 渲染的 skill，和 `skill install` 一样，并在运行时更新改变它之后重写。见 [`examples/harness-node/skill.mjs`](../examples/harness-node/skill.mjs)。
+- `form` 决定 Agent 动手前要读多少。`full`（默认）是整份 skill，带全部内置类型时约 37,000 个字符。`entry` 约 3,000 个字符：只讲你的 Agent 怎样调用工具，并让它去调用 `quickstart`；步骤由 `quickstart` 的结果带来，之后只会读到它要做的那一种类型的说明。**你的 Agent 有工具时**（`tools: "mcp"` 或 `"native"`），用 `form: "entry"`，并把 `skill.prompt` 放进它的系统提示词：这段短文字讲什么时候该做作品、产出放在哪里、怎样处理评论。Agent 只有命令行时仍用 `full`。`form` 可以传给 `renderSkill`、`installSkill`、`localSkill`、`keepSkillInstalled` 或 `skill.get`；命令行上是 `skill render --form entry`。
 - `opens` 说明页面怎样到达人面前，因此决定 skill 里“展示给人”那一步怎么写。`installSkill`、`renderSkill`、`localSkill` 和 `keepSkillInstalled` 都接受它：
 
   | `opens` | skill 告诉 Agent | 适用于 |

@@ -5,6 +5,7 @@
  * Node.js for each command.
  */
 
+import { PLUGIN_SWITCH, pluginOff } from '@openartifactsai/harness-kit';
 import { adoptLegacyEnv } from '@openartifactsai/harness-kit/legacy';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -24,6 +25,7 @@ import { extractHookReply } from '../hook-reply.ts';
 import { previewBridgeReply, uiHeaders } from '../mcp.ts';
 import { relaySamplingStream, samplingOf } from '../models/mcp-sampling.ts';
 import { files, isNoProjectFolder, openArtifactsHome } from '../paths.ts';
+import { pluginOffRefusal, servePluginOff } from '../plugin-off.ts';
 import { remoteRemovedText, remoteStatusText } from '../remote-status.ts';
 import type { CloudStatus, RemoteStatus } from '../link.ts';
 import { CONFIG_KEYS, configList } from '../config.ts';
@@ -573,6 +575,7 @@ function wakeNotice(url: string, title: string): string {
  * an app that quits does not always stop its monitor (on Windows a child outlives its parent).
  */
 async function watch(): Promise<void> {
+  if (pluginOff()) return;
   if (argv.includes('--rewake')) return rewake();
   process.stdout.on('error', () => process.exit(0));
   exitWithHolders();
@@ -602,6 +605,8 @@ async function watch(): Promise<void> {
  * folder when the request identifies it or exactly one session matches.
  */
 async function mcpBridge(): Promise<void> {
+  // Off in this session: no tools, and no daemon for them (plugin-off.ts).
+  if (pluginOff()) return servePluginOff({ version: pkg.version }).then(() => process.exit(0));
   const harness = flag('harness', process.env.OPEN_ARTIFACTS_HARNESS ?? 'mcp');
   const previewOnly = process.env.OPEN_ARTIFACTS_MCP_PREVIEW_ONLY === '1';
   const channel = argv.includes('--channel') || process.env.OPEN_ARTIFACTS_CHANNEL === '1';
@@ -904,7 +909,9 @@ async function rewake(): Promise<void> {
 /** A harness hook: registers the session and hands it what waited. */
 async function hook(event: string | undefined): Promise<void> {
   if (!event) die('hook <event>');
+  // Read also when the plugin is off here: an app writes its input whether or not the hook wants it.
   const input = hookInput();
+  if (pluginOff()) return;
   const harness = flag('harness', process.env.OPEN_ARTIFACTS_HARNESS ?? 'mcp');
   // The harness's hook format (its profile's `hookDialect`, see hook-dialects.ts): event names, input and answer.
   const dialect = hookDialectOf(harnessProfile(harness));
@@ -973,6 +980,8 @@ async function chatgpt(): Promise<void> {
 async function daemon(sub: string | undefined): Promise<void> {
   switch (sub) {
     case 'run': {
+      // The daemon serves every app on this computer, and starts agents of its own: one session's switch is not theirs.
+      delete process.env[PLUGIN_SWITCH];
       const { startDaemon } = await import('../daemon.ts');
       const port = flag('port');
       // The signal handlers are in place before the daemon writes `daemon.json`: a signal that comes while it starts
@@ -1627,6 +1636,12 @@ async function ownerAccess(action = 'status'): Promise<void> {
       version: pkg.version,
       say: (text) => void writeErr(`${text}\n`),
     });
+  }
+  const refused = pluginOff() ? pluginOffRefusal(command, process.env) : null;
+  if (refused) {
+    out(refused);
+    ctx.setExitCode(1);
+    return;
   }
   switch (command) {
     case 'daemon':

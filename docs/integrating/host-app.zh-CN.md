@@ -157,6 +157,31 @@ Agent 可能需要一个还没安装的模板：用户点了名，或者它最�
 
 在别处，我们的文字会让用户去首页或终端。在你的主目录里不会。`places` 里的地点写成能接在英文 “in” 后面的词：`places: { templates: 'the Templates page of My App' }` 会变成 “The person can install it in the Templates page of My App.”。没写的地点，Agent 会被告知你的应用不提供。
 
+## 你的应用运行别的 Agent 应用时
+
+你的应用可能会启动 Claude Code、Codex、Pi 或别的 Agent 应用来当自己的 Agent，而用户可能给那个应用装了它自己的 Open Artifacts 插件。插件的工具会和你的工具并排出现，做出的作品会进用户自己的作品库，而不是你的主目录。启动 Agent 时在环境变量里加上 **`OPEN_ARTIFACTS_PLUGIN=off`**，插件就不参与这个会话。什么都不会写到磁盘上，用户自己的会话里插件照常。
+
+```js
+import { PLUGIN_SWITCH } from '@openartifactsai/harness-kit';
+
+spawn('pi', args, { env: { ...process.env, [PLUGIN_SWITCH]: 'off' } });
+```
+
+关掉后，插件的 MCP 服务器会正常应答，但一个工具也不给；它的 hook 和监听命令什么都不说；在应用内部运行的插件什么都不注册；它们都不会启动 daemon。插件的 skill 可能还在 Agent 的列表里，它给出的命令会被拒绝，错误码是 `plugin_off`，并说明应该用你的工具。
+
+| Agent 应用 | 这个开关 |
+| --- | --- |
+| Claude Code、Copilot CLI、Cursor、Grok Build | 写在启动应用的环境变量里，就能传到插件的 MCP 服务器 |
+| Pi、Oh My Pi、OpenCode、Hermes、ZCode、DeepSeek Harness | 插件在应用内部运行，读的是应用自己的环境变量。这个应用早已在运行的网关或服务，仍是启动时的设置 |
+| MiniMax Code | 工具会消失；它的 hook 拿不到这个变量，所以还在等的评论仍可能显示 |
+| Codex | **到不了它的 MCP 服务器**：Codex 启动它时只给很少几个变量。请用 Codex 自己的设置（`-c`）在这次运行里关掉插件 |
+| Antigravity、Devin、Kimi Work、Trae、WorkBuddy | 应用会不会把环境变量传下去没有文档，也没有试过 |
+
+- Agent 再启动的 Agent 会继承这个开关，这是应该的：那仍然是你的会话。
+- 它不影响你自己的连接（`createHarness`、`open-artifacts harness --stdio`），也不影响你附带的运行时。如果你自己把我们的 MCP 服务器（`open-artifacts mcp`）给了 Agent，在那个服务器自己的 `env` 里写 `OPEN_ARTIFACTS_PLUGIN=on`。
+- 用户单独安装的 skill（不带插件）和 `PATH` 上的 `open-artifacts` 仍然可用。
+- 比这个开关更早的插件不认识它。所以也要在 Agent 的说明里写清楚哪些是你的工具。
+
 ## 不用 JavaScript 时
 
 启动 daemon 之前自己写好 `<home>/host.json`，字段一样，再加两个：

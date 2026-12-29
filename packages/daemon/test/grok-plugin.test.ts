@@ -53,7 +53,7 @@ test('the plugin is a Grok plugin folder, and its MCP server is the profile\'s',
   assert.deepEqual(server.args, profile.mcp?.args);
   assert.deepEqual(server.args, [SCRIPT, 'mcp', '--harness', 'grok']);
   // Grok starts the server with only the variables the file names: a remote is passed on by name, empty when unset.
-  for (const name of ['OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_NAME', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_PUBLISH', 'OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP']) {
+  for (const name of ['OPEN_ARTIFACTS_PLUGIN', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_NAME', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_PUBLISH', 'OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP']) {
     assert.equal(server.env[name], `\${${name}:-}`, name);
   }
   assert.equal(profile.hookDialect, 'grok');

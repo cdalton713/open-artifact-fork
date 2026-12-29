@@ -152,7 +152,7 @@ all of this (`OriginAllowlist`: `follow(oa)`, `allows(url)`, `trust(origin)`).
 
 | Callback of `embedArtifact` | Shell message | Do |
 | --- | --- | --- |
-| `onReady(info)` | `shell_ready` | send `goto` with the place you kept; `info` has `artifact`, `id`, `title`, `type`, `version`, `protocol` |
+| `onReady(info)` | `shell_ready` | call `goto` with the place you kept; `info` has `artifact`, `id`, `title`, `type`, `version`, `protocol` |
 | `onNewSession({ prompt, artifact })` | `new_session` | start a session with that prompt (or put it in the input) |
 | `onOpenSession({ session, harness, artifact })` | `open_session` | show the session that owns the artifact (`session` is `null` when none does) |
 | `onCommentSent({ text })` | `comment_summon` | optionally show the session; the comment itself arrives as a wake |
@@ -225,6 +225,14 @@ ignored with `toolbar: true`.
 title menu offers "Open in browser" in place of "Open in new tab", and choosing it hands you the Shell's address with
 the place it shows, without the view ticket. You get it declared or not: it carries only the address you framed and
 the place `onPlace` already tells you.
+
+## When to call `goto`
+
+Call `goto(hash)` whenever you like, also right after `embedArtifact` or in `onReady`, while the editor in the frame is
+still loading: the place is kept, and shown once the artifact can go there. The last one you ask for wins. `onPlace` may
+first report where the artifact opened, then the place you asked for, so do not overwrite the place you kept until it
+arrives. A Shell of 0.40.3 or earlier loses a `goto` sent before its editor is ready; for such a runtime, send it again
+on the first `onPlace`.
 
 ## Dashboard places and embeds
 

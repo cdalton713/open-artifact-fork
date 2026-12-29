@@ -117,6 +117,32 @@ describe('embedArtifact in a frame', () => {
     assert.equal(win.listeners.size, 0);
   });
 
+  it('keeps a place asked for before the Shell took the host, and sends the last one once it did', async () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const order: string[] = [];
+    const view = embedArtifact(frame, { url: `${SHELL}/a/art_aaaaaaaaaa`, window: win, onReady: () => order.push(`ready after ${frame.sent.length}`) });
+    const gotos = (): unknown[] => frame.sent.filter((s) => s.message.openArtifacts === 'goto').map((s) => s.message.hash);
+    view.goto('#1');
+    view.goto('#2');
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.deepEqual(gotos(), []);
+    win.dispatch({ openArtifacts: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
+    assert.deepEqual(gotos(), ['#2']);
+    assert.deepEqual(order, ['ready after 2']);
+    // The Shell said ready again (a new theme): nothing is left to send.
+    win.dispatch({ openArtifacts: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
+    view.goto('#3');
+    assert.deepEqual(gotos(), ['#2', '#3']);
+    // The Shell loaded again: it hears nothing until it takes the host anew.
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    view.goto('#4');
+    assert.deepEqual(gotos(), ['#2', '#3']);
+    win.dispatch({ openArtifacts: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
+    assert.deepEqual(gotos(), ['#2', '#3', '#4']);
+    view.destroy();
+  });
+
   it('tells the host\'s sidebar in its hello, again when it opens or closes, and hears the page\'s ask', () => {
     const win = new FakeWindow();
     const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);

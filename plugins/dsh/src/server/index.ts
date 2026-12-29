@@ -33,7 +33,7 @@
  * them to a message), the person's selection on the page as context (`context`; no hook before a message is sent) and
  * `agent.wrote` (no event carries the paths DSH's own file tools wrote).
  */
-import { adoptLegacyEnv, createHarness, localSkill, renderSkill, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
+import { adoptLegacyEnv, createHarness, localSkill, pluginOff, renderSkill, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
 import { AGENT_PROMPT, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type WakeDeliverParams } from '@openartifactsai/protocol';
 import {
   service,
@@ -162,6 +162,8 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
   const log = (level: 'warn' | 'info', message: string) => ctx.logger?.[level]?.(`open-artifacts: ${message}`);
   const agentName = config.agentName ?? 'Agent';
   const hostOpens = deps.hostOpens ?? new HostOpens();
+  // Off in this session (`OPEN_ARTIFACTS_PLUGIN=off`): an app that runs DSH brings Open Artifacts itself.
+  if (pluginOff()) return { harness: () => Promise.reject(new Error('The Open Artifacts plugin is off in this session (OPEN_ARTIFACTS_PLUGIN).')), hostOpens };
 
   /**
    * The session's working folder, where the daemon puts new artifacts: what the built-in tools use, else the session

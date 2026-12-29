@@ -88,7 +88,19 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
 const callTool = (pi: ReturnType<typeof fakePi>, name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
   pi.tools.get(name)!.execute('call-1', args, signal, undefined, pi.ctx);
 
+/** A host that fails on any use. */
+const untouched = (): never => new Proxy({}, { get: (_target, name) => assert.fail(`the plugin used ${String(name)}`) }) as never;
+
 describe('pi-open-artifacts', () => {
+  it('does nothing in a session where the plugin is off (OPEN_ARTIFACTS_PLUGIN=off)', () => {
+    process.env.OPEN_ARTIFACTS_PLUGIN = 'off';
+    try {
+      openArtifacts({ runtime: null })(untouched());
+    } finally {
+      delete process.env.OPEN_ARTIFACTS_PLUGIN;
+    }
+  });
+
   it('registers the three tools with the daemon’s schemas, and the command, before any daemon', () => {
     const pi = fakePi(tmpdir());
     openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-pi-home-')), runtime: null })(pi.api);
