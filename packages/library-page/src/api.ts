@@ -23,6 +23,10 @@ export interface PageApi {
    * (the `artifacts.duplicate` route). Without it a card's menu has no Duplicate.
    */
   duplicate?(id: string): Promise<PageArtifact>;
+  /**
+   * Hands over a picture of the artifact's page, taken at `version` (its `updatedAt`) once the artifact was drawn.
+   * Answers the version of the thumbnail that stands, which is an earlier one when it had one; null for none.
+   */
   saveThumbnail(id: string, version: string, jpeg: Uint8Array): Promise<string | null>;
   /** The thumbnail's address, for an `<img>`; `dark`: the one its page names for the dark scheme. */
   thumbnailUrl(id: string, version: string, scheme?: 'dark'): string;

@@ -60,7 +60,7 @@ export interface LibraryResponses {
   'artifacts.import': ArtifactView & { notes?: string[] };
   'artifacts.relocate': ArtifactView;
   'artifacts.preview': { page_url?: string };
-  'artifacts.thumbnail': { thumbnail?: string };
+  'artifacts.thumbnail': { thumbnail?: string | null };
   harnesses: HarnessesResponse;
   'types.servers': TypeServersResponse;
   'types.restart': TypeServerRestartResult;
@@ -633,8 +633,8 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       return typeof out?.page_url === 'string' ? out.page_url : null;
     },
     async saveThumbnail(id: string, version: string, jpeg: Uint8Array<ArrayBuffer>) {
-      const out = await call(LIBRARY_ROUTES.thumbnail, { method: 'POST', query: { id, v: version }, body: jpeg, contentType: 'image/jpeg' });
-      return typeof out?.thumbnail === 'string' ? out.thumbnail : version || null;
+      const out = await call(LIBRARY_ROUTES.thumbnail, { method: 'POST', query: { id, v: version, drawn: '1' }, body: jpeg, contentType: 'image/jpeg' });
+      return out?.thumbnail ?? null;
     },
     /** The saved thumbnail, as the daemon answers it (a Response). */
     thumbnail(id: string, version: string) {

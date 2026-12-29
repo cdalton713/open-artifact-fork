@@ -92,8 +92,9 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   filter and layout buttons on the Your artifacts heading, and its type tiles in two groups: types that start blank and open in their editor
   (`BUILTIN_START.blank`), and types an agent builds (`BUILTIN_START.agent`, made empty, the Shell shows the hand-over
   prompt). Thumbnails are taken by the main process in a hidden offscreen window of their own partition and shown
-  through the `oa-thumbnail:` scheme; they are taken only while the window is on screen (or with `--thumbnails` in
-  test mode). Each artifact says the project it was made for under its title (the daemon's `ArtifactView.project`, see
+  through the `oa-thumbnail:` scheme: one for each artifact that has none, once its page shows something of it, also
+  while a tab is in front (see [the picture on a card](../../docs/library.md#the-picture-on-a-card)); they are taken only
+  while the window is on screen (or with `--thumbnails` in test mode). Each artifact says the project it was made for under its title (the daemon's `ArtifactView.project`, see
   [where artifacts go](../../docs/settings.md)); the filter menu's Project submenu narrows the list to one or more
   projects, and the search finds a project by its path.
   **Library folders** (the daemon's `folders*` routes, `PageApi.folders`): the top level shows the top-level folders
@@ -690,8 +691,9 @@ npm run test:electron # builds, then runs Electron tests sequentially
   its own New filing what it makes in that folder, a pinned folder in the sidebar (Pin to sidebar, opening the library
   there from an artifact's tab, following a rename, leaving when unpinned or deleted), back and forward over the
   folders opened, and the main process refusing what is not a folder call while the daemon's codes reach the page.
-- `look.test.ts`: Chinese words and the dark look (`--locale zh --theme dark`), a new artifact's thumbnail taken,
-  saved at its version and shown through `oa-thumbnail:` (`--thumbnails`), and the scheme refusing what is not an id.
+- `look.test.ts`: Chinese words and the dark look (`--locale zh --theme dark`), the thumbnail of an
+  artifact that has none taken, saved at its version and shown through `oa-thumbnail:` (`--thumbnails`), the same one
+  after a change, none for a blank doc, and the scheme refusing what is not an id.
 - `service.test.ts`: the service panel against the real daemon (version, address, pid, the apps, the editors),
   an editor's restart, `doctor` with no `node` on PATH, Restart (the pid changes, the tab comes back), Stop (it stays
   stopped) and Start, a stop while a second kit harness is connected (it starts the daemon again; the panel says so

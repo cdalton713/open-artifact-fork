@@ -161,7 +161,7 @@ test('a page that names its thumbnail: served (light and dark) in place of a cap
   const dark = await fetch(`${state.url}${view.thumbnail}&scheme=dark`);
   assert.equal(dark.headers.get('content-type'), 'image/jpeg');
   assert.deepEqual(Buffer.from(await dark.arrayBuffer()), jpeg);
-  assert.deepEqual(Buffer.from(daemon['sharePreview'](record)!), png, 'a share carries it too');
+  assert.deepEqual(Buffer.from(daemon['thumbnails'].sharePreview(record)!), png, 'a share carries it too');
 
   const chosen = Buffer.from([0xff, 0xd8, 0x07, 0xff, 0xd9]);
   const pick = await fetch(`${state.url}/api/open-artifacts.artifacts.thumbnail.pick`, {

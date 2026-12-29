@@ -344,7 +344,7 @@ export interface PageActions {
   undo(trash: string): Promise<void>;
   /** Follow the library's events; the returned function stops. */
   watchEvents(): () => void;
-  /** Take the thumbnails the list lacks while the page is on screen; the returned function stops. */
+  /** Take the thumbnails the list lacks (one that is there stays) while the page is on screen; the returned function stops. */
   watchThumbnails(): () => void;
   /** Shows the settings view at a section (by id); without one, at the first. */
   openSettings(section?: string): void;
@@ -501,7 +501,10 @@ export interface PageHost {
   /** Shows the artifact. `from` names the folder being browsed, including when a search finds a work inside a subfolder. */
   show(answer: OpenAnswer, pending: PendingWindow | null, from?: string): Promise<{ sessionGone: boolean }>;
   copy(text: string): Promise<void>;
-  /** Takes a thumbnail of a page; undefined where the app cannot (no desktop Browser). */
+  /**
+   * Takes a thumbnail of a page, once the artifact is drawn on it (`shownScript`); rejects when it does not get there.
+   * Undefined where the app cannot (no desktop Browser).
+   */
   capture?: (url: string, type: string, signal: AbortSignal) => Promise<Uint8Array>;
   /** The page is on screen (a hidden window draws nothing to take a picture of). */
   visible(): boolean;
@@ -516,7 +519,15 @@ export interface PageStoreOptions {
   t: Translate;
   /** How long the list waits after a library event before it reloads, ms. */
   eventDelayMs?: number;
+  /** How long an artifact has to go unchanged before its first thumbnail is taken, ms. Default {@link COVER_QUIET_MS}. */
+  coverQuietMs?: number;
 }
+
+/**
+ * The first thumbnail stays (a later change does not replace it), so it is taken once whoever is making the artifact has
+ * stopped for this long, not of a page half written.
+ */
+const COVER_QUIET_MS = 60_000;
 
 const LAYOUT_KEY = 'open-artifacts.view';
 
@@ -542,13 +553,15 @@ function readLayout(storage: PageHost['storage']): Layout {
 }
 
 /** The page's store. */
-export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreOptions): StoreApi<PageStore> {
+export function createPageStore({ api, host, t, eventDelayMs = 300, coverQuietMs = COVER_QUIET_MS }: PageStoreOptions): StoreApi<PageStore> {
   let toastId = 0;
   let loading: Promise<void> | null = null;
   /** Thumbnails tried in this run of the app, whether they worked or not: a page that gives no picture is not tried again and again. */
   const tried = new Set<string>();
   let watching: AbortController | null = null;
   let taking = false;
+  /** Waits for the next artifact without a thumbnail to have gone unchanged long enough. */
+  let quietTimer: ReturnType<typeof setTimeout> | undefined;
   /** The link being copied. */
   let copying = '';
   /** The artifacts being duplicated: another Duplicate of one waits until it is done. */
@@ -759,6 +772,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       }
     };
 
+    /** How long until the artifact's picture may be taken, ms; null when none is to be taken. */
+    const coverWait = (a: PageArtifact): number | null => {
+      if (a.picked || !(a.thumbnail === null || a.wanted) || !a.openable || tried.has(`${a.id}\u0000${a.updatedAt}`)) return null;
+      const age = Date.now() - Date.parse(a.updatedAt);
+      // A time it cannot tell, or one ahead of this clock, is not waited for.
+      return a.thumbnail === null && age >= 0 && age < coverQuietMs ? coverQuietMs - age : 0;
+    };
+
     const pump = () => {
       const capture = host.capture;
       if (taking || watching === null || capture === undefined) return;
@@ -768,15 +789,29 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         try {
           for (;;) {
             if (signal.aborted || !host.visible()) return;
-            const next = get().artifacts.find((a) => !a.picked && a.thumbnail !== a.updatedAt && a.openable && !tried.has(`${a.id}\u0000${a.updatedAt}`));
-            if (next === undefined) return;
+            let next: PageArtifact | undefined;
+            let soonest = Infinity;
+            for (const a of get().artifacts) {
+              const wait = coverWait(a);
+              if (wait === 0) {
+                next = a;
+                break;
+              }
+              if (wait !== null) soonest = Math.min(soonest, wait);
+            }
+            if (next === undefined) {
+              clearTimeout(quietTimer);
+              // Read again by then: a file an agent writes is not always told of, and the time here may be an old one.
+              if (soonest < Infinity) quietTimer = setTimeout(() => void get().reload(), soonest);
+              return;
+            }
             tried.add(`${next.id}\u0000${next.updatedAt}`);
             try {
               const url = await api.preview(next.id);
               if (typeof url !== 'string') throw new Error('no address');
               const jpeg = await capture(url, next.type, signal);
               const saved = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
-              patch(next.id, { thumbnail: saved ?? next.updatedAt });
+              if (saved !== null) patch(next.id, { thumbnail: saved, wanted: false });
             } catch (error) {
               if (!signal.aborted) console.warn(`Open Artifacts page: no thumbnail for ${next.root}:`, error);
             }
@@ -1562,7 +1597,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         pump();
         return () => {
           controller.abort(new Error('the page closed'));
-          if (watching === controller) watching = null;
+          if (watching !== controller) return;
+          watching = null;
+          clearTimeout(quietTimer);
         };
       },
     };

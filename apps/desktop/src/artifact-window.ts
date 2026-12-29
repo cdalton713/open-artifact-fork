@@ -294,9 +294,6 @@ export class ArtifactWindow {
       onClose: () => void Promise.resolve(this.requestClose()).catch((error: unknown) => this.log(`close: ${errorInfo(error).message ?? error}`)),
       onOpenExternal: (url) => this.external(url),
       onSavedFile: (path) => this.onSavedFile(path),
-      capture: async () =>
-        tab.view && !tab.view.webContents.isDestroyed() && this.window.isVisible() ? (await tab.view.webContents.capturePage()).toJPEG(70) : null,
-      saveThumbnail: (jpeg, artifact) => harness.saveThumbnail(artifact, jpeg),
       onError: (error) => this.log(`artifact ${tab.id}: ${errorInfo(error).message ?? error}`),
     });
   }

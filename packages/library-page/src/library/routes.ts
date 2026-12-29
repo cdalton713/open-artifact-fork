@@ -82,8 +82,10 @@ export interface PageArtifact {
    * name on the site ('' when it has none). Left out: not published.
    */
   published?: { site: string; url: string; mode: ReplicaMode; owner?: string };
-  /** The `updatedAt` its saved thumbnail was taken at; null when it has none. */
+  /** What its thumbnail's address says of it (`v=`): when it was taken; null when it has none. */
   thumbnail: string | null;
+  /** It has a captured thumbnail, and the library asks for a new picture of its page all the same. */
+  wanted?: boolean;
   /** Its thumbnail is one the person chose: the host does not take a picture of its page. */
   picked?: boolean;
   /** Its page names a picture for the dark scheme too: `thumbnailUrl(…, 'dark')` gives it. */

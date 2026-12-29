@@ -297,7 +297,7 @@ A Shell framed at a port the daemon no longer uses cannot be helped from inside:
 | `onViewEnded({ artifact, place, unsaved })` | `view_ended`; only with a transport, once: ask for a new view. It does not come for a view that was taken back: that one is `ready` again (`onReady`) |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | the `model_use` message (bar hidden, declared host) |
 | `onModelNotice({ artifact, source, scope })` | the `model_notice` message (bar hidden, declared host) |
-| `capture()`, `saveThumbnail(jpeg, artifact)` | thumbnails: 2 s after ready, then after a place change at most once a minute |
+| `capture()`, `saveThumbnail(jpeg, artifact)` | thumbnails: 2 s after ready, then after a place change at most once a minute; the daemon keeps the first one that shows the artifact |
 | `onError(error)` | a callback or a thumbnail failed |
 | `window` | the window to listen on |
 

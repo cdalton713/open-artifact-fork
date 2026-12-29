@@ -411,12 +411,8 @@ export class Tabs {
       onOpenExternal: (url) => this.external(url),
       onSavedFile: (path) => this.onSavedFile(path, tab.id),
       ...(this.sidebarShown && this.showSidebar ? { sidebar: this.sidebarShown(), onSidebar: this.showSidebar } : {}),
-      // A window that is not on screen (test mode, minimized) has nothing to capture.
-      capture: async () =>
-        tab.view && !tab.view.webContents.isDestroyed() && this.window.isVisible() && this.current === tab.id
-          ? (await tab.view.webContents.capturePage()).toJPEG(70)
-          : null,
-      saveThumbnail: (jpeg, artifact) => this.harness.saveThumbnail(artifact, jpeg),
+      // No `capture`: the home page takes the thumbnail of an artifact that has none, off screen (thumbnails.ts), of the
+      // artifact alone and once it is drawn. A picture of the tab would have the toolbars, and often a page still loading.
       onError: (error) => this.log(`tab ${tab.id}: ${errorInfo(error).message ?? error}`),
     });
   }

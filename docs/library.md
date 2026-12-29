@@ -65,6 +65,23 @@ opens the copy.
 
 A site's library page has no **Duplicate**.
 
+## The picture on a card
+
+Until an artifact has a picture, its card shows a drawing of its type.
+
+- **The first picture is taken for you**, of what the artifact shows when it opens: the first slide, the first artboard,
+  a film's first frame, the top of a doc or a page. Open Artifacts Desktop and the DeepSeek Harness app take it out of
+  sight, without opening the artifact, once it has gone about a minute without a change. A library page in a browser
+  takes none.
+- **An artifact with nothing in it gets none**, nor does one that does not open, or a page with only a line or so on it.
+  It gets its picture once there is something to show. A blank picture that an earlier version took counts as none.
+- **It then stays.** Changing the artifact does not change its picture.
+- **You change it**: open the artifact, then **Edit thumbnail** in its title menu (see [Title and
+  thumbnail](sharing.md#title-and-thumbnail)). In a design, **Set as thumbnail** in an artboard's menu, and in a film,
+  the one under **More (⋯)**, also have a new picture taken.
+
+A page can name [its own picture](types/page.md), which is used instead.
+
 ## The home page
 
 From the top: the **New** tiles, the **Templates** shelf, then **Your artifacts**.

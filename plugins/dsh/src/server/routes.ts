@@ -194,8 +194,8 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
       return new Response(await response.arrayBuffer(), { headers });
     }
     const bytes = new Uint8Array(await request.arrayBuffer());
-    const saved = await api<{ thumbnail?: string }>(LIBRARY_ROUTES.thumbnail, { method: 'POST', query, body: bytes, contentType: 'image/jpeg' });
-    return json({ thumbnail: thumbnailStamp(saved.thumbnail) ?? (query.v || null) });
+    const saved = await api<{ thumbnail?: string | null }>(LIBRARY_ROUTES.thumbnail, { method: 'POST', query: { ...query, drawn: '1' }, body: bytes, contentType: 'image/jpeg' });
+    return json({ thumbnail: thumbnailStamp(saved.thumbnail) });
   });
 
   route(PATHS.update, ['POST'], async (request) => {

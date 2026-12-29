@@ -194,7 +194,7 @@ daemon 换了端口时，框架里的旧 Shell 没法自己恢复：`on('state')
 | `onViewEnded({ artifact, place, unsaved })` | `view_ended`；只在用传输对象时，一次：该要一个新视图了。认领回来的视图不会触发它，而是再次 `ready`（`onReady`） |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` 消息（顶栏隐藏、已声明宿主） |
 | `onModelNotice({ artifact, source, scope })` | `model_notice` 消息（顶栏隐藏、已声明宿主） |
-| `capture()`、`saveThumbnail(jpeg, artifact)` | 缩略图：就绪 2 秒后一次，之后位置变化时最多每分钟一次 |
+| `capture()`、`saveThumbnail(jpeg, artifact)` | 缩略图：就绪 2 秒后一次，之后位置变化时最多每分钟一次；守护进程留下第一张拍到作品内容的 |
 | `onError(error)` | 某个回调或缩略图失败 |
 | `window` | 监听的窗口 |
 

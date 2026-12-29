@@ -147,7 +147,7 @@ describe('library folders on the home page', { skip: skip() }, () => {
       await blank.close();
     }
     for (const id of Object.values(ids)) {
-      const response = await fetch(`${ctx.state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(id)}`, {
+      const response = await fetch(`${ctx.state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(id)}&drawn=1`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${ctx.state.token}`, 'Content-Type': 'image/jpeg' },
         body: jpeg,

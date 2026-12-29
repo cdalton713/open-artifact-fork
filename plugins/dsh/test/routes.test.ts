@@ -270,7 +270,10 @@ describe('routes', () => {
     assert.deepEqual(await response.json(), { thumbnail: '42' });
     assert.equal(seen[0]!.type, 'image/jpeg');
     assert.deepEqual([...seen[0]!.body], [...bytes]);
-    assert.deepEqual(seen[0]!.query, { id: 'a1', v: '42' });
+    assert.deepEqual(seen[0]!.query, { id: 'a1', v: '42', drawn: '1' });
+    // The library kept none.
+    answers['/api/open-artifacts.artifacts.thumbnail'] = (s) => (s.method === 'POST' ? { json: { thumbnail: null } } : { status: 404, json: {} });
+    assert.deepEqual(await (await call(PATHS.thumbnail, { method: 'POST', query: { id: 'a1', v: '43' }, body: bytes })).json(), { thumbnail: null });
     // None taken yet.
     const missing = await call(PATHS.thumbnail, { query: { id: 'a1', v: '42' } });
     assert.equal(missing.status, 404);

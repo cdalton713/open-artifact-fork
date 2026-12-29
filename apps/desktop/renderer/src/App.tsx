@@ -79,7 +79,8 @@ export function App({ initial }: { initial: DesktopState }) {
         host: pageHost({
           openDialog: (into) => setNewDialog({ into }),
           failed: (message) => store.getState().showToast(t('create.failed', { message }), 'error'),
-          visible: () => !!stateRef.current.thumbnails && stateRef.current.current === 'home',
+          // Taken off screen, so a tab in front does not matter: an artifact that has none gets its thumbnail all the same.
+          visible: () => !!stateRef.current.thumbnails,
         }),
         t,
       }),

@@ -10,7 +10,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { appendFileSync, copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, type Dirent, type FSWatcher } from 'node:fs';
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, writeFileSync, type Dirent, type FSWatcher } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { userInfo } from 'node:os';
@@ -315,6 +315,7 @@ import { BUILTIN_TYPE_IDS, TypeRegistry, isBuiltinPage, isHere, isPageType, isSi
 import { saveStartFile, stageStartRequest, startFilesOf, startedTakeOverPrompt, takeStartRequest, waitingStartRequest } from './start-request.ts';
 import { startPromptBaseOf, startRequestFor, templateViewFields, typeViewTemplateFields } from './templates.ts';
 import { PageMetaCache, type PageMeta, type PageThumbnail } from './page-meta.ts';
+import { Thumbnails } from './thumbnails.ts';
 import { checkType, newType, setProjectTrusted, setTypeEnabled, typeFromPage, typeFromSaved } from './type-authoring.ts';
 import { basesOf, newTemplate, templateFromArtifact, templateFromSkill } from './template-authoring.ts';
 import { TemplateUpdates } from './template-updates.ts';
@@ -987,9 +988,14 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   /** Opens for the Shell by artifact id: one in flight per artifact, kept {@link BOOT_REUSE_MS} once settled. */
   private readonly shellOpens = new Map<string, ShellOpening>();
   private readonly watchers = new Map<string, { watcher: FSWatcher; stop: () => void }>();
-  private readonly contentStamps = new Map<string, { at: number; value: string; stamp: string }>();
+  private readonly contentStamps = new Map<string, { at: number; value: string; stamp: string; bytes: number }>();
   /** What page artifacts say of themselves in their head (description, thumbnails). */
   readonly pageMeta = new PageMetaCache();
+  private readonly thumbnails = new Thumbnails({
+    contentAt: (record) => this.contentAt(record),
+    contentBytes: (record) => this.contentStamp(record).bytes,
+    declared: (record) => this.declaredThumbnail(record)?.file ?? null,
+  });
   /** Long actions the agent started, by `<type>:<task>`. */
   private readonly tasks = new Map<string, StartedTask>();
   /** Ends that came before their start was known (a quick task), by `<type>:<task>`. */
@@ -1336,7 +1342,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       browse,
       log,
       emit: (event) => this.libraryEvent(event),
-      preview: (record) => this.sharePreview(record),
+      preview: (record) => this.thumbnails.sharePreview(record),
       pictures: (record) => sharePictures(record, { store: this.store, servers: this.servers, typeOf: (r) => this.typeOf(r), openPage: (r) => this.openPage(r), log }),
       defaultEndpoint: () => this.sites.defaultSnapshotEndpoint(),
       refusal: (endpoint) => this.sites.endpointRefusal(endpoint),
@@ -2865,10 +2871,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
 
   /**
    * The same walk's answers: `value`, the time of the newest change, and `stamp`, which a removed file changes too (a
-   * card compares it to tell whether its preview is still the artifact's). A walk serves the next `maxAgeMs`; a card
-   * asks for one of its own (0), so that a change just made is not answered as none.
+   * card compares it to tell whether its preview is still the artifact's), and `bytes`, the files' size. A walk
+   * serves the next `maxAgeMs`; a card asks for one of its own (0), so that a change just made is not answered as none.
    */
-  private contentStamp(record: ArtifactRecord, maxAgeMs = 5000): { value: string; stamp: string } {
+  private contentStamp(record: ArtifactRecord, maxAgeMs = 5000): { value: string; stamp: string; bytes: number } {
     const now = Date.now();
     const have = this.contentStamps.get(record.root);
     if (have && now - have.at < maxAgeMs) return have;
@@ -2905,7 +2911,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     };
     walk(record.root, '', 0);
     const value = newest ? new Date(Math.floor(newest)).toISOString() : record.updatedAt;
-    const found = { at: now, value, stamp: [Math.floor(newest), files, bytes].map((n) => n.toString(36)).join('-') };
+    const found = { at: now, value, stamp: [Math.floor(newest), files, bytes].map((n) => n.toString(36)).join('-'), bytes };
     this.contentStamps.set(record.root, found);
     return found;
   }
@@ -3042,90 +3048,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     return this.withThumbnailOf(record, this.store.create({ ...inherited, root, title: `Copy of ${record.title}`.slice(0, 200) }));
   }
 
-  /**
-   * Gives a new copy the original's pictures, so its card shows one at once: the one the person chose, and the captured
-   * one (as current for the copy as it was for the original, so a page that takes pictures knows whether to take it
-   * again). A copy without them is as good.
-   */
+  /** Gives a new copy the original's pictures. A copy without them is as good. */
   private withThumbnailOf(record: ArtifactRecord, copy: ArtifactRecord): ArtifactRecord {
     try {
-      if (this.pickedAt(record.id) !== null) this.pickThumbnail(copy.id, readFileSync(this.pickedFile(record.id)));
-      const v = this.thumbnailOf(record);
-      if (v && existsSync(this.thumbnailFile(record.id))) {
-        copyFileSync(this.thumbnailFile(record.id), this.thumbnailFile(copy.id));
-        const meta = readJson<Record<string, unknown>>(join(files.thumbnails(), `${record.id}.json`), {});
-        writeJson(join(files.thumbnails(), `${copy.id}.json`), { ...meta, v: v === this.contentAt(record) ? this.contentAt(copy) : v });
-      }
+      this.thumbnails.copy(record, copy);
     } catch (error) {
       this.log(`no thumbnail for ${copy.id}, the copy of ${record.id}: ${(error as Error)?.message ?? error}`);
     }
     return copy;
-  }
-
-  private thumbnailFile(id: string): string {
-    return join(files.thumbnails(), `${id}.jpg`);
-  }
-
-  /** The thumbnail the person chose (Edit details), kept apart from the captured one, which goes on being taken. */
-  private pickedFile(id: string): string {
-    return join(files.thumbnails(), `${id}.picked.jpg`);
-  }
-
-  /** When the person chose the thumbnail, or `null` when they did not (or went back to the captured one). */
-  private pickedAt(id: string): string | null {
-    const at = readJson<{ at?: string } | null>(join(files.thumbnails(), `${id}.picked.json`), null)?.at ?? null;
-    return at && existsSync(this.pickedFile(id)) ? at : null;
-  }
-
-  /** Sets the chosen thumbnail, or with `null` removes it. */
-  private pickThumbnail(id: string, image: Buffer | null): void {
-    const meta = join(files.thumbnails(), `${id}.picked.json`);
-    if (!image) {
-      rmSync(meta, { force: true });
-      rmSync(this.pickedFile(id), { force: true });
-      return;
-    }
-    ensureDir(files.thumbnails());
-    writeFileSync(this.pickedFile(id), image);
-    // A new address each time (`v=`), even within one millisecond: the thumbnail's answer is cached for good.
-    const before = this.pickedAt(id);
-    let at = new Date().toISOString();
-    if (at === before) at = new Date(Date.parse(at) + 1).toISOString();
-    writeJson(meta, { at });
-  }
-
-  /**
-   * The picture sent with a share as its preview: the thumbnail the person chose, else the captured one when it is
-   * current (taken at the folder's newest change), else `null` (nothing is drawn for it; the share goes without one).
-   * The hub sends it with the type its bytes have, and only when it is at most 1 MiB.
-   */
-  private sharePreview(record: ArtifactRecord): Uint8Array | null {
-    const picked = this.pickedAt(record.id) !== null;
-    const declared = picked ? null : this.pageMetaOf(record)?.thumbnail;
-    if (declared) {
-      try {
-        return readFileSync(declared.file);
-      } catch {
-        return null;
-      }
-    }
-    if (!picked) {
-      const v = this.thumbnailOf(record);
-      if (!v || v !== this.contentAt(record)) return null;
-    }
-    try {
-      return readFileSync(picked ? this.pickedFile(record.id) : this.thumbnailFile(record.id));
-    } catch {
-      return null;
-    }
-  }
-
-  /** The content stamp a thumbnail was taken at, or `null`. */
-  private thumbnailOf(record: ArtifactRecord): string | null {
-    const meta = readJson<{ v?: string; fitted?: boolean } | null>(join(files.thumbnails(), `${record.id}.json`), null);
-    // Older design captures cropped the zoomed-out canvas. Let the library retake them once.
-    if (record.type === 'design' && !meta?.fitted) return null;
-    return meta?.v ?? null;
   }
 
   /** What a page artifact's head says of it; null for an artifact of another type. */
@@ -3138,23 +3068,15 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
    * it stands in for the captured one, which is then not taken. `dark`: the one for the dark scheme, else the other.
    */
   private declaredThumbnail(record: ArtifactRecord, dark = false): PageThumbnail | null {
-    if (this.pickedAt(record.id) !== null) return null;
+    if (this.thumbnails.pickedAt(record.id) !== null) return null;
     const meta = this.pageMetaOf(record);
     return (dark ? meta?.thumbnailDark : null) ?? meta?.thumbnail ?? null;
   }
 
-  /**
-   * The thumbnail's Library API address, or `null` when none exists: the chosen one's carries when it was chosen as
-   * `v=`, the one a page names the content stamp (so hosts see it is current), the captured one's the content stamp it
-   * was taken at.
-   */
+  /** The thumbnail's Library API address, or `null` when none exists. */
   private thumbnailUrlOf(record: ArtifactRecord): string | null {
-    const id = record.id;
-    const picked = this.pickedAt(id);
-    const declared = picked === null && this.declaredThumbnail(record) !== null;
-    const v = picked ?? (declared ? this.contentAt(record) : this.thumbnailOf(record));
-    if (!v || (picked === null && !declared && !existsSync(this.thumbnailFile(id)))) return null;
-    return `/api/open-artifacts.${LIBRARY_ROUTES.thumbnail}?id=${encodeURIComponent(id)}&v=${encodeURIComponent(v)}`;
+    const v = this.thumbnails.version(record);
+    return v && `/api/open-artifacts.${LIBRARY_ROUTES.thumbnail}?id=${encodeURIComponent(record.id)}&v=${encodeURIComponent(v)}`;
   }
 
   /**
@@ -3343,8 +3265,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       openedAt: record.openedAt ?? null,
       contentAt: this.contentAt(record),
       thumbnail: this.thumbnailUrlOf(record),
-      ...(this.pickedAt(record.id) !== null ? { thumbnailPicked: true } : {}),
-      ...(meta?.thumbnailDark && this.pickedAt(record.id) === null ? { thumbnailDark: true } : {}),
+      ...(this.thumbnails.pickedAt(record.id) !== null ? { thumbnailPicked: true } : {}),
+      ...(this.thumbnails.wanted(record) ? { thumbnailWanted: true } : {}),
+      ...(meta?.thumbnailDark && this.thumbnails.pickedAt(record.id) === null ? { thumbnailDark: true } : {}),
       ...(meta?.description ? { description: meta.description } : {}),
       shared: shares.some((target) => target.site === LOCAL_SITE && target.shared),
       shares,
@@ -5867,7 +5790,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           let image: Buffer;
           const declared = this.declaredThumbnail(record, url.searchParams.get('scheme') === 'dark');
           try {
-            image = readFileSync(declared ? declared.file : this.pickedAt(record.id) !== null ? this.pickedFile(record.id) : this.thumbnailFile(record.id));
+            image = declared ? readFileSync(declared.file) : this.thumbnails.read(record);
           } catch {
             throw new OpenArtifactsError('not_found', 'No thumbnail yet.');
           }
@@ -5883,20 +5806,17 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         }
         const image = await readBody(req, 4 << 20);
         if (image.length < 4 || image[0] !== 0xff || image[1] !== 0xd8) throw new OpenArtifactsError('invalid_argument', 'The body is not a JPEG.');
-        const v = url.searchParams.get('v') || this.contentAt(record);
-        ensureDir(files.thumbnails());
-        writeFileSync(this.thumbnailFile(record.id), image);
-        writeJson(join(files.thumbnails(), `${record.id}.json`), { v, at: new Date().toISOString(), fitted: record.type === 'design' });
+        const thumbnail = this.thumbnails.save(record, image, { v: url.searchParams.get('v') || undefined, drawn: url.searchParams.get('drawn') === '1' });
         // A share whose live revision went up without a preview gets this one, a moment later (never before answering).
         this.webShare.previewSoon(record.id);
-        return sendJson(res, 200, { thumbnail: v });
+        return sendJson(res, 200, { thumbnail });
       }
       case R.thumbnailPick: {
         if (get) throw new OpenArtifactsError('invalid_argument', `${R.thumbnailPick} is a write (POST).`, { status: 405 });
         const body = await readJsonBody<ThumbnailPickRequest>(req, 6 << 20);
         const record = this.store.require(body.id);
         const image = jpegOf(body.picture);
-        this.pickThumbnail(record.id, image);
+        this.thumbnails.pick(record.id, image);
         if (image) this.webShare.previewSoon(record.id);
         this.broadcast({ type: 'artifacts/changed', id: record.id });
         return sendJson(res, 200, this.artifactView(record, req));

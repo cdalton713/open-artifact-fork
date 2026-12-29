@@ -323,9 +323,9 @@ describe('the Share panel of an artifact in shared folders', { skip: skip() }, (
     assert.equal(ctx.service.shares.get(share.id).live.preview, null);
     assert.equal((await call('webshare.status', undefined, { id: pier.id })).share.preview, false);
     // (Not read again from the service here: that sends a missing preview too, and this case is about the thumbnail.)
-    // The thumbnail the Shell captures, posted as it posts it (a JPEG body).
+    // The thumbnail the library page takes, posted as it posts it (a JPEG body).
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
-    const saved = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(pier.id)}`, {
+    const saved = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(pier.id)}&drawn=1`, {
       method: 'POST',
       headers: { authorization: `Bearer ${ctx.daemon.token}`, 'content-type': 'image/jpeg' },
       body: jpeg,

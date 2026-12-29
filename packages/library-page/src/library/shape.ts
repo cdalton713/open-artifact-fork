@@ -54,6 +54,7 @@ export function pageView(a: Partial<ArtifactView>, harness: string): PageArtifac
     ...(a.remote?.url ? { published: { site: a.remote.name, url: a.remote.url, mode: a.remote.mode === 'local' ? ('local' as const) : ('live' as const), ...(a.remote.owner ? { owner: String(a.remote.owner.name ?? '') } : {}) } } : {}),
     thumbnail: thumbnailStamp(a.thumbnail),
     ...(a.thumbnailPicked ? { picked: true } : {}),
+    ...(a.thumbnailWanted ? { wanted: true } : {}),
     ...(a.thumbnailDark ? { darkThumbnail: true } : {}),
     ...(typeof a.description === 'string' && a.description ? { description: a.description } : {}),
     openable: !a.typeMissing,

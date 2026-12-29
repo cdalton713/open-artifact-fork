@@ -132,13 +132,13 @@ export function daemonApi(
     // with a `url`); its `notes` say what the copy left out.
     importLink: async (link) => importedView(await post<ArtifactView & { notes?: unknown }>(LIBRARY_ROUTES.import, { url: link }), harness()),
     async saveThumbnail(id, version, jpeg) {
-      const response = await fetcher(routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version }), {
+      const response = await fetcher(routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version, drawn: '1' }), {
         method: 'POST',
         headers: { 'content-type': 'image/jpeg' },
         body: jpeg as Uint8Array<ArrayBuffer>,
       });
-      const out = (await response.json().catch(() => ({}))) as { thumbnail?: string };
-      return response.ok ? (thumbnailStamp(out.thumbnail) ?? version) : null;
+      const out = (await response.json().catch(() => ({}))) as { thumbnail?: string | null };
+      return response.ok ? thumbnailStamp(out.thumbnail) : null;
     },
     thumbnailUrl: (id, version, scheme) => routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version, ...(scheme ? { scheme } : {}) }),
     // A type's own icon (`type.icon`): a template's tile shows it.

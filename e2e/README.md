@@ -1496,6 +1496,13 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - With the built Slides type (skipped without it), a slide deck on claude.ai (`project/deck.json` and two slides in Claude's own format, the second naming an upload the fake has): its link makes a copy that leaves nothing out, so the dialog closes and the copy opens in the page's place (`/a/<id>`). The import's answer (`copied_from` the page without its fragment, no notes), the list (one new slides artifact, owned by nobody, in the person's Open Artifacts folder, with `deck.json` byte for byte and both slides) and the daemon log's audit line say what was copied, and the slides editor shows the deck: two slides in the rail, the cover's heading on the stage.
 - A page of one file on claude.ai (its `_files.json` refuses; `/_f/<ver>/` serves the document, claude.ai's runtime block right after its `<head>`, no capability asked for): its link makes a copy that leaves nothing out, so the dialog closes and the copy opens in the page's place (`/a/<id>`). The list has one new page, owned by nobody, in the person's Open Artifacts folder, named from its `<title>` ("Reading list"), whose `index.html` is the document without the runtime block; the daemon log has the audit line; the page shows its heading, and nothing of claude.ai's runtime is set or asked for.
 
+**The thumbnails of the library** (`library-thumbnails.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` and `HOME` on a free port, with a blank artifact of every built-in type and one with something in it (`test-artifacts/`, a small page).
+- What a host waits for before it takes a picture (`shownScript`) is asked of each type's real page: watched for five seconds, no blank artifact's ever says it is drawn, and the picture of a blank page artifact, whose content is on another origin, is one that shows next to nothing. A picture of a blank artifact's whole page sent without looking (as an app sends one of its embedded view) is not kept, for any type. A marker an editor drops or renames fails here.
+- Each artifact with content says it is drawn, its picture shows something, and the daemon serves it as the thumbnail. It stays when the artifact changes and two more pictures come in; another `cover` in a design's `canvas.json` is asked for (`thumbnailWanted`) and replaces it.
+- `OA_E2E_SHOTS=<folder>` keeps the pictures.
+
 **Library folders on the home page, and on a site's library** (`library-folders.test.mjs`, Chrome only)
 
 - Share on a card opens the panel once. Closing the artifact returns to its folder. Delete from its title leaves the files in place and offers Undo in that folder.

@@ -97,7 +97,7 @@ export function Welcome({ setIntake, intakeDrop }: { setIntake(active: boolean):
     }
   };
   return (
-    <div className={cn('mx-auto max-w-2xl py-6', dropping && 'outline-2 outline-dashed outline-accent')}
+    <div data-system-welcome="" className={cn('mx-auto max-w-2xl py-6', dropping && 'outline-2 outline-dashed outline-accent')}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes('Files')) {
           event.preventDefault();

@@ -413,7 +413,10 @@ export interface Harness {
   context(url: string, options?: { session?: string | null; workspace?: string | null }): Promise<ArtifactContext>;
   /** The prompt block of a context (see `contextBlock`): `''` when there is nothing to say. */
   contextBlock(context: ArtifactContext | null | undefined): string;
-  /** Saves a captured thumbnail (JPEG bytes) for the artifact, for libraries and cards. */
+  /**
+   * Hands over a captured thumbnail (JPEG bytes) of the artifact, for libraries and cards. The daemon keeps the first one
+   * that shows the artifact, and drops later ones.
+   */
   saveThumbnail(url: string, jpeg: Uint8Array): Promise<void>;
   /**
    * What the Shell of a top-level view this harness opened says (`shell.event`), and `view_ended` for each view whose

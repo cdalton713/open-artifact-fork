@@ -1,4 +1,4 @@
-import type { NativeImage, Rectangle } from 'electron';
+import type { Rectangle } from 'electron';
 import { errorInfo, objectOf } from './errors.ts';
 import type { LibraryClient } from './library.ts';
 import type { OriginAllowlist } from './navigation.ts';
@@ -11,13 +11,14 @@ import type { Log } from './types.ts';
  * with the token and hands back the bytes. A type's own icon (a template's tile) comes the same way, from
  * `oa-thumbnail://type/<id>`.
  *
- * Taken: the page's store decides which artifact needs a new picture (the package's own rule: its thumbnail is not of
- * its last change) and asks for it; this process loads the type's preview page in a window that is never shown
- * (offscreen rendering, its own in-memory partition with no permissions, nothing loaded but that page's origin), takes
- * a picture of the part that is the artifact (`captureRecipe`), and gives the page the JPEG to save. The page then
- * saves it with the version it was taken at.
+ * Taken: the page's store decides which artifact needs a picture (the package's own rule: it has none) and asks for it;
+ * this process loads the type's preview page in a window that is never shown (offscreen rendering, its own in-memory
+ * partition with no permissions, nothing loaded but that page's origin), waits until the artifact is drawn on it
+ * (`shownScript`), takes a picture of the part that is the artifact (`captureRecipe`), and gives the page the JPEG to
+ * save. The page then saves it with the version it was taken at. That picture stays, so a page with nothing to show gives
+ * none: its card keeps the drawing of its type.
  */
-import { areaScript, captureRecipe } from '@openartifactsai/library-page/library';
+import { almostEmptyPicture, areaScript, captureRecipe, flatPicture, shownScript } from '@openartifactsai/library-page/library';
 import { BrowserWindow, session as electronSession, protocol } from 'electron';
 import { artifactIdOf, httpish, subframeAllowed } from './navigation.ts';
 
@@ -28,8 +29,13 @@ export const CAPTURE_PARTITION = 'open-artifacts-thumbnails';
 const WIDTH = 720;
 const QUALITY = 82;
 const LOAD_MS = 20_000;
+/** How long a loaded page has to draw its artifact. One with nothing in it never does. */
+const SHOWN_MS = 10_000;
+/** After it is drawn: its fonts, its images. */
 const SETTLE_MS = 1_800;
-const BLANK_RETRY_MS = 3_000;
+/** Then two pictures this far apart have to be the same, for at most {@link STILL_MS} (a page may never hold still). */
+const STILL_STEP_MS = 700;
+const STILL_MS = 6_000;
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -73,17 +79,6 @@ export function serveThumbnails(library: Pick<LibraryClient, 'thumbnail' | 'type
       return new Response('unavailable', { status: 502 });
     }
   });
-}
-
-/** Whether every sampled pixel of a picture is the same color: a page that had not drawn yet. */
-function isFlat(image: NativeImage) {
-  const data = image.toBitmap();
-  if (data.length < 8) return true;
-  const step = Math.max(4, Math.floor(data.length / 4 / 400) * 4);
-  for (let i = step; i + 2 < data.length; i += step) {
-    if (Math.abs(data[i] - data[0]) > 3 || Math.abs(data[i + 1] - data[1]) > 3 || Math.abs(data[i + 2] - data[2]) > 3) return false;
-  }
-  return true;
 }
 
 /** Takes pictures, one at a time, of preview pages. `allowlist`: the views' `OriginAllowlist`, for the page's frames. */
@@ -153,26 +148,22 @@ export class Photographer {
       contents.setFrameRate(15);
 
       await Promise.race([contents.loadURL(url).catch(() => undefined), sleep(LOAD_MS)]);
-      const measure = areaScript(recipe.find);
-      let rect: Rectangle | null = null;
-      const deadline = Date.now() + LOAD_MS;
-      while (rect === null && Date.now() < deadline) {
-        rect = await contents
-          .executeJavaScript(measure)
-          .then(captureRect)
-          .catch(() => null);
-        if (rect === null) await sleep(250);
-        // A type without a recipe of its own is taken whole: there is nothing to wait for.
-        if (recipe.find === 'null') break;
+      const shown = shownScript(recipe);
+      const deadline = Date.now() + SHOWN_MS;
+      while (!(await contents.executeJavaScript(shown).catch(() => false))) {
+        if (Date.now() > deadline) throw new Error('the page shows nothing of the artifact');
+        await sleep(250);
       }
       await contents.insertCSS('::-webkit-scrollbar{display:none!important}').catch(() => '');
       await contents.executeJavaScript('document.fonts.ready.then(() => true)').catch(() => null);
       await sleep(SETTLE_MS);
-      rect =
-        (await contents
-          .executeJavaScript(measure)
-          .then(captureRect)
-          .catch(() => null)) ?? rect;
+      const whole = recipe.find === 'null';
+      // Measured only now: a board settles into place as its fonts land.
+      const rect = await contents
+        .executeJavaScript(areaScript(recipe.find))
+        .then(captureRect)
+        .catch(() => null);
+      if (!rect && !whole) throw new Error('the page shows nothing of the artifact');
       const area = rect ? { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) } : undefined;
 
       const shoot = async () => {
@@ -181,13 +172,19 @@ export class Photographer {
         return image;
       };
       let image = await shoot();
-      if (isFlat(image)) {
-        await sleep(BLANK_RETRY_MS);
-        image = await shoot();
+      for (const until = Date.now() + STILL_MS; Date.now() < until; ) {
+        await sleep(STILL_STEP_MS);
+        const next = await shoot();
+        const still = next.toBitmap().equals(image.toBitmap());
+        image = next;
+        if (still && !flatPicture(image.toBitmap())) break;
       }
+      if (flatPicture(image.toBitmap())) throw new Error('the page is one flat color');
       const size = image.getSize();
       const scaled = size.width > WIDTH ? image.resize({ width: WIDTH, quality: 'best' }) : image;
-      return new Uint8Array(scaled.toJPEG(QUALITY));
+      const jpeg = new Uint8Array(scaled.toJPEG(QUALITY));
+      if (whole && almostEmptyPicture(jpeg)) throw new Error('the page shows next to nothing');
+      return jpeg;
     } finally {
       this.windows.delete(window);
       if (!window.isDestroyed()) window.destroy();

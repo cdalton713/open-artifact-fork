@@ -459,9 +459,9 @@ test('an artifact shared through a folder: its view, the delete answers, the log
 
 test('the preview a shared artifact lacks: sent once a thumbnail is stored here, and when its folder is sent again', async () => {
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]);
-  // As the Shell posts a thumbnail it captured.
+  // As the library page posts a thumbnail it took.
   const thumbnail = async (id: string): Promise<void> => {
-    const saved = await fetch(`${state.url}/api/open-artifacts.${R.thumbnail}?id=${encodeURIComponent(id)}`, {
+    const saved = await fetch(`${state.url}/api/open-artifacts.${R.thumbnail}?id=${encodeURIComponent(id)}&drawn=1`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'image/jpeg' },
       body: jpeg,

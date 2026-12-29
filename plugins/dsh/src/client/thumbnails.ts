@@ -2,12 +2,13 @@
  * The page's thumbnails: a real picture of each artifact, taken from its own editor. The desktop app's right sidebar
  * Browser is an Electron `<webview>` on a lease the app's preload hands out (`dshDesktop.browser`); the page takes one
  * the same way, loads the editor in it out of sight, and takes a picture of the part of the page that is the artifact
- * (types.ts says which), without the editor's toolbars.
+ * (`captureRecipe` says which), without the editor's toolbars. That picture stays the artifact's thumbnail, so a page
+ * with nothing of it to show gives none.
  *
  * Only the desktop app has this. Elsewhere (`dsh web`) {@link desktopBrowser} is undefined and the cards keep the drawn
  * picture of their type.
  */
-import { areaScript, captureRecipe } from '@openartifactsai/library-page/library';
+import { almostEmptyPicture, areaScript, captureRecipe, flatPicture, shownScript } from '@openartifactsai/library-page/library';
 
 /** What the app's preload exposes for a Browser guest (`window.dshDesktop.browser`). */
 export interface DesktopBrowser {
@@ -50,12 +51,15 @@ const WORKSPACE = 'open-artifacts-thumbnails';
 /** The picture's width: twice a card's, for a Retina screen. */
 const WIDTH = 720;
 const QUALITY = 0.82;
-/** How long a page has to show its artifact. */
+/** How long a page has to load. */
 const LOAD_MS = 20_000;
-/** After it shows: its fonts, its images. */
+/** How long a loaded page has to draw its artifact. One with nothing in it never does. */
+const SHOWN_MS = 10_000;
+/** After it is drawn: its fonts, its images. */
 const SETTLE_MS = 1_800;
-/** A picture of one flat color is a page that had not drawn yet: it gets this much longer, once. */
-const BLANK_RETRY_MS = 3_000;
+/** Then two pictures this far apart have to be the same, for at most {@link STILL_MS} (a page may never hold still). */
+const STILL_STEP_MS = 700;
+const STILL_MS = 6_000;
 
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -90,15 +94,7 @@ async function toCanvas(image: NativeImageLike): Promise<HTMLCanvasElement> {
   return canvas;
 }
 
-/** Whether every sampled pixel is the same color. */
-function isFlat(canvas: HTMLCanvasElement): boolean {
-  const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
-  const step = Math.max(4, Math.floor(data.length / 4 / 400) * 4);
-  for (let i = step; i + 2 < data.length; i += step) {
-    if (Math.abs(data[i]! - data[0]!) > 3 || Math.abs(data[i + 1]! - data[1]!) > 3 || Math.abs(data[i + 2]! - data[2]!) > 3) return false;
-  }
-  return true;
-}
+const isFlat = (canvas: HTMLCanvasElement): boolean => flatPicture(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data);
 
 /** The page's picture, as a JPEG. The guest has to be in the window to be drawn at all, so one pixel of it is. */
 export async function captureThumbnail(browser: DesktopBrowser, url: string, type: string, signal: AbortSignal): Promise<Uint8Array> {
@@ -121,33 +117,42 @@ export async function captureThumbnail(browser: DesktopBrowser, url: string, typ
     void guest.loadURL(url).catch(() => undefined);
     await Promise.race([loaded, sleep(LOAD_MS, signal)]);
 
-    const measure = areaScript(recipe.find);
-    let rect: Rect | null = null;
-    const deadline = Date.now() + LOAD_MS;
-    while (rect === null && Date.now() < deadline) {
-      rect = (await guest.executeJavaScript(measure).catch(() => null)) as Rect | null;
-      if (rect === null) await sleep(250, signal);
+    const shown = shownScript(recipe);
+    const deadline = Date.now() + SHOWN_MS;
+    while (!(await guest.executeJavaScript(shown).catch(() => false))) {
+      if (Date.now() > deadline) throw new Error('the page shows nothing of the artifact');
+      await sleep(250, signal);
     }
     await guest.insertCSS('::-webkit-scrollbar{display:none!important}').catch(() => '');
     await guest.executeJavaScript('document.fonts.ready.then(() => true)').catch(() => null);
     await sleep(SETTLE_MS, signal);
-    // A board settles into place as its fonts land: measure again.
-    rect = ((await guest.executeJavaScript(measure).catch(() => null)) as Rect | null) ?? rect;
+    const whole = recipe.find === 'null';
+    // Measured only now: a board settles into place as its fonts land.
+    const rect = (await guest.executeJavaScript(areaScript(recipe.find)).catch(() => null)) as Rect | null;
+    if (rect === null && !whole) throw new Error('the page shows nothing of the artifact');
     const area = rect && { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
 
     const take = async () => {
       const image = await guest.capturePage(area ?? undefined);
       if (image.isEmpty()) throw new Error('the page gave no picture');
-      return toCanvas(image);
+      return image;
     };
-    let canvas = await take();
-    if (isFlat(canvas)) {
-      await sleep(BLANK_RETRY_MS, signal);
-      canvas = await take();
+    let image = await take();
+    let canvas = await toCanvas(image);
+    for (const until = Date.now() + STILL_MS; Date.now() < until; ) {
+      await sleep(STILL_STEP_MS, signal);
+      const next = await take();
+      const still = next.toDataURL() === image.toDataURL();
+      image = next;
+      canvas = await toCanvas(image);
+      if (still && !isFlat(canvas)) break;
     }
+    if (isFlat(canvas)) throw new Error('the page is one flat color');
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', QUALITY));
     if (blob === null) throw new Error('the picture did not encode');
-    return new Uint8Array(await blob.arrayBuffer());
+    const jpeg = new Uint8Array(await blob.arrayBuffer());
+    if (whole && almostEmptyPicture(jpeg)) throw new Error('the page shows next to nothing');
+    return jpeg;
   } finally {
     guest.remove();
     await browser.release(lease).catch(() => undefined);

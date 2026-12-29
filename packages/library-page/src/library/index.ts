@@ -18,7 +18,7 @@ export {
   type NotesFetch,
   type ReleaseNotes,
 } from './changelog.ts';
-export { areaScript, captureRecipe, type CaptureRecipe } from './capture.ts';
+export { almostEmptyPicture, areaScript, captureRecipe, flatPicture, shownScript, type CaptureRecipe } from './capture.ts';
 export { SETTINGS_ROUTES, settingsRouteOf, type SettingsRoute } from './settings-routes.ts';
 export { startedCreateBody, startFileRoute, startFileUploads, type StartedWith, type StartFileLike } from './start.ts';
 export { FOLDER_ROUTES, folderRouteOf, type FolderRoute } from './folder-routes.ts';

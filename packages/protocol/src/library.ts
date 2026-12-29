@@ -331,6 +331,12 @@ export interface ArtifactView {
    */
   thumbnailPicked?: boolean;
   /**
+   * Set by the daemon: it has a captured thumbnail, and a new picture of the page is asked for all the same (another
+   * cover was chosen in the editor, or its web share has no picture of what it holds now). Without it, a host captures
+   * the page only while {@link thumbnail} is `null`. A cloud host leaves it out.
+   */
+  thumbnailWanted?: boolean;
+  /**
    * Set by the daemon: a page names a second picture for the dark scheme (`<link rel="artifact-thumbnail"
    * media="(prefers-color-scheme: dark)">`); the thumbnail address with `scheme=dark` answers with it.
    */
