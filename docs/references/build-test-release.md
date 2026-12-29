@@ -381,11 +381,22 @@ Desktop `package.json` and its lockfile now share the runtime version. The separ
 `.github/workflows/desktop-release.yml`. Its Linux `plan` job validates the selected commit, ancestry, versions and
 changelog once and pins the commit for every checkout. For a package or publication, five native jobs can run at
 once. Three run development tests without signing credentials (macOS desktop, macOS launcher, Windows desktop).
-Two typecheck Desktop, build packages and test the packaged apps. Only the arm64 `macos-15` packaging job uses
+Two typecheck Desktop, build packages and test the packaged apps. Only the arm64 macOS packaging job uses
 the `macos-release` Environment restricted to `main` and desktop tags. Windows uses `windows-latest` without secrets. Manual modes are
 `validate` (default, private-key signing probe and Apple access), `package` (signed/notarized macOS candidate and the
 Windows candidate only), and `publish` (existing tag required, checked against package/lock/runtime and
 `origin/main`). Only the credential step receives Apple secrets; it uses an ephemeral keychain cleaned with `always()`.
+
+For faster signing, start the [isolated Mac](../../apps/desktop/RELEASING.md#isolated-signing-mac) for the SHA
+on main just before the two tags or a rehearsal. The online VM offers one random label for 180 seconds.
+The plan needs both this offer and a matching recovery job. Otherwise it uses GitHub's arm64 `macos-15`.
+The Ubuntu guard runs trusted default-branch code with Actions write permission and no Apple environment. After
+90 seconds of unclaimed queueing it cancels the first attempt, checks again for a runner or a failure, then
+requests a retry of interrupted jobs. GitHub cancels at workflow scope, so other unfinished checks may restart.
+Every retry uses hosted signing. Once any runner starts signing, normal failure handling applies. Both native
+candidates and all publication gates stay in the original release run.
+Exercise the routing and release gates with `node --test scripts/mac-signer.test.mjs scripts/release-checks.test.mjs`.
+
 For the manual 0.27.0 publish from main, Windows runs the full development checks with two corrected test files
 from `e49bfe2e8f`. For the manual 0.28.0 publish from main, macOS runs the full development checks with the pinned
 startup timeout fix in `apps/desktop/test/dev-runner.test.ts`. Both fixes apply only in the respective test checkout.

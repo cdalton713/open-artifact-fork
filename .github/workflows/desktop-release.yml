@@ -33,9 +33,11 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       source_commit: ${{ steps.plan.outputs.source_commit }}
+      mac_runner: ${{ steps.signer.outputs.runner }}
     steps:
       - name: Validate selected tag format before checkout
         run: |
@@ -61,6 +63,13 @@ jobs:
       - name: Validate release source, tag, versions and changelog
         id: plan
         run: node apps/desktop/scripts/release.ts plan
+      - name: Select an available one-job Mac for this commit
+        id: signer
+        if: github.run_attempt == '1' && steps.plan.outputs.source_commit == github.sha && vars.OA_MAC_SIGNER != ''
+        env:
+          OA_MAC_SIGNER: ${{ vars.OA_MAC_SIGNER }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/mac-signer.mjs select
 
   # The launcher rewrites the runtime twice. Give it a clean checkout apart from the other
   # tests and the packages. Keep Electron tests serial on each machine.
@@ -172,7 +181,8 @@ jobs:
 
   build:
     needs: plan
-    runs-on: macos-15
+    # Failed-job retries can reuse the plan from attempt 1. Never reuse its single-use runner.
+    runs-on: ${{ github.run_attempt == '1' && needs.plan.outputs.mac_runner || 'macos-15' }}
     environment: macos-release
     timeout-minutes: 120
     permissions:

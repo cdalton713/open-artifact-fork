@@ -79,8 +79,41 @@ DMG, two `.sha256` files, `release.json` and `open-artifacts-updates-darwin-arm6
 Open Artifact 0.19.x apps (`Open-Artifact-<VERSION>-darwin-arm64.zip` and `desktop-updates-darwin-arm64.json`, see
 [below](#from-open-artifact-019x)), as the `open-artifacts-desktop-macos-arm64` Actions artifact (14 days). Beside
 it, the Windows job builds and tests the Windows candidate and uploads it as `open-artifacts-desktop-windows-x64`
-([Windows](#windows)). It creates no GitHub Release. The workflow uses a native arm64 `macos-15` runner and a
-`windows-latest` runner; no Rust/WASM rebuild is needed because the generated WASM is committed.
+([Windows](#windows)). It creates no GitHub Release. The development tests run on arm64 `macos-15` and
+`windows-latest`. Generated WASM is committed, so these jobs need no Rust/WASM rebuild.
+
+## Isolated signing Mac
+
+Only the macOS signing and packaging job can use the local Mac. On a provisioned Apple silicon Mac, push the
+release commit to main first. In a separate terminal, start the installed launcher with the exact main commit.
+
+```bash
+caffeinate -i node "$HOME/.open-artifacts-release/runner/arm.mjs" "$(git rev-parse HEAD)"
+```
+
+Keep that terminal open. When it prints `READY`, push both release tags together within three minutes.
+For a rehearsal, use `gh workflow run desktop-release.yml --ref main -f mode=package` in place of the tag push.
+Use `mode=validate` for a credentials-only test. Each invocation serves just one job. Add `--probe` to the
+launcher command to check VM startup, registration and disposal without offering a signing job.
+
+An absent, expired or mismatched offer, a different historical checkout or an unavailable guard selects
+GitHub's `macos-15`. If the VM disappears after selection and the job stays unassigned for 90 seconds,
+**Mac signing fallback** cancels the first attempt and retries interrupted jobs in the same run. Other unfinished
+checks can restart. Retries always use GitHub. If a runner already accepted the job, inspect any failure before
+retrying. Every signing, notarization, packaged-app test and publication gate is unchanged.
+
+The installed launcher is a reviewed copy of `scripts/mac-runner/arm.mjs` outside the checkout. The host needs
+`gh` access to administer repository runners and variables. Only the host holds those credentials. It clones a
+stopped Lume `oa-sign-base` template into a fresh NAT guest, checks the pinned SSH key, graphical session,
+firewall and command line tools, then registers a single-use runner with one random label. The public
+`OA_MAC_SIGNER` variable holds only the commit, time and label. The guest's non-admin `signer` account
+has no host mounts, clipboard, audio or VNC. A root-owned hook checks the workflow, job, ref, commit and
+first attempt before any step. Apple credentials still come from `macos-release`.
+
+After use, confirm the launcher prints `Destroyed`. If the host loses power, check for a stale `oa-sign-*`
+registration and clone before the next run. Remove only that job's registration and VM, keeping the stopped
+`oa-sign-base` template. The next launcher removes expired offers. Keep the template and signed runner
+distribution current. Review [the template checklist](../../scripts/mac-runner/README.md) before rebuilding it.
 
 ## Publish
 

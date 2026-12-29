@@ -1,0 +1,39 @@
+#!/bin/bash
+# Root-owned boot script for the isolated macOS guest. Apply only to its dedicated NAT interface.
+set -eu
+test "$(sysctl -n kern.hv_vmm_present)" = 1
+test "$(id -u)" = 0
+id signer >/dev/null
+umask 022
+# Each clone has a new hardware UUID. Carry the template's completed Setup Assistant state to it.
+/usr/bin/sudo -u signer -H defaults -currentHost write com.apple.loginwindow MiniBuddyLaunch -bool false
+for attempt in {1..60}; do
+  gateway=$(/sbin/route -n get default 2>/dev/null | awk '/gateway:/ {print $2}')
+  if [[ "$gateway" =~ ^192\.168\.[0-9]+\.1$ ]]; then break; fi
+  sleep 1
+done
+[[ "$gateway" =~ ^192\.168\.[0-9]+\.1$ ]] || exit 1
+cat > /var/run/oa-sign.pf <<PF
+set skip on lo0
+block drop all
+pass quick inet proto udp from any port 68 to any port 67
+pass quick inet proto udp from any port 67 to any port 68
+pass in quick inet proto tcp from $gateway to self port 22
+pass out quick inet proto { tcp udp } to $gateway port 53
+block drop out quick inet to { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 }
+pass out inet proto tcp to any port { 80 443 }
+pass out inet proto udp to any port 123
+PF
+/sbin/pfctl -nf /var/run/oa-sign.pf
+/sbin/pfctl -f /var/run/oa-sign.pf
+/sbin/pfctl -E
+/sbin/pfctl -si | grep -q 'Status: Enabled'
+# Lume also attaches an empty directory for adding shares later. Remove that mount before the runner starts.
+for attempt in {1..30}; do
+  if /sbin/mount | grep -qi AppleVirtIOFS; then
+    /sbin/umount '/Volumes/My Shared Files' && break
+  fi
+  sleep 1
+done
+sysctl -n kern.boottime > /var/run/oa-sign-network
+chown 0:0 /var/run/oa-sign-network

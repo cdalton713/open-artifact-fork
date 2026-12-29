@@ -1,0 +1,15 @@
+#!/bin/bash
+# Only the host sends these two lines, via key-only SSH. Never put the registration on a command line.
+set -eu
+umask 077
+/usr/local/bin/oa-sign-preflight
+IFS= read -r commit
+[[ "$commit" =~ ^[a-f0-9]{40}$ ]] || exit 1
+printf '%s\n' "$commit" > "$HOME/.release-sha"
+IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG
+test -n "$ACTIONS_RUNNER_INPUT_JITCONFIG"
+export ACTIONS_RUNNER_INPUT_JITCONFIG
+export ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/oa-check-job.sh
+cd "$HOME/actions-runner"
+umask 022
+exec ./bin/Runner.Listener run

@@ -1,0 +1,19 @@
+#!/bin/bash
+set -eu
+test "$(sysctl -n kern.hv_vmm_present)" = 1
+test "$(uname -m)" = arm64
+test "$(id -un)" = signer
+test "$(stat -f %Su /dev/console)" = signer
+pgrep -U "$(id -u)" -x Finder >/dev/null
+if pgrep -U "$(id -u)" -x 'Setup Assistant' >/dev/null; then exit 1; fi
+if /sbin/mount | grep -qi AppleVirtIOFS || test -r /Users/lume || test -r /etc/kcpassword; then exit 1; fi
+if id -Gn | grep -qw admin || sudo -n true 2>/dev/null; then exit 1; fi
+test "$(stat -f '%u:%g' /var/run/oa-sign-network)" = 0:0
+test "$(cat /var/run/oa-sign-network)" = "$(sysctl -n kern.boottime)"
+test -x /usr/local/bin/oa-check-job.sh
+test -x "$HOME/actions-runner/bin/Runner.Listener"
+test ! -e "$HOME/actions-runner/.runner"
+test ! -e "$HOME/.release-sha"
+for tool in git clang notarytool stapler; do xcrun --find "$tool" >/dev/null; done
+security list-keychains -d user | grep -q 'login.keychain'
+curl -fsS --connect-timeout 5 --max-time 10 https://api.github.com/ -o /dev/null

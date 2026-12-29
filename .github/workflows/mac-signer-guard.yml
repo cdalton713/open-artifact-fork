@@ -1,0 +1,38 @@
+# Only this independent job can recover an unclaimed runner after the release has queued.
+name: Mac signing fallback
+run-name: Guard Desktop release ${{ github.event.workflow_run.id }}
+
+on:
+  workflow_run:
+    workflows: ['Desktop release']
+    types: [requested]
+
+permissions: {}
+
+jobs:
+  guard:
+    name: Guard ${{ vars.OA_MAC_SIGNER }}
+    if: >-
+      vars.OA_MAC_SIGNER != '' && github.run_attempt == '1' &&
+      github.repository == 'openartifactsai/open-artifacts' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.run_attempt == 1 &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # workflow_run's github.sha is the default branch. Never check out a triggering ref or artifact here.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/mac-signer.mjs
+          sparse-checkout-cone-mode: false
+      - name: Recover a queued Mac job only before any runner starts it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OA_MAC_SIGNER: ${{ vars.OA_MAC_SIGNER }}
+        run: node scripts/mac-signer.mjs guard

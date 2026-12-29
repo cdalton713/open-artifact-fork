@@ -501,6 +501,13 @@ In `desktop-release.yml`, `plan` checks the selected commit against `origin/main
 The macOS arm64 and Windows x64 development tests run in parallel with the native package builds and their
 packaged tests. The macOS launcher test rebuilds the runtime in a separate checkout. Only the
 macOS packaging job has access to the signing environment. Publication requires every test and both native builds.
+The signing job prefers a one-job arm64 Mac offered for that exact SHA. The host starts a fresh VM, issues a
+repository JIT registration and advertises the online runner in `OA_MAC_SIGNER` for three minutes. A guest hook
+checks the workflow, ref, SHA, job and attempt before checkout. No host directory or GitHub administration token
+enters the guest. `scripts/mac-signer.mjs` selects the random label only while an independent
+`mac-signer-guard.yml` job watches the same attempt. Missing or expired offers and retries use `macos-15`.
+If the VM disappears before pickup, the guard can cancel and retry interrupted jobs within the original run.
+A claimed job remains subject to all signing and test failures. The host destroys the guest after use.
 The 0.27.0 and 0.28.0 manual retries use pinned Windows and macOS test fixes during development checks only.
 The 0.31.1 retry uses the library response type from `55c7f809` for TypeScript checks on both platforms and restores the
 tag before packaging. The development tests have their own unmodified copy of that tag. The release build
