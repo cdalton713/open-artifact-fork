@@ -8,6 +8,23 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.40.5] - 2026-12-29
+
+Pages open faster in large libraries, thumbnails stay in place, and owners can read agent replies on the site.
+
+### Changed
+
+- Desktop and DSH wait for visible content and a minute without edits before capturing a thumbnail. It stays until you replace it. Shared links still preview the shared version.
+
+### Fixed
+
+- Opening an artifact no longer waits for the daemon to finish listing a large library.
+- The Ask pane on a site now shows owners the answers to questions they asked there, even after a reload or in another browser ([#228](https://github.com/openartifactsai/open-artifacts/issues/228)).
+
+### Integrators
+
+- Sites that advertise `features.replies` receive `reply` and `repliedAt` in `link.requests`. Catalog migration 23 stores up to 50 settled requests per artifact for seven days. Only the owner can read the conversation.
+
 ## [0.40.4] - 2026-12-29
 
 Open pages resume saving after a service restart, large documents sync in smaller requests, and Docs tables can show trends and key figures.
@@ -2159,6 +2176,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.40.5]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.4...v0.40.5
 [0.40.4]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.3...v0.40.4
 [0.40.3]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.2...v0.40.3
 [0.40.2]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.1...v0.40.2
