@@ -952,6 +952,93 @@ describe('whiteboard places brought into view: what the agent shows, and a comme
       assert.deepEqual(page.problems, []);
     } finally { await page.close(); }
   });
+
+  it('shows a comment on an empty spot on the page it was made on alone, and turns to that page from the list', async () => {
+    const folder = tmpDir('wb-places-pages');
+    write(folder, { plan: { ...note, x: 0, y: 0, text: 'Plan' }, later: items.later });
+    const file = path.join(folder, 'comments.json');
+    const threads = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).threads : []);
+    const thread = text => threads().find(each => each.messages[0].text === text);
+    // Saved before anchors named their page: only the location says it is on the second.
+    const at = '2026-12-14T22:34:21.424Z';
+    fs.writeFileSync(file, JSON.stringify({ version: 1, next: 2, threads: [{
+      id: 'c_before', n: 1, anchor: 'wp0000003000000030:nth-of-type(1)', label: 'Board', status: 'open', createdAt: at, updatedAt: at,
+      location: { x: 30, y: 30, space: { kind: 'board', unit: 'units', at: { page: 'p2' } } },
+      messages: [{ id: 'm_before', author: { kind: 'user', name: 'Ana' }, text: 'Made before', at }],
+    }] }));
+    const entry = daemon.store.create({ harness: 'e2e', type: 'whiteboard', title: 'Print plan', root: folder });
+    const page = await browser.load(daemon.viewUrl(entry.id), { ready: query('iframe') });
+    try {
+      const inBoard = async expression => (await page.evaluateAll(`document.querySelector('.wb-surface') ? (${expression}) : null`)).find(value => value !== null && value !== undefined);
+      const layer = `${query('[data-comment-layer]')}?.shadowRoot`;
+      const pins = `[...(${layer}?.querySelectorAll('[data-comment-number]') ?? [])].map(el => el.getAttribute('data-comment-number')).sort().join()`;
+      const shows = async (item, numbers) => assert.ok(
+        await page.waitFor(`!!${query(`.wb-elements [data-wb-id="${item}"]`)} && ${pins} === ${JSON.stringify(numbers)}`, 8000),
+        `with ${item} on the page, the pins are ${JSON.stringify(await inBoard(pins))}, not ${JSON.stringify(numbers)}`,
+      );
+      const turnTo = async id => {
+        const row = query(`[data-wb-page-row="${id}"] [data-wb-page-name]`);
+        if (!await inBoard(`!!${row}`)) await page.evaluateAll(`${query('[data-wb-pages-button]')}?.click()`);
+        assert.ok(await page.waitFor(`!!${row}`, 5000), 'the list of pages opens');
+        await page.evaluateAll(`${row}?.click()`);
+      };
+      const frame = await page.evaluate(`(r => [r.left, r.top])(${query('iframe')}.getBoundingClientRect())`);
+      const press = (x, y) => page.click(frame[0] + x, frame[1] + y);
+      const writeAt = async (x, y, text) => {
+        await press(x, y);
+        assert.ok(await page.waitFor(`${layer}?.querySelector('textarea')`, 5000), 'the composer opens');
+        await page.type(text);
+      };
+      const post = async text => {
+        await page.press('Enter');
+        assert.ok(await until(() => thread(text)), `"${text}" is saved`);
+        await page.press('Escape');
+      };
+
+      await shows('plan', '');
+      const toggle = query('[data-comments-button] button[aria-pressed]');
+      await page.evaluate(toggle + '.click()');
+      assert.ok(await page.waitFor(query('.wb-surface.wb-commenting'), 5000));
+      await writeAt(300, 500, 'On the plan');
+      await post('On the plan');
+      await shows('plan', '2');
+      await turnTo('p2');
+      await shows('later', '1');
+
+      if (!await inBoard(`!!${query('.wb-surface.wb-commenting')}`)) await page.evaluate(toggle + '.click()');
+      assert.ok(await page.waitFor(query('.wb-surface.wb-commenting'), 5000));
+      await writeAt(300, 500, 'For later');
+      // Its composer waits on the page it is written on.
+      const composer = `!!${layer}?.querySelector('textarea')`;
+      await turnTo('p1');
+      await shows('plan', '2');
+      assert.equal(await inBoard(composer), false, 'the composer stays on its page');
+      await turnTo('p2');
+      assert.ok(await page.waitFor(composer, 5000), 'the composer is back with its page');
+      assert.equal(await inBoard(`${layer}.querySelector('textarea').value`), 'For later');
+      await page.evaluateAll(`${layer}?.querySelector('textarea')?.focus()`);
+      await post('For later');
+      await shows('later', '1,3');
+      await turnTo('p1');
+      await shows('plan', '2');
+      assert.deepEqual([thread('On the plan'), thread('For later')].map(each => each.location.space.at.page), ['p1', 'p2']);
+
+      await page.evaluate(`${query('button[aria-label="More comment options"]')}.click()`);
+      const all = "[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Show all comments'))";
+      assert.ok(await page.waitFor(all, 5000));
+      await page.evaluate(all + '.click()');
+      const panel = `${query('[data-comments-panel-layer]')}?.shadowRoot`;
+      const listed = `[...(${panel}?.querySelectorAll('[data-comment-page], article') ?? [])].map(el => el.dataset.commentPage ?? ['On the plan', 'For later', 'Made before'].find(text => el.textContent.includes(text))).join()`;
+      assert.ok(await page.waitFor(`${listed} === 'p1,On the plan,p2,For later,Made before'`, 5000), `the list has the comments under their pages: ${await inBoard(listed)}`);
+      const card = `${layer}?.querySelector('[data-comment-card]')?.textContent`;
+      for (const [text, item, numbers] of [['For later', 'later', '1,3'], ['On the plan', 'plan', '2'], ['Made before', 'later', '1,3']]) {
+        await page.evaluateAll(`[...(${panel}?.querySelectorAll('article') ?? [])].find(e => e.textContent.includes(${JSON.stringify(text)}))?.click()`);
+        assert.ok(await page.waitFor(`(${card} ?? '').includes(${JSON.stringify(text)})`, 5000), `"${text}" opens on its page`);
+        await shows(item, numbers);
+      }
+      assert.deepEqual(page.problems, []);
+    } finally { await page.close(); }
+  });
 });
 
 describe('whiteboard resizing: beside a timer, and with a finger', { skip: skipFor('whiteboard') || browserOff || !findChrome(), timeout: 120000 }, () => {

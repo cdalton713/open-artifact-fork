@@ -12,6 +12,8 @@ import {
   areaCommentLabel,
   boardPages,
   boardPointTarget,
+  commentAnchorOnPage,
+  commentAnchorPage,
   commentAreaCover,
   commentBoxCornerPoint,
   createAnchorIdLookup,
@@ -20,8 +22,10 @@ import {
   elementBounds,
   elementPlainText,
   encodeCommentAnchor,
+  isPageId,
   nearestCommentBoxCorner,
   normalizeCommentLabelText,
+  pagedCommentAnchor,
   pickedWordsDetail,
   pickedWordsLabel,
   type BoardContent,
@@ -30,10 +34,11 @@ import {
   type CommentAnchor,
   type ElementId,
   type ElementMeasures,
+  type PageId,
   type PickedWords,
 } from '@openartifactsai/whiteboard-core';
 import type { AnnotationSpace, Camera } from '@openartifactsai/editor-kit';
-import type { CommentAnnotation, JsonRecord } from '@openartifactsai/runtime';
+import type { CommentAnnotation, CommentThread, JsonRecord } from '@openartifactsai/runtime';
 import type { Point } from '../lib/camera.ts';
 
 /**
@@ -48,6 +53,7 @@ export interface BoardAnchor {
   label?: string;
   detail?: string;
   location?: JsonRecord;
+  page?: PageId;
   at?: Point | Box;
   /** A comment on marks drawn in comment mode: the marks show its place, so no frame is drawn round it while it is written. */
   inked?: boolean;
@@ -63,13 +69,30 @@ export interface CommentDraft extends BoardAnchor {
   detail: string;
   /** Structured location for the agent. */
   location: JsonRecord;
+  /** The page it is written on. */
+  page: PageId;
   /** Where the pin sits (board units); a box for an area. */
   at: Point | Box;
 }
 
 /** True for the anchor of a comment being written (one made by {@link pointCommentDraft} or {@link areaCommentDraft}). */
 export function isCommentDraft(anchor: BoardAnchor): anchor is CommentDraft {
-  return anchor.label !== undefined && anchor.detail !== undefined && anchor.location !== undefined && anchor.at !== undefined;
+  return anchor.label !== undefined && anchor.detail !== undefined && anchor.location !== undefined && anchor.page !== undefined && anchor.at !== undefined;
+}
+
+/** The comment being written, while the page it is written on is the one open. */
+export function draftOnPage(draft: BoardAnchor | null, page: PageId): CommentDraft | undefined {
+  return draft !== null && isCommentDraft(draft) && draft.page === page ? draft : undefined;
+}
+
+/**
+ * A stored thread's anchor, with its page: a thread on a spot of the board
+ * saved before anchors named their page says it in its location alone.
+ */
+export function threadAnchor(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): string {
+  const space = thread.location?.space as { at?: { page?: unknown } } | undefined;
+  const page = space?.at?.page;
+  return isPageId(page) ? pagedCommentAnchor(thread.anchor, page) : thread.anchor;
 }
 
 /** Where a thread's pin sits now. */
@@ -83,11 +106,13 @@ export interface ThreadPlace {
 }
 
 /**
- * Where an anchor sits on the board now; `undefined` when what it was on is
- * gone (or the anchor is unreadable, or it is about the whole board).
+ * Where an anchor sits on a page of the board now (`elements`: the page's);
+ * `undefined` when it is on another page, or what it was on is gone (or the
+ * anchor is unreadable, or it is about the whole board).
  */
-export function anchorPlace(anchor: string, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): ThreadPlace | undefined {
-  if (anchor === '') return undefined;
+export function anchorPlace(stored: string, page: PageId, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): ThreadPlace | undefined {
+  const anchor = commentAnchorOnPage(stored, page);
+  if (anchor === undefined || anchor === '') return undefined;
   const decoded = decodeCommentAnchor(anchor, createAnchorIdLookup(elements.map((element) => element.id)));
   if (decoded === null) return undefined;
   switch (decoded.kind) {
@@ -107,12 +132,12 @@ export function anchorPlace(anchor: string, elements: readonly BoardElement[], m
 }
 
 /**
- * No page of the board (`content`: every page's) shows the pin of the comments on `anchor` any more: what they were on is
- * deleted (or the anchor unreadable), and so is each page their `marks` were drawn on, where the pin would stay
- * (CommentPins.tsx).
+ * No page of the board (`content`: every page's) shows the pin of the comments on `anchor` any more: the item or page
+ * they were on is deleted (or the anchor unreadable), and so is each page their `marks` were drawn on, where the pin
+ * would stay (CommentPins.tsx).
  */
 export function anchorGone(anchor: string, content: Pick<BoardContent, 'elements' | 'paged' | 'pages'>, marks: readonly Pick<CommentAnnotation, 'space'>[] = []): boolean {
-  if (anchor === '' || decodeCommentAnchor(anchor, createAnchorIdLookup(content.elements.map((element) => element.id))) !== null) return false;
+  if (anchor === '' || commentAnchorPage(anchor, content) !== undefined) return false;
   const pages = boardPages(content);
   return !marks.some(({ space }) => space.at?.page === undefined || pages.some((page) => page.id === space.at?.page));
 }
@@ -131,12 +156,12 @@ export function commentElementAt(point: Point, elements: readonly BoardElement[]
 }
 
 /**
- * The draft for a comment at a board point: on the element under it, if any
+ * The draft for a comment at a point of `page` (`elements`: the page's): on the element under it, if any
  * (unless `onItem` is false: on the board). `picked`: the words or cell of
  * that element it is about.
  */
-export function pointCommentDraft(point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, onItem = true, picked?: PickedWords): CommentDraft {
-  return elementCommentDraft(point, commentElementAt(point, elements, measures, onItem), elements, measures, zoom, picked);
+export function pointCommentDraft(point: Point, page: PageId, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, onItem = true, picked?: PickedWords): CommentDraft {
+  return elementCommentDraft(point, commentElementAt(point, elements, measures, onItem), page, elements, measures, zoom, picked);
 }
 
 /**
@@ -145,11 +170,11 @@ export function pointCommentDraft(point: Point, elements: readonly BoardElement[
  * items selected, this one among them) it is named for how many there are,
  * and the agent reads them all.
  */
-export function itemCommentDraft(element: BoardElement, point: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, picked?: PickedWords, selection?: ReadonlySet<ElementId>): CommentDraft {
-  return elementCommentDraft(point, element, elements, measures, zoom, picked, selection && selection.size > 1 ? selection : undefined);
+export function itemCommentDraft(element: BoardElement, point: Point, page: PageId, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, picked?: PickedWords, selection?: ReadonlySet<ElementId>): CommentDraft {
+  return elementCommentDraft(point, element, page, elements, measures, zoom, picked, selection && selection.size > 1 ? selection : undefined);
 }
 
-function elementCommentDraft(point: Point, element: BoardElement | undefined, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, picked?: PickedWords, selection?: ReadonlySet<ElementId>): CommentDraft {
+function elementCommentDraft(point: Point, element: BoardElement | undefined, page: PageId, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number, picked?: PickedWords, selection?: ReadonlySet<ElementId>): CommentDraft {
   const box = element ? elementBounds(element, measures) : undefined;
   const anchor: CommentAnchor =
     element && box && box.w > 0 && box.h > 0
@@ -159,21 +184,22 @@ function elementCommentDraft(point: Point, element: BoardElement | undefined, el
   const on = element && anchor.kind === 'item' && picked?.id === element.id ? picked : undefined;
   const label = element ? elementCommentLabel(element) : 'Board';
   return {
-    anchor: encoded,
+    anchor: pagedCommentAnchor(encoded, page),
     label: selection ? `${selection.size} items` : on && element ? pickedWordsLabel(on, element, label) : label,
     detail: describeAnchorForAgent(encoded, elements, measures, zoom, selection, false, false, false, on ? pickedWordsDetail(on) : undefined),
     location: { x: Math.round(point.x), y: Math.round(point.y), ...(selection ? { ids: [...selection] } : element ? { ids: [element.id] } : {}) },
+    page,
     at: point,
   };
 }
 
 /** The draft for a comment on a dragged area (`release`: where the pointer let go, the pin's corner). */
-export function areaCommentDraft(rect: Box, release: Point, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft {
+export function areaCommentDraft(rect: Box, release: Point, page: PageId, elements: readonly BoardElement[], measures?: ElementMeasures, zoom?: number): CommentDraft {
   const cover = commentAreaCover(rect, elements, measures, zoom);
   const corner = nearestCommentBoxCorner(rect, release);
   const encoded = encodeCommentAnchor(areaAnchorFor(rect, corner, cover));
   return {
-    anchor: encoded,
+    anchor: pagedCommentAnchor(encoded, page),
     label: areaCommentLabel(cover, 'Area'),
     detail: describeAnchorForAgent(encoded, elements, measures, zoom),
     location: {
@@ -183,6 +209,7 @@ export function areaCommentDraft(rect: Box, release: Point, elements: readonly B
       h: Math.round(rect.h),
       ids: cover.items.slice(0, 50).map((element) => element.id),
     },
+    page,
     at: rect,
   };
 }
@@ -209,7 +236,7 @@ export function boxMatch(a: Box, b: Box): number {
  * the area round the marks (relative to the section they sit in, when they do). `shown`: the box an item shows (the
  * words of a text), else its bounds. The pin goes at the marks' top right.
  */
-export function marksCommentDraft(box: Box, elements: readonly BoardElement[], measures?: ElementMeasures, zoom = 1, shown?: (element: BoardElement) => Box | undefined): CommentDraft {
+export function marksCommentDraft(box: Box, page: PageId, elements: readonly BoardElement[], measures?: ElementMeasures, zoom = 1, shown?: (element: BoardElement) => Box | undefined): CommentDraft {
   const slack = HOLD_SLACK_PX / zoom;
   let holder: { element: BoardElement; area: number } | null = null;
   let around: { element: BoardElement; area: number; match: number } | null = null;
@@ -229,11 +256,11 @@ export function marksCommentDraft(box: Box, elements: readonly BoardElement[], m
   if (on) {
     const at = elementBounds(on, measures);
     const pin = at ? { x: Math.min(at.x + at.w, Math.max(at.x, corner.x)), y: Math.min(at.y + at.h, Math.max(at.y, corner.y)) } : corner;
-    return { ...itemCommentDraft(on, pin, elements, measures, zoom), inked: true };
+    return { ...itemCommentDraft(on, pin, page, elements, measures, zoom), inked: true };
   }
   const pad = MARKS_AREA_PAD_PX / zoom;
   const rect = { x: box.x - pad, y: box.y - pad, w: box.w + 2 * pad, h: box.h + 2 * pad };
-  return { ...areaCommentDraft(rect, { x: rect.x + rect.w, y: rect.y }, elements, measures, zoom), inked: true };
+  return { ...areaCommentDraft(rect, { x: rect.x + rect.w, y: rect.y }, page, elements, measures, zoom), inked: true };
 }
 
 /** The space of a page of the board. */
@@ -246,9 +273,10 @@ export function kitCamera(board: { x: number; y: number; zoom: number }): Camera
   return { x: -board.x * board.zoom, y: -board.y * board.zoom, zoom: board.zoom };
 }
 
-/** The box of a stored anchor on the open page now (board units), or null where it does not resolve. */
-export function anchorBox(anchor: string, elements: readonly BoardElement[], measures?: ElementMeasures): Box | null {
-  if (anchor === '') return null;
+/** The box of a stored anchor on a page now (board units; `elements`: the page's), or null where it does not resolve. */
+export function anchorBox(stored: string, page: PageId, elements: readonly BoardElement[], measures?: ElementMeasures): Box | null {
+  const anchor = commentAnchorOnPage(stored, page);
+  if (anchor === undefined || anchor === '') return null;
   const decoded = decodeCommentAnchor(anchor, createAnchorIdLookup(elements.map((element) => element.id)));
   if (decoded === null) return null;
   const byId = (id: string): BoardElement | undefined => elements.find((element) => element.id === id);

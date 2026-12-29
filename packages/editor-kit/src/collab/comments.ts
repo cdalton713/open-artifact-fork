@@ -53,6 +53,11 @@ export interface CommentsAdapter<A> {
   notify?(message: { title: string; description?: string }): void;
   /** Reads a stored anchor; anything unreadable should come back as a whole-document anchor. */
   parse(text: string): A;
+  /**
+   * A stored thread's anchor as {@link parse} takes it, for threads whose anchor leaves out what their location says
+   * (saved before anchors said it). Default: the anchor as stored.
+   */
+  storedAnchor?(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): string;
   serialize(anchor: A): string;
   /** A short label of what the anchor names ("Button “Sign up” in Home"). */
   label(anchor: A): string;
@@ -256,7 +261,7 @@ export interface CommentsController<A> {
   canRemove(thread: CommentThread): boolean;
   /** The viewer may resolve, reopen or move this thread. */
   canResolve(thread: CommentThread): boolean;
-  anchorOf(thread: Pick<CommentThread, 'anchor'>): A;
+  anchorOf(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): A;
   /** The anchor of a new comment on the whole artifact, when the type has them (the panel's composer). */
   wholeArtifact(): A | null;
   /** The thread is on the whole artifact: no pin, nothing to bring into view. */
@@ -532,12 +537,13 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
 
   /** Anchors parsed once per stored string. */
   const parsed = new Map<string, A>();
-  const anchorOf = (thread: Pick<CommentThread, 'anchor'>): A => {
-    let anchor = parsed.get(thread.anchor);
+  const anchorOf = (thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): A => {
+    const text = adapter.storedAnchor?.(thread) ?? thread.anchor;
+    let anchor = parsed.get(text);
     if (anchor === undefined) {
-      anchor = adapter.parse(thread.anchor);
+      anchor = adapter.parse(text);
       if (parsed.size > 2000) parsed.clear();
-      parsed.set(thread.anchor, anchor);
+      parsed.set(text, anchor);
     }
     return anchor;
   };

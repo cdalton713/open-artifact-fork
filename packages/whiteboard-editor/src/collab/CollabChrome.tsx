@@ -7,8 +7,10 @@
  */
 
 import { uiFormat, uiText } from '../i18n/locale.ts';
+import { useMemo } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { cn } from '@openartifactsai/ui';
+import { boardPages } from '@openartifactsai/whiteboard-core';
 import { useAgent } from '../services/agent.ts';
 import { avatarInk } from '../lib/avatar.ts';
 import { maybeSession } from '../services/session.ts';
@@ -19,9 +21,9 @@ import { FollowTab, useBarsShift } from '../ui/FollowTab.tsx';
 import { AskPanel } from './AskPanel.tsx';
 import { askStatusLabel, isAskPending } from './ask-status.ts';
 import { useAsks, type LocalAsk } from './asks.ts';
-import { AllComments, Notice, NoticeBanner } from '@openartifactsai/editor-kit/react';
+import { AllComments, Notice, NoticeBanner, type CommentPages } from '@openartifactsai/editor-kit/react';
 import { useAgentBadge } from './CommentPins.tsx';
-import { boardComments } from './comments.ts';
+import { boardComments, commentPage, type BoardAnchor } from './comments.ts';
 import { EmptyBoard } from './EmptyBoard.tsx';
 import { askingPeer, followerCount } from './follow-rules.ts';
 import { useMyColor } from './hooks.ts';
@@ -67,12 +69,23 @@ function AskStatusList() {
   );
 }
 
+/** The board's pages, for the panel to list the comments under; none while the board has one page. */
+function useCommentPages(): CommentPages<BoardAnchor> | null {
+  const content = useBoard((state) => state.whole.content);
+  const open = useBoard((state) => state.page);
+  return useMemo(() => {
+    const pages = boardPages(content);
+    return pages.length < 2 ? null : { pages, open, pageOf: (anchor) => commentPage(anchor.anchor) ?? null };
+  }, [content, open]);
+}
+
 /** The "All comments" panel: the shared one (`@openartifactsai/editor-kit`), under the board's top bar. */
 function CommentsPanel() {
   const agent = useAgentBadge();
+  const pages = useCommentPages();
   // An item can go, or come back, while the card of a comment on it is open.
   useBoard(() => boardComments.listCard()?.id);
-  return <AllComments comments={boardComments} agent={agent} top={60} hint={uiText("Turn on Comments, then click the board or drag across an area.")} />;
+  return <AllComments comments={boardComments} agent={agent} top={60} hint={uiText("Turn on Comments, then click the board or drag across an area.")} pages={pages} />;
 }
 
 /** The words of the follow tab. */

@@ -5,7 +5,7 @@
  * A thread's anchor is a core comment anchor (`comment-anchors.ts`): a point
  * on an element (as fractions of its box, so the pin follows the element),
  * a point on the board, or an area (on the board, or relative to the section
- * it is about). Clicking in comment mode drops a pin; dragging comments on
+ * it is about). It is on one page, the only one that shows its pin. Clicking in comment mode drops a pin; dragging comments on
  * an area.
  *
  * The threads, the open card, the draft and the thread actions are the
@@ -27,10 +27,11 @@ import { toast } from '@openartifactsai/ui';
 import type { CommentAnnotation, CommentThread } from '@openartifactsai/runtime';
 import { COMMENT_TEXT_BYTES, canSendComment, createComments, openMessageCount, type AnnotatePress } from '@openartifactsai/editor-kit';
 import { ALL_COMMENTS_RIGHT, COMMENT_ROOM } from '@openartifactsai/editor-kit/react';
-import { boardPointTarget, elementBounds, elementBoundsWithTitle, type Box } from '@openartifactsai/whiteboard-core';
+import { boardPages, boardPointTarget, commentAnchorPage, elementBounds, elementBoundsWithTitle, type Box, type PageId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { revealComment } from '../services/navigation.ts';
+import { openPage } from '../services/pages.ts';
 import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { isPinching } from '../services/viewport.ts';
@@ -43,17 +44,19 @@ import { useTool } from '../state/tool.ts';
 import { noteThreadChanged, sendThreadToAgent, type AskTarget } from './asks.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { boardAnnotate, boardPlace } from './annotate.ts';
-import { anchorGone, anchorPlace, areaCommentDraft, commentElementAt, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
+import { anchorGone, anchorPlace, areaCommentDraft, commentElementAt, draftOnPage, isCommentDraft, pointCommentDraft, threadAnchor, type BoardAnchor } from './comment-places.ts';
 import { sayCommentShown } from './comment-reveal.ts';
 import { pickedWordsOn, startWordPick } from './word-pick.ts';
 
 export {
   anchorPlace,
   areaCommentDraft,
+  draftOnPage,
   elementCommentLabel,
   isCommentDraft,
   itemCommentDraft,
   pointCommentDraft,
+  threadAnchor,
   type BoardAnchor,
   type CommentDraft,
   type ThreadPlace,
@@ -74,14 +77,24 @@ const AREA_DRAG_PX = 6;
 /** …and a pen's (a pen wobbles as it lands). */
 const PEN_DRAG_PX = 16;
 
-/** Where an anchor sits on the board now (see {@link anchorPlace}). */
-function placeNow(anchor: string) {
-  return anchorPlace(anchor, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom);
+/** Where a thread sits on the open page now (see {@link anchorPlace}). */
+function placeNow(thread: CommentThread) {
+  const { board, page } = useBoard.getState();
+  return anchorPlace(threadAnchor(thread), page, board.content.elements, currentMeasures(), useCamera.getState().camera.zoom);
 }
 
 /** The marks posted with the comments on `anchor`: each thread's first. */
 export function marksOf(anchor: string): CommentAnnotation[] {
-  return useComments.getState().threads.flatMap((thread) => (thread.anchor === anchor ? (thread.messages.find((message) => message.annotation)?.annotation ?? []) : []));
+  return useComments.getState().threads.flatMap((thread) => (threadAnchor(thread) === anchor ? (thread.messages.find((message) => message.annotation)?.annotation ?? []) : []));
+}
+
+/** The page that shows the pin of the comments on `anchor`: the one they are on or, when what they were on is deleted, one their marks were drawn on. */
+export function commentPage(anchor: string): PageId | undefined {
+  const { content } = useBoard.getState().whole;
+  const page = commentAnchorPage(anchor, content);
+  if (page !== undefined) return page;
+  const pages = boardPages(content);
+  return marksOf(anchor).flatMap(({ space }) => pages.find((each) => each.id === space.at?.page)?.id ?? [])[0];
 }
 
 const isGone = (anchor: string): boolean => anchorGone(anchor, useBoard.getState().whole.content, marksOf(anchor));
@@ -95,6 +108,7 @@ const isGone = (anchor: string): boolean => anchorGone(anchor, useBoard.getState
 export const boardComments = createComments<BoardAnchor>({
   notify: (message) => toast.add(message),
   parse: (anchor) => ({ anchor }),
+  storedAnchor: threadAnchor,
   serialize: (anchor) => anchor.anchor,
   label: (anchor) => anchor.label ?? uiText('Board'),
   detail: (anchor) => anchor.detail,
@@ -117,11 +131,13 @@ export const boardComments = createComments<BoardAnchor>({
   // The whole board: no pin; written from the "All comments" panel.
   wholeArtifact: () => ({ anchor: '', label: WHOLE_BOARD, location: {} }),
   parksDrafts: true,
-  // A row of the "All comments" panel: the thread's place comes into view.
+  // A row of the "All comments" panel: the thread's place comes into view, its page opened first.
   reveal: (anchor) => {
+    const on = commentPage(anchor.anchor);
+    if (on !== undefined && on !== useBoard.getState().page) openPage(on);
     const zoom = useCamera.getState().camera.zoom;
-    const { board, byId } = useBoard.getState();
-    const place = anchorPlace(anchor.anchor, board.content.elements, currentMeasures(), zoom);
+    const { board, byId, page } = useBoard.getState();
+    const place = anchorPlace(anchor.anchor, page, board.content.elements, currentMeasures(), zoom);
     const element = place?.id === undefined ? undefined : byId.get(place.id);
     if (place) {
       const box = place.rect ?? (element && elementBoundsWithTitle(element, currentMeasures())) ?? { ...place.point, w: 1, h: 1 };
@@ -158,12 +174,13 @@ const sameBox = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a 
 
 /** Moves a thread's pin to a board point (re-anchoring it to what is there). */
 export async function moveThread(id: string, point: Point): Promise<void> {
-  await boardComments.move(id, pointCommentDraft(point, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom));
+  const { board, page } = useBoard.getState();
+  await boardComments.move(id, pointCommentDraft(point, page, board.content.elements, currentMeasures(), useCamera.getState().camera.zoom));
 }
 
 /** What a thread is about, as a request target. */
 export function threadTarget(thread: CommentThread): AskTarget {
-  const place = placeNow(thread.anchor);
+  const place = placeNow(thread);
   if (!place) return { kind: 'board' };
   if (place.rect) return { kind: 'area', rect: place.rect };
   return { kind: 'point', point: place.point };
@@ -179,12 +196,13 @@ export function activeCommentPin(): { thread?: string; x: number; y: number; w?:
   const { active, draft, threads } = useComments.getState();
   const round = (value: number): number => Math.round(value);
   if (draft && isCommentDraft(draft)) {
-    const at = draft.at;
+    const at = draftOnPage(draft, useBoard.getState().page)?.at;
+    if (!at) return undefined;
     return 'w' in at ? { x: round(at.x), y: round(at.y), w: round(at.w), h: round(at.h) } : { x: round(at.x), y: round(at.y) };
   }
   const thread = active ? threads.find((other) => other.id === active) : undefined;
   if (!thread) return undefined;
-  const place = placeNow(thread.anchor);
+  const place = placeNow(thread);
   if (!place) return undefined;
   return place.rect
     ? { thread: thread.id, x: round(place.rect.x), y: round(place.rect.y), w: round(place.rect.w), h: round(place.rect.h) }
@@ -204,12 +222,13 @@ function tableCellUnder(clientX: number, clientY: number): { id: string; row: st
 
 /** The draft for a click in comment mode: on the item there (a table's cell under the pointer, or the words picked in it). */
 function clickCommentDraft(point: Point, client: Point): ReturnType<typeof pointCommentDraft> {
-  const elements = useBoard.getState().board.content.elements;
+  const { board, page } = useBoard.getState();
+  const elements = board.content.elements;
   const measures = currentMeasures();
   const element = commentElementAt(point, elements, measures);
   const cell = element?.type === 'table' ? tableCellUnder(client.x, client.y) : undefined;
   const picked = cell && cell.id === element?.id ? { id: cell.id, cell: { row: cell.row, col: cell.col } } : pickedWordsOn(element);
-  return pointCommentDraft(point, elements, measures, useCamera.getState().camera.zoom, true, picked);
+  return pointCommentDraft(point, page, elements, measures, useCamera.getState().camera.zoom, true, picked);
 }
 
 /** The board point under a client position. */
@@ -368,11 +387,12 @@ function watchCommentPresses(): () => void {
     press = null;
     const rect = useCommentDrag.getState().dragging;
     useCommentDrag.setState({ dragging: null });
-    const elements = useBoard.getState().board.content.elements;
+    const { board, page } = useBoard.getState();
+    const elements = board.content.elements;
     const measures = currentMeasures();
     const zoom = useCamera.getState().camera.zoom;
     const release = boardPointAt(event.clientX, event.clientY, surface);
-    if (rect && rect.w > 0 && rect.h > 0) return useComments.getState().setDraft(areaCommentDraft(rect, release, elements, measures, zoom));
+    if (rect && rect.w > 0 && rect.h > 0) return useComments.getState().setDraft(areaCommentDraft(rect, release, page, elements, measures, zoom));
     useComments.getState().setDraft(clickCommentDraft(start, startClient));
   };
   const onCancel = (event: PointerEvent): void => {

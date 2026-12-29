@@ -14,6 +14,11 @@
  * An element id that is not a valid CSS id is written as a 12-digit hash
  * (`wi<hash>:nth-of-type(1)`) and found again among the board's ids.
  *
+ * An element is on one page of the board, so an anchor on it needs no page.
+ * A point or area of the board itself starts with its page, by the hash of
+ * the page's id (`wg<hash>:nth-of-type(1) > wp…`), except on the first page
+ * ({@link pagedCommentAnchor}, {@link commentAnchorOnPage}).
+ *
  * Resolving an anchor yields what to select, where to pin, and (for areas)
  * the drawn rectangle and the section part it covers; describing it yields
  * the short context line the agent reads with an ask.
@@ -23,7 +28,8 @@ import { boardFingerprint } from './board-fingerprint.ts';
 import { elementsWithinBox } from './attachments.ts';
 import { containerTitleBounds, elementLayoutBox, geometryHooks, pointInBox, type Box, type ElementMeasures, type Point } from './geometry.ts';
 import { elementsInMarquee, topElementAt } from './hit-test.ts';
-import { arrowEndIds, elementPlainText, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
+import { FIRST_PAGE_ID, boardPages, pageOf, type PageId } from './pages.ts';
+import { arrowEndIds, elementPlainText, type BoardContent, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
 
 /* -------------------------------------------------------------------------- */
 /* Label text                                                                 */
@@ -127,6 +133,9 @@ const BOARD_POINT_ANCHOR_PATTERN = /^wp([01]\d{7})([01]\d{7}):nth-of-type\(([1-9
 const AREA_ORIGIN_ANCHOR_PATTERN = /^wa([01]\d{7})([01]\d{7}):nth-of-type\(1\)$/;
 const AREA_SIZE_ANCHOR_PATTERN = /^wz(\d{7})(\d{7})([0-3]):nth-of-type\(([1-9][0-9]{0,3})\)$/;
 const ITEM_OFFSET_ANCHOR_PATTERN = /^wo([01]\d{7})([01]\d{7}):nth-of-type\(1\)$/;
+/** A point or an area of the board itself, not of an element. */
+const BOARD_SPOT_ANCHOR_PATTERN = /^w[pa][01]/;
+const PAGE_ANCHOR_PATTERN = /^wg([0-9a-f]{12}):nth-of-type\(1\) > /;
 
 /** A coordinate as 8 digits: a sign digit (1 = negative) and 7 digits, clamped to ±9,999,999. */
 export function encodeAnchorCoordinate(value: number): string {
@@ -253,6 +262,46 @@ export function decodeCommentAnchor(anchor: string, ids: AnchorIdLookup): Commen
       corner: areaCorner,
     };
   return { kind: 'item', id, fx: 0.5, fy: 0.5 };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pages                                                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * An anchor made on `page`, as it is stored: a point or area of the board
+ * itself starts with its page, unless that is the first one. An anchor on an
+ * element, or one that names its page already, stays as it is.
+ */
+export function pagedCommentAnchor(anchor: string, page: PageId): string {
+  return page === FIRST_PAGE_ID || !BOARD_SPOT_ANCHOR_PATTERN.test(anchor) ? anchor : 'wg' + hashCommentAnchorId(page) + ':nth-of-type(1) > ' + anchor;
+}
+
+/**
+ * A stored anchor as {@link decodeCommentAnchor} reads it on `page`, without
+ * the page's name; `undefined` for a point or area of another page. (An
+ * anchor on an element is the same on every page: only the element's own
+ * page finds it.)
+ */
+export function commentAnchorOnPage(anchor: string, page: PageId): string | undefined {
+  const paged = PAGE_ANCHOR_PATTERN.exec(anchor);
+  if (paged === null) return page === FIRST_PAGE_ID || !BOARD_SPOT_ANCHOR_PATTERN.test(anchor) ? anchor : undefined;
+  return page !== FIRST_PAGE_ID && paged[1] === hashCommentAnchorId(page) ? anchor.slice(paged[0].length) : undefined;
+}
+
+/**
+ * The page a stored anchor is on now (`content`: every page's); `undefined`
+ * when the element or page it was on is gone, or it is unreadable.
+ */
+export function commentAnchorPage(anchor: string, content: Pick<BoardContent, 'elements' | 'paged' | 'pages'>): PageId | undefined {
+  for (const page of boardPages(content)) {
+    const here = commentAnchorOnPage(anchor, page.id);
+    if (here === undefined) continue;
+    const decoded = decodeCommentAnchor(here, createAnchorIdLookup(content.elements.map((element) => element.id)));
+    if (decoded === null) return undefined;
+    return 'id' in decoded ? pageOf(content, decoded.id) : page.id;
+  }
+  return undefined;
 }
 
 /* -------------------------------------------------------------------------- */

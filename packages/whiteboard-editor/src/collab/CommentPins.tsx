@@ -1,8 +1,8 @@
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
- * as every other editor's, placed with the board's anchors. A pin can be
- * dragged to re-anchor its thread. Outside comment mode the pins can be
+ * as every other editor's, placed with the board's anchors, each on its own
+ * page. A pin can be dragged to re-anchor its thread. Outside comment mode the pins can be
  * hidden (`pins-choice.ts`): the open comment's and a draft's still show.
  *
  * The kit's views stop React's events; the board listens natively, so they
@@ -14,7 +14,7 @@
 import { uiText } from '../i18n/locale.ts';
 import { useCallback, useMemo } from 'react';
 import type { CommentThread } from '@openartifactsai/runtime';
-import { elementBounds } from '@openartifactsai/whiteboard-core';
+import { commentAnchorPage, elementBounds } from '@openartifactsai/whiteboard-core';
 import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import type { Box, Camera, PinPlace, Point } from '@openartifactsai/editor-kit';
 import { surfaceRef } from '../canvas/surface.ts';
@@ -23,7 +23,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useTool } from '../state/tool.ts';
-import { anchorPlace, boardComments, isCommentDraft, marksOf, pointCommentDraft, type BoardAnchor } from './comments.ts';
+import { anchorPlace, boardComments, isCommentDraft, marksOf, pointCommentDraft, threadAnchor, type BoardAnchor } from './comments.ts';
 import { usePinsChoice } from './pins-choice.ts';
 
 /** What the agent has done with a thread, in words. */
@@ -77,6 +77,7 @@ function marksPlace(encoded: string, page: string): PinPlace | null {
 export function CommentPins() {
   const elements = useBoard((state) => state.board.content.elements);
   const page = useBoard((state) => state.page);
+  const whole = useBoard((state) => state.whole.content);
   const measures = useMeasures((state) => state.measures);
   const board = useCamera((state) => state.camera);
   const width = useCamera((state) => state.width);
@@ -84,7 +85,10 @@ export function CommentPins() {
   const agent = useAgentBadge();
   const commenting = useTool((state) => state.commentMode);
   const pinsHidden = usePinsChoice((state) => state.hidden) && !commenting;
-  const openAnchor = boardComments.store((state) => (state.active === null ? undefined : state.threads.find((thread) => thread.id === state.active)?.anchor));
+  const openAnchor = boardComments.store((state) => {
+    const thread = state.active === null ? undefined : state.threads.find((other) => other.id === state.active);
+    return thread && threadAnchor(thread);
+  });
   const parked = boardComments.store((state) => state.parked?.anchor);
   // The board's camera names the board point at the top-left (screen = (board - camera) × zoom); the kit's is an offset.
   const camera = useMemo((): Camera => ({ x: -board.x * board.zoom, y: -board.y * board.zoom, zoom: board.zoom }), [board]);
@@ -92,27 +96,32 @@ export function CommentPins() {
 
   const place = useCallback(
     (anchor: BoardAnchor): PinPlace | null => {
+      // Written on another page: it waits there.
+      if (isCommentDraft(anchor) && anchor.page !== page) return null;
       // A comment being written sits where it was clicked (an area's top-right corner; a drawing's at the corner it is pinned to).
       if (isCommentDraft(anchor) && !anchor.inked) return { world: 'w' in anchor.at ? { x: anchor.at.x + anchor.at.w, y: anchor.at.y } : anchor.at, state: 'ok' };
       if (pinsHidden && anchor !== parked && !isCommentDraft(anchor) && anchor.anchor !== openAnchor) return null;
-      const at = anchorPlace(anchor.anchor, elements, measures, board.zoom);
-      return at ? { world: at.point, state: 'ok' } : marksPlace(anchor.anchor, page);
+      const at = anchorPlace(anchor.anchor, page, elements, measures, board.zoom);
+      if (at) return { world: at.point, state: 'ok' };
+      // What it is on is on another page, not deleted: its pin is there.
+      const on = commentAnchorPage(anchor.anchor, whole);
+      return on !== undefined && on !== page ? null : marksPlace(anchor.anchor, page);
     },
-    [elements, measures, board.zoom, pinsHidden, parked, openAnchor, page],
+    [whole, elements, measures, board.zoom, pinsHidden, parked, openAnchor, page],
   );
   // The open comment's element is outlined (an area's box is drawn on the board: CollabBoardLayer.tsx).
   const highlight = useCallback(
     (anchor: BoardAnchor): Box | null => {
       if (isCommentDraft(anchor) && 'w' in anchor.at) return null;
-      const at = anchorPlace(anchor.anchor, elements, measures, board.zoom);
+      const at = anchorPlace(anchor.anchor, page, elements, measures, board.zoom);
       if (!at || at.rect) return null;
       const element = at.id ? elements.find((other) => other.id === at.id) : undefined;
       return (element && elementBounds(element, measures)) ?? null;
     },
-    [elements, measures, board.zoom],
+    [page, elements, measures, board.zoom],
   );
   // A dragged pin lands on the element under its tip, at that point.
-  const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, elements, measures, board.zoom), [elements, measures, board.zoom]);
+  const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, page, elements, measures, board.zoom), [page, elements, measures, board.zoom]);
 
   return (
     <div data-wb-chrome="" className="contents" {...(pinsHidden ? { 'data-wb-pins-hidden': '' } : {})}>

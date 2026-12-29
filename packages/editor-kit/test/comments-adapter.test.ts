@@ -54,6 +54,17 @@ function adapter(overrides: Partial<CommentsAdapter<string>> = {}): CommentsAdap
 }
 
 describe('comments adapter hooks', () => {
+  it('reads a stored thread’s anchor the editor’s way, each thread its own', () => {
+    const plain = createComments(adapter());
+    const comments = createComments(adapter({ storedAnchor: (thread) => (typeof thread.location?.page === 'string' ? `${thread.location.page}/${thread.anchor}` : thread.anchor) }));
+    const on = (page: string) => ({ ...thread(page, 'spot'), location: { page } });
+    assert.equal(plain.anchorOf(on('two')), 'spot');
+    // The same stored anchor, on two pages.
+    assert.equal(comments.anchorOf(on('two')), 'two/spot');
+    assert.equal(comments.anchorOf(on('three')), 'three/spot');
+    assert.equal(comments.anchorOf({ anchor: 'spot' }), 'spot');
+  });
+
   it('checks text the editor’s way, stores a detail and resolves whether a write was saved', async () => {
     const comments = createComments(adapter({ checkText: (text) => (text.length > 5 ? undefined : text.trim()), detail: (anchor) => `about ${anchor}` }));
     const fake = fakeCapability([]);

@@ -16,7 +16,7 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { AREA_PICK_MIN_PX } from './area-pick.ts';
 import { areaCornerPoint, areaFromCorners, oppositeCorner, type AreaCorner } from './ask-marks.ts';
-import { areaCommentDraft, isCommentDraft, useComments } from './comments.ts';
+import { areaCommentDraft, draftOnPage, useComments } from './comments.ts';
 import { useMyColor } from './hooks.ts';
 
 /** The corner the dot marks; the grip sits across from it. */
@@ -74,11 +74,12 @@ function Grip({ box, label, color, resize }: { box: Box; label: string; color?: 
 export function AreaGrips() {
   const askOpen = useAsk((state) => state.open);
   const scope = useAsk((state) => state.scope);
-  const draft = useComments((state) => state.draft);
+  const page = useBoard((state) => state.page);
+  const draft = draftOnPage(useComments((state) => state.draft), page);
   const myColor = useMyColor();
   const askArea = askOpen && scope.kind === 'area' ? scope.rect : undefined;
   // A comment on marks has no grips: the marks show its place.
-  const commentArea = draft && isCommentDraft(draft) && !draft.inked && 'w' in draft.at ? draft.at : undefined;
+  const commentArea = draft && !draft.inked && 'w' in draft.at ? draft.at : undefined;
   return (
     <>
       {askArea ? <Grip box={askArea} label={uiText("Drag to resize the area")} color={myColor} resize={(rect) => useAsk.getState().show({ kind: 'area', rect })} /> : null}
@@ -89,7 +90,7 @@ export function AreaGrips() {
           resize={(rect) => {
             const elements = useBoard.getState().board.content.elements;
             const zoom = useCamera.getState().camera.zoom;
-            useComments.getState().setDraft(areaCommentDraft(rect, areaCornerPoint(rect, 'top-right'), elements, currentMeasures(), zoom));
+            useComments.getState().setDraft(areaCommentDraft(rect, areaCornerPoint(rect, 'top-right'), page, elements, currentMeasures(), zoom));
           }}
         />
       ) : null}

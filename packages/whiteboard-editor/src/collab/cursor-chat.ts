@@ -178,7 +178,8 @@ export function cursorChatTab(): void {
     return;
   }
   const before = useComments.getState().draft;
-  useComments.getState().setDraft(pointCommentDraft(at, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom));
+  const { board, page } = useBoard.getState();
+  useComments.getState().setDraft(pointCommentDraft(at, page, board.content.elements, currentMeasures(), useCamera.getState().camera.zoom));
   // Refused while another comment is being written: the line stays.
   if (useComments.getState().draft !== before) closeCursorChat();
 }

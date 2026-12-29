@@ -27,14 +27,14 @@ describe('the board as the annotation tools see it', () => {
 
   it('finds the box of an item, a point and an area anchor, and none for a deleted item or the whole board', () => {
     const elements: BoardElement[] = [note('a', 0, 0), note('b', 300, 40)];
-    assert.deepEqual(anchorBox(itemCommentDraft(elements[1]!, { x: 350, y: 90 }, elements).anchor, elements), { x: 300, y: 40, w: 100, h: 100 });
-    assert.deepEqual(anchorBox(pointCommentDraft({ x: 700, y: 20 }, elements).anchor, elements), { x: 700, y: 20, w: 0, h: 0 });
-    const area = anchorBox(areaCommentDraft({ x: -10, y: -10, w: 450, h: 200 }, { x: 440, y: -10 }, elements).anchor, elements);
+    assert.deepEqual(anchorBox(itemCommentDraft(elements[1]!, { x: 350, y: 90 }, 'p1', elements).anchor, 'p1', elements), { x: 300, y: 40, w: 100, h: 100 });
+    assert.deepEqual(anchorBox(pointCommentDraft({ x: 700, y: 20 }, 'p1', elements).anchor, 'p1', elements), { x: 700, y: 20, w: 0, h: 0 });
+    const area = anchorBox(areaCommentDraft({ x: -10, y: -10, w: 450, h: 200 }, { x: 440, y: -10 }, 'p1', elements).anchor, 'p1', elements);
     assert.ok(area);
     assert.deepEqual([Math.round(area.x), Math.round(area.y), Math.round(area.w), Math.round(area.h)], [-10, -10, 450, 200]);
-    const onB = itemCommentDraft(elements[1]!, { x: 350, y: 90 }, elements).anchor;
-    assert.equal(anchorBox(onB, [elements[0]!]), null);
-    assert.equal(anchorBox('', elements), null);
+    const onB = itemCommentDraft(elements[1]!, { x: 350, y: 90 }, 'p1', elements).anchor;
+    assert.equal(anchorBox(onB, 'p1', [elements[0]!]), null);
+    assert.equal(anchorBox('', 'p1', elements), null);
   });
 
   it('draws the items in a picture\'s box and the ends of arrows that cross it, in board order', () => {

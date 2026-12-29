@@ -77,7 +77,8 @@ export function canCommentHere(): boolean {
 }
 
 function elementsAndMeasures() {
-  return { elements: useBoard.getState().board.content.elements, measures: currentMeasures(), zoom: useCamera.getState().camera.zoom };
+  const { board, page } = useBoard.getState();
+  return { page, elements: board.content.elements, measures: currentMeasures(), zoom: useCamera.getState().camera.zoom };
 }
 
 /** The names of what a box covers: its items, else the section it is in. */
@@ -152,8 +153,8 @@ export function cancelAreaChoice(): void {
 /** Comments on an area: the comment's pin goes to the box's corner nearest `point`. */
 function commentOnArea(box: Box, point: Point): void {
   endAreaChoice();
-  const { elements, measures, zoom } = elementsAndMeasures();
-  useComments.getState().setDraft(areaCommentDraft(box, point, elements, measures, zoom));
+  const { page, elements, measures, zoom } = elementsAndMeasures();
+  useComments.getState().setDraft(areaCommentDraft(box, point, page, elements, measures, zoom));
 }
 
 /** An arrow key (`step`), or Return without one: moves or resizes the box, or comments on it. */
@@ -294,11 +295,11 @@ function boardInView(): Box {
  */
 export function commentOnItem(element: BoardElement, selection?: ReadonlySet<ElementId>): void {
   if (!canCommentHere()) return;
-  const { elements, measures, zoom } = elementsAndMeasures();
+  const { page, elements, measures, zoom } = elementsAndMeasures();
   // An arrow has no box of its own: its line's bounds place the pin.
   const box = element.type === 'arrow' ? arrowBoundsBox(element, useBoard.getState().byId, measures) : elementBounds(element, measures);
   if (!box) return;
-  useComments.getState().setDraft(itemCommentDraft(element, itemPinPoint(box, boardInView(), zoom), elements, measures, zoom, currentPickedWords(), selection));
+  useComments.getState().setDraft(itemCommentDraft(element, itemPinPoint(box, boardInView(), zoom), page, elements, measures, zoom, currentPickedWords(), selection));
 }
 
 /**
@@ -308,11 +309,11 @@ export function commentOnItem(element: BoardElement, selection?: ReadonlySet<Ele
  */
 export function commentFromMenu(ids: readonly ElementId[], point: Point, onItem: boolean): void {
   if (!canCommentHere()) return;
-  const { elements, measures, zoom } = elementsAndMeasures();
+  const { page, elements, measures, zoom } = elementsAndMeasures();
   const byId = useBoard.getState().byId;
   const items = ids.flatMap((id) => byId.get(id) ?? []);
   if (items.length > 0) return commentOnItem(items[0]!, items.length > 1 ? new Set(items.map((element) => element.id)) : undefined);
-  useComments.getState().setDraft(pointCommentDraft(point, elements, measures, zoom, onItem, currentPickedWords()));
+  useComments.getState().setDraft(pointCommentDraft(point, page, elements, measures, zoom, onItem, currentPickedWords()));
 }
 
 /**
@@ -323,7 +324,7 @@ export function commentFromMenu(ids: readonly ElementId[], point: Point, onItem:
 export function commentOnEmptySpot(): void {
   const surface = surfaceRef.current;
   if (!surface || !canCommentHere()) return;
-  const { elements, measures, zoom } = elementsAndMeasures();
+  const { page, elements, measures, zoom } = elementsAndMeasures();
   const { camera, insets } = useCamera.getState();
   const bounds = surface.getBoundingClientRect();
   const view: ScreenRect = { left: bounds.left, right: bounds.right, top: bounds.top + insets.top, bottom: bounds.bottom - insets.bottom };
@@ -351,7 +352,7 @@ export function commentOnEmptySpot(): void {
     notify(commentWords().noSpot);
     return;
   }
-  useComments.getState().setDraft(pointCommentDraft(toBoard(spot.x, spot.y), elements, measures, zoom, false));
+  useComments.getState().setDraft(pointCommentDraft(toBoard(spot.x, spot.y), page, elements, measures, zoom, false));
 }
 
 /* ------------------------------------------------------------------------ */

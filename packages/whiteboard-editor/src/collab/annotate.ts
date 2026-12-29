@@ -8,7 +8,7 @@
  * never written into the board's documents and never drawn in its exports, only in the comment's own picture.
  */
 
-import { arrowBoundsBox, createAnchorIdLookup, decodeCommentAnchor, elementBounds, elementPlainText, normalizeCommentLabelText, type BoardElement, type Box, type ElementMeasures } from '@openartifactsai/whiteboard-core';
+import { arrowBoundsBox, commentAnchorOnPage, createAnchorIdLookup, decodeCommentAnchor, elementBounds, elementPlainText, normalizeCommentLabelText, type BoardElement, type Box, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import type { AnnotateSurface, AnnotationBox, AnnotationTarget, CommentPlace } from '@openartifactsai/editor-kit';
 import { surfaceRef } from '../canvas/surface.ts';
 import { drawBoardArea } from '../export/area-picture.ts';
@@ -107,11 +107,11 @@ export const boardAnnotate: AnnotateSurface<BoardAnchor> = {
     const open = openPage();
     const measures = currentMeasures();
     const byId = open?.byId ?? new Map<string, BoardElement>();
-    return marksCommentDraft(box, open?.elements ?? [], measures, useCamera.getState().camera.zoom, (element) => shownBox(element, byId, measures));
+    return marksCommentDraft(box, open?.page ?? useBoard.getState().page, open?.elements ?? [], measures, useCamera.getState().camera.zoom, (element) => shownBox(element, byId, measures));
   },
   boxOf(anchor) {
     const open = openPage();
-    return open ? anchorBox(anchor.anchor, open.elements, currentMeasures()) : null;
+    return open ? anchorBox(anchor.anchor, open.page, open.elements, currentMeasures()) : null;
   },
   targets(box) {
     const open = openPage();
@@ -138,15 +138,16 @@ export function boardPlace(anchor: BoardAnchor): CommentPlace {
   if (anchor.anchor === '') return {};
   const { page, board, byId } = useBoard.getState();
   const elements = board.content.elements;
-  const space = boardSpace(page);
+  const space = boardSpace(anchor.page ?? page);
   const measures = currentMeasures();
-  const decoded = decodeCommentAnchor(anchor.anchor, createAnchorIdLookup(elements.map((element) => element.id)));
+  const here = commentAnchorOnPage(anchor.anchor, page);
+  const decoded = here === undefined ? null : decodeCommentAnchor(here, createAnchorIdLookup(elements.map((element) => element.id)));
   if (decoded === null) return { space };
   if (decoded.kind === 'item') {
     const element = byId.get(decoded.id);
     return element ? { target: targetOf(element, byId, measures), space } : { space };
   }
-  const box = anchorBox(anchor.anchor, elements, measures);
+  const box = anchorBox(anchor.anchor, page, elements, measures);
   if (!box) return { space };
   if (decoded.kind === 'board') return { target: { id: page, kind: 'point', bounds: boundsOf(box) }, space };
   // An area, on the page or in a section (named by the section's id).

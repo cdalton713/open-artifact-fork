@@ -847,7 +847,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - Cards that show a page: the page has its own size, Return goes into it and Escape comes back to the card, and a page that asks to be connected gets its question focused. A connected page stays apart from a board that has content from people outside.
 - Drawings: the old painting stays until the next one is ready, another style wipes over the old picture (not with reduced motion), each layer's small picture is 20 px wide and shows its place in the painting, and a drawing that cannot be read is not cropped.
 - The find bar closes an open menu first and stays shut under a dialog; **Replace all** says what it did, with **Undo** until the board changes. With an Android user agent the typing bar leaves room over selected words.
-- What the agent shows, and a comment picked from the list, come into view clear of the panels. A timer keeps its size when it is resized with something else; a small box has one handle for a finger.
+- What the agent shows, and a comment picked from the list, come into view clear of the panels. A comment on an empty spot, its composer included, shows on the page it was made on alone (also one saved before anchors named their page, by its location); **All comments** lists the comments under their pages, and a press on one turns to its page. Before, its pin showed at the same spot of every page. A timer keeps its size when it is resized with something else; a small box has one handle for a finger.
 
 **A whiteboard shown on another page** (`whiteboard-embed.test.mjs`, Chrome only)
 

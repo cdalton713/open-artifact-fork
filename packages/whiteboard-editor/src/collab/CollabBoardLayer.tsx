@@ -19,7 +19,7 @@ import { useShownById } from '../state/shown.ts';
 import { visibleAskMarks, type AskMark } from './ask-marks.ts';
 import { isAskPending } from './ask-status.ts';
 import { useAsks } from './asks.ts';
-import { anchorPlace, isCommentDraft, useCommentDrag, useComments } from './comments.ts';
+import { anchorPlace, draftOnPage, threadAnchor, useCommentDrag, useComments } from './comments.ts';
 import { useClaimViews, useFading, useMyColor } from './hooks.ts';
 import { peersOnPage, useCollabPeers } from './peers.ts';
 import { PeerSketches } from './PeerSketches.tsx';
@@ -153,11 +153,13 @@ function CommentAreas() {
   const active = useComments((state) => state.active);
   const draft = useComments((state) => state.draft);
   const threads = useComments((state) => state.threads);
+  const page = useBoard((state) => state.page);
   const elements = useBoard((state) => state.board.content.elements);
   const measures = useMeasures((state) => state.measures);
   const thread = active ? threads.find((other) => other.id === active) : undefined;
-  const activeRect = thread ? anchorPlace(thread.anchor, elements, measures)?.rect : undefined;
-  const draftRect = draft && isCommentDraft(draft) && !draft.inked && 'w' in draft.at ? draft.at : undefined;
+  const activeRect = thread ? anchorPlace(threadAnchor(thread), page, elements, measures)?.rect : undefined;
+  const draftHere = draftOnPage(draft, page);
+  const draftRect = draftHere && !draftHere.inked && 'w' in draftHere.at ? draftHere.at : undefined;
   const rect = dragging ?? draftRect ?? activeRect;
   // Nothing outlined under the pointer while a card or the composer is open (a click there only closes it).
   const outline = !dragging && draft === null && !active ? hover : null;
