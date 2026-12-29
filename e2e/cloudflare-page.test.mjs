@@ -425,6 +425,8 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     assert.ok(drawn.every(src => new URL(src).origin === app && new URL(src).pathname === `/a/${totals}`), JSON.stringify(drawn));
     assert.ok(await until(async () => (await inTotals(page, "document.getElementById('input').textContent")).includes('{"region":"EU"}'), 20000), 'the input arrived');
     assert.ok(await until(() => inReport(page, "window.msgs.some(([n, d]) => n === 'edit' && d?.got?.region === 'EU')"), 20000), 'the emit came back');
+    // Each embed takes a click once it says that it is ready.
+    assert.ok(await until(async () => (await inTotals(page, "document.getElementById('state').textContent")).join() === 'ready,ready', 20000), 'both embeds are ready');
     await inTotals(page, "(document.getElementById('add').click(), true)");
     const writes = await valueOf(async () => {
       const w = await inTotals(page, "({ canEdit: document.documentElement.dataset.canEdit, write: document.getElementById('write').textContent })");

@@ -7354,6 +7354,8 @@ const contentsPlace = (element, dx = null) => `(() => {
 })()`;
 /** Selects the `nth` table of contents with its dots: the real mouse over it, a click on them, Escape on the menu. */
 const contentsByDots = async (page, nth = 0) => {
+  // A menu picked from just before is still closing: until it is gone, the keyboard goes back to that menu's button.
+  assert.ok(await page.waitFor(`!document.querySelector('[role="menu"]')`, 5000), 'another menu is still open');
   await page.hover(...await page.evaluate(contentsPlace(`document.querySelectorAll('.doc-text .contents-block')[${nth}]?.querySelector('.contents-row, .contents-empty')`)));
   assert.ok(await page.waitFor(`document.querySelector('[data-block-dots] button')?.dataset.kind === 'contents'`, 5000), 'no dots beside the table of contents');
   await page.click(...await page.evaluate(contentsPlace(`document.querySelector('[data-block-dots] button')`)));
@@ -9111,6 +9113,9 @@ describePart(3, `${TYPE} in Chrome: comment marks`, { skip: skip() || chromeSkip
   const toolNames = `[...(${TOOLS}?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label') || b.textContent.trim())`;
   /** The tool in hand: the Shapes menu's button names the shape it holds in its description. */
   const toolPressed = `[...(${TOOLS}?.querySelectorAll('[data-annotate-tools] button[aria-pressed="true"]') ?? [])].map(b => (b.dataset.annotateMenu ? b.getAttribute('aria-description') : b.getAttribute('aria-label'))).join()`;
+  /** Waits until `name` is the tool in hand: the page shows it a moment after the key or the press. */
+  const toolIs = async (name, failed = 'not the tool in hand') =>
+    assert.ok(await page.waitFor(doc(`(${toolPressed}) === ${JSON.stringify(name)}`), 3000), `${failed}: ${await inDoc(toolPressed)}, not ${name}`);
   const toolButton = label => `[...(${TOOLS}?.querySelectorAll('button') ?? [])].find(b => (b.getAttribute('aria-label') || b.textContent.trim()) === ${JSON.stringify(label)})`;
   const named = (label, sel = 'button') => `${deep(sel)}.find(b => (b.getAttribute('aria-label') || b.textContent.trim()) === ${JSON.stringify(label)})`;
   const markButton = `document.querySelector('[data-comment-mark]')?.textContent.trim()`;
@@ -9197,6 +9202,7 @@ describePart(3, `${TYPE} in Chrome: comment marks`, { skip: skip() || chromeSkip
   const toTop = async () => {
     await inDoc(`document.querySelector('[data-doc-scroll]').scrollTop = 0`);
     await pause(150);
+    assert.equal(await inDoc(`document.querySelector('[data-doc-scroll]').scrollTop`), 0, 'the page does not stay at its top');
   };
   /** The keyboard in the page, where nothing types (the page's empty left side). */
   const focusPage = async () => {
@@ -9288,11 +9294,11 @@ describePart(3, `${TYPE} in Chrome: comment marks`, { skip: skip() || chromeSkip
     // The tools' keys, from the toolbar.
     await tool('Pen');
     await key('r');
-    assert.equal(await inDoc(toolPressed), 'Rectangle');
+    await toolIs('Rectangle');
     await key('a');
-    assert.equal(await inDoc(toolPressed), 'Arrow');
+    await toolIs('Arrow');
     await key('v');
-    assert.equal(await inDoc(toolPressed), 'Comment');
+    await toolIs('Comment');
     // With the Comment tool the text is the page's: a click puts the caret, and letters are typed, not tools.
     await tap(para('The end'));
     await key('End');
@@ -9322,6 +9328,10 @@ describePart(3, `${TYPE} in Chrome: comment marks`, { skip: skip() || chromeSkip
     } finally {
       await page.colorScheme('light');
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      // The text wraps again at the full width, and the page keeps the place that was read: scrolled to before that, the
+      // top is lost.
+      assert.ok(await page.waitFor(doc(`document.defaultView.innerWidth > 1000`), 3000), 'the page is not wide again');
+      await pause(150);
     }
   });
 
@@ -9333,10 +9343,10 @@ describePart(3, `${TYPE} in Chrome: comment marks`, { skip: skip() || chromeSkip
     await tool('Rectangle');
     const [x1, y1, x2, y2] = [ferry.x - 10, ferry.y - 8, ferry.x + ferry.w + 10, ferry.y + ferry.h + 8];
     await dragOnDoc([x1, y1], [x2, y2]);
-    assert.equal(await inDoc(toolPressed), 'Comment', 'the tool goes back to pick with the box selected');
+    await toolIs('Comment', 'the tool does not go back to pick with the box selected');
     const names = await inDoc(toolNames);
     for (const name of ['Undo', 'Redo', 'Clear all', 'Write comment']) assert.ok(names.includes(name), `${name} missing from ${names}`);
-    assert.ok(await inkAt(x1, ferry.y + ferry.h / 2), 'no box drawn');
+    assert.ok(await until(() => inkAt(x1, ferry.y + ferry.h / 2), 3000), 'no box drawn');
     await shot('mark-selected-light');
     await undo();
     assert.ok(await until(async () => !(await inkAt(x1, ferry.y + ferry.h / 2)), 3000), 'undo left the box');
@@ -9433,7 +9443,7 @@ describePart(3, `${TYPE} in Chrome: comment marks`, { skip: skip() || chromeSkip
   it('numbers the thread in its card and the list, with a thumbnail there, and redraws the marks while it is open', T, async () => {
     const card = `document.querySelector('[data-comment-card="${first.id}"]')`;
     assert.ok(await page.waitFor(doc(`${card}?.querySelector('[data-thread-number="${first.n}"]')?.textContent === '#${first.n}'`), 5000), 'the card does not say its number');
-    assert.ok(await inkAt(ferry.x - 16, ferry.y + ferry.h / 2), 'the open thread shows no marks');
+    assert.ok(await until(() => inkAt(ferry.x - 16, ferry.y + ferry.h / 2), 3000), 'the open thread shows no marks');
     // The card shows the picture as an attachment, which opens full size; Escape closes it, not the card.
     await assertCardPicture({ run: inDoc, wait: (expr, ms) => page.waitFor(doc(expr), ms), deep, close: () => key('Escape'), viewer: '[data-testid="picture-view"] img', viewerDeep: false });
     await shot('card-with-marks-light');
@@ -9549,7 +9559,7 @@ describePart(3, `${TYPE} in Chrome: comment marks`, { skip: skip() || chromeSkip
     const bus = await wordsOf('The bus');
     assert.ok(await page.waitFor(doc(`(${toolPressed}) === 'Pen'`), 3000), `Mark did not take up the pen: ${await inDoc(toolPressed)}`);
     await key('o');
-    assert.equal(await inDoc(toolPressed), 'Ellipse');
+    await toolIs('Ellipse');
     await dragOnDoc([bus.x - 12, bus.y - 10], [bus.x + 120, bus.y + bus.h + 10]);
     await tap(toolButton('Write comment'));
     assert.ok(await page.waitFor(doc(`${markButton} === 'Marks · 1' && ${field}?.value === 'About the bus' && document.activeElement === ${field}`), 4000), 'the composer did not come back with its words');
