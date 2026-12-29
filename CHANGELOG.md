@@ -8,6 +8,31 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.40.4] - 2026-12-29
+
+Open pages resume saving after a service restart, large documents sync in smaller requests, and Docs tables can show trends and key figures.
+
+### Added
+
+- Docs table cells can display sparklines and large numbers. Hover over a drawing to see what a mark represents, select it to comment or react, and click a label to edit it in place.
+
+### Changed
+
+- Docs tables fill the text width by default. Drag an interior divider to resize the two adjacent columns.
+- Docs splits large saves across requests and cleans up unused data.
+
+### Fixed
+
+- Pages reconnect after a service restart, including Desktop tabs with unsaved edits. Apps starting together share one daemon.
+- All comments opens threads even after the item they refer to has been deleted.
+- Docs charts leave room for Chinese, Japanese and Korean legend text, use round tick values on automatic linear axes and keep labels clear of bubbles.
+- On Windows, Antigravity can wake an idle conversation or start a new one from an artifact page.
+
+### Integrators
+
+- Embedded views keep the last early `goto` request until the editor is ready. Apps can restore a saved position in `onReady`.
+- Agents with their own tools can request the short skill with `form: "entry"`. Set `OPEN_ARTIFACTS_PLUGIN=off` to disable the bundled plugin for one session in supported apps.
+
 ## [0.40.3] - 2026-12-28
 
 Orca agents are woken in chats and in every workspace, an app that carries Open Artifacts can show it in its own language and pack only the types it offers, and agents read Sheets formulas right in every locale.
@@ -2134,6 +2159,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.40.4]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.3...v0.40.4
 [0.40.3]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.2...v0.40.3
 [0.40.2]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.1...v0.40.2
 [0.40.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.0...v0.40.1
