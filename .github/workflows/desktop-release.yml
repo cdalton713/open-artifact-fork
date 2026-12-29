@@ -298,7 +298,7 @@ jobs:
     needs: [plan, test, build, build-windows]
     if: github.event_name == 'push' || inputs.mode == 'publish'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 85
     permissions:
       contents: write
       actions: read
@@ -315,7 +315,18 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name open-artifacts-desktop-macos-arm64 --dir "$RUNNER_TEMP/desktop-candidate"
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name open-artifacts-desktop-windows-x64 --dir "$RUNNER_TEMP/desktop-candidate-windows"
+      - name: Require both CI runs and the npm candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Historical manual retries check out a tag that predates the parallel release checks.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && git merge-base --is-ancestor HEAD 51b4dae3beadf74579ad608f08feacb049f084ca; then
+            echo "Using the original release checks through 0.40.5."
+          else
+            node scripts/release-checks.mjs desktop
+          fi
       - name: Publish immutable desktop assets and verify public downloads
+        timeout-minutes: 20
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}

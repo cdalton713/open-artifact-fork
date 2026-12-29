@@ -54,10 +54,11 @@ Use major version tags for GitHub Actions across CI and release workflows.
 
 Render Doubao Work's packaged skill with temporary OS and Open Artifacts home directories so its catalog lists only built-in types.
 
-Check (`.github/workflows/ci.yml`) and Check (Windows) (`ci-windows.yml`) run `npm ci`, `npm run build` and
-`npm run check` on Node 24 for every pull request and push to `main`. Ubuntu also runs `node scripts/build-skill.mjs`
-and `node scripts/build-npm.mjs` to catch package and declaration errors before release. Windows reuses the build
-for selected Desktop release regressions. Desktop release still runs the full native suites. Run `npm run e2e` locally.
+Check and Check (Windows) run all of `npm run check` on Node 24 for every pull request and push to `main`.
+Typechecking, the unit pool and three isolated shards run in parallel. Each test runner builds its own checkout.
+Reproduce a shard with `npm run test:integration -- --shard 1/3` after building. The Ubuntu unit runner stages
+the skill and npm packages and runs `test:packaging`. Windows reuses its unit build for Desktop regressions.
+Desktop release still runs the full native suites. Run `npm run e2e` locally.
 Tests must pass on both platforms. See "Tests that also run on Windows" in `docs/references/build-test-release.md`.
 
 ## Git workflow
@@ -131,10 +132,11 @@ is sent. Until then the published policy says that nothing is.
    profiles, the stdio bridge) also needs `### Integrators`; `--check` names the files.
 4. Check it with `node scripts/changelog.mjs --check x.y.z` (a shallow clone skips the Integrators rule with a
    warning; the publish workflow fetches full history, so it checks it), commit, and push the commit to `main`.
-5. Tag that commit twice, `vx.y.z` and `desktop-vx.y.z`, and push both tags together:
-   `git tag vx.y.z && git tag desktop-vx.y.z && git push origin vx.y.z desktop-vx.y.z`. The first starts Publish to npm,
-   the second Desktop release (macOS and Windows; it refuses a commit that is not on `origin/main`, which is why the
-   commit is pushed first). Then confirm both, and do not call the release done before:
+5. Immediately tag that same commit twice, `vx.y.z` and `desktop-vx.y.z`, and run
+   `git push --atomic origin vx.y.z desktop-vx.y.z` while main CI runs. The tag workflows build in parallel.
+   `scripts/release-checks.mjs` blocks each publisher until both main push checks and both candidates are ready
+   for that SHA. Retry failed CI runs on their original push, then rerun both failed tag runs together.
+   If a source fix is needed, use a fresh version and tags. Confirm both releases before calling the release done.
    `gh run list --workflow publish-npm.yml -L 1` and `gh run list --workflow desktop-release.yml -L 1` show `success` for
    the two tags, and `gh release view desktop-vx.y.z` lists the DMG and the `-win32-x64-setup.exe`. When Desktop release
    fails, fix it and run its publish again (`apps/desktop/RELEASING.md`, Publish); a Desktop release skipped by mistake

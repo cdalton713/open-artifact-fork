@@ -84,7 +84,8 @@ Open Artifacts 每次发布都要同版本发布桌面版：`desktop-v<版本>` 
 
 1. 桌面端 `package.json` / `package-lock.json` 随 runtime 和其他包一起升级版本。写好对应的 `CHANGELOG.md`
    条目，运行 `node scripts/changelog.mjs --check <版本>`。
-2. 将已验证的源码提交并推送到 `main`，给该提交打 `desktop-v<MAJOR>.<MINOR>.<PATCH>` tag 并推送。
+2. 将已验证的提交推送到 `main`，立即推送该提交上的两个标签（`git push --atomic origin vx.y.z desktop-vx.y.z`）。
+   两端构建与 CI 并行。
    只接受不带前导零的稳定版本。tag 版本必须匹配应用、lockfile 与 runtime，提交必须在 `origin/main` 上。
 3. tag 自动触发 **Desktop release** 的 `publish` 模式。也可手动发布一个已有的桌面 tag：
 
@@ -112,7 +113,9 @@ URL scheme 声明仍由现有的 `OA_DESKTOP_URL_SCHEME=1` 打包选项显式启
 源码和文件摘要。它先检查已有附件，再批量上传缺少的文件，下载并验证全部草稿附件后才发布。发布后再匿名
 下载校验，最多同时下载四个文件。每个阶段都使用新目录，逐个比对 SHA-256。
 已公开的 Release 不能再加附件，所以 Windows 构建失败也会拦住 macOS 的发布：修好后重新发布这个 tag（或用新版本）。
-桌面 tag / Release 与 npm 的 `v*` 工作流独立，不改变 GitHub 既有 Latest。
+桌面版发布不改变 GitHub 既有 Latest。新的稳定版发布时，两端都要等同一提交在 main 上的两项推送检查通过、
+npm 打包完成且桌面候选包通过测试。先在原运行中重试失败的 CI，再一起重试两个标签工作流中失败的任务。
+保留原标签，代码需要修改时使用新版本。手动重试 0.40.5 及更早版本时沿用原有检查。
 
 既有附件不可变：失败后只重跑 **publish job**，复用同一次构建的 artifact。同名文件字节不一致会拒绝继续，
 部分上传的草稿也一样。需要重新构建不同内容时，使用新的版本/tag。

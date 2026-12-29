@@ -1,10 +1,5 @@
-# Checks every pull request and every push to main: `npm ci`, `npm run build`, then `npm run check` (typecheck plus the
-# unit tests). Some tests read what the build wrote (`dist/server/`, the editors, the Shell, the frame-host), so the
-# build comes first.
-#
-# Both platforms use Node 24. Ubuntu also stages the npm packages to check declaration emit before a release.
-# End-to-end tests (`npm run e2e`) need Chrome and are not run here. Ubuntu has a Postgres server and an Azure Blob
-# Storage emulator beside it: the host's catalog and storage tests run on them too (`OA_TEST_…`).
+# Each test runner builds its own checkout. Typechecking only needs the sources.
+# The unit runner also checks npm staging and packaged plugins. Postgres and Azurite serve the host tests.
 name: Check
 
 on:
@@ -17,15 +12,36 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
-  # A new push to a pull request replaces its older run; every commit on main is checked.
+  # A newer main commit must never cancel a release commit's checks.
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    name: Node 24
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+
+      - &node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - &install
+        run: npm ci
+
+      - run: npm run typecheck
+
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ["unit", "1/3", "2/3", "3/3"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
@@ -37,26 +53,40 @@ jobs:
         image: mcr.microsoft.com/azure-storage/azurite:3.38.0
         ports: ['10000:10000']
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci
-
+      - *checkout
+      - *node
+      - *install
       - run: npm run build
 
-      - run: npm run check
+      - name: Test ${{ matrix.suite }}
+        shell: bash
+        run: |
+          if [[ "$SUITE" == unit ]]; then
+            npm run test:unit
+          else
+            npm run test:integration -- --shard "$SUITE"
+          fi
         env:
+          SUITE: ${{ matrix.suite }}
           OA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
           OA_TEST_BLOB_URL: http://127.0.0.1:10000/devstoreaccount1/site
 
       - name: Build the skill and stage npm packages
+        if: matrix.suite == 'unit'
         run: |
           node scripts/build-skill.mjs
           node scripts/build-npm.mjs
 
       - name: Check packaged plugins and runtime lifecycles
+        if: matrix.suite == 'unit'
         run: npm run test:packaging
+
+  # Keep the existing status check, including when a dependency fails or is skipped.
+  check:
+    name: Node 24
+    needs: [typecheck, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.typecheck.result }}" = success && test "${{ needs.tests.result }}" = success

@@ -22,7 +22,9 @@ packages/daemon (local open-artifacts daemon, one per machine)
 The runner uses Node 24 for the checkout and setup-node actions in CI and releases. The `node-version` input
 separately selects the Node version for project commands.
 
-The workspace type check reads source files. Ubuntu CI also builds the skill and runs `scripts/build-npm.mjs`,
+Each CI platform runs the source type check, the unit pool and three process-isolated shards concurrently.
+`scripts/run-tests.mjs` deals the slowest files first across shards. Every test runner builds its own checkout.
+The original Node 24 checks aggregate all results. The Ubuntu unit runner also builds the skill and runs `scripts/build-npm.mjs`,
 which emits JavaScript and declarations for the libraries in `dist/npm/`. Types used in inferred signatures
 across modules must be accessible to the declaration emitter, even inside a library's runtime.
 
@@ -492,6 +494,9 @@ real private-key signing probe and explicit cleanup. On Windows, `package.ts` pa
 portable ZIP and a Squirrel.Windows installer (`windows-distribution.ts`, unsigned); the app answers the installer's
 `--squirrel-*` starts (shortcuts made or removed, then quit) before anything else (`src/squirrel.ts`). Desktop and
 runtime versions agree. `ci-windows.yml` checks selected Desktop release regressions on pull requests and main.
+The two stable tag builds overlap with main CI. `scripts/release-checks.mjs` reads Actions metadata for the exact
+commit. Each publisher requires both main push workflows and the other tag's successful preparation step before
+writing externally. Native candidates stay within their original run. See [release checks](build-test-release.md#releasing).
 In `desktop-release.yml`, `plan` checks the selected commit against `origin/main` and passes its SHA to each job.
 The macOS arm64 and Windows x64 development tests run in parallel with the native package builds and their
 packaged tests. The macOS launcher test rebuilds the runtime in a separate checkout. Only the

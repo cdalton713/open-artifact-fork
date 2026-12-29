@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { chunkPureFiles, discoverTestFiles, partitionTestFiles, repoRoot } from './run-tests.mjs';
+import { chunkPureFiles, discoverTestFiles, isolatedShard, partitionTestFiles, repoRoot } from './run-tests.mjs';
 
 test('discovers workspace test files and partitions pure vs isolated pools cleanly', () => {
   const files = discoverTestFiles();
@@ -37,4 +38,25 @@ test('discovers workspace test files and partitions pure vs isolated pools clean
   // Pure chunks cover every pure file exactly once.
   const chunks = chunkPureFiles(pure);
   assert.equal(chunks.reduce((sum, c) => sum + c.files.length, 0), pure.length);
+});
+
+test('each CI matrix runs every file once and spreads the longest isolated suites across runners', () => {
+  const files = discoverTestFiles();
+  const { pure, isolated } = partitionTestFiles(files);
+  for (const workflow of ['ci', 'ci-windows']) {
+    const source = readFileSync(path.join(repoRoot, '.github/workflows', workflow + '.yml'), 'utf8');
+    const suites = JSON.parse(source.match(/suite: (\[.*\])/)[1]);
+    const runs = suites.map(suite => suite === 'unit' ? pure : isolatedShard(isolated, suite));
+    assert.deepEqual(runs.flat().sort(), [...files].sort());
+    const shards = runs.filter(run => run !== pure);
+    assert.ok(shards.length > 1);
+    assert.deepEqual(shards.map(shard => shard[0]), isolated.slice(0, shards.length));
+  }
+});
+
+test('invalid and empty shards fail instead of silently omitting files', () => {
+  for (const spec of ['', '0/1', '1/0', '2/1', '1/3', '1', '1/2x', '1.5/2']) {
+    assert.throws(() => isolatedShard(['a', 'b'], spec), /Expected --shard/);
+  }
+  assert.deepEqual(isolatedShard(['a', 'b', 'c'], '1/2'), ['a', 'c']);
 });

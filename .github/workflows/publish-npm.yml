@@ -34,6 +34,7 @@ on:
         default: false
 
 permissions:
+  actions: read # same-commit CI and Desktop candidate status
   contents: write # the GitHub release
   id-token: write
 
@@ -71,10 +72,16 @@ jobs:
           node scripts/build-npm.mjs
 
       - name: Package prebuilt plugins
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || inputs.dry-run
         run: |
           node scripts/build-plugins.mjs --no-skill
           bash scripts/package-plugins.sh dist/plugins "$RUNNER_TEMP/plugin-zips"
+
+      - name: Require both CI runs and the Desktop candidate
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-checks.mjs npm
 
       - name: Publish
         # npm attempts the OIDC exchange even in a dry run, but logs failures only at verbose level.

@@ -90,7 +90,8 @@ you; a version without its tag leaves the updater and the website's download on 
 
 1. Raise desktop `package.json` / `package-lock.json` with the runtime and other packages. Write the matching
    `CHANGELOG.md` entry and run `node scripts/changelog.mjs --check <version>`.
-2. Commit the tested sources and push to `main`. Tag that commit as `desktop-v<MAJOR>.<MINOR>.<PATCH>` and push the tag.
+2. Push the tested commit to `main`, then immediately push its two tags together
+   (`git push --atomic origin vx.y.z desktop-vx.y.z`). CI and both release builds run in parallel.
    Only stable versions without leading zeros are accepted. The tag must match the app, lockfile and runtime, and its
    commit must be on `origin/main`.
 3. The tag automatically runs **Desktop release** in `publish` mode. To publish an existing desktop tag manually:
@@ -122,7 +123,10 @@ and the source and hashes of the Windows one. It checks any existing assets befo
 It downloads and verifies every draft asset before publishing, then checks anonymous downloads up to four at a time.
 Each phase uses a fresh directory and compares every file by SHA-256. A published release takes no new
 asset, so a failed Windows build stops the macOS release too: fix it and publish the tag again (or a new version).
-Desktop tags and releases are independent of npm's `v*` workflow and leave GitHub's existing Latest release unchanged.
+The Desktop release leaves GitHub's existing Latest release unchanged. For new stable releases, both publishers
+wait for the two main push checks, npm packaging and the tested Desktop candidates from the same commit.
+Retry failed CI checks on their original runs, then rerun failed jobs in both tag workflows together. Keep the
+original tags in place. Use a new version for a code change. Manual retries through 0.40.5 retain their original checks.
 
 Existing assets are immutable: retry the failed **publish job** to reuse the same build artifacts. Different bytes
 for an existing filename are refused, including a partially uploaded draft. A rebuild that differs needs a new

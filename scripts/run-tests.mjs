@@ -7,6 +7,7 @@
  *   npm test                         run both pools (slowest isolated suites start first)
  *   npm run test:unit                pure shared-process pool only (~1,350 files, finishes in seconds)
  *   npm run test:integration         process-isolated pool only
+ *   npm run test:integration -- --shard 1/3   first of three isolated shards
  *   node scripts/run-tests.mjs --only <substring>   filter test files by path substring
  */
 import './test-env.mjs';
@@ -37,8 +38,12 @@ const SLOW_ISOLATED = [
   'packages/host/test/stored-host.test.ts',
   'packages/host/test/postgres-host.test.ts',
   'packages/server-sdk/test/capture.test.ts',
-  'packages/daemon/test/orca-wake-daemon.test.ts',
+  // The Worker runs the host suites in child processes. Start it early on a different shard from Postgres.
+  'packages/host-cloudflare/test/site.test.ts',
   'packages/daemon/test/rewake-hook.test.ts',
+  'packages/daemon/test/request-ledger.model.test.ts',
+  'packages/daemon/test/orca-wake-daemon.test.ts',
+  'packages/host/test/link-stores.test.ts',
   'packages/daemon/test/daemon.test.ts',
   'packages/type-server/test/server.test.ts',
   'packages/motion-stage/test/stills-launch.test.ts',
@@ -102,6 +107,17 @@ export function partitionTestFiles(files, root = repoRoot) {
   isolated.sort((a, b) => rank(SLOW_ISOLATED, a) - rank(SLOW_ISOLATED, b) || toPosix(a, root).localeCompare(toPosix(b, root)));
   pure.sort((a, b) => rank(SLOW_PURE, a) - rank(SLOW_PURE, b) || toPosix(a, root).localeCompare(toPosix(b, root)));
   return { pure, isolated };
+}
+
+/** Deal the slowest suites first, then spread each package over the same runners. */
+export function isolatedShard(files, shard) {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard);
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (!match || index > count || count > files.length) {
+    throw new Error(`Expected --shard i/n with 1 <= i <= n <= ${files.length}, got ${shard}`);
+  }
+  return files.filter((_, position) => position % count === index - 1);
 }
 
 /**
@@ -226,6 +242,7 @@ async function main() {
   const args = process.argv.slice(2);
   let mode = 'all'; // 'all' | 'unit' | 'isolated'
   let only = null;
+  let shard;
   let concurrency = null;
   let namePattern = null;
   let skipPattern = null;
@@ -235,6 +252,7 @@ async function main() {
     const arg = args[i];
     if (arg === '--unit') mode = 'unit';
     else if (arg === '--isolated') mode = 'isolated';
+    else if (arg === '--shard') shard = args[++i] ?? '';
     else if (arg === '--only') only = args[++i];
     else if (arg === '--concurrency') concurrency = Number(args[++i]);
     else if (arg === '--test-name-pattern') {
@@ -261,8 +279,9 @@ async function main() {
     files = files.filter((f) => terms.some((t) => toPosix(f).includes(t)));
   }
   const { pure, isolated } = partitionTestFiles(files);
+  if (shard !== undefined && mode !== 'isolated') throw new Error('--shard requires --isolated');
   const runPure = mode !== 'isolated' ? pure : [];
-  const runIsolated = mode !== 'unit' ? isolated : [];
+  const runIsolated = mode === 'unit' ? [] : shard === undefined ? isolated : isolatedShard(isolated, shard);
 
   process.stdout.write(`ℹ test runner: ${runPure.length} pure (shared-process) + ${runIsolated.length} isolated (process), concurrency ${maxConcurrency}\n`);
 
