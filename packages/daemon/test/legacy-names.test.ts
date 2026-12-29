@@ -225,7 +225,7 @@ process.once('SIGTERM', () => { server.close(); process.exit(0); });
       join(dir, 'artifact-type.json'),
       JSON.stringify({ name: 'Old SDK', description: 'A test type.', entry: { start: { command: 'node', args: ['server.mjs'], env: { OPEN_ARTIFACT_FLAVOUR: 'from-manifest' } }, open: true } }),
     );
-    const servers = new TypeServers({ daemonUrl: () => 'http://127.0.0.1:9', tokenFor: () => 't', log: () => undefined });
+    const servers = new TypeServers({ daemonUrl: () => 'http://127.0.0.1:9', tokenFor: () => 't', version: '0.0.0', log: () => undefined });
     try {
       const type = readTypeFolder(dir, { root: dir, scope: 'user', trusted: true })!;
       const page = await servers.open(type, { id: 'a1', root: dir, title: 'A' }, { shell: 'http://127.0.0.1:9' });

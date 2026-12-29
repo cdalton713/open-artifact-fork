@@ -103,7 +103,7 @@ is for the owner's browser. The kit keeps its local connection.
 | `templates` | templates and marketplaces for your own pages: browse, preview, install, update, the start form, make an artifact from it, and answer agents that wait for one. Fields and functions are only ever added ([guide](../../docs/integrating/host-app.md#templates-in-your-own-pages)). Never a tool for an agent |
 | `daemon.restart()` | the person's restart of the daemon: stops it, waits for its process, starts another and connects to it; a second call waits for the same restart; answers the new `daemon.json` without its token. Refused (`invalid_argument`) for a daemon in this process |
 | `daemon.stop()`, `daemon.start()`, `daemon.stopped` | the person's stop: stops the daemon and waits for its process, then does not start it again by itself (no reconnecting; calls that would connect fail with `disconnected`) until `daemon.start()`, `daemon.restart()` or `ready()`; `on('state')` gets `stopped`. Answers `{ stopped, others }`: the daemon it stopped (`null`: none ran) and the other apps connected to it (`null`: unknown), which may start it again ([runtime](../../docs/integrating/runtime.md)). `start()` starts one when none runs and connects; restart, stop and start run one after another |
-| `on('artifact' \| 'shell' \| 'event' \| 'state', listener)` | artifact reports (title, type and its name, the template it was made with: `templateNameIn(template, language)` names it in your app's language, thumbnail), Shell messages (and `view_ended`, once connected again, for each view whose connection dropped), every daemon event, the connection state (`connected`, `disconnected`: dropped, it reconnects; `stopped`: `daemon.stop()`) |
+| `on('artifact' \| 'shell' \| 'event' \| 'state', listener)` | artifact reports (title, type and its name, the template it was made with: `templateNameIn(template, language)` names it in your app's language, thumbnail), Shell messages (and `view_ended`, once connected again, for each view that could not be taken back: feature `view.resume`), every daemon event, the connection state (`connected`, `disconnected`: dropped, it reconnects; `stopped`: `daemon.stop()`) |
 | `close()` | closes the connection for good |
 
 `PLUGIN_SWITCH` (`OPEN_ARTIFACTS_PLUGIN`), set to `off` in the environment of an agent app you start, keeps that app's own
@@ -245,8 +245,8 @@ It answers `skill.get` (the protocol's template for your caps) and `commands.lis
 - `./embed`: browser code with no Node imports, for the app's renderer: `embedArtifact` (a Shell page in an iframe or a
   top-level view; `switcher` hides the Shell's artifact switcher, `home` puts a home button that calls `onClose` in
   place of its close button, `onOpenBrowser` gets the title menu's "Open in browser" in place of "Open in new tab",
-  `onSaved` and `saved` give the page's save state, `onViewEnded` says that a top-level view ended with the daemon it
-  was opened on (ask for a new one with `harness.view`), `onModelUse` and `onModelNotice` what the hidden Shell bar's AI
+  `onSaved` and `saved` give the page's save state, `onViewEnded` says that a top-level view ended and could
+  not be taken back after a restart (ask for a new one with `harness.view`), `onModelUse` and `onModelNotice` what the hidden Shell bar's AI
   mark and notice would show, `sidebar`, `setSidebar` and `onSidebar` let a page hide and show the app's sidebar with
   its own side panel, `language` and `setLanguage` show the page in the app's language) and
   `embedLibrary` (the home page, or with `view: 'templates'` its Templates view alone; with `onOpenArtifact` and

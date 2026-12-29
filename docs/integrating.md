@@ -412,8 +412,8 @@ the template's own.
 which files. `session` and `workspace` are set when one of your harness's sessions owns it; a `removed` report carries
 no session, so find the card by its link: `followArtifacts` in the same file drops it from every session. Keep the `open-artifacts://artifact/<id>` link as the key: the page address can
 change when the daemon restarts on another port, and `viewUrl(url)` gives the current one. A page left open recovers
-from a restart by itself; a top-level view also needs a new ticket (`onViewEnded`,
-[embedding](integrating/embedding.md#top-level-view)).
+from a restart by itself, and the kit takes a top-level view back; one that it cannot take back needs a new ticket
+(`onViewEnded`, [embedding](integrating/embedding.md#top-level-view)).
 
 ## Optional: offer it as a part of your product
 

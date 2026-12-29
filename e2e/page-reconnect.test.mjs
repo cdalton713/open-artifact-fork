@@ -1,11 +1,11 @@
 // Pages left open in the Shell while the daemon restarts, on a real daemon (`open-artifacts daemon run`, from source, a
 // temporary OPEN_ARTIFACTS_HOME on a free port) with the built types, in Chrome.
 //
-// Each page is served at an address with a token of its own, which ends with the server that gave it. Before, a tab or a
-// view in an app left open over a restart kept its old address: it looked as always, and nothing in it loaded or was
-// saved until somebody reloaded it. Now the Shell asks for the page's address again and opens it there by itself. A page
-// with changes that could not be saved stays as it is, says so, and offers Reload. An app that shows the artifact in a
-// top-level view is told that its view ended (`view_ended`), and can ask for another.
+// Each page is served at an address with a name of its own. The same release of the daemon gives the same name again, so
+// a page left open goes on where it was: what was changed while the daemon was down is saved once it is back, and an app
+// that shows the artifact in a top-level view keeps it. Another release (here: a home whose key is gone) gives another
+// name: the Shell opens the page there by itself; a page with changes that could not be saved stays as it is, says so,
+// and offers Reload; an app is told that its view ended (`view_ended`), and can ask for another.
 //
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -62,6 +62,49 @@ describe('pages open in the Shell while the daemon restarts', { skip: skip() }, 
     assert.ok(res.ok, `${route}: ${JSON.stringify(answer)}`);
     return answer;
   };
+  /** Whether a file of the artifact holds `word`. */
+  const kept = async (id, word) => {
+    const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).some(e => (e.isDirectory() ? walk(path.join(dir, e.name)) : fs.readFileSync(path.join(dir, e.name), 'utf8').includes(word)));
+    return walk((await api(`artifact?id=${id}`)).root);
+  };
+  /** Stops the daemon and starts it as another release would be: the names it gave are not made again. */
+  const startAnother = async () => {
+    fs.rmSync(path.join(ctx.home, 'home-key.json'));
+    await startDaemon();
+  };
+  /** The board's page, where it shows, and a note put on it that says `text`. */
+  const framedIn = page => async expression => (await page.evaluateAll(`parent === window ? undefined : (${expression})`).catch(() => [])).find(v => v !== undefined && v !== null);
+  async function openBoard(title) {
+    const { url } = await readDaemon(ctx.home);
+    const { id } = await make('whiteboard', title);
+    const page = await ctx.browser.load(`${url}/a/${id}`, { ready: "document.querySelector('iframe')", ignore: IGNORE });
+    const framed = framedIn(page);
+    assert.ok(await until(() => framed(`document.querySelector('[data-wb-drags="note"]') ? true : undefined`), 20000), 'the board did not show');
+    const note = async (text, x, y) => {
+      const [fx, fy, bx, by] = [
+        ...(await page.evaluate("(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return [r.x, r.y]; })()")),
+        ...(await framed(`(() => { const r = document.querySelector('[data-wb-drags="note"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`)),
+      ];
+      await page.click(fx + bx, fy + by);
+      await page.click(x, y);
+      await page.type(text);
+      await page.press('Escape');
+      assert.ok(await until(() => framed(`document.body.innerText.includes(${JSON.stringify(text)}) || undefined`), 5000), `${text}: the note is not on the board`);
+    };
+    return { id, page, framed, note };
+  }
+  /** An app's top-level view of an artifact, on a page of its own. */
+  async function openView(id) {
+    const opened = await ctx.host.view(`open-artifacts://artifact/${id}`);
+    const view = { opened, ended: [], ready: 0, saved: [] };
+    view.embedded = embedArtifact(
+      { send: command => ctx.host.shellCommand(opened.view, command), onEvent: listener => ctx.host.on('shell', e => e.view === opened.view && listener(e.event)) },
+      { url: opened.embedUrl, toolbar: true, onViewEnded: event => view.ended.push(event), onReady: () => view.ready++, onSaved: event => view.saved.push(event.state) },
+    );
+    view.page = await ctx.browser.load(opened.embedUrl, { ready: "document.querySelector('iframe')", ignore: IGNORE });
+    await view.embedded.ready;
+    return view;
+  }
   const make = (type, title) => api('artifacts.create', { type, title, blank: true });
   /** Where the Shell would frame the page if it was opened now. */
   const addressOf = async id => (await api(`artifacts.boot?id=${id}`)).page.split('?')[0].split('#')[0];
@@ -115,7 +158,7 @@ describe('pages open in the Shell while the daemon restarts', { skip: skip() }, 
     removeTmp();
   });
 
-  it('nothing unsaved: every page opens at its new address by itself, in a tab and in an app’s view', T, async () => {
+  it('every page stays where it is, in a tab and in an app’s view, which keeps its app', T, async () => {
     const { url } = await readDaemon(ctx.home);
     const host = (ctx.host = await createHarness({
       harness: 'reconnect-e2e', agentName: 'Reconnecter', home: ctx.home, autoStart: false, reconnect: { minMs: 100, maxMs: 300 },
@@ -127,59 +170,91 @@ describe('pages open in the Shell while the daemon restarts', { skip: skip() }, 
       const { id } = await make(type, `Left open: ${type}`);
       return { type, id, page: await ctx.browser.load(`${url}/a/${id}`, { ready: "document.querySelector('iframe')", ignore: IGNORE }) };
     }));
-    // The view of an app, whose ticket is used once: a reload of the whole Shell would lose its host for good.
-    const shown = await make('slides', 'Left open in an app');
-    const opened = await host.view(`open-artifacts://artifact/${shown.id}`);
-    const ended = [];
-    const embedded = embedArtifact(
-      { send: command => host.shellCommand(opened.view, command), onEvent: listener => host.on('shell', e => e.view === opened.view && listener(e.event)) },
-      { url: opened.embedUrl, toolbar: true, onViewEnded: event => ended.push(event) },
-    );
-    tabs.push({ type: 'slides in a view', id: shown.id, page: await ctx.browser.load(opened.embedUrl, { ready: "document.querySelector('iframe')", ignore: IGNORE }) });
-    await embedded.ready;
-
+    const shown = await make('whiteboard', 'Left open in an app');
+    const view = await openView(shown.id);
+    tabs.push({ type: 'whiteboard in a view', id: shown.id, page: view.page });
     for (const tab of tabs) {
       tab.was = await tab.page.evaluate(FRAME);
       assert.equal(tab.was, await addressOf(tab.id), `${tab.type}: the page is where the daemon says`);
-      await tab.page.evaluate('window.__same = true');
+      await tab.page.evaluateAll('window.__same = true');
     }
 
     await stopDaemon();
     await startDaemon();
 
+    assert.ok(await until(() => view.ready === 2, 20000), 'the view did not greet its app again');
+    await Promise.all(tabs.map(async ({ type, id, page, was }) => {
+      assert.equal(await addressOf(id), was, `${type}: the daemon gives the page another address`);
+      assert.equal(await page.evaluate(FRAME), was, `${type}: the page was moved`);
+      assert.equal(await page.evaluate(`!!${NOTICE}`), false, `${type}: something is said although nothing was lost`);
+      assert.deepEqual([...new Set(await page.evaluateAll('window.__same === true'))], [true], `${type}: something was loaded again`);
+    }));
+
+    // Both ways of the view's channel: what its page saves, and what the app says to it.
+    view.saved.length = 0;
+    const framed = framedIn(view.page);
+    const [fx, fy] = await view.page.evaluate("(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return [r.x, r.y]; })()");
+    const [bx, by] = await framed(`(() => { const r = document.querySelector('[data-wb-drags="note"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await view.page.click(fx + bx, fy + by);
+    await view.page.click(640, 400);
+    await view.page.type('After it');
+    await view.page.press('Escape');
+    assert.ok(await until(() => kept(shown.id, 'After it'), 10000), 'what was drawn after the restart was not saved');
+    assert.ok(await until(() => view.saved.at(-1) === 'saved', 10000), `the app heard ${JSON.stringify(view.saved)}`);
+    view.embedded.setTheme({ scheme: 'dark' });
+    assert.ok(await until(() => view.page.evaluate("document.documentElement.dataset.theme === 'dark' || document.documentElement.classList.contains('dark')"), 5000), 'the page does not hear its app');
+    assert.deepEqual(view.ended, [], 'the app was told that its view ended');
+    await Promise.all(tabs.map(({ page }) => page.close()));
+  });
+
+  it('what was changed while the daemon was down is saved once it is back', T, async () => {
+    const { id, page, note } = await openBoard('Drawn while it was away');
+    const was = await page.evaluate(FRAME);
+    await note('Before it', 440, 400);
+    assert.ok(await until(() => kept(id, 'Before it'), 10000), 'a note is saved');
+    await stopDaemon();
+    await note('While it was away', 640, 400);
+    await startDaemon();
+    assert.ok(await until(() => kept(id, 'While it was away'), 20000), 'the note was not saved');
+    assert.ok(await kept(id, 'Before it'));
+    assert.equal(await page.evaluate(FRAME), was, 'the page was moved');
+    assert.equal(await page.evaluate(`!!${NOTICE}`), false, 'something is said although nothing was lost');
+    await page.close();
+  });
+
+  it('another release: a page with nothing unsaved opens at its new address by itself, and an app is told that its view ended', T, async () => {
+    const tabs = [];
+    const { url } = await readDaemon(ctx.home);
+    const deck = await make('slides', 'Left open over an update');
+    tabs.push({ type: 'slides', id: deck.id, page: await ctx.browser.load(`${url}/a/${deck.id}`, { ready: "document.querySelector('iframe')", ignore: IGNORE }) });
+    const shown = await make('slides', 'Left open in an app over an update');
+    const view = await openView(shown.id);
+    tabs.push({ type: 'slides in a view', id: shown.id, page: view.page });
+    for (const tab of tabs) {
+      tab.was = await tab.page.evaluate(FRAME);
+      await tab.page.evaluate('window.__same = true');
+    }
+    await stopDaemon();
+    await startAnother();
     await Promise.all(tabs.map(async ({ type, id, page, was }) => {
       assert.ok(await until(async () => ![was, undefined, null].includes(await page.evaluate(FRAME)), 40000), `${type}: still at its old address`);
       assert.equal(await page.evaluate(FRAME), await addressOf(id), `${type}: not where the daemon says`);
       assert.equal(await page.evaluate(`!!${NOTICE}`), false, `${type}: something is said although nothing was lost`);
       assert.equal(await page.evaluate('window.__same === true'), true, `${type}: the Shell was loaded again, not only its page`);
     }));
-
-    assert.ok(await until(() => ended.length, 10000), 'the app was not told that its view ended');
-    assert.deepEqual(ended, [{ artifact: `open-artifacts://artifact/${shown.id}`, place: embedded.place, unsaved: false }]);
-    const again = await host.view(`open-artifacts://artifact/${shown.id}`);
-    assert.notEqual(again.view, opened.view);
+    assert.ok(await until(() => view.ended.length, 10000), 'the app was not told that its view ended');
+    assert.deepEqual(view.ended, [{ artifact: `open-artifacts://artifact/${shown.id}`, place: view.embedded.place, unsaved: false }]);
+    const again = await ctx.host.view(`open-artifacts://artifact/${shown.id}`);
+    assert.notEqual(again.view, view.opened.view);
     await Promise.all(tabs.map(({ page }) => page.close()));
   });
 
-  it('changes that could not be saved: the page stays and says so, and its Reload opens it again', T, async () => {
-    const { url } = await readDaemon(ctx.home);
-    const { id } = await make('whiteboard', 'Drawn while it was away');
-    const page = await ctx.browser.load(`${url}/a/${id}`, { ready: "document.querySelector('iframe')", ignore: IGNORE });
-    const framed = async expression => (await page.evaluateAll(`parent === window ? undefined : (${expression})`).catch(() => [])).find(v => v !== undefined && v !== null);
-    assert.ok(await until(() => framed(`document.querySelector('[data-wb-drags="note"]') ? true : undefined`), 20000), 'the board did not show');
+  it('another release, changes that could not be saved: the page stays and says so, and its Reload opens it again', T, async () => {
+    const { id, page, framed, note } = await openBoard('Drawn before an update');
     const was = await page.evaluate(FRAME);
-
     await stopDaemon();
-    const [fx, fy, bx, by] = [
-      ...(await page.evaluate("(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return [r.x, r.y]; })()")),
-      ...(await framed(`(() => { const r = document.querySelector('[data-wb-drags="note"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`)),
-    ];
-    await page.click(fx + bx, fy + by);
-    await page.click(640, 400);
-    await page.type('Only here');
-    await page.press('Escape');
-    assert.ok(await until(() => framed("document.body.innerText.includes('Only here') || undefined"), 5000), 'the note is not on the board');
-    await startDaemon();
+    await note('Only here', 640, 400);
+    await startAnother();
 
     assert.ok(await page.waitFor(`${NOTICE}?.dataset.pageEnded === 'moved'`, 40000), 'the page does not say that it moved');
     assert.match(await page.evaluate(`${NOTICE}.innerText`), /changes that were not saved/);

@@ -38,6 +38,7 @@ import {
 import { nodeChildren, startChild, type NodeChild, type NodeChildrenMode } from './node-children.ts';
 import { adoptLegacyEnv, withLegacyEnv } from '@openartifactsai/harness-kit/legacy';
 import { localTypeOrigin, typeHostLabel } from '@openartifactsai/protocol/local-names';
+import { lastingName } from './home-key.ts';
 import { ensureDir, files, openArtifactsHome, readJson, writeJson } from './paths.ts';
 import { isLoopbackUrl, typeLocation, type TypeInfo } from './types.ts';
 
@@ -228,6 +229,8 @@ export interface TypeServersOptions {
   daemonUrl: () => string;
   /** The Type API token of a type (`OPEN_ARTIFACTS_TYPE_TOKEN`). */
   tokenFor: (typeId: string) => string;
+  /** The daemon's version: pages of another one get another address. */
+  version: string;
   log: (line: string) => void;
   /** A server started or stopped (its address came or went). */
   changed?: () => void;
@@ -377,6 +380,9 @@ export class TypeServers {
       shell: context.shell, viewer: context.shell + shellPath(record.id),
       ...(entry.kind === 'server' && context.ownerOrigins ? { ownerOrigins: context.ownerOrigins } : {}),
       ...(record.workspaceDirectory ? { workspaceDirectory: record.workspaceDirectory } : {}),
+      // The same address after a restart, so a page left open saves again by itself. Another version of Open Artifacts
+      // or of the type is another address: that page's own code is out of date, and its Shell asks to load it again.
+      ...(entry.kind === 'server' ? { page: lastingName('page', [this.options.version, type.id, stampOf(type), record.id, record.root]) } : {}),
     };
     const out = await this.call<Partial<OpenResult>>(type, 'POST', TYPE_SERVER_ROUTES.open, request);
     if (!out || typeof out.url !== 'string') throw new OpenArtifactsError('server_failed', `${type.id}: ${TYPE_SERVER_ROUTES.open} returned no url.`);

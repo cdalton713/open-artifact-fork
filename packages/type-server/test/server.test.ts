@@ -223,6 +223,44 @@ describe('type server', () => {
     }
   });
 
+  it('serves a page under the name it was given: the same after a restart, another one once it was closed', async () => {
+    const page = 'ab12'.repeat(8);
+    const at = async (local: TypeServer, request: Parameters<TypeServer['open']>[0]): Promise<string> => new URL((await local.open(request)).url).pathname.split('/')[2]!;
+    const run = async (work: (local: TypeServer) => Promise<void>): Promise<void> => {
+      const local = createTypeServer({ assetsDir: join(dir, 'assets'), secret, idleMs: 0 });
+      await local.listen();
+      try {
+        await work(local);
+      } finally {
+        await local.stop();
+      }
+    };
+    const request = { id: 'art_lasting00001', root: join(dir, 'Lasting'), type: 'design', title: 'Lasting', page } as const;
+    await run(async (local) => {
+      assert.equal(await at(local, request), page);
+      assert.equal(await at(local, request), page, 'opened twice');
+      // Two artifacts never share an address, and only a name nobody guesses is taken.
+      const other = await at(local, { ...request, id: 'art_lasting00002', root: join(dir, 'Lasting 2') });
+      assert.match(other, /^[0-9a-f]{32}$/);
+      assert.notEqual(other, page);
+      for (const [i, bad] of ['short', `${page}/..`, 'a b'.repeat(20), 7].entries()) {
+        const name = await at(local, { ...request, id: `art_lasting0001${i}`, root: join(dir, `Lasting 1${i}`), page: bad as string });
+        assert.match(name, /^[0-9a-f]{32}$/, String(bad));
+      }
+    });
+    await run(async (local) => {
+      const before = new URL(`/design/${page}/_api/session`, (await local.open({ root: join(dir, 'Lasting other'), type: 'design', title: '' })).url);
+      const early = await fetch(before);
+      assert.deepEqual([early.status, ((await early.json()) as { reason?: string }).reason], [404, 'not_open'], 'nobody opened it on this server yet');
+      assert.equal(await at(local, request), page);
+      assert.equal((await fetch(before)).status, 200, 'a page left open is at its address again');
+      local.close(request.id);
+      const next = await at(local, request);
+      assert.notEqual(next, page);
+      assert.equal((await fetch(before)).status, 404, 'what was closed does not come back');
+    });
+  });
+
   it('stops even when an upgraded client leaves its half of the socket open', async () => {
     const local = createTypeServer({ assetsDir: join(dir, 'assets'), secret, idleMs: 0 });
     await local.listen();
@@ -1009,7 +1047,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     for (const headers of [{}, { 'sec-fetch-dest': 'empty' }, { 'sec-fetch-dest': 'script' }] as Record<string, string>[]) {
       const res = await raw(framed(stale), headers);
       assert.equal(res.status, 404);
-      assert.deepEqual(JSON.parse(res.body), { code: 'not_found', message: 'This artifact is not open here. Open it again.' });
+      assert.deepEqual(JSON.parse(res.body), { code: 'not_found', message: 'This artifact is not open here. Open it again.', reason: 'not_open' });
     }
     // A Shell on this computer reads the error its broker's call got, past its preflight; another site does not.
     const call = new URL('_api/doc/call', stale);

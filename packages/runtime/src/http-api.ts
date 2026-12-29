@@ -300,6 +300,8 @@ export interface ErrorResponse {
   paths?: ConflictPath[];
   /** Asking again later may succeed (connector calls). */
   retryable?: boolean;
+  /** `not_open` on a 404: nothing was looked for or done, the server does not have the page itself open. */
+  reason?: 'not_open';
 }
 
 /** `POST _api/agent/send` request body. */

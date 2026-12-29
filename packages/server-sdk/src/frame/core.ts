@@ -288,7 +288,7 @@ export class FrameCore {
     this.restricted = env.restricted;
     this.id = env.id;
     this.title = env.title ?? '';
-    this.page = `/f/${randomBytes(18).toString('base64url')}/`;
+    this.page = `/f/${env.pageName ?? randomBytes(18).toString('base64url')}/`;
     this.contentOrigin = env.origins.content;
     this.shellOrigin = env.origins.shell;
     this.shellOrigins = new Set([env.origins.shell, ...env.origins.shellOrigins]);

@@ -4,6 +4,7 @@
  */
 
 import { artifactIdOf, REPLICA_EVENT, type ArtifactDetail, type ArtifactRequest, type ArtifactView, type FrameDeniedReason, type GrantAskEvent, type GrantsAnswerRequest, type HostDestination, type ShareView, type ShareRequest, type ShellBoot, type WebShareStatusView } from '@openartifactsai/protocol';
+import type { PageLook } from '@openartifactsai/runtime';
 import { errorToast, toast } from '@openartifactsai/ui';
 import { ApiError, answerOf, api, errorText, subscribeLibraryEvents } from '../lib/api.ts';
 import { folderListHref, openingFolder, readingFolder } from '../home/folder-address.ts';
@@ -211,8 +212,16 @@ export function frameShown(): void {
   markPhase('oa:frame-ready');
 }
 
+/** How long a call of the page waits to hear whether the page is open again, ms: longer, and the page keeps it as one not saved. */
+const PAGE_CALL_WAIT_MS = 2_000;
+
+/** {@link checkPageAddress} for a call of the page that its server refused, as it did not have the page open yet. */
+export function openForCall(): Promise<PageLook> {
+  return Promise.race([checkPageAddress(), new Promise<PageLook>((resolve) => setTimeout(resolve, PAGE_CALL_WAIT_MS, 'later'))]);
+}
+
 /** The service may have started again: asks where the page is now, and opens it there unless work would be lost. */
-export function checkPageAddress(): Promise<void> {
+export function checkPageAddress(): Promise<PageLook> {
   return lookForPage({
     boot: (id) => api.boot(id, { fresh: true }),
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

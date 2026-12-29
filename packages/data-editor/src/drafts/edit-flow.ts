@@ -132,6 +132,8 @@ let keepTimer: ReturnType<typeof setTimeout> | undefined;
 let keeping: Promise<boolean> = Promise.resolve(true);
 let kept: string | null = null;
 let jointBegun = false;
+/** Joint mode: writes in a row the draft did not take. */
+let misses = 0;
 /** The current editor still has local text, but another writer owns the newer draft. */
 let jointConflict = false;
 
@@ -229,6 +231,7 @@ export function startPageEdit(options: { editable: () => boolean; misparsed?: bo
   jointConflict = false;
   const joint = isJointEditing();
   if (joint) prepareJointEdits();
+  misses = 0;
   useEditFlow.setState({ joint, pending: false });
   dispatch({ type: 'pencil', editable: options.editable() });
 }
@@ -243,15 +246,33 @@ function scheduleKeep(): void {
     beginJointEdits();
   }
   useEditFlow.setState({ pending: true });
+  keepIn(SHARED_KEEP_MS);
+}
+
+/** Waits before writing again what the draft did not take, ms; the last one repeats. */
+const KEEP_AGAIN_MS = [1_000, 2_000, 5_000, 10_000];
+
+/**
+ * Joint mode: writes to the draft in `ms`. A write that fails (the service on this computer starts again, the network
+ * is away) is made again until it is taken or the person leaves: nobody has to change something else for it. The
+ * person is told the first time.
+ */
+function keepIn(ms: number): void {
   if (keepTimer !== undefined) clearTimeout(keepTimer);
   keepTimer = setTimeout(() => {
     keepTimer = undefined;
-    if (useEditFlow.getState().phase === 'editing' && current?.typing?.() !== true) void keepNow();
-  }, SHARED_KEEP_MS);
+    const { phase, pending } = useEditFlow.getState();
+    if (phase !== 'editing' || !pending) return;
+    if (current?.typing?.() !== true) void keepNow(undefined, changes, misses > 0);
+    else if (misses > 0) keepIn(ms);
+  }, ms);
 }
 
-/** Joint mode: writes the page as edited now to the draft (after any write under way). Resolves false when it wasn't kept. */
-function keepNow(prepared?: string, at = changes): Promise<boolean> {
+/**
+ * Joint mode: writes the page as edited now to the draft (after any write under way). Resolves false when it wasn't
+ * kept; `quiet` says nothing about that.
+ */
+function keepNow(prepared?: string, at = changes, quiet = false): Promise<boolean> {
   const write = async (): Promise<boolean> => {
     if (current === null) return true;
     const html = prepared ?? current.text();
@@ -268,8 +289,14 @@ function keepNow(prepared?: string, at = changes): Promise<boolean> {
   };
   keeping = keeping
     .then(write)
+    .then((done) => {
+      misses = 0;
+      return done;
+    })
     .catch(() => {
-      failToast(TRY_AGAIN_LABEL);
+      if (!quiet) failToast(TRY_AGAIN_LABEL);
+      if (keepTimer === undefined) keepIn(KEEP_AGAIN_MS[Math.min(misses, KEEP_AGAIN_MS.length - 1)]!);
+      misses += 1;
       return false;
     })
     .then((done) => {
@@ -289,8 +316,11 @@ function leaveJoint(pause = true): Promise<boolean> {
   return keepNow().then((done) => {
     if (useEditFlow.getState().phase === 'saving') dispatch({ type: done ? 'saved' : 'failed' });
     if (done) dispatch({ type: 'leave', dirty: false });
-    if (jointBegun) endJointEdits(pause);
-    jointBegun = false;
+    // Not kept: the edit goes on, and its step ends once the person leaves it.
+    if (done && jointBegun) {
+      endJointEdits(pause);
+      jointBegun = false;
+    }
     return done;
   });
 }

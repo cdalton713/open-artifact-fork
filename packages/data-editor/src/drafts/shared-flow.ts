@@ -693,7 +693,8 @@ export async function keepJointPage(html: string): Promise<'kept' | 'clash'> {
     notice(PAGE_CHANGED_ELSEWHERE_MESSAGE, 15_000);
     return 'clash';
   };
-  if (found !== jointExpects) return clash();
+  // The very page being written is there when an earlier write arrived and only its answer was lost.
+  if (found !== jointExpects && found !== html) return clash();
   const live = useDocument.getState().content.files.find((file) => file.name === DASHBOARD_ENTRY_FILENAME)?.text ?? null;
   const data = html === live ? null : stampEdit({ text: html }, viewer(), Date.now());
   try {

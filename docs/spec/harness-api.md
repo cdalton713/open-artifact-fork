@@ -69,6 +69,7 @@ still finds a 0.22 daemon that is running (by `/__open-artifact/health`) and cal
 | `runtime.update` | answers `runtime.status` and `runtime.update`, and sends `runtime/update` events |
 | `types.source` | describes types with `source` (`builtin`, `local`, `installed`) and, for an installed one, `installed_from` and `third_party_notice`, wherever types are listed and when an artifact is read; puts `third_party_notice` next to `instructions` when one is created or adopted; a project type not trusted yet gets its own `third_party_notice`, and reads of an artifact of either (`Artifact`, `ArtifactData`, `ArtifactComments`) add a page-content one |
 | `view.open` | answers `view.open`: the addresses to show one of its own artifacts in your app, with no session |
+| `view.resume` | answers `view.resume`: a top-level view goes on with your new connection |
 | `inbox.return` | answers `inbox.return`: messages you took from a session's inbox and could not hand to its agent wait there again |
 | `wake.request.parts` | may put `userText` (the person's words) and `selectionSnapshot` (what was selected at Send) on a wake's `source.requests` entries |
 | `wake.comment.marks` | may put a comment's number `n`, its `target` and `space`, its newest `annotation` (marks drawn on the artifact) and `picture` (a PNG in the artifact folder) on a wake's `source.threads` entries and on `source.requests` entries that are comments; the agent's `text` has a `Comment: #n` line and the marks in words |
@@ -147,6 +148,7 @@ no place that lists artifacts; there is no separate value for that.
 | `runtime.status` | — | `RuntimeStatus` |
 | `runtime.update` | `version?` | `{ installed, pending, message }` |
 | `view.open` | `url` (`open-artifacts://artifact/<id>`, or this daemon's `http://<host>:<port>/a/<id>`) | `{ url, view_url, title?, view?, embed_url?, remote? }`: what `host.open` carries, without `session` |
+| `view.resume` | `view`, `url` (the view's `embed_url`), `session?` | `{ ok }` |
 | `install.requests` | — | `{ requests }`: what agents wait for and the person has not answered, as `install.request` carries it; feature `install.request` |
 | `install.answer` | `id`, `answer` (`install` \| `decline`) | `{ state: 'installed', type }`, `{ state: 'declined' }` or `{ state: 'failed', code, message }`; feature `install.request`, [below](#installrequest) |
 
@@ -169,6 +171,11 @@ step that covers a built-in browser and the computer's browser.
 takes only this daemon's artifacts: another daemon's address, a published page or a `/page/` address is
 `invalid_argument`, and an unknown id `not_found`. An adapter with `caps.open.embed: 'view'` gets a `view` and a
 ticketed `embed_url`; any other gets `embed_url` without a ticket. The daemon shows nothing by itself.
+
+`view.resume` takes a top-level view back after your connection dropped or the daemon started again
+([view tickets](embed.md#view-tickets)). Give the `session` that `host.open` named, and none for a view
+of `view.open`: the daemon refuses another one, and the view's `shell.event` calls carry it again. `not_found` means that
+the view has ended: replace it with `view.open`.
 
 `session` and `workspace` name a session of the calling harness. A session with no id is keyed by its workspace.
 `may` is `{ create?, modify?, remove?, reply? }` ([tools](../integrating/tools.md#session-permissions)).

@@ -34,7 +34,7 @@
  * loopback listener `listen()` opens, behind the Bearer secret.
  */
 
-import { ARTIFACT_ID, ARTIFACT_INFO_MAX_LINKS, ARTIFACT_PICTURE_MAX_SCALE, ARTIFACT_PICTURE_MAX_SIDE, ARTIFACT_SEARCH_MAX_QUERY, DATA_REFRESH_ACTION, mayFindArtifacts, mediaMetadata, OpenArtifactsError, PREVIEW_ACTION, SHELL_PARAMS, shellComputer, restrictedEditorCsp, shellPath, steadily, withCardPageReady, type ArtifactMatches, type ShellBoot, type TypeApiArtifact, type TypeApiArtifactInfo } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, ARTIFACT_INFO_MAX_LINKS, ARTIFACT_PICTURE_MAX_SCALE, ARTIFACT_PICTURE_MAX_SIDE, ARTIFACT_SEARCH_MAX_QUERY, DATA_REFRESH_ACTION, mayFindArtifacts, mediaMetadata, OpenArtifactsError, PAGE_NAME, PREVIEW_ACTION, SHELL_PARAMS, shellComputer, restrictedEditorCsp, shellPath, steadily, withCardPageReady, type ArtifactMatches, type ShellBoot, type TypeApiArtifact, type TypeApiArtifactInfo } from '@openartifactsai/protocol';
 import { loopbackHostPort } from '@openartifactsai/protocol/local-names';
 import { MAX_TITLE_CHARS as MAX_FILM_TITLE } from '@openartifactsai/motion-core';
 import { dataPeerState, refreshDataSnapshot } from './data.ts';
@@ -508,6 +508,8 @@ export interface OpenRequest {
   shell?: string;
   /** The Shell's own address for this artifact, on the `shell` origin (`/a/<id>` of the daemon). */
   viewer?: string;
+  /** The name to serve the page under (`OpenRequest.page` of the protocol). */
+  page?: string;
 }
 
 /** The answer to an open. */
@@ -985,6 +987,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
   /** What a hosted server does not do (it would act on the host's own computer). */
   const unsupported = (what: string): HttpError => new HttpError(400, 'unsupported', `${what} is not available on a hosted server.`);
   const byToken = new Map<string, OpenArtifacts>();
+  /** The names of pages closed here: an artifact opened again gets a new one, so a page from before says it ended. */
+  const closedNames = new Set<string>();
   /** Tokens of pages loaded for a snapshot: they read, and what they write is dropped. */
   const snapshotTokens = new Set<string>();
   /**
@@ -1615,7 +1619,9 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       artifact = undefined;
     }
     if (!artifact) {
-      artifact = new OpenArtifacts(id, randomBytes(16).toString('hex'), type, root, title, workspace);
+      // The name the daemon gave, the same after a restart; one that was closed is not taken up again: its pages are to load anew.
+      const named = !hosting && typeof request.page === 'string' && PAGE_NAME.test(request.page) && !closedNames.has(request.page) && !byToken.has(request.page);
+      artifact = new OpenArtifacts(id, named ? request.page! : randomBytes(16).toString('hex'), type, root, title, workspace);
       // A Sheet keeps its own versions: its edit log. A doc keeps its own versions, per tab.
       if (TYPES[type].store === 'workbook') artifact.sheet = makeSheetStore(artifact);
       else if (TYPES[type].store === 'doc') artifact.doc = makeDocHost(artifact);
@@ -1768,6 +1774,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     sharing.detach(id);
     byId.delete(id);
     byToken.delete(artifact.token);
+    if (!hosting) closedNames.add(artifact.token);
     for (const key of peerViewers.keys()) if (key.startsWith(`${id}\0`)) peerViewers.delete(key);
     return true;
   };
@@ -3295,7 +3302,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       if (to) return redirect(res, to);
     }
     if (page && isFramedNavigation(req)) return sendFrameDenied(res, 404, 'not_open', 'Not open', message, frameAncestors);
-    throw new HttpError(404, 'not_found', message);
+    throw new HttpError(404, 'not_found', message, { reason: 'not_open' });
   };
 
   /**

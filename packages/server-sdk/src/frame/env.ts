@@ -237,6 +237,8 @@ export interface FrameEnv {
   id: string;
   /** Artifact title, as the host knows it (may be empty). */
   title: string;
+  /** The name of the inner shell's address (`SiteContext.pageName`). Absent: one is made up. */
+  pageName?: string;
   log(line: string): void;
   origins: FrameOrigins;
   /** The viewer of this request (one of the inner shell's origin). Local: the owner, for every request. */

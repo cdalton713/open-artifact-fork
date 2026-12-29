@@ -23,6 +23,7 @@ import { artifactHostOf, localArtifactOrigin, localTypeOrigin, loopbackHostPort,
 import {
   OPEN_ARTIFACTS_PROTOCOL,
   OpenArtifactsError,
+  PAGE_NAME,
   TYPE_SERVER_ROUTES,
   adoptLegacyRequest,
   currentActionName,
@@ -148,6 +149,11 @@ export interface SiteContext {
   agentName?: string;
   /** false: the daemon cannot wake the agent while it idles; what is sent waits for its next turn. */
   agentWakesIdle?: boolean;
+  /**
+   * The name the daemon gave for the page (`OpenRequest.page`): a site whose {@link Site.page} ends in it is at the same
+   * address after a restart, so a page left open finds it again. Absent: the site makes one up.
+   */
+  pageName?: string;
   /** Opening another folder from a page; this skeleton does not support it. */
   open(): Promise<never>;
   /**
@@ -555,6 +561,8 @@ export class TypeServer {
   private readonly ownerFrames = new Map<string, { shell: string; content: string; outer: string }>();
   private readonly byPage = new Map<string, Mounted>();
   private readonly mounting = new Map<string, Promise<Mounted>>();
+  /** The addresses of pages the daemon closed: an artifact opened again gets a new one, so a page from before says it ended. */
+  private readonly closedPages = new Set<string>();
   private hosts = new Set<string>();
   private lastActivity = Date.now();
   private timer: NodeJS.Timeout | null = null;
@@ -709,12 +717,12 @@ export class TypeServer {
     if (have) this.unmount(id);
     const busy = this.mounting.get(id);
     if (busy) return busy;
-    const work = this.mount(id, target, title, workspace).finally(() => this.mounting.delete(id));
+    const work = this.mount(id, target, title, workspace, request.page).finally(() => this.mounting.delete(id));
     this.mounting.set(id, work);
     return work;
   }
 
-  private async mount(id: string, root: string, title: string | undefined, workspace?: WorkspaceDirectory): Promise<Mounted> {
+  private async mount(id: string, root: string, title: string | undefined, workspace?: WorkspaceDirectory, page?: unknown): Promise<Mounted> {
     if (!existsSync(root)) throw new OpenArtifactsError('not_found', `The folder ${root} is gone.`, { status: 404 });
     const logPath = join(root, LOG_FILE);
     const log = (line: string): void => {
@@ -741,9 +749,11 @@ export class TypeServer {
       if (out.status === 'failed') throw new OpenArtifactsError('daemon_failed', 'The agent could not be reached.');
       return out;
     };
+    const pageName = typeof page === 'string' && PAGE_NAME.test(page) && ![...this.closedPages, ...this.byPage.keys()].some((path) => path.endsWith(`/${page}/`)) ? page : null;
     const site = await this.options.mountSite(root, {
       id,
       title: title ?? '',
+      ...(pageName ? { pageName } : {}),
       workspace,
       daemon: this.daemon,
       log,
@@ -958,8 +968,10 @@ export class TypeServer {
       return sendJson(res, 200, result);
     }
     if (path === TYPE_SERVER_ROUTES.close && !get) {
-      const { id } = body as Partial<CloseRequest>;
-      return sendJson(res, 200, { closed: this.unmount(String(id ?? '')) });
+      const id = String((body as Partial<CloseRequest>).id ?? '');
+      const page = this.byId.get(id)?.page;
+      if (page) this.closedPages.add(page);
+      return sendJson(res, 200, { closed: this.unmount(id) });
     }
     if (path === TYPE_SERVER_ROUTES.share) {
       const entry = artifact(get ? url.searchParams.get('id') : body.id);

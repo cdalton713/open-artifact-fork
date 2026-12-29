@@ -47,7 +47,7 @@
  * read as `openArtifacts` (`legacy-wire.ts`).
  */
 
-import { checkPageAddress, copyShellLink, frameDenied } from './actions.ts';
+import { copyShellLink, frameDenied, openForCall } from './actions.ts';
 import { closeTargetMenu, onAgentTarget, targetOffer, waitingOf } from './agent-target.ts';
 import {
   BOARD_PAGE_FRAGMENT,
@@ -957,7 +957,7 @@ export function startBridge(): () => void {
   // Exports the page's server saved: the declared host hears where.
   setSavedFileListener((path) => void toHost({ openArtifacts: 'saved_file', path }));
   setPageEndedListener(() => useShell.setState({ pageEnded: true }));
-  setPageNotOpenListener(() => void checkPageAddress());
+  setPageNotOpenListener(openForCall);
   // Asks the page what language it is in, for the bar's Translate.
   const stopProbing = startProbing(() => loaded && !!frame?.contentWindow);
   // The page's save state: the host hears each change (a page that loads again starts with none).

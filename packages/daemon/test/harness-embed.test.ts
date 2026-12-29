@@ -199,6 +199,74 @@ test('tickets: expire unclaimed; a view whose Shell left expires after the grace
   }
 });
 
+test('view.resume: a new connection of the same harness takes a claimed view back; the Shell comes back with the key it has', () => {
+  const said = (c: ReturnType<typeof conn>): unknown[] => c.calls.map((call) => (call.params as { event: { openArtifacts: string } }).event.openArtifacts);
+  let now = 1_000_000;
+  const hosts = ['127.0.0.1:4800'];
+  const start = (version = '1.0.0'): EmbedViews => {
+    const views = new EmbedViews({ broadcast: () => undefined, connections: () => [], version, resumeMs: 1000, now: () => now });
+    views.setShellUrl((id) => `http://127.0.0.1:4800/a/${id}`);
+    views.setArtifacts({ hosts: () => hosts, artifact: (id) => (id === 'art_gone' ? null : { title: 'Deck', view_url: `http://127.0.0.1:4800/a/${id}` }) });
+    return views;
+  };
+  const first = start();
+  const { view, embed_url } = first.issue(conn(), { session: 's1', artifactId: 'art_aaaaaaaaaa', shellUrl: 'http://127.0.0.1:4800/a/art_aaaaaaaaaa' });
+  const { key } = first.claim(view!, 'art_aaaaaaaaaa', null, sink());
+  first.close();
+
+  // The daemon started again: nothing of the view was kept.
+  const second = start();
+  const later = start('1.0.1');
+  try {
+    const mine = conn();
+    assert.throws(() => second.claim(view!, 'art_aaaaaaaaaa', key, sink()), /No such view/, 'not before its adapter took it back');
+    const refused = (views: EmbedViews, c: AdapterConnection, params: Record<string, unknown>, why: string): void => assert.throws(() => views.resume(c, params), (error: Error & { code?: string }) => error.code === 'not_found', why);
+    refused(second, mine, { view, url: 'http://127.0.0.1:4800/a/art_bbbbbbbbbb', session: 's1' }, "another artifact's");
+    refused(second, mine, { view, url: 'http://127.0.0.1:9999/a/art_aaaaaaaaaa', session: 's1' }, 'opened at another address: its Shell cannot come back');
+    refused(second, mine, { view: `${view!.slice(0, -1)}x`, url: embed_url, session: 's1' }, 'not an id this home made');
+    refused(second, mine, { view: '', url: embed_url, session: 's1' }, 'no id');
+    refused(second, Object.assign(conn(), { harness: 'other-app' }), { view, url: embed_url, session: 's1' }, "another harness's");
+    refused(second, conn({ open: { embed: 'frame', origins: [] } }), { view, url: embed_url, session: 's1' }, 'an adapter with no views');
+    refused(later, conn(), { view, url: embed_url, session: 's1' }, 'another release');
+    refused(second, mine, { view, url: embed_url, session: 's2' }, "another session's");
+    refused(second, mine, { view, url: embed_url }, 'without the session it was opened for');
+
+    assert.deepEqual(second.resume(mine, { view, url: embed_url, session: 's1' }), { ok: true });
+    second.command(mine, { view, command: { openArtifacts: 'goto', hash: '#s2' } });
+    assert.throws(() => second.claim(view!, 'art_aaaaaaaaaa', null, sink()), /No such view/, 'the ticket on the address stays used');
+    const back = sink();
+    assert.deepEqual(second.claim(view!, 'art_aaaaaaaaaa', key, back), { key, session: 's1' });
+    assert.deepEqual(back.got, [{ openArtifacts: 'goto', hash: '#s2' }], 'what the host said meanwhile');
+    second.event(view!, key, { openArtifacts: 'close' });
+    assert.deepEqual(said(mine), ['close']);
+
+    // Its connection drops with the daemon still there: the same.
+    second.dropConnection(mine);
+    assert.equal(back.ended, true);
+    const next = conn();
+    second.resume(next, { view, url: embed_url, session: 's1' });
+    const again = sink();
+    second.claim(view!, 'art_aaaaaaaaaa', key, again);
+    // Taken back before the old connection was seen to be gone: the Shell comes back to the new one.
+    const last = conn();
+    second.resume(last, { view, url: embed_url, session: 's1' });
+    assert.equal(again.ended, true);
+    second.dropConnection(next);
+    assert.equal(second.size, 1, "the old connection's end does not take it");
+
+    // Its Shell is gone (the person closed it meanwhile): the adapter hears that the view ended, once.
+    now += 1001;
+    second.sweep();
+    second.sweep();
+    assert.equal(second.size, 0);
+    assert.deepEqual(said(last), ['view_ended']);
+    assert.deepEqual(last.calls[0], { method: 'shell.event', params: { view, session: 's1', event: { openArtifacts: 'view_ended', openArtifact: 'view_ended' } } });
+  } finally {
+    second.close();
+    later.close();
+  }
+});
+
 test('view events: what the Shell says goes to its adapter as shell.event, reduced and with the key only', async () => {
   const views = new EmbedViews({ broadcast: () => undefined, connections: () => [] });
   try {

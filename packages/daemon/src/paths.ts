@@ -124,6 +124,8 @@ export const files = {
   trash: (): string => join(openArtifactsHome(), 'trash'),
   thumbnails: (): string => join(openArtifactsHome(), 'thumbnails'),
   servers: (): string => join(openArtifactsHome(), 'servers'),
+  /** This home's own secret, what names that last across restarts are made with (mode 0600; `home-key.ts`). */
+  homeKey: (): string => join(openArtifactsHome(), 'home-key.json'),
   /** Cloud remotes and their tokens (`remotes.json`, mode 0600). */
   remotes: (): string => join(openArtifactsHome(), 'remotes.json'),
   /** The share service's device tokens, by endpoint (mode 0600; `web-share.ts`). */

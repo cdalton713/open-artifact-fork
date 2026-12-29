@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { after, describe, it, test } from 'node:test';
-import { HOST_PROTOCOL, MAX_HOST_DESTINATIONS, artifactUrl } from '@openartifactsai/protocol';
+import { HARNESS_FEATURES, HOST_PROTOCOL, MAX_HOST_DESTINATIONS, OpenArtifactsError, artifactUrl } from '@openartifactsai/protocol';
 import { CONTEXT_HEADER, MAX_CONTEXT_CHARS, contextBlock, createHarness, type Harness } from '../src/index.ts';
 import { embedArtifact, embedLibrary, withLanguage, type EmbedFrame, type EmbedWindow } from '../src/embed/index.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
@@ -574,6 +574,72 @@ test('a dropped connection ends its views: the host hears it once connected agai
   } finally {
     harness.close();
     await daemon.close();
+  }
+});
+
+test('a dropped connection: a view whose page is open is taken back; one the daemon refuses ended', async () => {
+  const daemon = await startFakeDaemon();
+  const harness = await createHarness({ harness: 'my-app', home: daemon.home, autoStart: false, reconnect: { minMs: 10, maxMs: 50 }, caps: { open: { embed: 'view', origins: [] } }, open: () => true });
+  try {
+    await harness.ready();
+    daemon.setArtifact({ id: 'art_aaaaaaaaaa', title: 'Deck' });
+    const { view, embedUrl } = await harness.view(ART);
+    await daemon.open({ url: ART, view: 'v2', session: 's1', embed_url: `${daemon.url}/a/art_aaaaaaaaaa?oa_view=v2` });
+    const heard: Array<[string, string]> = [];
+    harness.on('shell', (event) => heard.push([event.view, event.event.openArtifacts]));
+    await daemon.shellEvent(view!, { openArtifacts: 'close' });
+    const calls = (): unknown[] => daemon.calls.filter((c) => c.method === 'view.resume').map((c) => c.params);
+
+    // Only the view whose Shell spoke is one a page can come back to.
+    daemon.drop();
+    while (!heard.some(([id]) => id === 'v2')) await new Promise((done) => setTimeout(done, 5));
+    await harness.shellCommand(view!, { openArtifacts: 'goto', hash: '#s2' });
+    assert.deepEqual(calls(), [{ view, url: embedUrl, session: null }]);
+    assert.deepEqual(heard, [[view, 'close'], ['v2', 'view_ended']]);
+    assert.equal(daemon.shellCommands.at(-1)?.view, view, 'a command waits until the view is taken back');
+
+    // Again with the next drop. The daemon says that its Shell did not come: it is not asked for another time.
+    heard.length = 0;
+    daemon.drop();
+    while (calls().length < 2) await new Promise((done) => setTimeout(done, 5));
+    await daemon.shellEvent(view!, { openArtifacts: 'view_ended' });
+    daemon.drop();
+    while (daemon.calls.filter((c) => c.method === 'hello').length < 4) await new Promise((done) => setTimeout(done, 5));
+    await harness.ready();
+    assert.equal(calls().length, 2);
+    assert.deepEqual(heard, [[view, 'view_ended']]);
+  } finally {
+    harness.close();
+    await daemon.close();
+  }
+});
+
+test('views taken back: refused by the daemon, or a daemon without the feature, they ended', async () => {
+  for (const features of [HARNESS_FEATURES, HARNESS_FEATURES.filter((f) => f !== 'view.resume')]) {
+    let refuse = false;
+    const daemon = await startFakeDaemon({
+      features: [...features],
+      handle: (method) => {
+        if (method !== 'view.resume' || !refuse) return undefined;
+        throw new OpenArtifactsError('not_found', 'No such view of this daemon: open a new one.');
+      },
+    });
+    const harness = await createHarness({ harness: 'my-app', home: daemon.home, autoStart: false, reconnect: { minMs: 10, maxMs: 50 }, caps: { open: { embed: 'view', origins: [] } }, open: () => true });
+    try {
+      await harness.ready();
+      daemon.setArtifact({ id: 'art_aaaaaaaaaa', title: 'Deck' });
+      const { view } = await harness.view(ART);
+      const heard: string[] = [];
+      harness.on('shell', (event) => heard.push(event.event.openArtifacts));
+      await daemon.shellEvent(view!, { openArtifacts: 'close' });
+      refuse = true;
+      daemon.drop();
+      while (heard.length < 2) await new Promise((done) => setTimeout(done, 5));
+      assert.deepEqual(heard, ['close', 'view_ended']);
+    } finally {
+      harness.close();
+      await daemon.close();
+    }
   }
 });
 

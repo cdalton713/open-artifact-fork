@@ -128,6 +128,66 @@ describe('view channel', () => {
     stop!();
   });
 
+  it('a dropped channel: asks until a daemon answers and its host took the view back, then claims it with the key', async (t) => {
+    const { startViewChannel } = await import('../src/shell/view-channel.ts');
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const plainFetch = (globalThis as Record<string, unknown>).fetch;
+    const asked: unknown[] = [];
+    let answer: number | null = null;
+    (globalThis as Record<string, unknown>).fetch = async (_url: string, init: { body: string }) => {
+      asked.push(JSON.parse(init.body));
+      if (answer === null) throw new TypeError('Failed to fetch');
+      return { ok: false, status: answer };
+    };
+    /** Lets `ms` pass, a second at a time, with what each second sets off. */
+    const pass = async (ms: number): Promise<void> => {
+      for (let at = 0; at < ms; at += 1000) {
+        t.mock.timers.tick(1000);
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      }
+    };
+    try {
+      (globalThis as Record<string, unknown>).location = { href: 'http://127.0.0.1:1/a/art_z?oa_view=ticket-3' };
+      let opened = 0;
+      const stop = startViewChannel('art_z', { onCommand() {}, onOpen: () => opened++ })!;
+      const first = FakeWebSocket.last!;
+      first.fire('open');
+      first.fire('message', { type: 'view', view: 'v3', key: 'k3' });
+      first.fire('close');
+
+      // The daemon is away for ten minutes: the Shell keeps the key and asks at most every five seconds.
+      await pass(600_000);
+      assert.ok(asked.length > 100 && asked.length <= 125, `${asked.length} times`);
+      assert.deepEqual(asked[0], { view: 'v3', key: 'k3' });
+      assert.equal(FakeWebSocket.last, first, 'no socket is tried meanwhile');
+      // It is back; the adapter is not connected to it yet.
+      answer = 404;
+      await pass(60_000);
+      assert.ok(saved['open-artifacts.view.art_z']);
+      answer = 400;
+      await pass(5000);
+      const again = FakeWebSocket.last!;
+      assert.notEqual(again, first);
+      assert.match(again.url, /[?&]view=v3&id=art_z&key=k3$/);
+      again.fire('open');
+      again.fire('message', { type: 'view', view: 'v3', key: 'k3' });
+      assert.equal(opened, 2, 'the Shell greets its host again');
+
+      // A daemon that keeps saying it has no such view: its host is gone.
+      again.fire('close');
+      answer = 404;
+      await pass(120_000);
+      assert.equal(saved['open-artifacts.view.art_z'], undefined, 'given up');
+      const until = asked.length;
+      await pass(60_000);
+      assert.equal(asked.length, until);
+      assert.equal(FakeWebSocket.last, again);
+      stop();
+    } finally {
+      (globalThis as Record<string, unknown>).fetch = plainFetch;
+    }
+  });
+
   it('where no socket opens, claims the same ticket over an event stream', async () => {
     const { startViewChannel } = await import('../src/shell/view-channel.ts');
     for (const key of Object.keys(saved)) delete saved[key];

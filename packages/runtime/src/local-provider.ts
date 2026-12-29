@@ -120,10 +120,27 @@ export interface LocalProviderOptions {
    */
   onAccessChange?: (change: AccessChange) => void;
   /**
-   * Called each time the event stream was cut and the server answers that it does not have this page open (404:
-   * it started again, and the page's address is from before). Whoever framed the page can ask for its new address. The provider goes on reconnecting either way, so without this nothing changes.
+   * Called when the server answers that it does not have this page open: it started again, and nobody has opened the
+   * page on it yet, or the page has another address now. Whoever framed the page asks for it, which opens it. Told of
+   * after the event stream was cut (the provider goes on reconnecting either way), and for each call the server
+   * answered so, which waits for the answer: see {@link PageLook}. Without this, or without an answer, such a call
+   * fails with `not_found`.
    */
-  onNotOpen?: () => void;
+  onNotOpen?: () => void | Promise<PageLook>;
+}
+
+/**
+ * What asking for a page its server did not have open came to: `open` (at this address, now: the call is sent once
+ * more), `later` (not known yet: the call fails with `unavailable`, as when the server is down) or `gone` (the page is
+ * at another address or nowhere: the call fails with `not_found`).
+ */
+export type PageLook = 'open' | 'later' | 'gone';
+
+/** Whether the server refused a call because it does not have the page open: it did nothing of what was asked. */
+async function saysNotOpen(response: Response): Promise<boolean> {
+  if (response.status !== 404 || !response.headers.get('content-type')?.includes('json')) return false;
+  const body = (await response.clone().json().catch(() => null)) as Partial<ErrorResponse> | null;
+  return body?.reason === 'not_open';
 }
 
 /**
@@ -165,7 +182,19 @@ function makeClientId(): string {
 export function createLocalProvider(options: LocalProviderOptions = {}): CapabilityProvider {
   const base = new URL(options.base ?? './', location.href);
   const client = makeClientId();
-  const request = (target: string, init?: RequestInit) => fetch(target, options.withCredentials ? { ...init, credentials: 'include', redirect: 'error' } : init);
+  const send = (target: string, init?: RequestInit) => fetch(target, options.withCredentials ? { ...init, credentials: 'include', redirect: 'error' } : init);
+  /** Sends a call; one that came before the page was open on a server that started again is sent once more when it is. */
+  const request = async (target: string, init?: RequestInit): Promise<Response> => {
+    const response = await send(target, init);
+    if (!options.onNotOpen || !(await saysNotOpen(response))) return response;
+    const look = await options.onNotOpen();
+    if (look === 'open') {
+      const again = await send(target, init);
+      if (!(await saysNotOpen(again))) return again;
+    }
+    if (look === 'open' || look === 'later') throw new ArtifactError('unavailable', 'The page is being opened again.');
+    return response;
+  };
   const url = (path: string, query?: Record<string, string>): string => {
     const target = new URL(path, base);
     for (const [key, value] of Object.entries(query ?? {})) target.searchParams.set(key, value);
@@ -277,14 +306,14 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
       if (!was) return false;
       let response: Response;
       try {
-        response = await request(url(API.session), { cache: 'no-store' });
+        response = await send(url(API.session), { cache: 'no-store' });
       } catch {
         return false; // the server is down: keep reconnecting
       }
       const now = response.ok ? ((await response.json().catch(() => null)) as Partial<SessionResponse> | null) : null;
       const change = accessChangeOf(was, response.status, now?.viewer, now?.ended === true);
       if (change) endAccess(change);
-      else if (response.status === 404) options.onNotOpen?.();
+      else if (response.status === 404) void options.onNotOpen?.();
       return change !== null;
     } finally {
       checking = false;

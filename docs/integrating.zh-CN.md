@@ -292,7 +292,7 @@ export function cardOf(report, language = 'en') {
 
 `artifact.typeTitle` 是类型的英文名；`artifact.template` 是制作时用的模板，没有就是 `null`。套件里的 `templateNameIn(template, language)` 按你的应用正在用的语言给出模板名（模板提供了这种语言时），卡片就能写「播客精华」而不是「Doc」。旧版 daemon 不发其他语言的名字，这时得到的是模板自己的名字。
 
-`on('artifact')` 报告作品库里每个 `created`、`updated` 或 `removed` 的作品，以及谁改的、改了哪些文件。只有当你的 harness 的某个会话拥有它时，`session` 和 `workspace` 才有值；`removed` 报告不带会话，所以要按链接找卡片：同一个文件里的 `followArtifacts` 会把它从每个会话里删掉。用 `open-artifacts://artifact/<id>` 链接作键：daemon 换端口重启后页面地址会变，`viewUrl(url)` 给出当前地址。一直开着的页面在重启后会自己恢复；顶层视图还需要一张新票据（`onViewEnded`，见[在你的界面里显示页面](integrating/embedding.zh-CN.md#顶层视图)）。
+`on('artifact')` 报告作品库里每个 `created`、`updated` 或 `removed` 的作品，以及谁改的、改了哪些文件。只有当你的 harness 的某个会话拥有它时，`session` 和 `workspace` 才有值；`removed` 报告不带会话，所以要按链接找卡片：同一个文件里的 `followArtifacts` 会把它从每个会话里删掉。用 `open-artifacts://artifact/<id>` 链接作键：daemon 换端口重启后页面地址会变，`viewUrl(url)` 给出当前地址。一直开着的页面在重启后会自己恢复，顶层视图由 kit 认领回来；认领不回来的才需要一张新票据（`onViewEnded`，见[在你的界面里显示页面](integrating/embedding.zh-CN.md#顶层视图)）。
 
 ## 可选：作为你产品的一部分来提供
 

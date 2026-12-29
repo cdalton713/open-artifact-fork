@@ -1,10 +1,12 @@
 /**
  * The page's address after the service started again.
  *
- * A page server gives each page an address of its own (`/<type>/<token>/`) and forgets it when it ends, so a tab left
- * open over a restart runs on an address where nothing loads or saves any more. The Shell notices (the daemon's event
- * stream opened again, or the page's own server said it does not have the page open) and asks for the address as it is
- * now. The same one: nothing happened. Another one: the page opens there by itself when it has nothing that would be
+ * A page server gives each page an address of its own (`/<type>/<token>/`) and has it open only once the daemon asked
+ * for it. The Shell notices a restart (the daemon's event stream opened again, or the page's own server said it does
+ * not have the page open) and asks for the address, which opens the page. As a rule it is the same one
+ * (`OpenRequest.page`), and the page goes on: its calls that came too early are sent again ({@link PageLook}). It is
+ * another one after an update of Open Artifacts or of the type, or when the page was closed on purpose; nothing loads
+ * or saves at the old one any more. The page then opens at the new one by itself when it has nothing that would be
  * lost; else it stays as it is and a line at the top says so (`PageEndedNotice.tsx`), so the person can keep what they
  * wrote first. A deck being presented is looked at again once it no longer fills the screen.
  *
@@ -13,6 +15,7 @@
  */
 
 import type { ShellBoot } from '@openartifactsai/protocol';
+import type { PageLook } from '@openartifactsai/runtime';
 import { ApiError } from '../lib/api.ts';
 import { finishedBoot } from './model.ts';
 import { nothingUnsaved } from './saved.ts';
@@ -45,39 +48,43 @@ function samePage(a: string | null, b: string | null): boolean {
   return one.origin === other.origin && one.pathname === other.pathname;
 }
 
-let looking: Promise<void> | null = null;
+let looking: Promise<PageLook> | null = null;
 
-/** Asks where the page is now, and opens it there or says that it moved. One look at a time; it never shows a problem. */
-export function lookForPage(env: MovedPageEnv): Promise<void> {
+/**
+ * Asks where the page is now, and opens it there or says that it moved. One look at a time; it never shows a problem.
+ * Answers whether the page that asked is open where it is.
+ */
+export function lookForPage(env: MovedPageEnv): Promise<PageLook> {
   return (looking ??= look(env).finally(() => (looking = null)));
 }
 
-async function look(env: MovedPageEnv): Promise<void> {
+async function look(env: MovedPageEnv): Promise<PageLook> {
   for (const ms of WAITS) {
     if (ms) await env.wait(ms);
     const { boot, bootGen, trashed, pageMoved } = useShell.getState();
     // A site signs an address anew each time, a type server's own Shell has nobody to ask, and once it was said that
     // the page moved, only the person opens it again.
-    if (!boot || boot.pending || boot.cloud || boot.typeServer || trashed || pageMoved) return;
+    if (!boot || boot.pending || boot.cloud || boot.typeServer || trashed || pageMoved) return 'gone';
     let next: ShellBoot;
     try {
       next = finishedBoot(await env.boot(boot.id), boot);
     } catch (error) {
       // Not in the library any more: what is on screen is all there is.
-      if (error instanceof ApiError && error.code === 'not_found') return;
+      if (error instanceof ApiError && error.code === 'not_found') return 'gone';
       continue;
     }
     // The page was opened again meanwhile (the frame was refused, or the person pressed Try again).
-    if (useShell.getState().bootGen !== bootGen) return;
+    if (useShell.getState().bootGen !== bootGen) return samePage(useShell.getState().boot?.page ?? null, boot.page) ? 'open' : 'gone';
     if (next.problem) continue;
-    if (!boot.problem && samePage(next.page, boot.page)) return;
+    if (!boot.problem && samePage(next.page, boot.page)) return 'open';
     if (env.fullScreen()) {
       await env.windowed();
       return look(env);
     }
     moved(boot, next, env);
-    return;
+    return 'gone';
   }
+  return 'later';
 }
 
 function moved(boot: ShellBoot, next: ShellBoot, env: MovedPageEnv): void {

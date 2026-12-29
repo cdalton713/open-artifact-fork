@@ -1242,7 +1242,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       delivered: (session, artifactId) => this.harnesses?.touch(session, artifactId, 'wake'),
       commented: () => this.statistics.commented(),
     });
-    this.servers = new TypeServers({ daemonUrl: () => this.origin, tokenFor: (typeId) => this.typeToken(typeId), log, changed: () => this.harnesses?.embed.originsChanged() });
+    this.servers = new TypeServers({ daemonUrl: () => this.origin, tokenFor: (typeId) => this.typeToken(typeId), version: VERSION, log, changed: () => this.harnesses?.embed.originsChanged() });
     const browse = options.browse === undefined ? systemBrowse : options.browse;
     this.browse = browse;
     this.link = new LinkHub({
