@@ -293,6 +293,7 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
   return {
     id: ctx.id,
     title: ctx.title,
+    ...(ctx.pageName ? { pageName: ctx.pageName } : {}),
     log,
     origins: {
       shell: `http://127.0.0.1:${port}`,

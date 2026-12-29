@@ -47,7 +47,7 @@
  * read as `openArtifacts` (`legacy-wire.ts`).
  */
 
-import { checkPageAddress, copyShellLink, frameDenied } from './actions.ts';
+import { copyShellLink, frameDenied, openForCall } from './actions.ts';
 import { closeTargetMenu, onAgentTarget, targetOffer, waitingOf } from './agent-target.ts';
 import {
   BOARD_PAGE_FRAGMENT,
@@ -83,6 +83,7 @@ import { appLanguage, viewerLanguage } from '../lib/language.ts';
 import { portalTargets } from '../lib/portal.ts';
 import { call as brokerCall, setPageEndedListener, setPageNotOpenListener, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
+import { createEarlyGoto } from './early-goto.ts';
 import { createEmbedOverlays } from './embed-overlay.ts';
 import { createOverlayView } from './embed-overlay-view.ts';
 import { createEmbedRelay, embedChannelOpen, isBoardCard, parentOnOwnOrigin, type EmbedRelay } from './embed-relay.ts';
@@ -192,6 +193,7 @@ function beginNavigation(cover = true): void {
   // And so was the button the menu was opened from.
   closeTargetMenu();
   hasReport = loaded = shown = leaving = false;
+  places.coming();
   if (cover) useShell.getState().setFrameLoading();
   else useShell.getState().setReport({});
 }
@@ -199,6 +201,7 @@ function beginNavigation(cover = true): void {
 /** Shows the frame's document: the cover goes, and stays gone until a new document comes. */
 function showPage(): void {
   clearReadyTimers();
+  if (!shown) places.shown();
   shown = true;
   leaving = false;
   useShell.getState().setPageReady(true);
@@ -315,6 +318,9 @@ const toPageCap: PagePost = (message, transfer) => {
 export function command(cmd: ChromeCommand): void {
   toPage({ openArtifacts: 'chrome_cmd', ...cmd });
 }
+
+/** Sends the page to places; one asked for while the page loads is sent again once it can go there. */
+const places = createEarlyGoto(command);
 
 /** The page's export items, or none after two seconds (or when it reported no exports). */
 export function requestExports(): Promise<ChromeExportItem[]> {
@@ -509,7 +515,7 @@ function hostGoto(hash: unknown): void {
   const boot = useShell.getState().boot;
   if (!boot || typeof hash !== 'string') return;
   const cmd = gotoCommand(boot.type, hash);
-  if (cmd) command(cmd);
+  if (cmd) places.go(cmd);
   else tellPlace();
 }
 
@@ -524,6 +530,8 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
   if (reported !== null) {
     place = reported;
     tellPlace();
+    // Not the last words of a document the Shell is reloading away from.
+    if (!leaving) places.placed(store.boot!.type, reported);
   }
   switch (message.openArtifacts) {
     case 'request_comment_mode':
@@ -672,6 +680,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
           helloOnFirstReport = false;
           sendChromeHello();
         }
+        if (store.boot) places.reported(store.boot.type, message.report.ready !== false);
       }
       break;
     case 'chrome_export':
@@ -911,21 +920,10 @@ export function openedAsView(): boolean {
 /** Starts both protocols. Call once the boot is known; returns a function that stops them. */
 export function startBridge(): () => void {
   const followPage = (): void => {
-    if (useShell.getState().boot?.type === 'docs' && location.hash) command({ cmd: 'goto_doc', hash: location.hash });
-    if (useShell.getState().boot?.type === 'sheets') {
-      const page = new URLSearchParams(sheetPageFragment(location.hash).slice(1)).get('page');
-      if (page) command({ cmd: 'goto_sheet', page });
-    }
-    if (useShell.getState().boot?.type === 'slides' && SLIDE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_slide', hash: location.hash });
-    if (useShell.getState().boot?.type === 'whiteboard' && ELEMENT_FRAGMENT.test(location.hash)) command({ cmd: 'goto_element', id: location.hash.slice('#element='.length) });
-    if (useShell.getState().boot?.type === 'whiteboard' && GROUP_FRAGMENT.test(location.hash)) command({ cmd: 'goto_group', group: location.hash.slice('#group='.length) });
-    if (useShell.getState().boot?.type === 'whiteboard' && BOARD_PAGE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_board_page', page: location.hash.slice('#page-'.length) });
-    if (acceptsAnchor(useShell.getState().boot?.type, location.hash)) command({ cmd: 'goto_anchor', hash: location.hash });
-    if (useShell.getState().boot?.type === 'motion' && FILM_PLACE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_moment', hash: location.hash });
-    if (useShell.getState().boot?.type === 'design') {
-      const cmd = gotoCommand('design', location.hash);
-      if (cmd) command(cmd);
-    }
+    const type = useShell.getState().boot?.type;
+    if (type === undefined) return;
+    const cmd: ChromeCommand | null = type === 'docs' && location.hash ? { cmd: 'goto_doc', hash: location.hash } : gotoCommand(type, location.hash);
+    if (cmd) places.go(cmd);
   };
   window.addEventListener('hashchange', followPage);
   window.addEventListener('message', onMessage);
@@ -959,7 +957,7 @@ export function startBridge(): () => void {
   // Exports the page's server saved: the declared host hears where.
   setSavedFileListener((path) => void toHost({ openArtifacts: 'saved_file', path }));
   setPageEndedListener(() => useShell.setState({ pageEnded: true }));
-  setPageNotOpenListener(() => void checkPageAddress());
+  setPageNotOpenListener(openForCall);
   // Asks the page what language it is in, for the bar's Translate.
   const stopProbing = startProbing(() => loaded && !!frame?.contentWindow);
   // The page's save state: the host hears each change (a page that loads again starts with none).

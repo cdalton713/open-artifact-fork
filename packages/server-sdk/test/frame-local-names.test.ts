@@ -117,6 +117,33 @@ describe('frame-host by name', () => {
     rmSync(tmp, { recursive: true, force: true });
   });
 
+  it('a page keeps the name it was given over a restart, and gets another once it was closed', async () => {
+    const name = 'ab12'.repeat(8);
+    const folder = join(tmp, 'lasting');
+    mkdirSync(folder, { recursive: true });
+    const ask = async (on: TypeServer, path: string, body: Record<string, unknown>) =>
+      http(on.port, { method: 'POST', path: `/__open-artifacts/${path}`, host: `127.0.0.1:${on.port}`, headers: { Authorization: `Bearer ${SECRET}` }, body });
+    const open = async (on: TypeServer, page: unknown = name): Promise<string> => new URL((await ask(on, 'open', { id: 'art_lasting0001', root: folder, title: 'Lasting', page })).json.url).pathname;
+    const first = await started(false, typeDir);
+    try {
+      assert.equal(await open(first), `/f/${name}/`);
+      assert.equal(await open(first), `/f/${name}/`);
+    } finally {
+      first.close();
+    }
+    const second = await started(false, typeDir);
+    try {
+      assert.equal(await open(second), `/f/${name}/`);
+      assert.equal((await ask(second, 'close', { id: 'art_lasting0001' })).status, 200);
+      const next = await open(second);
+      assert.match(next, /^\/f\/[A-Za-z0-9_-]{24}\/$/);
+      await ask(second, 'close', { id: 'art_lasting0001' });
+      assert.match(await open(second, '../nope'), /^\/f\/[A-Za-z0-9_-]{24}\/$/);
+    } finally {
+      second.close();
+    }
+  });
+
   it('says so in its ready line, only when it does', () => {
     assert.equal(server.readyLine().localNames, true);
     assert.equal(plain.readyLine().localNames, undefined);

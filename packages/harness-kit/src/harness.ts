@@ -851,16 +851,53 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
 
   // ---- top-level views ----
 
-  /** The views opened on this connection and the session of each. Nobody says when a host closes one: the last ones. */
-  const openViews = new Map<string, string | null>();
-  /** Views whose connection is gone, told as `view_ended` with the next one. */
-  const endedViews: Array<[view: string, session: string | null]> = [];
+  interface OpenView {
+    session: string | null;
+    /** The address it was opened with. */
+    url: string;
+    /** Its Shell said something: a page is there to come back to. */
+    heard: boolean;
+    /** Being taken back on this connection: commands for its Shell wait for that. */
+    back?: Promise<void>;
+  }
+  /** The views opened on this connection. Nobody says when a host closes one: the last ones. */
+  const openViews = new Map<string, OpenView>();
+  /** Views whose connection is gone: taken back on the next one, else told as `view_ended`. */
+  const lostViews = new Map<string, OpenView>();
   const viewOpened = (request: OpenRequest): OpenRequest => {
     if (request.view) {
-      openViews.set(request.view, request.session);
+      openViews.set(request.view, { session: request.session, url: request.embedUrl, heard: false });
       if (openViews.size > MAX_OPEN_VIEWS) openViews.delete(openViews.keys().next().value!);
     }
     return request;
+  };
+  const viewEnded = (view: string, session: string | null): void => emit('shell', { view, session, event: { openArtifacts: 'view_ended' } });
+  /** Connected again: the pages that are still open keep their host; the host asks for new ones for the rest. */
+  const viewsBack = (): void => {
+    const resumes = client.features.includes('view.resume');
+    const lost = [...lostViews];
+    lostViews.clear();
+    for (const [view, was] of lost) {
+      if (!resumes || !was.heard) {
+        viewEnded(view, was.session);
+        continue;
+      }
+      const now: OpenView = { session: was.session, url: was.url, heard: true };
+      openViews.set(view, now);
+      now.back = client
+        .request('view.resume', { view, url: was.url, session: was.session })
+        .then(
+          () => undefined,
+          (error: Error) => {
+            // Dropped again meanwhile: the next connection tries.
+            if (openViews.get(view) !== now) return;
+            openViews.delete(view);
+            log(`open-artifacts view.resume: ${error.message}`);
+            viewEnded(view, was.session);
+          },
+        )
+        .finally(() => delete now.back);
+    }
   };
 
   // ---- the connection ----
@@ -881,13 +918,14 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       if (state !== 'connected') maker?.cancelAll('The connection to the daemon dropped.');
       // What still waits comes again with the next connection.
       if (state !== 'connected') asked.clear();
-      // A view belongs to the connection it was opened on. Its host is told once there is a daemon to ask for another.
+      // A view belongs to the connection it was opened on: the next one takes it back, or its host is told once there is
+      // a daemon to ask for another.
       if (state !== 'connected') {
-        for (const view of openViews) endedViews.push(view);
+        for (const [view, open] of openViews) lostViews.set(view, open);
         openViews.clear();
       }
       emit('state', state);
-      if (state === 'connected') for (const [view, session] of endedViews.splice(0)) emit('shell', { view, session, event: { openArtifacts: 'view_ended' } });
+      if (state === 'connected') viewsBack();
     },
     onNotification: (method, params) => {
       if (method === 'sample.cancel' && params && typeof params.id === 'string') cancelRound(params.id, 'The daemon cancelled the round.');
@@ -929,6 +967,9 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
           }
         : {}),
       'shell.event': (params: ShellEventParams) => {
+        const view = openViews.get(params.view);
+        if (params.event.openArtifacts === 'view_ended') openViews.delete(params.view);
+        else if (view) view.heard = true;
         emit('shell', params);
         return { ok: true } as const;
       },
@@ -1086,6 +1127,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       return viewOpened(openRequestOf(params, remote));
     },
     async shellCommand(view, command) {
+      await openViews.get(view)?.back;
       await client.request('shell.command', { view, command });
     },
     context: (url, opts) => readContext(client, url, opts),

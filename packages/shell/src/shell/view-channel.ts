@@ -7,14 +7,21 @@
  * with many views open (an app's tabs) still loads the next one; where no socket opens, the same claim goes over an
  * event stream (`GET`) instead.
  * The ticket leaves the address once claimed; the key stays in this tab's session storage, so a reload comes back to
- * the same view (within the daemon's grace).
+ * the same view (within the daemon's grace). A channel that drops is claimed again with the key: while no daemon
+ * answers the Shell keeps asking, and once one does, for as long as the host's adapter may take to connect to it and
+ * take the view back (`view.resume`).
  */
 
 import { LIBRARY_ROUTES, VIEW_TICKET_PARAM, type ShellToHost } from '@openartifactsai/protocol';
 
 const ROUTE = `/api/open-artifacts.${LIBRARY_ROUTES.view}`;
-/** Reconnects after a dropped stream, at most. */
-const MAX_RETRIES = 5;
+/** The longest wait between two tries to come back to a view, ms. */
+const RETRY_MS = 5_000;
+/** How long a daemon may say it has no such view before the Shell gives it up, ms: its host connects again too. */
+const REFUSED_MS = 90_000;
+
+/** Longest wait for the daemon to take one message before the next is sent anyway, ms. */
+const SEND_TIMEOUT_MS = 10_000;
 
 interface Claimed {
   view: string;
@@ -136,9 +143,21 @@ function openEvents(path: string, on: StreamHandlers): Stream {
   };
 }
 
+/** What the daemon says of a view this Shell held: still (or again) its own, not there, or no daemon answers. */
+async function askView(claimed: Claimed): Promise<'held' | 'refused' | 'away'> {
+  try {
+    // No event: `invalid_argument` (400) for the view's own key, `not_found` (404) for any other.
+    const response = await fetch(ROUTE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claimed), signal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
+    return response.status === 404 ? 'refused' : response.status === 400 ? 'held' : 'away';
+  } catch {
+    return 'away';
+  }
+}
+
 /**
  * Starts the view channel of artifact `id` when this Shell was opened as a top-level view; `null` when it was not.
- * `onOpen` runs once the view is claimed (the Shell says `shell_hello`), `onCommand` for each host message.
+ * `onOpen` runs each time the view is claimed, also when the Shell came back to it (it says `shell_hello`, and the page's
+ * place and save state once the host answers), `onCommand` for each host message.
  */
 export function startViewChannel(id: string, handlers: { onCommand: (message: unknown) => void; onOpen: () => void }): (() => void) | null {
   const ticket = takeTicket();
@@ -146,40 +165,46 @@ export function startViewChannel(id: string, handlers: { onCommand: (message: un
   if (!ticket && !kept) return null;
   let stopped = false;
   let source: Stream | null = null;
-  let retries = 0;
-  const onView = (data: { view?: unknown; key?: unknown }): void => {
-    if (typeof data.view !== 'string' || typeof data.key !== 'string') return;
-    current = { view: data.view, key: data.key };
-    store(id, current);
-    retries = 0;
-    handlers.onOpen();
-  };
-  const open = (view: string, key: string | null): void => {
+  /** Tries to come back since the view was last claimed, and since when a daemon says it has none such. */
+  let tries = 0;
+  let refusedAt: number | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const open = (view: string, key: string | null, socket = useSocket): void => {
     const query = new URLSearchParams({ view, id, ...(key ? { key } : {}) });
-    source = (useSocket ? openSocket : openEvents)(`${ROUTE}?${query}`, {
-      view: onView,
+    source = (socket ? openSocket : openEvents)(`${ROUTE}?${query}`, {
+      view: (data) => {
+        if (typeof data.view !== 'string' || typeof data.key !== 'string') return;
+        // No socket opens here (a proxy that does not pass them on) and an event stream does: that from now on.
+        if (!socket) useSocket = false;
+        current = { view: data.view, key: data.key };
+        store(id, current);
+        tries = 0;
+        refusedAt = null;
+        handlers.onOpen();
+      },
       command: handlers.onCommand,
       lost: (opened) => {
         source = null;
         if (stopped) return;
-        // No socket opened at all (a proxy that does not pass them on, or a refused claim): the same claim over an
-        // event stream, which says which it was.
-        if (useSocket && !opened) {
-          useSocket = false;
-          open(view, key);
-          return;
-        }
-        // A refused claim or a dropped stream: try again with the key, a few times.
-        if (!current || retries >= MAX_RETRIES) {
-          store(id, null);
-          current = null;
-          return;
-        }
-        retries += 1;
-        const again = current;
-        setTimeout(() => !stopped && open(again.view, again.key), 1000 * retries);
+        // No socket opened: the same claim over an event stream, which says whether it was the claim or the socket.
+        if (socket && !opened) open(view, key, false);
+        // A ticket that was refused is of no more use.
+        else if (!current) store(id, null);
+        else comeBack(current);
       },
     });
+  };
+  const comeBack = (claimed: Claimed): void => {
+    tries += 1;
+    timer = setTimeout(async () => {
+      const answer = await askView(claimed);
+      if (stopped) return;
+      if (answer === 'held') return open(claimed.view, claimed.key);
+      refusedAt = answer === 'refused' ? (refusedAt ?? Date.now()) : null;
+      if (refusedAt === null || Date.now() - refusedAt < REFUSED_MS) return comeBack(claimed);
+      store(id, null);
+      current = null;
+    }, Math.min(1000 * tries, RETRY_MS));
   };
   if (ticket) open(ticket, null);
   else if (kept) {
@@ -188,13 +213,11 @@ export function startViewChannel(id: string, handlers: { onCommand: (message: un
   }
   return () => {
     stopped = true;
+    clearTimeout(timer);
     source?.close();
     current = null;
   };
 }
-
-/** Longest wait for the daemon to take one message before the next is sent anyway, ms. */
-const SEND_TIMEOUT_MS = 10_000;
 
 /** The last message on its way: the next one is sent once it was taken. */
 let sending: Promise<void> = Promise.resolve();

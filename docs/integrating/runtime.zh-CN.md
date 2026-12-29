@@ -238,7 +238,7 @@ daemon 沿用它启动时的环境，而且由电脑上的所有应用共用。�
 
 在 Agent 会话里，`update`、`pin`、更改 `policy` 和 `daemon restart` 需要[完整访问](../settings.zh-CN.md#agent-权限)。
 
-在你的应用里，`harness.daemon.restart()` 替人做同样的事（一个“重启”按钮），并连接到新的 daemon；kit 的 `restartDaemon(options)` 是不带连接的版本。只有能回答健康检查的 daemon 才会被停下，所以只是复用了旧 pid 的进程永远不会收到信号。每个打开的页面和已连接的应用都会重新连接；顶层视图的票据随旧连接结束，所以要重新打开视图（`oa.view(url)`）。
+在你的应用里，`harness.daemon.restart()` 替人做同样的事（一个“重启”按钮），并连接到新的 daemon；kit 的 `restartDaemon(options)` 是不带连接的版本。只有能回答健康检查的 daemon 才会被停下，所以只是复用了旧 pid 的进程永远不会收到信号。每个打开的页面和已连接的应用都会重新连接，kit 会把你的顶层视图认领回来；只有 `onViewEnded` 告诉你某个视图结束了，才需要重新打开它（`oa.view(url)`）。
 
 `harness.daemon.stop()` 是人点的“停止”：用同样的办法停下 daemon，等它的进程退出；此后你的 harness 不会自己再把它启动起来：不重连，本来会去连接的调用直接以 `disconnected` 失败，而不是启动一个 daemon。`on('state')` 收到的是 `stopped`（掉线是 `disconnected`，kit 会自己重连），`harness.connected` 为假，`harness.daemon.stopped` 为真，服务面板据此显示“已停止”而不是“正在重连”。`harness.daemon.start()` 启动一个（`autoStart: false` 时也启动）并连上，重新挂上你的会话；`harness.daemon.restart()` 和 `harness.ready()` 也会结束停止状态。kit 的 `stopDaemon(options)` 是不带连接的版本。
 

@@ -13,7 +13,7 @@ import { localSkill } from '@openartifactsai/harness-kit';
 import { startFakeDaemon, type FakeDaemon } from '@openartifactsai/harness-kit/testing';
 import { AGENT_PROMPT, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult, type ToolDefinition } from '@openartifactsai/protocol';
 import { findNode, NO_NODE_MESSAGE } from '../src/node.ts';
-import { HUB_KEY, openArtifacts, patchPaths, PROFILE, SKILL, SYNTHETIC_LABEL, writtenPaths, type OpenArtifactsOpenCodeOptions } from '../src/plugin.ts';
+import { HUB_KEY, openArtifacts, patchPaths, PROFILE, setup, SKILL, SYNTHETIC_LABEL, writtenPaths, type OpenArtifactsOpenCodeOptions } from '../src/plugin.ts';
 import { hostRuntime } from '../src/runtime.ts';
 import type {
   OpenCodeCleanup,
@@ -306,7 +306,19 @@ async function loaded(daemonOptions: Parameters<typeof startFakeDaemon>[0] = {},
 /** Waits until the plugin's skill transform is registered (it is, after setup returns). */
 const skillRegistered = (location: FakeLocation) => until(() => location.skillTransforms() > 0, 'the skill');
 
+/** A host that fails on any use. */
+const untouched = (): never => new Proxy({}, { get: (_target, name) => assert.fail(`the plugin used ${String(name)}`) }) as never;
+
 describe('opencode-open-artifacts', () => {
+  it('does nothing in a session where the plugin is off (OPEN_ARTIFACTS_PLUGIN=off)', async () => {
+    process.env.OPEN_ARTIFACTS_PLUGIN = 'off';
+    try {
+      await (await setup(untouched(), { runtime: null }))();
+    } finally {
+      delete process.env.OPEN_ARTIFACTS_PLUGIN;
+    }
+  });
+
   it('registers the three tools for the model directly, with the daemon’s schemas, and the command, before any daemon', async () => {
     const oc = fakeOpenCode();
     const home = tempDir('oa-oc-home-');

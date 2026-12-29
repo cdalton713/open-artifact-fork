@@ -2480,6 +2480,10 @@ type Any = any;
   const RESERVED_FRAGMENT = /^(sidebar|settings|customize|upgrade|downloads)$/;
   const validFragment = (f: unknown): string => (typeof f === 'string' && /^[A-Za-z0-9._~-]{1,128}$/.test(f) && !f.startsWith('comment-') && !RESERVED_FRAGMENT.test(f) ? f : '');
   let anchorTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The page in the frame said where it is: it hears the views it is asked for. */
+  let anchored = false;
+  /** The view asked for before that: the page goes there once it can. */
+  let earlyAnchor = '';
 
   /**
    * The page reports where it is: this shell's own URL follows (replaceState only; here: no pushState history), and so
@@ -2487,6 +2491,11 @@ type Any = any;
    */
   function onAnchor(fragment: unknown): void {
     const frag = validFragment(fragment);
+    anchored = true;
+    const early = earlyAnchor;
+    earlyAnchor = '';
+    // It answers with where it went, and that is its place.
+    if (early && early !== frag) return toPage({ __frame_anchor_goto: { fragment: early } });
     if (anchorTimer) clearTimeout(anchorTimer);
     anchorTimer = setTimeout(() => {
       const current = location.hash.slice(1);
@@ -2501,6 +2510,7 @@ type Any = any;
     const frag = validFragment(hash.slice(1));
     if (!frag || frag === location.hash.slice(1)) return;
     history.replaceState(history.state, '', `${location.pathname}${location.search}#${frag}`);
+    if (!anchored) earlyAnchor = frag;
     toPage({ __frame_anchor_goto: { fragment: frag } });
   }
 

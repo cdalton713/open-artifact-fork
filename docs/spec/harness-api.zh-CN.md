@@ -54,6 +54,7 @@
 | `runtime.update` | 回答 `runtime.status` 和 `runtime.update`，并发送 `runtime/update` 事件 |
 | `types.source` | 在列出类型的地方、读取作品时，用 `source`（`builtin`、`local`、`installed`）描述类型，安装的类型还带 `installed_from` 和 `third_party_notice`；新建或接管作品时，把 `third_party_notice` 放在 `instructions` 旁边；还没信任的项目里的类型带它自己的 `third_party_notice`，读取这两种类型的作品时（`Artifact`、`ArtifactData`、`ArtifactComments`）再加一句页面内容的说明 |
 | `view.open` | 回答 `view.open`：在你的应用里显示它自己的某个作品所需的地址，不需要会话 |
+| `view.resume` | 回答 `view.resume`：让一个顶层视图接到你的新连接上 |
 | `inbox.return` | 回答 `inbox.return`：你从会话收件箱取走、却没能交给它的 agent 的消息，放回去继续等 |
 | `wake.request.parts` | 可能在唤醒的 `source.requests` 各项上放 `userText`（用户打的字）和 `selectionSnapshot`（按发送时选中的内容） |
 | `wake.comment.marks` | 可能在唤醒的 `source.threads` 各项、以及 `source.requests` 中是评论的项上，放评论编号 `n`、它的 `target` 和 `space`、最新的 `annotation`（画在作品上的标注）和 `picture`（作品文件夹里的一张 PNG）；Agent 的 `text` 里有一行 `Comment: #n`，标注用文字写出 |
@@ -125,14 +126,19 @@
 | `runtime.status` | — | `RuntimeStatus` |
 | `runtime.update` | `version?` | `{ installed, pending, message }` |
 | `view.open` | `url`（`open-artifacts://artifact/<id>`，或这个 daemon 的 `http://<host>:<port>/a/<id>`） | `{ url, view_url, title?, view?, embed_url?, remote? }`：即 `host.open` 带的内容，没有 `session` |
+| `view.resume` | `view`、`url`（视图的 `embed_url`）、`session?` | `{ ok }` |
 | `install.requests` | — | `{ requests }`：Agent 在等、用户还没答复的，内容和 `install.request` 一样；功能名 `install.request` |
 | `install.answer` | `id`、`answer`（`install` \| `decline`） | `{ state: 'installed', type }`、`{ state: 'declined' }` 或 `{ state: 'failed', code, message }`；功能名 `install.request`，[见下文](#installrequest) |
 
 `session.status`（以及 `session.attach` 的 `status`）就是人看到的状态：会话处于 `running` 时，这一轮正在处理的作品页面会显示 Agent 正在工作（Shell 顶栏、作品库的标记和页面本身）。这一轮对某个作品调用了作品工具或创建了它、打开了它、写了它的文件（`agent.wrote`），或者收下了它的唤醒，就算在处理它；唤醒在会话空闲时到达的，算在它引起的那一轮里。它拥有的其他作品页面保持原样，这一轮结束时全部清空。这一轮结束时（包括失败或被停止）把它设回 `idle`，否则这些页面会一直这样显示。
 
+`skill.get` 的 `form`：`full`（默认）是整份 skill；`entry` 是短的一份，让 Agent 调用 `quickstart` 取得其余内容，给有工具的 Agent 用（[命令与 skill](../integrating.zh-CN.md#命令与-skill)）。
+
 `skill.get` 的 `opens` 决定 skill 里“展示给人”那一步怎么写：`host`（你的应用自己显示页面）、`agent-browser`（Agent 在它自己的浏览器面板里打开 `view_url`）、`system`（电脑的浏览器）、`link`（Agent 把 `view_url` 给人）。不传时，你的 caps（来自 `hello` 或 profile）有 `open` 就用 `host`，否则用一段兼顾内置浏览器和电脑浏览器的通用说明。
 
 `view.open` 用于人在你的应用里（最近列表、一个链接）打开作品、并没有 agent 发起的情况。它只接受这个 daemon 自己的作品：别的 daemon 的地址、已发布的页面或 `/page/` 地址是 `invalid_argument`，未知的 id 是 `not_found`。`caps.open.embed: 'view'` 的适配器拿到 `view` 和带票据的 `embed_url`；其他适配器拿到不带票据的 `embed_url`。daemon 自己不显示任何东西。
+
+`view.resume` 在你的连接断开过、或 daemon 重新启动过之后，把一个顶层视图认领回来（[视图票据](embed.zh-CN.md#视图票据)）。`session` 要填当初 `host.open` 给的会话；`view.open` 要来的视图不填。填错会被拒绝，填对了，这个视图的 `shell.event` 会继续带着它。回答 `not_found` 表示视图已经结束：用 `view.open` 换一个。
 
 `session` 和 `workspace` 指调用方 harness 的一个会话。没有 id 的会话以它的工作目录为键。`may` 是 `{ create?, modify?, remove?, reply? }`（[Agent 工具](../integrating/tools.zh-CN.md#会话权限)）。
 设为 `modify: false` 的会话可以查询媒体来源，不能调用带 `kind` 的 `media`，包括转写（`transcript`）。

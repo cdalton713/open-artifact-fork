@@ -25,7 +25,7 @@
  * server for cards, which can start the daemon during discovery. When a daemon already runs, the plugin connects when
  * it loads, so comments reach the sessions.
  */
-import { adoptLegacyEnv, runtimeInfo } from '@openartifactsai/harness-kit';
+import { adoptLegacyEnv, pluginOff, runtimeInfo } from '@openartifactsai/harness-kit';
 import type { ToolDefinition } from '@openartifactsai/protocol';
 import { COMMAND, HARNESS, Hub, type HubLocation, type OpenArtifactsOpenCodeOptions } from './hub.ts';
 import { findNode, NO_NODE_MESSAGE } from './node.ts';
@@ -55,6 +55,8 @@ export function openArtifacts(options: OpenArtifactsOpenCodeOptions = {}): OpenC
 export async function setup(ctx: OpenCodeContext, options: OpenArtifactsOpenCodeOptions = {}): Promise<OpenCodeCleanup> {
   // Our variables' names from before 0.23 (`OPEN_ARTIFACT_*`) count, as their new ones.
   adoptLegacyEnv();
+  // Off in this session (`OPEN_ARTIFACTS_PLUGIN=off`): an app that runs OpenCode brings Open Artifacts itself.
+  if (pluginOff()) return async () => undefined;
   /** The instance went away: nothing registers any more. */
   let gone = false;
   let tools: OpenCodeRegistration | null = null;

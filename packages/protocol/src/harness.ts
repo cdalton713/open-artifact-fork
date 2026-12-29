@@ -63,6 +63,8 @@ export const PROTOCOL_MAX = 1;
  *   `instructions`.
  * - `view.open`: `view.open` hands the adapter a view of one of this daemon's artifacts, with no tool call and no
  *   session (a host's own window for an artifact the person picked).
+ * - `view.resume`: `view.resume` takes a view back after the adapter's connection dropped or the daemon started again:
+ *   the page the person has open keeps its host.
  * - `inbox.return`: `inbox.return` puts messages an adapter took (with `session.attach`'s `inbox`) but could not hand
  *   to its agent back in the session's inbox, ahead of what came since, so its next tool call, wait or attach has them.
  * - `wake.request.parts`: a wake's `source.requests[]` carry `userText` (the person's own words) and
@@ -128,14 +130,15 @@ export type HarnessFeature =
   | 'wake.request.attachments'
   | 'media.create'
   | 'install.request'
-  | 'embed.language';
+  | 'embed.language'
+  | 'view.resume';
 
 /**
  * The features this release's daemon implements, the `features` its `hello` answers. Kept here, not in the daemon, so
  * the kit's fake daemon (`@openartifactsai/harness-kit/testing`) answers the same list. A name goes in when the code
  * that answers it lands, never before, so an adapter can trust every name it reads.
  */
-export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.orca', 'session.start', 'session.models', 'wake.comment.marks', 'wake.request.attachments', 'media.create', 'install.request', 'embed.language'] as const);
+export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.orca', 'session.start', 'session.models', 'wake.comment.marks', 'wake.request.attachments', 'media.create', 'install.request', 'embed.language', 'view.resume'] as const);
 
 /** How a harness shows pages in its own UI: in a frame of its page, or in a top-level view (a webview). */
 export interface AdapterOpenCaps {
@@ -800,6 +803,14 @@ export interface AdapterToDaemon {
    * refused. The result is what `host.open` carries, with `session: null`.
    */
   'view.open': { params: { url: string }; result: ViewOpenResult };
+  /**
+   * Takes back a view a Shell had claimed, for the connection that calls (feature `view.resume`): after the adapter's
+   * connection dropped, or the daemon started again. `url` is the `embed_url` (or `/a/<id>` address) the view was
+   * opened with, `session` the one `host.open` named with it (none for a view of `view.open`). Its Shell comes back to it by itself and says `shell_hello` again; when it does not, the adapter hears
+   * `view_ended`. `not_found` for a view another release of the daemon, another home or another harness opened, or one opened for
+   * another session: ask for a new one.
+   */
+  'view.resume': { params: { view: string; url: string; session?: string | null }; result: { ok: true } };
   /** The templates agents wait for that the person has not answered yet (feature `install.request`). */
   'install.requests': { params: Record<string, never>; result: { requests: InstallRequest[] } };
   /**

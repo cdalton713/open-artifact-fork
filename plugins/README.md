@@ -806,6 +806,25 @@ A daemon started with `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` (for an app that
 call to the caller's workspace: folders, file paths in arguments and listings; see
 [docs/integrating/security.md](../docs/integrating/security.md#a-sandboxed-agent-workspace-folders-only).
 
+### Off in one session
+
+`OPEN_ARTIFACTS_PLUGIN=off` (or `none`, `0`, `false`) in the environment an agent app is started with keeps its Open
+Artifacts plugin out of that session, for an app that runs another agent app and brings Open Artifacts itself
+([when you run another agent app](../docs/integrating/host-app.md#when-you-run-another-agent-app), with what each app
+passes on). `pluginOff` in the kit reads it.
+
+- `open-artifacts mcp` answers `initialize`, and `tools/list` with an empty list, and stays up: an MCP server that ends is
+  shown as broken. It starts no daemon.
+- `open-artifacts hook` and `watch` end at once with exit code 0 and print nothing.
+- `artifact`, `data`, `comments`, `open` and `wait` answer `plugin_off` when a plugin's own launcher runs them
+  (`OPEN_ARTIFACTS_PLUGIN_DIR`), so the plugin's skill does not lead the agent around the switch.
+- The light launcher (`gemini/`, `minimax/`, `doubao/`) answers all of this itself and downloads no runtime.
+- `pi/`, `omp/`, `opencode/`, `zcode/`, `dsh/` and `hermes/` register nothing with their app.
+- `cursor/mcp.json` and `grok/.mcp.json` forward the variable, since those apps pass on only what the file names. Codex
+  passes on nothing of the kind, so its MCP server does not see the switch.
+
+A new plugin with code of its own checks `pluginOff()` before it registers anything.
+
 ## What was checked
 
 | | |

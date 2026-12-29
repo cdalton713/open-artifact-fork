@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, mock, test } from 'node:test';
 import { API } from '../src/http-api.ts';
-import { createLocalProvider, type AccessChange } from '../src/local-provider.ts';
+import { createLocalProvider, type AccessChange, type PageLook } from '../src/local-provider.ts';
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -116,5 +116,57 @@ test('a server that no longer has the page open is told of each time, and the st
   } finally {
     globalThis.fetch = answer;
     mock.timers.reset();
+  }
+});
+
+/** Calls the page's store on a server that says `answers` in turn (the last one repeats); `look` is what asking for the page comes to. */
+async function store(answers: (() => Response)[], look: () => void | Promise<PageLook>): Promise<{ sent: string[]; write: () => Promise<unknown> }> {
+  const sent: string[] = [];
+  globalThis.fetch = async () => json(200, { artifact: { id: 'x', title: 'X' }, viewer: { id: 'u1', name: 'Ada', role: 'editor' }, stores: { db: true } })();
+  const db = await createLocalProvider({ onNotOpen: look }).get('db');
+  globalThis.fetch = async (_input, init) => {
+    sent.push(String(init?.body));
+    return (answers.length > 1 ? answers.shift()! : answers[0]!)();
+  };
+  return { sent, write: async () => db!.write([{ op: 'set', path: 'notes/a', data: { text: 'kept' } }]) };
+}
+const json = (status: number, body: unknown) => (): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const notOpenYet = json(404, { code: 'not_found', message: 'This page is not open.', reason: 'not_open' });
+
+test('a call that came before the page was open again waits for it and is sent once more', async () => {
+  const answer = globalThis.fetch;
+  try {
+    let open!: (look: PageLook) => void;
+    const opened = new Promise<PageLook>((resolve) => (open = resolve));
+    const { sent, write } = await store([notOpenYet, json(200, {})], () => opened);
+    const written = write();
+    await turns();
+    assert.equal(sent.length, 1, 'nothing is sent while the page is looked for');
+    open('open');
+    await written;
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1], sent[0], 'the same call');
+  } finally {
+    globalThis.fetch = answer;
+  }
+});
+
+test('a page not open yet counts as a server that is away; one that is gone, or a 404 of the call itself, does not', async () => {
+  const answer = globalThis.fetch;
+  try {
+    const codeOf = async (first: () => Response, look: () => void | Promise<PageLook>): Promise<[unknown, number]> => {
+      const { sent, write } = await store([first], look);
+      const code = await write().then(() => 'written', (error: { code?: unknown }) => error.code);
+      return [code, sent.length];
+    };
+    assert.deepEqual(await codeOf(notOpenYet, async () => 'later' as const), ['unavailable', 1]);
+    assert.deepEqual(await codeOf(notOpenYet, async () => 'open' as const), ['unavailable', 2], 'once more, not forever');
+    assert.deepEqual(await codeOf(notOpenYet, async () => 'gone' as const), ['not_found', 1]);
+    assert.deepEqual(await codeOf(notOpenYet, () => undefined), ['not_found', 1]);
+    let looked = 0;
+    assert.deepEqual(await codeOf(json(404, { code: 'not_found', message: 'No such document.' }), async () => ((looked += 1), 'open' as const)), ['not_found', 1]);
+    assert.equal(looked, 0, 'nobody looks for the page over a call that found nothing');
+  } finally {
+    globalThis.fetch = answer;
   }
 });

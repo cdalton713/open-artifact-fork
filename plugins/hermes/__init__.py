@@ -121,6 +121,13 @@ def _profile_env() -> dict[str, str]:
     return env
 
 
+def _plugin_off(env: dict[str, str]) -> bool:
+    """Whether the plugin is off in this session: the process's own switch, which a routed profile does not pass on, or
+    this profile's."""
+    return any((e.get("OPEN_ARTIFACTS_PLUGIN") or "").strip().lower() in ("off", "none", "0", "false")
+               for e in (os.environ, env))
+
+
 def _write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
@@ -597,7 +604,8 @@ def _in_gateway(ctx: Any) -> bool:
 
 def register(ctx) -> None:
     env = _profile_env()
-    if env.get("OPEN_ARTIFACTS_HERMES_DISABLE"):
+    # `OPEN_ARTIFACTS_PLUGIN=off`: an app that runs Hermes brings Open Artifacts itself (as the kit's plugin-switch.ts).
+    if env.get("OPEN_ARTIFACTS_HERMES_DISABLE") or _plugin_off(env):
         return
     adapter = Adapter(ctx, env=env)
     tools = _load_schemas(adapter)

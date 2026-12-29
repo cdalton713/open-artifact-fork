@@ -20,6 +20,18 @@ export function dashboardLink(address: string, id: string): string | null {
   return url.origin + url.pathname + fragment;
 }
 
+/** The place the Shell asked for before the dashboard was first drawn. */
+let early: string | null = null;
+/** The dashboard was drawn: from then on it follows the Shell's places itself. */
+let drawn = false;
+
+/** Keeps the last place the Shell asks for until the dashboard is first drawn. Call it before `startShell()`. */
+export function keepEarlyAnchor(): () => void {
+  return onShellCommand((command) => {
+    if (command.cmd === 'goto_anchor' && !drawn) early = pageFragment(command.hash);
+  });
+}
+
 const initial = typeof location === 'undefined' ? null : pageFragment(location.hash);
 const storageKey = (): string => 'dashboard.navigation:' + location.pathname;
 
@@ -213,7 +225,11 @@ export function watchAnchor({ root, engine, remount }: Navigation): () => void {
       visitTargets(place.at ?? [], place.in);
     }
   });
-  if (initial && (framed || !remembered().includes(initial))) go(initial);
+  const asked = framed ? null : early;
+  early = null;
+  drawn = true;
+  if (asked) go(asked);
+  else if (initial && (framed || !remembered().includes(initial))) go(initial);
   return () => {
     stop();
     cancelAnimationFrame(returnFocus);

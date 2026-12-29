@@ -27,7 +27,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { adoptLegacyEnv, createHarness, installSkill, localSkill, readDaemon, renderSkill, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
+import { adoptLegacyEnv, createHarness, installSkill, localSkill, pluginOff, readDaemon, renderSkill, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
 import { AGENT_PROMPT, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
 import type { OmpAgentEndEvent, OmpAi, OmpCompletion, OmpContext, OmpExtensionAPI, OmpTextContent, OmpToolResult } from './omp.ts';
 import { hostRuntime } from './runtime.ts';
@@ -184,6 +184,8 @@ export function openArtifacts(options: OpenArtifactsOmpOptions = {}): (omp: OmpE
 function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   // Our variables' names from before 0.23 (`OPEN_ARTIFACT_*`) count, as their new ones.
   adoptLegacyEnv();
+  // Off in this session (`OPEN_ARTIFACTS_PLUGIN=off`): an app that runs OMP brings Open Artifacts itself.
+  if (pluginOff()) return;
   const log = options.log ?? (process.env.OMP_OPEN_ARTIFACTS_DEBUG ? (line: string) => process.stderr.write(`${line}\n`) : () => undefined);
   const skillsDir = options.skillsDir === undefined ? defaultSkillsDir() : options.skillsDir;
   const refusalWindowMs = options.refusalWindowMs ?? 1000;

@@ -120,6 +120,10 @@ A command run from a plugin's or a skill's own folder has no workspace there (`O
 `PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT` and the like name those folders): what it makes goes to the person's Open
 Artifacts folder. Run the command from the folder you work in.
 
+An answer of `plugin_off` means that the app you run in turned this plugin off for the session
+(`OPEN_ARTIFACTS_PLUGIN=off`), because it brings its own way to make artifacts: use the tools that app gave you. Do not look
+for another copy of the command line.
+
 > **Important:** When running under the Open Artifacts daemon/host, **never** run a type's standalone `artifact-types/<type>/scripts/cli.mjs open | serve | share | wait | stop`. The daemon owns serving, opening, and wake routing.
 
 ## 3. Standard creation lifecycle

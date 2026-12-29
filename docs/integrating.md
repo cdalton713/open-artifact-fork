@@ -412,8 +412,8 @@ the template's own.
 which files. `session` and `workspace` are set when one of your harness's sessions owns it; a `removed` report carries
 no session, so find the card by its link: `followArtifacts` in the same file drops it from every session. Keep the `open-artifacts://artifact/<id>` link as the key: the page address can
 change when the daemon restarts on another port, and `viewUrl(url)` gives the current one. A page left open recovers
-from a restart by itself; a top-level view also needs a new ticket (`onViewEnded`,
-[embedding](integrating/embedding.md#top-level-view)).
+from a restart by itself, and the kit takes a top-level view back; one that it cannot take back needs a new ticket
+(`onViewEnded`, [embedding](integrating/embedding.md#top-level-view)).
 
 ## Optional: offer it as a part of your product
 
@@ -492,6 +492,13 @@ your app may use its own name, given in `commands` (`createHarness({ commands: [
 - `installSkill({ dir, agentName, tools, opens })` writes the skill rendered for your harness, as `skill install` does,
   and writes it again after a runtime update changes it. See
   [`examples/harness-node/skill.mjs`](../examples/harness-node/skill.mjs).
+- `form` says how much of it the agent reads before it starts. `full` (the default) is the whole skill, about 37,000
+  characters with all the built-in types. `entry` is about 3,000: how your agent calls the tools, and to call
+  `quickstart`, whose answer brings the steps, and then the instructions of the one type it makes. **When your agent has
+  the tools** (`tools: "mcp"` or `"native"`), take `form: "entry"` and give it `skill.prompt` as part of its system prompt:
+  that is the short text on when to make an artifact, where output goes and what to do with comments. Keep `full` for an
+  agent with only a shell. Pass `form` to `renderSkill`, `installSkill`, `localSkill`, `keepSkillInstalled` or
+  `skill.get`; on the command line it is `skill render --form entry`.
 - `opens` says how the page reaches the person, and so how the skill's "show it" step reads. Pass it to
   `installSkill`, `renderSkill`, `localSkill` and `keepSkillInstalled`:
 

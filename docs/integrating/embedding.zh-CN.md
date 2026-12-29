@@ -82,9 +82,11 @@ transport(ticket) {
 
 票据在框架里也能用。无法声明的页面（从 `file://` 加载的应用）可以在自己的 iframe 里加载带票据的 `embedUrl`：Shell 仍然经由 daemon 通信，不向父框架打招呼，也不听父框架的消息。给 `embedArtifact` 传上面的传输对象而不是 iframe，iframe 的 `src` 由你自己设置。框架的 `frame-ancestors` 要看每一层祖先，你的页面也算在内，所以本机的类型页面都不发这个指令：CSP 的 `*` 只匹配网络协议，会拒掉 Shell 外面那层 `file://` 或 `app://` 页面。frame-host 托管的类型（`index.html` 里带 `// artifact.json` 声明块的那种，或 `page` 作品自己的 `index.html`）的页面改为只给它自己的 shell 建的框架加载，别的框架一律拒绝。你的应用仍要允许它的框架加载 daemon 的来源（`embed.origins`）。
 
-票据的规则：只能用一次，属于签发它的那个适配器连接，两分钟内没被认领就过期，连接断开它也随之失效。Shell 连上之前发出的命令会排队，最多 32 条。重新加载的 Shell 可以在 30 秒内回来。一个连接最多持有 64 个视图。
+票据的规则：只能用一次，属于签发它的那个适配器连接，两分钟内没被认领就过期。Shell 连上之前发出的命令会排队，最多 32 条。重新加载的 Shell 可以在 30 秒内回来。一个连接最多持有 64 个视图。
 
-daemon 重新启动时，你的视图随它的连接一起结束。作品仍在屏幕上，也会自己恢复（[过程](../spec/embed.zh-CN.md#服务重新启动之后)），但它不再和你的应用通信：评论不会带出聊天，换主题也传不到。在 `onViewEnded` 里要一个新视图，它在重新连上 daemon 之后才来：
+连接断开或 daemon 重新启动时，你的视图留在屏幕上，kit 重新连上后会把它们认领回来（功能 `view.resume`）：作品接着用，这期间的修改会补存上，`onReady` 会再调用一次。你什么都不用做，所以不要因为 `on('state')` 变化就换掉视图。kit 认领期间你发出的命令会等它完成。
+
+认领不回来的视图就结束了：daemon 更新过、换了端口，或者版本较旧、没有 `view.resume`，又或者你自己的进程重新启动过。作品仍在屏幕上，也会自己恢复（[过程](../spec/embed.zh-CN.md#服务重新启动之后)），但它不再和你的应用通信：评论不会带出聊天，换主题也传不到。在 `onViewEnded` 里要一个新视图，它在重新连上 daemon 之后才来：
 
 ```js
 onViewEnded: async ({ artifact, place, unsaved }) => {
@@ -115,7 +117,7 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 
 | `embedArtifact` 的回调 | Shell 消息 | 你要做的 |
 | --- | --- | --- |
-| `onReady(info)` | `shell_ready` | 用 `goto` 发送你保存的位置；`info` 含 `artifact`、`id`、`title`、`type`、`version`、`protocol` |
+| `onReady(info)` | `shell_ready` | 用你保存的位置调用 `goto`；`info` 含 `artifact`、`id`、`title`、`type`、`version`、`protocol` |
 | `onNewSession({ prompt, artifact })` | `new_session` | 用这个提示新建会话（或放进输入框） |
 | `onOpenSession({ session, harness, artifact })` | `open_session` | 显示拥有该作品的会话（没有时 `session` 为 `null`） |
 | `onCommentSent({ text })` | `comment_summon` | 可以显示会话；评论本身会以唤醒的形式到达 |
@@ -126,7 +128,7 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 | `onSidebar(show)` | `sidebar` | 显示或收起你的侧栏（motion 影片的 `⌘\` 会连同它的侧边面板一起请求）；见下文 |
 | `onSavedFile(path)` | `saved_file` | 一次导出保存到了这个文件（绝对路径） |
 | `onSaved({ state, leaveLosesWork })` | `saved` | 页面的保存状态（`saved`、`saving`、`unsaved`、`reconnecting`、`readonly`，还不知道时为 `null`）；`leaveLosesWork` 为真时，关闭视图前先问人 |
-| `onViewEnded({ artifact, place, unsaved })` | `view_ended`，由 kit 发出 | daemon 重新启动过，或连接断过：用 `oa.view(artifact)` 换上新视图；`unsaved` 为真时先问人 |
+| `onViewEnded({ artifact, place, unsaved })` | `view_ended`，由 kit 发出 | 连接断过或 daemon 重新启动过，而视图没能认领回来：用 `oa.view(artifact)` 换上新视图；`unsaved` 为真时先问人 |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` | 顶栏隐藏时：显示页面在用模型（见下文） |
 | `onModelNotice({ artifact, source, scope })` | `model_notice` | 顶栏隐藏时：告诉人页面没问就开始用模型 |
 
@@ -160,6 +162,12 @@ view.webContents.loadURL(withLanguage(embedUrl, app.getLocale()));
 `home: true` 表示你的应用有可以回去的首页（它的作品库）：Shell 顶栏的标题左边多一个首页按钮，它调用 `onClose`（离开会丢失工作时先问人），右边不再有关闭按钮。有 `toolbar: true` 时它被忽略。
 
 `onOpenBrowser(url)` 表示你的应用在电脑的浏览器里打开页面，你的视图自己不开标签页：标题菜单用“在浏览器中打开”（Open in browser）代替“在新标签页打开”（Open in new tab），选它就把 Shell 的地址交给你，带着页面显示的位置，不带视图票据。不管是否已声明你都会收到：它只带着你框入的地址，以及 `onPlace` 本来就告诉你的位置。
+
+## 什么时候调用 `goto`
+
+`goto(hash)` 随时可以调用，包括刚调用完 `embedArtifact` 时和 `onReady` 里，也就是框架里的编辑器还在加载时：位置会先存着，
+作品能跳过去时再显示。多次调用以最后一次为准。`onPlace` 可能先报告作品打开时所在的位置，再报告你要的位置，所以在到达之前
+不要覆盖你保存的位置。0.40.3 及更早的 Shell 会丢掉编辑器就绪前发的 `goto`；面对这样的运行时，在第一次 `onPlace` 时再发一次。
 
 ## 数据看板的位置与嵌入
 

@@ -11,7 +11,8 @@
  * - A hidden view is kept, not destroyed; where it was (`onPlace`) is remembered and sent back with `goto`.
  * - A theme change sends `host_hello` again (`setTheme`).
  * - Thumbnails: `capturePage()` as JPEG, saved with `saveThumbnail`.
- * - The daemon started again: the views' tickets ended with it, and each gets a new one (`onViewEnded`).
+ * - The daemon started again: the kit takes the views back and they go on as they were; one it cannot take back (the
+ *   daemon was updated) is replaced by a new view (`onViewEnded`).
  * - With the Shell bar hidden, a page's model use comes as `onModelUse` / `onModelNotice` (logged here).
  */
 import { WebContentsView, nativeTheme, session as electronSession, shell } from 'electron';
@@ -112,7 +113,7 @@ export class ArtifactPane {
   }
 
   /**
-   * The view's ticket ended (the daemon started again): a new view takes its place, where the person was. One with
+   * The view ended (the daemon was updated, say): a new view takes its place, where the person was. One with
    * changes that were not saved stays: its page says so and offers Reload once they kept what they need.
    */
   async renew(url, unsaved) {

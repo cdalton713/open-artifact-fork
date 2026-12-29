@@ -142,7 +142,19 @@ async function started(host: FakeHost = {}, daemon: FakeDaemonOptions = {}, extr
 
 // ---------------------------------------------------------------- tests
 
+/** A host that fails on any use. */
+const untouched = (): never => new Proxy({}, { get: (_target, name) => assert.fail(`the plugin used ${String(name)}`) }) as never;
+
 describe('dshParameters', () => {
+  it('does nothing in a session where the plugin is off (OPEN_ARTIFACTS_PLUGIN=off)', async () => {
+    process.env.OPEN_ARTIFACTS_PLUGIN = 'off';
+    try {
+      await assert.rejects(setup(untouched()).harness(), /is off in this session/);
+    } finally {
+      delete process.env.OPEN_ARTIFACTS_PLUGIN;
+    }
+  });
+
   it('keeps primitive properties and loosens objects and arrays to described, untyped values', () => {
     const schema: ToolInputSchema = {
       type: 'object',

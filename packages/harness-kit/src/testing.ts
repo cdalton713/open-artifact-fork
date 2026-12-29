@@ -20,8 +20,9 @@
  * {@link FakeDaemon.shellCommands}; a view this fake did not open is `not_found`), `view.context` (from
  * {@link FakeDaemon.setContext}), `view.open` (an artifact of {@link FakeDaemon.setArtifact}, by
  * `open-artifacts://artifact/<id>` or the fake's own `/a/<id>`; any other address is `invalid_argument`; an adapter with
- * `caps.open.embed: 'view'` gets a ticket that `shell.command` then takes), `runtime.status`, `runtime.update`; any other method is `methodNotFound` unless `handle` answers it. The Library API answers
- * `GET artifact?id=` from {@link FakeDaemon.setArtifact}, `POST artifacts.thumbnail?id=` (kept in
+ * `caps.open.embed: 'view'` gets a ticket that `shell.command` then takes), `view.resume` (a view this
+ * fake opened, with its session), `runtime.status`, `runtime.update`; any other method is `methodNotFound` unless
+ * `handle` answers it. The Library API answers `GET artifact?id=` from {@link FakeDaemon.setArtifact}, `POST artifacts.thumbnail?id=` (kept in
  * {@link FakeDaemon.thumbnails}), and health. {@link FakeDaemon.open} with `view` set plays a top-level view; then
  * {@link FakeDaemon.shellEvent} sends the adapter what its Shell said. {@link FakeDaemon.startSession} sends
  * `session.start`, as the daemon does when the person picks the app for an artifact no session owns, and
@@ -317,7 +318,8 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
   const inboxes = new Map<string, InboxMessage[]>();
   const artifacts = new Map<string, ArtifactDetail>();
   const contexts = new Map<string, ViewContextResult>();
-  const views = new Set<string>();
+  /** The views this fake opened, each with the session it was opened for (null: none). */
+  const views = new Map<string, string | null>();
   const shellCommands: Array<{ view: string; command: HostToShell }> = [];
   const thumbnails = new Map<string, Uint8Array>();
   const waiters: Array<{ method: string; seen: number; done: (call: FakeCall) => void }> = [];
@@ -490,8 +492,13 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         const open = hellos.at(-1)?.caps?.open;
         if (!open || typeof open !== 'object' || open.embed !== 'view') return { url: found.url, view_url: found.view_url, title: found.title, embed_url: viewUrl };
         const view = randomBytes(12).toString('hex');
-        views.add(view);
+        views.set(view, null);
         return { url: found.url, view_url: found.view_url, title: found.title, view, embed_url: `${viewUrl}?oa_view=${view}` };
+      }
+      case 'view.resume': {
+        const { view, session } = params as { view?: string; session?: string | null };
+        if (!view || !views.has(view) || views.get(view) !== (session || null)) fail('not_found', 'No such view of this daemon: open a new one.');
+        return { ok: true };
       }
       case 'runtime.status': {
         const runtimes: RuntimeSource[] = hellos
@@ -807,7 +814,7 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
     },
     open(params) {
       const id = params.url.replace(/^open-artifacts:\/\/artifact\//, '');
-      if (params.view) views.add(params.view);
+      if (params.view) views.set(params.view, params.session || null);
       return request('host.open', { ...params, session: params.session ?? null, view_url: params.view_url ?? `${server.url}/a/${id}` });
     },
     startSession(params = {}) {

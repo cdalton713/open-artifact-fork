@@ -127,9 +127,24 @@ test('it goes on asking while the service is not ready, and never shows that as 
   assert.deepEqual([page(), asked], [OLD, 7], 'it gives up after a minute, with the page as it was');
 });
 
+test('what a call of the page hears: open where it is, somewhere else or nowhere, or not known yet', async () => {
+  answers = [boot];
+  assert.equal(await lookForPage(env), 'open');
+  answers = [new Error('no'), boot];
+  assert.equal(await lookForPage(env), 'open');
+  answers = [new Error('no')];
+  assert.equal(await lookForPage(env), 'later');
+  useShell.setState({ report: { saved: 'unsaved' } });
+  answers = [{ ...boot, page: NEW }];
+  assert.equal(await lookForPage(env), 'gone');
+  assert.equal(await lookForPage(env), 'gone', 'it was said that the page moved');
+  useShell.getState().setBoot(boot);
+  assert.equal(await lookForPage(env), 'gone', 'the page opened at its new address: this one has ended');
+});
+
 test('an artifact that is gone is not asked for again', async () => {
   answers = [new ApiError('not_found', 'gone', 404)];
-  await lookForPage(env);
+  assert.equal(await lookForPage(env), 'gone');
   assert.deepEqual([page(), asked], [OLD, 1]);
 });
 

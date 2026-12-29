@@ -706,6 +706,15 @@ when its controller is released, another replaces it or the page reloads.
   daemon keeps a known working folder but leaves new artifacts unowned so the next hook cannot take their feedback
   from the workspace inbox. Without a workspace, normal home placement and workspace confinement still apply.
 - **Plugin launchers**. A harness reached only through the command line (`entry: "cli"`, Doubao Work) runs it through its skill's launcher, `plugins/doubao/src/launch.ts`, which sets `OPEN_ARTIFACTS_HARNESS` and `OPEN_ARTIFACTS_PLUGIN_DIR` (the skill folder) and takes `DOUBAO_*` credential variables out of the runtime's environment. MiniMax Code's plugin runs its MCP server and its hooks through the same kind of launcher (`plugins/minimax/src/launch.ts`, `OPEN_ARTIFACTS_PLUGIN_DIR` the plugin's folder, `MCODE_PROVIDER_API_KEY` and `MINIMAX_`/`MAVIS_`/`MCODE_` credential variables taken out). Both are settings over `packages/daemon/src/light-launcher.ts` (`launch`, `LightPlugin`), which picks the runtime, downloads the plugin's version when there is none, and never downloads for a `hook`: with no runtime, a hook exits 0 at once.
+- **A plugin that is off in one session** (`OPEN_ARTIFACTS_PLUGIN=off`, for an app that runs another agent app and
+  brings Open Artifacts itself). `pluginOff` is in the kit (`plugin-switch.ts`). `packages/daemon/src/plugin-off.ts` has what
+  the commands then do: `servePluginOff`, an MCP server over stdio with no tools and no instructions that stays up until its
+  client leaves, and `pluginOffRefusal`, the `plugin_off` answer of `artifact`, `data`, `comments`, `open` and `wait` when a
+  plugin's launcher runs them (`OPEN_ARTIFACTS_PLUGIN_DIR`). `cli-main.ts` asks it in `mcp`, `hook` and `watch`, before
+  anything starts a daemon; the light launcher asks it before it looks for a runtime; the plugins with code of their own
+  return before they register anything. `harness --stdio`, an app's own connection, does not read it. `daemon run` drops the
+  variable, so sessions the daemon starts later do not inherit one session's switch. Tests: `plugin-off.test.ts`, and one
+  case in each plugin's suite.
 - **Hosted permissions**. The Shell reloads the caller's `permissions.ask` and `permissions.export` on access
   changes and reconnect. The downloads capability reports availability to open editors and checks again at
   delivery. Page checks the sender at the host before queueing. Its comment and the agent request have separate
@@ -2185,6 +2194,10 @@ when its controller is released, another replaces it or the page reloads.
   `#version-short-watch-t4.5` via `goto_moment`. The film chooses the cut before seeking and reports its
   lasting version and watch mode with `film_place`. The Shell updates its own URL and the host's `place`.
   An empty fragment clears the host's saved place. `copy_moment_link` carries a requested fragment intact.
+  A place asked for while the page loads is sent once more when the page can follow it (`early-goto.ts` in the Shell):
+  for `slides`, `docs`, `sheets`, `design` and `motion` when it first says its place, for the others at its first ready
+  report. A dashboard keeps it until it is drawn (`keepEarlyAnchor`), a free page's inner shell until the page in it
+  first says its anchor, and `harness-kit`'s `goto` until `shell_ready`.
   A design canvas keeps its own address on what is shown (`services/page-link.ts` in the editor): `#page=<id>`, or
   `#play-<name>` while one artboard is shown on its own (the focused view, or Prototype view's screen), replaced at
   each step; a page switch pushes a history entry. It reports both to the Shell as `design_page` (`page`, and `hash`
@@ -2512,15 +2525,29 @@ response and compares the report time with file changes. The first visit between
 
 ### A page after the service started again
 
-A page's address has a token (`/<type>/<token>/`) that ends with the type server that gave it: it is the right to edit,
-so it is never kept on disk. A Shell left open asks for the address again (`packages/shell/src/shell/moved-page.ts`,
+A page's address has a token (`/<type>/<token>/`): it is the right to edit, so it is never kept on disk. It is an HMAC
+over the release, the type and its files' stamp, and the artifact and its folder (`lastingName`,
+`packages/daemon/src/home-key.ts`), with the key of `<home>/home-key.json` (0600, made once). The daemon passes it when
+it opens a page (`page` of `OpenRequest`), so the same release gives the same address after a restart, while a type
+server started on its own makes a random one. So does an artifact opened again after it was closed on a running server
+(a pull it has to read anew, another folder, a restriction lifted): a page from before then says that it ended. The server
+keeps that in memory only, and gives the named address again once it has started again. Who can read the key can read `daemon.json` and the artifacts too. A page
+left open sends its calls again once the server has the page open: `_api/*` answers a marked 404 (`reason: 'not_open'`)
+for a page that is not open yet, `createLocalProvider` asks the Shell's broker (`onNotOpen`), and that has the daemon
+open it (`openForCall` in `actions.ts`) before the call goes out again. Nothing in the page is loaded again.
+
+When the address does change, a Shell left open asks for the address again (`packages/shell/src/shell/moved-page.ts`,
 `checkPageAddress` in `actions.ts`) when the daemon's shared event stream opens again, or when the page's provider was
 cut off and its server answers `_api/session` with 404 (`onNotOpen` of `createLocalProvider`, only given by the Shell's
 broker). The same address: nothing happens. Another one: the page opens there in place, so a view keeps what it was
 opened with; it stays, with `pageMoved` and its line at the top (`PageEndedNotice.tsx`), while the page reports work that
 would be lost (`leaveLosesWork`, or `saving`, `waiting`, `unsaved`). An editor that keeps unsaved work in the browser
-keys it by artifact and viewer in the Shell, never by the page's path (Design: `stashKey`). The harness kit tells an app
-which of its views ended (`view_ended`, `packages/harness-kit/src/harness.ts`). See
+keys it by artifact and viewer in the Shell, never by the page's path (Design: `stashKey`). The harness kit takes an
+app's views back after a reconnect (`view.resume`: `EmbedViews.resume` in `harness-embed.ts` checks the ticket itself,
+whose second half is an HMAC over the release, the harness, the artifact, the session and the first half, so the daemon keeps no list
+of tickets), and says which of them ended (`view_ended`, `viewsBack` in `packages/harness-kit/src/harness.ts`). The
+Shell's channel asks until a daemon answers (`comeBack` in `packages/shell/src/shell/view-channel.ts`), and stops after
+90 seconds of refusals. See
 [embed.md](../spec/embed.md#when-the-service-starts-again).
 
 ## Project file sync (`files`)
@@ -2771,11 +2798,12 @@ Agent apps integrate through the Harness API, JSON-RPC 2.0 over the WebSocket `/
 | `harness-profiles.ts`, `hook-dialects.ts`, `hook-reply.ts`, `nudge.ts`, `session-starter.ts`, `session-open.ts` | Shipped (`packages/daemon/harnesses/*.json`), adapter-reported and person-added profiles; hook input/output formats and `Stop`-hook reply extraction; waking idle sessions; starting a session of an app by its profile's `start` command; opening an owner session or activating its app (`openSession`). |
 | `orca-cli.ts`, `orca-open.ts`, `orca-wake.ts` | Orca's command line as the daemon runs it (where it is, its environment, its envelope, pane keys); agents' pages in Orca's browser; waking idle agents in Orca's terminals and chats by a line. |
 | `harness-skill.ts` | `skill.get` and `commands.list`: the skill and the per-type commands rendered for a harness. The menu lists built-in types, other types, then templates with their `base`; a marketplace's template goes by its entry. |
-| `harness-embed.ts`, `harness-view.ts` | Declared host origins and view tickets for top-level views; `view.open` (this daemon's own artifacts only, `localArtifactIdOf`; no session); `view.context` for the owner session. |
+| `harness-embed.ts`, `harness-view.ts` | Declared host origins and view tickets for top-level views; `view.open` (this daemon's own artifacts only, `localArtifactIdOf`; no session); `view.resume` (a view goes on with a new connection of its harness); `view.context` for the owner session. |
 | `ownership.ts`, `release-guard.ts` | Which session owns an artifact (and when that moves); artifacts written by a newer type release are read-only. |
 | `runtime.ts`, `cli-runtime.ts`, `sea.ts` | Runtimes on this computer, update policy and checked updates, `open-artifacts runtime …` (`runtime pack` runs without a daemon, on the kit's `packRuntime`); the single executable's entry (`scripts/build-sea.mjs`). Updates always come from `@openartifactsai/cli`, also when the running runtime is the bridge `@open-artifact/cli` 0.23.0 (`REGISTRY_SCOPES`: an `.npmrc` registry for either scope, the new one first); a runtime registered by a 0.22 adapter is copied in as well. |
 | `runtime-download.ts` | Downloading and installing one runtime version, with nothing of the daemon (Node built-ins, the kit's runtime folders, the protocol's error), exported as `@openartifactsai/daemon/runtime-download`: the machine policy (`machineOff`), the registry of npm's configuration (`npmRegistryUrl`: `$npm_config_*`, the user `.npmrc`, then the global npmrc `$NPM_CONFIG_GLOBALCONFIG` names), https only but for loopback, `fetchPackument`, the sha512 check, the tarball reader (plain files and folders only), and `installVersion` (a staging folder renamed into `<home>/runtime/<version>/`; the second of two installs at once drops its own). `runtime.ts` and the light launcher share it. |
 | `light-launcher.ts` | The launcher of a light plugin, exported as `@openartifactsai/daemon/light-launcher` and bundled with each plugin's settings (`LightPlugin`: harness, credential patterns, the lines for its agent, its folder) into the skill's `scripts/open-artifacts.mjs` (`plugins/doubao/src/`, `plugins/minimax/src/`): it picks the highest runtime here at least the plugin's version, within the pin and the Harness API range, downloads exactly that version when there is none (never for `hook`, which then exits 0), runs it with the plugin's harness and `OPEN_ARTIFACTS_PLUGIN_DIR`, the credentials taken out, and answers `runtime-path`. |
+| `plugin-off.ts` | What a plugin's commands answer in a session started with `OPEN_ARTIFACTS_PLUGIN=off`. |
 | `minimax-package.ts` | The rules MiniMax Code loads a local plugin by, read from its code (`miniMaxPluginProblems`, `MINIMAX_LIMITS`): its limits (1024 files, 2048 entries, 16 MiB a file, 64 MiB in all; no links), portable ASCII paths, its manifest `.minimax-plugin/plugin.json` and no root `plugin.json`, the MCP file's schema, the hooks (known events, `type: "command"`, an integer timeout of 1 to 10 seconds, no `args`/`shell`/`if`/`async`) and each skill's front matter; `MINIMAX_HOOK_VARIABLES`, the variables its hooks get. The build checks `dist/plugins/minimax/` and the skill's `vendor/agent-plugins/minimax/` with it. |
 | `doubao-package.ts` | The Doubao Work plugin as the ZIP a person uploads directly (`open-artifacts-doubao.zip` on GitHub Releases, without a wrapper folder): the light skill's SKILL.md (`doubaoSkillFile`: the body rendered for harness `doubao` with the command line `node "<skill>/scripts/open-artifacts.mjs"`, a section on the launcher, front matter of `name`, a `description` of at most 300 characters and `metadata` with `generated-by`), the checks of Doubao Work's rules (`doubaoZipProblems`) and the ZIP itself (`writeDoubaoZip`, the same bytes for the same folder). |
 | `doctor.ts`, `doctor-checks.ts`, `doctor-location.ts`, `doctor-sync.ts`, `doctor-remote.ts`, `doctor-conformance.ts` | `open-artifacts doctor`: setup checks (including `node-children`, how type servers run), where artifacts go (`home-workspace`, `artifacts-location`, `project-settings`, `settings-projects`, for `--workspace` or the current folder), what the syncs of local copies came to (`local-copies`), remote-type probes, and with `--session` the conformance run of a running app. |

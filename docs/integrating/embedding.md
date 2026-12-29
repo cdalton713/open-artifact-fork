@@ -111,11 +111,17 @@ only network schemes and would refuse a `file://` or `app://` page around the Sh
 frame-host serves (an `index.html` with an inline `// artifact.json` block, or a `page` artifact's own `index.html`) is instead refused to any frame but the
 one its own shell put up. Your app still has to let its frame load the daemon's origins (`embed.origins`).
 
-The ticket's rules: it is used once, belongs to the adapter connection it was issued to, expires unclaimed after two
-minutes, and ends with that connection. Commands sent before the Shell connects wait, up to 32. A Shell that reloads may
-come back within 30 seconds. One connection holds at most 64 views.
+The ticket's rules: it is used once, belongs to the adapter connection it was issued to, and expires unclaimed after two
+minutes. Commands sent before the Shell connects wait, up to 32. A Shell that reloads may come back within 30 seconds.
+One connection holds at most 64 views.
 
-When the daemon starts again, your views end with its connection. The artifact stays on screen and recovers by itself
+When the connection drops or the daemon starts again, your views stay on screen, and the kit takes them back once it is
+connected (feature `view.resume`): the artifact goes on where it was, saves what was changed meanwhile, and `onReady` is
+called again. You have nothing to do, so do not replace a view because `on('state')` changed. Commands you send while the
+kit takes the view back wait for it.
+
+A view that cannot be taken back has ended: the daemon was updated or has another port, or it is older and has no
+`view.resume`, or your own process started again. The artifact stays on screen and recovers by itself
 ([how](../spec/embed.md#when-the-service-starts-again)), but it no longer talks to your app: comments do not bring up
 the chat, a theme change does not arrive. Ask for a new view in `onViewEnded`, which comes once there is a daemon to
 ask:
@@ -152,7 +158,7 @@ all of this (`OriginAllowlist`: `follow(oa)`, `allows(url)`, `trust(origin)`).
 
 | Callback of `embedArtifact` | Shell message | Do |
 | --- | --- | --- |
-| `onReady(info)` | `shell_ready` | send `goto` with the place you kept; `info` has `artifact`, `id`, `title`, `type`, `version`, `protocol` |
+| `onReady(info)` | `shell_ready` | call `goto` with the place you kept; `info` has `artifact`, `id`, `title`, `type`, `version`, `protocol` |
 | `onNewSession({ prompt, artifact })` | `new_session` | start a session with that prompt (or put it in the input) |
 | `onOpenSession({ session, harness, artifact })` | `open_session` | show the session that owns the artifact (`session` is `null` when none does) |
 | `onCommentSent({ text })` | `comment_summon` | optionally show the session; the comment itself arrives as a wake |
@@ -163,7 +169,7 @@ all of this (`OriginAllowlist`: `follow(oa)`, `allows(url)`, `trust(origin)`).
 | `onSidebar(show)` | `sidebar` | show or hide your sidebar (a motion film's `⌘\` asks it with its side panel); see below |
 | `onSavedFile(path)` | `saved_file` | an export was saved to this file (absolute path) |
 | `onSaved({ state, leaveLosesWork })` | `saved` | the page's save state (`saved`, `saving`, `unsaved`, `reconnecting`, `readonly`, or `null` while none is known); with `leaveLosesWork`, ask the person before you close the view |
-| `onViewEnded({ artifact, place, unsaved })` | `view_ended`, from the kit | the daemon started again or the connection dropped: replace the view with `oa.view(artifact)`; with `unsaved`, ask the person first |
+| `onViewEnded({ artifact, place, unsaved })` | `view_ended`, from the kit | the connection dropped or the daemon started again, and the view could not be taken back: replace it with `oa.view(artifact)`; with `unsaved`, ask the person first |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` | with the bar hidden: show that a page uses a model (see below) |
 | `onModelNotice({ artifact, source, scope })` | `model_notice` | with the bar hidden: say that a page started using a model without asking |
 
@@ -225,6 +231,14 @@ ignored with `toolbar: true`.
 title menu offers "Open in browser" in place of "Open in new tab", and choosing it hands you the Shell's address with
 the place it shows, without the view ticket. You get it declared or not: it carries only the address you framed and
 the place `onPlace` already tells you.
+
+## When to call `goto`
+
+Call `goto(hash)` whenever you like, also right after `embedArtifact` or in `onReady`, while the editor in the frame is
+still loading: the place is kept, and shown once the artifact can go there. The last one you ask for wins. `onPlace` may
+first report where the artifact opened, then the place you asked for, so do not overwrite the place you kept until it
+arrives. A Shell of 0.40.3 or earlier loses a `goto` sent before its editor is ready; for such a runtime, send it again
+on the first `onPlace`.
 
 ## Dashboard places and embeds
 

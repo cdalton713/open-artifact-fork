@@ -83,7 +83,10 @@ test('with nothing to show it on, the page is loaded again', async () => {
 
 test('a server that started again and no longer has the page open is told to the Shell; nothing is loaded again', async () => {
   let notOpen = 0;
-  setPageNotOpenListener(() => void (notOpen += 1));
+  setPageNotOpenListener(async () => {
+    notOpen += 1;
+    return 'gone';
+  });
   // It goes on connecting, every two seconds.
   mock.timers.enable({ apis: ['setTimeout'] });
   try {

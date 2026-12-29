@@ -8,6 +8,7 @@ import { closeMenusForFiles, guardFileDrops } from '@openartifactsai/editor-kit'
 import { guardComposingKeys } from '@openartifactsai/ui/keys';
 import { startSession, type Session } from '../services/session.ts';
 import { startShell } from '../services/shell.ts';
+import { keepEarlyAnchor } from '../page/anchors.ts';
 import { useDocument } from '../state/document.ts';
 import { LIVE_SYNC_UNAVAILABLE, startLiveDocument, stopLiveDocument } from '../sync/index.ts';
 import { watchAgentActivity } from './agent-activity.ts';
@@ -38,6 +39,7 @@ export async function startDataPage(): Promise<() => void> {
     showUnavailable(error instanceof Error && error.message !== '' ? error.message : LIVE_SYNC_UNAVAILABLE);
     return stopAll;
   }
+  stops.push(keepEarlyAnchor());
   stops.push(startShell());
   stops.push(watchAgentActivity(connected.agent));
   try {

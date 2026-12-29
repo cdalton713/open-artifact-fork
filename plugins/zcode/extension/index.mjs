@@ -10,7 +10,7 @@
  * here, in the repository, it imports the kit from the workspace.
  */
 
-import { adoptLegacyEnv, createHarness } from '@openartifactsai/harness-kit';
+import { adoptLegacyEnv, createHarness, pluginOff } from '@openartifactsai/harness-kit';
 
 /** How long the reconnect backoff waits, first and at most. */
 const RECONNECT = { minMs: 1000, maxMs: 8000 };
@@ -241,6 +241,8 @@ const extension = createExtension();
 export function activate(ctx) {
   // Our variables' names from before 0.23 (`OPEN_ARTIFACT_*`) count, as their new ones.
   adoptLegacyEnv();
+  // Off in this session (`OPEN_ARTIFACTS_PLUGIN=off`): an app that runs ZCode brings Open Artifacts itself.
+  if (pluginOff()) return;
   extension.activate(ctx);
 }
 

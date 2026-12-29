@@ -32,7 +32,7 @@ await fake.close();
 | `request(method, params)` | 发送任意 daemon 到适配器的调用 |
 | `emit(event)` | 向已订阅的适配器发送事件 |
 | `queueInbox(session, message)` | 下一次 `session.attach` 或 `inbox.take` 会返回它（`inbox.return` 把消息放回队首） |
-| `setArtifact`、`removeArtifact` | Library API 对某个 id 的回答（这样 `on('artifact')` 能报告它），也是 `view.open` 接受的作品：`open-artifacts://artifact/<id>` 或假 daemon 的 `/a/<id>`，声明了 `mode: 'view'` 时带票据 |
+| `setArtifact`、`removeArtifact` | Library API 对某个 id 的回答（这样 `on('artifact')` 能报告它），也是 `view.open` 接受的作品：`open-artifacts://artifact/<id>` 或假 daemon 的 `/a/<id>`，声明了 `mode: 'view'` 时带票据（`view.resume` 带上当初的会话，能把这样的视图认领回来） |
 | `setContext(id, context)` | `view.context` 的回答 |
 | `runtimeUpdate(available, installed)` | 发送 `runtime/update` |
 | `sample(params)` | 向你的 `sample.run` 发送 `sample.create`（[替页面调用模型](sampling.zh-CN.md#测试)）；返回这一轮的 `result`、`deltas`（`sample.delta` 的文字）、`cancel()`（发送 `sample.cancel`）和 `answers`（取消后为 0）；`sampleDeltas` 记着所有增量 |

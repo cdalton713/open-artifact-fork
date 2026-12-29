@@ -354,7 +354,8 @@ server's first start, which has 10 minutes in MiniMax Code) has downloaded the r
 From your app, `harness.daemon.restart()` does the same for the person (a "Restart" button) and connects to the new
 daemon; the kit's `restartDaemon(options)` is the call without a connection. Only a daemon that answers its health
 check is stopped, so a process that merely reuses an old pid is never signalled. Every open page and connected app
-reconnects; a top-level view's ticket ends with the old connection, so open the view again (`oa.view(url)`).
+reconnects, and the kit takes your top-level views back; open one again (`oa.view(url)`) only when `onViewEnded` says it
+ended.
 
 `harness.daemon.stop()` is the person's "Stop": it stops the daemon the same way and waits for its process to exit,
 and from then on your harness does not start it again by itself: it does not reconnect, and calls that would connect

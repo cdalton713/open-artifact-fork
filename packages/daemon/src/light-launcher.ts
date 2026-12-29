@@ -25,16 +25,20 @@
  * code on. The environment is this one, less the app's own credentials (the plugin's `secrets`): their values are never
  * read, only their names.
  *
+ * With the plugin off in this session (`OPEN_ARTIFACTS_PLUGIN=off`, `plugin-off.ts`) it answers the hooks and the MCP
+ * client itself, with nothing, and downloads no runtime.
+ *
  * `runtime-path` prints which runtime would run, without downloading or starting anything.
  */
 
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compareVersions, rankRuntimes, readRuntimePin, runtimeCandidates, runtimeEnv, runtimeInfo, satisfies, type RuntimeCandidate } from '@openartifactsai/harness-kit';
+import { compareVersions, pluginOff, rankRuntimes, readRuntimePin, runtimeCandidates, runtimeEnv, runtimeInfo, satisfies, type RuntimeCandidate } from '@openartifactsai/harness-kit';
 import { resolveHome } from '@openartifactsai/harness-kit/legacy';
 import { PROTOCOL_MAX, PROTOCOL_MIN, type ProtocolRange } from '@openartifactsai/protocol';
 import daemonPackage from '../package.json' with { type: 'json' };
+import { pluginOffRefusal, servePluginOff } from './plugin-off.ts';
 import { DEFAULT_REGISTRY, RUNTIME_PACKAGE, fetchPackument, installVersion, machineOff, npmRegistryUrl, removeStaleStaging, withSlash, type PackageVersion } from './runtime-download.ts';
 
 /** The runtime version this launcher was built with: the plugin's version, and the one it downloads. */
@@ -348,6 +352,16 @@ export async function launch(plugin: LightPlugin, args: readonly string[], optio
     };
     out(`${JSON.stringify(answer, null, 2)}\n`);
     return 0;
+  }
+  if (pluginOff(env)) {
+    // Off in this session: what the runtime would answer (plugin-off.ts), with none looked for or downloaded.
+    if (args[0] === HOOK_COMMAND || args[0] === 'watch') return 0;
+    if (args[0] === 'mcp') return servePluginOff({ version: RUNTIME_VERSION }).then(() => 0);
+    const refused = pluginOffRefusal(args[0], { ...env, OPEN_ARTIFACTS_PLUGIN_DIR: plugin.pluginDir(options.skillDir) });
+    if (refused) {
+      out(`${JSON.stringify(refused, null, 2)}\n`);
+      return 1;
+    }
   }
   if (!found.chosen && args[0] === HOOK_COMMAND) return 0;
   const picked = await runtimeToRun(found, home, env, plugin.words, say);

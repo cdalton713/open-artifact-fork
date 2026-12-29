@@ -119,7 +119,18 @@ export interface OpenRequest {
    * showing the page without its Shell.
    */
   viewer?: string;
+  /**
+   * The name to serve the page under, instead of one made up: letters, digits, `-` and `_`, 22 to 64 of them, which
+   * only the daemon can work out. It is the same after the daemon and its servers started again as long as nothing
+   * about the type or the artifact's folder changed, so a page left open finds its server at the address it has. A
+   * server takes it for the first page it opens for the artifact and makes up a name after a `close`, whose pages are to
+   * load again, for as long as it runs: `close` is no way to take an address from someone. Not sent to a remote type. A server that doesn't know it makes up a name each time.
+   */
+  page?: string;
 }
+
+/** What {@link OpenRequest.page} may be. */
+export const PAGE_NAME = /^[A-Za-z0-9_-]{22,64}$/;
 
 /** `POST /__open-artifacts/open` answer. */
 export interface OpenResult {

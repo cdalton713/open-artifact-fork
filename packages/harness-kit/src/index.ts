@@ -65,6 +65,8 @@ export {
   type HomeResolution,
   type ResolveHomeOptions,
 } from './legacy.ts';
+/** `OPEN_ARTIFACTS_PLUGIN=off`: for a session of another agent app you start, whose own Open Artifacts plugin must stay out. */
+export { PLUGIN_SWITCH, pluginOff } from './plugin-switch.ts';
 export { declareHost, hostDigest, type HostDeclaration } from './host.ts';
 export type { HarnessTemplates, TemplateCreate, TemplateCreated, TemplateFile, TemplateForm, TemplateInstalled } from './templates.ts';
 /** A template's start form, for an app that draws it: what is on screen, what is missing, the prompt it makes. */

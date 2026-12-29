@@ -110,7 +110,19 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
 const callTool = (omp: ReturnType<typeof fakeOmp>, name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
   omp.tools.get(name)!.execute('call-1', args, signal, undefined, omp.ctx);
 
+/** A host that fails on any use. */
+const untouched = (): never => new Proxy({}, { get: (_target, name) => assert.fail(`the plugin used ${String(name)}`) }) as never;
+
 describe('omp-open-artifacts', () => {
+  it('does nothing in a session where the plugin is off (OPEN_ARTIFACTS_PLUGIN=off)', () => {
+    process.env.OPEN_ARTIFACTS_PLUGIN = 'off';
+    try {
+      openArtifacts({ runtime: null })(untouched());
+    } finally {
+      delete process.env.OPEN_ARTIFACTS_PLUGIN;
+    }
+  });
+
   it('registers the three tools as essential, with the daemon’s schemas, and the command, before any daemon', () => {
     const omp = fakeOmp(tmpdir());
     openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-omp-home-')), runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')) })(omp.api);

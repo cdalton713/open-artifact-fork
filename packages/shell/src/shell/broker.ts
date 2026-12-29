@@ -30,6 +30,7 @@ import {
   type AgentDelivery,
   type CapabilityName,
   type CapabilityProvider,
+  type PageLook,
   validByteLimit,
 } from '@openartifactsai/runtime';
 import { awayProvider, cloudProvider, type CloudPolicy } from './cloud-provider.ts';
@@ -67,10 +68,13 @@ export function setPageEndedListener(listener: (() => void) | null): void {
   onPageEnded = listener;
 }
 /** Told when the page's server answers that it does not have the page open: its address is from before a restart. */
-let onPageNotOpen: (() => void) | null = null;
+let onPageNotOpen: (() => Promise<PageLook>) | null = null;
 
-/** Listens for a page whose server no longer has it open (`moved-page.ts` asks for its new address); `null` stops. */
-export function setPageNotOpenListener(listener: (() => void) | null): void {
+/**
+ * Listens for a page whose server does not have it open (`moved-page.ts` asks for its address, which opens it) and says
+ * what came of it: the page's call that met this waits for the answer; `null` stops.
+ */
+export function setPageNotOpenListener(listener: (() => Promise<PageLook>) | null): void {
   onPageNotOpen = listener;
 }
 /** Creates the backend for a page base; replaced in tests. */
@@ -85,7 +89,7 @@ let makeProvider = (base: string): CapabilityProvider => createLocalProvider({
     if (change === 'removed' && removal) void removal.catch(() => location.reload());
     else location.reload();
   },
-  onNotOpen: () => onPageNotOpen?.(),
+  onNotOpen: async () => (await onPageNotOpen?.()) ?? 'gone',
 });
 
 let removal: Promise<unknown> | null = null;

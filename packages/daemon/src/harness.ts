@@ -642,7 +642,7 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
   constructor(options: HarnessHubOptions) {
     super();
     this.options = options;
-    this.embed = new EmbedViews({ broadcast: (event) => this.broadcast(event), connections: () => this.connections, log: options.log });
+    this.embed = new EmbedViews({ broadcast: (event) => this.broadcast(event), connections: () => this.connections, version: options.version, log: options.log });
     this.contexts = new ViewContexts({ broadcast: (event) => this.broadcast(event) });
     this.known = readJson<{ sessions?: Record<string, KnownSession> } | null>(files.sessions(), {})?.sessions ?? {};
     this.sweep = setInterval(() => {
@@ -1618,6 +1618,7 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
       case 'embed.origins':
       case 'shell.command':
       case 'view.open':
+      case 'view.resume':
         return handleEmbedCall(method as (typeof EMBED_METHODS)[number], raw, { harness, caller: this.callerOf(conn, raw), conn, views: this.embed });
       case 'view.context':
         return handleViewCall(method as (typeof VIEW_METHODS)[number], raw, { harness, caller: this.callerOf(conn, raw), contexts: this.contexts });

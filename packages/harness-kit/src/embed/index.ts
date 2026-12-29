@@ -238,7 +238,10 @@ export interface EmbeddedArtifact {
   readonly saved: EmbedSavedState | null;
   /** Resolves once the Shell is ready. */
   readonly ready: Promise<EmbedReadyInfo>;
-  /** Shows a place (a fragment from `onPlace`, or a link's own). */
+  /**
+   * Shows a place (a fragment from `onPlace`, or a link's own). Call it at any time: one asked for before the artifact
+   * can go there, also before `onReady`, is kept and shown once it can; the last one asked for wins.
+   */
   goto(hash: string): void;
   /** Follows a new colour scheme or accent (sends `host_hello` again). */
   setTheme(theme: HostTheme): void;
@@ -313,6 +316,10 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
   let saved: EmbedSavedState | null = null;
   let ended = false;
   let helloed = false;
+  /** The Shell took this host (`shell_ready`): it hears a `goto` from now on. */
+  let accepted = false;
+  /** The place asked for before that. */
+  let asked: string | null = null;
   let stopped = false;
   let resolveReady!: (info: EmbedReadyInfo) => void;
   const ready = new Promise<EmbedReadyInfo>((resolve) => (resolveReady = resolve));
@@ -385,9 +392,13 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
       case 'shell_hello':
         info = { artifact: message.artifact, id: message.id, title: message.title, type: message.type, version: message.version, protocol: message.protocol };
         helloed = true;
+        accepted = false;
         send(hello());
         break;
       case 'shell_ready': {
+        accepted = true;
+        if (asked) send({ openArtifacts: 'goto', hash: asked });
+        asked = null;
         // A top-level view's hello may have come before the host listened: what `shell_ready` says is enough.
         // A Shell from before the rename says `open-artifact://artifact/<id>`.
         info ??= { artifact: message.artifact, id: currentArtifactsUrl(message.artifact).replace(/^open-artifacts:\/\/artifact\//, ''), title: '', type: '', version: '', protocol: HOST_PROTOCOL };
@@ -484,7 +495,9 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
     },
     ready,
     goto(hash) {
-      if (typeof hash === 'string' && hash) send({ openArtifacts: 'goto', hash });
+      if (typeof hash !== 'string' || !hash) return;
+      if (accepted) send({ openArtifacts: 'goto', hash });
+      else asked = hash;
     },
     setTheme(next) {
       theme = next;
