@@ -23,7 +23,7 @@ import type { PageAnchorDraft } from '../../page-comments.ts';
 import { StrictMode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { applyAgentTarget, COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, followAgentTarget, type CommentsController, type PinPlace } from '@openartifactsai/editor-kit';
-import { AllComments, CommentPins, CommentPopover, CommentsButton, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { AllComments, CommentPins, CommentsButton, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import { createAgentTarget, type CommentAnnotation, type CommentPlace, type CommentsCapability, type CommentThread } from '@openartifactsai/runtime';
 import type { PageToShell, ShellToPage } from '@openartifactsai/protocol';
 
@@ -83,8 +83,11 @@ export interface FrameCommentsUi {
   /** A message of the Shell around this page about who gets a comment (`chrome_hello`, `agent_target_r`, `agent_target_ev`). */
   fromShell(message: ShellToPage): void;
   setThreads(threads: PageThread[]): void;
-  /** Where the page puts each thread's pin, and the composer's (`composer`), in viewport points. */
-  setPlaced(map: Record<string, Point>): void;
+  /**
+   * Where the page puts each thread's pin, and the composer's (`composer`), in viewport points; `answered` once the
+   * page itself said so (a map without a thread then means it has no place for it).
+   */
+  setPlaced(map: Record<string, Point>, answered: boolean): void;
   /** Opens the composer of a new thread at `at`; `place` is where the page says it is (kept in the thread's `location`). */
   compose(anchor: unknown, at: Point, label?: string, detail?: string, place?: CommentPlace): void;
   /** Opens a thread's card; returns whether it exists. */
@@ -276,6 +279,11 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       if (!quiet) bridge.modeChanged(on);
     },
     noun: 'page',
+    // No place on the page: what the comment was on was taken out, or is hidden now (the page does not say which). With
+    // the list open, the page's answer is waited for: until then its pin may be about to show.
+    gone: (anchor): boolean => anchor.id !== undefined && !finite(threadPoint(anchor.id)) && (answered || !base.store.getState().listOpen),
+    state: (anchor) => (answered && anchor.id !== undefined && !finite(threadPoint(anchor.id)) ? 'orphaned' : 'ok'),
+    stateNote: (state) => (state === 'orphaned' ? 'What this was on is not showing on the page now.' : null),
     // The whole page: no pin; written from the "All comments" panel.
     wholeArtifact: () => WHOLE_PAGE,
     parksDrafts: true,
@@ -346,7 +354,14 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
   let draftAt: Point = null;
   let parkedAt: Point = null;
   const cardPoints = new Map<string, Point>();
+  /** Threads just written here: their card stands where the composer was only until the page places them. */
+  const justWritten = new Set<string>();
   let placed: Record<string, Point> = {};
+  let answered = false;
+  /** Where a thread's card can open: where the page put its pin, or, until then, where the card was opened. */
+  function threadPoint(id: string): Point {
+    return placed[id] ?? cardPoints.get(id) ?? null;
+  }
   const draftKeys = new WeakMap<FrameAnchor, string>();
   function drafts(): PageAnchorDraft[] {
     const { draft, parked } = base.store.getState();
@@ -378,7 +393,10 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
   base.store.subscribe((state, prev) => {
     if (state.parked && !prev.parked) parkedAt = draftPosition(prev.draft, placed.composer ?? draftAt);
     // A thread just written opens its card where the composer was.
-    if (state.active && prev.draft && !state.draft && !cardPoints.has(state.active)) cardPoints.set(state.active, draftPosition(prev.draft, draftAt));
+    if (state.active && prev.draft && !state.draft && !cardPoints.has(state.active)) {
+      cardPoints.set(state.active, draftPosition(prev.draft, draftAt));
+      justWritten.add(state.active);
+    }
     if (state.active !== lastActive) {
       lastActive = state.active;
       bridge.activeChanged(state.active);
@@ -406,8 +424,6 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     );
     const store = comments.store;
     const active = store((s) => s.active);
-    const listOpen = store((s) => s.listOpen);
-    const all = store((s) => s.threads);
     const agentNow = bridge.agent();
     const agent = useMemo((): AgentBadge => ({ available: agentNow.available, name: agentNow.name, wakesIdle: agentNow.wakesIdle }), [agentNow.available, agentNow.name, agentNow.wakesIdle]);
     const viewport = useWindowSize();
@@ -423,25 +439,9 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [version, viewport.width, active],
     );
-    // An open thread with no place on the page: in the list alone while it is open, else a card near the top (one on the
-    // whole page opens by the list).
-    const found = active ? all.find((t) => t.id === active) : undefined;
-    const unplaced = found && !comments.isWhole(found) && !place(comments.anchorOf(found)) && !listOpen ? found : undefined;
-    const close = (): void => {
-      const state = store.getState();
-      state.setDraft(null);
-      state.setActive(null);
-    };
     return (
       <>
         <CommentPins comments={comments} camera={CAMERA} viewport={viewport} place={place} agent={agent} revision={version} movable={movable} onMove={bridge.move} />
-        {unplaced ? (
-          <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
-            <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2 - 165, y: 80 }} viewport={viewport} onEscape={close}>
-              {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={unplaced} maxHeight={maxHeight} />}
-            </CommentPopover>
-          </CommentsLayer>
-        ) : null}
         <AllComments comments={comments} agent={agent} top={12} hint="Turn on commenting and click the page." />
         {options.launcher && !pageButton ? (
           <div className="frame-comments-launcher">
@@ -475,8 +475,14 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       bump();
       for (const l of listeners) l(threads);
     },
-    setPlaced(map) {
+    setPlaced(map, said) {
       placed = map;
+      answered = said;
+      for (const id of justWritten) {
+        if (!finite(map[id])) continue;
+        justWritten.delete(id);
+        cardPoints.delete(id);
+      }
       bump();
     },
     compose(anchor, at, label, detail, place) {
@@ -498,6 +504,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     openThread(id, at) {
       if (!threads.some((t) => t.id === id)) return false;
       cardPoints.set(id, at);
+      justWritten.delete(id);
       comments.store.getState().setActive(id);
       bump();
       return true;

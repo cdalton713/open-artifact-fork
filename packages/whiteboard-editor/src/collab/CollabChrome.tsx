@@ -12,6 +12,7 @@ import { cn } from '@openartifactsai/ui';
 import { useAgent } from '../services/agent.ts';
 import { avatarInk } from '../lib/avatar.ts';
 import { maybeSession } from '../services/session.ts';
+import { useBoard } from '../state/board.ts';
 import { usePresence } from '../state/presence.ts';
 import { Card, ChromeButton, Tip } from '../ui/chrome.tsx';
 import { FollowTab, useBarsShift } from '../ui/FollowTab.tsx';
@@ -69,6 +70,8 @@ function AskStatusList() {
 /** The "All comments" panel: the shared one (`@openartifactsai/editor-kit`), under the board's top bar. */
 function CommentsPanel() {
   const agent = useAgentBadge();
+  // An item can go, or come back, while the card of a comment on it is open.
+  useBoard(() => boardComments.listCard()?.id);
   return <AllComments comments={boardComments} agent={agent} top={60} hint={uiText("Turn on Comments, then click the board or drag across an area.")} />;
 }
 

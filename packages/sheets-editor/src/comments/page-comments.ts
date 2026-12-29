@@ -4,7 +4,7 @@ import type { AgentStatus, CommentsCapability, CommentThread } from '@openartifa
 import { create } from 'zustand';
 import { isNonNullObject } from '../utils/objects.ts';
 import { PARKED_DRAFT } from './anchors.ts';
-import { markingView, readMarksWith, readyPictureFonts, sheetAnnotate, sheetPlace } from './annotate.ts';
+import { areCellsGone, markingView, readMarksWith, readyPictureFonts, sheetAnnotate, sheetPlace } from './annotate.ts';
 import { COMMENT_CARD_WIDTH } from './card-places.ts';
 import { COMMENT_MODE_ATTRIBUTE } from './comment-mode.ts';
 import { AWAITS_KEYBOARD_ATTRIBUTE } from '../ui/keyboard-handoff.ts';
@@ -175,6 +175,8 @@ export const pageComments = createComments<CommentAnchor>({
   place: sheetPlace,
   // Comment mode draws on the cells (annotate.ts).
   annotate: sheetAnnotate,
+  state: ({ anchor }) => (areCellsGone(anchor) ? 'orphaned' : 'ok'),
+  gone: ({ anchor }) => areCellsGone(anchor),
 });
 
 export const useComments = pageComments.store;

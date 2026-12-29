@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { AllComments } from '@openartifactsai/editor-kit/react';
 import { useAgent } from '../../services/agent.ts';
 import { designComments } from '../../services/comments.ts';
+import { useDocument } from '../../state/document.ts';
 
 /** Where the panel starts: under the corner cards (12px from the top, 36px tall, 8px gap). */
 const PANEL_TOP = 56;
@@ -15,6 +16,8 @@ const PANEL_TOP = 56;
 /** The "All comments" panel, while it is open. */
 export function CommentList(): ReactNode {
   const agent = useAgent((s) => s.status);
+  // An artboard or note can go, or come back, while the card of a comment on it is open.
+  useDocument(() => designComments.listCard()?.id);
   return (
     <AllComments
       comments={designComments}

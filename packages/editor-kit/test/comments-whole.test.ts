@@ -275,13 +275,26 @@ describe('comments on the whole artifact', () => {
 
   it('opens the card of a thread on something gone by the list too, where the type says so, and only then', async () => {
     const [spot, gone, whole] = [thread('s', 'here'), thread('g', 'gone'), thread('w', '')];
-    const comments = createComments(adapter([], { gone: (anchor) => anchor.at === 'gone' }));
+    const missing = new Set(['gone']);
+    const comments = createComments(adapter([], { gone: (anchor) => missing.has(anchor.at) }));
     await comments.start(fakeCapability([spot, gone, whole]).capability);
     assert.deepEqual([spot, gone, whole].map((each) => comments.opensByList(each)), [false, true, true]);
     // Its row opens it, and the card still says what became of its place.
     comments.show(gone);
     assert.equal(comments.store.getState().active, 'g');
     assert.equal(comments.isWhole(gone), false);
+    assert.equal(comments.listCard()?.id, 'g');
+    // One at its pin has its card there; its spot gone while it is open, the card goes to the list, and back with it.
+    comments.show(spot);
+    assert.equal(comments.listCard(), undefined);
+    missing.add('here');
+    assert.equal(comments.listCard()?.id, 's');
+    missing.delete('here');
+    assert.equal(comments.listCard(), undefined);
+    comments.show(whole);
+    assert.equal(comments.listCard()?.id, 'w');
+    comments.store.getState().setActive(null);
+    assert.equal(comments.listCard(), undefined);
     assert.equal(comments.stateNote(comments.stateOf(comments.anchorOf(gone))), 'What this was on has been deleted.');
     // A type that shows such a thread's card itself (its anchor orphaned all the same) says nothing: no second card.
     const own = createComments(adapter([]));

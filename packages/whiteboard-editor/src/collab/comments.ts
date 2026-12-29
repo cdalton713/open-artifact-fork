@@ -24,7 +24,7 @@
 import { uiText } from '../i18n/locale.ts';
 import { create } from 'zustand';
 import { toast } from '@openartifactsai/ui';
-import type { CommentThread } from '@openartifactsai/runtime';
+import type { CommentAnnotation, CommentThread } from '@openartifactsai/runtime';
 import { COMMENT_TEXT_BYTES, canSendComment, createComments, openMessageCount, type AnnotatePress } from '@openartifactsai/editor-kit';
 import { ALL_COMMENTS_RIGHT, COMMENT_ROOM } from '@openartifactsai/editor-kit/react';
 import { boardPointTarget, elementBounds, elementBoundsWithTitle, type Box } from '@openartifactsai/whiteboard-core';
@@ -43,7 +43,7 @@ import { useTool } from '../state/tool.ts';
 import { noteThreadChanged, sendThreadToAgent, type AskTarget } from './asks.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { boardAnnotate, boardPlace } from './annotate.ts';
-import { anchorPlace, areaCommentDraft, commentElementAt, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
+import { anchorGone, anchorPlace, areaCommentDraft, commentElementAt, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
 import { sayCommentShown } from './comment-reveal.ts';
 import { pickedWordsOn, startWordPick } from './word-pick.ts';
 
@@ -79,6 +79,13 @@ function placeNow(anchor: string) {
   return anchorPlace(anchor, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom);
 }
 
+/** The marks posted with the comments on `anchor`: each thread's first. */
+export function marksOf(anchor: string): CommentAnnotation[] {
+  return useComments.getState().threads.flatMap((thread) => (thread.anchor === anchor ? (thread.messages.find((message) => message.annotation)?.annotation ?? []) : []));
+}
+
+const isGone = (anchor: string): boolean => anchorGone(anchor, useBoard.getState().whole.content, marksOf(anchor));
+
 /**
  * The board's comments: the editor kit's controller, with the board's
  * anchors (the encoded core anchor, plus what a new comment's draft worked
@@ -96,6 +103,8 @@ export const boardComments = createComments<BoardAnchor>({
   place: boardPlace,
   // Comment mode draws on the board (annotate.ts).
   annotate: boardAnnotate,
+  state: ({ anchor }) => (isGone(anchor) ? 'orphaned' : 'ok'),
+  gone: ({ anchor }) => isGone(anchor),
   canComment: () => maybeSession()?.canComment ?? false,
   canSendToAgent: () => canSendComment(maybeSession(), useAgent.getState()),
   canRemove: () => maybeSession()?.canRemoveComments ?? false,

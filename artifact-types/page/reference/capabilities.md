@@ -135,7 +135,8 @@ only for the page's own calls below.
 For a canvas or list with its own coordinates, use `const controller = await comments.customAnchors(callbacks)`.
 The page now handles placement. Keep the latest `threads(pins)` and `drafts(pins)` snapshots. Give
 `controller.placed({ [id]: element })` the **complete** map of positions for both sets whenever the layout changes.
-A position can also be a point in document pixels or `null` for a hidden pin.
+A position can also be a point in document pixels or `null` for a hidden pin. A thread with `null` or left out of the
+map opens its card beside the All comments list.
 
 - Use `controller.compose(anchor, position, { label })` for a new comment. A nonempty string anchor lets the page
   track the draft. Each draft has `{ id, anchor, open }`. The id stays the same when the person sets it aside.

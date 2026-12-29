@@ -65,7 +65,7 @@ export interface CommentsAdapter<A> {
   /**
    * What the anchor was on is gone, and no pin or card of the type's own shows its threads: such a thread's card opens
    * by the "All comments" panel, as one on the whole artifact does. Only for an anchor with no place left, not one out
-   * of view (that one's card opens at its pin). Default: never.
+   * of view or on another page (that one's card opens at its pin). Default: never.
    */
   gone?(anchor: A): boolean;
   /** What a card says about an anchor that is not where it was made (default: a generic sentence). */
@@ -265,6 +265,11 @@ export interface CommentsController<A> {
   isWholeAnchor(anchor: A): boolean;
   /** The thread has no pin to open by, so its card opens by the "All comments" panel: on the whole artifact, or on something gone ({@link CommentsAdapter.gone}). */
   opensByList(thread: Pick<CommentThread, 'anchor'>): boolean;
+  /**
+   * The open thread whose card opens by the "All comments" panel, if any. What a thread is on can go, or come back,
+   * while its card is open: an editor whose panel is not drawn again on its own then reads this as its document changes.
+   */
+  listCard(): CommentThread | undefined;
   /**
    * Opens the composer for a comment on the whole artifact; resolves `null`, or why it stays shut while a write is on
    * its way or an edit has changes. A comment begun on the page is set aside when it has words in it (see
@@ -657,6 +662,10 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     isWhole,
     isWholeAnchor,
     opensByList: (thread) => isWhole(thread) || (adapter.gone?.(anchorOf(thread)) ?? false),
+    listCard() {
+      const { active, threads } = store.getState();
+      return active === null ? undefined : threads.find((thread) => thread.id === active && thread.messages.length > 0 && controller.opensByList(thread));
+    },
     composeWhole() {
       const whole = adapter.wholeArtifact?.();
       if (!whole) return null;

@@ -10,6 +10,7 @@ import {
   anchorDrawnRect,
   areaAnchorFor,
   areaCommentLabel,
+  boardPages,
   boardPointTarget,
   commentAreaCover,
   commentBoxCornerPoint,
@@ -23,6 +24,7 @@ import {
   normalizeCommentLabelText,
   pickedWordsDetail,
   pickedWordsLabel,
+  type BoardContent,
   type BoardElement,
   type Box,
   type CommentAnchor,
@@ -31,7 +33,7 @@ import {
   type PickedWords,
 } from '@openartifactsai/whiteboard-core';
 import type { AnnotationSpace, Camera } from '@openartifactsai/editor-kit';
-import type { JsonRecord } from '@openartifactsai/runtime';
+import type { CommentAnnotation, JsonRecord } from '@openartifactsai/runtime';
 import type { Point } from '../lib/camera.ts';
 
 /**
@@ -102,6 +104,17 @@ export function anchorPlace(anchor: string, elements: readonly BoardElement[], m
       return rect ? { point: commentBoxCornerPoint(rect, decoded.corner), rect, ...(decoded.kind === 'item-area' ? { id: decoded.id } : {}) } : undefined;
     }
   }
+}
+
+/**
+ * No page of the board (`content`: every page's) shows the pin of the comments on `anchor` any more: what they were on is
+ * deleted (or the anchor unreadable), and so is each page their `marks` were drawn on, where the pin would stay
+ * (CommentPins.tsx).
+ */
+export function anchorGone(anchor: string, content: Pick<BoardContent, 'elements' | 'paged' | 'pages'>, marks: readonly Pick<CommentAnnotation, 'space'>[] = []): boolean {
+  if (anchor === '' || decodeCommentAnchor(anchor, createAnchorIdLookup(content.elements.map((element) => element.id))) !== null) return false;
+  const pages = boardPages(content);
+  return !marks.some(({ space }) => space.at?.page === undefined || pages.some((page) => page.id === space.at?.page));
 }
 
 /** A short human label of an element: `Note "Q3 goals"`. */

@@ -293,7 +293,7 @@ export function areaAnchor(page: string | null, a: { x: number; y: number }, b: 
  * An anchor against the current design. Its `state` (see `AnchorState`):
  * `moved` is an element found again by its fingerprint at another address,
  * `detached` an element that is gone (the pin falls back to its artboard),
- * `orphaned` an artboard or note that is gone (the thread shows in the list only).
+ * `orphaned` an artboard or note that is gone (no pin: the thread opens from the list).
  */
 export interface ResolvedAnchor {
   anchor: DesignAnchor;
@@ -437,6 +437,12 @@ function elementBox(anchor: Extract<DesignAnchor, { kind: 'element' }>, resolved
   if (anchor.row) return resolved.state === 'detached' ? undefined : resolved.element?.rowRect ?? anchor.rect;
   const live = resolved.element && ctx.elementRect?.(anchor.board, resolved.element.tid);
   return live ?? anchor.rect;
+}
+
+/** True when no page shows an anchor any more: its artboard or note is gone, or the page it was put on is. */
+export function anchorGone({ anchor, state }: ResolvedAnchor, pages: readonly { id: string }[]): boolean {
+  if (anchor.kind === 'canvas') return false;
+  return state === 'orphaned' || (anchor.page !== null && !pages.some((page) => page.id === anchor.page));
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));

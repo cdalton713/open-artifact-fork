@@ -13,6 +13,7 @@ import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, useBrowserPool } from './lib/browser.mjs';
 useBrowserPool();
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
+import { goneComment } from './lib/gone-comment.mjs';
 import { readPng } from '../packages/server-sdk/test/png.ts';
 
 const T = { timeout: 60000 };
@@ -512,6 +513,37 @@ describe('page comment places', { skip: skip() }, () => {
       await setComments(false).catch(() => {});
       await ctx.page.cdp('Emulation.clearDeviceMetricsOverride', {});
     }
+  });
+
+  it('opens a comment on an element taken out of the page from its row of All comments, and at its pin again once it is back', T, async () => {
+    const { thread } = await comment('#hero', 'Too loud?');
+    await closeCard();
+    const write = html => call('Artifact', { action: 'publish', url: ctx.url, files: { 'index.html': html } });
+    const gone = goneComment(ctx.page, { text: 'Too loud?', note: 'What this was on is not showing on the page now.', saved: () => threads().find(t => t.id === thread.id), shot });
+    try {
+      // By the page's own script, the card open.
+      await gone.follows({
+        remove: () => inPage("(window.hero = document.getElementById('hero'), hero.remove(), 1)"),
+        restore: () => inPage("(document.querySelector('main').prepend(hero), 1)"),
+      });
+      // And by a new version of the page, which closes the card as it loads.
+      await write(PAGE.replace('<h1 id="hero">Spring sale</h1>', ''));
+      assert.ok(await until(() => inPage("!window.hero && !!document.querySelector('.hours')")), 'the new version did not load');
+      // Opened from its link (the page is asked a while for its place), it stays closed once closed.
+      const linked = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.id}?comment=${thread.id}`, { ready: `${IN_PAGE} && !!document.querySelector('.hours')`, ignore: [/favicon\.ico/] });
+      try {
+        const cards = deep('[data-comment-card]');
+        assert.ok(await linked.waitFor(`${IN_SHELL} && ${cards}.some(card => card.textContent.includes('Too loud?') && card.textContent.includes('not showing on the page now'))`, 10000), 'the link opened no card');
+        await linked.evaluateAll(`${IN_SHELL} && (${cards}[0].querySelector('button[aria-label="Close"]').click(), 1)`);
+        assert.equal(await linked.waitFor(`${IN_SHELL} && ${cards}.length > 0`, 1200), false, 'the card opened again');
+      } finally { await linked.close(); }
+      await gone.check();
+    } finally {
+      await write(PAGE);
+      await gone.tidy();
+    }
+    assert.ok(await until(() => inPage("!!document.getElementById('hero')")), 'the page did not come back');
+    await setComments(false);
   });
 
   it('at twice the pixels per point (a screen that has them), bounds stay in CSS pixels', T, async () => {

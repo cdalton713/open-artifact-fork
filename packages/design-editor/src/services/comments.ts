@@ -23,6 +23,7 @@ import type { PinPlace } from '@openartifactsai/editor-kit';
 import {
   anchorHighlight,
   anchorDetail,
+  anchorGone,
   anchorLabel,
   areaAnchor,
   anchorLocation,
@@ -72,7 +73,8 @@ export const designComments = createComments<DesignAnchor>({
   place: (anchor) => designPlace(anchor),
   // Comment mode draws on an artboard or the canvas (services/annotate.ts).
   annotate: designAnnotate(),
-  state: (anchor) => resolveNow(anchor).state,
+  state: (anchor) => (isGone(anchor) ? 'orphaned' : resolveNow(anchor).state),
+  gone: (anchor) => isGone(anchor),
   stateNote: (state) => (state === 'detached' ? uiText('The element this was on is gone; shown on its artboard.') : state === 'orphaned' ? uiText('What this was on has been deleted.') : null),
   reveal: (anchor) => revealAnchor(anchor),
   canComment: () => session().viewer.role !== 'viewer',
@@ -147,6 +149,9 @@ export function resolveNow(anchor: DesignAnchor): ResolvedAnchor {
     },
   });
 }
+
+/** What an anchor was on is gone, and no page shows its pin. */
+const isGone = (anchor: DesignAnchor): boolean => anchorGone(resolveNow(anchor), useDocument.getState().canvas.pages);
 
 function designRect(rect: BoardRect): Rect {
   return { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
@@ -387,14 +392,16 @@ export const revealThread = (thread: CommentThread): void => designComments.reve
 /** Brings an anchor into view: its page, and its pin a little left of centre so the card fits. */
 function revealAnchor(anchor: DesignAnchor): void {
   const screen = useView.getState().screen;
+  // On the whole design, or on something gone: there is no place to go to, and the card opens by the list.
+  const nowhere = anchor.kind === 'canvas' || isGone(anchor);
   // In Prototype view a comment on the screen shows it at its own size; one elsewhere leaves the view.
-  if (screen && anchor.kind !== 'canvas') {
+  if (screen && !nowhere) {
     if (anchorOnScreen(anchor, screen.file)) setScreenFit(true);
     else exitPrototype(true);
   }
   const view = useView.getState();
   if (view.mode === 'focused') view.focus(null);
-  if (anchor.kind === 'canvas') return;
+  if (nowhere) return;
   const { canvas } = useDocument.getState();
   const page = anchor.page && canvas.pages.some((p) => p.id === anchor.page) ? anchor.page : (canvas.pages[0]?.id ?? null);
   if (page !== view.page) view.setPage(page);

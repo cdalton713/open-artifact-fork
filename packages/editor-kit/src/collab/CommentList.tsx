@@ -81,7 +81,7 @@ export interface AllCommentsProps<A> {
 export function AllComments<A>({ comments, agent, top = PANEL_GAP, hint, fill = false, pages = null }: AllCommentsProps<A>): ReactNode {
   const available = comments.store((s) => s.available);
   const open = comments.store((s) => s.listOpen);
-  const thread = comments.store((s) => (s.active ? s.threads.find((t) => t.id === s.active && t.messages.length > 0 && comments.opensByList(t)) : undefined));
+  const thread = comments.store(() => comments.listCard());
   if (!available || (!open && !thread)) return null;
   return (
     <CommentsLayer mark="data-comments-panel-layer">

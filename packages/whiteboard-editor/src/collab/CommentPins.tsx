@@ -23,7 +23,7 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useTool } from '../state/tool.ts';
-import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comments.ts';
+import { anchorPlace, boardComments, isCommentDraft, marksOf, pointCommentDraft, type BoardAnchor } from './comments.ts';
 import { usePinsChoice } from './pins-choice.ts';
 
 /** What the agent has done with a thread, in words. */
@@ -64,17 +64,13 @@ function zoomBarBoxes(): Box[] {
 
 /**
  * A comment with marks on something since deleted keeps a faded pin where its marks were (on their page), so its
- * card, with the picture of the marks as they were posted, still opens. Other comments on deleted things show none.
+ * card, with the picture of the marks as they were posted, still opens. Other comments on deleted things show none:
+ * their cards open by the "All comments" panel.
  */
 function marksPlace(encoded: string, page: string): PinPlace | null {
-  for (const thread of boardComments.store.getState().threads) {
-    if (thread.anchor !== encoded) continue;
-    const annotation = thread.messages.find((message) => message.annotation)?.annotation;
-    if (!annotation || (annotation.space.at?.page ?? page) !== page) continue;
-    const { frame } = annotation;
-    return { world: { x: frame.x + frame.w, y: frame.y }, state: 'detached' };
-  }
-  return null;
+  const frame = marksOf(encoded).find(({ space }) => (space.at?.page ?? page) === page)?.frame;
+  if (!frame) return null;
+  return { world: { x: frame.x + frame.w, y: frame.y }, state: 'detached' };
 }
 
 /** Every comment pin in view, the open card and the composer. */

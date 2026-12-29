@@ -17,6 +17,7 @@ import { checkCanvasPinch, checkFoldCard, clickOn, safariPinch } from './lib/edi
 import { assertCardPicture, assertClearStart, assertMarkInHeader, drawnAt, pressLandsOn } from './lib/annotate-drawing.mjs';
 import { walkAnnotateKeys } from './lib/annotate-keys.mjs';
 import { exportOptions, listExports, pickExport } from './lib/export-panel.mjs';
+import { goneComment } from './lib/gone-comment.mjs';
 
 const rail = '[data-open-artifacts-thumbs] [data-slide-index]';
 const fileNames = ['cover', 'plan', 'end'];
@@ -6389,6 +6390,45 @@ describe('slides comment marks', { skip: skipFor('slides') || browserSkip }, () 
     assert.ok(await shell.evaluate(`${deep('[data-annotation-thumb]')}.length < ${threads().length}`));
   });
 
+  it('opens a comment on a deleted slide from its row of All comments, and on the slide again once it is back', async () => {
+    await setComments(true);
+    await closeCard();
+    await showSlide('plan');
+    await shell.click(...await onSlide(1500, 1000));
+    assert.ok(await shell.waitFor(`!!${composerField}`, 5000), 'no composer on the slide');
+    await shell.type('Do we still plan this?');
+    await key('Enter');
+    assert.ok(await until(() => threadWith('Do we still plan this?'), 10000), 'not posted');
+    await closeCard(threadWith('Do we still plan this?').n);
+    const [deck, slide] = ['deck.json', 'slides/plan.html'].map(name => path.join(root, 'project', name));
+    const [deckText, slideText] = [deck, slide].map(file => fs.readFileSync(file, 'utf8'));
+    const gone = goneComment(shell, {
+      text: 'Do we still plan this?', note: 'What this was on has been deleted.', saved: () => threadWith('Do we still plan this?'),
+      shot: async name => { if (process.env.E2E_SHOTS) await shell.screenshot(path.join(process.env.E2E_SHOTS, `slides-${name}.png`)); },
+    });
+    const restore = () => {
+      fs.writeFileSync(slide, slideText);
+      fs.writeFileSync(deck, deckText);
+    };
+    try {
+      await gone.follows({
+        remove: () => {
+          fs.writeFileSync(deck, JSON.stringify({ ...JSON.parse(deckText), order: ['cover'] }));
+          fs.rmSync(slide);
+        },
+        restore,
+        // The deck shows another slide once this one is deleted.
+        away: true,
+      });
+      await gone.check();
+    } finally {
+      restore();
+      await gone.tidy();
+    }
+    assert.ok(await shell.waitFor(`!!${SLIDE}`, 8000));
+    await showSlide('cover');
+  });
+
   it('draws the marks at the screen’s pixels when only the pixel ratio changes', async () => {
     const shots = process.env.E2E_SHOTS;
     // A tab of its own: Chrome's emulation does not tell the deck's frame when the ratio goes back to 1, nor of any
@@ -6442,8 +6482,11 @@ describe('slides comment marks', { skip: skipFor('slides') || browserSkip }, () 
   }
 
   it('keeps a mark drawn at another zoom and on a sharper screen where the pointer was, with the card beside the marks', async () => {
+    // The menu takes the keyboard as it opens (until then a key goes where the focus was), and, open, the next press.
     await shell.evaluate("document.querySelector('[data-comments-button] button[aria-haspopup]').click()");
+    assert.ok(await shell.waitFor("document.activeElement?.closest('[role=menu]')", 3000), 'the comments menu did not open');
     await key('Escape');
+    assert.ok(await shell.waitFor("!document.querySelector('[role=menu]')", 3000), 'the comments menu stayed open');
     await setComments(false);
     // Twice the pixels per point, and the stage zoomed in two steps from fit.
     await shell.cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });

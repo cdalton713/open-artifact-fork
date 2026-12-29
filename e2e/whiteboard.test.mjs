@@ -13,6 +13,7 @@ import { browserOff, fixtures, install, removeTmp, skipFor, tmpDir, typePath } f
 import { assertCardPicture, assertClearStart, assertMarkInHeader, clearDrag, drawnAt, pressLandsOn } from './lib/annotate-drawing.mjs';
 import { walkAnnotateKeys } from './lib/annotate-keys.mjs';
 import { findExport, listExports, pickExport } from './lib/export-panel.mjs';
+import { goneComment } from './lib/gone-comment.mjs';
 
 /** Shares the board in `root` with one other person (an editor who joined by link), so it is not its owner's alone. */
 function shareWithSomeone(root) {
@@ -1055,6 +1056,39 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
           assert.deepEqual(q.problems, []);
         } finally { await q.close(); }
       } finally { await p.close().catch(() => {}); }
+    });
+
+    it('opens a comment on a deleted item from its row of All comments, and at its pin again once the item is back', { timeout: 60000 }, async () => {
+      const goneRoot = tmpDir('whiteboard-gone-item');
+      const at = '2026-12-01T10:00:00.000Z';
+      const elements = {
+        n1: { type: 'note', x: 0, y: 0, w: 200, h: 160, color: 'yellow', text: 'Ship it', tilt: 0 },
+        box: { type: 'shape', kind: 'rect', x: 400, y: 0, w: 200, h: 120, color: 'blue', text: 'Box' },
+      };
+      const meta = path.join(goneRoot, 'db/board/meta.json'), box = path.join(goneRoot, 'db/elements/box.json');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(goneRoot, sub), { recursive: true });
+      const write = order => fs.writeFileSync(meta, JSON.stringify({ v: 1, title: 'Gone', order }));
+      write(['n1', 'box']);
+      for (const [id, el] of Object.entries(elements)) fs.writeFileSync(path.join(goneRoot, 'db/elements', id + '.json'), JSON.stringify(el));
+      const comments = path.join(goneRoot, 'comments.json');
+      fs.writeFileSync(comments, JSON.stringify({ version: 1, next: 2, threads: [{
+        id: 'c_gone', n: 1, anchor: '#wb-box > wx50005000:nth-of-type(1)', label: 'Shape "Box"', status: 'open', createdAt: at, updatedAt: at,
+        messages: [{ id: 'm_gone', author: { kind: 'user', name: 'Ana' }, text: 'Who owns this?', at }],
+      }] }));
+      const board = daemon.store.create({ root: goneRoot, type: 'whiteboard', title: 'Gone' });
+      const p = await browser.load(daemon.viewUrl(board.id), { ready });
+      const gone = goneComment(p, {
+        text: 'Who owns this?', note: 'What this was on has been deleted.', saved: () => JSON.parse(fs.readFileSync(comments, 'utf8')).threads[0],
+        shot: async name => { if (process.env.E2E_SHOTS) await p.screenshot(path.join(process.env.E2E_SHOTS, `whiteboard-${name}.png`)); },
+      });
+      try {
+        await gone.follows({
+          remove: () => { write(['n1']); fs.rmSync(box); },
+          restore: () => { fs.writeFileSync(box, JSON.stringify(elements.box)); write(['n1', 'box']); },
+        });
+        await gone.check();
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); }
     });
 
     it('resolves a new thread from its card, which closes', async () => {

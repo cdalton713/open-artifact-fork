@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AllComments, CommentComposer, CommentPopover, CommentsLayer, ThreadCard } from '@openartifactsai/editor-kit/react';
 import { useToasts } from '../kit/toast.tsx';
+import { watchMarkingGrid } from './annotate.ts';
 import { COMMENT_CARD_WIDTH } from './card-places.ts';
 import { SheetMarks, usePostedViewKind } from './SheetMarks.tsx';
 import {
@@ -79,6 +80,8 @@ export function PageCommentsLayer(): ReactNode {
   const toasts = useToasts();
   // The open card shows the marks' picture while the marks cannot be drawn on the cells as they are now.
   usePostedViewKind();
+  // Its cells can go, or come back, while the card is open.
+  useSyncExternalStore(watchMarkingGrid, () => pageComments.listCard()?.id);
   useEffect(() => setCommentNotifier((notice) => void toasts.add(notice)), [toasts]);
   const available = useComments((state) => state.available);
   const active = useComments((state) => state.active);
@@ -90,8 +93,8 @@ export function PageCommentsLayer(): ReactNode {
   const agent = useCommentCards((cards) => cards.agent);
   const frame = useViewFrame();
   if (!available) return null;
-  // One on the whole artifact opens by the list, as its composer is in the list (`AllComments`).
-  const thread = active === null ? undefined : threads.find((listed) => listed.id === active && !pageComments.isWhole(listed));
+  // One on the whole artifact opens by the list, as its composer is in the list, and so does one on cells gone (`AllComments`).
+  const thread = active === null ? undefined : threads.find((listed) => listed.id === active && !pageComments.opensByList(listed));
   const composing = draft !== null && !pageComments.isWholeAnchor(draft);
   const cardAt = place ?? cardShownAt;
   const viewport = { width: frame.width, height: frame.height };

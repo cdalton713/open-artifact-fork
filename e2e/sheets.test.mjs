@@ -24,6 +24,7 @@ import { browserOff, install, removeTmp, tmpDir, typePath } from './lib/target.m
 import { assertClearStart, assertMarkInHeader, drawnAt, pressLandsOn } from './lib/annotate-drawing.mjs';
 import { walkAnnotateKeys } from './lib/annotate-keys.mjs';
 import { openExport, pickExport } from './lib/export-panel.mjs';
+import { goneComment } from './lib/gone-comment.mjs';
 
 const T = { timeout: 90000 };
 const TYPE = 'sheets';
@@ -2017,6 +2018,24 @@ describe(TYPE, { skip: skip() }, () => {
       await clickOn(`${deep('[role=menuitemcheckbox]')}.find(item => item.textContent.includes('Show resolved'))`);
       assert.ok(await p.waitFor(`${rows}.some(text => text.startsWith('#42 '))`, 4000), `no #42 with Show resolved: ${JSON.stringify(await p.evaluate(rows))}`);
       await key('Escape');
+    });
+
+    it('opens a comment on cells whose row was deleted from its row of All comments', T, async () => {
+      await setComments(true);
+      // A cell no comment of the cases before is on: a click on one of those opens its card.
+      await p.click(...await at('D20'));
+      assert.ok(await p.waitFor(`!!${composerField} && ${composerField}.getAttribute('aria-label') !== 'Reply'`, 4000), 'no composer of a new comment on D20');
+      await p.type('Where is this from?');
+      await key('Enter');
+      assert.ok(await until(() => threadWith('Where is this from?'), 10000), 'not posted');
+      await closeCard();
+      const gone = goneComment(p, { text: 'Where is this from?', note: 'What this was on has been deleted.', saved: () => threadWith('Where is this from?'), shot: name => shot(`sheets-${name}`) });
+      try {
+        const { revision } = await ctx.cli.json(['read', root]);
+        await ctx.cli.json(['update', root, edits(revision, [{ kind: 'deleteRows', sheet: 'Sheet1', rows: '20' }])]);
+        assert.ok(await p.waitFor(`!!${DOC} && !${corner(threadWith('Where is this from?').id)}`, 15000), 'the row is still there');
+        await gone.check();
+      } finally { await gone.tidy(); }
     });
 
     it('ends with no problems in the page', T, async () => {

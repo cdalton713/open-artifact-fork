@@ -5,8 +5,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { NoteElement } from '@openartifactsai/whiteboard-core';
-import { anchorPlace, areaCommentDraft, elementCommentLabel, itemCommentDraft, pointCommentDraft } from '../src/collab/comment-places.ts';
+import { normalizePages, type NoteElement } from '@openartifactsai/whiteboard-core';
+import { anchorGone, anchorPlace, areaCommentDraft, elementCommentLabel, itemCommentDraft, pointCommentDraft } from '../src/collab/comment-places.ts';
 
 const note = (id: string, x: number, y: number, text = 'Q3 goals'): NoteElement => ({ type: 'note', id, x, y, w: 100, h: 100, color: 'yellow', text, tilt: 0 });
 
@@ -70,5 +70,27 @@ describe('anchorPlace', () => {
   it('ignores empty and unreadable anchors', () => {
     assert.equal(anchorPlace('', []), undefined);
     assert.equal(anchorPlace('not an anchor', []), undefined);
+  });
+});
+
+describe('anchorGone', () => {
+  const on = pointCommentDraft({ x: 25, y: 75 }, [note('a', 0, 0)]).anchor;
+  const pages = normalizePages([{ id: 'p1', name: 'One', at: 1 }, { id: 'p2', name: 'Two', at: 2 }]);
+  const marksOn = (page?: string) => ({ space: { kind: 'board', unit: 'units', ...(page ? { at: { page } } : {}) } });
+
+  it('is a deleted item, not one on another page, a spot of the board or the whole board', () => {
+    assert.equal(anchorGone(on, { elements: [note('b', 0, 0)], pages }), true);
+    assert.equal(anchorGone(on, { elements: [note('a', 0, 0)], paged: { a: 'p2' }, pages }), false);
+    assert.equal(anchorGone(pointCommentDraft({ x: 500, y: 0 }, []).anchor, { elements: [] }), false);
+    assert.equal(anchorGone('', { elements: [] }), false);
+    assert.equal(anchorGone('not an anchor', { elements: [] }), true);
+  });
+
+  it('leaves a comment with marks its pin where they were drawn, as long as that page is there', () => {
+    assert.equal(anchorGone(on, { elements: [], pages }, [marksOn('p2')]), false);
+    assert.equal(anchorGone(on, { elements: [], pages }, [marksOn()]), false);
+    assert.equal(anchorGone(on, { elements: [], pages }, [marksOn('p7')]), true);
+    // Two comments on the same thing: the marks of either keep the pin.
+    assert.equal(anchorGone(on, { elements: [], pages }, [marksOn('p7'), marksOn('p2')]), false);
   });
 });

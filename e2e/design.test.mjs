@@ -26,6 +26,7 @@ import { png, until } from './lib/http.mjs';
 import { assertMarkInHeader, drawnAt } from './lib/annotate-drawing.mjs';
 import { walkAnnotateKeys } from './lib/annotate-keys.mjs';
 import { pickExport } from './lib/export-panel.mjs';
+import { goneComment } from './lib/gone-comment.mjs';
 
 const T = { timeout: 90000 };
 const shots = screenshots();
@@ -6954,6 +6955,37 @@ class Component extends DCLogic { ${logic} }
         assert.ok(await shell.waitFor(`${k.deep('[data-annotation-thumb] img')}.some(img => img.complete && img.naturalWidth > 0)`, 6000), 'no thumbnail in the list');
         assert.equal(await shell.evaluate(`${k.deep('[data-annotation-thumb]')}.length`), 2, 'the plain comment has a thumbnail');
         await shots(shell, 'design-marks-list.png');
+        assert.deepEqual(shell.problems, []);
+      } finally { await shell.close(); }
+    });
+
+    it('opens a comment on a deleted artboard from its row of All comments, and at its pin again once the artboard is back', T, async () => {
+      const second = 'Second.dc.html', at = '2026-12-01T10:00:00.000Z';
+      const { root, url } = await ctx.openNew('gone-artboard', (_ctx, root) => {
+        marksDesign(root);
+        fs.writeFileSync(path.join(root, 'comments.json'), JSON.stringify({ version: 1, next: 2, threads: [{
+          id: 'c_gone', n: 1, anchor: JSON.stringify({ kind: 'board', page: null, board: second, x: 300, y: 200 }), label: 'Second', location: {}, status: 'open', createdAt: at, updatedAt: at,
+          messages: [{ id: 'm_gone', author: { kind: 'user', name: 'Ana' }, text: 'Is this step needed?', at }],
+        }] }));
+      });
+      const shell = await (await ctx.browser()).load(url, { ready: `document.querySelector('[data-comments-button]') && document.querySelector('iframe[name="open-artifacts-shell"]')?.contentDocument?.querySelector('iframe[data-board="${second}"]')` });
+      const k = marksKit(shell, root);
+      const [canvas, artboard] = ['canvas.json', second].map(name => path.join(root, 'project', name));
+      const [canvasText, artboardText] = [canvas, artboard].map(file => fs.readFileSync(file, 'utf8'));
+      const gone = goneComment(shell, { text: 'Is this step needed?', note: 'What this was on has been deleted.', saved: () => k.threads()[0], shot: name => shots(shell, `design-${name}.png`) });
+      try {
+        await gone.follows({
+          remove: () => {
+            const { boards: { [second]: _, ...boards }, order, ...rest } = JSON.parse(canvasText);
+            fs.writeFileSync(canvas, JSON.stringify({ ...rest, boards, order: order.filter(name => name !== second) }));
+            fs.rmSync(artboard);
+          },
+          restore: () => {
+            fs.writeFileSync(artboard, artboardText);
+            fs.writeFileSync(canvas, canvasText);
+          },
+        });
+        await gone.check();
         assert.deepEqual(shell.problems, []);
       } finally { await shell.close(); }
     });

@@ -9,6 +9,7 @@ import type { ReactNode } from 'react';
 import { ALL_COMMENTS_RIGHT, AllComments } from '@openartifactsai/editor-kit/react';
 import { useAgent } from '../../services/agent.ts';
 import { slidesComments } from '../../services/comments.ts';
+import { useDeck } from '../../state/deck.ts';
 
 /** Where the panel starts: the same gap from the top as from the right. */
 const PANEL_TOP = 12;
@@ -19,6 +20,8 @@ export const COMMENTS_ROOM = ALL_COMMENTS_RIGHT - PANEL_TOP;
 /** The "All comments" panel, while it is open. */
 export function CommentList(): ReactNode {
   const agent = useAgent((s) => s.status);
+  // A slide can go, or come back, while the card of a comment on it is open.
+  useDeck(() => slidesComments.listCard()?.id);
   return (
     <AllComments
       comments={slidesComments}

@@ -2558,6 +2558,8 @@ type Any = any;
     /** The page draws its own comments button (`__frame_comments_request {drawn}`). */
     pageButton: false,
     placed: {} as Record<string, Point>,
+    /** …as the page said, not cleared here while it has not answered yet. */
+    answered: false,
   };
   const sendTickets = new Map<string, (m: Any) => void>();
 
@@ -2597,7 +2599,7 @@ type Any = any;
       { launcher: !outer },
     );
     views.setThreads(comments.threads);
-    views.setPlaced(comments.placed);
+    views.setPlaced(comments.placed, comments.answered);
     views.setMode(comments.on);
     views.setPageButton(comments.pageButton);
     views.setMovable(comments.movable);
@@ -2665,9 +2667,10 @@ type Any = any;
     if (typeof m.show === 'boolean') setList(m.show);
   }
 
-  function setPlaced(map: Record<string, Point>): void {
+  function setPlaced(map: Record<string, Point>, answered = false): void {
     comments.placed = map;
-    views?.setPlaced(map);
+    comments.answered = answered;
+    views?.setPlaced(map, answered);
   }
 
   /** Where the page put each pin (viewport points): kept only while pins show, at most 256, each null or finite. */
@@ -2681,7 +2684,7 @@ type Any = any;
         out[k] = v && typeof v === 'object' && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: v.x, y: v.y } : null;
       }
     }
-    setPlaced(out);
+    setPlaced(out, true);
     // Pins show as soon as the page places them, before any card is opened.
     if (Object.keys(out).length) ui();
   }
@@ -2928,8 +2931,13 @@ type Any = any;
       }
       const t = comments.threads.find((x) => x.id === id || x.id.startsWith(id));
       if (!t) return;
+      let shown = false;
       const attempt = (n: number): void => {
-        needUi()?.show(t.id);
+        const cards = needUi();
+        // With no place on the page its card opens by the list; closed there, it stays closed.
+        if (shown && comments.answered && cards?.active() !== t.id) return;
+        cards?.show(t.id);
+        shown ||= cards?.active() === t.id;
         if (comments.placed[t.id] || n <= 1) return;
         setTimeout(() => attempt(n - 1), LINK_RETRY_MS);
       };

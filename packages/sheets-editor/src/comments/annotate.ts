@@ -428,6 +428,13 @@ export function sheetPlace(anchor: CommentAnchor): CommentPlace {
   };
 }
 
+/** The cells a comment was on are in the workbook no more (their sheet, or a row or column that held them, is deleted). */
+export function areCellsGone(anchor: string): boolean {
+  if (anchor === '' || grid === null) return false;
+  const cells = cellsOfCommentAnchor(anchor);
+  return cells === null || selectedAreaAsSeen(cells, grid.controller.drawnPage().reads) === null;
+}
+
 /** The layer's camera and the cells' box on the page now, for the views: `null` while nothing can be drawn on. */
 export function markingView(): { camera: { x: number; y: number; zoom: number }; page: { left: number; top: number; width: number; height: number } } | null {
   const drawn = drawnNow();

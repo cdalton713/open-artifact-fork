@@ -53,8 +53,10 @@ export const slidesComments = createComments<SlideAnchor>({
   place: (anchor) => slidesPlace(anchor),
   state: (anchor) => {
     const slide = anchor.slide ? useDeck.getState().slides[anchor.slide]?.slide : undefined;
-    return slide ? anchorPlace(slide, anchor).state : 'ok';
+    return slide ? anchorPlace(slide, anchor).state : anchor.slide ? 'orphaned' : 'ok';
   },
+  // With only its element gone, a thread's card still opens on its slide.
+  gone: (anchor) => anchor.slide !== undefined && !useDeck.getState().slides[anchor.slide],
   // Comment mode draws on the slide on stage (services/annotate.ts).
   annotate: slidesAnnotate,
   reveal: (anchor) => revealAnchor(anchor),
