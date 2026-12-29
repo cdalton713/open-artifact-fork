@@ -270,6 +270,7 @@ import { packagedTypes } from './builtin-types.ts';
 import { currentHost, embeddingHost, hostWarning, packagedNotes, refusalHere } from './embedding-host.ts';
 import { InstallRequests } from './install-requests.ts';
 import { githubTypePackage, marketplaceReason, Marketplaces } from './marketplaces.ts';
+import { viewsInTurns } from './one-pass.ts';
 import { oursOnly, personDecides, personStep, productName } from './person-step.ts';
 import { RuntimeManager } from './runtime.ts';
 import { CardPictures, cardAddress, pictureSize } from './card-pictures.ts';
@@ -5488,7 +5489,12 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         const records = this.store.list().filter((a) => (!type || a.type === type) && (!harness || a.owner?.harness === harness));
         await this.shares.refreshSummaries(records);
         const list = sharing ? records.filter((a) => this.shares.sharedAnywhere(a) === (sharing === 'shared')) : records;
-        return sendJson(res, 200, { artifacts: list.map((a) => this.artifactView(a, req)) });
+        // Each as its record is when its turn comes: one deleted meanwhile is left out.
+        const views = await viewsInTurns(list, (a) => {
+          const record = this.store.get(a.id);
+          return record ? this.artifactView(record, req) : undefined;
+        });
+        return sendJson(res, 200, { artifacts: views });
       }
       case R.artifact: {
         const record = this.store.require(url.searchParams.get('id'));

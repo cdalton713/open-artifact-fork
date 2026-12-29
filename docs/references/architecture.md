@@ -1315,6 +1315,13 @@ when its controller is released, another replaces it or the page reloads.
   (`#settings/<section>`; `#models` opens Models), so the browser's Back button returns to the library. A site's page
   does the same; `siteSettingsHash` (`packages/shell/src/home/site-library.ts`) turns its older `#types` and `#trash`
   into `#settings/types` and `#settings/trash`.
+- **The list of all artifacts** (`artifacts`, `R.artifacts` in `daemon.ts`; `packages/daemon/src/one-pass.ts`): the
+  daemon answers every page and editor from one thread, and opening an artifact makes each open library page ask for the
+  list again, so its views are made in turns of 12 ms (`viewsInTurns`) with other requests answered between them. What
+  the views share (the installed types, harness profiles) and what one view asks for several times (its record, its
+  thumbnail, its page's head) goes through `onceAPass`: read from disk once a list, and every time outside one. A new
+  read that `artifactView` repeats for each artifact belongs there too; its answer is shared, so nothing may change it.
+  The Shell asks for the list only when the title menu opens (Switch artifact), not as the page loads.
 - **Library folders** (`packages/protocol/src/folders.ts`, `packages/daemon/src/folders.ts`): how the person organizes
   the library, apart from where an artifact's files are (`ArtifactRecord.root`, which filing never touches; "folder"
   alone is the artifact's folder on disk, hence `folderId` and `folders.*`). `FolderStore` keeps every folder as a

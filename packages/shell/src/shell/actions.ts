@@ -273,7 +273,10 @@ export async function refreshArtifact(): Promise<ArtifactDetail | null> {
   return readDetail();
 }
 
-/** Loads every artifact for Switch artifact. */
+/**
+ * Loads every artifact for Switch artifact. The title menu asks for it as it opens, not the page as it loads: a large
+ * library takes the daemon a while to list, just when the page needs it for its own content.
+ */
 export async function loadLibrary(): Promise<void> {
   // Guests can use the reading view's own tree, but have no personal library.
   const cloud = useShell.getState().boot?.cloud;

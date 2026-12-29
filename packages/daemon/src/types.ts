@@ -53,6 +53,7 @@ import {
 } from '@openartifactsai/protocol';
 import { defaultBuiltinTypesDir, packagedTypes } from './builtin-types.ts';
 import { currentHost, folderBringsCode } from './embedding-host.ts';
+import { onceAPass } from './one-pass.ts';
 import { files, readJson } from './paths.ts';
 
 /** Type ids the built-in root may provide in this release (kept in the protocol: a site refuses them too). */
@@ -551,6 +552,10 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
 
   /** The types in one root. */
   scanRoot(where: TypeRoot): TypeInfo[] {
+    return onceAPass(this, `types in ${JSON.stringify(where)}`, () => this.readRoot(where));
+  }
+
+  private readRoot(where: TypeRoot): TypeInfo[] {
     let names: string[];
     try {
       names = readdirSync(where.root);
@@ -581,6 +586,10 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
    * host offers it (`hostTemplate`).
    */
   list(workspace?: string | null, options: { includeShadowed?: boolean } = {}): ListedType[] {
+    return onceAPass(this, `types of ${JSON.stringify([workspace || null, !!options.includeShadowed])}`, () => this.readList(workspace, options)).slice();
+  }
+
+  private readList(workspace: string | null | undefined, options: { includeShadowed?: boolean }): ListedType[] {
     const disabled = new Set(this.settings().disabledTypes ?? []);
     const host = this.host();
     const found = this.roots(workspace).flatMap((where) => this.scanRoot(where).map((type) => ({ type, blocked: this.blockedBy(host, type) })));

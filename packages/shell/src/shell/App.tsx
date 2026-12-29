@@ -9,7 +9,7 @@ import { takeOpening } from '../home/folder-address.ts';
 import { takeStartNote } from '../home/start-note.ts';
 import { isCloud, ownsOnSite } from '../lib/cloud.ts';
 import { goToSite } from '../lib/portal.ts';
-import { cloudMayExport, loadHomeScreen, loadLibrary, openAskByItself, refreshArtifact, restoreSent, startEvents } from './actions.ts';
+import { cloudMayExport, loadHomeScreen, openAskByItself, refreshArtifact, restoreSent, startEvents } from './actions.ts';
 import { setAwayDownloads, setCloudPolicy } from './broker.ts';
 import { browserPlatform, savesInBrowser } from './export-place.ts';
 import { editorSample } from './site-sample.ts';
@@ -111,7 +111,6 @@ function Shell() {
     const stopEvents = startEvents();
     // The artifact says whether it is published to the web (`remote`); the sync state is the Share panel's to load.
     void refreshArtifact();
-    void loadLibrary();
     // Whether the page ever used a model: the AI mark shows from the start.
     void loadUsage();
     // A preview on a site: where its icon on a phone's home screen opens.

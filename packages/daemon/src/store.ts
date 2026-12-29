@@ -17,6 +17,7 @@ import {
   type ArtifactRecord,
   type SessionRef,
 } from '@openartifactsai/protocol';
+import { onceAPass } from './one-pass.ts';
 import { ensureDir, files, homeRootProblem, readJson, writeJson } from './paths.ts';
 import { WorkspaceDirectory, type WorkspaceDirectoryIdentity } from '@openartifactsai/protocol/workspace-files';
 
@@ -133,7 +134,7 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
   /** The record of an id, or `null`. */
   get(id: string | null | undefined): ArtifactRecord | null {
     if (!id || !ARTIFACT_ID.test(id)) return null;
-    return readJson<ArtifactRecord | null>(this.fileOf(id), null);
+    return onceAPass(this, id, () => readJson<ArtifactRecord | null>(this.fileOf(id), null));
   }
 
   /** The record of a url or id; throws `not_found`. */

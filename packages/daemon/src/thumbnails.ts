@@ -15,6 +15,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync
 import { join } from 'node:path';
 import { almostEmptyPicture } from '@openartifactsai/library-page/library';
 import type { ArtifactRecord } from '@openartifactsai/protocol';
+import { onceAPass } from './one-pass.ts';
 import { ensureDir, files, readJson, writeJson } from './paths.ts';
 
 /** What is kept beside a captured picture. */
@@ -68,8 +69,10 @@ export class Thumbnails {
 
   /** When the person chose the thumbnail, or `null` when they did not (or went back to the captured one). */
   pickedAt(id: string): string | null {
-    const at = readJson<{ at?: string } | null>(this.file(id, '.picked', 'json'), null)?.at ?? null;
-    return at && existsSync(this.file(id, '.picked', 'jpg')) ? at : null;
+    return onceAPass(this, `picked ${id}`, () => {
+      const at = readJson<{ at?: string } | null>(this.file(id, '.picked', 'json'), null)?.at ?? null;
+      return at && existsSync(this.file(id, '.picked', 'jpg')) ? at : null;
+    });
   }
 
   /** Sets the chosen thumbnail, or with `null` removes it. */
@@ -93,6 +96,10 @@ export class Thumbnails {
 
   /** What is known of the captured picture that stands; null when there is none, or only one that shows nothing. */
   private captured(record: ArtifactRecord): Captured | null {
+    return onceAPass(this, `captured ${record.id}`, () => this.readCaptured(record));
+  }
+
+  private readCaptured(record: ArtifactRecord): Captured | null {
     const meta = readJson<Captured | null>(this.file(record.id, '', 'json'), null);
     if (!meta?.v || meta.empty || (record.type === 'design' && !meta.fitted)) return null;
     if (this.isEmpty(record.id, meta)) return null;

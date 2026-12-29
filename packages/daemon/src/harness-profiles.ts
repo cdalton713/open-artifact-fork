@@ -44,6 +44,7 @@ import {
   type SessionWorkspaceName,
 } from '@openartifactsai/protocol';
 import { codexThreadWorkspace } from './codex.ts';
+import { onceAPass } from './one-pass.ts';
 import { files, readJson, writeJson } from './paths.ts';
 
 /**
@@ -76,6 +77,10 @@ export function homeProfileFile(name: string): string {
  */
 export function harnessProfile(name: string): HarnessProfile {
   if (!HARNESS_NAME.test(name)) return defaultProfile(name);
+  return onceAPass(harnessProfile, name, () => readHarnessProfile(name));
+}
+
+function readHarnessProfile(name: string): HarnessProfile {
   const own = readProfile(homeProfileFile(name));
   const shipped = readProfile(join(shippedProfilesDir(), `${name}.json`));
   if (own && own.source !== 'adapter') return { ...defaultProfile(name), ...own, name, source: 'user' };

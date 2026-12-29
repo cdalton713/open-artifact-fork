@@ -7,6 +7,7 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { descriptionInHtml, thumbnailLinksInHtml, type PageThumbnailLinks } from '@openartifactsai/protocol';
+import { onceAPass } from './one-pass.ts';
 
 /** How much of `index.html` is read: its head is near the top. */
 const HEAD_BYTES = 65_536;
@@ -71,6 +72,10 @@ export class PageMetaCache {
   private readonly seen = new Map<string, { stamp: string; description: string | null; links: PageThumbnailLinks }>();
 
   of(root: string): PageMeta {
+    return onceAPass(this, root, () => this.read(root));
+  }
+
+  private read(root: string): PageMeta {
     const file = join(root, 'index.html');
     let stamp: string;
     try {

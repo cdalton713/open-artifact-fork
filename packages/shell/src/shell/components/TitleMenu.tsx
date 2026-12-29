@@ -222,7 +222,7 @@ export function TitleMenu() {
   const onOpenChange = (next: boolean): void => {
     store.setMenuOpen(next);
     if (next) {
-      // Open at once on what is known; refresh behind it.
+      // Open at once; the list for Switch artifact comes behind it, unless it is known and nothing changed since.
       if (useShell.getState().library === null) void loadLibrary();
       folder.refresh();
     }
