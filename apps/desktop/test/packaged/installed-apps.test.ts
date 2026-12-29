@@ -37,7 +37,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { forgetLaunchedDefaults, launchApp, launchArtifactApp, library } from '../lib/app.ts';
 import { TYPES, editorFrame } from '../lib/editing.ts';
-import { APP, NO_NODE_PATH, alive, daemonState, freePort, leftovers, makeProfile, processes, stopDaemon, treeOf, until } from '../lib/env.ts';
+import { APP, NO_NODE_PATH, alive, daemonState, freePort, leftovers, makeProfile, processes, stopDaemon, treeOf, treeText, until } from '../lib/env.ts';
 
 const T = { timeout: 300_000 };
 const js = (value: unknown) => JSON.stringify(value);
@@ -351,6 +351,50 @@ describe('install as app (the packaged app)', { skip: process.platform === 'win3
     assert.equal(first.exited, null, 'quitting one app quit another');
     await stopArtifactApp(first);
     assert.equal(present(desktop).exited, null, "quitting an artifact's app quit the desktop app");
+  });
+
+  it('the daemon starts again while something is not saved: its page is connected again by itself, never Reload', T, async () => {
+    // One app to start the daemon again.
+    await stopDesktop();
+    const one = await startArtifactApp(docId);
+    const status = async () => (await one.info()).status;
+    assert.ok(await until(async () => (await status()) === 'ready', 30_000), js(await one.info()));
+    const root = (await library(daemonState(profile), `artifact?id=${docId}`)).root;
+    const view = await one.view(docId);
+    assert.ok(await view.waitInFrame(editorFrame('docs'), TYPES.docs.drawn, 30_000), "the editor did not draw in the artifact's app");
+    await view.evaluate<string>(`window.__marker = 'kept'`);
+    /** The daemon ends; `meanwhile`, before the app starts another; then the same page, connected again. */
+    const daemonAgain = async (why: RegExp, meanwhile?: () => Promise<unknown>) => {
+      const from = one.lines.length;
+      assert.ok(await stopDaemon(profile), 'no daemon was running');
+      await meanwhile?.();
+      assert.ok(await until(() => one.lines.slice(from).some((l) => /its page is connected again/.test(l)), 60_000), one.lines.slice(from).join('\n'));
+      assert.ok(await until(async () => (await status()) === 'ready', 5_000), js(await one.info()));
+      const since = one.lines.slice(from);
+      assert.ok(since.some((l) => why.test(l)), since.join('\n'));
+      assert.equal(since.some((l) => /cannot be connected again|loaded again/.test(l)), false, since.join('\n'));
+      assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
+    };
+
+    // Its Shell says first that all is saved: not over the test's word.
+    const allSaved = async () => assert.ok(await until(async () => (await one.info()).saved === 'saved', 20_000), js(await one.info()));
+    await allSaved();
+    await one.page.evaluate(`artifactApp.test.saved({ state: 'unsaved', leaveLosesWork: true })`);
+    await daemonAgain(/it had unsaved work when the daemon went away/);
+    await allSaved();
+
+    // Written while no daemon runs: the app cannot have heard of it.
+    const words = 'Written while it was away.';
+    await daemonAgain(/something was written while the daemon was away/, async () => {
+      const placed = await view.inFrame<boolean>(
+        editorFrame('docs'),
+        `(() => { const p = document.querySelector('.doc-text[contenteditable="true"] p'); const root = p.closest('[contenteditable]'); root.focus(); const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); s.addRange(r); return document.activeElement === root; })()`,
+      );
+      assert.equal(placed, true, 'the editor did not take focus');
+      await view.type(words);
+    });
+    assert.ok(await until(async () => treeText(root).includes(words) && (await one.info()).saved === 'saved', 30_000), js(await one.info()));
+    await stopArtifactApp(one);
   });
 
   it('its menu, "All artifacts" to the desktop app, the question about unsaved work, the desktop app\'s look and language', T, async () => {

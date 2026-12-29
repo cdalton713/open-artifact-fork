@@ -37,7 +37,7 @@ export type ArtifactWindowSnapshot = ReturnType<ArtifactWindow['snapshot']>;
  * redirects to its site is shown in a view of the sites' partition, as a desktop tab would.
  *
  * `status`: `opening`, `loading`, `ready`, `reconnecting`, `stopped`, `stale` (the daemon went away while something was
- * not saved: the page is kept as it is, for the person to reload), `crashed`, `problem` (`problem`: `{ kind, detail }`,
+ * not saved, and the page cannot be connected again: kept as it is, for the person to reload), `crashed`, `problem` (`problem`: `{ kind, detail }`,
  * kinds `not-found`, `folder-missing`, `needs-repair`, `failed`).
  */
 import { nativeTheme, session } from 'electron';
@@ -47,12 +47,14 @@ import {
   guardArtifactNavigation,
   guardSession,
   guardSiteNavigation,
+  keptStatus,
   letGo,
   makeView,
   PARTITION,
   requestView,
   SAVE_MS,
   SERVER_PARTITION,
+  STAYED,
   themeOf,
   unsavedOf,
   viewTarget,
@@ -243,7 +245,6 @@ export class ArtifactWindow {
     if (!harness) throw new Error('not connected to Open Artifacts');
     const request = await requestView(harness, this.allowlist, tab.id);
     if (request.title) this.setTitle(request.title);
-    tab.ticket = request.view;
     if (tab.view && tab.kind !== 'local') this.dropView();
     tab.kind = 'local';
     tab.server = null;
@@ -252,15 +253,36 @@ export class ArtifactWindow {
       this.guardLocal(tab.view.webContents);
       this.window.contentView.addChildView(tab.view);
     }
+    this.connect(harness, request.view, request.embedUrl);
+    tab.status = 'loading';
+    this.changed();
+    const contents = tab.view.webContents;
+    await contents.loadURL(viewTarget(request.embedUrl, tab.place, work)).catch((error: unknown) => {
+      if (tab.kind === 'server' || tab.view?.webContents !== contents) return;
+      throw error;
+    });
+  }
+
+  /** The channel to the Shell in the view, in place of the one it had. */
+  private connect(harness: Harness, ticket: string, url: string) {
+    const tab = this.tab;
+    tab.ticket = ticket;
     tab.embed?.destroy();
     tab.embed = connectShell({
       harness,
-      ticket: request.view,
-      url: request.embedUrl,
+      ticket,
+      url,
       harnessName: this.harnessName,
       onReady: () => {
+        tab.channel = 'open';
+        if (tab.kept) return this.keep();
         tab.status = 'ready';
         this.changed();
+      },
+      onViewEnded: () => {
+        // May come before the window hears that the connection is back: `setConnected` reads it.
+        tab.channel = 'ended';
+        if (tab.kept) this.keep();
       },
       onPlace: ({ hash }) => {
         tab.place = hash;
@@ -277,13 +299,6 @@ export class ArtifactWindow {
       saveThumbnail: (jpeg, artifact) => harness.saveThumbnail(artifact, jpeg),
       onError: (error) => this.log(`artifact ${tab.id}: ${errorInfo(error).message ?? error}`),
     });
-    tab.status = 'loading';
-    this.changed();
-    const contents = tab.view.webContents;
-    await contents.loadURL(viewTarget(request.embedUrl, tab.place, work)).catch((error: unknown) => {
-      if (tab.kind === 'server' || tab.view?.webContents !== contents) return;
-      throw error;
-    });
   }
 
   guardLocal(contents: Electron.WebContents) {
@@ -299,6 +314,9 @@ export class ArtifactWindow {
       onSwitched: () => void this.reload(),
       external: (url: string) => this.external(url),
       discard: () => tab.discard,
+      onStayed: () => {
+        tab.stayed = true;
+      },
       label: () => `artifact ${tab.id}`,
       onLoaded: (title) => {
         if (title && !tab.title) this.setTitle(title);
@@ -306,6 +324,7 @@ export class ArtifactWindow {
       },
       onGone: (reason) => {
         tab.status = 'crashed';
+        tab.channel = null;
         this.log(`artifact ${tab.id}: renderer gone (${reason})`);
         this.changed();
       },
@@ -338,6 +357,7 @@ export class ArtifactWindow {
       },
       onGone: (reason) => {
         tab.status = 'crashed';
+        tab.channel = null;
         this.log(`artifact ${tab.id}: renderer gone (${reason})`);
         this.changed();
       },
@@ -377,24 +397,42 @@ export class ArtifactWindow {
     }
   }
 
-  /** The connection went down or came back (as a desktop tab: a page with unsaved work is kept, marked `stale`). */
+  /** The status of a page kept with unsaved work, once the connection is back or its view ended. */
+  private keep() {
+    const tab = this.tab;
+    tab.status = keptStatus(tab.channel);
+    tab.kept = tab.status === 'reconnecting';
+    if (tab.status === 'ready') this.log(`artifact ${tab.id}: its page is connected again`);
+    if (tab.status === 'stale') this.log(`artifact ${tab.id}: its page cannot be connected again; Reload is for the person`);
+    this.changed();
+  }
+
+  /**
+   * The connection went down or came back (as a desktop tab: a page with unsaved work is kept until it is connected
+   * again, and marked `stale` when it cannot be).
+   */
   setConnected(connected: boolean, { stopped = false } = {}) {
     const was = this.connected;
     this.connected = connected;
     const tab = this.tab;
     if (!connected) {
-      if (tab.status !== 'crashed' && !this.problem) tab.status = stopped ? 'stopped' : 'reconnecting';
+      if (tab.status !== 'crashed' && !this.problem) {
+        tab.status = stopped ? 'stopped' : 'reconnecting';
+        // A view that ended before stays so: nobody asks for it again.
+        if (!tab.embed) tab.channel = null;
+        else if (tab.channel === 'open') tab.channel = 'away';
+        tab.kept = false;
+      }
       this.changed();
       return false;
     }
     if (was || this.problem) return this.changed();
     if (unsavedOf(tab)) {
-      tab.status = 'stale';
       this.log(`artifact ${tab.id}: kept as it was (it had unsaved work when the daemon went away)`);
-      this.changed();
+      this.keep();
       return false;
     }
-    return tab.view ? void this.reload() : false;
+    return tab.view ? void this.reload({ back: true }) : false;
   }
 
   /** From its site's page to the one here, once that page has saved. `work`: see `viewTarget`. */
@@ -403,16 +441,28 @@ export class ArtifactWindow {
     else this.log(`artifact ${this.tab.id}: stays on its site's page (unsaved work)`);
   }
 
-  /** Loads the artifact again with a new view; `discard`: the person asked, so unsaved work in the page is let go. */
-  async reload({ discard = false, work }: { discard?: boolean; work?: string } = {}) {
+  /**
+   * Loads the artifact again with a new view; `discard`: the person asked, so unsaved work in the page is let go; `back`:
+   * the connection came back, so a page that asks to stay is kept, with the view it has (as a desktop tab).
+   */
+  async reload({ discard = false, back = false, work }: { discard?: boolean; back?: boolean; work?: string } = {}) {
     const tab = this.tab;
     if (this.problem) return false;
+    const ticket = tab.ticket;
     tab.discard = discard;
+    tab.stayed = false;
     try {
       await this.load(work);
       this.log(`artifact ${tab.id}: loaded again`);
       return true;
     } catch (error) {
+      if (back && tab.stayed && tab.view && this.harness) {
+        this.log(`artifact ${tab.id}: kept as it was (something was written while the daemon was away)`);
+        tab.saved = STAYED;
+        if (ticket && tab.channel !== 'ended') this.connect(this.harness, ticket, tab.view.webContents.getURL());
+        this.keep();
+        return false;
+      }
       tab.status = 'stale';
       this.log(`artifact ${tab.id}: could not load again: ${errorInfo(error).message ?? error}`);
       this.changed();

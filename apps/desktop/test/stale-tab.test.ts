@@ -4,9 +4,11 @@ import { present } from './lib/assertions.ts';
 import type { TestProfile } from './lib/env.ts';
 /**
  * A tab with work that is not saved is not reloaded when the daemon comes back: the doc's folder is made read-only, so
- * what is typed stays unsaved; the service is restarted from its panel; the tab keeps its page and shows Reload; once
- * the folder can be written again, Reload asks first (the tab's work is not saved): Cancel keeps it as it was, Reload
- * brings it back on the new daemon. The restart's question names the tab with unsaved work.
+ * what is typed stays unsaved, and the service is restarted from its panel, whose question names the tab. The page is
+ * connected again by itself: no Reload, the same page, and what was typed is saved once the folder can be written; so is
+ * what was typed while the service was stopped, which the tab could not hear of. A page the new daemon does not know (the
+ * home's key is another one, as after an update its release is) is kept as it was and shows Reload, which asks first:
+ * Cancel keeps it, Reload brings the tab back on the new daemon.
  *
  * Throwaway profile, free port that is not 4800; the daemon is stopped by the pid its own daemon.json names.
  */
@@ -16,7 +18,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
 import { waitForEditorPaint } from './lib/editing.ts';
-import { alive, daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, until } from './lib/env.ts';
+import { alive, daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 180_000 };
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
@@ -84,27 +86,43 @@ describe('a tab with unsaved work when the daemon comes back', () => {
     return view;
   };
 
-  it('is kept as it was, shows Reload, and Reload brings it back', T, async () => {
-    assert.equal((await app.open(doc.id)).ok, true);
-    // The Shell and the editable paragraph become ready independently, including after a restart.
-    assert.ok(await until(async () => (await tab())?.status === 'ready', 15_000), 'the Shell did not become ready');
-    const view = await editor(20_000);
-
-    // The folder cannot be written: what is typed stays unsaved.
-    chmodTree(folder, 0o444, 0o555);
+  /** Types `words` at the end of the doc's first paragraph. */
+  const typeAtEnd = async (view: Awaited<ReturnType<typeof editor>>, words: string) => {
     const placed = await view.inFrame<boolean>(
       inDocs,
       `(() => { const p = ${paragraph}; const root = p.closest('[contenteditable]'); root.focus(); const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); s.addRange(r); return document.activeElement === root; })()`,
     );
     assert.equal(placed, true, 'the editor did not take focus');
-    await view.type('Not saved yet.');
+    await view.type(words);
+  };
+
+  /** Types while the doc's folder cannot be written: the words stay unsaved. */
+  const typeUnsaved = async (view: Awaited<ReturnType<typeof editor>>, words: string) => {
+    chmodTree(folder, 0o444, 0o555);
+    await typeAtEnd(view, words);
     assert.ok(await until(async () => (await tab())?.saved === 'unsaved', 30_000), js(await tab()));
     await sleep(500);
     assert.equal(present(await tab()).saved, 'unsaved', 'unsaved did not stay');
     assert.equal(present(await tab()).unsaved, true);
-    await view.evaluate<string>(`window.__marker = 'kept'`);
+  };
 
-    // Restart the service from its panel.
+  /** Presses something in the service panel, and Yes where it asks. */
+  const service = async (what: 'stop' | 'start') => {
+    const page = app.chrome;
+    const press = async (id: string) => {
+      assert.ok(await page.waitFor(`!!document.querySelector('[data-testid=${id}]') && !document.querySelector('[data-testid=${id}]').disabled`), `no ${id}`);
+      await page.evaluate<boolean>(`document.querySelector('[data-testid=${id}]').click(), true`);
+    };
+    await page.evaluate<boolean>(`desktop.select('home')`);
+    await press('service-status');
+    await press(`service-${what}`);
+    if (what === 'stop') await press('confirm-stop-yes');
+    assert.ok(await page.waitFor(`document.querySelector('[data-testid=service-panel]')?.dataset.state === '${what === 'stop' ? 'stopped' : 'running'}'`, 60_000), `the service did not ${what}`);
+    await page.evaluate<boolean>(`document.querySelector('[data-testid=service-panel] .icon-button').click(), true`);
+  };
+
+  /** Restarts the service from its panel, whose question names the tab whose work is not saved. */
+  const restart = async () => {
     const was = present(daemonState(profile)).pid;
     const page = app.chrome;
     await page.evaluate<boolean>(`desktop.select('home')`);
@@ -113,7 +131,6 @@ describe('a tab with unsaved work when the daemon comes back', () => {
     assert.ok(await page.waitFor(`!!document.querySelector('[data-testid=service-restart]')`));
     await page.evaluate<boolean>(`document.querySelector('[data-testid=service-restart]').click(), true`);
     assert.ok(await page.waitFor(`!!document.querySelector('[data-testid=confirm-restart-yes]')`));
-    // The question names the tab whose work is not saved.
     const named = await page.evaluate<string>(`[...document.querySelectorAll('[data-testid=confirm-restart-line]')].map((n) => n.textContent).join(' | ')`);
     assert.match(named, /Ferry/, `the restart question does not name the unsaved tab: ${named}`);
     await page.evaluate<boolean>(`document.querySelector('[data-testid=confirm-restart-yes]').click(), true`);
@@ -123,18 +140,78 @@ describe('a tab with unsaved work when the daemon comes back', () => {
     );
     assert.ok(await page.waitFor(`document.querySelector('[data-testid=service-panel]')?.dataset.state === 'running'`, 30_000));
     await page.evaluate<boolean>(`document.querySelector('[data-testid=service-panel] .icon-button').click(), true`);
+  };
+
+  const reload = () => `document.querySelector('[data-tab=${js(doc.id)}] .tab-reload')`;
+  const loadedAgain = () => app.lines.some((l) => new RegExp(`tab ${doc.id}: loaded again`).test(l));
+
+  it('is connected again by itself: the same page, no Reload, and what was typed is saved', T, async () => {
+    assert.equal((await app.open(doc.id)).ok, true);
+    // The Shell and the editable paragraph become ready independently, including after a restart.
+    assert.ok(await until(async () => (await tab())?.status === 'ready', 15_000), 'the Shell did not become ready');
+    const view = await editor(20_000);
+    await typeUnsaved(view, 'Kept over the restart.');
+    await view.evaluate<string>(`window.__marker = 'kept'`);
+    await restart();
+
+    await app.line(/kept as it was \(it had unsaved work when the daemon went away\)/);
+    await app.line(new RegExp(`tab ${doc.id}: its page is connected again`), 30_000);
+    assert.ok(await until(async () => (await tab())?.status === 'ready', 5_000), js(await tab()));
+    await sleep(1000);
+    assert.equal(present(await tab()).status, 'ready');
+    // The folder still cannot be written: the tab goes on saying that something is not saved.
+    assert.ok(await until(async () => (await tab())?.unsaved === true, 5_000), js(await tab()));
+    assert.equal(treeText(folder).includes('Kept over the restart.'), false);
+    assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
+    assert.equal(loadedAgain(), false);
+    assert.equal(app.lines.some((l) => /cannot be connected again/.test(l)), false, 'the tab asked for Reload');
+    assert.equal(await app.chrome.evaluate<boolean>(`!!${reload()}`), false, 'Reload shows in the tab');
+
+    // The folder can be written again: the page saves what was typed before the restart.
+    chmodTree(folder, 0o644, 0o755);
+    assert.ok(await until(async () => treeText(folder).includes('Kept over the restart.') && (await tab())?.unsaved === false, 60_000), `not saved: ${js(await tab())}`);
+    assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
+  });
+
+  it('is not asked to reload either when the words were written while the service was stopped', T, async () => {
+    assert.equal((await app.open(doc.id)).ok, true);
+    const view = await editor(20_000);
+    await view.evaluate<string>(`window.__marker = 'kept'`);
+    await service('stop');
+    assert.ok(await until(async () => (await tab())?.status === 'stopped', 10_000), js(await tab()));
+    assert.equal(present(await tab()).unsaved, false);
+    await app.chrome.evaluate<boolean>(`desktop.select(${js(doc.id)})`);
+    await typeAtEnd(view, 'Written while it was away.');
+    const from = app.lines.length;
+    await service('start');
+
+    assert.ok(await until(async () => (await tab())?.status === 'ready' && treeText(folder).includes('Written while it was away.') && !(await tab())?.unsaved, 60_000), js(await tab()));
+    const since = app.lines.slice(from);
+    assert.ok(since.some((l) => /kept as it was \(something was written while the daemon was away\)/.test(l)), since.join('\n'));
+    assert.equal(since.some((l) => /cannot be connected again|loaded again/.test(l)), false, since.join('\n'));
+    assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
+    assert.equal(await app.chrome.evaluate<boolean>(`!!${reload()}`), false, 'Reload shows in the tab');
+  });
+
+  it('is kept as it was and shows Reload when its page cannot be connected again, and Reload brings it back', T, async () => {
+    assert.equal((await app.open(doc.id)).ok, true);
+    const view = await editor(20_000);
+    await typeUnsaved(view, 'Not saved yet.');
+    await view.evaluate<string>(`window.__marker = 'kept'`);
+    // The next daemon does not know the views of this one.
+    rmSync(join(profile.oaHome, 'home-key.json'));
+    await restart();
+    const page = app.chrome;
 
     // Kept as it was: not loaded again, the same page, Reload in its tab.
     assert.ok(await until(async () => (await tab())?.status === 'stale', 15_000), js(await tab()));
-    await app.line(/kept as it was \(it had unsaved work when the daemon went away\)/);
-    await sleep(1000);
+    await app.line(new RegExp(`tab ${doc.id}: its page cannot be connected again`));
+    // Longer than its Shell takes to ask for its view again.
+    await sleep(3000);
     assert.equal(present(await tab()).status, 'stale');
     assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
-    assert.equal(
-      app.lines.some((l) => new RegExp(`tab ${doc.id}: loaded again`).test(l)),
-      false,
-    );
-    assert.ok(await page.waitFor(`!!document.querySelector('[data-tab=${js(doc.id)}] .tab-reload')`), 'no Reload in the tab');
+    assert.equal(loadedAgain(), false);
+    assert.ok(await page.waitFor(`!!${reload()}`), 'no Reload in the tab');
 
     // The folder can be written again; Reload brings the tab back on the new daemon.
     chmodTree(folder, 0o644, 0o755);

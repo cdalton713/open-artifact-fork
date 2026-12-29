@@ -14,6 +14,7 @@ export interface NavigationOptions {
   onSwitched: () => void;
   external: (url: string) => void;
   discard: () => boolean;
+  onStayed: () => void;
   label: () => string;
   onLoaded: (title: string) => void;
   onGone: (reason: string) => void;
@@ -71,6 +72,19 @@ export const themeOf = (): HostTheme => ({ scheme: nativeTheme.shouldUseDarkColo
 /** Whether a view holds work that is not saved, as its Shell said (`saved`: null when it said nothing: not counted). */
 export const unsavedOf = (tab: { saved?: EmbedSavedState | null } | null | undefined) =>
   !!tab?.saved && (tab.saved.leaveLosesWork === true || tab.saved.state === 'unsaved' || tab.saved.state === 'saving');
+
+/**
+ * The channel to a page's Shell: `open` (also when the Shell came back to its view after the daemon started again: the
+ * page goes on and saves), `away` (the connection to the daemon dropped, and the Shell is not heard of yet), `ended` (it
+ * cannot come back: another release, a daemon that does not know the view). `null`: none yet, or the page is gone.
+ */
+export type Channel = 'open' | 'away' | 'ended' | null;
+
+/** What a page that asked to stay says of its saving, until its Shell is heard again. */
+export const STAYED: EmbedSavedState = { state: 'unsaved', leaveLosesWork: true };
+
+/** The status of a page kept for its unsaved work once the connection is back: only one that cannot go on asks for Reload. */
+export const keptStatus = (channel: Channel | undefined) => (channel === 'open' ? 'ready' : channel === 'away' ? 'reconnecting' : 'stale');
 
 /** `open-artifacts://artifact/<id>`. */
 export const artifactLink = (id: string) => `open-artifacts://artifact/${id}`;
@@ -267,12 +281,12 @@ export function guardSubframes(contents: WebContents, allowed: (url: string, fra
  * (a redirect of one let go is ignored); `onOther(id)`: another artifact's Shell; `onHome()`: the daemon's home page;
  * `onServer(url, origin)`: the daemon redirected it to the artifact's site (`allowlist.serverOf`); `onSwitched()`: the
  * daemon's page that makes it a local copy leads to the artifact; `external(url)`;
- * `discard()`: a page with unsaved work that asks to stay is let go (the person asked to load it again); `label`:
- * how the log names the view; `onLoaded(title)`, `onGone(reason)`; `log(line)`.
+ * `discard()`: a page with unsaved work that asks to stay is let go (the person asked to load it again); `onStayed()`:
+ * it was not, and stays; `label`: how the log names the view; `onLoaded(title)`, `onGone(reason)`; `log(line)`.
  */
 export function guardArtifactNavigation(
   contents: WebContents,
-  { allowlist, id, live, onOther, onHome, onServer, onSwitched, external, discard, label, onLoaded, onGone, log }: NavigationOptions,
+  { allowlist, id, live, onOther, onHome, onServer, onSwitched, external, discard, onStayed, label, onLoaded, onGone, log }: NavigationOptions,
 ) {
   const onTop = (event: Electron.Event & { url?: string }, legacyUrl: string) => {
     const url = event.url ?? legacyUrl;
@@ -314,7 +328,10 @@ export function guardArtifactNavigation(
   contents.on('will-attach-webview', (event) => event.preventDefault());
   // A page with unsaved work asks to stay (`beforeunload`): it stays, unless the person asked to load it again.
   contents.on('will-prevent-unload', (event) => {
-    if (!discard()) return log(`${label()}: the page kept itself (unsaved work)`);
+    if (!discard()) {
+      onStayed();
+      return log(`${label()}: the page kept itself (unsaved work)`);
+    }
     event.preventDefault();
     log(`${label()}: unsaved work let go for the reload asked for`);
   });

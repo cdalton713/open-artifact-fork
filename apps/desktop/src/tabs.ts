@@ -1,6 +1,7 @@
 import type { Harness } from '@openartifactsai/harness-kit';
 import type { EmbeddedArtifact, EmbedSavedState } from '@openartifactsai/harness-kit/embed';
 import type { BrowserWindow, Session, WebContentsView } from 'electron';
+import type { Channel } from './artifact-view.ts';
 import { errorInfo } from './errors.ts';
 import type { OriginAllowlist } from './navigation.ts';
 import type { Log, MaybePromise } from './types.ts';
@@ -15,6 +16,11 @@ export interface ArtifactTab {
   status: TabStatus;
   view: WebContentsView | null;
   embed: EmbeddedArtifact | null;
+  channel?: Channel;
+  /** Kept with unsaved work over a dropped connection, until its Shell is heard again. */
+  kept?: boolean;
+  /** The page did not let itself be loaded again (unsaved work). */
+  stayed?: boolean;
   ticket: string | null;
   place: string | null;
   discard: boolean;
@@ -67,9 +73,11 @@ export type TabSnapshot = TabsSnapshot['tabs'][number];
  * (`navigation.ts`). The Shell's `close` closes the tab; its `saved` marks the tab while something is not saved.
  *
  * When the daemon goes away (stopped, restarted, replaced) the views stay as they are and the tabs say they are
- * reconnecting (or, when the person stopped the service here, that it is stopped). Once the kit is connected again, each tab whose page had nothing unsaved is loaded again with a new
- * view (the old ticket and the type server's port died with the old daemon), at the place it showed; a tab that had
- * unsaved work is left as it is, marked, for the person to reload when they choose (`reload`).
+ * reconnecting (or, when the person stopped the service here, that it is stopped). Once the kit is connected again, each
+ * tab whose page had nothing unsaved is loaded again with a new view, at the place it showed. A tab that had unsaved
+ * work keeps its page, still reconnecting: the kit takes its view back, the page goes on and saves, and the tab is
+ * `ready`. Only when the view ended (another release of the daemon) is it marked `stale`, for the person to reload when
+ * they choose (`reload`).
  *
  * Closing a tab the person asks for (the bar's close, ⌘W, the Shell's `close`) goes to `requestClose`, which the main
  * process gives: it waits for unsaved work to be saved and asks before letting it go. `close` itself closes at once.
@@ -97,12 +105,14 @@ import {
   guardArtifactNavigation,
   guardSession,
   guardSiteNavigation,
+  keptStatus,
   letGo,
   makeView,
   PARTITION,
   requestView,
   SAVE_MS,
   SERVER_PARTITION,
+  STAYED,
   themeOf,
   unsavedOf,
   viewTarget,
@@ -344,7 +354,6 @@ export class Tabs {
     if (tab.kind === 'site') return this.loadSite(tab);
     const request = await requestView(this.harness, this.allowlist, tab.id);
     tab.title = request.title ?? tab.title;
-    tab.ticket = request.view;
     // A tab that showed the site's page: back to a local view (the daemon redirects again while the site is there).
     if (tab.view && tab.kind !== 'local') this.dropView(tab);
     tab.kind = 'local';
@@ -354,15 +363,42 @@ export class Tabs {
       this.guardNavigation(tab);
       this.window.contentView.addChildView(tab.view);
     }
+    this.connect(tab, request.view, request.embedUrl);
+    tab.status = 'loading';
+    this.layout();
+    this.changed();
+    const target = viewTarget(request.embedUrl, tab.place, work);
+    const contents = tab.view!.webContents;
+    // Test mode can make this one load fail (`failNextLoad`), after the view is in the window: what a page that does
+    // not load leaves behind is what `open` has to clean up.
+    const loading = this.failNextLoad ? Promise.reject(new Error('the page did not load (test)')) : contents.loadURL(target);
+    this.failNextLoad = false;
+    await loading.catch((error: unknown) => {
+      // The daemon redirected it to the artifact's site: the tab went to a view of the servers' partition.
+      if (tab.kind === 'server' || tab.view?.webContents !== contents) return;
+      throw error;
+    });
+  }
+
+  /** The channel to the Shell in a tab's view, in place of the one it had. */
+  private connect(tab: ArtifactTab, ticket: string, url: string) {
+    tab.ticket = ticket;
     tab.embed?.destroy();
     tab.embed = connectShell({
       harness: this.harness,
-      ticket: request.view,
-      url: request.embedUrl,
+      ticket,
+      url,
       harnessName: 'open-artifacts-desktop',
       onReady: () => {
+        tab.channel = 'open';
+        if (tab.kept) return this.keep(tab);
         tab.status = 'ready';
         this.changed();
+      },
+      onViewEnded: () => {
+        // May come before the tabs hear that the connection is back: `setConnected` reads it.
+        tab.channel = 'ended';
+        if (tab.kept) this.keep(tab);
       },
       onPlace: ({ hash }) => {
         tab.place = hash;
@@ -382,20 +418,6 @@ export class Tabs {
           : null,
       saveThumbnail: (jpeg, artifact) => this.harness.saveThumbnail(artifact, jpeg),
       onError: (error) => this.log(`tab ${tab.id}: ${errorInfo(error).message ?? error}`),
-    });
-    tab.status = 'loading';
-    this.layout();
-    this.changed();
-    const target = viewTarget(request.embedUrl, tab.place, work);
-    const contents = tab.view!.webContents;
-    // Test mode can make this one load fail (`failNextLoad`), after the view is in the window: what a page that does
-    // not load leaves behind is what `open` has to clean up.
-    const loading = this.failNextLoad ? Promise.reject(new Error('the page did not load (test)')) : contents.loadURL(target);
-    this.failNextLoad = false;
-    await loading.catch((error: unknown) => {
-      // The daemon redirected it to the artifact's site: the tab went to a view of the servers' partition.
-      if (tab.kind === 'server' || tab.view?.webContents !== contents) return;
-      throw error;
     });
   }
 
@@ -529,6 +551,7 @@ export class Tabs {
       },
       onGone: (reason) => {
         tab.status = 'crashed';
+        tab.channel = null;
         this.log(`tab ${tab.id}: renderer gone (${reason})`);
         this.changed();
       },
@@ -651,6 +674,9 @@ export class Tabs {
       },
       external: (url: string) => this.external(url),
       discard: () => tab.discard,
+      onStayed: () => {
+        tab.stayed = true;
+      },
       label: () => `tab ${tab.id}`,
       onLoaded: (title) => {
         if (title && !tab.title) tab.title = title;
@@ -658,6 +684,7 @@ export class Tabs {
       },
       onGone: (reason) => {
         tab.status = 'crashed';
+        tab.channel = null;
         this.log(`tab ${tab.id}: renderer gone (${reason})`);
         this.changed();
       },
@@ -858,8 +885,14 @@ export class Tabs {
     this.connected = connected;
     if (!connected) {
       // A site's home page does not need this computer's daemon.
-      for (const tab of this.tabs.values())
-        if (tab.status !== 'crashed' && tab.status !== 'missing' && tab.kind !== 'site') tab.status = stopped ? 'stopped' : 'reconnecting';
+      for (const tab of this.tabs.values()) {
+        if (tab.status === 'crashed' || tab.status === 'missing' || tab.kind === 'site') continue;
+        tab.status = stopped ? 'stopped' : 'reconnecting';
+        // A view that ended before stays so: nobody asks for it again.
+        if (!tab.embed) tab.channel = null;
+        else if (tab.channel === 'open') tab.channel = 'away';
+        tab.kept = false;
+      }
       this.changed();
       return;
     }
@@ -867,31 +900,51 @@ export class Tabs {
     for (const tab of this.tabs.values()) {
       // No folder: nothing to load; the person relocates it (or removes it) from the tab. A site's page: not this daemon's.
       if (tab.status === 'missing' || tab.kind === 'site') continue;
-      // Something was not saved when the daemon went away: leave the page as it is, for the person to decide.
+      // Something was not saved when the daemon went away: leave the page as it is. It comes back to its view and saves,
+      // or the person decides.
       if (unsavedOf(tab)) {
-        tab.status = 'stale';
         this.log(`tab ${tab.id}: kept as it was (it had unsaved work when the daemon went away)`);
+        this.keep(tab);
         continue;
       }
-      void this.reload(tab.id);
+      void this.reload(tab.id, { back: true });
     }
+    this.changed();
+  }
+
+  /** The status of a tab kept with unsaved work, once the connection is back or its view ended. */
+  private keep(tab: ArtifactTab) {
+    tab.status = keptStatus(tab.channel);
+    tab.kept = tab.status === 'reconnecting';
+    if (tab.status === 'ready') this.log(`tab ${tab.id}: its page is connected again`);
+    if (tab.status === 'stale') this.log(`tab ${tab.id}: its page cannot be connected again; Reload is for the person`);
     this.changed();
   }
 
   /**
    * Loads a tab's artifact again with a new view (after the daemon came back). `discard`: the person asked for it (the
    * tab's Reload), so a page that holds unsaved work (its Shell's `beforeunload`) is let go: that work could not be
-   * saved any more, its view's channel went with the old daemon.
+   * saved any more, its view's channel went with the old daemon. `back`: the connection came back, and nobody asked: a
+   * page that asks to stay (something was written while the daemon was away) is kept, with the view it has.
    */
-  async reload(id: string, { discard = false } = {}) {
+  async reload(id: string, { discard = false, back = false } = {}) {
     const tab = this.tabs.get(id);
     if (!tab || tab.status === 'missing') return false;
+    const ticket = tab.ticket;
     tab.discard = discard;
+    tab.stayed = false;
     try {
       await this.load(tab);
       this.log(`tab ${id}: loaded again`);
       return true;
     } catch (error) {
+      if (back && tab.stayed && tab.view) {
+        this.log(`tab ${id}: kept as it was (something was written while the daemon was away)`);
+        tab.saved = STAYED;
+        if (ticket && tab.channel !== 'ended') this.connect(tab, ticket, tab.view.webContents.getURL());
+        this.keep(tab);
+        return false;
+      }
       tab.status = 'stale';
       this.log(`tab ${id}: could not load again: ${errorInfo(error).message ?? error}`);
       this.changed();
