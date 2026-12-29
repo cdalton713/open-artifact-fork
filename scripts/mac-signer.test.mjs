@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { guard, runnerFor, unclaimed } from './mac-signer.mjs';
@@ -11,6 +12,34 @@ const run = {
   id: 42, path: '.github/workflows/desktop-release.yml', head_sha: sha, event: 'workflow_dispatch',
   head_branch: 'main', head_repository: { full_name: 'openartifactsai/open-artifacts' }, run_attempt: 1,
 };
+
+test('the guest hook rejects unrelated jobs and malformed tags even on macOS Bash 3.2', {
+  skip: process.platform === 'win32' && 'The guest runs macOS /bin/bash',
+}, () => {
+  const hook = readFileSync(new URL('./mac-runner/check-job.sh', import.meta.url), 'utf8')
+    .replace('$(/bin/cat /Users/signer/.release-sha)', sha);
+  const workflow = run.head_repository.full_name + '/' + run.path;
+  const check = (ref, event, overrides = {}) => spawnSync('/bin/bash', ['-c', hook], {
+    env: {
+      GITHUB_REPOSITORY: run.head_repository.full_name, GITHUB_SHA: sha, GITHUB_WORKFLOW_SHA: sha,
+      GITHUB_EVENT_NAME: event, GITHUB_REF: ref, GITHUB_WORKFLOW_REF: workflow + '@' + ref,
+      GITHUB_JOB: 'build', GITHUB_RUN_ATTEMPT: '1', ...overrides,
+    },
+  }).status;
+  const main = 'refs/heads/main';
+  const dispatch = 'workflow_dispatch';
+  const stable = 'refs/tags/desktop-v1.2.3';
+  assert.equal(check(main, dispatch), 0);
+  assert.equal(check(stable, 'push'), 0);
+  assert.equal(check(stable, dispatch), 0);
+  for (const ref of ['refs/tags/desktop-v1.02.3', 'refs/tags/desktop-v1.2.3-rc', 'refs/tags/other', 'refs/heads/dev']) {
+    assert.equal(check(ref, 'push'), 1, ref);
+    assert.equal(check(ref, dispatch), 1, ref);
+  }
+  for (const overrides of [{ GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_JOB: 'test' }, { GITHUB_RUN_ATTEMPT: '2' },
+    { GITHUB_REPOSITORY: 'another/repo' }, { GITHUB_WORKFLOW_REF: 'another' }, { GITHUB_WORKFLOW_SHA: 'other' },
+    { GITHUB_SHA: 'stale', GITHUB_WORKFLOW_SHA: 'stale' }]) assert.equal(check(main, dispatch, overrides), 1);
+});
 
 test('only a fresh one-job offer for the exact trusted Desktop ref selects the Mac', () => {
   assert.equal(runnerFor(offer, run, now), label);

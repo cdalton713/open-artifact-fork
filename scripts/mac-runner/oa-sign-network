@@ -12,7 +12,7 @@ for attempt in {1..60}; do
   if [[ "$gateway" =~ ^192\.168\.[0-9]+\.1$ ]]; then break; fi
   sleep 1
 done
-[[ "$gateway" =~ ^192\.168\.[0-9]+\.1$ ]]
+[[ "$gateway" =~ ^192\.168\.[0-9]+\.1$ ]] || exit 1
 cat > /var/run/oa-sign.pf <<PF
 set skip on lo0
 block drop all

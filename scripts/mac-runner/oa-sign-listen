@@ -4,7 +4,7 @@ set -eu
 umask 077
 /usr/local/bin/oa-sign-preflight
 IFS= read -r commit
-[[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+[[ "$commit" =~ ^[a-f0-9]{40}$ ]] || exit 1
 printf '%s\n' "$commit" > "$HOME/.release-sha"
 IFS= read -r ACTIONS_RUNNER_INPUT_JITCONFIG
 test -n "$ACTIONS_RUNNER_INPUT_JITCONFIG"

@@ -11,7 +11,7 @@ test "$GITHUB_SHA" = "$(/bin/cat /Users/signer/.release-sha)"
 case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
   workflow_dispatch:refs/heads/main) ;;
   push:refs/tags/*|workflow_dispatch:refs/tags/*)
-    [[ "$GITHUB_REF" =~ ^refs/tags/desktop-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ;;
+    [[ "$GITHUB_REF" =~ ^refs/tags/desktop-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1 ;;
   *) exit 1 ;;
 esac
 echo 'Accepted the pinned Desktop signing job.'
