@@ -52,3 +52,12 @@ export function captionPlacement({ room, pixels, compact, card, active, image, f
   if (active || (compact && (image !== 'current' || finding))) return 'backed';
   return 'hidden';
 }
+
+/**
+ * Whether an artboard shows its title and the controls in it. Prototype view
+ * shows a screen, not the canvas: its own bars name and drive the screen, so
+ * the title only comes up there to be renamed.
+ */
+export function titleShows(path: string, inPrototype: boolean, renaming: string | null): boolean {
+  return !inPrototype || renaming === path;
+}

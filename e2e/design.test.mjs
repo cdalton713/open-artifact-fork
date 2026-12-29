@@ -53,6 +53,8 @@ async function ctrlWheelZoom(page, from, to, x = 720, y = 450) {
 const titleAction = (file, action) => `document.querySelector('[data-board-title="${file}"] [data-board-action="${action}"]')`;
 /** The artboard's EDIT (or STOP) control: shown while it plays. */
 const playingShown = file => `(${titleAction(file, 'play')})?.textContent.trim().match(/^(Edit|Stop)$/) != null`;
+/** The artboard plays as the screen of Prototype view, which shows no title: the Fill / Fit switch is there only while it plays. */
+const screenPlays = file => `[...document.querySelectorAll('[data-board-chrome]')].map(e => e.dataset.boardChrome).join() === '${file}' && !!document.querySelector('[role=radiogroup][aria-label="Artboard size"]')`;
 /** Plays the artboard from its title: `item` 'Play on canvas' (the play button) or 'Play full screen' (the expand button). */
 async function playFromTitle(page, file, item = 'Play on canvas') {
   const button = titleAction(file, item === 'Play full screen' ? 'expand' : 'play');
@@ -905,7 +907,8 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
       const page = await (await ctx.browser()).load(new URL('index.html', url).href, { ready: textIn('Clicks: 0') });
       try {
         const inFrame = (file, code) => `(() => { const doc = document.querySelector('iframe[data-board="${file}"]')?.contentDocument; return doc ? ${code} : undefined; })()`;
-        const shown = `[...document.querySelectorAll('[data-board-title]')].map((e) => e.getAttribute('data-board-title')).sort().join()`;
+        const shown = `[...document.querySelectorAll('[data-board-chrome]')].map((e) => e.getAttribute('data-board-chrome')).sort().join()`;
+        const titles = `document.querySelectorAll('[data-board-title], [data-board-actions]').length`;
         const play = `document.querySelector('button[aria-label="Play"]')`;
         const back = `document.querySelector('button[aria-label="Back to canvas"]')`;
         const screenIs = (title) => `!!document.querySelector('button[aria-label="Screens, ${title}"]')`;
@@ -917,6 +920,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await page.evaluate(`${play}.focus(); ${play}.click()`);
         assert.ok(await page.waitFor(screenIs('Start')), 'Prototype view starts on the first screen');
         assert.ok(await page.waitFor(`${shown} === 'Main.dc.html'`), 'only the screen shows');
+        assert.equal(await page.evaluate(titles), 0, 'without the title and controls it has on the canvas');
         assert.ok(await page.waitFor(inFrame('Main.dc.html', `!!doc.getElementById('bump')`)), 'the screen runs');
         await page.evaluate(inFrame('Main.dc.html', `doc.getElementById('bump').click()`));
         assert.ok(await page.waitFor(inFrame('Main.dc.html', `doc.getElementById('count').textContent === 'Clicks: 1'`)), 'the screen plays');
@@ -952,9 +956,31 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
         await page.evaluate(`document.querySelector('button[aria-label="Show the properties panel"]').click()`);
         assert.ok(await page.waitFor(`!document.querySelector('[role=radiogroup][aria-label="Artboard size"]')`), 'opening the panel stops the screen to edit it');
         assert.ok(await page.waitFor(`!!document.querySelector('button[aria-label^="Zoom "]')`));
+        assert.equal(await page.evaluate(titles), 0, 'nor do they come back while it is edited');
+        // Rename, from the menu of the whole artboard, still has its name field: Escape goes up from an element to it.
+        const middle = await page.evaluate(`(() => { const r = document.querySelector('iframe[data-board="Next.dc.html"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * 0.8]; })()`);
+        const rename = `[...document.querySelectorAll('[role=menuitem]')].find((item) => item.textContent.trim().startsWith('Rename'))`;
+        const menu = `document.querySelector('[role=menu]')`;
+        let offered = false;
+        for (let up = 0; up < 4 && !offered; up++) {
+          await page.click(...middle);
+          for (let i = 0; i < up; i++) await page.press('Escape');
+          await page.rightClick(...middle);
+          assert.ok(await page.waitFor(`!!${menu}`, 5000), 'the menu opens');
+          offered = await page.evaluate(`!!${rename}`);
+          if (offered) break;
+          await page.press('Escape');
+          assert.ok(await page.waitFor(`window === top && !${menu}`, 5000), 'the menu closes');
+        }
+        assert.ok(offered, 'the menu of the screen offers Rename');
+        await clickOn(page, rename, 'Rename');
+        assert.ok(await page.waitFor(`document.activeElement?.matches('[data-board-title="Next.dc.html"] input')`), 'the name can be typed over');
+        await page.press('Escape');
+        assert.ok(await page.waitFor(`${titles} === 0`), 'and the title goes again');
         await page.evaluate(`${back}.click()`);
         assert.ok(await page.waitFor(`${shown} === 'Main.dc.html,Next.dc.html,Static.dc.html'`), 'Canvas shows every artboard of the page again');
         assert.ok(await page.waitFor(`!!document.querySelector('button[aria-description^="Pages:"]')`), 'with the page switcher');
+        assert.equal(await page.evaluate(`document.querySelectorAll('[data-board-title] [data-board-actions]').length`), 3, 'and every title with its controls');
         assert.deepEqual(page.problems, []);
       } finally { await page.close(); }
     });
@@ -3931,7 +3957,7 @@ renderVals() { return { count: this.state.count, bump: () => this.setState({ cou
           if (item === 'Prototype view') await page.press('Enter', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
           else await playFromTitle(page, 'Main.dc.html');
           const doc = `document.querySelector('iframe[data-board="Main.dc.html"]')?.contentDocument`;
-          assert.ok(await page.waitFor(`${playingShown('Main.dc.html')} && ${doc}?.querySelector('#list')`));
+          assert.ok(await page.waitFor(`${(item === 'Prototype view' ? screenPlays : playingShown)('Main.dc.html')} && ${doc}?.querySelector('#list')`));
           if (item === 'Prototype view') assert.ok(await page.waitFor(`document.querySelector('[aria-label="Artboard size"] [aria-checked=true]')?.textContent === 'Fit'`));
           // The wheel goes where the list was read: once the opening artboard has come to rest.
           const [x, y] = await atRest(page, () => elementAt(page, '#list'));
@@ -11494,7 +11520,7 @@ if (PART.index === 1) describe('design played full screen', { skip: skipFor('des
       await clickOn(page, item('Open full window'), 'Open full window');
       assert.ok(await page.waitFor(`!document.fullscreenElement && ${shown(`document.querySelector('button[aria-label="Screens, Plain"]')`)}`, 5000), 'it is the screen of Prototype view');
       // Until the menu is gone, Escape is its own.
-      const menuGone = () => page.waitFor(`${title('Plain')} && !document.querySelector('[role="menu"]')`, 5000);
+      const menuGone = () => page.waitFor(`document.querySelector('[data-board-chrome="Plain.dc.html"]') && !document.querySelector('[role="menu"]')`, 5000);
       assert.ok(await menuGone(), 'the menu closes');
       assert.ok(await page.evaluate(`!document.activeElement.closest('[data-play-bar]')`), 'pointing leaves the focus alone');
       await page.press('Escape');
@@ -12647,19 +12673,19 @@ if (PART.index === 1) describe('design: views, focus and recovery', { skip: skip
     try {
       await page.press('Enter', mod);
       const shown = name => `document.querySelector('iframe[data-board="${name}"]')?.getBoundingClientRect().width > 0`;
-      assert.ok(await page.waitFor(playingShown('Main.dc.html')), 'Main is shown');
+      assert.ok(await page.waitFor(screenPlays('Main.dc.html')), 'Main is shown');
       // The agent at work: its first write says so, then it adds an artboard. Only the one played is on the page.
       const file = path.join(root, 'project/Next.dc.html');
       const source = fs.readFileSync(file, 'utf8');
       fs.writeFileSync(file, source.replace('Next screen', 'Next screen, redrawn'));
       await new Promise(resolve => setTimeout(resolve, 2500));
-      assert.ok(await page.evaluate(playingShown('Main.dc.html')), 'a change to an artboard already there moves nothing');
+      assert.ok(await page.evaluate(screenPlays('Main.dc.html')), 'a change to an artboard already there moves nothing');
       fs.writeFileSync(path.join(root, 'project/Third.dc.html'), source.replace('Next screen', 'Third screen'));
       const canvas = canvasOf(root);
       canvas.boards['Third.dc.html'] = { x: 1920, y: 0, w: 880, h: 560 };
       canvas.order = [...canvas.order, 'Third.dc.html'];
       fs.writeFileSync(path.join(root, 'project/canvas.json'), JSON.stringify(canvas));
-      assert.ok(await page.waitFor(`${playingShown('Third.dc.html')} && ${shown('Third.dc.html')}`, 15000), 'the screen did not follow');
+      assert.ok(await page.waitFor(`${screenPlays('Third.dc.html')} && ${shown('Third.dc.html')}`, 15000), 'the screen did not follow');
       assert.deepEqual(page.problems, []);
     } finally { await page.close(); }
   });

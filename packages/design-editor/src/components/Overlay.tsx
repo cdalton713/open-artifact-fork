@@ -29,7 +29,7 @@ import { noticeClosed } from '../lib/board-errors.ts';
 import { isPathNote, noteBounds } from '../lib/notes.ts';
 import { measureLines, rectWithin } from '../lib/measure.ts';
 import { noteRect } from '../lib/scene.ts';
-import { titleSpace, captionPlacement } from '../lib/board-chrome.ts';
+import { titleSpace, captionPlacement, titleShows } from '../lib/board-chrome.ts';
 import { isLive, snapshotStalled, useLive } from '../services/live.ts';
 import { boardChromeBox, projectBox } from '../lib/overlay.ts';
 import { elementsKeepRatio } from '../lib/element-resize.ts';
@@ -154,6 +154,7 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
   const canvas = useDocument((s) => s.canvas);
   const readOnly = useDocument((s) => s.readOnly);
   const playing = useView(s => s.playing);
+  const inPrototype = useView((s) => s.screen !== null);
   const sources = useDocument((s) => s.boards);
   const problems = useBoardProblems(boards);
   const closedNotices = useView((s) => s.closedNotices);
@@ -229,7 +230,7 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
       stopCamera();
       stopLayout();
     };
-  }, [boards, canvas.boards, spaces, renamingBoard, readOnly]);
+  }, [boards, canvas.boards, spaces, renamingBoard, readOnly, inPrototype]);
 
   const singleBoard = selection.kind === 'objects' && selection.boards.length === 1 && selection.notes.length === 0 ? selection.boards[0] : null;
   return (
@@ -251,49 +252,51 @@ function BoardChrome({ boards, renamingBoard, onRenameDone }: Omit<OverlayProps,
           <div key={path} data-board-chrome={path} data-gesture-bound={selected ? '' : undefined} className="absolute left-0 top-0">
             {videos}
             {path !== playing && <LayoutGuides entry={entry} />}
-            <div
-              data-board-title={path}
-              role="group"
-              aria-label={name}
-              tabIndex={-1}
-              className={cn('@container/hdr pointer-events-auto absolute -top-[22px] left-0 flex h-5 items-center gap-1 text-[11px] leading-5 transition-opacity',
-                'data-[placement=hidden]:not-focus-within:pointer-events-none data-[placement=hidden]:not-focus-within:opacity-0',
-                'data-[placement=inside]:translate-y-[30px] data-[placement=inside]:pl-1.5 data-[pass]:pointer-events-none data-[placement=backed]:bg-canvas',
-                selected ? 'text-accent' : 'text-fg-muted')}
-              style={{ width: 'max(60px, 100%)' }}
-            >
-              {isLockedObject(entry) ? (
-                <span className={cn('flex shrink-0', selected ? 'text-accent' : 'text-fg-muted')} title={uiText("Locked")} aria-label={uiText("Locked")} role="img" data-board-locked="">
-                  <Lock className="size-3" aria-hidden />
-                </span>
-              ) : null}
-              {path === renamingBoard && !readOnly ? (
-                <input
-                  aria-label={uiText("Artboard name")}
-                  autoFocus
-                  defaultValue={name}
-                  className="min-w-0 flex-1 rounded-sm bg-chrome px-1 text-fg outline outline-accent"
-                  onFocus={(event) => event.currentTarget.select()}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                  onBlur={(event) => {
-                    const title = event.currentTarget.value.trim();
-                    if (title !== name) updateBoard(path, { title: title || undefined });
-                    onRenameDone();
-                  }}
-                  onKeyDown={(event) => {
-                    if (isComposingKey(event.nativeEvent) || (event.key !== 'Enter' && event.key !== 'Escape')) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (event.key === 'Escape') event.currentTarget.value = name;
-                    event.currentTarget.blur();
-                  }}
-                />
-              ) : (
-                <span data-board-name={path} className={cn('min-w-0 flex-1 truncate', selected ? 'text-accent' : 'text-fg-muted')}>{name}</span>
-              )}
-              {path === renamingBoard && !readOnly ? null : <BoardActions path={path} entry={entry} title={name} problem={problem && closed ? problem : null} tweakable={tweakable.has(path)} />}
-            </div>
+            {titleShows(path, inPrototype, renamingBoard) ? (
+              <div
+                data-board-title={path}
+                role="group"
+                aria-label={name}
+                tabIndex={-1}
+                className={cn('@container/hdr pointer-events-auto absolute -top-[22px] left-0 flex h-5 items-center gap-1 text-[11px] leading-5 transition-opacity',
+                  'data-[placement=hidden]:not-focus-within:pointer-events-none data-[placement=hidden]:not-focus-within:opacity-0',
+                  'data-[placement=inside]:translate-y-[30px] data-[placement=inside]:pl-1.5 data-[pass]:pointer-events-none data-[placement=backed]:bg-canvas',
+                  selected ? 'text-accent' : 'text-fg-muted')}
+                style={{ width: 'max(60px, 100%)' }}
+              >
+                {isLockedObject(entry) ? (
+                  <span className={cn('flex shrink-0', selected ? 'text-accent' : 'text-fg-muted')} title={uiText("Locked")} aria-label={uiText("Locked")} role="img" data-board-locked="">
+                    <Lock className="size-3" aria-hidden />
+                  </span>
+                ) : null}
+                {path === renamingBoard && !readOnly ? (
+                  <input
+                    aria-label={uiText("Artboard name")}
+                    autoFocus
+                    defaultValue={name}
+                    className="min-w-0 flex-1 rounded-sm bg-chrome px-1 text-fg outline outline-accent"
+                    onFocus={(event) => event.currentTarget.select()}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    onBlur={(event) => {
+                      const title = event.currentTarget.value.trim();
+                      if (title !== name) updateBoard(path, { title: title || undefined });
+                      onRenameDone();
+                    }}
+                    onKeyDown={(event) => {
+                      if (isComposingKey(event.nativeEvent) || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (event.key === 'Escape') event.currentTarget.value = name;
+                      event.currentTarget.blur();
+                    }}
+                  />
+                ) : (
+                  <span data-board-name={path} className={cn('min-w-0 flex-1 truncate', selected ? 'text-accent' : 'text-fg-muted')}>{name}</span>
+                )}
+                {path === renamingBoard && !readOnly ? null : <BoardActions path={path} entry={entry} title={name} problem={problem && closed ? problem : null} tweakable={tweakable.has(path)} />}
+              </div>
+            ) : null}
             {/* Under the artboard, and under its size label while it is the only thing selected. */}
             {problem && !closed ? (
               <ErrorNotice

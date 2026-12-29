@@ -1,7 +1,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyCanvas } from '@openartifactsai/design-core';
-import { firstCover, topRows, captionPlacement, titleSpace } from '../src/lib/board-chrome.ts';
+import { firstCover, topRows, captionPlacement, titleShows, titleSpace } from '../src/lib/board-chrome.ts';
 
 it('chooses an automatic cover by distance, skips pieces, and uses whole available rows', () => {
   const doc = emptyCanvas();
@@ -32,4 +32,11 @@ it('moves a cramped mobile label inside an empty card, keeping a current picture
   assert.equal(captionPlacement({ ...input, image: 'current' }), 'hidden');
   assert.equal(captionPlacement({ ...input, image: 'current', active: true }), 'backed');
   assert.equal(captionPlacement({ ...input, room: 28 }), 'above');
+});
+
+it('leaves the title out of Prototype view, except to rename the screen', () => {
+  assert.equal(titleShows('a', false, null), true);
+  assert.equal(titleShows('a', true, null), false);
+  assert.equal(titleShows('a', true, 'a'), true);
+  assert.equal(titleShows('a', true, 'b'), false);
 });
