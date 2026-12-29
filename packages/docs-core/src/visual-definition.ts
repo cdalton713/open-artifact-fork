@@ -49,7 +49,7 @@ interface AnnotationBase {
   source?: string;
   labels?: VisualLabel[];
 }
-type VisualAnnotation = AnnotationBase & ({ kind: 'rule'; value: string } | { kind: 'span'; range: [string, string] });
+export type VisualAnnotation = AnnotationBase & ({ kind: 'rule'; value: string } | { kind: 'span'; range: [string, string] });
 interface Base {
   source: string;
   title?: string;
@@ -75,11 +75,36 @@ export interface VisualStat extends Base, Measure {
   title: string;
   deltas?: Measure[];
 }
+/** A table cell reads the table's source unless it names another, which carries the same `rows` (and `columns`) columns. */
+export interface VisualColumnCell {
+  kind: 'column';
+  column: string;
+  source?: string;
+  title?: string;
+  tone?: VisualTone;
+  format?: VisualFormat;
+}
+export interface VisualStatCell extends Measure {
+  kind: 'stat';
+  source?: string;
+  title: string;
+  deltas?: Measure[];
+}
+/** A sparkline: each table row draws its own rows of `source`, on a y scale of its own. */
+export interface VisualChartCell {
+  kind: 'chart';
+  source?: string;
+  title?: string;
+  axes: { x: [XAxis]; y: [VisualAxis] };
+  marks: VisualMark[];
+  annotations?: VisualAnnotation[];
+}
+export type VisualCell = VisualColumnCell | VisualStatCell | VisualChartCell;
 export interface VisualTable extends Base {
   kind: 'table';
   rows?: Split[];
   columns?: [Split];
-  cells: { kind: 'column'; column: string; title?: string; tone?: VisualTone; format?: VisualFormat }[];
+  cells: VisualCell[];
 }
 export type VisualDefinition = VisualChart | VisualStat | VisualTable;
 export type VisualInput = { svg: string } | { definition: VisualDefinition; sources: VisualSources };
@@ -257,6 +282,62 @@ function chartRules(chart: VisualChart): void {
   }
 }
 
+/** The number of a stat, on its own or in a table cell. */
+function figure(value: Record<string, unknown>): void {
+  format(value.format);
+  labels(value.labels);
+  tone(value.tone);
+  if (value.deltas === undefined) return;
+  count(value.deltas, 'deltas', 0, 3);
+  for (const delta of value.deltas) {
+    fields(delta, 'column format tone labels', 'delta');
+    check(word(delta.column), 'Name a delta column.');
+    format(delta.format);
+    labels(delta.labels);
+    tone(delta.tone);
+  }
+}
+
+/** A chart in a table cell has no room for axes, panels or words on its marks. */
+function chartCell(cell: Record<string, unknown>): void {
+  fields(cell, 'kind source title axes marks annotations', 'table chart cell');
+  for (const mark of Array.isArray(cell.marks) ? cell.marks : [])
+    check(
+      !record(mark) || (mark.type !== 'tile' && mark.size === undefined && mark.labels === undefined),
+      'A table chart cell takes lines, bars, areas and points, without size or labels.',
+    );
+  const chart = cell as unknown as VisualChart;
+  chartRules(chart);
+  const y = chart.axes.y;
+  check(y?.length === 1 && y[0]!.free && !y[0]!.title, 'Give a table chart cell one y axis with free: true, as "y": [{"free": true}].');
+  const x = chart.axes.x[0];
+  check(x.title === undefined && x.side === undefined, 'A table chart cell draws no x axis, so leave its title and side off.');
+}
+
+function tableCells(def: Record<string, unknown>, sources: Record<string, unknown>): void {
+  count(def.cells, 'cells', 1, 10);
+  let charts = 0;
+  for (const cell of def.cells) {
+    check(record(cell), 'Give table cell an object.');
+    check(cell.source === undefined || (word(cell.source) && Object.hasOwn(sources, cell.source)), 'Name the source of a table cell among the sources.');
+    check(cell.title === undefined || word(cell.title), 'Use a short cell title.');
+    if (cell.kind === 'chart') {
+      check(def.columns === undefined, 'A table with columns has no room for a chart cell.');
+      check(++charts <= 2, 'A table takes at most two chart cells.');
+      chartCell(cell);
+    } else if (cell.kind === 'stat') {
+      fields(cell, 'kind source title column format tone labels deltas', 'table stat cell');
+      check(word(cell.title) && word(cell.column), 'A stat cell needs a column and a title.');
+      figure(cell);
+    } else {
+      fields(cell, 'kind column title format tone source', 'table cell');
+      check(cell.kind === 'column' && word(cell.column), 'Use column, stat or chart cells.');
+      tone(cell.tone);
+      format(cell.format);
+    }
+  }
+}
+
 export function assertVisual(input: unknown): asserts input is VisualInput {
   check(record(input), 'A drawing needs svg, or a definition with sources.');
   if (Object.hasOwn(input, 'svg')) {
@@ -300,19 +381,7 @@ export function assertVisual(input: unknown): asserts input is VisualInput {
   } else if (def.kind === 'stat') {
     fields(def, 'kind source title note column format tone labels deltas', 'stat');
     check(word(def.title) && word(def.column) && (sources[def.source] as VisualSource).data.length === 1, 'A stat uses one row, one column and a title.');
-    format(def.format);
-    labels(def.labels);
-    tone(def.tone);
-    if (def.deltas !== undefined) {
-      count(def.deltas, 'deltas', 0, 3);
-      for (const delta of def.deltas) {
-        fields(delta, 'column format tone labels', 'delta');
-        check(word(delta.column), 'Name a delta column.');
-        format(delta.format);
-        labels(delta.labels);
-        tone(delta.tone);
-      }
-    }
+    figure(def);
   } else {
     check(def.kind === 'table', 'Choose chart, stat or table.');
     fields(def, 'kind title source note rows columns cells', 'table');
@@ -321,12 +390,6 @@ export function assertVisual(input: unknown): asserts input is VisualInput {
       count(def.rows, 'rows', 1, 2);
       def.rows.forEach(split);
     }
-    count(def.cells, 'cells', 1, 10);
-    for (const cell of def.cells) {
-      fields(cell, 'kind column title format tone', 'table cell');
-      check(cell.kind === 'column' && word(cell.column) && (cell.title === undefined || word(cell.title)), 'Use named column cells.');
-      tone(cell.tone);
-      format(cell.format);
-    }
+    tableCells(def, sources);
   }
 }

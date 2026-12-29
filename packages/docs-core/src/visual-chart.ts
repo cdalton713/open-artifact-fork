@@ -1,7 +1,9 @@
 import {
   check,
   type VisualAxis,
+  type VisualAnnotation,
   type VisualChart,
+  type VisualChartCell,
   type VisualDefinition,
   type VisualFormat,
   type VisualLabel,
@@ -9,6 +11,7 @@ import {
   type VisualRow,
   type VisualSources,
   type VisualStat,
+  type VisualStatCell,
   type VisualTable,
   type VisualTone,
 } from './visual-definition.ts';
@@ -232,90 +235,23 @@ function scale(values: number[], axis: VisualAxis, baseline: boolean, room?: num
   return { pos, ticks, steps, base: Math.min(max, Math.max(0, min)) };
 }
 
+/** A change as a stat writes it: with its sign, plus its small print. */
+function change(d: Datum, delta: NonNullable<VisualStat['deltas']>[number]): string {
+  const amount = number(d, delta.column);
+  const n = formatted(amount, delta.format);
+  return (amount >= 0 && !n.startsWith('+') ? '+' : '') + n;
+}
+
 function stat(def: VisualStat, d: Datum) {
   const amount = number(d, def.column);
   const result = [label(24, 52, formatted(amount, def.format), 'start', 40, color(d, def.column, def.tone), location(d, def.column))];
   if (def.labels) result.push(label(24, 80, notes(d, def.labels), 'start', 14, MUTED));
   const top = def.labels ? 111 : 83;
-  for (const [i, delta] of (def.deltas ?? []).entries()) {
-    const change = number(d, delta.column);
-    const n = formatted(change, delta.format);
+  for (const [i, delta] of (def.deltas ?? []).entries())
     result.push(
-      label(
-        24,
-        top + 24 * i,
-        (change >= 0 && !n.startsWith('+') ? '+' : '') + n + ' ' + notes(d, delta.labels),
-        'start',
-        16,
-        color(d, delta.column, delta.tone ?? {}),
-        location(d, delta.column),
-      ),
+      label(24, top + 24 * i, change(d, delta) + ' ' + notes(d, delta.labels), 'start', 16, color(d, delta.column, delta.tone ?? {}), location(d, delta.column)),
     );
-  }
   return { body: result.join(''), height: top + 24 * (def.deltas?.length ?? 0) - 14 };
-}
-
-function table(def: VisualTable, data: Datum[]) {
-  const keys = def.rows ?? [];
-  const facet = def.columns?.[0];
-  const cols = groupKeys(data, facet);
-  check(cols.length <= 12 && def.cells.length * cols.length <= 24, 'A table has room for 12 categories and 24 cells across.');
-  const groups = new Map<string, Map<string, Datum>>();
-  const axes = keys.map(k => groupKeys(data, k));
-  for (const d of data) {
-    const name = JSON.stringify(keys.map(k => category(d, k.by)));
-    const level = facet ? category(d, facet.by) : '';
-    const slice = groups.get(name) ?? new Map<string, Datum>();
-    check(!slice.has(level), 'Give one row for each table position.');
-    slice.set(level, d);
-    groups.set(name, slice);
-  }
-  check(groups.size <= 50, 'A table shows at most 50 rows.');
-  const rows = [...groups.values()];
-  const first = (r: Map<string, Datum>): Datum => r.values().next().value!;
-  rows.sort((a, b) => {
-    for (const [i, k] of keys.entries()) {
-      const diff = axes[i]!.indexOf(category(first(a), k.by)) - axes[i]!.indexOf(category(first(b), k.by));
-      if (diff) return diff;
-    }
-    return 0;
-  });
-  const slot = (width - 48) / (keys.length + def.cells.length * cols.length);
-  const top = facet ? 52 : 28;
-  const out = [line(24, top, 736, top, INK)];
-  keys.forEach((k, i) => out.push(label(24 + slot * i, top - 8, fit(k.title ?? k.by, slot - 6))));
-  cols.forEach((col, j) => {
-    const x = 24 + slot * (keys.length + j * def.cells.length);
-    if (facet) out.push(label(x + (slot * def.cells.length) / 2, 19, fit(col, slot * def.cells.length), 'middle', 13, MUTED));
-    def.cells.forEach((cell, k) =>
-      out.push(
-        label(x + slot * (k + 1) - 3, top - 8, fit(cell.title ?? cell.column, slot - 6), 'end', 13, INK, j === 0 && cell.title ? textId('cell-' + k) : ''),
-      ),
-    );
-  });
-  rows.forEach((row, i) => {
-    const y = top + i * 27 + 19;
-    keys.forEach((k, j) => out.push(label(24 + slot * j, y, fit(category(first(row), k.by), slot - 6), 'start', 13, INK, location(first(row), k.by))));
-    cols.forEach((col, j) => {
-      const d = row.get(col);
-      if (!d) return;
-      def.cells.forEach((cell, k) =>
-        out.push(
-          label(
-            24 + slot * (keys.length + j * def.cells.length + k + 1) - 3,
-            y,
-            fit(formatted(value(d, cell.column), cell.format), slot - 6),
-            'end',
-            13,
-            color(d, cell.column, cell.tone),
-            location(d, cell.column),
-          ),
-        ),
-      );
-    });
-    out.push(line(24, y + 8, 736, y + 8, RULE));
-  });
-  return { body: out.join(''), height: top + rows.length * 27 };
 }
 
 /** Reject an oversized chart while laying it out, before allocating all its repeated labels. */
@@ -345,51 +281,53 @@ interface Point {
   whisker?: [number, number];
 }
 
-function chart(def: VisualChart, get: (key?: string) => Datum[]) {
-  const x = def.axes.x[0];
-  const ys = def.axes.y ?? [{}];
-  const horizontal = !!def.orient;
-  const facet = def.columns?.[0];
-  const panels = groupKeys(get(), facet);
-  check(panels.length <= 24, 'Use at most 24 panels.');
-  const wrap = Math.min(panels.length, def.wrap ?? 2);
-  const tile = def.marks[0]?.type === 'tile';
-  const tileKeys = tile ? ordered(get(def.marks[0]!.source).map(d => category(d, String(def.marks[0]!.y)))) : [];
-  const xValue = (d: Datum, key: string) => (x.type === 'time' ? instant(category(d, key)) : number(d, key));
+type XAxisSpec = VisualChart['axes']['x'][0];
+type Scale = ReturnType<typeof scale>;
+
+/** Names along a line, each behind its colour, on as many lines as they take. */
+function legendIn(out: Drawing) {
+  let x = 24;
+  let y = 16;
+  return {
+    add(text: string, fill: string, id?: string) {
+      const w = Math.min(710, 28 + labelWidth(text, 12));
+      if (x + w > 736) {
+        x = 24;
+        y += 20;
+      }
+      check(y <= 516, 'Use shorter legend labels or fewer series.');
+      out.push(rect(x, y - 10, 10, 10, fill), label(x + 15, y, fit(text, w - 18, 12), 'start', 12, MUTED, id ? textId(id) : ''));
+      x += w;
+    },
+    /** The baseline of the last line. */
+    get y() {
+      return y;
+    },
+  };
+}
+
+/** Where rows lie along x: a slot for each category or period, or else the number or instant itself. */
+function alongX(x: XAxisSpec, rows: Datum[]) {
   const band = x.type === 'band' || !!x.period;
-  const allRows = def.marks.flatMap(m => get(m.source));
-  check(allRows.length <= 16000, 'Use fewer marks or summarize the rows.');
   let names = ordered(
-    allRows.map(d => category(d, x.column)),
+    rows.map(d => category(d, x.column)),
     x.order,
   );
   if (x.type === 'time') names = timeSlots(names, x.period);
-  const slotByName = new Map(names.map((name, i) => [name, i]));
-  const slot = (d: Datum, key: string) => (band ? slotByName.get(category(d, key))! : xValue(d, key));
-  const categoryRow = new Map(allRows.map(d => [category(d, x.column), d]));
-  if (tile) check(names.length <= 60 && tileKeys.length <= 40, 'A tile grid fits 60 columns by 40 rows.');
-  const panelWidth = width / wrap;
-  const inset = horizontal || tile ? 130 : 68;
-  const w = panelWidth - inset - (ys.length > 1 ? 65 : 26);
-  check(w >= 25, 'Use fewer panels across.');
-  const yKeys = new Map(tileKeys.map((s, i) => [s, i]));
-  const panelHeight = tile ? Math.max(240, tileKeys.length * 24) : horizontal ? Math.max(230, names.length * 29) : 240;
-  const out = new Drawing();
-  let legendX = 24;
-  let legendY = 16;
+  const slots = new Map(names.map((name, i) => [name, i]));
+  const amount = (d: Datum, key: string) => (x.type === 'time' ? instant(category(d, key)) : number(d, key));
+  const slot = (d: Datum, key: string) => (band ? slots.get(category(d, key))! : amount(d, key));
+  return { band, names, amount, slot };
+}
+
+/** The x scale of numbers or instants. `room` rounds its ticks. */
+const xScaleOf = (x: XAxisSpec, values: number[], room?: number) => scale(values, { type: x.type === 'log' ? 'log' : 'linear', format: x.format }, false, room);
+
+/** Each mark's rows as points: their panel, their place along x, their series and their height. */
+function prepare(marks: VisualMark[], x: XAxisSpec, get: (key?: string) => Datum[], slot: (d: Datum, key: string) => number, panelOf: (d: Datum) => number) {
   let series = 0;
   let bars = 0;
-  function legend(text: string, fill: string, id?: string) {
-    const w = Math.min(710, 28 + labelWidth(text, 12));
-    if (legendX + w > 736) {
-      legendX = 24;
-      legendY += 20;
-    }
-    check(legendY <= 516, 'Use shorter legend labels or fewer series.');
-    out.push(rect(legendX, legendY - 10, 10, 10, fill), label(legendX + 15, legendY, fit(text, w - 18, 12), 'start', 12, MUTED, id ? textId(id) : ''));
-    legendX += w;
-  }
-  const prepared = def.marks.map((mark, index) => {
+  const prepared = marks.map(mark => {
     const records = get(mark.source);
     const split = mark.group ?? mark.stack;
     const categories = groupKeys(records, split);
@@ -397,8 +335,7 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
     const styles = groupKeys(records, mark.hatch ?? mark.dash);
     check(styles.length <= 3, 'Use at most three hatch or dash styles.');
     const colors = categories.map(() => SERIES[series++ % SERIES.length]!);
-    if (split) categories.forEach((name, i) => legend(name, colors[i]!));
-    else if (mark.title) legend(mark.title, colors[0]!, `mark-${index}`);
+    const names = split ? categories : [mark.title ?? [mark.y].flat().join('–')];
     const start = bars;
     if (mark.type === 'bar') bars += mark.group ? categories.length : 1;
     const col = Array.isArray(mark.y) ? mark.y[1] : mark.y;
@@ -408,8 +345,7 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
     const points: Point[] = [];
     for (const d of records) {
       if (value(d, key) === null) continue;
-      const panel = facet ? panels.indexOf(category(d, facet.by)) : 0;
-      check(panel >= 0, 'The source needs a matching panel.');
+      const panel = panelOf(d);
       if (mark.size) check(number(d, mark.size) >= 0, 'Point sizes must be nonnegative.');
       const p: Point = { d, key, panel, slot: slot(d, x.column), group: split ? categories.indexOf(category(d, split.by)) : 0, y: number(d, key) };
       if (Array.isArray(mark.y)) p.from = number(d, mark.y[0]);
@@ -426,46 +362,306 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
         totals.set(id, p.y);
       }
     }
-    return { mark, points, col, axis, start, radius, colors, styles };
+    return { mark, points, col, axis, start, radius, colors, styles, names };
+  });
+  return { prepared, bars };
+}
+
+/** One row of an annotation's source: the columns it draws and where they fall. */
+function range(item: VisualAnnotation, d: Datum, slot: (d: Datum, key: string) => number) {
+  const columns = item.kind === 'rule' ? [item.value] : item.range;
+  const values = columns.map(key => (item.axis === 'x' ? slot(d, key) : number(d, key)));
+  check(values.every(Number.isFinite), 'Name a category that the axis includes.');
+  return { item, d, columns, values };
+}
+
+/** What a mark says under the pointer: where it is along x, its series and its value, as the axes write them. */
+function markWords(x: XAxisSpec, axis: VisualAxis | undefined, band: boolean, mark: VisualMark, d: Datum, p: Point): string {
+  const along = formatted(value(d, x.column), x.format);
+  const amount = (n: VisualRow[string]) => formatted(n, axis?.format);
+  const split = mark.group ?? mark.stack;
+  const series = split ? category(d, split.by) : mark.title;
+  const spread = p.whisker ? ` (${p.whisker.map(amount).join('–')})` : '';
+  if (mark.type === 'tile') return `${along}, ${category(d, String(mark.y))}: ${amount(value(d, p.key))}`;
+  // A point of a scatter plot has no category: its name, when it carries one, and each of its measures.
+  if (mark.type === 'point' && !band) {
+    const named = mark.labels?.find(l => l.kind === 'column');
+    const measures = [`${x.title ?? x.column} ${along}`, `${axis?.title ?? p.key} ${amount(value(d, p.key))}`, ...(mark.size ? [`${mark.size} ${formatted(value(d, mark.size))}`] : [])].join(', ');
+    return (named ? `${formatted(value(d, named.column), named.format)}: ${measures}` : measures) + spread;
+  }
+  const measure = Array.isArray(mark.y) ? mark.y.map(column => amount(value(d, column))).join('–') : amount(value(d, p.key));
+  const of = series ?? (Array.isArray(mark.y) ? '' : p.key);
+  return `${along}, ${of ? `${of} ` : ''}${measure}${spread}`;
+}
+
+/** A table row's height, and one with a sparkline in it. */
+const ROW = 27;
+const CHART_ROW = 36;
+/** A line of small print under a stat cell's number. */
+const SMALL_LINE = 15;
+/** The widest a sparkline is drawn: wider, and it reads as a flat line. */
+const SPARK_WIDTH = 220;
+
+/** A chart cell laid out once for all its rows: they share what runs along x, and each has a y scale of its own. */
+function spark(cell: VisualChartCell, source: string, get: (key?: string) => Datum[], keys: NonNullable<VisualTable['rows']>, rows: Datum[], nameOf: (d: Datum) => string) {
+  const x = cell.axes.x[0];
+  const index = new Map(rows.map((d, i) => [nameOf(d), i]));
+  const own = (key = source) => {
+    const found = get(key).filter(d => index.has(nameOf(d)));
+    check(found.length, `No row of ${key} belongs to a row of the table. Give it the same ${keys.map(k => k.by).join(' and ')} values.`);
+    return found;
+  };
+  const allRows = cell.marks.flatMap(m => own(m.source));
+  check(allRows.length <= 16000, 'Use fewer marks or summarize the rows.');
+  const { band, names, amount, slot } = alongX(x, allRows);
+  const { prepared, bars } = prepare(cell.marks, x, own, slot, d => index.get(nameOf(d))!);
+  const ranges = (cell.annotations ?? []).flatMap(item => {
+    // A level for some rows carries their columns; one without them is every row's.
+    const data = get(item.source ?? source).map(d => {
+      const named = keys.filter(k => Object.hasOwn(d.row, k.by));
+      const of = rows.flatMap((row, i) => (named.every(k => category(d, k.by) === category(row, k.by)) ? [i] : []));
+      return { d, of: new Set(of) };
+    });
+    check(rows.every((_, i) => data.filter(r => r.of.has(i)).length <= 8), 'Use at most eight rows per annotation.');
+    return data.filter(r => r.of.size).map(({ d, of }) => ({ ...range(item, d, slot), of }));
+  });
+  const xScale = band ? null : xScaleOf(x, [...allRows.map(d => amount(d, x.column)), ...ranges.flatMap(r => (r.item.axis === 'x' ? r.values : []))]);
+  return { x, band, names, xScale, axis: cell.axes.y[0], prepared, bars, ranges };
+}
+
+/** One row's sparkline in its box: no axes or grid, and each value a part to point at. `said` names the row. */
+function sparkline(out: Drawing, chart: ReturnType<typeof spark>, row: number, said: string, left: number, top: number, w: number, h: number) {
+  const { x, band, names, xScale, axis, prepared, bars } = chart;
+  const own = prepared.map(m => m.points.filter(p => p.panel === row));
+  const rules = chart.ranges.filter(r => r.of.has(row));
+  const baseline = prepared.some(m => m.mark.type === 'bar' || m.mark.type === 'area');
+  const samples = [...own.flat().flatMap(p => [p.y, p.from ?? p.y, ...(p.whisker ?? [])]), ...rules.flatMap(r => (r.item.axis === 'y' ? r.values : []))];
+  const scaled = scale(samples, axis, baseline);
+  // A series that never moves runs along the middle.
+  const flat = !baseline && Math.min(...samples) === Math.max(...samples);
+  const pad = 3;
+  const up = (v: number) => top + h - pad - (h - pad * 2) * (flat ? 0.5 : scaled.pos(v));
+  // Bars stand in slots; a line alone runs from one edge to the other.
+  const banded = prepared.some(m => m.mark.type === 'bar');
+  const span = banded ? w / names.length : (w - pad * 2) / Math.max(1, names.length - 1);
+  const along = (n: number) => {
+    if (xScale) return left + pad + (w - pad * 2) * xScale.pos(n);
+    if (banded) return left + span * (n + 0.5);
+    return names.length > 1 ? left + pad + span * n : left + w / 2;
+  };
+  for (const { item, d, columns, values } of rules) {
+    const upright = item.axis === 'x';
+    const [a, b] = values.map(v => (upright ? along(v) : up(v)));
+    const at = columns.map(column => formatted(value(d, column), upright ? x.format : axis.format)).join('–');
+    const attr = location(d, columns[0]!) + attribute('aria-label', `${said}, ${item.labels ? notes(d, item.labels) : columns[0]}: ${at}`);
+    if (b === undefined) out.push(line(upright ? a! : left, upright ? top : a!, upright ? a! : left + w, upright ? top + h : a!, MUTED, attr + ' stroke-dasharray="3 2"'));
+    else {
+      const lo = Math.min(a!, b),
+        size = Math.abs(a! - b);
+      out.push(rect(upright ? lo : left, upright ? top : lo, upright ? size : w, upright ? h : size, MUTED, attr + ' opacity="0.12"'));
+    }
+  }
+  // Values stand over every line, so that a line never takes the pointer from the value under it.
+  const dots: string[] = [];
+  const roomy = names.length * 9 <= w;
+  for (const [m, { mark, start, colors, styles }] of prepared.entries()) {
+    let prev: Point | undefined;
+    for (const [i, p] of own[m]!.entries()) {
+      const { d, group, key } = p;
+      const fill = color(d, key, mark.tone, colors[group]!);
+      const attr = location(d, key) + attribute('aria-label', `${said}, ${markWords(x, axis, band, mark, d, p)}`);
+      let a = along(p.slot);
+      const b = up(p.y);
+      const base = up(p.from ?? scaled.base);
+      if (mark.type === 'bar') {
+        const bar = (span * 0.77) / Math.max(1, bars);
+        a += bar * (start + (mark.group ? group : 0) + 0.5 - bars / 2);
+        const style = mark.hatch ? styles.indexOf(category(d, mark.hatch.by)) : 0;
+        out.push(rect(a - bar / 2, Math.min(base, b), bar, Math.abs(base - b), fill, attr + (style ? ` fill-opacity="${style === 1 ? 0.62 : 0.33}"` : '')));
+      } else {
+        if (prev?.group === group && mark.type !== 'point' && (!band || p.slot - prev.slot <= 1)) {
+          const px = along(prev.slot),
+            py = up(prev.y);
+          if (mark.type === 'area')
+            out.push(`<polygon points="${[px, py, a, b, a, base, px, up(prev.from ?? scaled.base)].map(num).join(' ')}" fill="${fill}" fill-opacity="0.2" pointer-events="none"/>`);
+          const style = mark.dash ? styles.indexOf(category(d, mark.dash.by)) : 0;
+          out.push(line(px, py, a, b, fill, ' stroke-width="1.5" stroke-linecap="round" pointer-events="none"' + (style ? ` stroke-dasharray="${style === 1 ? '4 3' : '1 3'}"` : '')));
+        }
+        // A dot shows where there is room for one and at the end of a series; elsewhere the value is still there to point at.
+        const shown = mark.type === 'point' || roomy || own[m]![i + 1]?.group !== group;
+        // The unseen stroke is what the pointer can reach; unseen by opacity, which every reader of an SVG knows.
+        dots.push(`<circle cx="${num(a)}" cy="${num(b)}" r="${mark.type === 'point' ? 2.2 : 1.8}" fill="${fill}"${shown ? '' : ' fill-opacity="0"'} stroke="${fill}" stroke-opacity="0" stroke-width="10"${attr}/>`);
+      }
+      if (p.whisker) {
+        const [lo, hi] = p.whisker.map(up);
+        out.push(line(a, lo!, a, hi!, INK, ' pointer-events="none"'));
+      }
+      prev = p;
+    }
+  }
+  out.push(...dots);
+}
+
+/** A stat cell: its number, then its small print and changes under it, all ending at `right`. */
+function statCell(out: Drawing, cell: VisualStatCell, d: Datum, right: number, y: number, room: number) {
+  if (value(d, cell.column) !== null) {
+    const words = fit(formatted(number(d, cell.column), cell.format), room, 17);
+    out.push(label(right, y, words, 'end', 17, color(d, cell.column, cell.tone), location(d, cell.column) + ' font-weight="600"'));
+  }
+  let under = y;
+  if (cell.labels) out.push(label(right, (under += SMALL_LINE), fit(notes(d, cell.labels), room, 11), 'end', 11, MUTED));
+  for (const delta of cell.deltas ?? []) {
+    under += SMALL_LINE;
+    if (value(d, delta.column) === null) continue;
+    const words = fit(`${change(d, delta)} ${notes(d, delta.labels)}`.trim(), room, 11);
+    out.push(label(right, under, words, 'end', 11, color(d, delta.column, delta.tone ?? {}), location(d, delta.column)));
+  }
+}
+
+function table(def: VisualTable, get: (key?: string) => Datum[]) {
+  const data = get();
+  const keys = def.rows ?? [];
+  const facet = def.columns?.[0];
+  const cols = groupKeys(data, facet);
+  check(cols.length <= 12 && def.cells.length * cols.length <= 24, 'A table has room for 12 categories and 24 cells across.');
+  const order = keys.map(k => groupKeys(data, k));
+  const nameOf = (d: Datum) => JSON.stringify(keys.map(k => category(d, k.by)));
+  const firsts = new Map<string, Datum>();
+  for (const d of data) if (!firsts.has(nameOf(d))) firsts.set(nameOf(d), d);
+  check(firsts.size <= 50, 'A table shows at most 50 rows.');
+  const rows = [...firsts.values()].sort((a, b) => {
+    for (const [i, k] of keys.entries()) {
+      const diff = order[i]!.indexOf(category(a, k.by)) - order[i]!.indexOf(category(b, k.by));
+      if (diff) return diff;
+    }
+    return 0;
+  });
+  // The one row a source has for each position of the table.
+  const read = new Map<string, Map<string, Datum>>();
+  const at = (source = def.source) => {
+    let found = read.get(source);
+    if (found) return found;
+    found = new Map();
+    for (const d of get(source)) {
+      const position = JSON.stringify([nameOf(d), facet ? category(d, facet.by) : '']);
+      check(!found.has(position), 'Give one row for each table position.');
+      found.set(position, d);
+    }
+    check(
+      get(source).some(d => firsts.has(nameOf(d))),
+      `No row of ${source} belongs to a row of the table. Give it the same ${keys.map(k => k.by).join(' and ')} values.`,
+    );
+    read.set(source, found);
+    return found;
+  };
+  const sparks = def.cells.map(cell => (cell.kind === 'chart' ? spark(cell, cell.source ?? def.source, get, keys, rows, nameOf) : null));
+  const out = new Drawing();
+  // A column header names a chart cell of one series. Two or more get a legend, and a name keeps its colour across cells.
+  const legend = legendIn(out);
+  const shared = new Map<string, string>();
+  for (const chart of sparks) {
+    if (!chart || chart.prepared.reduce((n, m) => n + m.names.length, 0) < 2) continue;
+    for (const mark of chart.prepared)
+      mark.colors = mark.names.map(name => {
+        let fill = shared.get(name);
+        if (!fill) {
+          fill = SERIES[shared.size % SERIES.length]!;
+          shared.set(name, fill);
+          legend.add(name, fill);
+        }
+        return fill;
+      });
+  }
+  const above = out.size ? legend.y + 16 : 0;
+  const weights = def.cells.map(cell => (cell.kind === 'chart' ? 2 : 1));
+  const across = weights.reduce((a, b) => a + b, 0);
+  const slot = (width - 48) / (keys.length + across * cols.length);
+  /** Where cell `k` of column group `j` ends. */
+  const end = (j: number, k: number) => 24 + slot * (keys.length + j * across + weights.slice(0, k + 1).reduce((a, b) => a + b, 0)) - 3;
+  const charted = sparks.some(Boolean);
+  const small = def.cells.reduce((most, cell) => (cell.kind === 'stat' ? Math.max(most, (cell.labels ? 1 : 0) + (cell.deltas?.length ?? 0)) : most), 0);
+  const rowHeight = Math.max(charted ? CHART_ROW : ROW, ROW + small * SMALL_LINE);
+  // The words of a row of sparklines stand at its middle; those of any other row at its top.
+  const baseline = charted && !small ? 23 : 19;
+  const top = above + (facet ? 52 : 28);
+  out.push(line(24, top, 736, top, INK));
+  keys.forEach((k, i) => out.push(label(24 + slot * i, top - 8, fit(k.title ?? k.by, slot - 6))));
+  cols.forEach((col, j) => {
+    const x = 24 + slot * (keys.length + j * across);
+    if (facet) out.push(label(x + (slot * across) / 2, above + 19, fit(col, slot * across), 'middle', 13, MUTED));
+    def.cells.forEach((cell, k) => {
+      const name = cell.title ?? (cell.kind === 'chart' ? cell.marks.map(m => m.title ?? [m.y].flat().join('–')).join(', ') : cell.column);
+      out.push(label(end(j, k), top - 8, fit(name, slot * weights[k]! - 6), 'end', 13, INK, j === 0 && cell.title ? textId('cell-' + k) : ''));
+    });
+  });
+  rows.forEach((first, i) => {
+    const rowTop = top + i * rowHeight;
+    const y = rowTop + baseline;
+    const named = keys.map(k => category(first, k.by));
+    keys.forEach((k, j) => out.push(label(24 + slot * j, y, fit(named[j]!, slot - 6), 'start', 13, INK, location(first, k.by))));
+    cols.forEach((col, j) => {
+      const position = JSON.stringify([nameOf(first), col]);
+      def.cells.forEach((cell, k) => {
+        if (cell.kind === 'chart') {
+          const w = Math.min(SPARK_WIDTH, slot * weights[k]! - 13);
+          return sparkline(out, sparks[k]!, i, named.join(', '), end(j, k) - w, rowTop + 4, w, rowHeight - 8);
+        }
+        const d = at(cell.source).get(position);
+        if (!d) return;
+        if (cell.kind === 'stat') return statCell(out, cell, d, end(j, k), y, slot - 6);
+        out.push(label(end(j, k), y, fit(formatted(value(d, cell.column), cell.format), slot - 6), 'end', 13, color(d, cell.column, cell.tone), location(d, cell.column)));
+      });
+    });
+    out.push(line(24, rowTop + rowHeight, 736, rowTop + rowHeight, RULE));
+  });
+  return { body: out.toString(), height: top + rows.length * rowHeight };
+}
+
+function chart(def: VisualChart, get: (key?: string) => Datum[]) {
+  const x = def.axes.x[0];
+  const ys = def.axes.y ?? [{}];
+  const horizontal = !!def.orient;
+  const facet = def.columns?.[0];
+  const panels = groupKeys(get(), facet);
+  check(panels.length <= 24, 'Use at most 24 panels.');
+  const wrap = Math.min(panels.length, def.wrap ?? 2);
+  const tile = def.marks[0]?.type === 'tile';
+  const tileKeys = tile ? ordered(get(def.marks[0]!.source).map(d => category(d, String(def.marks[0]!.y)))) : [];
+  const allRows = def.marks.flatMap(m => get(m.source));
+  check(allRows.length <= 16000, 'Use fewer marks or summarize the rows.');
+  const { band, names, amount, slot } = alongX(x, allRows);
+  const categoryRow = new Map(allRows.map(d => [category(d, x.column), d]));
+  if (tile) check(names.length <= 60 && tileKeys.length <= 40, 'A tile grid fits 60 columns by 40 rows.');
+  const panelWidth = width / wrap;
+  const inset = horizontal || tile ? 130 : 68;
+  const w = panelWidth - inset - (ys.length > 1 ? 65 : 26);
+  check(w >= 25, 'Use fewer panels across.');
+  const yKeys = new Map(tileKeys.map((s, i) => [s, i]));
+  const panelHeight = tile ? Math.max(240, tileKeys.length * 24) : horizontal ? Math.max(230, names.length * 29) : 240;
+  const out = new Drawing();
+  const legend = legendIn(out);
+  const { prepared, bars } = prepare(def.marks, x, get, slot, d => {
+    const panel = facet ? panels.indexOf(category(d, facet.by)) : 0;
+    check(panel >= 0, 'The source needs a matching panel.');
+    return panel;
+  });
+  prepared.forEach(({ mark, names, colors }, index) => {
+    if (mark.group ?? mark.stack) names.forEach((name, i) => legend.add(name, colors[i]!));
+    else if (mark.title) legend.add(mark.title, colors[0]!, `mark-${index}`);
   });
   const ranges = (def.annotations ?? []).flatMap(item => {
     const data = get(item.source);
     check(data.length <= 8, 'Use at most eight rows per annotation.');
-    return data.map(d => {
-      const columns = item.kind === 'rule' ? [item.value] : item.range;
-      const values = columns.map(key => (item.axis === 'x' ? slot(d, key) : number(d, key)));
-      check(values.every(Number.isFinite), 'Name a category that the axis includes.');
-      return { item, d, columns, values };
-    });
+    return data.map(d => range(item, d, slot));
   });
   const xScale = band
     ? null
-    : scale(
-        [...allRows.map(d => xValue(d, x.column)), ...ranges.flatMap(r => (r.item.axis === 'x' ? r.values : []))],
-        { type: x.type === 'log' ? 'log' : 'linear', format: x.format },
-        false,
+    : xScaleOf(
+        x,
+        [...allRows.map(d => amount(d, x.column)), ...ranges.flatMap(r => (r.item.axis === 'x' ? r.values : []))],
         x.type === 'time' ? undefined : Math.min(6, Math.max(1, Math.floor(w / 70))),
       );
-  /** What a mark says under the pointer: where it is along x, its series and its value, as the axes write them. */
-  function markWords(mark: VisualMark, d: Datum, p: Point, key: string): string {
-    const axis = ys[mark.axis ?? 0];
-    const along = formatted(value(d, x.column), x.format);
-    const amount = (n: VisualRow[string]) => formatted(n, axis?.format);
-    const split = mark.group ?? mark.stack;
-    const series = split ? category(d, split.by) : mark.title;
-    const spread = p.whisker ? ` (${p.whisker.map(amount).join('–')})` : '';
-    if (mark.type === 'tile') return `${along}, ${category(d, String(mark.y))}: ${amount(value(d, key))}`;
-    // A point of a scatter plot has no category: its name, when it carries one, and each of its measures.
-    if (mark.type === 'point' && !band) {
-      const named = mark.labels?.find(l => l.kind === 'column');
-      const measures = [`${x.title ?? x.column} ${along}`, `${axis?.title ?? key} ${amount(value(d, key))}`, ...(mark.size ? [`${mark.size} ${formatted(value(d, mark.size))}`] : [])].join(', ');
-      return (named ? `${formatted(value(d, named.column), named.format)}: ${measures}` : measures) + spread;
-    }
-    const measure = Array.isArray(mark.y) ? mark.y.map(column => amount(value(d, column))).join('–') : amount(value(d, key));
-    const of = series ?? (Array.isArray(mark.y) ? '' : key);
-    return `${along}, ${of ? `${of} ` : ''}${measure}${spread}`;
-  }
-  const offset = (out.size ? legendY + 16 : 0) + (facet ? 30 : 0) + (ys.some(a => a.title) ? 22 : 0) + (x.side ? 32 : 0) + 15;
+  const offset = (out.size ? legend.y + 16 : 0) + (facet ? 30 : 0) + (ys.some(a => a.title) ? 22 : 0) + (x.side ? 32 : 0) + 15;
   const rowHeight = panelHeight + 84;
   const height = offset + Math.ceil(panels.length / wrap) * rowHeight - 20;
   check(height <= 7200, 'Use fewer rows or panels.');
@@ -475,7 +671,7 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
     const right = left + w;
     const bottom = top + panelHeight;
     const h = bottom - top;
-    const scales: ReturnType<typeof scale>[] = [];
+    const scales: Scale[] = [];
     for (const [i, axis] of ys.entries()) {
       const selected = prepared.filter(m => m.axis === i);
       const samples = selected.flatMap(m => m.points.filter(p => !axis.free || p.panel === panel).flatMap(p => [p.y, p.from ?? p.y, ...(p.whisker ?? [])]));
@@ -556,7 +752,7 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
         const { d, group, y, key } = p;
         const r = mark.size ? 13 * Math.sqrt(number(d, mark.size) / radius) : mark.type === 'point' ? 4 : 2.7;
         const fill = color(d, key, mark.tone, colors[group]!);
-        const attr = location(d, key) + attribute('aria-label', markWords(mark, d, p, key));
+        const attr = location(d, key) + attribute('aria-label', markWords(x, ys[axis], band, mark, d, p));
         let a = along(p.slot);
         let b = up(y, axis);
         const base = up(p.from ?? scales[axis]!.base, axis);
@@ -643,7 +839,7 @@ export function renderDefinition(def: VisualDefinition, sources: VisualSources):
     check(rows, `Missing source ${source}.`);
     return rows;
   };
-  const part = def.kind === 'stat' ? stat(def, get()[0]!) : def.kind === 'table' ? table(def, get()) : chart(def, get);
+  const part = def.kind === 'stat' ? stat(def, get()[0]!) : def.kind === 'table' ? table(def, get) : chart(def, get);
   const caption = def.title ?? (def.kind === 'chart' ? def.marks.map(m => m.title ?? String(m.y)).join(', ') : 'Table');
   const y = def.title ? 46 : 16;
   const height = Math.ceil(part.height + y + (def.note ? 44 : 20));

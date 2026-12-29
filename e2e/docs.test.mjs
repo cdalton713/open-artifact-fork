@@ -4,6 +4,7 @@
 // doc and a styled Word file are tested in packages/type-server/test/docs-cli.test.ts.
 //
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
@@ -2545,6 +2546,95 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       await browser.close();
       await ctx.cli.run(['stop', root]);
     }
+  });
+
+  it('a table draws each row’s sparkline in its cells: a value says its row, is picked and commented on, and Word and HTML carry the lines', T, async () => {
+    const root = path.join(tmpDir('docs-table-sparklines'), 'teams');
+    const weeks = ['2026-05-04', '2026-05-11', '2026-05-18', '2026-05-25'];
+    const history = Object.entries({ East: [10, 12, 9, 14], West: [200, 260, 230, 210] }).flatMap(([team, hours]) => hours.map((amount, i) => ({ team, week: weeks[i], hours: amount })));
+    const visual = {
+      definition: {
+        kind: 'table', source: 'latest', title: 'Review hours', rows: [{ by: 'team', title: 'Team' }],
+        cells: [
+          { kind: 'column', column: 'hours', title: 'Hours' },
+          { kind: 'chart', source: 'history', title: 'Four weeks', axes: { x: [{ type: 'time', column: 'week', period: 'week', format: { kind: 'time', spec: '%b %d' } }], y: [{ free: true }] }, marks: [{ type: 'line', y: 'hours' }] },
+        ],
+      },
+      sources: { latest: { kind: 'data', data: [{ team: 'East', hours: 14 }, { team: 'West', hours: 210 }] }, history: { kind: 'data', data: history } },
+    };
+    const batch = [{ verb: 'create', object: 'node', engine: 'widget', $lid: 'teams', payload: { parent: { object: 'file', id: '$lid:f' }, visual } }];
+    const doc = { markdown: '# Teams\n\n<?oa block teams?>\n\nBelow.', blocks: { teams: { type: 'embed', ref: 'node/$lid:teams' } } };
+    const { teams } = (await ctx.cli.json(['create', root, JSON.stringify({ name: 'Teams', batch, doc })])).lids;
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const browser = await launch({ initialStorage: { 'open-artifacts.docs.wide-tip-done': '1' } });
+    const drawing = `document.querySelector('.doc-embed[data-visual]')`;
+    // East's values are rows 0–3 of the longer source and West's 4–7.
+    const dot = row => `${drawing}.querySelector('svg circle[data-source="history"][data-row="${row}"]')`;
+    const words = `document.querySelector('input[aria-label="Label text"]')`;
+    try {
+      const page = await browser.load(url, { ready: dot(7), ignore: [/\/favicon\.ico$/] });
+      // Each row draws its own four weeks on a scale of its own: East's peak stands as high in its row as West's in the next.
+      const heights = await inEditor(page, `[3, 5].map(row => Math.round(${drawing}.querySelector('svg circle[data-source="history"][data-row="' + row + '"]').cy.baseVal.value))`);
+      assert.equal(heights[1] - heights[0], 36, `the peaks stand apart by one row: ${heights}`);
+      // Under the pointer, a value says its row, week and series, and can be commented on.
+      await page.hover(...await pointInEditor(page, dot(5)));
+      assert.ok(await page.waitFor(`document.querySelector('.doc-visual-tip:not([hidden])')?.textContent === 'West, May 11, hours 260'`, 5000), 'the value says no words');
+      assert.ok(await page.waitFor(`!!document.querySelector('.doc-visual-ring-hover:not([hidden])') && !!document.querySelector('[data-visual-hover] button[aria-label="Comment on this part"]')`, 5000), 'no ring or comment button');
+
+      // Picked, it is ringed where its dot is; its comment quotes it and stays with its row of the longer source.
+      // The pointer goes off the drawing first: the hover button stands over the row above the value it is on.
+      await page.hover(...await pointInEditor(page, `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent === 'Below.')`));
+      assert.ok(await page.waitFor(`!document.querySelector('[data-visual-hover]')`, 5000), 'the hover button stays');
+      await clickInEditor(page, dot(1));
+      assert.ok(await page.waitFor(`(() => {
+        const ring = document.querySelector('.doc-visual-ring-picked:not([hidden])'), point = ${dot(1)};
+        if (!ring) return false;
+        const r = ring.getBoundingClientRect(), c = point.getBoundingClientRect();
+        return Math.abs(r.left + r.width / 2 - c.left - c.width / 2) < 2 && Math.abs(r.top + r.height / 2 - c.top - c.height / 2) < 2 && r.width < 24;
+      })()`, 5000), 'the picked value is not ringed');
+      await clickInEditor(page, `document.querySelector('[data-visual-bar][data-on-part] button[aria-label="Comment"]')`);
+      assert.ok(await page.waitFor(`!!document.querySelector('[data-comment-composer] textarea')`, 5000), 'no comment box for the value');
+      await clickInEditor(page, `document.querySelector('[data-comment-composer] textarea')`);
+      await page.type('Why did it dip after this?');
+      await page.press('Enter');
+      const threads = async () => (await ctx.cli.json(['comments', root, '--json'])).threads;
+      assert.ok(await until(async () => (await threads()).length === 1, 8000), 'the comment was not posted');
+      const [thread] = await threads();
+      assert.match(JSON.stringify(thread), /East, May 11, hours 12/);
+      assert.match(JSON.stringify(thread), /"source":"history"/);
+
+      // The column's title is the person's own words.
+      await clickInEditor(page, `${drawing}.querySelector('svg [data-text-id="cell-1"]')`);
+      assert.ok(await page.waitFor(`document.activeElement === ${words} && ${words}.value === 'Four weeks'`, 5000), 'no box over the column title');
+      await page.press('a', process.platform === 'darwin' ? { meta: true } : { ctrl: true });
+      await page.cdp('Input.insertText', { text: 'Past month' });
+      await page.press('Enter');
+      const title = async () => (await ctx.cli.json(['read', root, JSON.stringify({ engine: 'widget', ref: { object: 'node', id: teams } }), '--json'])).visual.definition.cells[1].title;
+      assert.ok(await until(async () => (await title()) === 'Past month', 8000), 'the column title was not saved');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await browser.close();
+      await ctx.cli.run(['stop', root]);
+    }
+
+    // The files carry the lines: HTML the drawing itself, Word a picture of it, which PDF prints from the same page.
+    const out = tmpDir('docs-table-sparklines-out');
+    const html = path.join(out, 'teams.html');
+    const env = { CHROME_PATH: findChrome() };
+    assert.equal((await ctx.cli.run(['export', root, '--format', 'html', '--out', html], { env })).code, 0);
+    const drawn = [...fs.readFileSync(html, 'utf8').matchAll(/data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)/g)].map(m => Buffer.from(m[1], 'base64').toString());
+    assert.equal(drawn.length, 1);
+    assert.equal((drawn[0].match(/<circle [^>]*data-source="history"/g) ?? []).length, 8);
+    assert.match(drawn[0], />Past month</);
+    const docx = path.join(out, 'teams.docx');
+    assert.equal((await ctx.cli.run(['export', root, '--format', 'docx', '--out', docx], { env })).code, 0);
+    const names = execFileSync('unzip', ['-Z1', docx], { encoding: 'utf8' }).split('\n');
+    const pictures = names.filter(name => /^word\/media\/.*\.png$/.test(name)).map(name => readPng(execFileSync('unzip', ['-p', docx, name], { maxBuffer: 1 << 26 })));
+    assert.equal(pictures.length, 1);
+    // The series blue, across most of the sparkline column (the right half of the picture) in both rows.
+    const [png] = pictures;
+    const blue = pixelsLike(png, [40, 103, 190], 40, { x1: png.width / 2, y1: 0, x2: png.width - 1, y2: png.height - 1 });
+    assert.ok(blue && blue.n > 200 && blue.x2 - blue.x1 > png.width / 5 && blue.y2 - blue.y1 > png.height / 5, `no sparklines in the Word picture: ${JSON.stringify(blue)}`);
   });
 
   it('a chart in Chinese keeps its legend names apart, its ticks round and the words of a bubble off it', T, async () => {

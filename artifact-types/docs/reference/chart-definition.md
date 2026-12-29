@@ -68,4 +68,52 @@ Series names form a legend above the plot, which wraps to more lines. Text is cu
 
 For one number, use a one-row source with `{"kind":"stat","source":"totals","title":"Orders","column":"orders","deltas":[{"column":"change"}]}`. Each of up to three changes takes its own format, tone and labels.
 
-For a compact table, use `{"kind":"table","source":"weeks","rows":[{"by":"week"}],"cells":[{"kind":"column","column":"hours","title":"Hours"}]}`. Group by one or two `rows` splits, one `columns` split, or both. Supply one record per position. A table accepts 1–10 column cells with optional `format` and `tone`, up to 50 rows, 12 column groups and 24 values across. Place a chart or a stat alongside the table as a separate visual.
+For a compact table, use `{"kind":"table","source":"weeks","rows":[{"by":"week"}],"cells":[{"kind":"column","column":"hours","title":"Hours"}]}`. Group by one or two `rows` splits, one `columns` split, or both. A table takes 1–10 cells, up to 50 rows, 12 column groups and 24 values across. Each cell is one of three kinds:
+
+| Cell | Draws |
+| --- | --- |
+| `column` | One value: `column`, with an optional `title`, `format` and `tone`. |
+| `stat` | A large number: `column` and `title`, with optional `format`, `tone`, `labels` and up to three `deltas`, as a single figure takes them. |
+| `chart` | A sparkline for the row: `axes`, `marks` and optional `annotations`, as a chart takes them, with an optional `title`. |
+
+A cell reads the table's source, or the one it names with `source`. A source for `column` and `stat` cells has one record per position. A source for a `chart` cell has many per row: its records carry the columns of the table's `rows` splits, and each row draws the records that match it.
+
+```json
+{
+  "sources": {
+    "latest": {"kind": "data", "data": [{"team": "East", "hours": 14}, {"team": "West", "hours": 21}]},
+    "history": {"kind": "data", "data": [
+      {"team": "East", "week": "2026-05-04", "hours": 10},
+      {"team": "East", "week": "2026-05-11", "hours": 14},
+      {"team": "West", "week": "2026-05-04", "hours": 25},
+      {"team": "West", "week": "2026-05-11", "hours": 21}
+    ]}
+  },
+  "definition": {
+    "kind": "table",
+    "source": "latest",
+    "title": "East is up and West is down",
+    "rows": [{"by": "team", "title": "Team"}],
+    "cells": [
+      {"kind": "column", "column": "hours", "title": "Hours now"},
+      {
+        "kind": "chart",
+        "source": "history",
+        "title": "By week",
+        "axes": {"x": [{"type": "time", "column": "week", "period": "week", "format": {"kind": "time", "spec": "%b %d"}}], "y": [{"free": true}]},
+        "marks": [{"type": "line", "y": "hours"}]
+      }
+    ]
+  }
+}
+```
+
+A sparkline shows the shape of each row, so its rules differ from a chart's:
+
+- Give it `"y": [{"free": true}]`: each row has a range of its own, so compare shapes between rows and read levels from a `column` or `stat` cell beside it. The x range is shared down the table.
+- It draws no axes: leave titles and `side` off them. Say the period in the cell's `title`.
+- Marks are `line`, `bar`, `area` or `point`, without `size` or `labels`. Splits work as in a chart. A chart cell with two or more series gets a legend above the table, and the same name has the same color in both chart cells.
+- A `rule` or `span` record that carries the row splits' columns belongs to those rows; one without them belongs to every row.
+- A table takes at most two chart cells, and none when it has a `columns` split.
+
+Readers can point at a sparkline's values and comment on them like a chart's. Give a chart that needs axes its own visual beside the table.

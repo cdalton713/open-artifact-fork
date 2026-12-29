@@ -154,6 +154,152 @@ describe('drawings in a document', () => {
     assert.match(renderVisual(table).svg, /data-text-id="cell-0"/);
   });
 
+  const weeks = ['2026-05-04', '2026-05-11', '2026-05-18', '2026-05-25'];
+  const hours = { East: [10, 12, 9, 14], West: [200, 260, 230, 210] };
+  const long = Object.entries(hours).flatMap(([team, values]) => values.map((amount, i) => ({ team, week: weeks[i]!, amount })));
+  const latest = [
+    { team: 'East', amount: 14, change: 0.5 },
+    { team: 'West', amount: 210, change: -0.09 },
+  ];
+  const cellSources = { latest: { kind: 'data', data: latest }, long: { kind: 'data', data: long } };
+  const x = { type: 'time', column: 'week', period: 'week', format: { kind: 'time', spec: '%b %d' } };
+  const trend = (changes: object = {}) => ({ kind: 'chart', source: 'long', title: 'Trend', axes: { x: [x], y: [{ free: true }] }, marks: [{ type: 'line', y: 'amount' }], ...changes });
+  const sparkTable = (cells: object[], changes: object = {}, sources: object = cellSources) => ({
+    sources,
+    definition: { kind: 'table', source: 'latest', rows: [{ by: 'team' }], cells, ...changes },
+  });
+  /** Each value of a sparkline: where its dot is, and what it says. */
+  const dots = (svg: string) =>
+    [...svg.matchAll(/<circle cx="([^"]+)" cy="([^"]+)" r="[^"]+" fill="([^"]+)"( fill-opacity="0")? stroke="[^"]+" stroke-opacity="0" stroke-width="10" data-source="([^"]+)" data-column="([^"]+)" data-row="(\d+)" aria-label="([^"]+)"/g)].map(
+      ([, cx, cy, fill, unseen, source, column, row, said]) => ({ x: Number(cx), y: Number(cy), fill: fill!, shown: !unseen, source, column, row: Number(row), said: said! }),
+    );
+  const amountCell = { kind: 'column', column: 'amount', title: 'Now' };
+
+  it('draws a sparkline in each row from a longer source, each on its own scale', () => {
+    const { svg, height } = renderVisual(sparkTable([amountCell, trend()]));
+    const drawn = dots(svg);
+    assert.equal(drawn.length, 8);
+    const [east, west] = [drawn.slice(0, 4), drawn.slice(4)];
+    assert.deepEqual(
+      east.map(d => d.said),
+      ['East, May 04, amount 10', 'East, May 11, amount 12', 'East, May 18, amount 9', 'East, May 25, amount 14'],
+    );
+    assert.equal(west[1]!.said, 'West, May 11, amount 260');
+    assert.deepEqual(
+      drawn.map(d => d.row),
+      [0, 1, 2, 3, 4, 5, 6, 7],
+    );
+    assert.ok(drawn.every(d => d.source === 'long' && d.column === 'amount'));
+    // The weeks line up down the column, and East's 14 stands as high in its row as West's 260 in the next one.
+    assert.deepEqual(
+      west.map(d => d.x),
+      east.map(d => d.x),
+    );
+    assert.equal(east[3]!.y + 36, west[1]!.y);
+    assert.equal((svg.match(/<line [^>]*stroke-linecap="round" pointer-events="none"/g) ?? []).length, 6);
+    assert.match(svg, />Trend</);
+    assert.match(svg, />Now</);
+    // Rows with a sparkline are 36 high, one without 27.
+    assert.equal(height - renderVisual(sparkTable([amountCell])).height, 2 * (36 - 27));
+    assert.match(renderVisual(sparkTable([trend({ title: undefined, marks: [{ type: 'line', y: 'amount', title: 'Hours' }] })])).svg, />Hours</);
+    assert.match(renderVisual(setVisualText(sparkTable([amountCell, trend()]), 'cell-1', 'Four weeks')).svg, />Four weeks</);
+  });
+
+  it('draws a dot for every value where there is room, else one at the end of the series', () => {
+    const days = Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10));
+    const sources = { latest: { kind: 'data', data: [latest[0]!] }, long: { kind: 'data', data: days.map((week, i) => ({ team: 'East', week, amount: i % 7 })) } };
+    const drawn = dots(renderVisual(sparkTable([trend({ axes: { x: [{ type: 'time', column: 'week' }], y: [{ free: true }] } })], {}, sources)).svg);
+    // Every value is still a part to point at.
+    assert.equal(drawn.length, 60);
+    assert.deepEqual(
+      drawn.flatMap((d, i) => (d.shown ? [i] : [])),
+      [59],
+    );
+    assert.ok(dots(renderVisual(sparkTable([trend()])).svg).every(d => d.shown));
+  });
+
+  it('leaves a gap for a missing week, keeps a level series in the middle and draws bars from zero', () => {
+    const gappy = [...long.filter(r => !(r.team === 'East' && r.week === weeks[1])), ...weeks.map(week => ({ team: 'Flat', week, amount: 5 }))];
+    const sources = { latest: { kind: 'data', data: [...latest, { team: 'Flat', amount: 5, change: 0 }] }, long: { kind: 'data', data: gappy } };
+    const { svg } = renderVisual(sparkTable([trend()], {}, sources));
+    // East has one segment (May 18 to 25), West and Flat three each.
+    assert.equal((svg.match(/stroke-linecap="round"/g) ?? []).length, 1 + 3 + 3);
+    const flat = dots(svg).filter(d => d.said.startsWith('Flat'));
+    const rowTop = 28 + 2 * 36;
+    assert.ok(flat.every(d => d.y === rowTop + 18), JSON.stringify(flat));
+    const bars = renderVisual(sparkTable([trend({ marks: [{ type: 'bar', y: 'amount' }] })])).svg;
+    const boxes = [...bars.matchAll(/<rect x="[^"]+" y="([^"]+)" width="[^"]+" height="([^"]+)" fill="#2867be" data-source="long"/g)].map(m => [Number(m[1]), Number(m[2])]);
+    assert.equal(boxes.length, 8);
+    // Every bar of a row stands on the same floor, 29 down the row of 36.
+    for (const [i, [top, tall]] of boxes.entries()) assert.equal(Number((top! + tall!).toFixed(2)), 28 + Math.floor(i / 4) * 36 + 29);
+  });
+
+  it('gives a level of a chart cell to every row, or to the row its columns name', () => {
+    const goal = { kind: 'rule', axis: 'y', source: 'goal', value: 'amount', labels: [{ kind: 'text', text: 'Goal' }] };
+    const said = (data: VisualRow[]) =>
+      [...renderVisual(sparkTable([trend({ annotations: [goal] })], {}, { ...cellSources, goal: { kind: 'data', data } })).svg.matchAll(/<line [^>]*aria-label="([^"]+)" stroke-dasharray="3 2"/g)].map(m => m[1]);
+    assert.deepEqual(said([{ amount: 11 }]), ['East, Goal: 11', 'West, Goal: 11']);
+    assert.deepEqual(said([{ team: 'West', amount: 220 }]), ['West, Goal: 220']);
+    assert.throws(() => said(Array(9).fill({ amount: 1 })), /eight rows/);
+  });
+
+  it('names two series of a sparkline in a legend, in one colour each across the cells', () => {
+    const both = [{ type: 'line', y: 'amount', title: 'Hours' }, { type: 'point', y: 'amount', title: 'Again' }];
+    const { svg } = renderVisual(sparkTable([trend({ marks: both }), trend({ title: 'More', marks: [...both].reverse() })]));
+    assert.deepEqual(
+      legend(svg).map(e => e.text),
+      ['Hours', 'Again'],
+    );
+    const fills = (name: string) => new Set(dots(svg).filter(d => d.said.includes(`${name} `)).map(d => d.fill));
+    assert.deepEqual([...fills('Hours')], ['#2867be']);
+    assert.deepEqual([...fills('Again')], ['#427c72']);
+    // One series needs no legend: its column header names it.
+    assert.deepEqual(legend(renderVisual(sparkTable([trend()])).svg), []);
+  });
+
+  it('reads a column or a big number of a table cell from another source', () => {
+    const extra = { ...cellSources, plan: { kind: 'data', data: [{ team: 'West', seats: 40 }] } };
+    const column = renderVisual(sparkTable([{ kind: 'column', column: 'seats', source: 'plan' }], {}, extra)).svg;
+    assert.match(column, />40<\/text>/);
+    assert.match(column, /data-source="plan" data-column="seats" data-row="0"/);
+    const big = {
+      kind: 'stat',
+      column: 'amount',
+      title: 'Hours',
+      labels: [{ kind: 'text', text: 'this week' }],
+      deltas: [{ column: 'change', format: { kind: 'number', spec: '.0%' }, labels: [{ kind: 'text', text: 'on last' }] }],
+    };
+    const { svg, height } = renderVisual(sparkTable([big]));
+    assert.match(svg, /font-size="17" fill="#23272d" data-source="latest" data-column="amount" data-row="0" font-weight="600">14</);
+    assert.match(svg, />this week</);
+    assert.match(svg, /fill="#137455"[^>]*>\+50% on last</);
+    assert.match(svg, /fill="#b43a39"[^>]*>-9% on last</);
+    // Two lines of small print make each row 30 higher.
+    assert.equal(height - renderVisual(sparkTable([amountCell])).height, 2 * 30);
+    assert.throws(() => renderVisual(sparkTable([{ kind: 'column', column: 'seats', source: 'plan' }], {}, { ...cellSources, plan: { kind: 'data', data: [{ team: 'North', seats: 1 }] } })), /No row of plan/);
+    assert.throws(() => renderVisual(sparkTable([{ kind: 'column', column: 'amount', source: 'long' }])), /one row for each table position/);
+    assert.throws(() => renderVisual(sparkTable([{ kind: 'column', column: 'amount', source: 'gone' }])), /Name the source of a table cell/);
+  });
+
+  it('refuses what a table cell has no room for', () => {
+    const refused = (cells: object[], why: RegExp, changes: object = {}) => assert.throws(() => renderVisual(sparkTable(cells, changes)), why);
+    refused([trend(), trend(), trend()], /at most two chart cells/);
+    refused([trend()], /columns has no room for a chart cell/, { columns: [{ by: 'team' }] });
+    refused([trend({ wrap: 2 })], /Unknown table chart cell field wrap/);
+    refused([trend({ columns: [{ by: 'team' }] })], /Unknown table chart cell field columns/);
+    refused([trend({ orient: 'horizontal' })], /Unknown table chart cell field orient/);
+    refused([trend({ marks: [{ type: 'point', y: 'amount', size: 'amount' }] })], /without size or labels/);
+    refused([trend({ marks: [{ type: 'tile', y: 'team', shade: 'amount' }] })], /lines, bars, areas and points/);
+    refused([trend({ marks: [{ type: 'line', y: 'amount', labels: [{ kind: 'column', column: 'amount' }] }] })], /without size or labels/);
+    refused([trend({ axes: { x: [x] } })], /free: true/);
+    refused([trend({ axes: { x: [x], y: [{ min: 0 }] } })], /free: true/);
+    refused([trend({ axes: { x: [{ ...x, title: 'Week' }], y: [{ free: true }] } })], /no x axis/);
+    refused([trend({ source: 'latest', marks: [{ type: 'line', y: 'amount' }], axes: { x: [{ type: 'band', column: 'week' }], y: [{ free: true }] } })], /Missing week/);
+    // A longer source without the rows' columns, or with other values, has nothing to draw in any row.
+    assert.throws(() => renderVisual(sparkTable([trend()], {}, { ...cellSources, long: { kind: 'data', data: [{ week: weeks[0]!, amount: 1 }] } })), /Missing team/);
+    assert.throws(() => renderVisual(sparkTable([trend()], {}, { ...cellSources, long: { kind: 'data', data: [{ team: 'North', week: weeks[0]!, amount: 1 }] } })), /No row of long/);
+  });
+
   it('keeps label changes separate from data and refuses unknown ids', () => {
     const input = graph([{ ...bar, title: 'Count' }]);
     const renamed = setVisualText(input, 'mark-0', 'Views');
