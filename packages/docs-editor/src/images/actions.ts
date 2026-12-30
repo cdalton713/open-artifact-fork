@@ -11,7 +11,7 @@ import { selectedMedia } from '../editor/commands.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { cropOf, mediaSrc } from '../editor/node-views.ts';
 import { schema } from '../editor/schema.ts';
-import { ALT_MAX, type CropRect, FULL_CROP, type ImageSize, cleanAlt, imageFileName, pixelDims, sameCrop, showsVideo, sizeLabel, storedCrop, storedDims, widthAfterCrop } from './geometry.ts';
+import { ALT_MAX, type CropRect, FULL_CROP, type ImageSize, cleanAlt, imageFileName, pixelDims, sameCrop, showsVideo, sizeLabel, storedCrop, storedDims, videoFileName, widthAfterCrop } from './geometry.ts';
 import { type ImageTarget, getImages, setImages } from './store.ts';
 import { upload } from './upload.ts';
 import { suggestingNow } from '../suggest/mode.ts';
@@ -356,8 +356,27 @@ export function closePictureView(failed = false): void {
 
 /* -------------------------------- download -------------------------------- */
 
-const DOWNLOAD_FAILED = uiText('Couldn’t download the image. Try again.');
-/** How long a picture may take before the page says it is working on it. */
+/** What a download says of itself, from the wait to the saved file. */
+interface DownloadWords {
+  preparing: string;
+  ready: string;
+  done: string;
+  failed: string;
+}
+
+const IMAGE_DOWNLOAD: DownloadWords = {
+  preparing: uiText('Preparing your image…'),
+  ready: uiText('Image ready'),
+  done: uiText('Image downloaded'),
+  failed: uiText('Couldn’t download the image. Try again.'),
+};
+const VIDEO_DOWNLOAD: DownloadWords = {
+  preparing: uiText('Preparing your video…'),
+  ready: uiText('Video ready'),
+  done: uiText('Video downloaded'),
+  failed: uiText('Couldn’t download the video. Try again.'),
+};
+/** How long a file may take before the page says it is working on it. */
 const PREPARING_AFTER_MS = 600;
 let preparing = false;
 let shown: string | null = null;
@@ -389,7 +408,7 @@ export async function downloadImage(target: ImageTarget, tabName: string | undef
   const found = findTarget(target);
   const src = found ? mediaSrc(found.node.attrs) : null;
   if (!found || !src) {
-    showDownloadToast({ title: DOWNLOAD_FAILED, type: 'error' });
+    showDownloadToast({ title: IMAGE_DOWNLOAD.failed, type: 'error' });
     return;
   }
   const crop = cropOf(found.node.attrs.crop);
@@ -399,17 +418,38 @@ export async function downloadImage(target: ImageTarget, tabName: string | undef
   }, save);
 }
 
+/** Offers the uploaded video as the file it is, as {@link offerImageDownload} offers a picture. */
+export async function downloadVideo(target: ImageTarget, tabName: string | undefined, save: (name: string, data: Blob) => Promise<void>): Promise<void> {
+  const found = findTarget(target);
+  const src = found ? mediaSrc(found.node.attrs) : null;
+  if (!found || !src) {
+    showDownloadToast({ title: VIDEO_DOWNLOAD.failed, type: 'error' });
+    return;
+  }
+  const name = videoFileName(found.node.attrs.name, tabName, found.node.attrs.mime);
+  await offerDownload(VIDEO_DOWNLOAD, async () => {
+    const response = await fetch(src);
+    // A refusal has a body too, and it is not the video.
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return { name, blob: await response.blob() };
+  }, save);
+}
+
 /**
  * Makes a picture into a file with `make`, then offers it in an "Image ready" toast: the file is saved only when its
  * Download button is pressed. `save` keeps the file (the host's downloads, else the browser's).
  */
-export async function offerImageDownload(make: () => Promise<{ name: string; blob: Blob }>, save: (name: string, data: Blob) => Promise<void>): Promise<void> {
+export function offerImageDownload(make: () => Promise<{ name: string; blob: Blob }>, save: (name: string, data: Blob) => Promise<void>): Promise<void> {
+  return offerDownload(IMAGE_DOWNLOAD, make, save);
+}
+
+async function offerDownload(words: DownloadWords, make: () => Promise<{ name: string; blob: Blob }>, save: (name: string, data: Blob) => Promise<void>): Promise<void> {
   if (preparing) {
-    showDownloadToast({ title: DOWNLOAD_FAILED, type: 'error' });
+    showDownloadToast({ title: words.failed, type: 'error' });
     return;
   }
   preparing = true;
-  const waiting = setTimeout(() => showDownloadToast({ title: uiText('Preparing your image…'), timeout: 0 }), PREPARING_AFTER_MS);
+  const waiting = setTimeout(() => showDownloadToast({ title: words.preparing, timeout: 0 }), PREPARING_AFTER_MS);
   try {
     const file = await make();
     clearTimeout(waiting);
@@ -420,14 +460,14 @@ export async function offerImageDownload(make: () => Promise<{ name: string; blo
       taken = true;
       if (shown) toast.close(shown);
       save(name, file.blob).then(
-        () => showDownloadToast({ title: uiText('Image downloaded'), type: 'success' }),
-        () => showDownloadToast({ title: DOWNLOAD_FAILED, type: 'error' }),
+        () => showDownloadToast({ title: words.done, type: 'success' }),
+        () => showDownloadToast({ title: words.failed, type: 'error' }),
       );
     };
-    showDownloadToast({ title: uiText('Image ready'), description: name, actionProps: { children: uiText('Download'), onClick: take } });
+    showDownloadToast({ title: words.ready, description: name, actionProps: { children: uiText('Download'), onClick: take } });
   } catch {
     clearTimeout(waiting);
-    showDownloadToast({ title: DOWNLOAD_FAILED, type: 'error' });
+    showDownloadToast({ title: words.failed, type: 'error' });
   } finally {
     preparing = false;
   }

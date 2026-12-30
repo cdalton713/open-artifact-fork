@@ -4675,6 +4675,20 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       // The bar names the video's own actions and leaves out what only a picture has.
       await clickInEditor(page, `document.querySelector('.doc-media video')`);
       assert.ok(await page.waitFor(`!!document.querySelector('[data-image-bar] button[aria-label="Replace video"]') && !document.querySelector('[data-image-bar] button[aria-label="Crop image"]')`, 5000), 'the bar does not fit a video');
+      // More → Download video offers the file, and its Download saves the very bytes that were pasted, under their file's name.
+      const downloads = path.join(ctx.home, 'Downloads');
+      const clips = () => (fs.existsSync(downloads) ? fs.readdirSync(downloads) : []).filter(file => /^clip.*\.mp4$/.test(file));
+      const rows = `[...document.querySelectorAll('[role="menuitem"]')]`;
+      await clickInEditor(page, `document.querySelector('[data-image-bar] button[aria-label="More actions"]')`);
+      assert.ok(await page.waitFor(`${rows}.some(item => item.textContent.trim() === 'Download video')`, 5000), 'the video’s menu has no Download video');
+      assert.equal(await inEditor(page, `${rows}.some(item => ['Download image', 'Copy image'].includes(item.textContent.trim())) || null`), null, 'the video’s menu has a picture’s rows');
+      await clickInEditor(page, `${rows}.find(item => item.textContent.trim() === 'Download video')`);
+      assert.ok(await page.waitFor(`document.body.textContent.includes('Video ready') && document.body.textContent.includes('clip.mp4')`, 8000), 'no Video ready notice');
+      assert.deepEqual(clips(), [], 'the video was saved before Download was pressed');
+      await clickInEditor(page, `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Download')`);
+      assert.ok(await until(() => clips().length === 1, 10000), `no video in ${downloads}`);
+      assert.ok(await page.waitFor(`document.body.textContent.includes('Video downloaded')`, 5000), 'the page does not say that the video was downloaded');
+      assert.equal(fs.readFileSync(path.join(downloads, clips()[0])).toString('base64'), video, 'the saved video is not the one pasted');
       await page.close?.();
       const again = await browser.load(url, { ready: textIn('The clip goes here.'), ignore: [/\/favicon\.ico$/] });
       assert.ok(await again.waitFor(`document.querySelector('.doc-media video')?.videoWidth === 320`, 15000), 'the video is not a video after a reload');
@@ -4746,6 +4760,17 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
       assert.ok(await page.waitFor(`${videos}.length === 2`, 5000), 'the pasted link did not become a video');
       await page.press('z', process.platform === 'darwin' ? { meta: true, commands: ['undo'] } : { ctrl: true });
       assert.ok(await page.waitFor(`${videos}.length === 1 && !!document.querySelector('.doc-text a[href="https://www.youtube.com/watch?v=aqz-KE-bpKQ"]')`, 5000), 'Undo did not bring the link back');
+
+      // Its file is YouTube's: the menu opens it there and offers no download.
+      // Pressed above its Play button, it is selected; its bar shows above it, so it is brought into view first.
+      await inEditor(page, `${videos}[0]?.closest('.doc-media').scrollIntoView({ block: 'center' }) ?? true`);
+      const [x, y] = await pointInEditor(page, `${videos}[0].closest('.doc-media')`);
+      await page.click(x, y - 80);
+      await clickInEditor(page, `document.querySelector('[data-image-bar] button[aria-label="More actions"]')`);
+      const rows = `[...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent.trim())`;
+      assert.ok(await page.waitFor(`${rows}.includes('Open on YouTube')`, 5000), 'the YouTube video’s menu did not open');
+      assert.equal(await inEditor(page, `${rows}.some(name => name.startsWith('Download')) || null`), null, 'a YouTube video offers a download');
+      await page.press('Escape');
 
       // Nothing of the player is loaded until Play, and then only from the address that keeps no cookies.
       assert.equal(await inEditor(page, `document.querySelector('.doc-text')?.querySelectorAll('iframe').length`), 0);

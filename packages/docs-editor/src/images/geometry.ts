@@ -337,8 +337,20 @@ export function placeholderBox(dims: { w: number; h: number } | null, room: numb
   return { w: Math.round(w), h: Math.max(24, Math.round((w * source.h) / source.w)) };
 }
 
+/** Words as the start of a file name: without the characters a file name can't have. */
+const fileBase = (words: string | undefined): string => (words ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+
 /** A downloaded picture's file name: after its tab. */
 export function imageFileName(tabName: string | undefined, ext: 'png' | 'jpg'): string {
-  const base = (tabName ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const base = fileBase(tabName);
   return `${base ? uiFormat`${base} image` : uiText('image')}.${ext}`;
+}
+
+/** A downloaded video's file name: the name it was uploaded with, else after its tab; with the ending of its stored type. */
+export function videoFileName(name: unknown, tabName: string | undefined, mime: unknown): string {
+  const ext = typeof mime === 'string' && /^video\/webm\b/i.test(mime.trim()) ? 'webm' : 'mp4';
+  const own = typeof name === 'string' ? fileBase(name).replace(/\.(?:mp4|m4v|webm)$/i, '') : '';
+  if (own) return `${own}.${ext}`;
+  const base = fileBase(tabName);
+  return `${base ? uiFormat`${base} video` : uiText('video')}.${ext}`;
 }

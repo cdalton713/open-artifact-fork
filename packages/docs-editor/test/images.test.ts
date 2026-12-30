@@ -264,12 +264,18 @@ describe('a picture’s size and crop in the doc', () => {
   });
 });
 
-describe('downloading a picture', () => {
-  it('names the file after its tab', async () => {
-  const { imageFileName } = await import('../src/images/geometry.ts');
+describe('downloading a picture or a video', () => {
+  it('names a picture after its tab, and a video after its own file or else its tab', async () => {
+  const { imageFileName, videoFileName } = await import('../src/images/geometry.ts');
   assert.equal(imageFileName('Launch plan', 'png'), 'Launch plan image.png');
   assert.equal(imageFileName('Q3: notes/draft', 'jpg'), 'Q3 notes draft image.jpg');
   assert.equal(imageFileName(undefined, 'png'), 'image.png');
   assert.equal(imageFileName('  ', 'png'), 'image.png');
+  assert.equal(videoFileName('clip.MP4', 'Launch plan', 'video/mp4'), 'clip.mp4');
+  assert.equal(videoFileName('demo v1.2', 'Launch plan', 'Video/WebM; codecs=vp9'), 'demo v1.2.webm');
+  assert.equal(videoFileName('Q3/demo: final.webm', 'Launch plan', 'video/webm'), 'Q3 demo final.webm');
+  assert.equal(videoFileName(null, 'Q3: notes/draft', 'video/webm'), 'Q3 notes draft video.webm');
+  assert.equal(videoFileName('.mp4', 'Launch plan', 'video/mp4'), 'Launch plan video.mp4');
+  assert.equal(videoFileName(null, undefined, 'video/mp4'), 'video.mp4');
 });
 });

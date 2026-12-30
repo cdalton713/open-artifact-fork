@@ -499,6 +499,10 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - An agent's `update` writes `[the bad one](javascript:…)` and `[the good one](https://example.com/a)`; the stored doc keeps both addresses (`read --markdown`). The editor draws the first as an `<a>` with no `href` and the second with its address, and no link on the page starts with `javascript`. Before the fix for PR #36, the editor and its read-only views (a version, a deleted tab) drew any stored address as the link's `href`.
 
+**Docs: downloading a video** (`docs.test.mjs`, the "a pasted MP4 plays in the page" and "a YouTube video goes in by its link" cases, Chrome only)
+
+- An uploaded video's More menu has Download video, and neither Download image nor Copy image. It says "Video ready" with the file's name and saves nothing until Download is pressed; then `clip.mp4` in the computer's Downloads holds the very bytes that were pasted. A YouTube video's menu has Open on YouTube and no download.
+
 **Docs: Ask Agent's words and line** (`docs.test.mjs`, the first case of the "Ask Agent as a comment on an agent chip" group, Chrome only)
 
 - With `wait` running, `@` → Ask Agent at the end of "The ferry leaves at nine." puts the agent chip in, and "Say when the last ferry leaves" plus Enter posts the `@Agent` thread on it. The request in `_agent/taken` has `userText` "Say when the last ferry leaves", its `text` starts with those words and then "(The person wrote this in the comment thread on "@Agent" …", and its `selectionSnapshot` is `{kind: 'line', label: 'The ferry leaves at nine.', count: 1, items: [{id: <the line's block>, kind: 'block'}], text: …}`: the line without the chip, and no `where` in a one-tab doc.
