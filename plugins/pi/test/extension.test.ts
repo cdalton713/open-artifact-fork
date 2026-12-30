@@ -77,7 +77,8 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
   const cwd = mkdtempSync(join(tmpdir(), 'oa-pi-cwd-'));
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
   const pi = fakePi(cwd);
-  openArtifacts({ home: daemon.home, runtime: null })(pi.api);
+  // With the tools from the start; on-demand.test.ts has the default.
+  openArtifacts({ home: daemon.home, runtime: null, loading: 'always' })(pi.api);
   cleanup.push(() => pi.emit('session_shutdown', { reason: 'quit' }));
   beforeStart?.(daemon);
   await pi.emit('session_start', { reason: 'startup' });
@@ -103,7 +104,7 @@ describe('pi-open-artifacts', () => {
 
   it('registers the three tools with the daemon’s schemas, and the command, before any daemon', () => {
     const pi = fakePi(tmpdir());
-    openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-pi-home-')), runtime: null })(pi.api);
+    openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-pi-home-')), runtime: null, loading: 'always' })(pi.api);
     assert.deepEqual([...pi.tools.keys()], TOOL_DEFINITIONS.map((d) => d.name));
     for (const definition of TOOL_DEFINITIONS) assert.deepEqual(pi.tools.get(definition.name)!.parameters, definition.inputSchema);
     assert.ok(pi.commands.has('open-artifacts'));
@@ -113,7 +114,7 @@ describe('pi-open-artifacts', () => {
     const home = mkdtempSync(join(tmpdir(), 'oa-pi-home-'));
     cleanup.push(() => rmSync(home, { recursive: true, force: true }));
     const pi = fakePi(tmpdir());
-    openArtifacts({ home, runtime: null })(pi.api);
+    openArtifacts({ home, runtime: null, loading: 'always' })(pi.api);
     await pi.emit('session_start', { reason: 'startup' });
     await new Promise((done) => setTimeout(done, 100));
     assert.equal(existsSync(join(home, 'daemon.json')), false);
@@ -273,7 +274,7 @@ describe('pi-open-artifacts', () => {
     cleanup.push(() => daemon.close());
     const lines: string[] = [];
     const pi = fakePi(tmpdir());
-    openArtifacts({ home: daemon.home, runtime: null, log: (line) => lines.push(line) })(pi.api);
+    openArtifacts({ home: daemon.home, runtime: null, loading: 'always', log: (line) => lines.push(line) })(pi.api);
     await pi.emit('session_start', { reason: 'startup' });
     await daemon.waitFor('session.attach');
     await pi.emit('agent_settled');

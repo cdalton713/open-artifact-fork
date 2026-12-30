@@ -4,6 +4,8 @@
  * - The Artifact, ArtifactData and ArtifactComments tools, registered as Pi tools with the daemon's own schemas. A call
  *   names its session (`caller`), so the artifacts it makes belong to this Pi session. A daemon error fails the call
  *   (Pi shows it as an error), with the whole answer as its text; Esc cancels the wait.
+ * - On demand, unless `loading` or `OPEN_ARTIFACTS_LOADING` says `always`: a session starts with a short text and one
+ *   small tool, `open_artifacts`, and gets those three when it first needs them (`src/on-demand.ts`).
  * - Comments and edit requests from artifact pages wake this session: the owner's words become a user message, which
  *   starts a turn when Pi is idle and is steered into the running turn otherwise; a collaborator's or the system's
  *   become a custom message the model reads (never a user message), the same way. What waited in the session's inbox
@@ -21,8 +23,9 @@
  */
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { adoptLegacyEnv, createHarness, installSkill, openArtifactsHome, pluginOff, readDaemon, renderSkill, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, sessionPrompt, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
+import { adoptLegacyEnv, createHarness, installSkill, openArtifactsHome, pluginOff, readDaemon, renderSkill, toolLoading, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
+import { AGENT_PROMPT, needsArtifactTools, sessionPrompt, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type ToolLoading, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
+import { onDemand } from './on-demand.ts';
 import type { PiCompletion, PiContext, PiExtensionAPI, PiTextContent, PiToolResult } from './pi.ts';
 import { hostRuntime } from './runtime.ts';
 import { piSample } from './sample.ts';
@@ -64,6 +67,8 @@ export interface OpenArtifactsPiOptions {
   runtime?: { dir: string; version: string } | null;
   /** Where the skill is written (default `<home>/skills/pi`). */
   skillsDir?: string;
+  /** When a session gets the artifact tools (default `OPEN_ARTIFACTS_LOADING`, else `on-demand`). */
+  loading?: ToolLoading;
   /** Diagnostic log (default: stderr when `PI_OPEN_ARTIFACTS_DEBUG` is set). */
   log?: (line: string) => void;
 }
@@ -144,6 +149,9 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
   let prompt: string = AGENT_PROMPT;
   let commands: CommandEntry[] = [];
   let registered = '';
+  const loading = toolLoading(options.loading, { warn: (message) => log(`open-artifacts: ${message}`) });
+  /** The session's tools until it needs them all; null when it has them from its start. */
+  const later = loading === 'on-demand' ? onDemand(pi, { prompt: () => prompt }) : null;
 
   // ---- tools ----
 
@@ -169,9 +177,11 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
         label: definition.name,
         description: definition.description,
         parameters: definition.inputSchema,
+        ...(later ? { defaultActive: false } : {}),
         execute: (_id, params, signal, _onUpdate, c) => runTool(definition.name, params ?? {}, signal, c),
       });
     }
+    later?.registered(definitions.map((d) => d.name));
   };
   registerTools(TOOL_DEFINITIONS);
 
@@ -181,6 +191,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
     if (closed || !ctx) return 'failed';
     if (params.session ? params.session !== session.session : params.workspace && params.workspace !== session.workspace) return 'failed';
     const idle = ctx.isIdle();
+    later?.give();
     if (params.source?.from?.kind === 'owner') {
       // The person's own words: a user message, as if typed.
       if (idle) pi.sendUserMessage(params.text);
@@ -276,6 +287,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
   pi.on('session_start', (_event, c) => {
     ctx = c;
     session = callerOf(c);
+    later?.started();
     // Only a daemon that already runs: the session takes the comments made while it was away, and new ones.
     void readDaemon(options.home)
       .then((state) => (state && !closed ? connect() : null))
@@ -303,13 +315,17 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
     return { skillPaths: [skillsDir] };
   });
 
-  pi.on('before_agent_start', (event) => {
+  pi.on('input', (event) => {
+    if (later && needsArtifactTools(event.text)) later.give();
+  });
+
+  pi.on('before_agent_start', (event, c) => {
     const options = event.systemPromptOptions;
     if (!options) return;
     options.sections ??= {};
     // A run may leave some of the tools out (`--tools`, `--exclude-tools`, another extension).
     const selected = options.selectedTools;
-    const text = selected ? sessionPrompt(prompt, (name) => selected.includes(name)) : prompt;
+    const text = selected ? (later?.shortPrompt(selected, c) ?? sessionPrompt(prompt, (name) => selected.includes(name))) : prompt;
     if (text) options.sections[PROMPT_SECTION] = promptSection(text);
     else delete options.sections[PROMPT_SECTION];
   });
@@ -332,10 +348,15 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
   pi.on('agent_settled', () => status('idle'));
 
   pi.on('tool_result', (event, c) => {
-    if (event.isError || (event.toolName !== 'write' && event.toolName !== 'edit')) return;
+    if (event.isError || !['write', 'edit', 'read'].includes(event.toolName)) return;
     const path = event.input?.path;
     if (typeof path !== 'string' || !path) return;
     const paths = [absolutePath(path, c.cwd)];
+    if (event.toolName === 'read') {
+      // The model took up the skill by itself: it sends it to the tools.
+      if (paths[0]!.startsWith(join(resolve(skillsDir), COMMAND))) later?.give();
+      return;
+    }
     const caller = callerOf(c);
     onceConnected('wrote', (h) => h.wrote(paths, caller));
   });
@@ -351,6 +372,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
     },
     handler: (args, c) => {
       const text = `/skill:${COMMAND}${args.trim() ? ` ${args.trim()}` : ''}`;
+      later?.give();
       if (c.isIdle()) pi.sendUserMessage(text, { expandPromptTemplates: true });
       else pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: 'followUp' });
     },

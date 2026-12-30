@@ -17,10 +17,19 @@ export interface PiToolResult<Details = unknown> {
   details: Details;
 }
 
+/** One entry of a session's history (the fields this package reads). */
+export interface PiSessionEntry {
+  /** `message`, `compaction`, … */
+  type: string;
+  message?: { role: string; toolName?: string; isError?: boolean; details?: unknown };
+}
+
 /** A session, as `ctx.sessionManager` reads it. */
 export interface PiSessionManager {
   getSessionId(): string;
   getSessionName?(): string | undefined;
+  /** The history the session goes on from, the first entry first. */
+  getBranch?(): PiSessionEntry[];
 }
 
 /** The context every handler gets. Stale once its session is replaced (`/new`, `/resume`, `/fork`, `/reload`). */
@@ -162,6 +171,8 @@ export interface PiTool {
   description: string;
   /** JSON Schema of the arguments. */
   parameters: unknown;
+  /** `false`: registered but not given to the model until `setActiveTools`, `--tools` or a resumed session names it. */
+  defaultActive?: boolean;
   execute(
     toolCallId: string,
     params: Record<string, unknown>,
@@ -213,6 +224,11 @@ export interface PiBeforeAgentStartEvent {
   };
 }
 
+/** What the person typed, or an extension sent for them, before skills and prompt templates are expanded in it. */
+export interface PiInputEvent {
+  text: string;
+}
+
 export interface PiToolResultEvent {
   toolName: string;
   input: Record<string, unknown>;
@@ -233,11 +249,16 @@ export interface PiResources {
 /** The `pi` object an extension's default export is called with. */
 export interface PiExtensionAPI {
   registerTool(tool: PiTool): void;
+  /** The names of the tools the model has now, of every tool registered, and the set to give it from its next request. */
+  getActiveTools(): string[];
+  getAllTools(): Array<{ name: string }>;
+  setActiveTools(names: string[]): void;
   registerCommand(name: string, command: PiCommand): void;
   sendMessage(message: PiCustomMessage, options?: { triggerTurn?: boolean; deliverAs?: PiDelivery }): void;
   sendUserMessage(content: string, options?: { deliverAs?: 'steer' | 'followUp'; expandPromptTemplates?: boolean }): void;
   on(event: 'session_start', handler: (event: PiSessionStartEvent, ctx: PiContext) => unknown): void;
   on(event: 'session_shutdown', handler: (event: PiSessionShutdownEvent, ctx: PiContext) => unknown): void;
+  on(event: 'input', handler: (event: PiInputEvent, ctx: PiContext) => unknown): void;
   on(event: 'before_agent_start', handler: (event: PiBeforeAgentStartEvent, ctx: PiContext) => unknown): void;
   on(event: 'agent_start' | 'agent_settled', handler: (event: unknown, ctx: PiContext) => unknown): void;
   on(event: 'tool_result', handler: (event: PiToolResultEvent, ctx: PiContext) => unknown): void;

@@ -193,10 +193,28 @@ export interface OpenCodeSystemPart {
   text: string;
 }
 
+/** One part of a request's message (the fields this package reads). */
+export interface OpenCodeMessagePart {
+  /** `text`, `tool-call`, `tool-result`, … */
+  type: string;
+  text?: string;
+  /** The tool of a `tool-call` or a `tool-result`. */
+  name?: string;
+  input?: unknown;
+}
+
+/** One message of a request. */
+export interface OpenCodeMessage {
+  role: string;
+  content: string | readonly OpenCodeMessagePart[];
+}
+
 /** `session.hook('context')`: the agent loop's request, before it is sent. Runs in the session's location only. */
 export interface OpenCodeSessionContext {
   readonly sessionID: string;
   system: OpenCodeSystemPart[];
+  /** The conversation the request carries: after a compaction, its summary and what came later. */
+  readonly messages?: readonly OpenCodeMessage[];
   /** The tools of the request, by name: those the agent's permissions deny are not in it. */
   tools?: Record<string, unknown>;
 }

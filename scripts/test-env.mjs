@@ -44,6 +44,9 @@ process.env.OPEN_ARTIFACTS_RELEASE_NOTES ??= 'off';
 // Set, not defaulted: a test of them takes this out and names a server of its own (OPEN_ARTIFACTS_STATISTICS_ENDPOINT).
 process.env.OPEN_ARTIFACTS_STATISTICS = 'off';
 
+// `OPEN_ARTIFACTS_LOADING`: when agent apps' sessions get the artifact tools. A test starts from each plugin's default.
+delete process.env.OPEN_ARTIFACTS_LOADING;
+
 if (!process.env.OPEN_ARTIFACTS_HOME_WORKSPACE) {
   const dir = mkdtempSync(join(tmpdir(), 'open-artifacts-home-workspace-'));
   process.env.OPEN_ARTIFACTS_HOME_WORKSPACE = dir;

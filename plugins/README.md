@@ -825,6 +825,36 @@ passes on). `pluginOff` in the kit reads it.
 
 A new plugin with code of its own checks `pluginOff()` before it registers anything.
 
+### When a session gets the tools
+
+The three tools and the always-on prompt are about 28,000 characters in every request of a session, whether it makes an
+artifact or not. A plugin that gives the model the tools itself can wait: the session starts with about 2,400, a short
+text (`onDemandPrompt`) and one small tool, `open_artifacts`, and gets the three tools with their instructions when it
+first needs them.
+
+| Plugin | Default | Its own setting |
+| --- | --- | --- |
+| `pi/`, `omp/` | `on-demand` | `openArtifacts({ loading })` in an extension of your own |
+| `opencode/` | `on-demand` | the plugin option `loading` |
+| `dsh/` | `always` | `loading` in the plugin's configuration |
+
+`OPEN_ARTIFACTS_LOADING` (`always` or `on-demand`) in the environment the app is started with sets it for all of them,
+where the plugin's own setting does not. `toolLoading` in the kit reads both. The rules they share are in
+`packages/protocol/src/on-demand.ts`:
+
+- `/open-artifacts`, an `open-artifacts://` address, and a comment or a request from a page have the tools in their own
+  request. The model asks for them with `open_artifacts`.
+- Once a session has them it keeps them, also when it is resumed or forked.
+- A session that may not use the artifact tools gets neither the short text nor `open_artifacts`.
+
+It costs one more request when the model asks by itself. When the tools come after a session's first message, a model that
+takes no new tools in the middle of a session reads what it had cached of it again, once. How often a model makes the
+call when it should, next to having the tools all along, has not been measured.
+
+The other plugins give the tools over MCP, or a skill alone, and the app decides what of them the model reads. An MCP
+server can say that its list of tools changed, but several of these apps do not read the list again in a running
+session, which would leave the model with the small tool alone. So `open-artifacts mcp` always lists all of its tools.
+
 ## What was checked
 
 | | |

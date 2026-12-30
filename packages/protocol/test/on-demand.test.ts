@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { AGENT_PROMPT, ENTRY_TOOL, ENTRY_TOOL_DEFINITION, entryToolAnswer, needsArtifactTools, onDemandPrompt } from '../src/index.ts';
+
+describe('the tools on demand', () => {
+  it('knows the words that cannot be answered without the tools', () => {
+    for (const text of ['/open-artifacts slides about Q3', '/open-artifacts', 'Please use\n/open-artifacts docs', '/skill:open-artifacts slides', 'Take over open-artifacts://artifact/a1', '(open-artifacts://type/slides)']) {
+      assert.equal(needsArtifactTools(text), true, text);
+    }
+    for (const text of ['', 'What is 2 + 2?', 'see packages/open-artifacts/README.md', '/open-artifacts-old', '/open-artifacts_x', 'https://github.com/openartifactsai/open-artifacts', 'make a deck']) {
+      assert.equal(needsArtifactTools(text), false, text);
+    }
+  });
+
+  it('answers the entry tool with what the session has now, and the instructions where they cannot come another way', () => {
+    assert.match(entryToolAnswer(['Artifact', 'ArtifactData']), /now \(Artifact, ArtifactData\), and their instructions\. Go on with the request\.$/);
+    assert.ok(entryToolAnswer(['Artifact'], AGENT_PROMPT).endsWith(`\n\n${AGENT_PROMPT}`));
+    assert.match(entryToolAnswer(['Artifact'], 'given'), /given earlier in this conversation/);
+    // Never the text about tools the session may not use.
+    assert.equal(entryToolAnswer([], AGENT_PROMPT), 'This session may not use the Open Artifacts tools.');
+  });
+
+  it('is small beside what it stands for, and the text names the tool', () => {
+    const short = onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL);
+    assert.ok(short.includes(ENTRY_TOOL));
+    assert.ok(short.length + JSON.stringify(ENTRY_TOOL_DEFINITION).length < AGENT_PROMPT.length / 2);
+  });
+});

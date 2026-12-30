@@ -21,6 +21,7 @@ import {
   type SessionModelChoice,
   type SessionModelsResult,
   type ToolDefinition,
+  type ToolLoading,
   type WakeDeliverParams,
   type WakeDeliverStatus,
 } from '@openartifactsai/protocol';
@@ -28,6 +29,7 @@ import pkg from '../package.json' with { type: 'json' };
 import type { OpenState } from './gui-rpc.ts';
 import { findNode, spawnDaemon } from './node.ts';
 import { daemonPages, openWaitFromEnv, PageOpens, type OpenRpc } from './open.ts';
+import { OnDemand } from './on-demand.ts';
 import type { OpenCodeContext, OpenCodeEvent, OpenCodeModel, OpenCodeModelRef, OpenCodeSession, OpenCodeSkill, OpenCodeTextContent, OpenCodeToolAfter, OpenCodeToolResult } from './opencode.ts';
 import { hostRuntime } from './runtime.ts';
 import { generateOf, openCodeSample } from './sample.ts';
@@ -101,6 +103,8 @@ export interface HubOptions {
   spawn?: DaemonSpawn;
   /** Where the hub is kept on `globalThis` (default {@link HUB_KEY}). */
   key?: symbol;
+  /** When a session gets the artifact tools (default: the plugin's `loading` option, `OPEN_ARTIFACTS_LOADING`, `on-demand`). */
+  loading?: ToolLoading;
   /** How long an OpenCode Desktop window has to show a page (default `open.ts`'s `OPEN_WAIT_MS`). */
   openWaitMs?: number;
 }
@@ -234,6 +238,8 @@ export class Hub {
   skill: OpenCodeSkill;
   /** Resolves once the skill file is in place (written, or found from an earlier connection). */
   readonly skillReady: Promise<void>;
+  /** The sessions that got the artifact tools when they needed them (`on-demand.ts`). */
+  readonly later = new OnDemand();
   /** The pages waiting for an OpenCode Desktop window to show them, and whether a window is there (`open.ts`). */
   readonly opens: PageOpens;
 
@@ -604,6 +610,7 @@ export class Hub {
     }
     const entry = this.entry(sessionID);
     const idle = entry.status !== 'running';
+    this.later.give(sessionID);
     const metadata = { openArtifacts: { artifact: params.artifact || null, reason: params.source?.reason ?? null, from: params.source?.from?.kind ?? null } };
     try {
       if (params.source?.from?.kind === 'owner') {
@@ -683,6 +690,7 @@ export class Hub {
         this.onceAttached(sessionID, 'detach', (h, caller) => h.detach(caller));
         this.sessions.delete(sessionID);
         this.infos.delete(sessionID);
+        this.later.forget(sessionID);
         return;
     }
   }
@@ -755,6 +763,8 @@ export class Hub {
     entry.owner = location;
     entry.directory = workspace;
     entry.status = 'running';
+    // What it is started for is an artifact.
+    this.later.give(session.id);
     await location.ctx.session.prompt({ sessionID: session.id, text: request.text, delivery: 'steer' });
     queueMicrotask(() => void this.track(session.id, location).catch((error: unknown) => this.log(`open-artifacts attach ${session.id}: ${messageOf(error)}`)));
     return { session: session.id, workspace };

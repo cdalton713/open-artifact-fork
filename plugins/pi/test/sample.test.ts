@@ -100,7 +100,7 @@ async function started(model: PiModel | null = SONNET, withRegistry = true): Pro
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
   const fake = fakeRegistry([SONNET, MINI]);
   const pi = fakePi(cwd, model ?? undefined, withRegistry ? fake.registry : undefined);
-  openArtifacts({ home: daemon.home, runtime: null })(pi.api);
+  openArtifacts({ home: daemon.home, runtime: null, loading: 'always' })(pi.api);
   cleanup.push(() => pi.emit('session_shutdown', { reason: 'quit' }));
   await pi.emit('session_start', { reason: 'startup' });
   await daemon.waitFor('session.attach');

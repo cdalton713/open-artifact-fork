@@ -26,6 +26,7 @@
  * - `tools.ts`: the agent tools' schemas.
  * - `offered-text.ts`: the texts an agent gets, without the built-in types that are not offered.
  * - `prompt.ts`: the agent's system prompt.
+ * - `on-demand.ts`: a session that gets the tools and their instructions when it needs them.
  * - `quickstart.ts`: how quickstart comes to a type: an exact match, else the catalog the model chooses from.
  * - `skill.ts`: the `/open-artifacts` skill as a template (`SKILL.md` is its default rendering).
  * - `settings.ts`: `settings.json`.
@@ -94,6 +95,7 @@ export * from './pwa.ts';
 export * from './tools.ts';
 export * from './offered-text.ts';
 export * from './prompt.ts';
+export * from './on-demand.ts';
 export * from './quickstart.ts';
 export * from './skill.ts';
 export * from './settings.ts';

@@ -36,8 +36,8 @@
  * them to a message), the person's selection on the page as context (`context`; no hook before a message is sent) and
  * `agent.wrote` (no event carries the paths DSH's own file tools wrote).
  */
-import { adoptLegacyEnv, createHarness, localSkill, pluginOff, renderSkill, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, onDemandPrompt, sessionPrompt, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type WakeDeliverParams } from '@openartifactsai/protocol';
+import { adoptLegacyEnv, createHarness, localSkill, pluginOff, renderSkill, toolLoading, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
+import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, sessionPrompt, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type ToolLoading, type WakeDeliverParams } from '@openartifactsai/protocol';
 import {
   service,
   type DshAgent,
@@ -58,7 +58,7 @@ import {
 } from './dsh.ts';
 import { changelogReader } from './changelog.ts';
 import { HostOpens } from './host-open.ts';
-import { ENTRY_TOOL, OnDemand } from './on-demand.ts';
+import { OnDemand } from './on-demand.ts';
 import { HARNESS, libraryApi, registerRoutes } from './routes.ts';
 import { dshSample } from './sample.ts';
 import { updateChecker, type PluginManager } from './updates.ts';
@@ -96,9 +96,10 @@ export interface Config {
   endWithApp?: boolean;
   /**
    * When a session gets the artifact tools and their instructions: from its start (`always`, the default), or when it
-   * first needs them (`on-demand`), with a short text and one small tool until then.
+   * first needs them (`on-demand`), with a short text and one small tool until then. Without it,
+   * `OPEN_ARTIFACTS_LOADING` in the environment DSH is started with counts.
    */
-  loading?: 'always' | 'on-demand';
+  loading?: ToolLoading;
   /** The folder new artifacts go to when a session has none. */
   workspace?: string;
 }
@@ -442,7 +443,8 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     }
   };
 
-  if (config.loading === 'on-demand' && typeof ctx.on === 'function') {
+  const loading = toolLoading(config.loading, { fallback: 'always', warn: (message) => log('warn', message) });
+  if (loading === 'on-demand' && typeof ctx.on === 'function') {
     const tools = new OnDemand({
       tools: () => [...registered.keys()],
       has: (agent, name) => toolsOf(agent).includes(name),
@@ -453,8 +455,6 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     ctx.on('agent/disposed', ({ agent }) => tools.disposed(agent), { global: true });
     ctx.effect(() => () => tools.close(), 'open-artifacts: the tools held back');
     onDemand = tools;
-  } else if (config.loading !== undefined && config.loading !== 'always') {
-    log('warn', `the setting loading: ${JSON.stringify(config.loading)} is not one of always, on-demand; sessions have the tools from the start`);
   }
 
   const prompt = service<DshSystemPrompt>(ctx, 'systemPrompt');

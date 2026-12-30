@@ -105,7 +105,8 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
   const skillsDir = mkdtempSync(join(tmpdir(), 'oa-omp-skills-'));
   cleanup.push(() => rmSync(skillsDir, { recursive: true, force: true }));
   const omp = fakeOmp(cwd);
-  openArtifacts({ home: daemon.home, runtime: null, skillsDir, refusalWindowMs: 50 })(omp.api);
+  // With the tools from the start; on-demand.test.ts has the default.
+  openArtifacts({ home: daemon.home, runtime: null, skillsDir, refusalWindowMs: 50, loading: 'always' })(omp.api);
   cleanup.push(() => omp.emit('session_shutdown', { reason: 'quit' }));
   beforeStart?.(daemon);
   await omp.emit('session_start', { reason: 'startup' });
@@ -131,7 +132,7 @@ describe('omp-open-artifacts', () => {
 
   it('registers the three tools as essential, with the daemon’s schemas, and the command, before any daemon', () => {
     const omp = fakeOmp(tmpdir());
-    openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-omp-home-')), runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')) })(omp.api);
+    openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-omp-home-')), runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')), loading: 'always' })(omp.api);
     assert.deepEqual([...omp.tools.keys()], TOOL_DEFINITIONS.map((d) => d.name));
     for (const definition of TOOL_DEFINITIONS) {
       assert.deepEqual(omp.tools.get(definition.name)!.parameters, definition.inputSchema);
@@ -144,7 +145,7 @@ describe('omp-open-artifacts', () => {
     const home = mkdtempSync(join(tmpdir(), 'oa-omp-home-'));
     cleanup.push(() => rmSync(home, { recursive: true, force: true }));
     const omp = fakeOmp(tmpdir());
-    openArtifacts({ home, runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')) })(omp.api);
+    openArtifacts({ home, runtime: null, skillsDir: mkdtempSync(join(tmpdir(), 'oa-omp-skills-')), loading: 'always' })(omp.api);
     await omp.emit('session_start', { reason: 'startup' });
     await new Promise((done) => setTimeout(done, 100));
     assert.equal(existsSync(join(home, 'daemon.json')), false);

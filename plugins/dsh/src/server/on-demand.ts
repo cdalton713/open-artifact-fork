@@ -3,7 +3,8 @@
  * instructions when it first needs them, so a session that makes no artifact does not carry them.
  *
  * DSH takes an agent's messages out of its inbox (`agent/inbox/claimed`) right before it reads the agent's tools and
- * system prompt for the step. Both decisions are made there, so what a message needs is in the same request:
+ * system prompt for the step. Both decisions are made there, so what a message needs is in the same request (the rules
+ * every adapter keeps are in `@openartifactsai/protocol`'s `on-demand.ts`):
  *
  * - An agent's first message: the tools are held back (`tools.restrict` on the agent's own scope) unless the message
  *   needs them or the session had them before. By then the app's own tool filter is on: an agent that has no `Artifact`
@@ -14,12 +15,8 @@
  * Given back, they stay: taking them away again would change the request's start, which the model has cached, and leave
  * it with a history of tools it does not have. A session that is resumed or forked keeps them for the same reason.
  */
-import { WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
+import { ENTRY_TOOL, ENTRY_TOOL_DEFINITION, entryToolAnswer, needsArtifactTools, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
 import type { DshAgent, DshInboxMessage, DshSession, DshToolDefinition, DshTools } from './dsh.ts';
-import { SKILL_NAME } from './skill.ts';
-
-/** The tool a session has instead of the others until it needs them. */
-export const ENTRY_TOOL = 'open_artifacts';
 
 /** What the plugin tells {@link OnDemand}. */
 export interface OnDemandHost {
@@ -30,13 +27,10 @@ export interface OnDemandHost {
   warn(message: string): void;
 }
 
-/** `/open-artifacts` as a word, or an address of ours (`open-artifacts://artifact/…`, `open-artifacts://type/…`). */
-const ASKS = new RegExp(`(?:^|\\s)/${SKILL_NAME}(?![\\w-])|\\b${SKILL_NAME}://`);
-
 /** Whether a message cannot be answered without the tools. */
 export function needsTools(message: DshInboxMessage | undefined): boolean {
   if (message?.source?.kind === WAKE_SOURCE_KIND) return true;
-  return (message?.content ?? []).some((part) => typeof part?.text === 'string' && ASKS.test(part.text));
+  return (message?.content ?? []).some((part) => typeof part?.text === 'string' && needsArtifactTools(part.text));
 }
 
 /** What the session's last request carried: its tools by name, and whether its system prompt had the instructions. */
@@ -137,15 +131,13 @@ export class OnDemand {
   private entryTool(): DshToolDefinition {
     return {
       name: ENTRY_TOOL,
-      description: 'Adds the Open Artifacts tools and their instructions to this session. Call it once, before anything else you do with an artifact.',
+      description: ENTRY_TOOL_DEFINITION.description,
       parameters: { type: 'object', properties: {} },
       output: { schema: {}, render: (_args, value) => [{ type: 'text', text: String(value) }] },
       execute: async (_args, exec) => {
         const agent = exec?.agent;
         if (agent) this.release(agent);
-        const names = this.host.tools().filter((name) => !agent || this.host.has(agent, name));
-        if (!names.length) return 'This session may not use the Open Artifacts tools.';
-        return `This session has the Open Artifacts tools now (${names.join(', ')}), and their instructions. Go on with the request.`;
+        return entryToolAnswer(this.host.tools().filter((name) => !agent || this.host.has(agent, name)));
       },
     };
   }

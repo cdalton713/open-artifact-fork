@@ -642,8 +642,16 @@ when its controller is released, another replaces it or the page reloads.
     `AGENT_PROMPT_VERSION` changes with the text. The adapters that put it in a system prompt themselves (DSH, Pi, OMP,
     OpenCode) pass it through `sessionPrompt` with the tools the session has, for each turn: nothing for a session with
     none of them, and no word of a tool it lacks. Where an app does not say which tools a session has, the text is whole.
-    DSH's `loading: on-demand` (`plugins/dsh/src/server/on-demand.ts`) holds the tools back from an agent (`tools.restrict` on its own scope) and
-    gives `onDemandPrompt` and one small tool instead. It decides on `agent/inbox/claimed`, the last event before DSH reads the
+    With `toolLoading` (the kit's `tool-loading.ts`: the plugin's setting, `OPEN_ARTIFACTS_LOADING`, `on-demand`; DSH falls
+    back to `always`) at `on-demand` they hold the tools back and give `onDemandPrompt` and one small tool, `ENTRY_TOOL`,
+    instead. The rules and the words that need the tools are in `packages/protocol/src/on-demand.ts`, each app's means in
+    its plugin's `on-demand.ts`. Pi: registered with `defaultActive: false`, given with `setActiveTools`; Pi records a
+    session's active tools and restores them. OMP: `defaultInactive`, and as OMP restores nothing, `session_start` and
+    `session_switch` read the session's history (its `open-artifacts.tools` entry, results of the tools). Both take the
+    system prompt once a turn, so `ENTRY_TOOL`'s answer has the instructions, and the prompt stays short while that answer
+    is in the conversation. OpenCode: all are registered, and `session.hook('context')` takes one side out of each request, by
+    the conversation in it and the sessions the hub gave them to. DSH holds the tools back from an agent
+    (`tools.restrict` on its own scope) and decides on `agent/inbox/claimed`, the last event before DSH reads the
     step's tools and system prompt, so a message that needs the tools has them in its own request. A session whose last
     request had the tools (`requestHeader`) or the instructions keeps them. The install preview carries the template's line as
     `promptLine`, and an update that changes it `changes.promptLine` (`previewPromptLine`).

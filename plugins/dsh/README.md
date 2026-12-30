@@ -106,7 +106,7 @@ still knows it as `dsh-open-artifact`, does not load it (no Open Artifacts page 
 | `autoStart` | `true` | start the daemon when none runs |
 | `daemonBin` | — | an `open-artifacts.mjs` to start, skipping the runtime choice |
 | `endWithApp` | `true` in the desktop app on Windows, else `false` | a daemon the plugin starts ends when DSH quits ([below](#when-dsh-quits)) |
-| `loading` | `always` | `on-demand`: a session gets the tools and their instructions when it first needs them ([below](#sessions-that-seldom-make-an-artifact)) |
+| `loading` | `always` (or what `OPEN_ARTIFACTS_LOADING` says) | `on-demand`: a session gets the tools and their instructions when it first needs them ([below](#sessions-that-seldom-make-an-artifact)) |
 | `workspace` | — | the folder new artifacts go to when a session has none |
 
 A setting goes in your profile's `cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` for the desktop app,
@@ -122,7 +122,8 @@ restart DSH:
 ## Sessions that seldom make an artifact
 
 Every session carries the three tools and their instructions from its start, about 28,000 characters, whether it makes an
-artifact or not. If most of yours do not, set `loading` to `on-demand`. A new session then starts with about 2,300: what
+artifact or not. If most of yours do not, set `loading` to `on-demand` (or `OPEN_ARTIFACTS_LOADING=on-demand` in the
+environment DSH starts in, which [other plugins](../README.md#when-a-session-gets-the-tools) read too). A new session then starts with about 2,300: what
 Open Artifacts is, when something belongs in an artifact, and one small tool, `open_artifacts`, which the agent calls to
 get the rest.
 

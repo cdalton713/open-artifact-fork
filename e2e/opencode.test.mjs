@@ -5,9 +5,10 @@
 // settings, sessions, sign-ins and background service are never read or touched. The suite talks to OpenCode over its
 // HTTP API (`/api/session…`, basic auth with OPENCODE_SERVER_PASSWORD).
 //
-//  (a) A turn where the model calls Artifact {action: "list"}: the model is offered Artifact, ArtifactData and
+//  (a) A turn where the model calls Artifact {action: "list"}: it starts with the small tool `open_artifacts` and a short
+//      text, calls it, and in the same turn is offered Artifact, ArtifactData and
 //      ArtifactComments as functions of its own (not only inside Code Mode) with the daemon's input schemas, and its
-//      system prompt has the `<open_artifacts>` section. While the call runs, the daemon lists an `opencode` adapter with
+//      system prompt has the whole `<open_artifacts>` section. While the call runs, the daemon lists an `opencode` adapter with
 //      the `ses_…` session attached in the test folder, and the daemon's answer comes back as the tool result.
 //  (b) A daemon error: Artifact {action: "read"} of an artifact that does not exist comes back to the model as a failed
 //      tool result with the daemon's code.
@@ -31,6 +32,8 @@
 //      (`opened`) makes the call say it opened; with no answer it says not opened once the plugin's wait is over.
 //  (h) An agent whose permissions deny the artifact tools gets no Open Artifacts section in its system prompt; one that
 //      has some of them gets a section that names no other.
+//  (i) An ordinary session has the small tool and the short text alone, turn after turn; `/open-artifacts` brings the
+//      three tools and the whole section in that request, and the session and a fork of it keep them.
 //
 // Which OpenCode: OA_E2E_OPENCODE_BIN, else an `opencode` on PATH whose major version is 2 or more, else on macOS the
 // newest command line of OpenCode Desktop. With none, the suite is skipped and says why. OA_E2E_OPENCODE_PLUGIN points
@@ -45,7 +48,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { api, readDaemon } from '@openartifactsai/harness-kit';
-import { TOOL_DEFINITIONS, toolCallContent } from '@openartifactsai/protocol';
+import { ENTRY_TOOL, TOOL_DEFINITIONS, toolCallContent } from '@openartifactsai/protocol';
 import { until } from './lib/http.mjs';
 import { writeNoteType } from './lib/sample-pages.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
@@ -220,6 +223,15 @@ const userTexts = body => body.messages.filter(m => m.role === 'user').map(m => 
 const lastUser = body => userTexts(body).at(-1) ?? '';
 const toolResults = body => body.messages.filter(m => m.role === 'tool');
 const systemOf = body => body.messages.filter(m => m.role === 'system' || m.role === 'developer').map(m => textOf(m.content)).join('\n');
+/** What a request has of Open Artifacts: its tools, by name, and the section of the system prompt. */
+const THREE = TOOL_DEFINITIONS.map(d => d.name);
+const OURS = [...THREE, ENTRY_TOOL];
+const toolOf = (body, name) => (body.tools ?? []).find(t => t.function?.name === name);
+const offered = body => OURS.filter(name => toolOf(body, name));
+const sectionOf = body => /<open_artifacts>[\s\S]*<\/open_artifacts>/.exec(systemOf(body))?.[0] ?? '';
+const sizeOf = body => sectionOf(body).length + JSON.stringify(offered(body).map(name => toolOf(body, name))).length;
+/** Whether the last message is `open_artifacts`'s answer: the model goes on with the request. */
+const entered = body => lastOf(body).role === 'tool' && textOf(lastOf(body).content).includes('This session has the Open Artifacts tools now');
 /** OpenCode asks the model for a session's title with no tools; every other request is the agent's. */
 const isTitle = body => !body.tools?.length;
 /** (f)'s page asking through OpenCode's `generate.text`: no tools either, and its mark in the text. */
@@ -328,7 +340,7 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
   /** One turn: sends `text` and waits until the model has answered after the tool result, and the agent stopped. */
   async function toolTurn(sessionID, text) {
     await oc('POST', `/api/session/${sessionID}/prompt`, { text });
-    const done = await answered(b => lastOf(b).role === 'tool' && lastUser(b).includes(text), `for the turn after "${text}"'s tool call`);
+    const done = await answered(b => lastOf(b).role === 'tool' && !entered(b) && lastUser(b).includes(text), `for the turn after "${text}"'s tool call`);
     await settled(sessionID);
     return done;
   }
@@ -368,7 +380,7 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
     ctx.model = await scriptedModel(async body => {
       const last = lastOf(body);
       const asked = lastUser(body);
-      if (last.role === 'tool') {
+      if (last.role === 'tool' && !entered(body)) {
         // While the call's turn runs: what the daemon says about this harness's sessions.
         if (asked.includes('E2E-LIST')) ctx.listings.set(asked, await api(ctx.state, 'harnesses'));
         if (asked.includes('E2E-WRITE')) {
@@ -384,6 +396,8 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
         return { text: `tool said: ${textOf(last.content).slice(0, 2000)}` };
       }
       if (asked.includes(WAKE_TEXT)) return { text: 'Got it.' };
+      // As a model would: with only the small tool, that one first.
+      if (/E2E-(LIST|BAD|MAKE|OPEN|PAGE)/.test(asked) && !offered(body).includes('Artifact')) return { tool: ENTRY_TOOL };
       if (asked.includes('E2E-LIST')) return { tool: 'Artifact', args: { action: 'list' } };
       if (asked.includes('E2E-BAD')) return { tool: 'Artifact', args: { action: 'read', url: 'open-artifacts://artifact/no-such-artifact' } };
       if (asked.includes('E2E-MAKE')) return { tool: 'Artifact', args: { action: 'publish', type_url: 'open-artifacts://type/note', title: 'E2E note', folder: NOTE_FOLDER, open: 'never' } };
@@ -425,7 +439,7 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
     ctx.env = { ...process.env };
     // Nothing of the person's OpenCode (a session this suite may run in, its config) nor an agent's session.
     for (const name of Object.keys(ctx.env)) if (name.startsWith('OPENCODE_')) delete ctx.env[name];
-    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION']) delete ctx.env[name];
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_LOADING']) delete ctx.env[name];
     Object.assign(ctx.env, {
       HOME: ctx.userHome,
       XDG_CONFIG_HOME: dirs.config,
@@ -484,7 +498,11 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
     const sessionID = await newSession();
     const text = 'E2E-LIST (a): list my artifacts';
     const done = await toolTurn(sessionID, text);
-    const [first] = requestsWith(text);
+    const [start, first] = requestsWith(text);
+    // The small tool alone, then the three beside it.
+    assert.deepEqual(offered(start), [ENTRY_TOOL]);
+    assert.ok(sectionOf(start).includes(ENTRY_TOOL), sectionOf(start));
+    assert.deepEqual(offered(first), OURS);
 
     // The daemon's tools, as functions of the model's own (Code Mode lists a plugin's tools only in the system prompt).
     const { tools: definitions } = await api(ctx.state, 'tools');
@@ -495,12 +513,12 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
       assert.equal(tool.type, 'function');
       assert.deepEqual(tool.function.parameters, definition.inputSchema, `${definition.name}'s parameters are not the daemon's`);
     }
-    assert.match(systemOf(first), /<open_artifacts>[\s\S]*<\/open_artifacts>/);
+    assert.match(sectionOf(first), /Artifact \{action: "quickstart"\}/);
 
     // The call's answer is the daemon's.
     const results = toolResults(done);
-    assert.equal(results.length, 1, JSON.stringify(done.messages.map(m => m.role)));
-    const result = textOf(results[0].content);
+    assert.equal(results.length, 2, JSON.stringify(done.messages.map(m => m.role)));
+    const result = textOf(results[1].content);
     const direct = await api(ctx.state, 'tools.call', { name: 'Artifact', arguments: { action: 'list' }, caller: { harness: 'opencode', session: sessionID, workspace: ctx.workspace } });
     for (const block of toolCallContent(direct).content) assert.ok(result.includes(block.text), `the tool result is not the daemon's answer:\n${result}\n--- the daemon:\n${block.text}`);
     assert.ok(Array.isArray(JSON.parse(result).artifacts), result);
@@ -521,7 +539,7 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
   it('(b) a daemon error comes back to the model as a failed call', T, async () => {
     const sessionID = await newSession();
     const done = await toolTurn(sessionID, 'E2E-BAD (b): read a missing artifact');
-    const [failed] = toolResults(done);
+    const failed = toolResults(done).at(-1);
     assert.ok(failed, 'no tool result came back');
     // OpenCode gives a failed call's error as `{"error": {"type", "message"}, "content": []}`; the message is all the daemon said.
     const outer = JSON.parse(textOf(failed.content));
@@ -783,21 +801,45 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
 
   // An agent that may not use the artifact tools was still told when and how to use them (#234).
   it('(h) says nothing of tools the agent does not have', T, async () => {
-    const ask = async agent => {
-      const sessionID = await newSession(agent);
-      const text = `E2E-HELLO (h) as ${agent}`;
+    const text = 'E2E-HELLO (h)';
+    const without = await newSession('e2e-without');
+    await oc('POST', `/api/session/${without}/prompt`, { text });
+    const none = await answered(b => lastUser(b).includes(text), 'for e2e-without');
+    await settled(without);
+    assert.deepEqual([offered(none), sectionOf(none)], [[], '']);
+    const partly = await newSession('e2e-partly');
+    const some = await toolTurn(partly, 'E2E-LIST (h): list my artifacts');
+    assert.deepEqual(offered(some), ['Artifact', ENTRY_TOOL]);
+    assert.match(sectionOf(some), /Artifact \{action: "quickstart"\}/);
+    assert.doesNotMatch(sectionOf(some), /ArtifactData|ArtifactComments/);
+    assert.match(textOf(toolResults(some)[0].content), /now \(Artifact\)/);
+  });
+
+  it('(i) an ordinary session goes without the tools until it needs them, then keeps them', T, async () => {
+    const say = async (sessionID, text) => {
       await oc('POST', `/api/session/${sessionID}/prompt`, { text });
-      const body = await answered(b => lastUser(b).includes(text), `for ${agent}`);
+      const body = await answered(b => lastUser(b).includes(text), `"${text}"`);
       await settled(sessionID);
-      const names = (body.tools ?? []).map(t => t.function?.name);
-      return { offered: TOOL_DEFINITIONS.map(d => d.name).filter(name => names.includes(name)), section: /<open_artifacts>[\s\S]*<\/open_artifacts>/.exec(systemOf(body))?.[0] ?? '' };
+      return body;
     };
-    const without = await ask('e2e-without');
-    assert.deepEqual(without.offered, []);
-    assert.equal(without.section, '');
-    const partly = await ask('e2e-partly');
-    assert.deepEqual(partly.offered, ['Artifact']);
-    assert.match(partly.section, /Artifact \{action: "quickstart"\}/);
-    assert.doesNotMatch(partly.section, /ArtifactData|ArtifactComments/);
+    const sessionID = await newSession();
+    const ordinary = await say(sessionID, 'E2E-HELLO (i): what is 2 + 2?');
+    assert.deepEqual(offered(ordinary), [ENTRY_TOOL]);
+    const later = await say(sessionID, 'E2E-HELLO (i): and 3 + 3?');
+    assert.deepEqual([offered(later), sectionOf(later)], [[ENTRY_TOOL], sectionOf(ordinary)]);
+
+    await oc('POST', `/api/session/${sessionID}/command`, { name: 'open-artifacts', text: 'slides (i) an owl deck' });
+    const asked = await answered(b => lastUser(b).includes('slides (i) an owl deck'), 'for /open-artifacts slides (i) an owl deck');
+    await settled(sessionID);
+    // The model never called the small tool: the three stand in its place.
+    assert.deepEqual(offered(asked), THREE);
+    assert.match(sectionOf(asked), /Artifact \{action: "quickstart"\}/);
+    const kept = await say(sessionID, 'E2E-HELLO (i): thanks');
+    assert.deepEqual([offered(kept), sectionOf(kept)], [THREE, sectionOf(asked)]);
+    const { data: fork } = await oc('POST', `/api/session/${sessionID}/fork`, {});
+    const forked = await say(fork.id, 'E2E-HELLO (i): in the fork');
+    assert.deepEqual([offered(forked), sectionOf(forked)], [THREE, sectionOf(asked)]);
+    console.log(`# opencode: Open Artifacts in an ordinary request: ${sizeOf(ordinary)} characters, ${sizeOf(kept)} once it has the tools`);
+    assert.ok(sizeOf(ordinary) * 5 < sizeOf(kept), `${sizeOf(ordinary)} of ${sizeOf(kept)} characters`);
   });
 });

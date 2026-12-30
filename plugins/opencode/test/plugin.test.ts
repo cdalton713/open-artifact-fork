@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { localSkill } from '@openartifactsai/harness-kit';
 import { startFakeDaemon, type FakeDaemon } from '@openartifactsai/harness-kit/testing';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult, type ToolDefinition } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult, type ToolDefinition } from '@openartifactsai/protocol';
 import { findNode, NO_NODE_MESSAGE } from '../src/node.ts';
 import { HUB_KEY, openArtifacts, patchPaths, PROFILE, setup, SKILL, SYNTHETIC_LABEL, writtenPaths, type OpenArtifactsOpenCodeOptions } from '../src/plugin.ts';
 import { hostRuntime } from '../src/runtime.ts';
@@ -21,6 +21,7 @@ import type {
   OpenCodeContext,
   OpenCodeEvent,
   OpenCodeMcpEditor,
+  OpenCodeMessage,
   OpenCodeModel,
   OpenCodePromptInput,
   OpenCodeSessionCreateInput,
@@ -203,6 +204,12 @@ function fakeOpenCode() {
             out.set(command.name, command);
           },
         })),
+      /** A request of the session's as the model gets it: the plugin's text, and the tools of `tools` (default: all) left in. */
+      async request(sessionID: string, messages: OpenCodeMessage[] = [], tools?: string[]): Promise<{ tools: string[]; prompt: string }> {
+        const event = { sessionID, system: [{ type: 'text' as const, text: 'You are OpenCode.' }], messages, tools: Object.fromEntries((tools ?? ['read', ...this.tools().keys()]).map((name) => [name, {}])) };
+        for (const callback of contextHooks) await callback(event);
+        return { tools: Object.keys(event.tools), prompt: event.system.slice(1).map((part) => part.text).join('\n') };
+      },
       /** The system prompt a request of the session's would have. */
       async context(sessionID: string, tools?: string[]): Promise<OpenCodeSystemPart[]> {
         const event = { sessionID, system: [{ type: 'text' as const, text: 'You are OpenCode.' }], ...(tools ? { tools: Object.fromEntries(tools.map((name) => [name, {}])) } : {}) };
@@ -324,7 +331,7 @@ describe('opencode-open-artifacts', () => {
     const home = tempDir('oa-oc-home-');
     const a = await load(oc, tempDir('oa-oc-loc-'), { home, runtime: null, key: Symbol('test hub') });
     const tools = a.tools();
-    assert.deepEqual([...tools.keys()], TOOL_DEFINITIONS.map((d) => d.name));
+    assert.deepEqual([...tools.keys()], [...TOOL_DEFINITIONS.map((d) => d.name), ENTRY_TOOL]);
     for (const definition of TOOL_DEFINITIONS) {
       const tool = tools.get(definition.name)!;
       assert.deepEqual(tool.input, definition.inputSchema);
@@ -370,7 +377,7 @@ describe('opencode-open-artifacts', () => {
     assert.equal(transforms.size, 0);
     await off.unload();
     const on = await load(oc, dir, options, { mcp, options: { preview: true } });
-    assert.deepEqual([...on.tools().keys()], TOOL_DEFINITIONS.map((d) => d.name));
+    assert.deepEqual([...on.tools().keys()], [...TOOL_DEFINITIONS.map((d) => d.name), ENTRY_TOOL]);
     assert.equal(transforms.size, 1);
     rebuild();
     assert.deepEqual(servers.get('open_artifacts'), {
@@ -398,7 +405,7 @@ describe('opencode-open-artifacts', () => {
       { options: { preview: true }, mcp: { transform: async () => assert.fail('no runtime to register') } },
     );
     assert.ok(logs.some((line) => line.includes('no Open Artifacts runtime')));
-    assert.deepEqual([...location.tools().keys()], TOOL_DEFINITIONS.map((d) => d.name));
+    assert.deepEqual([...location.tools().keys()], [...TOOL_DEFINITIONS.map((d) => d.name), ENTRY_TOOL]);
     assert.ok(location.commands().has('open-artifacts'));
   });
 
@@ -782,5 +789,122 @@ describe('written paths', () => {
     assert.deepEqual(writtenPaths('patch', patch), ['d.md']);
     assert.deepEqual(writtenPaths('apply_patch', patch), ['d.md']);
     assert.deepEqual(writtenPaths('apply_patch', { path: 'e.md' }), []);
+  });
+});
+
+describe('opencode: the tools on demand', () => {
+  const OURS = TOOL_DEFINITIONS.map((d) => d.name as string);
+  const SHORT = { tools: ['read', ENTRY_TOOL], prompt: onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL) };
+  const WHOLE = { tools: ['read', ...OURS], prompt: AGENT_PROMPT };
+  const ENTERED = { tools: ['read', ...OURS, ENTRY_TOOL], prompt: AGENT_PROMPT };
+  const says = (text: string, role = 'user'): OpenCodeMessage => ({ role, content: [{ type: 'text', text }] });
+  const calls = (name: string, input: unknown = {}): OpenCodeMessage => ({ role: 'assistant', content: [{ type: 'tool-call', name, input }] });
+  const one = async (config: Pick<OpenCodeContext, 'options'> = {}, options: Partial<OpenArtifactsOpenCodeOptions> = {}, oc = fakeOpenCode()) =>
+    load(oc, tempDir('oa-oc-loc-'), { home: tempDir('oa-oc-home-'), runtime: null, key: Symbol('test hub'), ...options }, config);
+
+  it('starts an ordinary session with the short text and the entry tool alone', async () => {
+    const a = await one();
+    const messages = [says('What is 2 + 2?')];
+    assert.deepEqual(await a.request(SESSION, messages), SHORT);
+    // The model's own words do not bring the tools, nor does a folder of the name.
+    messages.push(says('4. Write /open-artifacts for a page.', 'assistant'), says('see packages/open-artifacts/README.md'), calls('read', { path: 'open-artifacts' }));
+    assert.deepEqual(await a.request(SESSION, messages), SHORT);
+  });
+
+  it('gives the tools to the session that calls the entry tool, and to no other', async () => {
+    const a = await one();
+    const messages = [says('Make a deck')];
+    await a.request(SESSION, messages);
+    const { content } = await a.call(ENTRY_TOOL, {});
+    assert.equal(content, 'This session has the Open Artifacts tools now (Artifact, ArtifactData, ArtifactComments), and their instructions. Go on with the request.');
+    messages.push(calls(ENTRY_TOOL));
+    assert.deepEqual(await a.request(SESSION, messages), ENTERED);
+    assert.deepEqual(await a.request('ses_two', [says('Hello')]), SHORT);
+    // A compaction took the call out of the conversation: the tools stay.
+    assert.deepEqual(await a.request(SESSION, [says('A summary')]), WHOLE);
+  });
+
+  it('has the tools in the same request as the command, an address or the skill', async () => {
+    for (const message of [
+      says('/open-artifacts slides about Q3'),
+      says('Take over open-artifacts://artifact/a1'),
+      says('<skill_content name="open-artifacts">\n# Make an artifact\n</skill_content>\n\nslides about Q3'),
+      { role: 'user', content: 'open-artifacts://type/slides' },
+      calls('skill', { id: 'open-artifacts' }),
+    ]) {
+      assert.deepEqual(await (await one()).request(SESSION, [says('Hello'), message]), WHOLE, JSON.stringify(message));
+    }
+    assert.deepEqual(await (await one()).request(SESSION, [calls('skill', { id: 'open-artifacts-old' })]), SHORT);
+  });
+
+  it('leaves a session resumed in another process, or forked, what it had', async () => {
+    assert.deepEqual(await (await one()).request(SESSION, [says('Make a deck'), calls('Artifact', { action: 'list' })]), WHOLE);
+    assert.deepEqual(await (await one()).request(SESSION, [says('Make a deck'), calls(ENTRY_TOOL)]), ENTERED);
+  });
+
+  it('has the tools before a comment from a page reaches the session, in every location', async () => {
+    const daemon = await startFakeDaemon();
+    cleanup.push(() => daemon.close());
+    const oc = fakeOpenCode();
+    const options = { home: daemon.home, key: Symbol('test hub') };
+    const [a, b] = [await one({}, options, oc), await one({}, options, oc)];
+    oc.sessions.set(SESSION, { directory: a.directory });
+    await a.call('Artifact', { action: 'list' });
+    // The call itself is not in this conversation: the comment alone brings them.
+    assert.deepEqual(await a.request(SESSION, [says('Hello')]), SHORT);
+    assert.equal((await daemon.wake({ session: SESSION, text: 'Make it bigger', source: { reason: 'comment', from: { kind: 'owner' } } as never })).status !== 'failed', true);
+    for (const location of [a, b]) assert.deepEqual(await location.request(SESSION, [says('Hello'), says('Make it bigger')]), WHOLE);
+    // The session is gone, and so is what was kept of it.
+    oc.emit({ type: 'session.deleted', data: { sessionID: SESSION } } as OpenCodeEvent);
+    await until(() => !daemon.calls.every((c) => c.method !== 'session.detach'), 'the detach');
+    assert.deepEqual(await a.request(SESSION, [says('Hello')]), SHORT);
+  });
+
+  it('starts a session from a page, or by the command, with the tools', async () => {
+    const daemon = await startFakeDaemon();
+    cleanup.push(() => daemon.close());
+    const oc = fakeOpenCode();
+    const a = await one({}, { home: daemon.home }, oc);
+    await daemon.waitFor('hello');
+    const { session } = (await daemon.startSession({ text: 'Make the deck' })) as { session: string };
+    assert.equal(oc.prompts.at(-1)!.sessionID, session);
+    assert.deepEqual(await a.request(session, [says('Make the deck')]), WHOLE);
+    oc.sessions.set(SESSION, { directory: a.directory });
+    await a.commands().get('open-artifacts')!.execute({ sessionID: SESSION, prompt: { text: 'slides' }, delivery: 'steer' } as never);
+    assert.deepEqual(await a.request(SESSION, [says('slides')]), WHOLE);
+  });
+
+  it('keeps to what the agent may use', async () => {
+    const a = await one();
+    const command = [says('/open-artifacts slides')];
+    // None of the artifact tools: nothing to say, nothing to call.
+    assert.deepEqual(await a.request('ses_none', command, ['read', ENTRY_TOOL]), { tools: ['read'], prompt: '' });
+    // Some of them: only those, once it calls for them.
+    const some = ['read', 'Artifact', ENTRY_TOOL];
+    assert.deepEqual((await a.request('ses_some', [says('Hello')], some)).tools, ['read', ENTRY_TOOL]);
+    assert.match(String((await a.call(ENTRY_TOOL, {}, 'ses_some')).content), /now \(Artifact\)/);
+    const partly = await a.request('ses_some', [says('Hello'), calls(ENTRY_TOOL)], some);
+    assert.deepEqual(partly.tools, some);
+    assert.match(partly.prompt, /with the Artifact tool\./);
+    assert.doesNotMatch(partly.prompt, /ArtifactData|ArtifactComments/);
+    // Not the entry tool: it could not ask for the others, so it has them from the start.
+    assert.deepEqual(await a.request('ses_no_entry', [says('Hello')], ['read', ...OURS]), WHOLE);
+  });
+
+  it('has the tools from the start with loading: always, by the plugin option or OPEN_ARTIFACTS_LOADING', async () => {
+    const always = await one({ options: { loading: 'always' } });
+    assert.deepEqual([...always.tools().keys()], OURS);
+    assert.deepEqual(await always.request(SESSION, [says('Hello')]), WHOLE);
+    process.env.OPEN_ARTIFACTS_LOADING = 'always';
+    try {
+      assert.deepEqual(await (await one()).request(SESSION, [says('Hello')]), WHOLE);
+      assert.deepEqual(await (await one({ options: { loading: 'on-demand' } })).request(SESSION, [says('Hello')]), SHORT);
+    } finally {
+      delete process.env.OPEN_ARTIFACTS_LOADING;
+    }
+    const logs: string[] = [];
+    const wrong = await one({ options: { loading: 'lazy' } }, { log: (line) => logs.push(line) });
+    assert.deepEqual(await wrong.request(SESSION, [says('Hello')]), SHORT);
+    assert.ok(logs.some((line) => line.includes('"lazy" is not one of always, on-demand')));
   });
 });

@@ -110,6 +110,11 @@ is for the owner's browser. The kit keeps its local connection.
 Open Artifacts plugin out of the session ([guide](../../docs/integrating/host-app.md#when-you-run-another-agent-app));
 `pluginOff(env)` reads it.
 
+`toolLoading(setting)` says when a plugin that gives the model the tools itself does so: `always`, from a session's start,
+or `on-demand`, when it first needs them. It takes the plugin's own setting, then `LOADING_VARIABLE`
+(`OPEN_ARTIFACTS_LOADING`), then `DEFAULT_LOADING`
+([the plugins that use it](../../plugins/README.md#when-a-session-gets-the-tools)).
+
 ### Answering pages' model calls
 
 `sample: { caps, run }` makes the app a model source for pages' `sample` calls: `hello` declares `caps.sample`, and

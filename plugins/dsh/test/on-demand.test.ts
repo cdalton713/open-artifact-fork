@@ -5,10 +5,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { startFakeDaemon, type FakeDaemon, type FakeDaemonOptions } from '@openartifactsai/harness-kit/testing';
-import { AGENT_PROMPT, onDemandPrompt, TOOL_DEFINITIONS, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, TOOL_DEFINITIONS, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
 import type { DshAgent, DshContext, DshEvents, DshInboxMessage, DshPromptSection, DshToolDefinition, DshTools } from '../src/server/dsh.ts';
 import { setup, wakeMessage, type Config } from '../src/server/index.ts';
-import { ENTRY_TOOL, needsTools } from '../src/server/on-demand.ts';
+import { needsTools } from '../src/server/on-demand.ts';
 
 const OURS = TOOL_DEFINITIONS.map((tool) => tool.name);
 const SHORT = onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL);
@@ -219,6 +219,14 @@ describe('loading: on-demand', () => {
     const wrong = await started({ loading: 'lazy' as never });
     assert.deepEqual(wrong.agent('s1').say('Hello'), whole);
     assert.ok(wrong.warnings.some((line) => line.includes('"lazy" is not one of always, on-demand')));
+    // The variable that every plugin reads, when the setting does not say.
+    process.env.OPEN_ARTIFACTS_LOADING = 'on-demand';
+    try {
+      assert.deepEqual((await started({})).agent('s1').say('Hello').tools, [ENTRY_TOOL]);
+      assert.deepEqual((await started({ loading: 'always' })).agent('s1').say('Hello'), whole);
+    } finally {
+      delete process.env.OPEN_ARTIFACTS_LOADING;
+    }
     const older = await started({ loading: 'on-demand' }, {}, fakeDsh({ restricts: false }));
     assert.deepEqual(older.agent('s1').say('Hello'), whole);
     assert.ok(older.warnings.some((line) => line.includes('cannot hold a tool back')));
