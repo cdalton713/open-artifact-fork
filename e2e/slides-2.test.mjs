@@ -914,6 +914,165 @@ describe('slides file import', { skip: skipFor('slides') || browserOff || !findC
     assert.doesNotMatch(checked.stdout, /dropped|does not apply/);
   });
 
+  /** How some words are set, and how the box they stand in is painted. */
+  const looks = (tab, words) => tab.evaluate(`(() => {
+    const walk = document.createTreeWalker(document.querySelector('[data-open-artifacts-mode="edit"]'), NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) if (walk.currentNode.data === ${JSON.stringify(words)}) break;
+    const text = walk.currentNode.parentElement;
+    const { fontSize: size, color } = getComputedStyle(text), box = getComputedStyle(text.closest('[data-open-artifacts-path]'));
+    return { size, color, fill: box.backgroundColor, line: box.borderTopWidth === '0px' ? '' : box.borderTopWidth + ' ' + box.borderTopColor };
+  })()`);
+  const CLEAR = 'rgba(0, 0, 0, 0)', BLUE = 'rgb(68, 114, 196)', ORANGE = 'rgb(237, 125, 49)';
+  /** Gives the master a theme with a blue, an orange and a green, and lines of 0.5, 1 and 1.5 pt. */
+  const themed = parts => {
+    const color = (name, hex) => `<a:${name}><a:srgbClr val="${hex}"/></a:${name}>`, own = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
+    parts['ppt/theme/theme1.xml'] = `<a:theme ${ns}><a:themeElements>
+      <a:clrScheme>${color('dk1', '000000')}${color('lt1', 'FFFFFF')}${color('accent1', '4472C4')}${color('accent2', 'ED7D31')}${color('accent6', '70AD47')}</a:clrScheme>
+      <a:fmtScheme><a:fillStyleLst>${own.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${[6350, 12700, 19050].map(w => `<a:ln w="${w}">${own}</a:ln>`).join('')}</a:lnStyleLst></a:fmtScheme>
+      </a:themeElements></a:theme>`;
+    parts['ppt/slideMasters/_rels/slideMaster1.xml.rels'] = rels(['layout', 'slideLayout', '../slideLayouts/layout.xml'], ['theme', 'theme', '../theme/theme1.xml']);
+  };
+  /** A box that names the line and the fill of its style by number. `own` is what it says itself. */
+  const styledBox = (id, text, [x, y], { line = 0, fill = 0, own = '', kind = 'rect', color = '<a:schemeClr val="accent2"/>' }) =>
+    textBox(id, text, [x, y, 3365500, 800000], { kind }).replace('</p:spPr>', `${own}</p:spPr><p:style><a:lnRef idx="${line}">${color}</a:lnRef>
+      <a:fillRef idx="${fill}"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>
+      <a:fontRef idx="minor"><a:schemeClr val="dk1"/></a:fontRef></p:style>`);
+
+  it('sets PowerPoint words that state no size in the size of their level, the master or the deck', async t => {
+    const { page, index, read, open } = await emptyDeck(t);
+    await choose(page, await presentation('Sizes', 1, parts => {
+      const levels = (...points) => points.map((size, i) => `<a:lvl${i + 1}pPr><a:defRPr sz="${size}00"/></a:lvl${i + 1}pPr>`).join('');
+      const master = 'ppt/slideMasters/slideMaster1.xml', deck = 'ppt/presentation.xml';
+      parts[master] = parts[master].replace('</p:sldMaster>',
+        `<p:txStyles><p:titleStyle>${levels(40)}</p:titleStyle><p:bodyStyle>${levels(24, 20)}</p:bodyStyle></p:txStyles></p:sldMaster>`);
+      parts[deck] = parts[deck].replace('</p:presentation>', `<p:defaultTextStyle>${levels(16)}</p:defaultTextStyle></p:presentation>`);
+      withBoxes([
+        shape(40, 'First level', position(4000000), '<p:ph type="body" idx="1"/>')
+          .replace('</p:txBody>', '<a:p><a:pPr lvl="1"/><a:r><a:t>Second level</a:t></a:r></a:p></p:txBody>'),
+        shape(41, 'Plain, ', position(5000000)).replace('</a:p>', '<a:r><a:rPr sz="2800"/><a:t>then large</a:t></a:r></a:p>'),
+      ])(parts);
+    }));
+    assert.ok(await page.waitFor(loaded(1)));
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('then large')`));
+    const size = async words => (await looks(tab, words)).size;
+    assert.equal(await size('Sizes 1'), '80px', 'the title, from the master');
+    assert.equal(await size('First level'), '48px', 'the body, from the master');
+    assert.equal(await size('Second level'), '40px', 'the second level of the body');
+    assert.equal(await size('Forecast'), '32px', 'a text box, from the deck');
+    assert.equal(await size('Plain, '), '32px', 'words before others with a size');
+    assert.equal(await size('then large'), '56px', 'words with a size');
+    // The size of a title does not make a heading of the body.
+    assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('[data-open-artifacts-mode="edit"] h2')].map(el => el.textContent)`), ['Sizes 1']);
+    assert.match(read('layouts/' + index().layouts[0].id + '.html'), /<h2[^>]*font-size:80px/);
+    assert.deepEqual(await crashes(tab), []);
+  });
+
+  it('leaves a PowerPoint shape without a fill unpainted, whatever its style says', async t => {
+    const { page, open } = await emptyDeck(t);
+    const none = { fill: 1, own: '<a:noFill/>' };
+    await choose(page, await presentation('Unpainted', 1, parts => {
+      themed(parts);
+      withBoxes([styledBox(40, 'Clear box', [635000, 100000], none), styledBox(41, 'Clear circle', [4318000, 100000], { ...none, kind: 'ellipse' })])(parts);
+    }));
+    assert.ok(await page.waitFor(loaded(1)));
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('Clear circle')`));
+    assert.equal((await looks(tab, 'Clear box')).fill, CLEAR);
+    assert.equal((await looks(tab, 'Clear circle')).fill, CLEAR);
+  });
+
+  it('works out the lighter, darker and see-through colors of a PowerPoint theme', async t => {
+    const { page, index, read, open } = await emptyDeck(t);
+    const shades = [
+      ['Lighter 80%', '<a:lumMod val="20000"/><a:lumOff val="80000"/>', 'rgb(218, 227, 243)'],
+      ['Darker 25%', '<a:lumMod val="75000"/>', 'rgb(47, 85, 151)'],
+      ['Half shade', '<a:shade val="50000"/>', 'rgb(47, 82, 143)'],
+      ['See-through', '<a:alpha val="40000"/>', 'rgba(68, 114, 196, 0.4)'],
+    ];
+    const chartNs = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    await choose(page, await presentation('Shades', 1, parts => {
+      themed(parts);
+      parts['ppt/slides/slide1.xml'] = parts['ppt/slides/slide1.xml'].replace('</p:spTree>', `<p:graphicFrame><p:nvGraphicFramePr>
+        <p:cNvPr id="22" name="Chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>${position(4000000)}
+        <a:graphic><a:graphicData uri="${chartNs}"><c:chart xmlns:c="${chartNs}" r:id="chart"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree>`);
+      parts['ppt/slides/_rels/slide1.xml.rels'] = rels(['layout', 'slideLayout', '../slideLayouts/layout.xml'], ['chart', 'chart', '../charts/sales.xml']);
+      parts['ppt/charts/sales.xml'] = `<c:chartSpace xmlns:c="${chartNs}" ${ns}><c:chart><c:plotArea><c:areaChart><c:ser><c:tx><c:v>Sales</c:v></c:tx>
+        <c:spPr><a:solidFill><a:schemeClr val="accent2"><a:alpha val="40000"/></a:schemeClr></a:solidFill></c:spPr>
+        <c:cat><c:strLit><c:ptCount val="1"/><c:pt idx="0"><c:v>Jan</c:v></c:pt></c:strLit></c:cat>
+        <c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>42</c:v></c:pt></c:numLit></c:val></c:ser></c:areaChart></c:plotArea></c:chart></c:chartSpace>`;
+      withBoxes(shades.map(([name, change], i) => styledBox(40 + i, name, [635000 + (i % 3) * 3683000, 100000 + Math.floor(i / 3) * 1000000],
+        { own: `<a:solidFill><a:schemeClr val="accent1">${change}</a:schemeClr></a:solidFill>` })
+        .replace('<a:latin', `<a:solidFill><a:schemeClr val="accent1">${change}</a:schemeClr></a:solidFill><a:latin`)))(parts);
+    }));
+    assert.ok(await page.waitFor(loaded(1)));
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('See-through')`));
+    for (const [name, , want] of shades) {
+      const got = await looks(tab, name);
+      assert.equal(got.fill, want, `the fill of ${name}`);
+      assert.equal(got.color, want, `the words of ${name}`);
+    }
+    assert.match(read('slides/' + index().order[0] + '.html'), /<x-chart[^]*#ed7d3166/, 'the series of a chart');
+  });
+
+  it('paints a PowerPoint shape as the numbers of its style say', async t => {
+    const { page, index, read, open } = await emptyDeck(t);
+    const line = (id, y, own) => `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}" name="Line ${id}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>
+      <p:spPr><a:xfrm><a:off x="8001000" y="${y}"/><a:ext cx="3365500" cy="0"/></a:xfrm><a:prstGeom prst="line"/>${own}</p:spPr>
+      <p:style><a:lnRef idx="3"><a:schemeClr val="accent2"/></a:lnRef><a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef></p:style></p:cxnSp>`;
+    await choose(page, await presentation('Styles', 1, parts => {
+      themed(parts);
+      // The third box is a placeholder: the layout says how it is painted.
+      parts['ppt/slideLayouts/layout.xml'] = parts['ppt/slideLayouts/layout.xml'].replace('</p:spTree>',
+        shape(30, 'Your words', position(5700000), '<p:ph type="body" idx="7"/>').replace('</p:spPr>',
+          '<a:solidFill><a:schemeClr val="accent6"/></a:solidFill><a:ln w="25400"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></p:spPr>') + '</p:spTree>');
+      withBoxes([
+        styledBox(40, 'Neither', [635000, 100000], {}), styledBox(41, 'Both', [4318000, 100000], { line: 2, fill: 1 }),
+        styledBox(42, 'No line', [635000, 1000000], { line: 2, fill: 1, own: '<a:ln w="25400"><a:noFill/></a:ln>' }),
+        styledBox(43, 'Thicker', [4318000, 1000000], { line: 1, own: '<a:ln w="38100"/>' }),
+        shape(44, 'From the layout', '', '<p:ph type="body" idx="7"/>'),
+        line(45, 400000, ''), line(46, 1400000, '<a:ln><a:noFill/></a:ln>'),
+      ])(parts);
+    }));
+    assert.ok(await page.waitFor(loaded(1)));
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('From the layout')`));
+    const paint = async words => { const { fill, line } = await looks(tab, words); return [fill, line]; };
+    assert.deepEqual(await paint('Neither'), [CLEAR, '']);
+    assert.deepEqual(await paint('Both'), [BLUE, `2px ${ORANGE}`]);
+    assert.deepEqual(await paint('No line'), [BLUE, '']);
+    assert.deepEqual(await paint('Thicker'), [CLEAR, `6px ${ORANGE}`]);
+    assert.deepEqual(await paint('From the layout'), ['rgb(112, 173, 71)', `4px ${BLUE}`]);
+    const connectors = read('slides/' + index().order[0] + '.html').match(/<x-connector[^>]*>/g);
+    assert.equal(connectors?.length, 1, 'a line without a color is not there to see');
+    assert.match(connectors[0], /color:#ed7d31;border-width:3px/);
+    assert.deepEqual(await crashes(tab), []);
+  });
+
+  it('keeps the margins of PowerPoint table cells', async t => {
+    const { page, root, open } = await emptyDeck(t);
+    const cell = (text, margins) => `<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="1800"/><a:t>${text}</a:t></a:r></a:p></a:txBody><a:tcPr ${margins}/></a:tc>`;
+    await choose(page, await presentation('Margins', 1, withBoxes([`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="50" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+      <p:xfrm><a:off x="635000" y="4000000"/><a:ext cx="7620000" cy="1270000"/></p:xfrm>
+      <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/>
+      <a:tblGrid><a:gridCol w="2540000"/><a:gridCol w="2540000"/><a:gridCol w="2540000"/></a:tblGrid>
+      <a:tr h="1270000">${cell('Usual', '')}${cell('Set in', 'marL="635000" marT="317500"')}${cell('Tight', 'marL="0" marR="0" marT="0" marB="0"')}</a:tr>
+      </a:tbl></a:graphicData></a:graphic></p:graphicFrame>`])));
+    assert.ok(await page.waitFor(loaded(1)));
+    const checked = await run.run(['check', root]);
+    assert.equal(checked.code, 0, checked.stdout);
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('Tight')`));
+    const [usual, inset, tight] = await Promise.all(['Usual', 'Set in', 'Tight'].map(words => seat(tab, words)));
+    near(usual.left, 14, 'the usual margin from the left');
+    near(usual.top, 8, 'the usual margin from the top');
+    near(inset.left, 100, 'its own left margin');
+    near(inset.top, 51, 'its own top margin');
+    near(tight.left, 0, 'no margin from the left');
+    near(tight.top, 1, 'no margin from the top');
+  });
+
   it('reports omitted text links without flagging a jump already kept on the entire shape', async t => {
     const { page, read, index } = await emptyDeck(t);
     await choose(page, await presentation('Links', 2, parts => {

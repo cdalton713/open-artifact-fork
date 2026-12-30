@@ -48,8 +48,12 @@ import {
 import type { ImportMessage, ReportLoss } from './import-messages.ts';
 import { DeckImportError, pageNames, type PageNames, type ImportedAsset, type ImportedDeck, type ImportedLayout, type ImportSummaryNote } from './import-model.ts';
 import { allByLocal, firstByLocal, localChildren, parseXml, readRels, type RelEntry } from './presentation-xml.ts';
+import { readColorNode, type ThemePalette } from './presentation-colors.ts';
 import { presentationComments } from './presentation-comments.ts';
-import { boldByDefault, boxSeatStyle, firstLevels, shapeSeat, sideOf, textSeat, type Side } from './presentation-text.ts';
+import { shapeFill, shapeLine } from './presentation-paint.ts';
+import {
+  boldByDefault, boxSeatStyle, cellPadding, fromLevels, levelOf, pointsOf, shapeSeat, sideOf, sizeByDefault, textLevels, textSeat, type Side,
+} from './presentation-text.ts';
 import { objectTimings, slidePlayback } from './presentation-playback.ts';
 import { importSize } from './import-size.ts';
 import { relatedPart, placeholder, placeholderDefaults, showMaster, slideTemplates, type PresentationPart } from './presentation-layouts.ts';
@@ -92,34 +96,6 @@ function mimeForExt(name: string): { mime: string; kind: 'image' | 'video' | 'so
   }
 }
 
-interface ThemePalette {
-  colors: Record<string, string>;
-  headingFont?: string;
-  bodyFont?: string;
-}
-
-function readColorNode(el: Element | null, theme: ThemePalette): string | undefined {
-  if (!el) return undefined;
-  const srgb = firstByLocal(el, 'srgbClr');
-  if (srgb) {
-    const val = srgb.getAttribute('val');
-    if (val && /^[0-9a-fA-F]{6}$/.test(val)) return `#${val.toLowerCase()}`;
-  }
-  const scheme = firstByLocal(el, 'schemeClr');
-  if (scheme) {
-    const val = scheme.getAttribute('val') ?? '';
-    const mapped =
-      val === 'tx1' ? 'dk1' : val === 'tx2' ? 'dk2' : val === 'bg1' ? 'lt1' : val === 'bg2' ? 'lt2' : val;
-    return theme.colors[mapped];
-  }
-  const sys = firstByLocal(el, 'sysClr');
-  if (sys) {
-    const last = sys.getAttribute('lastClr');
-    if (last && /^[0-9a-fA-F]{6}$/.test(last)) return `#${last.toLowerCase()}`;
-  }
-  return undefined;
-}
-
 async function readTheme(zip: ZipArchive, path?: string): Promise<ThemePalette> {
   const palette: ThemePalette = {
     colors: {
@@ -134,6 +110,9 @@ async function readTheme(zip: ZipArchive, path?: string): Promise<ThemePalette> 
       accent5: '#6a4ce2',
       accent6: '#ec4647',
     },
+    fills: [],
+    backdrops: [],
+    lines: [],
   };
   const themePath = path ?? zip.list('ppt/theme/').find((p) => p.endsWith('.xml'));
   if (!themePath) return palette;
@@ -147,6 +126,13 @@ async function readTheme(zip: ZipArchive, path?: string): Promise<ThemePalette> 
       if (hex) palette.colors[child.localName] = hex;
     }
   }
+  const entries = (name: string): Element[] => {
+    const list = firstByLocal(doc, name);
+    return list ? localChildren(list) : [];
+  };
+  palette.fills = entries('fillStyleLst');
+  palette.backdrops = entries('bgFillStyleLst');
+  palette.lines = entries('lnStyleLst');
   const major = firstByLocal(doc, 'majorFont');
   const minor = firstByLocal(doc, 'minorFont');
   palette.headingFont = major ? (firstByLocal(major, 'latin')?.getAttribute('typeface') ?? undefined) : undefined;
@@ -320,7 +306,9 @@ function extractParagraphs(
   txBody: Element,
   theme: ThemePalette,
   rels: Map<string, RelEntry>,
-  ptScale: number,
+  sizeOf: (points: number) => number,
+  /** The size in points of words of a level that state none. */
+  usual: (level: number) => number,
   warn: ReportLoss,
   family: (name: string | undefined) => string | undefined,
   defaultFont?: string,
@@ -343,6 +331,9 @@ function extractParagraphs(
     }
 
     const paragraphFont = (pPr && firstByLocal(pPr, 'latin')?.getAttribute('typeface')) || defaultFont;
+    const paragraphWords = pPr && localChildren(pPr, 'defRPr')[0];
+    const paragraphSize = pointsOf(paragraphWords) || usual(levelOf(pPr));
+    const paragraphFill = paragraphWords && localChildren(paragraphWords, 'solidFill')[0];
     const pRuns: Run[] = [];
     for (const child of localChildren(p)) {
       if (child.localName === 'fld' && /^(datetime|date)/i.test(child.getAttribute('type') ?? '')) warn('date');
@@ -354,6 +345,14 @@ function extractParagraphs(
         const face = family((rPr && firstByLocal(rPr, 'latin')?.getAttribute('typeface')) || paragraphFont);
         firstFamily ??= face;
         if (face && face !== firstFamily) marks.look = { 'font-family': face };
+        const size = sizeOf(pointsOf(rPr) || paragraphSize);
+        firstSize ??= size;
+        if (size !== firstSize) (marks.look ??= {})['font-size'] = `${size}px`;
+        const clr = readColorNode((rPr && localChildren(rPr, 'solidFill')[0]) ?? paragraphFill ?? null, theme);
+        if (clr) {
+          if (!firstColor) firstColor = clr;
+          else if (clr !== firstColor) marks.color = clr;
+        }
         if (rPr) {
           if (/^(1|true)$/.test(rPr.getAttribute('b') ?? '')) marks.b = true;
           if (/^(1|true)$/.test(rPr.getAttribute('i') ?? '')) marks.i = true;
@@ -367,18 +366,6 @@ function extractParagraphs(
           if (strike && strike !== 'noStrike') (marks.look ??= {})['text-decoration-line'] = 'line-through';
           if (rPr.getAttribute('cap') === 'small') (marks.look ??= {})['font-variant-caps'] = 'small-caps';
           if (rPr.getAttribute('cap') === 'all') (marks.look ??= {})['text-transform'] = 'uppercase';
-          const sz = rPr.getAttribute('sz');
-          if (sz && Number(sz) > 0) {
-            const px = Math.max(8, Math.min(1000, Math.round((Number(sz) / 100) * ptScale)));
-            firstSize ??= px;
-            if (px !== firstSize) (marks.look ??= {})['font-size'] = `${px}px`;
-          }
-          const solidFill = localChildren(rPr, 'solidFill')[0];
-          const clr = readColorNode(solidFill ?? null, theme);
-          if (clr) {
-            if (!firstColor) firstColor = clr;
-            else if (clr !== firstColor) marks.color = clr;
-          }
           const hlink = localChildren(rPr, 'hlinkClick')[0];
           const rId = hlink?.getAttribute('r:id') ?? hlink?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
           if (rId && rId !== shapeLink) {
@@ -599,6 +586,8 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
   const scale = Math.min(width / cxEmu, height / cyEmu);
   const canvas = { sx: scale, sy: scale, left: (width - cxEmu * scale) / 2, top: (height - cyEmu * scale) / 2 };
   const ptScale = scale * EMU_PER_INCH / 72;
+  const sizeOf = (points: number) => Math.max(8, Math.min(1000, Math.round(points * ptScale)));
+  const lineWidth = (emu: number) => Math.max(1, Math.round(emu * scale));
 
   if (presDoc.documentElement.localName !== 'presentation') throw new DeckImportError('damaged');
   const list = firstByLocal(presDoc, 'sldIdLst');
@@ -727,45 +716,41 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
         if (warp && warp !== 'textNoShape') warn('wordArt');
         const spPr = localChildren(el, 'spPr')[0];
         const prst = spPr ? firstByLocal(spPr, 'prstGeom')?.getAttribute('prst') ?? null : null;
-        const fill = spPr && localChildren(spPr).find(item => ['solidFill', 'gradFill', 'pattFill'].includes(item.localName));
-        const fillHex = readColorNode(fill ?? firstByLocal(el, 'fillRef'), theme);
-        if ((fill && fill.localName !== 'solidFill') || firstByLocal(el, 'effectLst') || firstByLocal(el, 'blipFill')) {
-          warn('style');
-        }
+        const shapes = [el, parent, base || null];
+        const { color: fillHex, plain } = shapeFill(shapes, theme);
+        const line = shapeLine(shapes, theme);
+        const { color: strokeHex } = line;
+        if (!plain || !line.plain || firstByLocal(el, 'effectLst') || firstByLocal(el, 'blipFill')) warn('style');
         if ((prst && prst !== 'rect' && mapPresetShape(prst) === 'rect') || firstByLocal(el, 'custGeom')) {
           warn('rect');
         }
-        const ln = spPr ? localChildren(spPr, 'ln')[0] : null;
-        const strokeHex = ln ? readColorNode(localChildren(ln, 'solidFill')[0] ?? null, theme) : undefined;
-        const strokeW = ln?.getAttribute('w') ? Math.max(1, Math.round((Number(ln.getAttribute('w')) / 12700) * ptScale)) : undefined;
         const txBody = localChildren(el, 'txBody')[0];
-        const defaults = [el, parent, base].find(shape => shape && firstByLocal(shape, 'defRPr'));
-        const def = defaults && firstByLocal(defaults, 'defRPr');
         const role = slot?.getAttribute('type') ?? inherited?.getAttribute('type');
         const heading = role === 'title' || role === 'ctrTitle';
-        const levels = firstLevels([el, parent, base || null], master?.doc, slot ? role ?? 'obj' : undefined);
+        const levelsAt = (level?: number) => textLevels(shapes, master?.doc, slot ? role ?? 'obj' : undefined, level);
+        const levels = levelsAt();
+        const usual = (level?: number) => sizeByDefault(levelsAt(level), presDoc, level);
         const bold = boldByDefault(el, levels);
         // A heading of the deck is semibold unless told otherwise, other text regular.
         const weightAs = (tag: TextNode['tag'] | ListNode['tag']): StyleMap =>
           bold ? { 'font-weight': '700' } : tag === 'h2' ? { 'font-weight': '400' } : {};
         const ref = firstByLocal(el, 'fontRef')?.getAttribute('idx');
-        const defaultFont = (def && firstByLocal(def, 'latin')?.getAttribute('typeface'))
+        const defaultFont = fromLevels(levels, words => firstByLocal(words, 'latin')?.getAttribute('typeface'))
           || (ref === 'major' || (!ref && heading) ? theme.headingFont : theme.bodyFont);
         standIn = false;
-        const textInfo = txBody ? extractParagraphs(txBody, theme, slideRels, ptScale, warn, family, defaultFont, shapeLink) : null;
+        const textInfo = txBody ? extractParagraphs(txBody, theme, slideRels, sizeOf, usual, warn, family, defaultFont, shapeLink) : null;
         const textProps = txBody ? textLayout(txBody, scale, warn) : {};
-        if (textInfo && def) {
-          const size = Number(def.getAttribute('sz'));
-          if (size > 0) textInfo.fontSize ??= Math.round(size * ptScale / 100);
-          textInfo.color ??= readColorNode(firstByLocal(def, 'solidFill'), theme);
+        if (textInfo) {
+          textInfo.color ??= fromLevels(levels, words => readColorNode(firstByLocal(words, 'solidFill'), theme))
+            ?? readColorNode(firstByLocal(el, 'fontRef'), theme);
         }
-        if (textInfo) textInfo.color ??= readColorNode(firstByLocal(el, 'fontRef'), theme);
+        const size = textInfo?.fontSize ?? sizeOf(usual());
         const shapeKind = mapPresetShape(prst);
         const radius = shapeKind === 'rounded' ? cornerRadius(spPr!, box) : 0;
-        const border = strokeHex ? strokeW ?? 2 : 0;
+        const border = strokeHex ? lineWidth(line.width) : 0;
         const painted = Boolean(fillHex || strokeHex);
-        const seat = textSeat([el, parent, base || null], levels, textInfo?.align, scale);
-        const placed = (size: number, list = false): StyleMap => boxSeatStyle(seat, box, { size, border, radius, list });
+        const seat = textSeat(shapes, levels, textInfo?.align, scale);
+        const placed = (list = false): StyleMap => boxSeatStyle(seat, box, { size, border, radius, list });
         // Words in a stand-in font may be wider than they were, so they may shrink to stay in their box.
         const fit = seat.runsOver && !standIn ? { fit: 'none' as const } : {};
         const baseStyle: StyleMap = {
@@ -787,29 +772,27 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
             if (font) face['font-family'] = font;
           }
           const words = textInfo?.runs.length ? textInfo.runs : [{ text: heading ? 'Title' : 'Text' }];
-          const size = textInfo?.fontSize ?? (heading ? 52 : 28);
           children.push({
             kind: 'text', tag: heading ? 'h2' : 'p', starter: runsText(words), ...textProps,
             runs: words,
             style: { ...baseStyle, ...face, 'font-size': `${size}px`, ...weightAs(heading ? 'h2' : 'p'),
-              ...(textInfo?.color ? { color: textInfo.color } : {}), ...placed(size) },
+              ...(textInfo?.color ? { color: textInfo.color } : {}), ...placed() },
           });
           return;
         }
         const hasText = Boolean(textInfo && textInfo.runs.length > 0);
         if (hasText && (shapeKind === 'rect' || shapeKind === 'rounded')) {
           const { runs, items, isList, color } = textInfo!;
-          const size = textInfo!.fontSize ?? (painted ? 24 : 28);
           const styled = (tag: TextNode['tag'] | ListNode['tag']): StyleMap => ({
-            ...baseStyle, ...face, 'font-size': `${size}px`, ...weightAs(tag), ...(color ? { color } : {}), ...placed(size, tag === isList),
+            ...baseStyle, ...face, 'font-size': `${size}px`, ...weightAs(tag), ...(color ? { color } : {}), ...placed(tag === isList),
           });
           if (isList && items) children.push({ kind: 'list', tag: isList, ...textProps, ...fit, style: styled(isList), items });
           else {
-            const tag = size >= 40 && !painted ? 'h2' : 'p';
+            // Large words make a heading, except in a placeholder that is there for other text.
+            const tag = size >= 40 && !painted && (!slot || heading) ? 'h2' : 'p';
             children.push({ kind: 'text', tag, ...textProps, ...fit, style: styled(tag), runs });
           }
         } else if (painted || hasText) {
-          const size = textInfo?.fontSize ?? 24;
           const inside = hasText ? shapeSeat(seat, shapeKind, box, size) : null;
           const shape: ShapeNode = {
             kind: 'shape',
@@ -891,11 +874,12 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
         };
         children.push(imgNode);
       } else if (el.localName === 'cxnSp') {
+        const line = shapeLine([el], theme);
+        if (!line.color) return; // Nothing to see in PowerPoint either.
+        if (!line.plain) warn('style');
         if (firstByLocal(el, 'stCxn') || firstByLocal(el, 'endCxn')) warn('connector');
         const spPr = localChildren(el, 'spPr')[0];
         const ln = spPr ? localChildren(spPr, 'ln')[0] : null;
-        const strokeHex = (ln ? readColorNode(localChildren(ln, 'solidFill')[0] ?? null, theme) : undefined) ?? '#141413';
-        const strokeW = ln?.getAttribute('w') ? Math.max(1, Math.round((Number(ln.getAttribute('w')) / 12700) * ptScale)) : 2;
         const headStart = readHeadKind(ln ? localChildren(ln, 'headEnd')[0] ?? null : null);
         const headEnd = readHeadKind(ln ? localChildren(ln, 'tailEnd')[0] ?? null : null);
         const x1 = box.flipH ? box.x + box.w : box.x;
@@ -913,7 +897,7 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
           headStart,
           headEnd,
           route: 'straight',
-          style: { color: strokeHex, 'border-width': `${strokeW}px` },
+          style: { color: line.color, 'border-width': `${lineWidth(line.width)}px` },
         };
         children.push(conn);
       } else if (el.localName === 'graphicFrame') {
@@ -926,6 +910,7 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
           if (widths.length && !validGrid) warn('table');
           const trEls = localChildren(tblEl, 'tr');
           if (trEls.length > LIMITS.tableRows) warn('table');
+          const usual = (level: number) => sizeByDefault(textLevels([], master?.doc, 'cell', level), presDoc, level);
           const rows: TableRow[] = [];
           for (let r = 0; r < trEls.length && r < LIMITS.tableRows; r++) {
             const tcEls = localChildren(trEls[r]!, 'tc');
@@ -935,13 +920,15 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
               const tc = tcEls[c]!;
               if (['hMerge', 'vMerge'].some(name => ['1', 'true'].includes(tc.getAttribute(name) ?? ''))) continue;
               const txBody = localChildren(tc, 'txBody')[0];
-              const info = txBody ? extractParagraphs(txBody, theme, slideRels, ptScale, warn, family, theme.bodyFont) : null;
+              const info = txBody ? extractParagraphs(txBody, theme, slideRels, sizeOf, usual, warn, family, theme.bodyFont) : null;
               const tcPr = localChildren(tc, 'tcPr')[0];
               if (tcPr && localChildren(tcPr).some(prop => prop.localName !== 'solidFill')) {
                 warn('cell');
               }
               const fill = tcPr ? readColorNode(localChildren(tcPr, 'solidFill')[0] ?? null, theme) : undefined;
               const anchor = tcPr?.getAttribute('anchor');
+              const { padding, whole } = cellPadding(tcPr, scale);
+              if (!whole) warn('cell');
               const colspan = tableSpan(tc, 'gridSpan', LIMITS.tableColumns - c, warn);
               const rowspan = tableSpan(tc, 'rowSpan', Math.min(LIMITS.tableRows, trEls.length) - r, warn);
               cells.push({
@@ -950,6 +937,7 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
                 ...(colspan > 1 ? { colspan } : {}),
                 ...(rowspan > 1 ? { rowspan } : {}),
                 style: {
+                  padding,
                   ...(fill ? { background: fill } : {}),
                   ...(info?.color ? { color: info.color } : {}),
                   ...(info?.fontFamily ? { 'font-family': info.fontFamily } : {}),

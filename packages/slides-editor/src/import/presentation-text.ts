@@ -13,20 +13,48 @@ export type ShapeChain = ReadonlyArray<Element | null | undefined | false>;
 
 const bodyOf = (shape: ShapeChain[number]): Element | undefined => (shape ? localChildren(shape, 'txBody')[0] : undefined);
 
-/** The master's list of styles for a placeholder of this type. Other text has none of its own there. */
+/** The master's list of styles for a placeholder of this type. Text outside the placeholders has none of its own there. */
 function masterStyle(master: Document | undefined, role: string | undefined): Element | null {
   if (!master || !role) return null;
   if (role === 'title' || role === 'ctrTitle') return firstByLocal(master, 'titleStyle');
-  return ['body', 'subTitle', 'obj'].includes(role) ? firstByLocal(master, 'bodyStyle') : null;
+  return firstByLocal(master, ['cell', 'dt', 'ftr', 'sldNum', 'hdr'].includes(role) ? 'otherStyle' : 'bodyStyle');
 }
 
-/** What the first level of a shape's text looks like, the nearest description first. `role` is the type of its placeholder. */
-export function firstLevels(shapes: ShapeChain, master: Document | undefined, role: string | undefined): Element[] {
+/**
+ * What a level of a shape's text looks like, the nearest description first. `role` is the type of its placeholder, or
+ * `cell` for the words of a table.
+ */
+export function textLevels(shapes: ShapeChain, master: Document | undefined, role: string | undefined, level = 1): Element[] {
   const lists = shapes.map((shape) => {
     const body = bodyOf(shape);
     return body && localChildren(body, 'lstStyle')[0];
   });
-  return [...lists, masterStyle(master, role)].flatMap((list) => (list ? localChildren(list, 'lvl1pPr') : []));
+  return [...lists, masterStyle(master, role)].flatMap((list) => (list ? localChildren(list, `lvl${level}pPr`) : []));
+}
+
+/** The level of a paragraph in its outline, from 1. */
+export const levelOf = (paragraph: Element | undefined): number => 1 + (Number(paragraph?.getAttribute('lvl')) || 0);
+
+/** What the nearest of some levels says of its words, in `read`. */
+export function fromLevels<T>(levels: readonly Element[], read: (words: Element) => T | null | undefined): T | undefined {
+  for (const level of levels) {
+    const words = firstByLocal(level, 'defRPr');
+    const said = words && read(words);
+    if (said) return said;
+  }
+  return undefined;
+}
+
+/** The size some properties of words state, in points. */
+export const pointsOf = (words: Element | null | undefined): number => Math.max(0, Number(words?.getAttribute('sz')) || 0) / 100;
+
+/** The size of words nothing states a size for, in points. */
+const USUAL_POINTS = 18;
+
+/** The size in points of words that state none: that of their level, else what `deck`, the presentation, sets all its text in. */
+export function sizeByDefault(levels: readonly Element[], deck: Document, level = 1): number {
+  const style = localChildren(deck.documentElement, 'defaultTextStyle')[0];
+  return fromLevels([...levels, ...(style ? localChildren(style, `lvl${level}pPr`) : [])], pointsOf) ?? USUAL_POINTS;
 }
 
 /** Whether the words of a shape are bold where they do not say so themselves. */
@@ -64,6 +92,25 @@ export interface TextSeat {
 /** PowerPoint's own margins, a tenth of an inch at the sides and half as much above and below. */
 const MARGINS = { tIns: 45720, rIns: 91440, bIns: 45720, lIns: 91440 };
 
+/** A margin in px, or the usual one where `stated` is no number. */
+const marginOf = (stated: string | null | undefined, usual: number, scale: number): number => {
+  const own = Number(stated || usual);
+  return Math.max(0, Math.round((Number.isFinite(own) ? own : usual) * scale));
+};
+
+/** The widest margin a table cell takes, in px. */
+const CELL_MARGIN = 256;
+
+/** The margins of a table cell as `padding`, and whether they are all as wide as the file says. A cell has those of a text box unless it states its own. */
+export function cellPadding(cell: Element | undefined, scale: number): { padding: string; whole: boolean } {
+  const sides = ([['marT', 'tIns'], ['marR', 'rIns'], ['marB', 'bIns'], ['marL', 'lIns']] as const)
+    .map(([name, usual]) => marginOf(cell?.getAttribute(name), MARGINS[usual], scale));
+  return {
+    padding: collapseSides(sides.map((side) => px(Math.min(side, CELL_MARGIN))) as [string, string, string, string]),
+    whole: sides.every((side) => side <= CELL_MARGIN),
+  };
+}
+
 /** Reads the seat of a shape's words, each part of it from the nearest shape that states it. `side` is the one their paragraph names. */
 export function textSeat(shapes: ShapeChain, levels: readonly Element[], side: Side | undefined, scale: number): TextSeat {
   const props = shapes.flatMap((shape) => {
@@ -71,10 +118,7 @@ export function textSeat(shapes: ShapeChain, levels: readonly Element[], side: S
     return body ? localChildren(body, 'bodyPr') : [];
   });
   const said = (name: string): string | undefined => props.map((body) => body.getAttribute(name)).find((value) => value !== null && value !== '') ?? undefined;
-  const margin = (name: keyof typeof MARGINS): number => {
-    const own = Number(said(name) ?? MARGINS[name]);
-    return Math.max(0, Math.round((Number.isFinite(own) ? own : MARGINS[name]) * scale));
-  };
+  const margin = (name: keyof typeof MARGINS): number => marginOf(said(name), MARGINS[name], scale);
   const anchor = said('anchor');
   const fit = props.flatMap((body) => localChildren(body)).find((child) => ['noAutofit', 'normAutofit', 'spAutoFit'].includes(child.localName))?.localName;
   const words = bodyOf(shapes[0]);
