@@ -663,9 +663,9 @@ export function localCopyCases(it, ctx) {
     assert.notEqual(refused.code, 0, `Bob got a copy of an artifact nobody shared with him: ${refused.stdout}`);
 
     // Its address in Import from link, on the home page of Bob's own computer: refused, then the same after it is shared.
-    const library = await friend.browser.load(`${bob.url}/`, { ready: "!!document.querySelector('.oa-tools .oa-tool[aria-label=New]')", timeout: 45000, ignore: IGNORE });
+    const library = await friend.browser.load(`${bob.url}/`, { ready: "!!document.querySelector('.oa-tools [data-testid=new]')", timeout: 45000, ignore: IGNORE });
     const dialog = '[data-testid=import-link-dialog]';
-    await clickOn(library, "document.querySelector('.oa-tools .oa-tool[aria-label=New]')", 'New');
+    await clickOn(library, "document.querySelector('.oa-tools [data-testid=new]')", 'New');
     await clickOn(library, "document.querySelector('.oa-menu [data-testid=import-link]')", 'Import from link');
     assert.ok(await library.waitFor(`!!document.activeElement?.closest('${dialog}')`, 10000), 'the dialog is open');
     await library.type(url(id));

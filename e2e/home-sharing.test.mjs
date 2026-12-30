@@ -17,12 +17,13 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { startFakeShareServer } from './lib/fake-share-server.mjs';
+import { HOME_READY } from './lib/home.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
 const IGNORE = [/favicon\.ico/];
 const SHARING = "!!document.querySelector('[data-testid=sharing-settings][data-state=ready] .oa-set-site[data-site=official]')";
-const LIBRARY = "!!document.querySelector('.oa-tile[data-type]') && !document.querySelector('[data-testid=settings-view]')";
+const LIBRARY = `${HOME_READY} && !document.querySelector('[data-testid=settings-view]')`;
 const shots = screenshots();
 
 function skip() {

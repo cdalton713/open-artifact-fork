@@ -87,9 +87,9 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   from the new place, and a folder that is not the artifact's shows the daemon's answer as it is) and Remove from
   Library (the library's delete: the record goes, with Undo; no file is touched).
 - **Home**: the shared `ArtifactsPage` of `@openartifactsai/library-page`, with the page's own search button hidden
-  (the sidebar has Search), its New button in the heading (a menu of the types, New folder and Import from link; what
-  it makes goes where the library is, a folder's page or the top level), the Templates shelf under the tiles, the
-  filter and layout buttons on the Your artifacts heading, and its type tiles in two groups: types that start blank and open in their editor
+  (the sidebar has Search), its New button in the heading (a menu of the types, the installed templates, New folder and
+  Import from link; what it makes goes where the library is, a folder's page or the top level), the line of templates over
+  the artifacts, the filter and layout buttons on the Your artifacts heading, and the menu's types in two groups: types that start blank and open in their editor
   (`BUILTIN_START.blank`), and types an agent builds (`BUILTIN_START.agent`, made empty, the Shell shows the hand-over
   prompt). Thumbnails are taken by the main process in a hidden offscreen window of their own partition and shown
   through the `oa-thumbnail:` scheme: one for each artifact that has none, once its page shows something of it, also
@@ -188,7 +188,7 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   read by `src/changelog.ts` over `desktop.changelog(upcoming)`); a runtime newer than that copy, and an offered one,
   are asked for at the repository's release tag (jsDelivr, then GitHub). `OPEN_ARTIFACTS_RELEASE_NOTES=off` asks the
   web for none, and a URL with `{version}` in it asks there instead.
-- **Templates** (the page's tab between Artifacts and Settings, and the home page's Templates shelf): the library
+- **Templates** (the page's tab between Artifacts and Settings, and the home page's line of templates): the library
   page's Templates view, in the Library tab in place of the library, as Settings is; the sidebar's Templates row opens it
   and is the current row while it is on screen (Settings is not); the sidebar's Library row, a
   search, New folder and Import from link go back to the library.

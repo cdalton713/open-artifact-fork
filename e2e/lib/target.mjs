@@ -40,7 +40,7 @@ export const keep = process.env.E2E_KEEP === '1';
 process.env.OPEN_ARTIFACTS_DOWNLOADS ??= 'folder';
 
 // The official marketplace is in a daemon's settings by default, and its home page reads it (from GitHub) to show its
-// templates under the new tiles: no test reaches the real GitHub. A suite that needs one starts its own stand-in
+// templates over the artifacts: no test reaches the real GitHub. A suite that needs one starts its own stand-in
 // (lib/fake-github.mjs) and points these at it.
 process.env.OPEN_ARTIFACTS_GITHUB_API ??= 'http://127.0.0.1:9/api';
 process.env.OPEN_ARTIFACTS_GITHUB_RAW ??= 'http://127.0.0.1:9/raw';

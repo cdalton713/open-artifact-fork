@@ -1,9 +1,10 @@
 // End-to-end test of making an artifact without an agent, in Chrome: a real daemon (in this process, from source, in a
-// temporary home) and no agent session at all. The installed version's release notes are a dot on the version beside the home page's title. The home page's (the library page's) Docs tile makes a blank doc, which
-// opens in its editor rather than the empty state with the hand-over prompt, and its New button (+) lists the types
-// only, one of them making it as its tile does; an empty whiteboard made earlier opens on
-// the empty state, and its "Start blank" opens the editor. An empty design's hand-over prompt carries what the person types it should be. A blank Design System's "Start by hand" goes to its Colors section. The Design
-// tile makes an empty design, for an agent. What is sent from a blank doc no session owns waits, and a session that adopts it
+// temporary home) and no agent session at all. The installed version's release notes are a dot on the version beside the home page's title. The home page (the library page) has
+// the artifacts on its first screen; its New menu lists the types, Browse templates…, New folder and Import from link….
+// New › Docs makes a blank doc, which opens in its editor rather than the empty state with the hand-over prompt; an
+// empty whiteboard made earlier opens on
+// the empty state, and its "Start blank" opens the editor. An empty design's hand-over prompt carries what the person types it should be. A blank Design System's "Start by hand" goes to its Colors section. New ›
+// Design makes an empty design, for an agent. What is sent from a blank doc no session owns waits, and a session that adopts it
 // later gets it; with a session online, the Ask pane hands the artifact to it and it gets the message at once. An empty
 // artifact is handed over on its own page, to a session online or to a connected app that starts a new one, with what
 // the person said it should be; the page shows once it is written, and the Ask pane opens by itself beside it. A message
@@ -19,6 +20,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
+import { HOME_READY, NEW, newItem } from './lib/home.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -102,16 +104,17 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   /** Waits for the Shell to say everything is saved. */
   const saved = async page => assert.ok(await until(async () => (await page.evaluate(SAVE_STATE)) === '', 15000), `still saving: ${await page.evaluate(SAVE_STATE)}`);
 
-  /** The home page (the library page) once its type tiles are drawn. */
-  const loadHome = () => ctx.browser.load(`${ctx.daemon.origin}/`, { ready: "!!document.querySelector('.oa-tile[data-type]')", ignore: [/favicon\.ico/] });
+  /** The home page (the library page) once its library is read. */
+  const loadHome = () => ctx.browser.load(`${ctx.daemon.origin}/`, { ready: HOME_READY, ignore: [/favicon\.ico/] });
   /**
-   * The home page's tile for `typeId` (one its editor starts blank): makes an untitled one. Resolves the page (in the
+   * `typeId` in the home page's New menu (one its editor starts blank): makes an untitled one. Resolves the page (in the
    * editor, still open) and the new artifact's id, once it is checked as owned by nobody.
    */
   const newFromHome = async (typeId) => {
     const page = await loadHome();
     assert.deepEqual(page.problems, []);
-    await clickOn(page, `.oa-tile[data-type=${typeId}]`);
+    await clickOn(page, NEW);
+    await clickOn(page, newItem(typeId));
     assert.ok(await page.waitFor(IN_EDITOR, 30000), `not in the editor: ${await page.evaluate("location.href + ' ' + (document.querySelector('[role=alert]')?.textContent ?? '') + (document.querySelector('[data-testid=empty-artifact]') ? ' (empty state)' : '')")}`);
     const id = await page.evaluate("location.pathname.split('/')[2]");
     const record = ctx.daemon.store.require(id);
@@ -160,7 +163,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     removeTmp();
   });
 
-  it('the Docs tile makes a blank doc and opens its editor, owned by nobody; the Design tile makes an empty design', T, async () => {
+  it('New › Docs makes a blank doc and opens its editor, owned by nobody; New › Design makes an empty design', T, async () => {
     const { page, root } = await newFromHome('docs');
     try {
       assert.ok(fs.existsSync(path.join(root, 'doc', 'doc.json')), 'the doc has its starting files');
@@ -170,7 +173,8 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     // Design is made for an agent: empty, on the page that hands it over.
     const home = await loadHome();
     try {
-      await clickOn(home, '.oa-tile[data-type=design]');
+      await clickOn(home, NEW);
+      await clickOn(home, newItem('design'));
       assert.ok(await home.waitFor("location.pathname.startsWith('/a/') && !!document.querySelector('[data-testid=empty-artifact]')", 30000), `not the empty state: ${await home.evaluate('location.href')}`);
       const design = ctx.daemon.store.require(await home.evaluate("location.pathname.split('/')[2]"));
       assert.equal(design.type, 'design');
@@ -203,19 +207,34 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     }
   });
 
-  it('the New button at the end of the tab row lists Folder, the types (no New session here), then Import from link; one of the types makes it as its tile does', T, async () => {
+  it('the first screen has the artifacts and no type to pick; New at the end of the tab row lists the types (no New session here), Browse templates…, then New folder and Import from link', T, async () => {
     const page = await loadHome();
     try {
       assert.deepEqual(page.problems, []);
-      await clickOn(page, '.oa-tabbar .oa-tools .oa-tool[aria-label=New]');
+      // An artifact on the first screen: nothing to start from is over it, only what New opens.
+      assert.ok(await page.waitFor("!!document.querySelector('.oa-grid [data-artifact]')", 10000), 'no artifact is listed');
+      const top = await page.evaluate("Math.round(document.querySelector('.oa-grid').getBoundingClientRect().top - document.querySelector('.oa-tabbar').getBoundingClientRect().bottom)");
+      assert.ok(top > 0 && top < 160, `the artifacts start ${top}px under the tabs`);
+      const button = await page.evaluate("(b => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('aria-haspopup'), b.getAttribute('aria-expanded')])(document.querySelector('.oa-tabbar .oa-tools > :last-child'))");
+      assert.deepEqual(button, ['New', 'New', 'menu', 'false']);
+      await clickOn(page, NEW);
       assert.ok(await page.waitFor("!!document.querySelector('.oa-menu [role=menuitem]')", 10000), 'the New menu opens');
       const items = await page.evaluate("[...document.querySelectorAll('.oa-menu [role=menuitem]')].map(b => b.dataset.type ?? b.dataset.testid ?? b.textContent.trim())");
-      const tiles = await page.evaluate("[...document.querySelectorAll('.oa-tile[data-type]')].map(b => b.dataset.type)");
-      assert.deepEqual(items, ['new-folder', ...tiles, 'import-link'], 'the menu is Folder, the types, as the tiles are, then Import from link');
-      // Two rules: after Folder, and between the types and Import from link.
-      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule').length"), 2);
-      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule')[1].nextElementSibling.dataset.testid"), 'import-link');
-      await clickOn(page, '.oa-menu [role=menuitem][data-type=sheets]');
+      const types = fs.readdirSync(path.join(repoRoot, 'artifact-types')).filter((id) => fs.existsSync(path.join(repoRoot, 'artifact-types', id, 'artifact-type.json')));
+      assert.deepEqual(items.slice(0, -3).sort(), types.sort(), 'every built-in type');
+      // No template is installed: Browse templates… is there itself, with no list beside the menu.
+      assert.deepEqual(items.slice(-3), ['new-browse', 'new-folder', 'import-link']);
+      // A rule after the types, and one after Browse templates….
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.oa-menu .oa-menu-rule')].map(r => r.nextElementSibling.dataset.testid)"), ['new-browse', 'new-folder']);
+      // What a type makes is its tooltip; the ones still in beta say so.
+      assert.equal(await page.evaluate(`document.querySelector('${newItem('sheets')}').title`), 'A grid with formulas and formatting that you and the agent fill in together.');
+      assert.equal(await page.evaluate(`document.querySelector('${newItem('sheets')} .oa-menu-beta')?.textContent`), 'Beta');
+      // The menu is whole in the window, and the arrow keys go through it.
+      const box = await page.evaluate("(r => [r.left >= 0, r.top >= 0, r.right <= innerWidth, r.bottom <= innerHeight])(document.querySelector('.oa-menu').getBoundingClientRect())");
+      assert.deepEqual(box, [true, true, true, true]);
+      await page.press('ArrowDown');
+      assert.equal(await page.evaluate("document.activeElement.dataset.type"), items[1]);
+      await clickOn(page, newItem('sheets'));
       assert.ok(await page.waitFor(IN_EDITOR, 30000), `not in the editor: ${await page.evaluate('location.href')}`);
       const record = ctx.daemon.store.require(await page.evaluate("location.pathname.split('/')[2]"));
       assert.equal(record.type, 'sheets');
@@ -229,7 +248,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
 
   // The way out of this stage, in a browser with no agent at all: make a doc, write in it, comment and send that to the
   // agent; it is all still there after a reload; a session that takes the doc later gets the comment, once.
-  it('no agent: the Docs tile, write, comment and Send to agent; a reload keeps both; a session that adopts it gets the comment once', T, async () => {
+  it('no agent: New › Docs, write, comment and Send to agent; a reload keeps both; a session that adopts it gets the comment once', T, async () => {
     const words = 'The ferry leaves at nine.';
     const comment = 'Say when the last one leaves';
     const { page, id, root } = await newFromHome('docs');

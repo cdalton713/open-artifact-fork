@@ -42,6 +42,7 @@ import {
   mayMakeTemplates,
   marketplacesOf,
   officialCards,
+  ownTiles,
   pageUnder,
   plainBlock,
   newStepsOf,
@@ -52,14 +53,12 @@ import {
   recentTemplates,
   removalOf,
   removeAnswerOf,
-  rowColumns,
   shortAt,
   sourceChips,
   startsOf,
   templateCardView,
   templateFlow,
   templateShelf,
-  tileRow,
   tileSummary,
   tileTitle,
   updateLink,
@@ -612,12 +611,12 @@ describe('gallery: what a card’s button does', () => {
   });
 });
 
-describe('gallery: the new tiles', () => {
+describe('gallery: the New menu’s types and templates', () => {
   const tile = (id: string, more: Partial<TypeTile> = {}): TypeTile => ({ id, title: id, description: '', scope: 'user', ...more });
   const tiles = [tile('slides', { scope: 'builtin' }), tile('docs', { scope: 'builtin' }), tile('translate', { scope: 'installed', base: ['docs'] }), tile('deck', { scope: 'installed', base: ['slides'] }), tile('mine'), tile('poll')];
   const made = (type: string, createdAt: string, template?: string) => ({ type, createdAt, ...(template ? { template: { slug: template, uid: null, name: null, installed: true } } : {}) });
 
-  it('built-in types first, then the templates and own types used last, as many as the row holds', () => {
+  it('the templates and own types used last come first, and no built-in one is among them', () => {
     const artifacts = [made('docs', '2026-12-01T00:00:00Z', 'translate'), made('slides', '2026-12-10T00:00:00Z', 'deck'), made('mine', '2026-12-05T00:00:00Z'), made('docs', '2026-12-11T00:00:00Z')];
     assert.deepEqual([...lastUsed(artifacts)].sort(), [
       ['deck', Date.parse('2026-12-10T00:00:00Z')],
@@ -626,12 +625,9 @@ describe('gallery: the new tiles', () => {
       ['slides', Date.parse('2026-12-10T00:00:00Z')],
       ['translate', Date.parse('2026-12-01T00:00:00Z')],
     ]);
-    const row = tileRow(tiles, artifacts, 3);
-    assert.deepEqual(row.builtin.map((t) => t.id), ['slides', 'docs']);
-    assert.deepEqual(row.own.map((t) => t.id), ['deck', 'mine', 'translate']);
-    assert.equal(row.more, 1);
-    assert.deepEqual(tileRow(tiles, [], 2).own.map((t) => t.id), ['translate', 'deck'], 'none used yet: in the order given');
-    assert.deepEqual(tileRow(tiles, artifacts, 0).own, []);
+    assert.deepEqual(ownTiles(tiles, artifacts).map((t) => t.id), ['deck', 'mine', 'translate', 'poll']);
+    assert.deepEqual(ownTiles(tiles, []).map((t) => t.id), ['translate', 'deck', 'mine', 'poll'], 'none used yet: in the order given');
+    assert.deepEqual(ownTiles(tiles.slice(0, 2), artifacts), [], 'only built-in types');
   });
 
   it('the artifact list keeps the template an artifact was made with', () => {
@@ -757,8 +753,6 @@ describe('templates: the card, the home page’s shelf, Use', () => {
     assert.equal(officialCards([official], { marketplace: { ...official, error: 'GitHub could not be reached.' }, entries })?.length, 2, 'a read that failed keeps what was read before');
     assert.equal(officialCards([official], { marketplace: official, entries: [] }), null, 'it lists nothing');
     assert.equal(officialCards([official], { marketplace: { ...official, official: false }, entries }), null);
-    // One row: as many cards as fit, at least one.
-    assert.deepEqual([rowColumns(0), rowColumns(239), rowColumns(499), rowColumns(500), rowColumns(1019), rowColumns(1020), rowColumns(Number.NaN)], [1, 1, 1, 2, 3, 4, 1]);
   });
 
   it("a card's version is the one on this computer, with the newer one its marketplace lists", () => {
@@ -1201,6 +1195,5 @@ describe('gallery routes, words and CSS', () => {
     assert.ok(used.size > 20, `only ${used.size} classes found`);
     const missing = [...used].filter((c) => !new RegExp(`\\.${c}(?![a-z-])`).test(PAGE_CSS));
     assert.deepEqual(missing, []);
-    assert.match(PAGE_CSS, /\.oa-tile\[data-browse=true\]/);
   });
 });

@@ -111,7 +111,7 @@ export interface PageArtifact {
   /**
    * The template it was made with (the daemon's `template`): the id it had here then (`slug`), its uid, its name (null
    * when the daemon has no name for it), its names in other languages when it has any, and whether it is installed
-   * here. Left out: made without one, or a host that cannot say. The new tiles put the templates used last first.
+   * here. Left out: made without one, or a host that cannot say. New puts the templates used last first.
    */
   template?: { slug: string; uid: string | null; name: string | null; names?: Record<string, string>; installed: boolean };
   /**
@@ -157,7 +157,7 @@ export interface TypeTile {
    * for any other type.
    */
   base?: string[];
-  /** What it asks for at its start, and its ready-made start requests: with either, a tile opens its start form. */
+  /** What it asks for at its start, and its ready-made start requests: with either, starting it opens its start form. */
   inputs?: ManifestInput[];
   templates?: ManifestTemplate[];
   /** What the gallery shows of it, and its one-line summary. */

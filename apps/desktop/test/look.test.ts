@@ -78,12 +78,10 @@ describe('language, look and thumbnails', () => {
     assert.equal(look.home, '作品库');
     assert.equal(look.bg, 'rgb(28, 28, 30)');
     assert.equal(look.pageTheme, 'dark');
-    // The page's own words are Chinese too (its tile groups are the app's).
-    assert.ok(
-      await page.waitFor(
-        `[...document.querySelectorAll('.oa-tile-group .oa-section-title')].map((h) => h.textContent).join('|') === '直接开始|和 agent 一起做'`,
-      ),
-    );
+    // The page's own words are Chinese too (the groups in its New menu are the app's).
+    await page.evaluate(`document.querySelector('.oa-tools [data-testid=new]').click()`);
+    assert.ok(await page.waitFor(`[...document.querySelectorAll('.oa-menu .oa-menu-head')].map((h) => h.textContent).join('|') === '直接开始|和 agent 一起做'`));
+    await page.evaluate(`document.querySelector('.oa-tools [data-testid=new]').click()`);
   });
 
   it('starts in the look of the setting before the first state arrives', T, async () => {

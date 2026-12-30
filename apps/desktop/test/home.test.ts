@@ -99,13 +99,17 @@ describe('the home page, the sidebar and the tab bar', () => {
     // The library is the current place: its tab and its sidebar row say so; no artifact tab yet.
     assert.equal(await run<string | null>(`document.querySelector('[data-tab=home]').getAttribute('aria-selected')`), 'true');
     assert.equal(await run<string | null>(`document.querySelector('[data-testid=nav-library]').getAttribute('aria-current')`), 'page');
-    // The two tile groups: what goes straight to an editor, and what an agent builds.
+    // New's two groups of types: what goes straight to an editor, and what an agent builds.
+    await run<boolean>(`document.querySelector('.oa-tools [data-testid=new]').click(), true`);
+    assert.ok(await waitFor(`!!document.querySelector('.oa-menu [data-group]')`), 'the New menu did not open');
     const groups = await run<string[]>(
-      `[...document.querySelectorAll('.oa-tile-group')].map((g) => g.dataset.group + ':' + [...g.querySelectorAll('.oa-tile')].map((b) => b.dataset.type ?? '').join(','))`,
+      `[...document.querySelectorAll('.oa-menu [data-group]')].map((g) => g.dataset.group + ':' + [...g.querySelectorAll('[data-type]')].map((b) => b.dataset.type ?? '').join(','))`,
     );
+    await run<boolean>(`document.querySelector('.oa-tools [data-testid=new]').click(), true`);
+    assert.ok(await waitFor(`!document.querySelector('.oa-menu')`), 'the New menu did not close');
     assert.equal(groups.length, 2, js(groups));
-    assert.match(groups[0], /^blank:/);
-    assert.match(groups[1], /^agent:/);
+    assert.match(groups[0], /^blank:docs,/);
+    assert.match(groups[1], /^agent:design,/);
     // The host's own search is in the sidebar, not in the page's heading. The page's own New is in the heading.
     const tools = await run<(string | null)[]>(`[...document.querySelectorAll('.oa-tools .oa-tool')].map((b) => b.getAttribute('aria-label'))`);
     assert.equal(tools.includes('Search artifacts'), false, js(tools));

@@ -6,14 +6,14 @@
 import { OFFICIAL_SITE, type SiteProbe, type SiteView } from '@openartifactsai/protocol';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
-/** The types in the order the tiles and the Type filter show them, with design system after design. */
+/** The types in the order New and the Type filter show them, with design system after design. */
 export const TYPE_ORDER = ['docs', 'slides', 'sheets', 'design', 'design-system', 'data', 'whiteboard', 'motion'] as const;
 /** A type the page has a look for. */
 export type KnownType = (typeof TYPE_ORDER)[number];
 /** Whether the page has a look for a type id. */
 export const isKnownType = (id: string): id is KnownType => (TYPE_ORDER as readonly string[]).includes(id);
 
-/** Type ids in tile order: the known ones first, in {@link TYPE_ORDER}, then the rest as they came. */
+/** Type ids in New's order: the known ones first, in {@link TYPE_ORDER}, then the rest as they came. */
 export function inTypeOrder(ids: Iterable<string>): string[] {
   const list = [...new Set(ids)];
   const rank = (id: string) => (isKnownType(id) ? TYPE_ORDER.indexOf(id) : TYPE_ORDER.length + list.indexOf(id));
@@ -106,7 +106,7 @@ export function TypeIcon({ type, size = 18 }: { type: string; size?: number }) {
   );
 }
 
-/** The type a tile is drawn as: its own when the page has a look for it, else a template's first built-in type, else its own id. */
+/** The type a template is drawn as: its own when the page has a look for it, else a template's first built-in type, else its own id. */
 export const tileLook = (tile: { id: string; base?: readonly string[] }): string =>
   isKnownType(tile.id) ? tile.id : (tile.base?.find(isKnownType) ?? tile.id);
 

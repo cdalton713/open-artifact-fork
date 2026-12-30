@@ -148,7 +148,7 @@ export function viewContents(origin: string, version: string): Record<string, un
  * page's `home_hello`), which says the page showed; a `securitypolicyviolation` for the frame says the host refused it.
  * With no artifact (`ShowArtifact` from an app's sidebar or side pane) it frames the library page without the bar,
  * answers its `home_hello` with `host_hello` (`caps.artifacts`, the view's theme), and shows the artifact a card or a
- * type tile asks for (`open_artifact`) in the same frame.
+ * new artifact asks for (`open_artifact`) in the same frame.
  * An artifact shown from the library has no bar either: the view answers its Shell's `shell_hello` with `host_hello`
  * (`caps.home`, `caps.browser`, the view's theme), so the Shell's own bar starts with a home button (its `close` takes
  * the view back to the library) and its title menu offers Open in browser (`open_browser`, opened with `ui/open-link`).
@@ -455,7 +455,7 @@ function fromPage(m, origin) {
       }
       return;
     }
-    /* The library page asks for the artifact a card or a tile opens. */
+    /* The library page asks for the artifact a card or New opens. */
     case 'open_artifact':
       if (!library || !isId(m.id)) return;
       show({url:'open-artifacts://artifact/' + m.id, view_url:new URL('/a/' + m.id, data.view_url).href, title:words(m.title), type:words(m.type)});

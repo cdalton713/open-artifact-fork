@@ -324,8 +324,8 @@ restricted too, and reaches no other site. It cannot be lifted while the copy sy
 
 ### Start one from the home page
 
-A type with `inputs` or start prompts opens a form when you click its card in the home page's **Templates** (or pick it
-under New). Beside its picture the form says what to give it (**Give it**: the label of its first input to write in or
+A type with `inputs` or start prompts opens a form when you click it on the home page's line of **Templates** (or pick it
+in **New → Templates**). Beside its picture the form says what to give it (**Give it**: the label of its first input to write in or
 add files to) and what it makes (**You get**: its `summary`, else its description). From the top, the form has:
 
 - The required inputs, and one that takes material (`source` or `files`) even when it is optional. With neither, the
@@ -582,7 +582,7 @@ is installed again.
 A marketplace is a list of types (templates among them) that someone keeps: a `marketplace.json` in a GitHub
 repository, at an `https://` address or in a folder, usually with its lock, `marketplace.lock.json`, beside it. The
 official one, `open-artifacts` (`openartifactsai/open-artifacts-templates#main`), is there by default, and the home page
-reads it the first time it shows, for the official templates on its [Templates shelf](#templates-on-the-home-page). What was read is
+reads it the first time it shows, for the official templates on its [line of templates](#templates-on-the-home-page). What was read is
 kept. A marketplace is read again when you press **Refresh** (or run `marketplace update`). The official one is also
 read again once an hour has passed since the last read, when you open the home page or Templates, or come back to a home
 page you left open: the cards read before show at once and are replaced when the new list arrives. An agent about to use
@@ -802,17 +802,17 @@ marketplace** stays off:
 
 Use these buttons yourself or ask an agent with full access to run the corresponding CLI commands.
 
-**The Templates shelf.** Under the **New** tiles (the built-in types only), the home page has a **Templates**
-shelf: your installed templates first (the ones you used last first), then the official marketplace's templates not
-installed yet, each a card with its picture, name, line, how it stands (**Installed**, **Update available**, or
-**Based on Docs** for one not installed), how often an official one was installed, and **Use**. Its heading counts them ("2 installed · 5 more official"). The
-shelf is one row: when more cards than fit, **‹** and **›** beside the heading move it a row at a time (so do a
-trackpad's sideways swipe and Shift with the wheel), and its last card, like **Browse all templates →** in the heading,
-opens Templates. Clicking a card does what it does in Templates. The official templates are there only while the official
-marketplace is in your settings, could be read and lists something; with no template at all, the shelf is not there and
-the **New** tiles end with **Browse templates…** instead. In a side panel narrower than 600 pixels the shelf is rows,
-the first four, under **Templates** with **All templates ›**, and Templates' dialogs take the whole panel
-([In a side panel](library.md#in-a-side-panel)).
+**The line of templates.** Over your artifacts, the home page has one line of **Templates**: your installed templates
+first (the ones you used last first), then, after a rule, the official marketplace's templates not installed yet. Each
+is its picture and its name, with a blue dot while an update is available. Its tooltip says how it stands (**Official**;
+**Installed**, **Update available**, or **Based on Docs** for one not installed), how often an official one was
+installed, and its line. When more than fit, **‹** and **›** move the line (so do a trackpad's sideways swipe and Shift
+with the wheel); **Browse all templates →** opens Templates. Clicking one does what clicking its card in Templates does.
+The official templates are there only while the official marketplace is in your settings, could be read and lists
+something; with no template at all, the line is not there. Your installed templates are also in the **New** menu, under
+**Templates**, which ends with **Browse templates…**; picking one there makes its artifact at once when it asks nothing
+at its start. In a side panel narrower than 600 pixels the line is rows, the first four, under **Templates** with **All
+templates ›**, and Templates' dialogs take the whole panel ([In a side panel](library.md#in-a-side-panel)).
 
 In Open Artifacts Desktop, a link `open-artifacts://install?entry=<slug>@<marketplace>` (on a web page, or given to the
 app when it starts) opens Templates at that entry's details. It installs nothing by itself: you read the details and

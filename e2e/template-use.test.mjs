@@ -6,8 +6,8 @@
 //   added, no site to reach) and one without.
 // - `team`, a folder marketplace with its lock: a template on Slides with a start form, reaching one site.
 //
-// The home page shows "Start from an official template" under the new tiles, with the official templates' cards
-// (Official, Based on Docs) and Browse all templates → in place of the Browse templates… tile. A template's details
+// The home page shows the official templates on one line over the artifacts (a tooltip says Official, Based on Docs),
+// with Browse all templates → at its end. A template's details
 // say what its start form will ask and, not installed yet, how big it is. Use on the official one opens one dialog:
 // what installs first, then its form as the marketplace lists it; Install and start installs it and makes the artifact
 // with what was filled in. Use on the team's shows first what it would install, read from its files (where it comes
@@ -36,6 +36,7 @@ import { promisify } from 'node:util';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { fakeGitHub } from './lib/fake-github.mjs';
+import { homeTemplate } from './lib/home.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -222,22 +223,17 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
     removeTmp();
   });
 
-  it('the home page shows the official templates on the Templates shelf under the new tiles, in place of Browse templates…', T, async () => {
+  it('the home page shows the official templates on one line over the artifacts', T, async () => {
     const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: HOME, ignore: IGNORE, timeout: 40000 });
     try {
       assert.equal(await text(page, '#oa-home-templates-title'), 'Templates');
-      assert.equal(await text(page, '[data-testid=home-templates-count]'), '2 official');
-      assert.deepEqual(await texts(page, '[data-testid=home-templates] .oa-gcard-name'), ['Talk brief', 'One-pager']);
+      assert.deepEqual(await texts(page, '[data-testid=home-templates] .oa-shelf-name'), ['Talk brief', 'One-pager']);
       const brief = `[data-testid=home-templates] ${card('talk-brief@open-artifacts')}`;
       assert.equal(await page.evaluate(`document.querySelector('${brief}').dataset.shelf`), 'official');
-      assert.equal(await text(page, `${brief} [data-testid=template-official]`), 'Official');
-      // Not installed: it says what it is built on.
-      assert.equal(await text(page, `${brief} [data-testid=gallery-card-standing]`), 'Based on Docs');
-      assert.equal(await page.evaluate(`document.querySelector('${brief} [data-testid=gallery-card-standing]').dataset.state`), 'none');
-      assert.equal(await page.evaluate(`document.querySelector('${brief} [data-testid=template-use]').getAttribute('aria-label')`), 'Use Talk brief');
+      // Its tooltip: Official, and (not installed) what it is built on.
+      assert.match(await page.evaluate(`document.querySelector('${brief} .oa-shelf-open').title`), /^Talk brief\nOfficial · Based on Docs\n/);
       // Its entry lists no icon: it is drawn as Docs, the type it is built on.
       assert.equal(await page.evaluate(`!!document.querySelector('${brief} .oa-shelf-art svg') && document.querySelector('${brief} .oa-shelf-art').style.getPropertyValue('--oa-wash') !== ''`), true, 'not drawn as Docs');
-      assert.equal(await page.evaluate("!!document.querySelector('[data-testid=tile-browse]')"), false, 'Browse all templates → stands for the tile');
       // The artifacts are under a heading of their own, with the library's tools.
       assert.equal(await text(page, '#oa-home-artifacts-title'), 'Your artifacts');
       assert.deepEqual(await page.evaluate("[...document.querySelectorAll('[data-testid=home-artifacts] .oa-tool')].map(b => b.getAttribute('aria-label'))"), ['Search artifacts', 'Sort and filter', 'List view']);
@@ -297,11 +293,11 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
     }
   });
 
-  it('Use on an official template not installed: one dialog installs it and makes the artifact with what was filled in', T, async () => {
+  it('an official template not installed, from the home page: one dialog installs it and makes the artifact with what was filled in', T, async () => {
     const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: HOME, ignore: IGNORE, timeout: 40000 });
     try {
       const before = ctx.daemon.store.list().length;
-      await clickOn(page, `[data-testid=home-templates] ${card('talk-brief@open-artifacts')} [data-testid=template-use]`);
+      await clickOn(page, homeTemplate('talk-brief@open-artifacts'));
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=template-start-install] form')", 10000), 'the dialog did not open');
       assert.equal(await text(page, '[data-testid=template-start-install] h2'), 'Talk brief');
       assert.equal(await text(page, '[data-testid=template-start-install] [data-testid=template-official]'), 'Official');
@@ -389,11 +385,10 @@ describe("the daemon's home page: a template's Use", { skip: skip() }, () => {
   it("Use on a third party's template not installed: what it would install first, then its start form", T, async () => {
     const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: HOME, ignore: IGNORE, timeout: 40000 });
     try {
-      // The official one installed by the last case says so on its card.
-      assert.ok(await page.waitFor(`document.querySelector('[data-testid=home-templates] ${card('talk-brief@open-artifacts')} [data-testid=gallery-card-standing]')?.textContent === 'Installed'`, 10000), 'the card does not say Installed');
-      // Installed, it leads the shelf, ahead of the official one not installed.
+      // The official one installed by the last case says so.
+      assert.ok(await page.waitFor(`document.querySelector('${homeTemplate('talk-brief@open-artifacts')}')?.title.includes('Official · Installed')`, 10000), 'it does not say Installed');
+      // Installed, it leads the line, ahead of the official one not installed.
       assert.deepEqual(await page.evaluate("[...document.querySelectorAll('[data-testid=home-templates] [data-testid=template-card]')].map(c => c.dataset.galleryCard + ':' + c.dataset.shelf)"), ['talk-brief@open-artifacts:installed', 'one-pager@open-artifacts:official']);
-      assert.equal(await text(page, '[data-testid=home-templates-count]'), '1 installed · 1 more official');
       await clickOn(page, '[data-testid=home-templates-all]');
       assert.ok(await page.waitFor(`!!document.querySelector('${card('memo@team')}')`, 20000), 'no card for the team’s template');
       assert.equal(await text(page, `${card('memo@team')} [data-testid=template-card-from]`), 'Team shelf');

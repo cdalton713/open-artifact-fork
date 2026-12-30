@@ -24,8 +24,12 @@ export function menuKeys(event: ReactKeyboardEvent<HTMLElement>, close: () => vo
   items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
 }
 
-/** A menu that hangs from the button that opened it, right edges together (left ones with `align="start"`), or above it when there is no room below. */
-export function Menu({ anchor, label, align = 'end', onClose, onKey, children }: { anchor: HTMLElement; label: string; align?: 'start' | 'end'; onClose(): void; onKey?(key: string): boolean; children: ReactNode }) {
+/**
+ * A menu that hangs from the button that opened it, right edges together (left ones with `align="start"`), or above it
+ * when there is no room below. `scroll`: one that can be longer than the window scrolls (not one with a {@link SubMenu},
+ * which scrolling would cut off).
+ */
+export function Menu({ anchor, label, align = 'end', scroll = false, onClose, onKey, children }: { anchor: HTMLElement; label: string; align?: 'start' | 'end'; scroll?: boolean; onClose(): void; onKey?(key: string): boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<CSSProperties>({ visibility: 'hidden' });
   useLayoutEffect(() => {
@@ -85,6 +89,7 @@ export function Menu({ anchor, label, align = 'end', onClose, onKey, children }:
       className="oa-menu"
       role="menu"
       aria-label={label}
+      {...(scroll ? { 'data-scroll': 'true' } : {})}
       style={place}
       onKeyDown={(event) => {
         if (onKey && !event.metaKey && !event.ctrlKey && !event.altKey && onKey(event.key.toLowerCase())) {

@@ -87,7 +87,7 @@ export const basedOnText = (base: readonly string[] | null, t: Translate): strin
 const chipName = (t: Translate, id: string): string => builtinName(t, id).replace(/\s*[(（][^)）]*[)）]$/, '');
 
 /**
- * The types a template makes, each its icon and name in the type's own colors, as on the home page's tiles: "Based on
+ * The types a template makes, each its icon and name in the type's own colors, as on an artifact's card: "Based on
  * Slides" to a screen reader. A type with a page of its own says so.
  */
 export function TypeChips({ base, t, testId }: { base: readonly string[] | null; t: Translate; testId?: string }) {

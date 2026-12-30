@@ -1,7 +1,7 @@
 /**
  * The gallery's data: the daemon's marketplace answers read defensively, made into cards with the connected sites'
  * types and the person's own, in the page's language where a type has its words in it, and what the view filters them
- * by (a search, a source tab, a category). Also the home page's shelf of templates (the installed ones used last first,
+ * by (a search, a source tab, a category). Also the home page's line of templates (the installed ones used last first,
  * then the official ones not installed). Pure (no DOM, no fetch), so it runs under `node --test`.
  *
  * Everything a publisher wrote (a marketplace's title, an entry's name, summary, description, tags, author, their
@@ -839,7 +839,7 @@ export type TemplateFlow = 'begin' | 'install-start' | 'confirm' | 'details';
 
 /**
  * The card the Templates view opens for `at` (its address): the card of that key; for `local:<id>` (the home page's
- * shelf names an installed type so), the card that type is here, from whichever marketplace or site it came.
+ * line names an installed type so), the card that type is here, from whichever marketplace or site it came.
  */
 export function cardAt<T extends Pick<GalleryCard, 'key' | 'local' | 'standing'>>(cards: readonly T[], at: string): T | undefined {
   const card = cards.find((c) => c.key === at);
@@ -1038,12 +1038,6 @@ export function wholeDescription(listed: string, whole: string | null | undefine
   return text.startsWith(start) ? text : listed;
 }
 
-/** How many cards at least `min` px wide, `gap` px apart, one row `width` px wide holds: at least one. */
-export function rowColumns(width: number, min = 240, gap = 20): number {
-  if (!Number.isFinite(width) || width <= 0) return 1;
-  return Math.max(1, Math.floor((width + gap) / (min + gap)));
-}
-
 /** A commit or digest, short: a full commit's first 7 characters, a long digest's first 12. */
 export function shortAt(at: string): string {
   if (/^[0-9a-f]{40}$/i.test(at)) return at.slice(0, 7);
@@ -1102,7 +1096,7 @@ export function confirmFacts(preview: TypePackagePreview, card?: Pick<GalleryCar
   };
 }
 
-// ---- the new tiles --------------------------------------------------------------------------------------------------
+// ---- the templates in New --------------------------------------------------------------------------------------------------
 
 /**
  * When each type was last used to make an artifact, by tile id: the newest `createdAt` of the artifacts made with it
@@ -1140,21 +1134,14 @@ export function recentTemplates(cards: readonly GalleryCard[], artifacts: readon
   return [...out.values()].sort((a, b) => b.used - a.used).slice(0, Math.max(0, max));
 }
 
-/**
- * The built-in types (as given: the new tiles, with the gallery), and the installed templates and the person's own
- * types, the ones used last first (then the rest in the order given), at most `room` of them (the home page's shelf
- * starts with them: {@link templateShelf}); `more` counts the ones left out.
- */
-export function tileRow(tiles: readonly TypeTile[], artifacts: readonly Pick<PageArtifact, 'type' | 'createdAt' | 'template'>[], room: number): { builtin: TypeTile[]; own: TypeTile[]; more: number } {
-  const builtin = tiles.filter((tile) => isBuiltin(tile));
+/** The installed templates and the person's own types (no built-in one), the ones used last first, then the rest in the order given. */
+export function ownTiles(tiles: readonly TypeTile[], artifacts: readonly Pick<PageArtifact, 'type' | 'createdAt' | 'template'>[]): TypeTile[] {
   const used = lastUsed(artifacts);
-  const own = tiles
+  return tiles
     .filter((tile) => !isBuiltin(tile))
     .map((tile, at) => ({ tile, at, used: used.get(tile.id) ?? -Infinity }))
     .sort((a, b) => b.used - a.used || a.at - b.at)
     .map((x) => x.tile);
-  const shown = own.slice(0, Math.max(0, room));
-  return { builtin, own: shown, more: own.length - shown.length };
 }
 
 /** A tile's name in `lang` (a type's `i18n`), else its own title. */
@@ -1167,10 +1154,10 @@ export function tileSummary(tile: Pick<TypeTile, 'summary' | 'gallery' | 'descri
   return plainText(line ?? '', GALLERY_TEXT_LIMITS.summary);
 }
 
-/** One template on the home page's shelf ({@link templateShelf}). */
+/** One template on the home page's line of them ({@link templateShelf}). */
 export interface ShelfItem {
   /**
-   * Unique on the shelf, and what the Templates view opens as its details: its official card's key, else
+   * Unique on the line, and what the Templates view opens as its details: its official card's key, else
    * `local:<id>` (the view finds the card that type is, from whichever marketplace or site).
    */
   key: string;
@@ -1192,8 +1179,8 @@ export interface ShelfItem {
 }
 
 /**
- * The home page's shelf of templates, in `lang`: first what is on this computer (the installed templates and the
- * person's own types, never a built-in one), the ones used last first ({@link tileRow}); then the official
+ * The home page's line of templates, in `lang`: first what is on this computer (the installed templates and the
+ * person's own types, never a built-in one), the ones used last first ({@link ownTiles}); then the official
  * marketplace's entries not installed here, in its order. An installed type that is an official entry is that entry's
  * card (its pictures, its Official mark, an update waiting) in the first part, never twice.
  */
@@ -1205,7 +1192,7 @@ export function templateShelf(
 ): { installed: ShelfItem[]; official: ShelfItem[] } {
   const cards = official ?? [];
   const used = new Set<string>();
-  const installed = tileRow(tiles, artifacts, Infinity).own.map((tile): ShelfItem => {
+  const installed = ownTiles(tiles, artifacts).map((tile): ShelfItem => {
     const card = cards.find((c) => c.local?.id === tile.id && isInstalledCard(c) && !used.has(c.key)) ?? null;
     if (card) used.add(card.key);
     return {

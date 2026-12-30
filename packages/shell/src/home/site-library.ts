@@ -72,7 +72,7 @@ export function siteApi(options: SiteApiOptions): PageApi {
   return {
     async list() {
       const answer = await get<{ artifacts?: ArtifactView[] }>(LIBRARY_ROUTES.artifacts);
-      // No type tiles: a site's home page makes nothing of a type (its Upload brings artifacts in).
+      // No types: a site's home page makes nothing of a type (its Upload brings artifacts in).
       const artifacts = forHost(answer.artifacts ?? [], options.app?.()?.library ?? null).map(siteArtifact);
       listed = new Map(artifacts.map((a) => [a.id, a]));
       return { artifacts, types: [] };

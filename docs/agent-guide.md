@@ -39,8 +39,8 @@ short text that says the main rules and names the installed types, for the same 
 The card can embed the live page in [VS Code local chat](../plugins/copilot/README.md#vs-code-local-chat),
 [Grok Build's classic IDE](../plugins/cursor/README.md#grok-build-3354) and Antigravity. In Grok Build 3.35.4's
 Agents Window, share `view_url` because only the tool call appears. Antigravity's left sidebar and side-pane `+` menu open
-the same library as DSH and Desktop. Choose a type to create an artifact or a card to open one in place. The home
-icon returns to the library and the title menu offers **Open in browser**. If the host blocks the frame, the card
+the same library as DSH and Desktop. Pick a type under **New** to create an artifact, or click a card to open one in
+place. The home icon returns to the library and the title menu offers **Open in browser**. If the host blocks the frame, the card
 shows pictures of the artifact's pages in its place when the host lets it call tools, with **Open in browser**; otherwise
 it offers **Open in browser** and the address to copy.
 

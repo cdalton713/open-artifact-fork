@@ -19,14 +19,15 @@ import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { HOME_READY } from './lib/home.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
 const shots = screenshots();
 const IGNORE = [/favicon\.ico/];
-/** The library (not the settings view) is on screen, its tiles drawn. */
-const LIBRARY = "!!document.querySelector('.oa-tile[data-type]') && !document.querySelector('[data-testid=settings-view]')";
+/** The library (not the settings view) is on screen, read. */
+const LIBRARY = `${HOME_READY} && !document.querySelector('[data-testid=settings-view]')`;
 /** Settings → `section` is on screen. */
 /** The tabs under the title: each one's name and whether it is the one on screen. */
 const TABS = "[...document.querySelectorAll('.oa-tabs .oa-tab')].map(t => [t.textContent, t.getAttribute('aria-current')])";
@@ -507,7 +508,7 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
     try {
       /** The titles the framed home page lists. */
       const listed = async () =>
-        (await page.evaluateAll(`location.origin === ${JSON.stringify(ctx.daemon.origin)} && document.querySelector('.oa-tile') ? [...document.querySelectorAll('.oa-item .oa-name')].map(e => e.textContent) : undefined`).catch(() => [])).find(
+        (await page.evaluateAll(`location.origin === ${JSON.stringify(ctx.daemon.origin)} && document.querySelector('.oa-tools [data-testid=new]') ? [...document.querySelectorAll('.oa-item .oa-name')].map(e => e.textContent) : undefined`).catch(() => [])).find(
           v => Array.isArray(v),
         );
       // Only the app's harness's: the other app's artifact is not there.

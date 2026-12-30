@@ -25,7 +25,7 @@ export {
   type UpdateState,
   type UpdateWord,
 } from './api.ts';
-export { ArtifactsPage, type ArtifactsPageProps, type CardAction, type TileGroup } from './components/ArtifactsPage.tsx';
+export { ArtifactsPage, type ArtifactsPageProps, type CardAction, type TypeGroup } from './components/ArtifactsPage.tsx';
 export { Dialog } from './components/Dialog.tsx';
 export { MoveDialog, MoveConfirmDialog } from './components/Folders.tsx';
 export { sendMove, type MoveResult } from './move.ts';

@@ -58,7 +58,7 @@ const SPILLS = `(() => {
     if (r.width === 0 || r.height === 0) continue;
     if ((r.left < -1 || r.right > width + 1) && !cut(el)) wide.push(name(el) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
     const x = getComputedStyle(el).overflowX;
-    // Settings' sections on a narrow page are a row of pills, and the wide home's Templates shelf a row of cards, that scroll sideways on purpose.
+    // Settings' sections on a narrow page are a row of pills, and the wide home's templates one line, that scroll sideways on purpose.
     if ((x === 'auto' || x === 'scroll') && el.scrollWidth > el.clientWidth + 1 && !el.matches('.oa-set-nav, .oa-shelf-scroll')) sideways.push(name(el) + ' ' + el.scrollWidth + '>' + el.clientWidth);
   }
   return { page: Math.max(0, document.documentElement.scrollWidth - width), wide: wide.slice(0, 8), sideways: sideways.slice(0, 8) };
@@ -271,7 +271,7 @@ describe("the daemon's home page in a narrow panel", { skip: skip() }, () => {
       // The bar: the title, search and settings; no tabs, no tiles, no wide row of templates.
       assert.equal(await text(page, '[data-testid=narrow-bar] h1'), 'Open Artifacts');
       assert.ok(await page.evaluate("!!document.querySelector('[data-testid=narrow-bar] [data-testid=narrow-search]') && !!document.querySelector('[data-testid=narrow-bar] [data-testid=narrow-settings]')"), 'no search or settings in the bar');
-      assert.equal(await page.evaluate("document.querySelectorAll('.oa-tabbar, [data-testid=tab-artifacts], .oa-tiles, [data-testid=home-templates]').length"), 0);
+      assert.equal(await page.evaluate("document.querySelectorAll('.oa-tabbar, [data-testid=tab-artifacts], [data-testid=home-templates]').length"), 0);
       const bar = await page.evaluate(boxOf('[data-testid=narrow-bar]'));
       assert.ok(bar.y === 0 && bar.h >= 48 && bar.h <= 50, `the bar is not 48 px at the top: ${JSON.stringify(bar)}`);
       // New: the types made (Docs, Slides, Whiteboard) and Sheets, in their order, then More….
@@ -544,33 +544,39 @@ describe("the daemon's home page in a narrow panel", { skip: skip() }, () => {
     }
   });
 
-  it('wide, the Templates shelf is one row: more than fit scroll, and ‹ and › move it a row at a time', T, async () => {
+  it('wide, the templates are one line: more than fit scroll, and ‹ and › move it on and back', T, async () => {
     const page = await home(ctx.browser, 420);
     try {
-      await panel(page, 1024);
-      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=home-templates] [data-testid=template-card]')", 5000), 'no shelf at 1024 px');
+      await panel(page, 700);
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=home-templates] [data-testid=template-card]')", 5000), 'no line of templates at 700 px');
       const shelf = "document.querySelector('.oa-shelf-scroll')";
-      // Five templates (the official ones, one perhaps installed by now) and Browse all templates, fewer to a row: one row all the same, its far edge fading.
+      // Five templates (the official ones, one perhaps installed by now), fewer than fit: one line all the same, its far edge fading.
       const row = await page.evaluate(`(() => {
         const cards = [...document.querySelectorAll('[data-testid=home-templates] .oa-shelf-row > li')];
-        return { cols: Number(getComputedStyle(document.querySelector('.oa-shelf-row')).getPropertyValue('--oa-shelf-cols')), tops: [...new Set(cards.map(c => Math.round(c.getBoundingClientRect().top)))].length, count: cards.length, end: ${shelf}.dataset.moreEnd };
+        return { height: Math.round(document.querySelector('[data-testid=home-templates]').getBoundingClientRect().height), tops: [...new Set(cards.map(c => Math.round(c.getBoundingClientRect().top)))].length, count: cards.length, end: ${shelf}.dataset.moreEnd };
       })()`);
-      assert.deepEqual([row.count, row.tops, row.end], [6, 1, 'true'], JSON.stringify(row));
-      assert.ok(row.cols >= 2 && row.cols < 6, JSON.stringify(row));
-      assert.match(await text(page, '[data-testid=home-templates-count]'), /^(5 official|1 installed · 4 more official)$/);
+      assert.deepEqual([row.count, row.tops, row.end], [5, 1, 'true'], JSON.stringify(row));
+      assert.ok(row.height <= 40, `the line is ${row.height}px high`);
       assert.equal(await page.evaluate("document.querySelector('[data-testid=home-templates-back]')?.disabled"), true, '‹ is not off at the start');
-      await shots(page, 'home-shelf-1024.png');
-      // › : the next row's first card where the first was.
-      const leftOf = (at) => `Math.round(document.querySelectorAll('.oa-shelf-row > li')[${at}].getBoundingClientRect().left - ${shelf}.getBoundingClientRect().left)`;
-      const start = await page.evaluate(leftOf(0));
-      await clickOn(page, '[data-testid=home-templates-on]');
-      assert.ok(await page.waitFor(`Math.abs(${leftOf(row.cols)} - ${start}) <= 1 && document.querySelector('[data-testid=home-templates-back]').disabled === false`, 5000), `› did not move the row a row's width: ${await page.evaluate(leftOf(row.cols))} for ${start}`);
+      await shots(page, 'home-shelf-700.png');
+      // › : on, until the last one is whole and there is nothing more.
+      for (let i = 0; i < 6 && (await page.evaluate(`${shelf}.dataset.moreEnd`)) === 'true'; i++) {
+        const from = await page.evaluate(`${shelf}.scrollLeft`);
+        await clickOn(page, '[data-testid=home-templates-on]');
+        assert.ok(await page.waitFor(`${shelf}.scrollLeft > ${from}`, 5000), '› did not move the line');
+        await new Promise((done) => setTimeout(done, 400));
+      }
+      assert.equal(await page.evaluate("document.querySelector('[data-testid=home-templates-on]').disabled"), true, '› is not off at the end');
+      assert.ok(await page.evaluate(`document.querySelector('.oa-shelf-row > li:last-child').getBoundingClientRect().right <= ${shelf}.getBoundingClientRect().right + 1`), 'the last one is cut off');
       assert.equal(await page.evaluate(`${shelf}.dataset.moreStart`), 'true');
-      await clickOn(page, '[data-testid=home-templates-back]');
+      for (let i = 0; i < 6 && (await page.evaluate(`${shelf}.dataset.moreStart`)) === 'true'; i++) {
+        await clickOn(page, '[data-testid=home-templates-back]');
+        await new Promise((done) => setTimeout(done, 400));
+      }
       assert.ok(await page.waitFor(`${shelf}.scrollLeft === 0`, 5000), '‹ did not move it back');
       await page.colorScheme('dark');
       assert.ok(await page.waitFor("getComputedStyle(document.querySelector('.oa-page')).backgroundColor !== 'rgb(255, 255, 255)'", 5000), 'no dark look');
-      await shots(page, 'home-shelf-1024-dark.png');
+      await shots(page, 'home-shelf-700-dark.png');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

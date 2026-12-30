@@ -6,7 +6,7 @@
  *
  * A required input keeps Start back, never a Copy: the text copied then has the agent ask for it.
  *
- * A tile or a gallery card whose type needs one (`needsStartForm`, start-form.ts) opens this through the store's
+ * A type in New or a gallery card that needs one (`needsStartForm`, start-form.ts) opens this through the store's
  * `begin` instead of making the artifact at once. An official template that is not installed yet starts from the same
  * form in the same frame, drawn from the marketplace's listing (gallery/TemplateUse.tsx).
  *

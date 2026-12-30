@@ -49,7 +49,6 @@
   --dialog-shadow: 0 24px 60px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --scrim: rgba(0, 0, 0, 0.18);
   --picked-bg: #eaf0fe;
-  --agent-tile-bg: #ffffff;
   --ok: #1d8a3a;
   --warn: #b7791f;
   --notice-bg: #fff6e0;
@@ -95,7 +94,6 @@
   --dialog-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --scrim: rgba(0, 0, 0, 0.4);
   --picked-bg: #243058;
-  --agent-tile-bg: #1c1c1e;
   --ok: #3fb760;
   --warn: #e0a84a;
   --notice-bg: #3a3220;
@@ -360,11 +358,6 @@ button.section-head {
 /* ---- the home page in the window ---- */
 .content .oa-page {
   flex: 1;
-}
-/* The tiles an agent builds: the same color, drawn as an outline (the design's). */
-.oa-tile-group[data-group='agent'] .oa-tile-art {
-  background: var(--agent-tile-bg) !important;
-  box-shadow: inset 0 0 0 1.5px var(--oa-wash);
 }
 
 /* ---- the new-artifact dialog ---- */

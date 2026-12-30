@@ -34,7 +34,7 @@
 在 Codex 里，这几个工具的说明写得更短，因为 Codex 会截掉过长的说明。动作和参数与其他应用相同，其余的内容见技能和 `quickstart` 返回的步骤。出于同样的原因，它收到的使用说明以一段短文字开头，写明主要规则和已安装的类型。
 
 [VS Code 本地聊天](../plugins/copilot/README.md#vs-code-local-chat)、[Grok Build 经典 IDE](../plugins/cursor/README.md#grok-build-3354) 和 Antigravity 可在卡片中嵌入实时页面。Grok Build 3.35.4 的 Agents Window 只显示工具调用，请提供 `view_url` 链接。Antigravity 左侧边栏和侧边面板 `+` 菜单打开的作品库与 DSH 和 Desktop 相同。
-点类型卡片可以新建作品，点作品卡片可以在原处打开作品。点首页图标回到作品库，标题菜单里有 **Open in browser**（在浏览器打开）。
+在**新建**菜单里选类型可以新建作品，点作品卡片可以在原处打开作品。点首页图标回到作品库，标题菜单里有 **Open in browser**（在浏览器打开）。
 如果宿主拦截了嵌入的页面，而又允许卡片调用工具，卡片会改为显示作品各页的图片，并提供 **Open in browser** 按钮；否则提供这个按钮和可复制的地址。
 
 在 [Claude Desktop](../plugins/claude-code/README.md#claude-desktop)（聊天和 Claude Code 会话）、[Codex Desktop](../plugins/codex/README.md#the-card-in-the-conversation) 和 [GitHub Copilot 桌面应用](../plugins/copilot/README.md#github-copilot-desktop-app)里，`ShowArtifact {url}` 会展示只读预览。在 [OpenCode Desktop](../plugins/opencode/README.zh-CN.md#在-opencode-desktop-中启用预览卡片可选) 中，启用 `experimental.mcp_apps` 和插件的 `options.preview` 后，除原生工具外还可调用 `open_artifacts_ShowArtifact {url}`。`ArtifactPreview` 仅供卡片调用。

@@ -1,8 +1,8 @@
 // End-to-end test of starting from a template on the home page, in Chrome: a real daemon (in this process, from source,
 // in a temporary home) and no agent session. A page template with a start form (a required `source`, a `select` with
 // choices, a text, a `files` input, two start prompts, Chinese words in its `i18n`, one declared site) is packed from
-// e2e/fixtures/template-start and installed with `types install <file> --yes`. Use on its card in the home page's
-// Templates shelf opens the form: Start with the required field empty says so and makes nothing; each thing filled in
+// e2e/fixtures/template-start and installed with `types install <file> --yes`. Clicking it on the home page's
+// line of templates opens the form: Start with the required field empty says so and makes nothing; each thing filled in
 // changes the prompt it shows, which is what Copy copies; with files dropped on it, Start makes the artifact (a page
 // owned by nobody, the template and its restriction recorded) with the files in its sources/ and that same prompt
 // waiting in the unowned inbox as its first request. The artifact's page shows the request
@@ -21,6 +21,7 @@ import { promisify } from 'node:util';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
+import { HOME_READY, homeTemplate } from './lib/home.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -30,8 +31,8 @@ const FIXTURE = path.join(repoRoot, 'e2e', 'fixtures', 'template-start', 'talk-b
 const DECLARED = 'https://declared.invalid';
 /** The Ask pane's card with the first request, once the page is up. */
 const CARD = "document.querySelector('[data-testid=start-request-card]')";
-/** Use on the template's card in the home page's Templates shelf (an installed type of this computer: `local:<id>`). */
-const USE = '[data-testid=home-templates] [data-gallery-card="local:talk-brief"] [data-testid=template-use]';
+/** The template on the home page's line of templates (an installed type of this computer: `local:<id>`): starts it. */
+const USE = homeTemplate('local:talk-brief');
 /** A button (or menu item) by its visible text or its aria-label. */
 const buttonNamed = name =>
   `[...document.querySelectorAll('button, [role="menuitem"]')].find(b => b.getAttribute('aria-label') === ${JSON.stringify(name)} || b.textContent.trim() === ${JSON.stringify(name)})`;
@@ -99,8 +100,8 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
       return { code: e.code, stderr: String(e.stderr ?? '') };
     }
   };
-  /** The home page (the library page) once its type tiles are drawn. */
-  const loadHome = () => ctx.browser.load(`${ctx.daemon.origin}/`, { ready: "!!document.querySelector('.oa-tile[data-type]')", ignore: [/favicon\.ico/] });
+  /** The home page (the library page) once its library is read. */
+  const loadHome = () => ctx.browser.load(`${ctx.daemon.origin}/`, { ready: HOME_READY, ignore: [/favicon\.ico/] });
   /** What waits in the unowned inbox for `id`. */
   const waitingFor = (id) => ctx.daemon.inbox.peek('unowned').filter((m) => m.artifactId === id);
   /** The artifact's page, the site the template declared being one it may reach (the page's own requests to it fail). */
@@ -146,12 +147,12 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
     assert.equal(installed.json.id, 'talk-brief');
   });
 
-  it("Use on its card in the Templates shelf opens the start form; Start with the required field empty says so and makes nothing", T, async () => {
+  it("the template on the home page's line opens the start form; Start with the required field empty says so and makes nothing", T, async () => {
     const page = await loadHome();
     try {
       assert.deepEqual(page.problems, []);
       const before = ctx.daemon.store.list().length;
-      assert.ok(await page.waitFor(`!!document.querySelector('${USE}')`, 10000), 'no Use for the template on the Templates shelf');
+      assert.ok(await page.waitFor(`!!document.querySelector('${USE}')`, 10000), 'the template is not on the home page');
       await clickOn(page, USE);
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=start-dialog] form.oa-start')", 10000), 'the start form did not open');
       // The type's words, as text: its name, its inputs' labels, the choices (the values stay the type's), two start prompts.
@@ -534,7 +535,7 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
     const use = USE.replace('talk-brief', 'open-brief');
     const page = await loadHome();
     try {
-      assert.ok(await page.waitFor(`!!document.querySelector('${use}')`, 10000), 'no Use for the template on the Templates shelf');
+      assert.ok(await page.waitFor(`!!document.querySelector('${use}')`, 10000), 'the template is not on the home page');
       await clickOn(page, use);
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=start-dialog] form.oa-start')", 10000), 'the start form did not open');
       const form = () => page.evaluate(`(() => {
@@ -599,7 +600,7 @@ describe('starting from a template on the home page', { skip: skip() }, () => {
     const use = USE.replace('talk-brief', 'plain-brief');
     const page = await loadHome();
     try {
-      assert.ok(await page.waitFor(`!!document.querySelector('${use}')`, 10000), 'no Use for the template on the Templates shelf');
+      assert.ok(await page.waitFor(`!!document.querySelector('${use}')`, 10000), 'the template is not on the home page');
       await clickOn(page, use);
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=start-dialog] form.oa-start')", 10000), 'the start form did not open');
       const form = () => page.evaluate(`(() => {

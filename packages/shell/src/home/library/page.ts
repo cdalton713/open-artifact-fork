@@ -142,7 +142,7 @@ export function daemonApi(
       return response.ok ? thumbnailStamp(out.thumbnail) : null;
     },
     thumbnailUrl: (id, version, scheme) => routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version, ...(scheme ? { scheme } : {}) }),
-    // A type's own icon (`type.icon`): a template's tile shows it.
+    // A type's own icon (`type.icon`): New and the line of templates show it.
     typeIconUrl: (id) => routeUrl('type.icon', { id }),
     // The library's folders (`folders*`): a refusal throws a RouteError with the daemon's code.
     folders: {
@@ -319,7 +319,7 @@ function showArtifact(env: LibraryHostEnv, artifact: { id: string; title: string
 }
 
 /**
- * The page's {@link PageHost}. A type tile makes an artifact of that type here, as the home page's New does: one its
+ * The page's {@link PageHost}. Picking a type in New makes an artifact of that type here: one its
  * editor starts blank opens ready to edit, any other opens empty, where its page says how to hand it to an agent.
  */
 export function libraryHost(env: LibraryHostEnv): PageHost {

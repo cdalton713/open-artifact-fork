@@ -53,7 +53,7 @@ const shots = screenshots();
 const q = selector => `document.querySelector(${JSON.stringify(selector)})`;
 /** The library page in the home page's Artifacts tab, its list read. */
 const LIBRARY = '[data-site-library] [data-testid=open-artifacts-page]';
-const NEW = `${LIBRARY} .oa-tools .oa-tool[aria-label=New]`;
+const NEW = `${LIBRARY} .oa-tools [data-testid=new]`;
 const NAME_DIALOG = '[data-testid=folder-name-dialog]';
 const CONFIRM = '[data-testid=folder-move-confirm]';
 const TITLE = '[data-testid=folder-title]';

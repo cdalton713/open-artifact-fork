@@ -1,5 +1,5 @@
 /**
- * The gallery's words (its tab, cards, details, marketplaces, the Browse tile and New type's template choice): merged
+ * The gallery's words (its tab, cards, details, marketplaces, New's Browse templates and New type's template choice): merged
  * into the page's (`i18n.ts`). Simplified Chinese is the source of the keys; English and Brazilian Portuguese
  * (`locales/pt-BR.json`) have every one, with the same placeholders.
  */
@@ -212,11 +212,7 @@ export const GALLERY_ZH = {
   'gallery.newBaseHint': '一个模板：用内置类型的页面，你只写给智能体的说明和新作品的起始文件',
   'gallery.newBaseType': '内置类型',
   'home.templates': '模板',
-  'home.templatesInstalled': '已安装 {count} 个',
-  'home.templatesMore': '另有 {count} 个官方模板',
-  'home.templatesOfficial': '{count} 个官方模板',
   'home.templatesAll': '浏览全部模板 →',
-  'home.templatesEnd': '浏览全部模板',
   'home.templatesBack': '上一组模板',
   'home.templatesOn': '下一组模板',
   'home.templatesShort': '模板',
@@ -515,11 +511,7 @@ export const GALLERY_EN: Record<GalleryKey, string> = {
   'gallery.newBaseHint': 'A template: it uses a built-in type’s page. You write the agent’s instructions and what a new artifact starts with',
   'gallery.newBaseType': 'Built-in type',
   'home.templates': 'Templates',
-  'home.templatesInstalled': '{count} installed',
-  'home.templatesMore': '{count} more official',
-  'home.templatesOfficial': '{count} official',
   'home.templatesAll': 'Browse all templates →',
-  'home.templatesEnd': 'Browse all templates',
   'home.templatesBack': 'Previous templates',
   'home.templatesOn': 'Next templates',
   'home.templatesShort': 'Templates',

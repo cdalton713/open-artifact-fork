@@ -7,7 +7,7 @@ address `http://127.0.0.1:<port>/`), the home tab of Open Artifacts Desktop, the
 home page of a [site you run](hosting.md) are the same page. This guide covers **folders**, the
 way to sort a long list of artifacts into places, on your computer and [on a site](#folders-on-a-site), where a folder
 can also be shared with other people. For the page's **Settings** tab see [Settings](settings.md#settings-on-the-home-page);
-for its **Templates** tab and the **Templates** shelf under the **New** tiles, see [Templates on the home
+for its **Templates** tab and the line of templates over your artifacts, see [Templates on the home
 page](custom-types.md#templates-on-the-home-page). In a narrow side panel the page lays itself out differently: see [In a
 side panel](#in-a-side-panel).
 
@@ -89,21 +89,23 @@ a computer, so every other artifact has the drawing of its type there. Only peop
 
 ## The home page
 
-From the top: the **New** tiles, the **Templates** shelf, then **Your artifacts**.
+Your artifacts start near the top. What you can start is in the **New** menu, and a line of templates sits between the
+two.
 
-- **The tiles** are the built-in types (Open Artifacts Desktop groups them by how they start). Installing templates
-  does not add tiles.
-- **Templates** sits on a tinted band of its own: first the templates on this computer (the ones you installed and
-  your own, the ones you used last first, each marked **Installed**, or **Update available**), then the official
-  marketplace's templates you have not installed (marked **Official**). Each card has its picture, its name, one line
-  and **Use**. Clicking the card starts the template too; one that asks nothing at its start shows its details
-  instead, as **Use** makes its artifact at once. Beside the title it says how many are installed and how many
-  official ones there are besides. The shelf is one row: when there are more than fit, **‹** and **›** beside
-  **Browse all templates →** move it a row's width (a trackpad scrolls it too), and it ends with **Browse all
-  templates**. With nothing to show, the tiles end with **Browse templates…** instead.
+- **New**, at the right of the tabs, lists the built-in types (Open Artifacts Desktop groups them by how they start: the
+  ones you write yourself, then the ones an agent builds). Point at a type to read what it makes. Under them
+  **Templates** opens a list of the ones you installed and your own, the ones you used last first, ending with
+  **Browse templates…** (with none installed, **Browse templates…** is in the menu itself); then come **New folder** and
+  **Import from link…**. In a folder, **New** makes things in that folder.
+- **Templates** is one line: first the templates on this computer (the ones you installed and your own, the ones you
+  used last first), then, after a rule, the official marketplace's templates you have not installed. Click one to start
+  it; one that asks nothing at its start shows its details instead. A blue dot means an update is available. Point at
+  one to read what it is for, whether it is official or installed, and how often it was installed. When there are more
+  than fit, **‹** and **›** beside **Browse all templates →** move the line (a trackpad scrolls it too). With nothing to
+  show, the line is left out.
 - **Your artifacts**, with how many there are (or how many a filter or a search leaves, "3 of 23"), has the library's
   search, [**Select**](#select-several-artifacts), **Sort and filter** and the list or grid switch at its right; **New**
-  stays at the top. A folder's page has them in its own heading.
+  stays at the top. A folder's page has them in its own heading. An empty library has a **New** button of its own.
 
 ## Local copies
 
@@ -137,7 +139,7 @@ minutes.
 
 ## Start from a template
 
-Click a template on the home page's shelf or in **Templates**, or pick it under **New**. When it asks for something at
+Click a template on the home page's line of templates or in **Templates**, or pick it in **New → Templates**. When it asks for something at
 its start (as any type may), a form opens.
 
 **On the left is the template:** its picture (its pages turn as you move the pointer across it), the types it makes, its
@@ -239,9 +241,9 @@ by its own width, so it changes back as soon as it is wider again.
 - **Make something new:** four built-in types as chips (the ones you make most, in their usual order; Docs, Slides,
   Sheets and Design to begin with), and **More…**, which opens the whole **New** menu: every type and your installed
   templates, and the rest of that menu where the page has it (a folder, Import from link).
-- **Templates**, with **All templates ›**: the first four on the wide page's shelf as rows (your installed templates
-  first, then the official ones), each with its picture, its name, Official for the official marketplace's, one line
-  and **Use**. A row starts its template as the wide page's card does. With none to show, **Browse templates…** sits
+- **Templates**, with **All templates ›**: the first four of the wide page's line of templates as rows (your installed
+  templates first, then the official ones), each with its picture, its name, Official for the official marketplace's, one line
+  and **Use**. A row starts its template as the wide page's does. With none to show, **Browse templates…** sits
   with the chips (on a page with Templates).
 - **Recent**, with **All artifacts ›**: the five artifacts changed last, each with its type and when. A row opens the
   artifact as its card does.

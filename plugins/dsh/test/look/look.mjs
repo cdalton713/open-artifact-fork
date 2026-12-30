@@ -125,7 +125,6 @@ const CASES = {
   },
   changelog: { ...base, ready: `${updated} && .oa-foot`, act: [{ click: '[data-testid=open-artifacts-changelog]' }], then: '.oa-changelog .oa-release' },
   version: { ...base, ready: `${updated} && [data-testid=open-artifacts-version]`, act: [{ click: '[data-testid=open-artifacts-version]' }], then: '.oa-changelog .oa-release' },
-  peek: { ...base, offer: false, ready: '.oa-grid && .oa-foot', act: [{ hover: '.oa-tile[data-type=design]' }], then: '[data-testid=open-artifacts-peek]' },
 };
 
 /** The four looks: the theme, every optional token given or none, macOS or not. */

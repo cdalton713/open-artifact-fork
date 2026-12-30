@@ -52,6 +52,7 @@ import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { startFakeClaudeServer } from './lib/fake-claude-server.mjs';
 import { startFakeShareServer } from './lib/fake-share-server.mjs';
+import { HOME_READY, NEW } from './lib/home.mjs';
 import { png, until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir } from './lib/target.mjs';
 
@@ -62,9 +63,8 @@ const IGNORE = [/favicon\.ico/];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const idOf = url => url.slice('open-artifacts://artifact/'.length);
 /** The heading's New button (+), whose menu has Import from link. */
-const NEW = '.oa-tools .oa-tool[aria-label=New]';
 /** The library is on screen, its tiles drawn. */
-const LIBRARY = `!!document.querySelector('.oa-tile[data-type]') && !!document.querySelector(${JSON.stringify(NEW)})`;
+const LIBRARY = HOME_READY;
 /** Import from link in the New menu. */
 const IMPORT_ITEM = '.oa-menu [role=menuitem][data-testid=import-link]';
 const DIALOG = '[data-testid=import-link-dialog]';
@@ -333,17 +333,16 @@ describe('importing a shared artifact from its link on the home page', { skip: s
     assert.ok(ctx.copyLink, 'the page is shared');
     const page = await ctx.browser.load(`${ctx.state.url}/`, { ready: LIBRARY, ignore: IGNORE });
     try {
-      // No button of its own in the heading: the New menu's last item, after a rule.
+      // No button of its own in the heading: the New menu's last item, after New folder.
       assert.equal(await page.evaluate(`!!document.querySelector('.oa-tools [data-testid=import-link]')`), false, 'no Import from link button in the heading');
       await clickOn(page, NEW);
       assert.ok(await page.waitFor(`!!${q(IMPORT_ITEM)}`, 10000), 'the New menu has Import from link');
       const lines = await page.evaluate(
         "[...document.querySelector('.oa-menu').children].map(el => el.getAttribute('role') === 'separator' ? '-' : el.dataset.type ? 'type' : el.dataset.testid ?? el.textContent.trim())",
       );
-      assert.deepEqual(lines.slice(-2), ['-', 'import-link'], JSON.stringify(lines));
-      // New folder first, after it a rule, then the types.
-      assert.deepEqual(lines.slice(0, 2), ['new-folder', '-'], JSON.stringify(lines));
-      assert.ok(lines.slice(2, -2).every(line => line === 'type'), JSON.stringify(lines));
+      // The types, Browse templates…, then New folder and Import from link, a rule between each part.
+      assert.deepEqual(lines.slice(-5), ['-', 'new-browse', '-', 'new-folder', 'import-link'], JSON.stringify(lines));
+      assert.ok(lines.length > 5 && lines.slice(0, -5).every(line => line === 'type'), JSON.stringify(lines));
       assert.equal(await page.evaluate(`${q(IMPORT_ITEM)}.textContent.trim()`), 'Import from link…');
       await page.press('Escape');
       assert.ok(await page.waitFor(`!document.querySelector('.oa-menu')`, 5000), 'Escape closes the menu');

@@ -1,6 +1,6 @@
 /**
- * The `/open-artifacts` skill. A person types `/open-artifacts slides a deck about our Q3 results` (or a tile of the Open
- * Artifact page puts it in a new session's input): DSH loads a user-invocable skill whose name is a `/name` word of
+ * The `/open-artifacts` skill. A person types `/open-artifacts slides a deck about our Q3 results` (or a type picked in
+ * the Open Artifacts page's New menu puts it in a new session's input): DSH loads a user-invocable skill whose name is a `/name` word of
  * what the person sends. Its text is the daemon's rendering for DSH (`skill.get`, which ends with the types installed
  * now), else the kit's own (`renderSkill` falls back to it while the daemon is away or older).
  *

@@ -133,11 +133,11 @@ describe('the anonymous statistics on the home page', { skip: skip() }, () => {
     await quiet(300);
   };
   /**
-   * At 1280 and 375 px, every count on screen is whole: inside its card, clear of the card's Use. One the home page's
-   * shelf has no room for is on a line of its own that does not show; its card's name says which one it was.
+   * At 1280 and 375 px, every count on screen is whole: inside its card, and clear of the card's Use (unless the whole
+   * card is that button, as in Templates).
    */
-  const whole = async (page, leftOut = []) => {
-    for (const width of [1280, 375]) {
+  const whole = async (page, widths = [1280, 375]) => {
+    for (const width of widths) {
       await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
       await quiet(400);
       const found = await page.evaluate(`[...document.querySelectorAll('${testid('template-installs')}')].map((count) => {
@@ -145,14 +145,12 @@ describe('the anonymous statistics on the home page', { skip: skip() }, () => {
         const use = card.querySelector('${testid('template-use')}');
         const box = (el) => el.getBoundingClientRect();
         const [c, k, u, line] = [box(count), box(card), use && box(use), box(count.parentElement)];
-        const hidden = getComputedStyle(count.parentElement).overflow === 'hidden' && c.top >= line.bottom;
-        const over = u && c.right > u.left && c.left < u.right && c.bottom > u.top && c.top < u.bottom;
+        const over = u && !use.contains(count) && c.right > u.left && c.left < u.right && c.bottom > u.top && c.top < u.bottom;
         const cut = c.right > line.right + 1 || c.right > k.right || count.scrollWidth > count.clientWidth + 1;
-        return { card: card.dataset.galleryCard.split('@')[0], hidden, bad: !hidden && Boolean(over || cut) };
+        return { card: card.dataset.galleryCard.split('@')[0], bad: Boolean(over || cut) };
       })`);
       assert.ok(found.length, `no counts at ${width} px`);
       assert.deepEqual(found.filter((one) => one.bad), [], `cut off at ${width} px`);
-      assert.deepEqual(found.filter((one) => one.hidden).map((one) => one.card), width === 1280 ? leftOut : [], `left out at ${width} px`);
     }
     await page.cdp('Emulation.clearDeviceMetricsOverride');
     await quiet(300);
@@ -264,21 +262,28 @@ describe('the anonymous statistics on the home page', { skip: skip() }, () => {
       assert.match(said, /See what is sent/);
       assert.ok(await until(async () => (await state()).reason === 'on', 10000), 'the daemon was not told');
       assert.equal(file('state.json').notice.where, 'home');
-      // It stays until it is answered, and the counts come to the cards on their own.
-      assert.ok(await page.waitFor(`document.querySelectorAll('${testid('home-templates')} ${testid('template-installs')}').length === 3`, 10000), `the cards: ${JSON.stringify(await texts(page, testid('template-installs')))}`);
-      assert.equal(await text(page, `${card('one-pager')} ${testid('template-installs')}`), '1,233 installs');
-      assert.equal(await text(page, `${card('weekly-note')} ${testid('template-installs')}`), '12.3K installs');
-      assert.equal(await page.evaluate(`document.querySelector('${card('weekly-note')} ${testid('template-installs')}').title`), '12,345 installs');
-      assert.equal(await text(page, `${card('talk-brief')} ${testid('template-installs')}`), '1 install');
-      assert.equal(await has(page, `${card('letter')} ${testid('template-installs')}`), false, 'none: nothing is said');
+      // It stays until it is answered, and the counts come to the home page's templates (their tooltips) on their own.
+      const hint = (slug) => page.evaluate(`document.querySelector('${testid('home-templates')} ${card(slug)} button').title`);
+      assert.ok(await until(async () => (await hint('one-pager')).includes(' · 1,233 installs'), 10000), `the tooltip: ${await hint('one-pager')}`);
+      assert.equal((await hint('letter')).includes('install'), false, 'none: nothing is said');
       assert.equal(await has(page, testid('statistics-notice')), true);
       await looks(page, 'notice');
       await page.evaluate(`[...document.querySelectorAll('${testid('statistics-notice')} button')].at(-1).focus()`);
       assert.equal(await page.evaluate('document.activeElement.textContent'), 'OK');
       await page.evaluate('document.activeElement.click()');
       assert.ok(await page.waitFor(`!document.querySelector('${testid('statistics-notice')}')`, 5000));
-      await whole(page);
       await looks(page, 'home');
+      // On a narrow page the templates are rows, with their counts in them.
+      await whole(page, [375]);
+      // In Templates the cards have them in full.
+      await clickOn(page, testid('home-templates-all'));
+      assert.ok(await page.waitFor(`document.querySelectorAll('${testid('template-installs')}').length === 3`, 10000), `the cards: ${JSON.stringify(await texts(page, testid('template-installs')))}`);
+      assert.equal(await text(page, `${card('one-pager')} ${testid('template-installs')}`), '1,233 installs');
+      assert.equal(await text(page, `${card('weekly-note')} ${testid('template-installs')}`), '12.3K installs');
+      assert.equal(await page.evaluate(`document.querySelector('${card('weekly-note')} ${testid('template-installs')}').title`), '12,345 installs');
+      assert.equal(await text(page, `${card('talk-brief')} ${testid('template-installs')}`), '1 install');
+      assert.equal(await has(page, `${card('letter')} ${testid('template-installs')}`), false, 'none: nothing is said');
+      await whole(page);
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
@@ -295,7 +300,7 @@ describe('the anonymous statistics on the home page', { skip: skip() }, () => {
   it('Install and start says that it is counted, and the service gets exactly that; the card has one more', T, async () => {
     const page = await load('', HOME);
     try {
-      await clickOn(page, `${testid('home-templates')} ${card('one-pager')} ${testid('template-use')}`);
+      await clickOn(page, `${testid('home-templates')} ${card('one-pager')} button`);
       assert.ok(await page.waitFor(`!!document.querySelector('${testid('template-start-install')} ${testid('template-counted')}')`, 10000), 'the dialog does not say that the install is counted');
       assert.equal(await text(page, testid('template-counted')), 'Installing adds one to this template’s public count. Only its name and version are sent. See what is sent');
       assert.match(await page.evaluate(`document.querySelector('${testid('template-counted-what')}').href`), /\/docs\/statistics\.md$/);
@@ -311,12 +316,10 @@ describe('the anonymous statistics on the home page', { skip: skip() }, () => {
     } finally {
       await page.close();
     }
-    const home = await load('', HOME);
-    assert.ok(await home.waitFor(`document.querySelector('${card('one-pager')} ${testid('template-installs')}')?.textContent === '1,234 installs'`, 10000), `the card: ${await text(home, card('one-pager'))}`);
-    // Official, Installed and the count do not fit one line of the shelf's card at this width: the count is left out.
-    await whole(home, ['one-pager']);
-    await looks(home, 'home-installed');
-    await home.close();
+    const cards = await load('#templates', `!!document.querySelector('${card('one-pager')}')`);
+    assert.ok(await cards.waitFor(`document.querySelector('${card('one-pager')} ${testid('template-installs')}')?.textContent === '1,234 installs'`, 10000), `the card: ${await text(cards, card('one-pager'))}`);
+    await whole(cards);
+    await cards.close();
   });
 
   it('the details have the count, and the line only while an install would be counted; a third party’s has neither', T, async () => {
@@ -414,7 +417,7 @@ describe('the anonymous statistics on the home page', { skip: skip() }, () => {
       await quiet();
       assert.deepEqual(await texts(home, testid('template-installs')), []);
       assert.equal(await has(home, testid('statistics-notice')), false);
-      await clickOn(home, `${testid('home-templates')} ${card('letter')} ${testid('template-use')}`);
+      await clickOn(home, `${testid('home-templates')} ${card('letter')} button`);
       assert.ok(await home.waitFor(`!!document.querySelector('${testid('template-start-install')}')`, 10000));
       await quiet();
       assert.equal(await has(home, testid('template-counted')), false);
@@ -440,9 +443,9 @@ describe('the anonymous statistics on the home page', { skip: skip() }, () => {
     const zh = await launch({ width: 1280, height: 900, args: ['--lang=zh-CN', '--accept-lang=zh-CN'] });
     try {
       const home = await load('', HOME, zh);
-      assert.ok(await home.waitFor(`document.querySelector('${card('one-pager')} ${testid('template-installs')}')?.textContent === '1,233 次安装'`, 10000), `the card: ${await text(home, card('one-pager'))}`);
+      assert.ok(await home.waitFor(`document.querySelector('${testid('home-templates')} ${card('one-pager')} button').title.includes(' · 1,233 次安装')`, 10000), 'the tooltip has no count in Chinese');
       await looks(home, 'home-zh');
-      await clickOn(home, `${testid('home-templates')} ${card('weekly-note')} ${testid('template-use')}`);
+      await clickOn(home, `${testid('home-templates')} ${card('weekly-note')} button`);
       assert.ok(await home.waitFor(`!!document.querySelector('${testid('template-counted')}')`, 10000));
       assert.match(await drawnText(home, testid('template-counted')), /公开安装次数加 1/);
       await looks(home, 'dialog-zh');

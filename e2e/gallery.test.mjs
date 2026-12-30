@@ -18,13 +18,13 @@
 // chip with how many cards it shows for the search (the category does not count: a chip starts at All categories);
 // under the cards, Marketplaces lists each with Third-party, where it is, its count and when it was read, Refresh and
 // Remove. Add marketplace reads a folder first and shows it (nothing is added yet; editing the address puts it away
-// until it is read again), then adds it and shows its chip. Without the official marketplace the home page has no row
-// of official templates, and the new tiles end with the installed template (its own icon, on the colors of the type
-// it opens in) and Browse templates…, which opens Templates. Settings → Types links there. A page in Chinese shows the template's Chinese words. An address naming a
+// until it is read again), then adds it and shows its chip. Without the official marketplace the home page has no
+// official templates: the installed template is alone on its line of templates, with its own icon, and in New › Templates, a list
+// that ends with Browse templates…, which opens Templates. Settings → Types links there. A page in Chinese shows the template's Chinese words. An address naming a
 // card (`#templates/<slug>@<marketplace>`) opens it.
 //
 // - `OA_E2E_SHOTS=<folder>`: the cards, the Marketplaces section, a card's details (not installed, installed, an
-//   install that failed, an update), the add dialog's preview and the new tiles go there.
+//   install that failed, an update), the add dialog's preview, the line of templates and New › Templates go there.
 //
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -35,6 +35,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { HOME_READY, NEW, NEW_TEMPLATES } from './lib/home.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
@@ -235,13 +236,15 @@ describe("the daemon's home page: Templates", { skip: skip() }, () => {
   });
 
   it('the Templates tab: each marketplace read on its own, one that cannot be read says so in its tab with Retry', T, async () => {
-    const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: "!!document.querySelector('.oa-tile[data-type]')", ignore: IGNORE });
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: HOME_READY, ignore: IGNORE });
     try {
       assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.oa-tabs .oa-tab')].map(t => t.textContent)"), ['Artifacts', 'Templates', 'Settings']);
-      // The new tiles end with Browse templates… (nothing installed yet), and no row of official templates (no official marketplace here).
-      assert.equal(await page.evaluate("document.querySelector('.oa-tiles li:last-child [data-testid=tile-browse]')?.textContent"), 'Browse templates…');
+      // Nothing is installed yet, and there is no official marketplace here: no line of templates, and Browse templates… is in the New menu itself.
       assert.equal(await page.evaluate("!!document.querySelector('[data-testid=home-templates]')"), false);
-      await clickOn(page, '[data-testid=tab-gallery]');
+      await clickOn(page, NEW);
+      assert.equal(await page.evaluate(`!!document.querySelector('${NEW_TEMPLATES}')`), false, 'a list of no templates');
+      assert.equal(await text(page, '.oa-menu [data-testid=new-browse]'), 'Browse templates…');
+      await clickOn(page, '.oa-menu [data-testid=new-browse]');
       assert.ok(await page.waitFor(GALLERY, 10000), 'Templates did not open');
       assert.equal(await address(page), '/#templates');
       assert.ok(await page.waitFor(`!!document.querySelector('${card('memo-deck@team')}') && !!document.querySelector('${card('poll@team')}')`, 20000), `no team cards: ${await page.evaluate('document.body.innerText.slice(0, 800)')}`);
@@ -664,35 +667,39 @@ describe("the daemon's home page: Templates", { skip: skip() }, () => {
     }
   });
 
-  it('the tiles are the built-in types; an installed template is on the Templates shelf and opens its details; Settings → Types links to Templates', T, async () => {
+  it("an installed template is on the home page's line and in New › Templates, not among the types; it opens its details; Settings → Types links to Templates", T, async () => {
     const deck = `[data-testid=home-templates] ${card('local:memo-deck')}`;
     const page = await ctx.browser.load(`${ctx.daemon.origin}/`, { ready: `!!document.querySelector('${deck}')`, ignore: IGNORE });
     try {
-      const tiles = await page.evaluate("[...document.querySelectorAll('.oa-tiles .oa-tile')].map(b => b.dataset.type ?? b.dataset.testid)");
-      assert.equal(tiles.includes('memo-deck'), false, `a template among the tiles: ${tiles}`);
-      assert.equal(tiles.includes('tile-browse'), false, `Browse all templates → stands for the tile: ${tiles}`);
-      // The shelf: its title, how many are installed (no official marketplace here), and the template a third party's.
+      // The line: its title, and the template a third party's (its tooltip does not say Official).
       assert.equal(await text(page, '#oa-home-templates-title'), 'Templates');
-      assert.match(await text(page, '[data-testid=home-templates-count]'), /^\d+ installed$/);
       assert.equal(await page.evaluate(`document.querySelector('${deck}').dataset.shelf`), 'installed');
-      assert.equal(await text(page, `${deck} .oa-gcard-name`), 'Memo deck');
-      assert.equal(await text(page, `${deck} [data-testid=gallery-card-standing]`), 'Installed');
-      assert.equal(await page.evaluate(`!!document.querySelector('${deck} [data-testid=template-official]')`), false, 'a third party’s is not Official');
-      assert.equal(await page.evaluate(`document.querySelector('${deck} [data-testid=template-use]').getAttribute('aria-label')`), 'Use Memo deck');
+      assert.equal(await text(page, `${deck} .oa-shelf-name`), 'Memo deck');
+      assert.match(await page.evaluate(`document.querySelector('${deck} .oa-shelf-open').title`), /^Memo deck\nInstalled\n/);
       // Its own icon (the daemon's type.icon).
       const icon = `${deck} img.oa-shelf-img`;
-      assert.ok(await page.waitFor(`document.querySelector('${icon}')?.naturalWidth > 0`, 10000), "the template's card shows no icon of its own");
+      assert.ok(await page.waitFor(`document.querySelector('${icon}')?.naturalWidth > 0`, 10000), "the template shows no icon of its own");
       assert.equal(await page.evaluate(`document.querySelector('${icon}').getAttribute('src')`), '/api/open-artifacts.type.icon?id=memo-deck');
-      assert.equal(await text(page, '[data-testid=home-templates-end]'), 'Browse all templates');
-      await shots(page, 'templates-shelf.png');
-      // It asks for nothing to start with, so its card opens its details: the team marketplace's entry it was installed from.
+      await shots(page, 'templates-line.png');
+      // It asks for nothing to start with, so it opens its details: the team marketplace's entry it was installed from.
       await clickOn(page, `${deck} .oa-shelf-open`);
-      assert.ok(await page.waitFor("document.querySelector('[data-testid=gallery-detail] [data-gallery-detail]')?.dataset.galleryDetail === 'memo-deck@team'", 20000), 'the card did not open its details');
+      assert.ok(await page.waitFor("document.querySelector('[data-testid=gallery-detail] [data-gallery-detail]')?.dataset.galleryDetail === 'memo-deck@team'", 20000), 'the template did not open its details');
       await clickOn(page, '[data-testid=gallery-detail-close]');
       await clickOn(page, '[data-testid=tab-artifacts]');
       assert.ok(await page.waitFor(`!!document.querySelector('${deck}')`, 10000), 'not back on the home page');
-      await clickOn(page, '[data-testid=home-templates-end]');
-      assert.ok(await page.waitFor(GALLERY, 10000), 'Browse all templates did not open Templates');
+      // New: the built-in types, and the installed templates in a list beside the menu, whole in the window, that ends with Browse templates….
+      await clickOn(page, NEW);
+      const types = await page.evaluate("[...document.querySelectorAll('.oa-menu > [data-type]')].map(b => b.dataset.type)");
+      assert.ok(types.includes('docs') && !types.includes('memo-deck'), `a template among the types: ${types}`);
+      await clickOn(page, NEW_TEMPLATES);
+      assert.ok(await page.waitFor("!!document.querySelector('.oa-submenu')", 5000), 'the templates did not open beside the menu');
+      const listed = await page.evaluate("[...document.querySelectorAll('.oa-submenu [role=menuitem]')].map(b => b.dataset.type ?? b.dataset.testid)");
+      assert.ok(listed.includes('memo-deck') && !listed.includes('docs'), `${listed}`);
+      assert.equal(listed.at(-1), 'new-browse');
+      assert.deepEqual(await page.evaluate("(r => [r.left >= 0, r.top >= 0, r.right <= innerWidth, r.bottom <= innerHeight])(document.querySelector('.oa-submenu').getBoundingClientRect())"), [true, true, true, true]);
+      await shots(page, 'new-templates.png');
+      await clickOn(page, '.oa-submenu [data-testid=new-browse]');
+      assert.ok(await page.waitFor(GALLERY, 10000), 'Browse templates… did not open Templates');
       assert.equal(await address(page), '/#templates');
       await clickOn(page, '[data-testid=tab-settings]');
       await clickOn(page, '.oa-set-nav-item[data-section=types]');
@@ -719,15 +726,13 @@ describe("the daemon's home page: Templates", { skip: skip() }, () => {
       assert.equal(await text(page, `${card('memo-deck@team')} .oa-gcard-line`), '用团队风格把备忘录做成五页幻灯片。');
       assert.equal(await text(page, `${card('weekly@team')} .oa-gcard-name`), 'Weekly report', 'no Chinese words: its own');
       assert.equal(await text(page, '[data-gallery-category=presentations]'), '演示与汇报');
-      // The home page's shelf and the heading over the artifacts say it in Chinese too.
+      // The home page's line of templates and the heading over the artifacts say it in Chinese too.
       await clickOn(page, '[data-testid=tab-artifacts]');
       const deck = `[data-testid=home-templates] ${card('local:memo-deck')}`;
-      assert.ok(await page.waitFor(`!!document.querySelector('${deck}')`, 10000), 'no shelf on the home page');
+      assert.ok(await page.waitFor(`!!document.querySelector('${deck}')`, 10000), 'no templates on the home page');
       assert.equal(await text(page, '#oa-home-templates-title'), '模板');
-      assert.match(await text(page, '[data-testid=home-templates-count]'), /^已安装 \d+ 个$/);
-      assert.equal(await text(page, `${deck} .oa-gcard-name`), '备忘演示');
-      assert.equal(await text(page, `${deck} .oa-shelf-line`), '用团队风格把备忘录做成五页幻灯片。');
-      assert.equal(await text(page, `${deck} [data-testid=gallery-card-standing]`), '已安装');
+      assert.equal(await text(page, `${deck} .oa-shelf-name`), '备忘演示');
+      assert.equal(await page.evaluate(`document.querySelector('${deck} .oa-shelf-open').title`), '备忘演示\n已安装\n用团队风格把备忘录做成五页幻灯片。');
       assert.equal(await text(page, '#oa-home-artifacts-title'), '我的作品');
       assert.deepEqual(page.problems, []);
       await page.close();

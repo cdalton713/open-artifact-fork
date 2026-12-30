@@ -93,8 +93,8 @@ export const settingsApi: SettingsApi = {
   },
 };
 
-/** The home page's two groups of type tiles, as the new-artifact dialog has them. */
-export const tileGroups = (t: Translate) => [
+/** The two groups of types in the home page's New menu, as the new-artifact dialog has them. */
+export const typeGroups = (t: Translate) => [
   { id: 'blank', title: t('group.blank'), types: BUILTIN_START.blank },
   // Every other type (one a person made too) is made empty, for an agent: the last group takes them.
   { id: 'agent', title: t('group.agent'), types: BUILTIN_START.agent },

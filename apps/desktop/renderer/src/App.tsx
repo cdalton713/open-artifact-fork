@@ -18,7 +18,7 @@ import { AppUpdateDialog, useAppUpdates } from './AppUpdate.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { TabBar } from './TabBar.tsx';
 import { MissingFolder, UnsavedDialog } from './Unsaved.tsx';
-import { createArtifact, pageApi, pageHost, setTypeWords, settingsApi, tileGroups } from './host.ts';
+import { createArtifact, pageApi, pageHost, setTypeWords, settingsApi, typeGroups } from './host.ts';
 import { appUpdates as pageAppUpdates, runtimeUpdates, useRuntime, useService } from './service.ts';
 import { typeName, wordsFor } from './words.ts';
 
@@ -352,7 +352,7 @@ export function App({ initial }: { initial: DesktopState }) {
   const unsavedNames = state.tabs.filter((tab) => tab.unsaved).map(titleOf);
   const front = state.tabs.find((tab) => tab.id === state.current);
   const frontArtifact = front ? store.getState().artifacts.find((a) => a.id === front.id) : null;
-  const groups = useMemo(() => tileGroups(t), [t]);
+  const groups = useMemo(() => typeGroups(t), [t]);
   const onService = useCallback(() => setServicePanel({ ask: null }), []);
   const onSharing = useCallback(() => openSettings('sharing'), [openSettings]);
   const sections = useMemo(
@@ -417,7 +417,7 @@ export function App({ initial }: { initial: DesktopState }) {
                 // The page's own New (its types, New folder, Import from link): what it makes goes where the library
                 // is, a folder's page or the top level. The sidebar and the tab bar have theirs too.
                 createSession={false}
-                tileGroups={groups}
+                typeGroups={groups}
                 headingTools={
                   <>
                     <SiteButton t={t} view={sites.view} onOpen={() => setSitesOpen(true)} />

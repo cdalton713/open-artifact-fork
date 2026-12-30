@@ -315,7 +315,7 @@ export interface PageActions {
    */
   start(typeId: string, start: StartRequest, to?: StartTo): Promise<string>;
   /**
-   * What a type's tile or gallery card does: a type that asks for something at its start ({@link needsStartForm})
+   * What a type in New or its gallery card does: a type that asks for something at its start ({@link needsStartForm})
    * opens its start form (`starting`), with `fill` when something was filled in already; any other makes the artifact
    * at once ({@link create}).
    */

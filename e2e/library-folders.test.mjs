@@ -41,6 +41,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { HOME_READY, NEW } from './lib/home.mjs';
 import { byText, clickOn as clickItem } from './lib/host-page.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
@@ -53,9 +54,8 @@ const idOf = url => url.slice('open-artifacts://artifact/'.length);
 const shots = screenshots();
 const q = selector => `document.querySelector(${JSON.stringify(selector)})`;
 /** The heading's New button (+). */
-const NEW = '.oa-tools .oa-tool[aria-label=New]';
 /** The home page is on screen, its tiles and artifacts drawn. */
-const HOME = `!!document.querySelector('.oa-tile[data-type]') && !!document.querySelector('[data-artifact]')`;
+const HOME = `${HOME_READY} && !!document.querySelector('[data-artifact]')`;
 const NAME_DIALOG = '[data-testid=folder-name-dialog]';
 const MOVE_DIALOG = '[data-testid=folder-move-dialog]';
 const DELETE_DIALOG = '[data-testid=folder-delete-dialog]';
@@ -258,7 +258,7 @@ describe('library folders on the home page', { skip: skip() }, () => {
       assert.deepEqual(page.problems, []);
       await clickOn(page, NEW);
       assert.ok(await page.waitFor(`!!${q('.oa-menu [data-testid=new-folder]')}`, 5000), 'the New menu has New folder');
-      assert.equal(await page.evaluate(`${q('.oa-menu [role=menuitem]')}.dataset.testid`), 'new-folder', 'first in the menu');
+      assert.equal(await page.evaluate(`${q('.oa-menu [data-testid=new-folder]')}.textContent.trim()`), 'New folder');
       await clickOn(page, '.oa-menu [data-testid=new-folder]');
       await nameIt(page, 'Research');
       const research = await folderNamed('Research');

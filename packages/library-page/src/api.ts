@@ -32,7 +32,7 @@ export interface PageApi {
   thumbnailUrl(id: string, version: string, scheme?: 'dark'): string;
   /**
    * The address of a type's own icon (a type whose tile says `icon`), for an `<img>`. Without it, or when the picture
-   * does not load, a template's tile shows the icon of its first built-in type.
+   * does not load, a template shows the icon of its first built-in type.
    */
   typeIconUrl?(id: string): string;
   /**

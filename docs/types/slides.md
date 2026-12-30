@@ -39,7 +39,7 @@
 /open-artifacts slides a 10-slide Q3 engineering review in 4:3 using our Acme design system
 ```
 
-Or start with no agent: on the home page, click the **Slides** tile under **Make something new** (rename it later from its card). A deck with no slides opens on **Start your deck**: choose a first slide (Title, Bullets, Image + caption, Blank, or a design system's own), or ask the agent. While that is the deck's only slide, a **Change layout** row under it swaps it for another layout and keeps what you typed into its first text. Ask the agent then and it fills in your slide, keeping the heading you typed. What you **Send to agent** waits until a session takes the deck.
+Or start with no agent: on the home page, pick **Slides** in the **New** menu (rename it later from its card). A deck with no slides opens on **Start your deck**: choose a first slide (Title, Bullets, Image + caption, Blank, or a design system's own), or ask the agent. While that is the deck's only slide, a **Change layout** row under it swaps it for another layout and keeps what you typed into its first text. Ask the agent then and it fills in your slide, keeping the heading you typed. What you **Send to agent** waits until a session takes the deck.
 
 ### Edit, review & export
 - **Direct edits**: Click text to edit inline, drag cards in a row or column to reorder them, rearrange slides in the left rail or section overview, and open speaker notes at the bottom.
@@ -72,7 +72,7 @@ open-artifacts import https://claude.ai/artifact/<id>                      # int
 open-artifacts import https://claude.ai/artifact/<id> --folder ./pitch     # into a folder of your choice
 ```
 
-Without an agent, paste the link into **Import from link…** in the home page's **+** menu (`open-artifacts open`; in
+Without an agent, paste the link into **Import from link…** in the home page's **New** menu (`open-artifacts open`; in
 Open Artifacts Desktop the tab bar's **+** menu, or **File > Import from Link…**) and choose **Make a copy**: the copy goes into your Open Artifacts folder and
 opens. When it leaves an upload out, the dialog says which before the copy opens, and **Open** opens it. Another kind
 of claude.ai artifact is refused in the dialog, which says how to bring a Claude doc, sheet, whiteboard or dashboard over instead.

@@ -21,6 +21,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
+import { NEW, NEW_TEMPLATES, homeTemplate, newItem } from './lib/home.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
@@ -292,7 +293,7 @@ describe('the MCP App view in a host on a public address', { skip: skip() }, () 
     fs.mkdirSync(type, { recursive: true });
     fs.writeFileSync(path.join(type, 'artifact-type.json'), JSON.stringify({ name: 'Linked', description: 'A static page.', when: 'Never.' }));
     fs.writeFileSync(path.join(type, 'index.html'), '<!doctype html><meta charset="utf-8"><title>One</title><h1>One</h1>\n');
-    // A template with a start form, for the library's Templates shelf.
+    // A template with a start form, for the library's line of templates.
     fs.cpSync(path.join(repoRoot, 'e2e', 'fixtures', 'template-start', 'talk-brief'), path.join(tmp, 'types', 'talk-brief'), { recursive: true });
     const root = path.join(tmp, 'artifact');
     fs.mkdirSync(root);
@@ -741,7 +742,7 @@ describe('the MCP App view in a host on a public address', { skip: skip() }, () 
     }
   });
 
-  it('shows the library page from a sidebar, opens an artifact in the view, goes back, and makes one from the Templates shelf', { ...T, skip: LIBRARY_BUILT ? false : 'the library page is not built (npm run build)' }, async () => {
+  it('shows the library page from a sidebar, opens an artifact in the view, goes back, and makes one from New › Templates', { ...T, skip: LIBRARY_BUILT ? false : 'the library page is not built (npm run build)' }, async () => {
     assert.equal(ctx.library.view_url, `${ctx.daemon.origin}/_open-artifacts/home/library/`);
     await permit('granted');
     // The title menu asks for the sharing state as it opens; a user type with no server of its own has none (409).
@@ -785,11 +786,12 @@ describe('the MCP App view in a host on a public address', { skip: skip() }, () 
       bar = await viewBar(page);
       assert.deepEqual([bar.bar, bar.back], [false, false]);
 
-      // The local type's Use button creates the artifact and opens it in this view.
+      // The local type in New › Templates creates the artifact and opens it in this view.
       const before = ctx.daemon.store.list().length;
-      const use = '[data-testid=home-templates] [data-gallery-card="local:linked"] [data-testid=template-use]';
-      assert.ok(await page.waitFor(`${IN_LIBRARY} && !!document.querySelector('${use}')`, 5000), 'no Use button for Linked');
-      await page.evaluateAll(`${IN_LIBRARY} ? (document.querySelector('${use}').click(), true) : undefined`);
+      for (const item of [NEW, NEW_TEMPLATES, newItem('linked')]) {
+        assert.ok(await page.waitFor(`${IN_LIBRARY} && !!document.querySelector('${item}')`, 5000), `nothing to click: ${item}`);
+        await page.evaluateAll(`${IN_LIBRARY} ? (document.querySelector('${item}').click(), true) : undefined`);
+      }
       assert.ok(await page.waitFor(`${IN_VIEW} && !document.getElementById('back').hidden`, 20000), 'the new artifact did not show in the view');
       assert.equal(ctx.daemon.store.list().length, before + 1);
       bar = await viewBar(page);
@@ -804,14 +806,14 @@ describe('the MCP App view in a host on a public address', { skip: skip() }, () 
   it('starts a template in the conversation beside the library, with nothing to copy, and shows the words when the host refuses them', { ...T, skip: LIBRARY_BUILT ? false : 'the library page is not built (npm run build)' }, async () => {
     await permit('granted');
     const inLibrary = "location.pathname === '/_open-artifacts/home/library/'";
-    const card = '[data-testid=home-templates] [data-gallery-card="local:talk-brief"]';
+    const card = homeTemplate('local:talk-brief');
     for (const how of [null, { message: 'refused' }]) {
-      const page = await openHost('ok', `${IN_LIBRARY} && !!document.querySelector('${card} [data-testid=template-use]')`, [], '', 'library', how);
+      const page = await openHost('ok', `${IN_LIBRARY} && !!document.querySelector('${card}')`, [], '', 'library', how);
       try {
         // The page has the view's hello: it knows that what is started goes into the conversation.
         assert.ok(await page.waitFor(`${inLibrary} && document.documentElement.dataset.theme === 'light'`, 5000), 'the library page did not take the view theme');
         const had = new Set(ctx.daemon.store.list().map(a => a.id));
-        await page.evaluateAll(`${inLibrary} ? (document.querySelector('${card} [data-testid=template-use]').click(), true) : undefined`);
+        await page.evaluateAll(`${inLibrary} ? (document.querySelector('${card}').click(), true) : undefined`);
         assert.ok(await page.waitFor(`${inLibrary} && !!document.querySelector('[data-testid=start-submit]:not(:disabled)')`, 10000), 'the start form did not open');
         const form = (await page.evaluateAll(`${inLibrary} ? { submit: document.querySelector('[data-testid=start-submit]').textContent, picker: !!document.querySelector('[data-testid=start-target]'), note: document.querySelector('[data-testid=start-target-note]')?.textContent ?? '' } : undefined`)).find(Boolean);
         assert.deepEqual([form.submit, form.picker], ['Start in this conversation', false], JSON.stringify(form));
