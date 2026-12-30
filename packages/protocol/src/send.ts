@@ -1,6 +1,6 @@
 /**
  * Sending an artifact to another service: a doc into the drafts of a WeChat Official Account, a Feishu doc or a Google
- * Doc, or whatever a program of the person's own does with it.
+ * Doc, a post on a blog or website that speaks Micropub, or whatever a program of the person's own does with it.
  *
  * Two halves that know nothing of each other:
  *
@@ -39,15 +39,38 @@ export interface ArticlePictureLimits {
   maxWidth?: number;
 }
 
+/** Which uploaded videos go along with an article as files: they are never converted, so one that does not fit stays behind. */
+export interface ArticleVideoLimits {
+  /** `video/mp4`, `video/webm`. */
+  types: string[];
+  /** The largest file, bytes. */
+  maxBytes?: number;
+}
+
 /** What the `export` action takes besides `tab` when its `format` is `article`; `out` is then a folder. */
 export interface ArticleOptions {
   pictures: ArticlePictureLimits;
   /** `notes`: links leave the text for a numbered list at the end (a service that takes them out); `keep`: they stay. */
   links: 'notes' | 'keep';
+  /**
+   * `styled` (the default): every tag carries its own style, for an editor that takes nothing else. `plain`: the tags
+   * alone, for a site whose own pages say how a text looks.
+   */
+  look?: 'styled' | 'plain';
+  /** Also the text as Markdown, {@link SendArticle.markdown}. */
+  markdown?: boolean;
+  /** Without it no video goes along: a line of text stands for each. */
+  videos?: ArticleVideoLimits;
 }
 
-/** How an article's HTML names a picture until it has an address: `<img src="oa-picture:p1">`. */
+/** How an article's HTML and Markdown name a picture until it has an address: `<img src="oa-picture:p1">`. */
 export const ARTICLE_PICTURE_SCHEME = 'oa-picture:';
+/**
+ * The same for a video. In HTML it is always exactly
+ * `<video src="oa-video:v1" controls preload="metadata"><a href="oa-video:v1">▶ its name</a></video>`, in Markdown
+ * `[▶ its name](oa-video:v1)`, so that whoever sends it can put the name alone where the video is not taken.
+ */
+export const ARTICLE_VIDEO_SCHEME = 'oa-video:';
 
 /** A picture of an article, in its folder. */
 export interface SendArticlePicture {
@@ -66,6 +89,20 @@ export interface SendArticlePicture {
   formula?: boolean;
 }
 
+/** A video of an article, in its folder. */
+export interface SendArticleVideo {
+  /** `v1`, `v2`, …, as the text names it. */
+  name: string;
+  /** A fingerprint of the file. */
+  key: string;
+  /** Its file, relative to the folder: `videos/v1.mp4`. */
+  file: string;
+  mime: string;
+  bytes: number;
+  /** What the text calls it. */
+  title: string;
+}
+
 /** Something that did not go along, or was simplified. */
 export interface SendNote {
   code: 'dropped' | 'kept_as_text' | 'warning';
@@ -81,11 +118,18 @@ export interface SendArticle {
   /** The first words of the text, up to 120 characters. */
   digest: string;
   language: string;
-  /** The body: inline styles only, no `<style>`, `class`, `id` or script; pictures as {@link ARTICLE_PICTURE_SCHEME}. */
+  /**
+   * The body, pictures as {@link ARTICLE_PICTURE_SCHEME}. `styled`: inline styles only, no `<style>`, `class`, `id` or
+   * script. `plain`: no style at all; the only classes and ids are a code block's `language-…` and those of footnotes.
+   */
   html: string;
+  /** With {@link ArticleOptions.markdown}: the same text as Markdown (CommonMark, GFM tables and task lists, `[^1]` footnotes), without any HTML. */
+  markdown?: string;
   /** How many characters a reader sees. */
   characters: number;
   pictures: SendArticlePicture[];
+  /** With {@link ArticleOptions.videos}: the videos that go along. */
+  videos?: SendArticleVideo[];
   notes: SendNote[];
 }
 
@@ -123,6 +167,8 @@ export interface SendSetting {
   choices?: SendChoice[];
   /** Used when it is not given. */
   default?: string;
+  /** It is a web address: `http(s)://…`. */
+  address?: true;
 }
 
 /** What the person fills in for each send. `title` is not one of them: every send has it. */
@@ -138,6 +184,8 @@ export interface SendField {
   choices?: SendChoice[];
   /** A `switch` that is on until someone turns it off. */
   default?: true;
+  /** It counts only where a send makes something new: a form that updates does not show it, and what it says is ignored. */
+  newOnly?: true;
 }
 
 /**
@@ -223,6 +271,34 @@ export const SEND_PROVIDERS: readonly SendProviderInfo[] = Object.freeze([
     leaves: 'document',
     consoleUrl: 'https://console.cloud.google.com/apis/credentials',
   },
+  {
+    // A blog or a website that speaks Micropub (https://www.w3.org/TR/micropub/). What one takes besides this is in its
+    // own answer to `q=config` ({@link SendSiteDescription}); these are the values for a site that does not say.
+    id: 'micropub',
+    label: 'Blog or website',
+    format: 'article',
+    article: {
+      // 2 MB is the largest upload of a PHP server nobody has configured.
+      pictures: { types: ['image/png', 'image/jpeg', 'image/gif'], maxBytes: 2_000_000, maxWidth: 2160 },
+      links: 'keep',
+      look: 'plain',
+      markdown: true,
+      videos: { types: ['video/mp4', 'video/webm'] },
+    },
+    settings: [
+      { name: 'endpoint', label: 'Endpoint address', required: true, binds: true, address: true, placeholder: 'https://example.com/micropub', help: 'The address of the site’s Micropub endpoint.' },
+      { name: 'token', label: 'Token', required: true, secret: true },
+    ],
+    fields: [
+      { name: 'digest', label: 'Summary', type: 'textarea', maxLength: 500 },
+      { name: 'tags', label: 'Tags', type: 'text', maxLength: 500, help: 'Separated by commas.' },
+      { name: 'cover', label: 'Cover', type: 'picture' },
+      { name: 'slug', label: 'Address name', type: 'text', maxLength: 200, help: 'The end of the post’s address. The site picks one when empty.' },
+      { name: 'publish', label: 'Publish at once', type: 'switch', newOnly: true, help: 'Off: the site keeps it as a draft.' },
+    ],
+    update: 'replace',
+    leaves: 'document',
+  },
 ] satisfies SendProviderInfo[]);
 
 export const sendProviderOf = (id: string | undefined): SendProviderInfo | undefined => SEND_PROVIDERS.find((provider) => provider.id === id);
@@ -256,6 +332,11 @@ export interface SendTargetConfig {
    * from an agent's session; it goes when the target is changed to another account or program.
    */
   agentMaySend?: boolean;
+  /**
+   * The host a site takes files at, when that is not its endpoint's own: the token goes there too, so the person saw it
+   * in a test first. Written by a test that passes, never by a request; it goes when the target is changed.
+   */
+  mediaHost?: string;
 }
 
 /**
@@ -264,6 +345,12 @@ export interface SendTargetConfig {
  * ({@link SendTargetConfig.agentMaySend}). Otherwise it is `refused`.
  */
 export type SendAgentLeave = 'draft' | 'access' | 'allowed' | 'refused';
+
+/**
+ * Whether a site keeps a post that is sent as a draft from being read. `unknown`: it does not say, so it may publish the
+ * post at once (most do that when they do not know drafts); a form warns before the first send.
+ */
+export type SendDrafts = 'yes' | 'no' | 'unknown';
 
 /** `send.json`. */
 export interface SendConfig {
@@ -291,6 +378,8 @@ export interface SendTargetView {
   fields: SendField[];
   update: 'replace' | 'none';
   leaves: 'draft' | 'document';
+  /** For a blog or website: whether it keeps drafts. */
+  drafts?: SendDrafts;
   /** For a service the person signs in to. */
   signIn?: {
     state: 'out' | 'in' | 'expired';
@@ -358,6 +447,49 @@ export type SendCommandLine =
   | { progress: { step?: string; done?: number; total?: number } }
   | { result: { id?: string; url?: string; state: SendResult['state']; notes?: SendNote[] } }
   | { error: { code: string; message: string; fix?: string } };
+
+// ---- a blog or website ----------------------------------------------------------------------------------------------
+
+/** Where a site's answer to `q=config` holds its {@link SendSiteDescription}. */
+export const SEND_SITE_KEY = 'open-artifacts';
+
+/** The Micropub properties a site may say it honours ({@link SendSiteDescription.properties}): what the form then shows. */
+export const SEND_SITE_PROPERTIES = Object.freeze(['summary', 'category', 'featured', 'mp-slug', 'post-status'] as const);
+
+/** What a site says of itself; all of it optional but `v`. A version this one does not know is not read at all. */
+export interface SendSiteDescription {
+  v: 1;
+  label?: string;
+  /** Which of the two texts it uses. `html`: no Markdown is sent. `markdown`: both, and what Markdown cannot say is told. */
+  body?: 'html' | 'markdown';
+  pictures?: ArticlePictureLimits;
+  /** `false`: it takes none. */
+  videos?: ArticleVideoLimits | false;
+  titleMax?: number;
+  /** Of {@link SEND_SITE_PROPERTIES}, the ones it honours. Given without `post-status`, it keeps no drafts. */
+  properties?: string[];
+  update?: 'replace' | 'none';
+  /** It honours `Idempotency-Key`: a post whose answer was lost may be sent again with the same key. */
+  idempotency?: boolean;
+  /** Its own fields; each goes into `properties` by its name. */
+  fields?: SendField[];
+}
+
+/** What a test of a blog or website found, for the person. */
+export interface SendSiteFacts {
+  label?: string;
+  drafts: SendDrafts;
+  /** The host the files go to; absent when the site takes none. */
+  mediaHost?: string;
+}
+
+/** One thing `send.check` tried at a site. `unsupported`: the site may leave it out. */
+export interface SendCheckStep {
+  id: 'config' | 'token' | 'picture' | 'video' | 'create' | 'draft' | 'source' | 'update' | 'address' | 'missing';
+  state: 'pass' | 'unsupported' | 'fail';
+  /** What was seen, in a sentence. */
+  detail: string;
+}
 
 // ---- a send ---------------------------------------------------------------------------------------------------------
 
@@ -472,6 +604,8 @@ export const SEND_LIBRARY_ROUTES = Object.freeze({
   sendRemove: 'send.remove',
   /** `POST` {@link SendTestRequest} → {@link SendTestResult}. */
   sendTest: 'send.test',
+  /** `POST` {@link SendCheckRequest} → {@link SendCheckResult}: tries a blog's or website's endpoint. It leaves a post there. */
+  sendCheck: 'send.check',
   /** `POST` {@link SendTargetRequest} → {@link SendSignInResponse}: the address to open in a browser. */
   sendSignIn: 'send.signin',
   /** `POST` {@link SendTargetRequest} → {@link SendListResponse}. */
@@ -533,6 +667,23 @@ export interface SendTestResult {
   ok: boolean;
   /** What a program says of itself. */
   description?: SendCommandDescription;
+  /** What a blog or website says of itself. */
+  site?: SendSiteFacts;
+  error?: SendError;
+}
+
+export interface SendCheckRequest {
+  name: string;
+  /** Go on where the site does not say that it keeps drafts: the post of the check may then be read by anyone. */
+  publish?: boolean;
+}
+
+export interface SendCheckResult {
+  /** Nothing failed. */
+  ok: boolean;
+  steps: SendCheckStep[];
+  /** The post it left there. */
+  url?: string;
   error?: SendError;
 }
 

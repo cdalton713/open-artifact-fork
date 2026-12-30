@@ -17,7 +17,10 @@
 //  (h) A slide deck has the Export page without "Send to", and its page reports no error.
 //  (i) An agent may send to Google Docs once the person turns on "Let agents send here", in the target's form or in
 //      Settings, and no longer once it is off. WeChat, where it only makes a draft, has no such switch.
-//  (j) No secret or token in the pages' markup, in any answer they got, or in the daemon's log.
+//  (j) A blog over Micropub: Test in the form says its name and that it keeps drafts. The form asks for its own field
+//      too; the post is a draft unless "Publish at once" is on, which an update does not ask. Changed there, it is
+//      replaced only after "Send anyway".
+//  (k) No secret or token in the pages' markup, in any answer they got, or in the daemon's log.
 //
 // Skipped (with the reason) without Chrome or before `npm run build`.
 import assert from 'node:assert/strict';
@@ -84,7 +87,7 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
   };
 
   // ---- Settings
-  const target = (name) => `[data-testid=send-targets] [data-send-target=${name}]`;
+  const target = (name) => `[data-testid=send-targets] [data-send-target="${name}"]`;
   /** The steps of a new target of `service`, filled in by the labels a person reads. */
   const fill = async (service, values) => {
     await clickOn('[data-send-add]');
@@ -126,7 +129,7 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
   };
   const openTarget = async (id, name) => {
     await exportPage(id);
-    await clickOn(`[data-send-row=${name}]`);
+    await clickOn(`[data-send-row="${name}"]`);
     assert.ok(await has('[data-send-view]'), 'the target has no page');
   };
   /** Presses `button` and waits for the send to end; what the page then is. */
@@ -363,6 +366,48 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     assert.deepEqual([...wechat.drafts.keys()], had);
   });
 
+  it('sends a doc to a blog as a draft, and updates the post without asking to publish', T, async () => {
+    const { micropub } = ctx.services;
+    await open(`${ctx.origin}/#settings/send`, "!!document.querySelector('[data-send-add]')");
+    await fill('micropub', { 'Endpoint address': micropub.endpoint, Token: micropub.token });
+    await clickOn('[data-send-form-test]');
+    assert.ok(await has('[data-send-form] [data-send-tested][data-drafts=yes]'), await textOf('[data-send-form]'));
+    assert.match(await textOf('[data-send-form] [data-send-tested]'), /My blog/);
+    assert.equal(micropub.posts.size, 0, 'a test left something there');
+    const had = new Set(await ctx.page.evaluate("[...document.querySelectorAll('[data-send-target]')].map((row) => row.dataset.sendTarget)"));
+    await clickOn('[data-send-save]');
+    assert.ok(await ctx.page.waitFor(`document.querySelectorAll('[data-send-target]').length > ${had.size}`), await textOf('[data-testid=send-targets]'));
+    const name = await ctx.page.evaluate(`[...document.querySelectorAll('[data-send-target]')].map((row) => row.dataset.sendTarget).find((one) => !${J([...had])}.includes(one))`);
+    assert.ok(await has(`${target(name)}[data-state=ready]`), await textOf(target(name)));
+
+    const switches = () => ctx.page.evaluate("[...document.querySelectorAll('[data-send-view=form] [role=switch]')].map((one) => [one.getAttribute('aria-label'), one.getAttribute('aria-checked')])");
+    await openTarget(ctx.pictures, name);
+    assert.ok(await has('[data-send-view=form] [data-send-field=title]'), 'no form');
+    assert.deepEqual((await switches()).find(([label]) => label === 'Publish at once'), ['Publish at once', 'false']);
+    assert.match(await textOf('[data-send-page]'), /Series/, 'the site’s own field is not asked');
+    await clickOn('[data-send-field=tags]');
+    await ctx.page.type('one, two');
+    assert.equal(await send(), 'done', await textOf('[data-send-page]'));
+    assert.match(await textOf('[data-send-page]'), /Saved as a draft at My blog/);
+    assert.equal(micropub.posts.size, 1);
+    const [post] = micropub.posts.values();
+    assert.deepEqual([post.draft, post.properties.name, post.properties.category], [true, ['Pictures'], ['one', 'two']]);
+    assert.equal(pictures(post.properties.content[0].html).length, 4);
+
+    await clickOn('[data-send-again]');
+    assert.ok(await ctx.page.waitFor("document.querySelector('[data-send-page] input[type=radio][value=update]')?.checked", 8000), 'an update is not what is picked');
+    assert.equal((await switches()).some(([label]) => label === 'Publish at once'), false, 'an update asks whether to publish');
+    assert.ok(await has('[data-send-stays]'), 'it does not say that an update publishes nothing');
+    micropub.changePost(micropub.addressOf(post), { content: [{ html: '<p>Corrected there.</p>' }] });
+    assert.equal(await send(), 'form');
+    assert.equal(await failure(), 'remote_changed');
+    assert.match(post.properties.content[0].html, /Corrected there/);
+    assert.equal(await send('[data-send-force]'), 'done', await textOf('[data-send-page]'));
+    assert.equal(micropub.posts.size, 1);
+    assert.doesNotMatch(post.properties.content[0].html, /Corrected there/);
+    assert.equal(post.draft, true);
+  });
+
   it('offers nothing for a deck, and asks without an error', T, async () => {
     await look();
     await ctx.page.close();
@@ -376,8 +421,8 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
 
   it('says no secret and no token', T, async () => {
     await look();
-    const { wechat, google, feishu } = ctx.services;
-    const secrets = [wechat.appSecret, google.clientSecret, feishu.appSecret, ...wechat.tokens(), ...google.tokens(), ...feishu.tokens()];
+    const { wechat, google, feishu, micropub } = ctx.services;
+    const secrets = [micropub.token, wechat.appSecret, google.clientSecret, feishu.appSecret, ...wechat.tokens(), ...google.tokens(), ...feishu.tokens()];
     assert.ok(secrets.length > 6, 'no token was given out');
     assert.ok(seen.length > 20, 'the pages were not looked at');
     for (const secret of secrets) {

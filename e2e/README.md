@@ -70,9 +70,9 @@ commit either, unless `OPEN_ARTIFACTS_GITHUB_GIT` says where). A suite that need
 tree, a file at the commit, the branches as git lists them, answered from folders; `push(repo, dir)` publishes one,
 `slow(repo, ms)` makes its commit answer late, `limit(status)` makes its API refuse) and points them at it.
 
-`lib/fake-send-services.mjs` has fakes of the three services a doc is sent to (WeChat Official Account, Feishu, Google
-Docs with Drive), on `127.0.0.1`: what each was asked and keeps, and `fail`, `drop` and `hold` for the next request at an
-address. The daemon's `send-*` unit tests, `docs-send.test.mjs` and `send-pages.test.mjs` use them. Nothing calls the real services.
+`lib/fake-send-services.mjs` has fakes of what a doc is sent to (WeChat Official Account, Feishu, Google Docs with Drive,
+and a blog over Micropub, which can behave as a small, a WordPress, a static or a full endpoint does), on `127.0.0.1`: what each was asked and keeps, and `fail`, `drop` and `hold` for the next request at an
+address. The daemon's `send-*` unit tests, `docs-send.test.mjs`, `docs-send-blog.test.mjs` and `send-pages.test.mjs` use them. Nothing calls the real services.
 
 No suite sends the anonymous statistics (`docs/statistics.md`). `lib/target.mjs` sets `OPEN_ARTIFACTS_STATISTICS=off`,
 and a daemon that reads its marketplaces from an address other than GitHub's sends nothing either. Only
@@ -1439,7 +1439,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - A doc on a real daemon (in the test's process, folders of its own), shared nowhere. The title row has its title and Copy private link, which copies its address here; the foot has Export, and no Turn into while that is hidden. Opened with Enter on a page just loaded, with every answer 0.4 s late: the foot is in the same place while the cards load and after, and no tooltip lies over the panel. Copied shows in a button that stays as wide.
 - The panel is a dialog in the middle of the window, 520 px wide; its place, its title row and ✕ are the same on Export; the page under it is out of reach, and a press there closes it.
-- Export lists Word, PDF and Markdown, one row each; More formats and apps has HTML, Text, Whole folder (.zip) and the three services to connect, each with its logo. Back returns to the page before with the keyboard on the row it came from. Escape closes the panel, which opens on its first page again.
+- Export lists Word, PDF and Markdown, one row each; More formats and apps has HTML, Text, Whole folder (.zip) and the four places to connect (WeChat, Feishu, Google Docs, a blog or website), each with its logo. Back returns to the page before with the keyboard on the row it came from. Escape closes the panel, which opens on its first page again.
 - PDF's row exports US Letter, as it says, and its menu A4. Escape closes the menu alone.
 - Connect on Google Docs opens Settings → Send targets with the form for Google Docs.
 - Skipped while Turn into is hidden (`TURN_INTO_SHOWN` in the Shell's `model.ts`): it lists the other types, not Docs; Slides sends the agent one request for a new deck of this doc.
@@ -1729,15 +1729,27 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The draft's own HTML on a page as wide as a phone, justified and with letters set apart as WeChat's is: a code block keeps its lines and indents and scrolls sideways, a table of five columns scrolls in its own box with every word whole, a small table does not scroll, and neither does the page.
 - Nothing the sends made is left in the artifact's folder, and neither the secret nor a token is in what the commands printed or in the daemon's log.
 
+**Sending a doc to a blog** (`docs-send-blog.test.mjs`, Chrome only)
+
+- The doc of `lib/docs-rig.mjs` with a video, code, ticks, a table with a merged cell, a highlight, a formula and a footnote, sent from the command line of a real daemon (from source, temporary homes) with the built docs type to the example blog of `examples/blog-endpoint`, started in the test. Its token goes in through standard input.
+- `send targets test` says the site keeps drafts and leaves nothing there. `send targets check` does not run unasked without a terminal; with `--yes` its ten steps pass, and the post it leaves is not public.
+- `send <id> --to my-blog` makes a draft at the slug asked for: its address answers 404, its preview address opens in Chrome with the five pictures drawn and the video ready to play, all from the blog's own address, the headings, code with its language, ticks, merged cell, bold and highlight, and no `style` in it. The Markdown has no HTML, the same files, the footnote, and the video as a link.
+- After an edit, sending again updates that post: a new title and tags, still a draft, the same address, no file uploaded again.
+- Changed on the blog, it is replaced only with `--force`. Deleted there, the send says so, and `--new --field publish=true` makes a post that is public.
+- An agent is refused until `--agent-may-send on`; then it makes a draft.
+- A site that does not say whether it keeps drafts (the fake as WordPress is) and refuses the video: the command says to look at the post, and the video's name stands in its place. Published there and retitled here, the post keeps its address.
+- The token is in nothing the commands printed or the daemon logged, and nothing is left in the doc's folder.
+
 **Sending a doc from the pages** (`send-pages.test.mjs`, Chrome only)
 
-- A real daemon (from source, temporary homes), the built docs type and the fake WeChat, Feishu and Google of `lib/fake-send-services.mjs`. The doc "Pictures" of `lib/docs-rig.mjs` and one with no picture.
+- A real daemon (from source, temporary homes), the built docs type and the fake WeChat, Feishu, Google and blog of `lib/fake-send-services.mjs`. The doc "Pictures" of `lib/docs-rig.mjs` and one with no picture.
 - Settings → Send targets: a WeChat account whose test says the address is not on the whitelist, with the address, and works once it is allowed. Saved, the row shows the AppSecret's last characters; `send.json` is `0600`. Google Docs and Feishu are signed in from their rows, and the rows hear of it by themselves.
 - Export page → Send to: the three targets, WeChat's form with the doc's title and first words and comments on, **Only followers can comment** there only while comments are open and in the draft once chosen, a draft with all four pictures, nothing published. Sending again updates it; with the draft deleted there, "Make a new one" does.
 - The doc with no picture is stopped at the cover; a picture uploaded in the form becomes the draft's cover.
 - A Google doc changed since is replaced only after "Send anyway". Feishu gets a Word file named after the doc.
 - A reload finds the send that runs, and cancelling it makes no draft.
 - **Let agents send here**: an agent's send to Google Docs is refused. Turned on in the target's form on the Export page, the same call makes the Google doc; Settings shows it on, and turned off there the agent is refused again. WeChat's row and form have no such switch, and its draft is the agent's to make all along.
+- A blog over Micropub, set up in Settings: the test in the form names the site and says that it keeps drafts, and leaves nothing there. The form on the Export page asks for tags, the site's own field and **Publish at once**, off; the post is a draft with the four pictures. Sending again picks the update, does not ask to publish and says so. Changed there, the post is replaced only after "Send anyway".
 - A slide deck's Export page has no "Send to", and the page logs no error for having asked.
 - No secret and no token in the pages' markup, in the answers they got or in the daemon's log.
 

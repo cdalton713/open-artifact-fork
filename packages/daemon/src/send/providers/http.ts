@@ -40,6 +40,13 @@ export interface Ask {
   creates?: boolean;
   /** Statuses between 300 and 399 that are an answer of this API, not a redirect. */
   accept?: readonly number[];
+  /**
+   * The answer is its status and its headers (`201` and a `Location`): a body that is empty, no JSON, too long or that
+   * breaks off is no failure, and a 5xx to a request that {@link creates} comes back for the caller to judge.
+   */
+  byStatus?: boolean;
+  /** The failure a redirect becomes, for a service whose address the person typed: where it points, without its query. */
+  redirected?(to: string | undefined): SendFailure;
 }
 
 export interface Answer {
@@ -49,6 +56,8 @@ export interface Answer {
   headers: Headers;
   /** The answer when it is a JSON object, else empty. */
   body: Record<string, unknown>;
+  /** It was JSON, of whatever kind. */
+  json: boolean;
 }
 
 /** Failures of a connection that was never made: nothing went out. */
@@ -117,13 +126,21 @@ async function readUpTo(response: Response, limit: number): Promise<Buffer | nul
   }
 }
 
-function parse(bytes: Buffer): Record<string, unknown> | null {
+/** What JSON says; undefined for what is none. */
+function parse(bytes: Buffer): unknown {
   try {
-    const value = JSON.parse(bytes.toString('utf8')) as unknown;
-    return isObject(value) ? value : null;
+    return JSON.parse(bytes.toString('utf8')) as unknown;
   } catch {
-    return null;
+    return undefined;
   }
+}
+
+/** Where a redirect points, as a person can compare it with what they typed: no query, no user name. */
+function redirectOf(response: Response, from: URL): string | undefined {
+  const to = response.headers.get('location');
+  if (!to || !URL.canParse(to, from)) return undefined;
+  const url = new URL(to, from);
+  return /^https?:$/.test(url.protocol) ? said(url.origin + url.pathname) : undefined;
 }
 
 /**
@@ -143,7 +160,7 @@ export async function ask(address: string, request: Ask): Promise<Answer> {
 
 /** One try: the answer, or the failure of a request that got none (`upstream_error` when it may be repeated). */
 async function once(address: string, request: Ask): Promise<Answer | SendFailure> {
-  const { label, signal, creates = false } = request;
+  const { label, signal, creates = false, byStatus = false } = request;
   if (signal.aborted) throw stoppedFailure(signal, label, false);
   const url = new URL(address);
   for (const [name, value] of Object.entries(request.query ?? {})) url.searchParams.set(name, value);
@@ -174,19 +191,64 @@ async function once(address: string, request: Ask): Promise<Answer | SendFailure
     const response = await fetch(url, { method: request.method ?? (body === undefined ? 'GET' : 'POST'), headers, body, redirect: 'manual', signal: AbortSignal.any([signal, limit]) });
     if (response.status >= 300 && response.status < 400 && !request.accept?.includes(response.status)) {
       void response.body?.cancel().catch(() => undefined);
+      if (request.redirected) throw request.redirected(redirectOf(response, url));
       throw new SendFailure('upstream_error', `${label} answered with a redirect, which is not followed.`, { data: { upstream: { code: response.status } }, log: `${label}: ${where}: a redirect (${response.status})` });
     }
-    const bytes = await readUpTo(response, request.maxBytes ?? ANSWER_BYTES);
-    const parsed = bytes && parse(bytes);
+    const reading = readUpTo(response, request.maxBytes ?? ANSWER_BYTES);
+    // The status and the headers are here: the service has done what it was asked, whatever happens to the rest.
+    const bytes = await (byStatus ? reading.catch(() => null) : reading);
+    const value = bytes ? parse(bytes) : undefined;
+    const parsed = isObject(value) ? value : null;
     // Made, or stopped by something in between that answers in its own words: nobody can tell which.
-    if (creates && !parsed && (response.ok || response.status >= 500)) return uncertain(label, `${label}: ${where}: an answer that cannot be read (${response.status})`);
-    if (bytes === null) throw new SendFailure('upstream_error', `${label} answered more than expected.`, { log: `${label}: ${where}: an answer over the limit` });
-    return { status: response.status, ok: response.ok, headers: response.headers, body: parsed ?? {} };
+    if (creates && !byStatus && !parsed && (response.ok || response.status >= 500)) return uncertain(label, `${label}: ${where}: an answer that cannot be read (${response.status})`);
+    if (bytes === null && !byStatus) throw new SendFailure('upstream_error', `${label} answered more than expected.`, { log: `${label}: ${where}: an answer over the limit` });
+    return { status: response.status, ok: response.ok, headers: response.headers, body: parsed ?? {}, json: value !== undefined };
   } catch (error) {
     if (error instanceof SendFailure) throw error;
     return broken(error);
   }
 }
+
+/** What an address of a service shows a reader: no key goes along, no redirect is followed, a bounded part is read. */
+export interface Seen {
+  status: number;
+  type: string;
+  /** The first bytes of it, up to the limit. */
+  bytes: Buffer;
+}
+
+/** Opens an address the way a reader without a key would. Throws as {@link ask} does. */
+export async function look(address: string, request: { label: string; signal: AbortSignal; accept?: string; maxBytes?: number }): Promise<Seen> {
+  const { label, signal } = request;
+  const limit = AbortSignal.timeout(REQUEST_MS);
+  try {
+    const response = await fetch(address, { headers: { accept: request.accept ?? '*/*' }, redirect: 'manual', signal: AbortSignal.any([signal, limit]) });
+    return { status: response.status, type: response.headers.get('content-type') ?? '', bytes: await firstOf(response, request.maxBytes ?? ANSWER_BYTES) };
+  } catch (error) {
+    if (signal.aborted) throw stoppedFailure(signal, label, false);
+    if (limit.aborted) throw new SendFailure('timeout', `${label} did not answer in time.`, { fix: 'Check the network and try again.' });
+    const code = codeOf(error);
+    throw new SendFailure('upstream_error', `${label} could not be reached${code ? ` (${code})` : ''}.`, { fix: 'Check the network and try again.' });
+  }
+}
+
+/** The first bytes of an answer, at most `limit`; the rest is not waited for. */
+async function firstOf(response: Response, limit: number): Promise<Buffer> {
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (reader && size < limit) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+  }
+  void reader?.cancel().catch(() => undefined);
+  return Buffer.concat(chunks).subarray(0, limit);
+}
+
+/** Characters that show nothing or turn the text after them around: none of them belongs in a sentence from outside. */
+export const CONTROLS = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g;
 
 /**
  * What a service said, fit for an error and a log: one line, none of `secrets`, no query of an address, no value of a
@@ -201,7 +263,8 @@ export function said(text: unknown, secrets: readonly (string | undefined)[] = [
   line = line
     .replace(/(https?:\/\/[^\s?#"'<>]+)[?#][^\s"'<>]*/gi, '$1')
     .replace(/\b((?:access_token|refresh_token|client_secret|app_?secret|secret|code|upload_id)=)[^\s&"'<>]+/gi, '$1…')
-    .replace(/[\u0000-\u001f\u007f\s]+/g, ' ')
+    .replace(CONTROLS, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
   return line ? (line.length > SAID_LENGTH ? `${line.slice(0, SAID_LENGTH - 1)}…` : line) : undefined;
 }

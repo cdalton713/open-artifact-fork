@@ -175,8 +175,8 @@ describe('The Share panel’s pages', { skip: skip() }, () => {
     assert.ok(await has(`${PANEL} [data-export-row=HTML]`));
     assert.equal(await heading(), 'More formats and apps');
     assert.deepEqual(await rows(), ['HTML', 'Text', 'Whole folder (.zip)']);
-    assert.deepEqual(await ctx.page.evaluate("[...document.querySelectorAll('[data-send-connect-to]')].map(row => row.dataset.sendConnectTo)"), ['wechat', 'feishu', 'google']);
-    assert.deepEqual(await ctx.page.evaluate("[...document.querySelectorAll('[data-send-connect] [data-service-logo]')].map(logo => logo.dataset.serviceLogo)"), ['wechat', 'feishu', 'google'], 'each service has its logo');
+    assert.deepEqual(await ctx.page.evaluate("[...document.querySelectorAll('[data-send-connect-to]')].map(row => row.dataset.sendConnectTo)"), ['wechat', 'feishu', 'google', 'micropub']);
+    assert.deepEqual(await ctx.page.evaluate("[...document.querySelectorAll('[data-send-connect] [data-service-logo]')].map(logo => logo.dataset.serviceLogo)"), ['wechat', 'feishu', 'google', 'micropub'], 'each service has its logo');
     assert.ok(await ctx.page.waitFor("document.activeElement?.hasAttribute('data-share-back')", 3000), 'the keyboard is not on Back');
     await ctx.page.press('Enter');
     assert.ok(await ctx.page.waitFor("document.activeElement?.dataset.shareStep === 'more'", 3000), 'the keyboard is not back on the row');

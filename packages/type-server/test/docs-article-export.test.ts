@@ -193,9 +193,74 @@ test('facts say what a send form shows, and write nothing', async t => {
   assert.doesNotMatch(made.html, /What it costs/);
 });
 
+const CLIP = readFileSync(new URL('../../../e2e/fixtures/docs/clip.mp4', import.meta.url));
+/** What a WebM opens with is all that is read of it. */
+const WEBM = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(2000, 7)]);
+
+/** The example with an MP4 twice, a WebM, a file that only says it is a video, and one that is not there. */
+async function withVideos(t: TestContext) {
+  const made = await example(t);
+  const [mp4, webm, text] = [CLIP, WEBM, Buffer.from('not a video at all')].map(bytes => putDocBlob(made.root, bytes));
+  const video = (blob: string | undefined, name: string) => ({ type: 'paragraph', content: [{ type: 'media', attrs: { blob, mime: 'video/mp4', name } }] });
+  const content = [video(mp4, 'One <b> ](x) *y*.mp4'), video(webm, 'two.webm'), video(mp4, 'again.mp4'), video(text, 'three.mp4'), video(`blob/${'0'.repeat(32)}`, 'gone.mp4')];
+  const wrote = runCall(DocStore.open(docDirOf(made.root)), { tool: 'update', ref: { object: 'node', id: '' }, payload: { ops: [{ op: 'insert', target: { kind: 'root' }, side: 'end', with: { as: 'blocks', from: { kind: 'inline', content } } }] } }, owner);
+  assert.equal(wrote.status, 200, JSON.stringify(wrote.body));
+  return { ...made, mp4: mp4!, webm: webm! };
+}
+
+const PLAIN = { look: 'plain', markdown: true, pictures: { types: ['image/png', 'image/gif'] } };
+const namesIn = (text: string) => [...new Set(text.match(/oa-(?:picture|video):\w+/g))].sort();
+
+test('a site gets tags alone, the same as Markdown, and the videos it takes as files', async t => {
+  const { root, out, mp4, webm } = await withVideos(t);
+  const made = await article(root, out, { ...PLAIN, videos: { types: ['video/mp4', 'video/webm'] } }, { hosted: true });
+  assert.match(made.html, /^<p>The <a href="https:\/\/example\.com\/">first<\/a> words\.<\/p><figure><img src="oa-picture:p1" alt="Photo" width="300" height="200"><\/figure>/);
+  assert.doesNotMatch(made.html, / style=|blob\//);
+  assert.match(made.markdown!, /^The \[first\]\(https:\/\/example\.com\/\) words\.\n\n!\[Photo\]\(oa-picture:p1\)\n/);
+  assert.doesNotMatch(made.markdown!, /(?<!\\)<|blob\//);
+  assert.deepEqual(namesIn(made.markdown!), namesIn(made.html));
+  assert.deepEqual(made.videos, [
+    { name: 'v1', key: mp4.slice('blob/'.length), file: 'videos/v1.mp4', mime: 'video/mp4', bytes: CLIP.length, title: 'One <b> ](x) *y*.mp4' },
+    { name: 'v2', key: webm.slice('blob/'.length), file: 'videos/v2.webm', mime: 'video/webm', bytes: WEBM.length, title: 'two.webm' },
+  ]);
+  assert.deepEqual(readdirSync(join(out, 'videos')).sort(), ['v1.mp4', 'v2.webm']);
+  assert.deepEqual(readFileSync(join(out, 'videos/v1.mp4')), CLIP);
+  assert.deepEqual(readFileSync(join(out, 'videos/v2.webm')), WEBM);
+  assert.ok(made.html.includes('<figure><video src="oa-video:v1" controls preload="metadata"><a href="oa-video:v1">▶ One &lt;b&gt; ](x) *y*.mp4</a></video></figure>'), made.html);
+  assert.ok(made.markdown!.includes('[▶ One \\<b> \\](x) \\*y\\*.mp4](oa-video:v1)'), made.markdown);
+  // What is no video, or is not there, is its name.
+  assert.match(made.html, /<p>▶ three\.mp4<\/p><p>▶ gone\.mp4<\/p>$/);
+  assert.deepEqual(made.notes.find(note => note.what === 'video'), { code: 'kept_as_text', what: 'video', count: 2 });
+  assert.equal(readFileSync(join(out, 'article.html'), 'utf8'), made.html);
+});
+
+test('a video of another type or over the limit stays behind, and is counted', async t => {
+  const { root, out } = await withVideos(t);
+  let asked = 0;
+  const ask = async (videos: unknown) => {
+    const made = await article(root, join(out, String(++asked)), { ...PLAIN, videos }, { hosted: true });
+    return [made.videos!.map(({ file }) => file), made.notes.find(note => note.what === 'video')?.count];
+  };
+  assert.deepEqual(await ask({ types: ['video/webm'] }), [['videos/v1.webm'], 4]);
+  assert.deepEqual(await ask({ types: ['video/mp4', 'video/webm'], maxBytes: WEBM.length }), [['videos/v1.webm'], 4]);
+  assert.deepEqual(await ask({ types: ['video/mp4'], maxBytes: CLIP.length }), [['videos/v1.mp4'], 3]);
+  assert.deepEqual(await ask({ types: [] }), [[], 5]);
+});
+
+test('an article nobody asked otherwise has the fields it had', async t => {
+  const { root, out } = await withVideos(t);
+  const made = await article(root, out, { pictures: { types: ['image/png', 'image/gif'] } }, { hosted: true });
+  assert.deepEqual(Object.keys(made), ['v', 'title', 'digest', 'language', 'html', 'characters', 'pictures', 'notes']);
+  assert.match(made.html, /^<section style="/);
+  assert.equal(existsSync(join(out, 'videos')), false);
+  assert.deepEqual(made.notes.find(note => note.what === 'video'), { code: 'kept_as_text', what: 'video', count: 5 });
+  const styled = await article(root, join(root, 'styled'), { look: 'styled', markdown: false, pictures: { types: ['image/png', 'image/gif'] } }, { hosted: true });
+  assert.deepEqual(styled, made);
+});
+
 test('what is asked wrong is refused before anything is written', async t => {
   const { root, out } = await example(t);
-  for (const args of [{ links: 'all' }, { pictures: { types: [] } }, { pictures: { types: ['image/svg+xml', 'image/png'] } }, { pictures: { types: ['image/webp'] } }, { pictures: { types: ['image/png'], maxBytes: 0 } }]) {
+  for (const args of [{ links: 'all' }, { pictures: { types: [] } }, { pictures: { types: ['image/svg+xml', 'image/png'] } }, { pictures: { types: ['image/webp'] } }, { pictures: { types: ['image/png'], maxBytes: 0 } }, { look: 'fancy' }, { look: null }, { markdown: 'yes' }, { videos: ['video/mp4'] }, { videos: null }, { videos: {} }, { videos: { types: ['video/quicktime'] } }, { videos: { types: ['video/mp4'], maxBytes: -1 } }]) {
     const answer = await runDocAction('export', { format: 'article', out, ...args }, { root, owner });
     assert.equal(answer.status, 400, JSON.stringify(args));
     assert.equal(answer.body.code, 'bad_request');

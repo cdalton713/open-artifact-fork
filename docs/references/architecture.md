@@ -80,7 +80,7 @@ across modules must be accessible to the declaration emitter, even inside a libr
 | `packages/host-cloudflare` | Cloudflare Workers + D1 + Durable Objects site (`deploy/cloudflare/README.md`). The site Worker is bundled from `src/worker.ts`, or from the file `OA_WORKER_ENTRY` names at build time ([What the build does](../../deploy/cloudflare/README.md#what-the-build-does)). |
 | `packages/host-plugin` | Plugin contract for custom auth, permissions, policy rules, webhooks, and invite emails (`packages/host-plugin/README.md`). |
 | `plugins/` | `scripts/package-plugins.sh` packages each prebuilt folder with its matching marketplace catalog in a separate release ZIP. Per-agent-app bundles (MCP stdio bridge, hooks, monitors/extensions, skill), the full adapters on `harness-kit` published to npm (`dsh/`, `pi/`, `omp/`, `opencode/`: `*-open-artifacts`), `doubao/`, a light-skill plugin for Doubao Work (a SKILL.md and a launcher, `src/launch.ts`, that runs the runtime of the computer and downloads the plugin's version the first time; no hooks, MCP or runtime; built as `open-artifacts-doubao.zip`), `grok-bot/`, a skill for Grok Bot whose Bots run `@openartifactsai/cli` with npx on the person's computer (no launcher; the command line is the profile's `cli`; built as `open-artifacts-grok-bot.zip`), `minimax/`, a light plugin for MiniMax Code (MiniMax's own manifest, `.minimax-plugin/plugin.json`, an MCP server and three hooks that all run the same kind of launcher, `src/launch.ts` on the shared `packages/daemon/src/light-launcher.ts`, and the skill as it is; no runtime), and `orca/`, an Orca app plugin (a trusted worker on `harness-kit` that attaches the agents in Orca's terminals, opens pages in Orca's browser and starts an idle agent's turn by typing one fixed line; a components panel). See `plugins/README.md`. |
-| `examples/` | Runnable agent-app integrations (`harness-node`, `harness-electron`, `harness-stdio`, `host-app`) and host plugins. See `examples/README.md`. |
+| `examples/` | Runnable agent-app integrations (`harness-node`, `harness-electron`, `harness-stdio`, `host-app`), host plugins, and `blog-endpoint`, a blog that docs can be sent to. See `examples/README.md`. |
 
 #### OpenCode Desktop
 
@@ -1263,8 +1263,9 @@ when its controller is released, another replaces it or the page reloads.
 - **Sending an artifact to another service** (the contract in `packages/protocol/src/send.ts`, the service in
   `packages/daemon/src/send/`, for people [Sending a doc](../send.md)): two halves that know nothing of each other. The type
   converts: a target takes an artifact when the `format` enum of the type's `export` action lists the target's format
-  (`article`, `docx`, `markdown`, …; `article` is HTML with inline styles and its pictures as files, `facts: true` what a
-  send form shows). A diagram or formula, of a code block or in a line of text, is written in two passes (docs-core's `article.ts`): the first
+  (`article`, `docx`, `markdown`, …; `article` is HTML with inline styles and its pictures as files, or with
+  `look: "plain"` the tags alone, with `markdown` the same text as Markdown too, and with `videos` the uploaded videos as
+  files; `facts: true` what a send form shows). A diagram or formula, of a code block or in a line of text, is written in two passes (docs-core's `article.ts`): the first
   lists it as a picture to draw, by its source; whoever makes the article has `articleDrawingPage` drawn, and the second
   pass gets what became of each (`drawn`). Copy HTML does the same in the page's own browser
   (docs-editor's `topbar/drawn-export.ts`). The daemon delivers: `SendService` (`send/service.ts`) fills in what was left out, runs the export
@@ -1272,9 +1273,16 @@ when its controller is released, another replaces it or the page reloads.
   when the artifact is confined to a workspace), hands the file to a `SendProvider` (`send/provider.ts`) and keeps a
   record for the next update. One send runs per artifact and target, for 10 minutes at most; a cancel, a time limit and a
   connection that broke after the request went out (`uncertain`) are told apart, and nothing is sent again by itself.
-  - Providers are `send/providers/` (WeChat, Feishu, Google Docs; `index.ts` lists them, `SEND_PROVIDERS` in the protocol
-    describes them) and `send/command.ts`, a program of the person's ([protocol](../integrating/send-program.md)), run by
+  - Providers are `send/providers/` (WeChat, Feishu, Google Docs, and `micropub` for a blog or website; `index.ts` lists
+    them, `SEND_PROVIDERS` in the protocol describes them) and `send/command.ts`, a program of the person's ([protocol](../integrating/send-program.md)), run by
     `runProgram` (`media/command.ts`) as a media source's program is, with its key in `OPEN_ARTIFACTS_SEND_KEY`.
+  - A blog or website speaks Micropub ([what it is sent and may answer](../integrating/blog-endpoint.md)). What one site
+    takes is known only from its answer to `q=config`, so its provider has `describe`, as a program does: each part the site
+    says stands in place of what `SEND_PROVIDERS` says, but never `leaves`, which decides what an agent may do. The answer is
+    kept for 10 minutes and asked again by a test. Texts of a site are data: short, on one line, shown as the site's words.
+    The token goes to the endpoint's host and to one other, `mediaHost` in `send.json`, which a passed test writes after the
+    person saw it. `send.check` (`SendProvider.examine`) tries everything a send may use and leaves a post there: only the
+    person starts it, for a site whose endpoint they build. `examples/blog-endpoint` is such a site.
   - `send.json` (`send/config.ts`: a secret left out of a change is kept unless a setting with `binds` or the command
     changed), `send-tokens.json` (`send/tokens.ts`: one refresh at a time, new tokens on disk before they are used) and
     `send/<artifact id>.json` (`send/records.ts`) are in the home folder, mode `0600`. Records outlive a move to the trash.
@@ -1283,7 +1291,7 @@ when its controller is released, another replaces it or the page reloads.
   - Sign-in (`send/signin.ts`) is OAuth with PKCE. `send.callback` is another site sending the browser back, so it is the
     one route without the origin check: its `state` works once, for ten minutes, on this computer's own address only. It
     is not in `browserRoutes`, and `send.signin` is refused over HTTPS owner access.
-  - `SEND_LIBRARY_ROUTES` (`sendCall` in `daemon.ts`): `send.set`, `.remove`, `.test`, `.signin`, `.signout` and `.agent` refuse an agent's
+  - `SEND_LIBRARY_ROUTES` (`sendCall` in `daemon.ts`): `send.set`, `.remove`, `.test`, `.check`, `.signin`, `.signout` and `.agent` refuse an agent's
     session at every access level (`PersonAct` `send-targets`); `.upload` is delegated as sharing is (`send`). `agentSendsTo`
     is the one rule for `.start` and `.cancel`, the tool and the command line, and a target's view carries its answer as
     `agent`: `draft` (a send there only makes a draft in the person's own account, `sendsDraftOnly`: a known provider that

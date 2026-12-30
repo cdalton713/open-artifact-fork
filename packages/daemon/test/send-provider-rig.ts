@@ -6,7 +6,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SendStep } from '@openartifactsai/protocol';
-import { SendFailure, type SendContext, type SendJob, type SendPictureFile, type SendProvider, type SendTokens } from '../src/send/provider.ts';
+import { SendFailure, type SendContext, type SendJob, type SendOutcome, type SendPictureFile, type SendProvider, type SendTokens } from '../src/send/provider.ts';
+import { testVideo } from '../src/send/providers/micropub-check.ts';
 import type { FakeSendServer } from '../../../e2e/lib/fake-send-services.mjs';
 
 const HEADS = { 'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'image/jpeg': [0xff, 0xd8, 0xff, 0xe0], 'image/gif': [0x47, 0x49, 0x46, 0x38], docx: [0x50, 0x4b, 0x03, 0x04] };
@@ -27,9 +28,22 @@ export function picture(type: 'image/png' | 'image/jpeg' | 'image/gif' = 'image/
   return { path, mime: type, bytes: size, key };
 }
 
-/** An article with these pictures, `p1` and on, in its text. */
-export function articleJob(pictures: (SendPictureFile & { formula?: boolean })[], more: Partial<SendJob> & { html?: string; characters?: number; digest?: string } = {}): SendJob {
-  const { html, characters, digest, ...rest } = more;
+/** An MP4; the same `seed` is the same file. */
+export function video(seed = 'a'): SendPictureFile {
+  // A box of a kind no player knows, at the end: it still is the same video.
+  const bytes = Buffer.concat([testVideo(), Buffer.from([0, 0, 0, 8 + seed.length]), Buffer.from(`free${seed}`)]);
+  const key = createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+  const path = join(tempDir('send-video-'), `${key}.mp4`);
+  writeFileSync(path, bytes);
+  return { path, mime: 'video/mp4', bytes: bytes.length, key };
+}
+
+/** An article with these pictures, `p1` and on, in its text, and with these videos, `v1` and on, when there are any. */
+export function articleJob(
+  pictures: (SendPictureFile & { formula?: boolean })[],
+  more: Partial<SendJob> & { html?: string; markdown?: string; videos?: SendPictureFile[]; characters?: number; digest?: string } = {},
+): SendJob {
+  const { html, markdown, videos, characters, digest, ...rest } = more;
   const dir = tempDir('send-article-');
   const file = join(dir, 'article.json');
   writeFileSync(file, '{}');
@@ -47,6 +61,8 @@ export function articleJob(pictures: (SendPictureFile & { formula?: boolean })[]
       characters: characters ?? 100,
       pictures: pictures.map((p, i) => ({ name: `p${i + 1}`, key: p.key, file: `pictures/p${i + 1}`, path: p.path, mime: p.mime, bytes: p.bytes, alt: '', w: 10, h: 10, ...(p.formula ? { formula: true } : {}) })),
       notes: [],
+      ...(markdown === undefined ? {} : { markdown }),
+      ...(videos ? { videos: videos.map((v, i) => ({ name: `v${i + 1}`, key: v.key, file: `videos/v${i + 1}`, path: v.path, mime: v.mime, bytes: v.bytes, title: `clip ${i + 1}` })) } : {}),
     },
     fields: {},
     pictures: {},
@@ -54,6 +70,9 @@ export function articleJob(pictures: (SendPictureFile & { formula?: boolean })[]
     ...rest,
   };
 }
+
+/** What a send is given when it replaces what an earlier one made, as the service makes it from its record. */
+export const after = (before: SendJob, { remote }: SendOutcome): Pick<SendJob, 'previous' | 'last'> => ({ previous: remote, last: { title: before.title, fields: before.fields } });
 
 export function docxJob(more: Partial<SendJob> & { size?: number } = {}): SendJob {
   const { size = 5000, ...rest } = more;

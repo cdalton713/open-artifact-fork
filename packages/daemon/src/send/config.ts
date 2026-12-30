@@ -16,6 +16,7 @@ import {
   type ArticleOptions,
   type SendAgentLeave,
   type SendConfig,
+  type SendDrafts,
   type SendField,
   type SendFormat,
   type SendSecretView,
@@ -161,8 +162,11 @@ export function applySendSet(config: SendConfig, request: Partial<SendSetRequest
   }
   // As the kept secrets: the person let agents send to that account or program, not to whatever the name stands for next.
   const agent = before?.agentMaySend === true;
-  const stays = agent && holderOf(before) === holderOf(target);
+  const same = !!before && holderOf(before) === holderOf(target);
+  const stays = agent && same;
   if (stays) target.agentMaySend = true;
+  // The host a test found for this site, which the person saw: another site's is found by a test of that one.
+  if (same && typeof before.mediaHost === 'string') target.mediaHost = before.mediaHost;
   const held = sendSecretNames(target).filter(({ name: secret }) => target.secrets?.[secret]);
   const how = held.length ? (held.every(({ name: secret }) => keyVariableOf(target.secrets![secret])) ? 'its key from the environment' : 'with a key') : 'no key';
   const what = target.provider ? `provider ${target.provider}` : `command ${target.command![0]}`;
@@ -208,6 +212,7 @@ export interface SendTargetInfo {
   fields: SendField[];
   update: 'replace' | 'none';
   leaves: 'draft' | 'document';
+  drafts?: SendDrafts;
 }
 
 /** A target as lists show it: never a secret. */
@@ -229,6 +234,7 @@ export function sendTargetView(
     fields: info.fields,
     update: info.update,
     leaves: info.leaves,
+    ...(info.drafts ? { drafts: info.drafts } : {}),
     ...(state.signIn ? { signIn: state.signIn } : {}),
     ...(state.agent ? { agent: state.agent } : {}),
     ready: !state.problem,

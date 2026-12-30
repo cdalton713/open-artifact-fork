@@ -127,11 +127,61 @@ export interface FakeGoogle extends FakeSendServer {
   cutUpload(bytes: number): void;
 }
 
+/** How a real kind of server behaves: only what the specification demands, WordPress, a static site's, or all of docs/integrating/blog-endpoint.md. */
+export type FakeMicropubMode = 'plain' | 'wordpress' | 'static' | 'full';
+
+export interface FakeMicropubOptions {
+  /** `full` when not given. */
+  mode?: FakeMicropubMode;
+  token?: string;
+  /** Where files go: this server, another one (another port, which is another host), or nowhere. */
+  media?: 'same' | 'other' | 'none';
+  /** Stands over the parts of the description `full` gives of itself (`open-artifacts`). */
+  describe?: Record<string, unknown>;
+}
+
+export interface FakeMicropubPost {
+  number: number;
+  slug: string;
+  draft: boolean;
+  /** The `mp-destination` it was made with. */
+  destination?: string;
+  /** As sent, without `post-status` and the commands to the server (`mp-…`). */
+  properties: Record<string, any[]>;
+  made: string;
+  updated: string;
+  /** The key that opens it as a draft. */
+  preview: string;
+}
+
+export interface FakeMicropub extends FakeSendServer {
+  mode: FakeMicropubMode;
+  token: string;
+  /** What a target has as its `endpoint`. */
+  endpoint: string;
+  /** By number. */
+  posts: Map<number, FakeMicropubPost>;
+  /** By the end of their address; `name` is what the sender called the file. */
+  files: Map<string, { name: string; type: string; bytes: Buffer }>;
+  /** `scope`: false when the token allows nothing. `config`: parts over its answer to `q=config`. `location`: false when it forgets the header. `relative`: addresses without the host. */
+  state: { token: string; scope: boolean; config: Record<string, unknown> | undefined; location: boolean; relative: boolean; source: boolean; update: boolean; videos: boolean; maxBytes: number };
+  /** The server its files go to: itself, unless `media` is 'other'. */
+  media: Pick<FakeSendServer, 'origin' | 'requests' | 'asked' | 'fail' | 'drop' | 'hold'>;
+  postAt(address: string): FakeMicropubPost | undefined;
+  addressOf(post: FakeMicropubPost): string;
+  /** A person writes in the site's editor. */
+  changePost(address: string, properties: Record<string, unknown[]>): void;
+  /** A person publishes a draft; the address it has then. */
+  publishPost(address: string): string;
+  removePost(address: string): boolean;
+}
+
 export interface FakeSendServices {
   wechat: FakeWechat;
   feishu: FakeFeishu;
   google: FakeGoogle;
-  /** The variables that point a daemon at the last two; WeChat's address is its target's `apiBase` setting. */
+  micropub: FakeMicropub;
+  /** The variables that point a daemon at Feishu and Google; WeChat's address is its target's `apiBase` setting, the site's its `endpoint`. */
   env: { OPEN_ARTIFACTS_SEND_FEISHU_URL: string; OPEN_ARTIFACTS_SEND_GOOGLE_URL: string };
   close(): Promise<void>;
 }
@@ -139,4 +189,5 @@ export interface FakeSendServices {
 export function startFakeWechat(options?: FakeWechatOptions): Promise<FakeWechat>;
 export function startFakeFeishu(options?: FakeFeishuOptions): Promise<FakeFeishu>;
 export function startFakeGoogle(options?: FakeGoogleOptions): Promise<FakeGoogle>;
-export function startFakeSendServices(options?: { wechat?: FakeWechatOptions; feishu?: FakeFeishuOptions; google?: FakeGoogleOptions }): Promise<FakeSendServices>;
+export function startFakeMicropub(options?: FakeMicropubOptions): Promise<FakeMicropub>;
+export function startFakeSendServices(options?: { wechat?: FakeWechatOptions; feishu?: FakeFeishuOptions; google?: FakeGoogleOptions; micropub?: FakeMicropubOptions }): Promise<FakeSendServices>;

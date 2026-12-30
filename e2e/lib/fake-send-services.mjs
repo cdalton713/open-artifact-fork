@@ -1,6 +1,6 @@
 // The services a doc is sent to (packages/daemon/src/send/providers), for tests: a WeChat Official Account, Feishu (and
-// Lark) and Google with Drive, each a small HTTP server on 127.0.0.1 with a state of its own. Unit and e2e tests use
-// the same one. Nothing here talks to any other host.
+// Lark), Google with Drive and a site that speaks Micropub, each a small HTTP server on 127.0.0.1 with a state of its own.
+// Unit and e2e tests use the same one. Nothing here talks to any other host.
 //
 // Each checks what the real one checks, as its public documentation says: a token that is known and not over, a
 // picture's bytes and size, media ids it gave out itself, a sign-in's one-time code, PKCE verifier and redirect
@@ -18,8 +18,8 @@
 //   fake.drop(path, {made: false})                … and does nothing (a function instead: does that)
 //   const held = fake.hold(path)                  the next request waits: `await held.arrived`, then `held.release()`
 //
-// Point the daemon at them with the `apiBase` setting (WeChat), `OPEN_ARTIFACTS_SEND_FEISHU_URL` and
-// `OPEN_ARTIFACTS_SEND_GOOGLE_URL` (`startFakeSendServices()` answers these as `env`).
+// Point the daemon at them with the `apiBase` setting (WeChat), the `endpoint` setting (the site),
+// `OPEN_ARTIFACTS_SEND_FEISHU_URL` and `OPEN_ARTIFACTS_SEND_GOOGLE_URL` (`startFakeSendServices()` answers these as `env`).
 //
 // Types: fake-send-services.d.mts.
 
@@ -39,6 +39,8 @@ function kindOf(bytes) {
   if (starts(0x47, 0x49, 0x46, 0x38)) return 'gif';
   if (starts(0x42, 0x4d)) return 'bmp';
   if (starts(0x50, 0x4b, 0x03, 0x04)) return 'zip';
+  if (bytes.toString('latin1', 4, 8) === 'ftyp') return 'mp4';
+  if (starts(0x1a, 0x45, 0xdf, 0xa3)) return 'webm';
   return 'unknown';
 }
 
@@ -67,7 +69,7 @@ async function parseBody(type, bytes) {
 /** Whether a request is the one meant by the end of its path (or a pattern of it), and its method when one is given. */
 const matches = ({ path, method }, request) => (typeof path === 'string' ? request.path.endsWith(path) : path.test(request.path)) && (!method || method === request.method);
 
-/** A server that keeps what it is asked and can be told to fail; `answer(request)` answers `{status, json, headers, text}`. */
+/** A server that keeps what it is asked and can be told to fail; `answer(request)` answers `{status, json, headers, text, bytes}`. */
 async function serve(answer) {
   const requests = [];
   const orders = [];
@@ -99,7 +101,7 @@ async function serve(answer) {
     }
     if (order?.kind === 'drop') return void res.destroy();
     if (res.destroyed) return;
-    const body = reply.json !== undefined ? JSON.stringify(reply.json) : (reply.text ?? '');
+    const body = reply.json !== undefined ? JSON.stringify(reply.json) : (reply.bytes ?? reply.text ?? '');
     res.writeHead(reply.status ?? 200, { 'content-type': reply.json !== undefined ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(body), ...reply.headers });
     res.end(body);
   });
@@ -588,19 +590,230 @@ export async function startFakeGoogle(options = {}) {
   });
 }
 
+// ---- a site that speaks Micropub -------------------------------------------------------------------------------------
+
+/** The end of an address made from a text, as sites make one. */
+const slugFrom = (text) => String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+const listed = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
+
+/** How each kind of server answers, as the source and the documents of those that exist say. */
+const MICROPUB_MODES = {
+  // Only what the specification demands: a post and its address. No file, no way to read a post back or to change one.
+  plain: { created: 201, media: 'none', source: false, update: false, refusedToken: [403, 'forbidden'], scope: [401, 'insufficient_scope'], openConfig: true },
+  // Says nothing of drafts although it keeps them; a draft's address is `?p=12` until someone publishes it.
+  wordpress: { created: 201, media: 'same', source: true, update: true, refusedToken: [401, 'unauthorized'], scope: [403, 'insufficient_scope'], remakesSlug: true },
+  // Writes files into a repository and builds later: `202` for all, and a changed address is an answer of its own.
+  static: { created: 202, media: 'same', source: true, update: true, refusedToken: [401, 'unauthorized'], scope: [403, 'insufficient_scope'], remakesSlug: true, videos: false },
+  // Everything docs/integrating/blog-endpoint.md describes.
+  full: { created: 201, media: 'same', source: true, update: true, refusedToken: [403, 'forbidden'], scope: [401, 'insufficient_scope'], idempotency: true, preview: true },
+};
+
 /**
- * All three, and the environment that points a daemon at them (WeChat's address is its target's `apiBase` setting).
+ * A site with a Micropub endpoint at `/micropub` and one for files at `/media`. It shows its published posts and all its
+ * files to anyone, as a real one does, and a draft to nobody.
+ * @returns {Promise<import('./fake-send-services.d.mts').FakeMicropub>}
+ */
+export async function startFakeMicropub({ mode = 'full', token = id('blog-token-', 16), media, describe } = {}) {
+  const how = MICROPUB_MODES[mode];
+  const state = { token, scope: true, config: undefined, location: true, relative: false, source: how.source, update: how.update, videos: how.videos ?? true, maxBytes: 20 * 1024 * 1024 };
+  /** Posts by their number, and files by the end of their address. */
+  const posts = new Map();
+  const files = new Map();
+  /** What an `Idempotency-Key` made. */
+  const keys = new Map();
+  let clock = Date.parse('2026-01-01T00:00:00Z');
+  const now = () => new Date((clock += 1000)).toISOString();
+  const no = ([status, error], description) => ({ status, json: { error, error_description: description } });
+  const invalid = (description) => no([400, 'invalid_request'], description);
+
+  const pathOf = (post) => (mode === 'wordpress' ? (post.draft ? `/?p=${post.number}` : `/2026/01/${encodeURIComponent(post.slug)}/`) : `/posts/${encodeURIComponent(post.slug)}`);
+  const addressOf = (post) => `${fake.origin}${pathOf(post)}`;
+  const postAt = (address) => {
+    if (!URL.canParse(address, fake.origin)) return undefined;
+    const url = new URL(address, fake.origin);
+    // The number goes on leading to a post after it is published.
+    const number = mode === 'wordpress' && url.pathname === '/' ? Number(url.searchParams.get('p')) : 0;
+    return [...posts.values()].find((post) => post.number === number || pathOf(post) === url.pathname);
+  };
+  const freeSlug = (wanted, mine) => {
+    const name = slugFrom(wanted) || `post-${posts.size + 1}`;
+    for (let n = 1; ; n++) {
+      const slug = n === 1 ? name : `${name}-${n}`;
+      if (![...posts.values()].some((post) => post !== mine && post.slug === slug)) return slug;
+    }
+  };
+
+  function configAnswer() {
+    const mediaEndpoint = (media ?? how.media) === 'none' ? {} : { 'media-endpoint': `${(elsewhere ?? fake).origin}/media` };
+    const own = {
+      plain: {},
+      wordpress: { 'syndicate-to': [], 'post-types': [{ type: 'article', name: 'Article' }, { type: 'note', name: 'Note' }], q: ['config', 'source', 'category'] },
+      static: { 'post-types': [{ type: 'article', name: 'Article', properties: ['name', 'summary', 'category', 'content', 'featured', 'post-status'] }, { type: 'note', name: 'Note' }], categories: ['news'] },
+      full: {
+        'open-artifacts': {
+          v: 1,
+          label: 'My blog',
+          body: 'markdown',
+          pictures: { types: ['image/png', 'image/jpeg', 'image/webp'], maxBytes: 5 * 1024 * 1024, maxWidth: 2400 },
+          videos: { types: ['video/mp4'], maxBytes: 20 * 1024 * 1024 },
+          titleMax: 120,
+          properties: ['summary', 'category', 'featured', 'mp-slug', 'post-status'],
+          update: 'replace',
+          idempotency: true,
+          fields: [{ name: 'series', label: 'Series', type: 'choice', choices: [{ id: 'notes', label: 'Notes' }, { id: 'guides', label: 'Guides' }] }],
+          ...describe,
+        },
+      },
+    }[mode];
+    return { ...mediaEndpoint, ...own, ...state.config };
+  }
+
+  function sourceAnswer(address) {
+    if (!state.source) return invalid('q: only config is answered.');
+    const post = postAt(address);
+    if (!post) return invalid(`not found: ${address}`);
+    // This one goes on answering what was last sent to it, whatever was written in its editor since.
+    const content = mode === 'wordpress' && post.sent ? post.sent : post.properties.content;
+    return { json: { type: ['h-entry'], properties: { ...post.properties, content, 'post-status': [post.draft ? 'draft' : 'published'], url: [addressOf(post)], published: [post.made], updated: [post.updated] } } };
+  }
+
+  /** What a post keeps of the properties it was sent: the commands to the server are not among them. */
+  const kept = (properties) => Object.fromEntries(Object.entries(properties).filter(([name]) => !name.startsWith('mp-') && name !== 'post-status'));
+  const located = (status, post, more = {}) => ({ status, ...(more.json ? { json: more.json } : {}), headers: state.location ? { location: state.relative ? pathOf(post) : addressOf(post) } : {} });
+
+  function create(request) {
+    const { type, properties } = request.json;
+    if (!listed(type).includes('h-entry') || typeof properties !== 'object' || Object.values(properties).some((value) => !Array.isArray(value))) return invalid('type: h-entry, and properties whose values are lists.');
+    if (!properties.name?.[0] && !properties.content?.[0]) return invalid('name or content is missing.');
+    const key = request.headers['idempotency-key'];
+    const before = how.idempotency && key ? posts.get(keys.get(key)) : undefined;
+    const number = posts.size ? Math.max(...posts.keys()) + 1 : 12;
+    const made = now();
+    const post = before ?? {
+      number,
+      slug: freeSlug(properties['mp-slug']?.[0] ?? properties.name?.[0] ?? ''),
+      draft: mode !== 'plain' && properties['post-status']?.[0] === 'draft',
+      destination: properties['mp-destination']?.[0],
+      properties: kept(properties),
+      made,
+      updated: made,
+      preview: id('', 8),
+    };
+    posts.set(post.number, post);
+    if (key) keys.set(key, post.number);
+    if (mode === 'static') return located(how.created, post, { json: { success: 'create_pending', success_description: `Post will be created at ${addressOf(post)}` } });
+    return located(how.created, post, how.preview && post.draft ? { json: { url: addressOf(post), preview: `${addressOf(post)}?preview=${post.preview}` } } : {});
+  }
+
+  function update(request) {
+    if (!state.update) return invalid('action: posts cannot be changed here.');
+    const { url, replace = {}, delete: gone = [] } = request.json;
+    const post = postAt(url);
+    if (!post) return invalid(`${url} not found`);
+    if ([replace, gone].every((part) => !Object.keys(part).length)) return invalid('replace, add or delete is missing.');
+    if (Object.values(replace).some((value) => !Array.isArray(value))) return invalid('replace: lists only.');
+    const address = addressOf(post);
+    Object.assign(post.properties, kept(replace));
+    for (const name of listed(gone)) delete post.properties[name];
+    if (replace.content) post.sent = replace.content;
+    if (replace['mp-slug']) post.slug = freeSlug(replace['mp-slug'][0], post);
+    else if (replace.name && how.remakesSlug) post.slug = freeSlug(replace.name[0], post);
+    post.updated = now();
+    if (mode === 'wordpress') return { status: 200 };
+    if (mode === 'static') return addressOf(post) === address ? located(200, post, { json: { success: 'update' } }) : located(201, post, { json: { success: 'update_moved' } });
+    return { json: { url: addressOf(post) } };
+  }
+
+  function upload(request) {
+    const file = request.form?.find((part) => part.name === 'file' && part.bytes);
+    if (!file) return invalid('Send multipart/form-data with a part named file.');
+    const kind = kindOf(file.bytes);
+    if (kind === 'unknown' || kind === 'zip') return invalid('This type of file is not taken.');
+    if ((kind === 'mp4' || kind === 'webm') && !state.videos) return no([501, 'not_implemented'], 'No configuration provided for video post type');
+    if (file.bytes.length > state.maxBytes) return no([413, 'invalid_request'], `At most ${state.maxBytes} bytes.`);
+    const name = `${id('', 6)}-${file.filename}`;
+    files.set(name, { name: file.filename, type: file.type, bytes: file.bytes });
+    const base = (elsewhere ?? fake).origin;
+    return { status: how.created, headers: state.location ? { location: state.relative ? `/files/${name}` : `${base}/files/${name}` } : {} };
+  }
+
+  function answer(request) {
+    const { method, path, query } = request;
+    if (path === '/micropub' || path === '/media') {
+      const given = /^Bearer (\S+)$/.exec(request.headers.authorization ?? '')?.[1];
+      const open = how.openConfig && method === 'GET' && query.q === 'config';
+      if (!open && !given) return no([401, 'unauthorized'], 'A token is needed.');
+      if (!open && given !== state.token) return no(how.refusedToken, 'The access token is not known.');
+      if (path === '/media') return method === 'POST' ? (state.scope ? upload(request) : no(how.scope, 'insufficient to upload media')) : invalid('POST only.');
+      if (method === 'GET') return query.q === 'config' ? { json: configAnswer() } : query.q === 'source' ? sourceAnswer(query.url) : invalid('q is not known.');
+      if (!state.scope) return no(how.scope, 'insufficient to create posts');
+      if (!request.json) return invalid('JSON only.');
+      return request.json.action === undefined ? create(request) : request.json.action === 'update' ? update(request) : invalid('action is not known.');
+    }
+    const file = path.startsWith('/files/') ? files.get(decodeURIComponent(path.slice('/files/'.length))) : undefined;
+    if (file) return { bytes: file.bytes, headers: { 'content-type': file.type } };
+    const post = postAt(`${path}?${new URLSearchParams(query)}`);
+    if (!post || (post.draft && query.preview !== post.preview)) return { status: 404, text: '<h1>Not found</h1>', headers: { 'content-type': 'text/html' } };
+    return { text: `<!doctype html><title>${post.properties.name?.[0] ?? ''}</title>${post.properties.content?.[0]?.html ?? post.properties.content?.[0] ?? ''}`, headers: { 'content-type': 'text/html; charset=utf-8' } };
+  }
+
+  const fake = await serve(answer);
+  const elsewhere = media === 'other' ? await serve(answer) : undefined;
+  const must = (address) => {
+    const post = postAt(address);
+    if (!post) throw new Error(`no post at ${address}`);
+    return post;
+  };
+  const tokens = [token];
+  return Object.assign(fake, {
+    mode,
+    token,
+    endpoint: `${fake.origin}/micropub`,
+    posts,
+    files,
+    state,
+    /** The server its files go to: itself, unless `media` is 'other'. */
+    media: elsewhere ?? fake,
+    postAt,
+    addressOf,
+    /** A person writes in the site's editor. */
+    changePost(address, properties) {
+      const post = must(address);
+      Object.assign(post.properties, properties);
+      post.updated = now();
+    },
+    /** A person publishes a draft: its text stays, its address may not. */
+    publishPost(address) {
+      const post = must(address);
+      post.draft = false;
+      post.updated = now();
+      return addressOf(post);
+    },
+    removePost: (address) => posts.delete(must(address).number),
+    tokens: () => [...tokens],
+    expireTokens() {
+      state.token = id('blog-token-', 16);
+      tokens.push(state.token);
+    },
+    close: ((close) => async () => void (await Promise.all([close(), elsewhere?.close()])))(fake.close.bind(fake)),
+  });
+}
+
+/**
+ * All of them, and the environment that points a daemon at Feishu and Google (WeChat's address is its target's `apiBase`
+ * setting, the site's its `endpoint`).
  * @returns {Promise<import('./fake-send-services.d.mts').FakeSendServices>}
  */
 export async function startFakeSendServices(options = {}) {
-  const [wechat, feishu, google] = await Promise.all([startFakeWechat(options.wechat), startFakeFeishu(options.feishu), startFakeGoogle(options.google)]);
+  const [wechat, feishu, google, micropub] = await Promise.all([startFakeWechat(options.wechat), startFakeFeishu(options.feishu), startFakeGoogle(options.google), startFakeMicropub(options.micropub)]);
   return {
     wechat,
     feishu,
     google,
+    micropub,
     env: { OPEN_ARTIFACTS_SEND_FEISHU_URL: feishu.origin, OPEN_ARTIFACTS_SEND_GOOGLE_URL: google.origin },
     async close() {
-      await Promise.all([wechat.close(), feishu.close(), google.close()]);
+      await Promise.all([wechat.close(), feishu.close(), google.close(), micropub.close()]);
     },
   };
 }

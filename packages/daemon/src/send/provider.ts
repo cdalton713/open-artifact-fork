@@ -11,7 +11,23 @@
  * - Every request takes `ctx.signal`, follows no redirect with a secret in it, and reads a bounded answer.
  * - Nothing it throws or logs carries a secret, a token or an address with one in its query.
  */
-import type { SendArticle, SendArticlePicture, SendError, SendErrorCode, SendFormat, SendNote, SendProviderInfo, SendRecord, SendResult, SendStep } from '@openartifactsai/protocol';
+import type {
+  SendArticle,
+  SendArticlePicture,
+  SendArticleVideo,
+  SendCheckStep,
+  SendCommandDescription,
+  SendDrafts,
+  SendError,
+  SendErrorCode,
+  SendFormat,
+  SendNote,
+  SendProviderInfo,
+  SendRecord,
+  SendResult,
+  SendSiteFacts,
+  SendStep,
+} from '@openartifactsai/protocol';
 
 /** A send that failed, in the protocol's codes. `log` is for the daemon's log only. */
 export class SendFailure extends Error {
@@ -47,13 +63,18 @@ export interface SendJob {
   format: SendFormat;
   /** The converted file; for `article`, `article.json`. */
   file: { path: string; mime: string; bytes: number; name: string };
-  /** For `article`: what `article.json` holds, and its pictures with their paths. */
-  article?: Omit<SendArticle, 'pictures'> & { pictures: (SendArticlePicture & { path: string })[] };
+  /** For `article`: what `article.json` holds, and its pictures and videos with their paths. */
+  article?: Omit<SendArticle, 'pictures' | 'videos'> & { pictures: (SendArticlePicture & { path: string })[]; videos?: (SendArticleVideo & { path: string })[] };
   /** Texts and switches; a picture field is in {@link pictures}. */
   fields: Record<string, string | boolean>;
   pictures: Record<string, SendPictureFile>;
   /** What an earlier send made, when this one is to replace it. */
   previous?: SendRecord['remote'];
+  /**
+   * With {@link previous}: the title and the fields it was sent with, as a form can fill them in again. A picture that
+   * was a file or an upload of the form is not among them, nor is a summary that was the document's first words.
+   */
+  last?: Pick<SendRecord, 'title' | 'fields'>;
   /** Replace it even though it was changed there since. */
   force: boolean;
 }
@@ -73,6 +94,8 @@ export interface SendContext {
   settings: Record<string, string>;
   /** Its secrets, read from the environment where they name a variable. */
   secrets: Record<string, string>;
+  /** The other host the target's files may go to, with the token (`mediaHost` in `send.json`). */
+  mediaHost?: string;
   signal: AbortSignal;
   progress(step: SendStep, done?: number, total?: number): void;
   log(line: string): void;
@@ -103,14 +126,39 @@ export interface SendSignIn {
   revoke?(input: { settings: Record<string, string>; secrets: Record<string, string>; tokens: SendTokens; signal: AbortSignal }): Promise<void>;
 }
 
+/** What one target takes, where not every target of a service takes the same (a program, a site). */
+export interface SendDescription extends SendCommandDescription {
+  /** For a site: whether it keeps drafts. */
+  drafts?: SendDrafts;
+}
+
+/** What {@link SendProvider.examine} tells while it goes on, so that a check that is cut short has said what it saw. */
+export interface SendExamination {
+  /** The person let it go on where a post may be public at once. */
+  publish: boolean;
+  found(step: SendCheckStep): void;
+  /** The address of the post it made, which stays there. */
+  left(url: string): void;
+}
+
 export interface SendProvider {
   info: SendProviderInfo;
+  /** What a target is called while it has not said so itself (a site's host); without it, the service's name. */
+  called?(settings: Record<string, string>): string | undefined;
+  /**
+   * What this one target takes; each part it answers stands in place of {@link info}'s. Asked for a list and before a
+   * send, kept for a while, and asked again by a test. Throws when the target does not say: it is then listed with
+   * what `info` says, and a send finds out what is wrong.
+   */
+  describe?(ctx: SendContext): Promise<SendDescription>;
   /** What is wrong with the settings beyond what the protocol checks (an address that is not https); throws `invalid_request`. */
   checkSettings?(settings: Record<string, string>): void;
-  /** What is wrong with the job; throws. No network. */
-  check?(job: SendJob): void;
-  /** Whether the target works, leaving nothing behind; throws. */
-  test(ctx: SendContext): Promise<void>;
+  /** What is wrong with the job; throws. No network: `description` is what {@link describe} answered last, if it did. */
+  check?(job: SendJob, description?: SendDescription): void;
+  /** Whether the target works, leaving nothing behind; throws. A site answers what it says of itself. */
+  test(ctx: SendContext): Promise<SendSiteFacts | void>;
+  /** Tries everything a send may use, for someone who builds the other side. It leaves a post there. */
+  examine?(ctx: SendContext, examination: SendExamination): Promise<void>;
   deliver(job: SendJob, ctx: SendContext): Promise<SendOutcome>;
   signIn?: SendSignIn;
 }

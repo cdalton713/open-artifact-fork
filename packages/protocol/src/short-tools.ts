@@ -28,7 +28,7 @@ interface ShortTexts {
 const SHORT_TEXTS: Partial<Record<ToolName, ShortTexts>> = {
   Artifact: {
     description: [
-      'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export.{{#docs}} To send a doc to WeChat drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs: read {url} first, for its send_targets; then call {url, name: "send", args: {}}.{{/}} Each argument says which actions take it. Actions:',
+      'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export.{{#docs}} To send a doc to WeChat drafts (微信公众号草稿箱), Feishu (飞书), Google Docs or a blog: read {url} first, for its send_targets; then call {url, name: "send", args: {}}.{{/}} Each argument says which actions take it. Actions:',
       '- quickstart {intent, type?}: first for a new artifact; answers the create call and the steps, or a catalog to choose a type from',
       '- publish {type_url, title} creates; {url, files} writes files, only when you have no file tools of your own',
       '- list, read, history: find artifacts, read files, see versions',

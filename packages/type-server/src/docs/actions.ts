@@ -66,13 +66,16 @@ export const DOC_ACTIONS = [
     schema: {
       type: 'object',
       properties: {
-        format: { type: 'string', enum: ['markdown', 'docx', 'pdf', 'html', 'text', 'article'], description: 'article is for programs: HTML with inline styles, in a folder with its pictures.' },
+        format: { type: 'string', enum: ['markdown', 'docx', 'pdf', 'html', 'text', 'article'], description: 'article is for programs: HTML with inline styles, or in tags alone, in a folder with its pictures.' },
         tab: { type: 'string', description: 'One tab (its id or name); default every tab.' },
         paper: { type: 'string', enum: ['a4', 'letter'] },
         out: { type: 'string', description: 'Absolute path of the file (for article, of a folder); default <artifact>/exports/<name>. Markdown without out is answered inline.' },
         title: { type: 'string', description: "For article: its title, when not the doc's." },
         links: { type: 'string', enum: ['notes', 'keep'], description: 'For article: links as a numbered list at the end, or kept.' },
         pictures: { type: 'object', description: 'For article: what its pictures must be: {types, maxBytes?, maxWidth?}.' },
+        look: { type: 'string', enum: ['styled', 'plain'], description: 'For article: plain is tags without styles, for a site with a look of its own; default styled.' },
+        markdown: { type: 'boolean', description: 'For article: also the text as Markdown.' },
+        videos: { type: 'object', description: 'For article: the uploaded videos that go along as files: {types, maxBytes?}. Without it none does.' },
         facts: { type: 'boolean', description: 'Answer {facts: {title, digest, tabs, only?, pictures}} and write nothing.' },
       },
     },
@@ -259,8 +262,8 @@ async function articleAction(args: Json, { root, owner, host, workspace, hosted 
     }
     const wanted = path.resolve(given('out') ?? path.join(root, EXPORTS_DIR, 'article'));
     const out = workspace?.resolve(wanted) ?? wanted;
-    const { title, digest, language, characters, pictures, notes } = await exportArticle(store, owner, { ...options, tab, title: given('title') }, out, { allowBrowser: !hosted, workspace });
-    return { status: 200, body: { ok: true, out, format: 'article', title, digest, language, characters, pictures, ...(notes.length ? { notes } : {}) } };
+    const { title, digest, language, characters, pictures, videos, notes } = await exportArticle(store, owner, { ...options, tab, title: given('title') }, out, { allowBrowser: !hosted, workspace });
+    return { status: 200, body: { ok: true, out, format: 'article', title, digest, language, characters, pictures, ...(videos ? { videos } : {}), ...(notes.length ? { notes } : {}) } };
   } catch (error) {
     if (error instanceof ExportRefusal) return refused(error.status, error.code, error.message);
     return refusalOf(error);

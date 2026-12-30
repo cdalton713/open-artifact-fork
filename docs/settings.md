@@ -319,7 +319,7 @@ open **Configurações** and choose a section such as **Compartilhamento** (Shar
 | --- | --- |
 | **Sharing** | The sites artifacts are shared to (this network, the official site, the ones you added): adding a site, signing in, the default site, automatic sharing, turning a site off, removing one ([Sites](sharing.md#sites)). In Open Artifacts Desktop a site's **…** menu also has **Open site**: a site with live sharing opens in a Desktop tab, another opens its page in your browser ([Sites in Desktop](sharing.md#sites-in-desktop)). |
 | **Models** | Your model sources: add, edit, test, make one the default, remove, and where your keys are kept. The model and effort of each agent app's command line ([below](#models-permissions-and-connectors)). Under **Media**, who makes speech, transcripts, pictures, music, sound effects and video for artifacts ([Media](#media-sound-pictures-and-video)). |
-| **Send targets** | The places a doc can be sent to, such as a WeChat Official Account, Feishu, Google Docs or a program of yours: add, edit, test, sign in, remove ([below](#send-targets)). |
+| **Send targets** | The places a doc can be sent to, such as a WeChat Official Account, Feishu, Google Docs, your blog or a program of yours: add, edit, test, sign in, remove ([below](#send-targets)). |
 | **Access & limits** | [Agent permissions](#agent-permissions) and [Remote access](#open-your-library-over-https) for the local library, then, under **Model use by pages**, **Always allow** and the source it uses, the types you allowed as a whole (each can be taken back), the calls per artifact per hour, the calls per source per day with today's count, the output tokens per answer, and the media limits by the hour and by the day. |
 | **Usage** | Text model calls, tokens and media use for each artifact today, this month and in all. Sorting by **Calls** includes both text and media. **Export JSON** and **Export CSV** keep the counts separate. |
 | **Types** | Template attribution switch (**Include Open Artifacts template attribution**, remembered for all templates), where types are found, **Install type**, **New type**, turning a type on or off, updating or uninstalling an installed type, trusting a project's types ([Your own types](custom-types.md)). The types on the sites you connected are in **Templates**, which this section links to. |
@@ -800,17 +800,19 @@ operator can turn your keys off or limit the addresses ([hosting](hosting.md#pag
 ### Send targets
 
 A **send target** is a place a doc goes to from its page: the drafts of a WeChat Official Account, Feishu or Lark, Google
-Docs, or a program of your own. [Sending a doc](send.md) has the steps for each service. You set them up in **Settings →
-Send targets**, or in a terminal:
+Docs, a blog or website, or a program of your own. [Sending a doc](send.md) has the steps for each service. You set them up
+in **Settings → Send targets**, or in a terminal:
 
 ```bash
 open-artifacts send targets                              # what is set up; --json for a program
 open-artifacts send targets add mp --provider wechat --set appId=wx… --secret-env WECHAT_APP_SECRET
 open-artifacts send targets add fs --provider feishu --set region=lark --set appId=cli_… --secret-stdin
-open-artifacts send targets add blog --set folder=/Users/me/posts -- node ~/bin/to-blog.mjs
+open-artifacts send targets add my-blog --provider micropub --set endpoint=https://example.com/micropub --secret-env BLOG_TOKEN
+open-artifacts send targets add posts --set folder=/Users/me/posts -- node ~/bin/to-blog.mjs
 open-artifacts send targets set mp --label "Our account" # changes one; what you leave out stays
 open-artifacts send targets set fs --agent-may-send on   # agents may send there when you ask them to; off takes it back
 open-artifacts send targets test mp
+open-artifacts send targets check my-blog                # a blog or website only: tries everything, and leaves a test post there
 open-artifacts send targets signin fs                    # opens the service's page in your browser
 open-artifacts send targets remove mp
 ```
@@ -825,13 +827,18 @@ there on request at any [access level](#agent-permissions). Changing accounts or
 WeChat has no such switch. Agents can always save drafts there, and only you can publish them
 ([Ask your agent to send it](send.md#ask-your-agent-to-send-it)).
 
-`--set` takes `appId` and `apiBase` for `wechat`, `region`, `appId` and `folder` for `feishu`, `clientId` for `google`, and any
-name for a program of your own ([Writing a program to send docs with](integrating/send-program.md)). A program can get a
-secret too, and `--format` chooses the file it is given.
+`--set` takes `appId` and `apiBase` for `wechat`, `region`, `appId` and `folder` for `feishu`, `clientId` for `google`,
+`endpoint` for `micropub` (a blog or website, whose secret is its token), and any name for a program of your own ([Writing a
+program to send docs with](integrating/send-program.md)). A program can get a secret too, and `--format` chooses the file it
+is given.
+
+`check` is for whoever builds a site's endpoint. It uploads files, makes a post, reads and updates it, and prints one line a
+step ([Try it](integrating/blog-endpoint.md#try-it)). The post stays on the site. When the site does not say that it keeps
+drafts, the post may be public, so `check` stops unless you add `--publish`.
 
 | File (in `~/.agents/open-artifacts/`, or `$OPEN_ARTIFACTS_HOME`) | Holds |
 | --- | --- |
-| `send.json` | The targets, what stands for their keys in [the key store](#where-your-keys-are-kept) (or the keys), and whether agents may send there (`agentMaySend`). Mode `0600`. No page, agent or list ever gets a key: they show its last four characters |
+| `send.json` | The targets, what stands for their keys in [the key store](#where-your-keys-are-kept) (or the keys), whether agents may send there (`agentMaySend`), and for a site the other host that its last test found files go to (`mediaHost`). Mode `0600`. No page, agent or list ever gets a key: they show its last four characters |
 | `send-tokens.json` | The sign-ins at Feishu and Google. Mode `0600`. **Sign out** and removing the target delete them |
 | `send/<artifact id>.json` | What was sent where: the title, what you filled in, and the document's id at the service, so that the next send can update it. Kept while the artifact is in the trash |
 

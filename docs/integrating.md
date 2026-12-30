@@ -599,7 +599,8 @@ and the Shell still take the older names, and send them to a peer that speaks on
 | Answering pages' model calls with your app's model | [integrating/sampling.md](integrating/sampling.md) |
 | A program of your own that makes speech, transcripts, pictures, music, sound effects or video for artifacts (a media source) | [integrating/media.md](integrating/media.md) |
 | One tool of an MCP server as a media source, with a mapping | [integrating/media.md#a-tool-of-a-connector](integrating/media.md#a-tool-of-a-connector) |
-| A program of your own that a doc can be sent to: a blog, a wiki, a mailing service (a send target) | [integrating/send-program.md](integrating/send-program.md) |
+| A program of your own that a doc can be sent to: a wiki, a mailing service, a folder of posts (a send target) | [integrating/send-program.md](integrating/send-program.md) |
+| An endpoint on your blog or website that takes docs as posts, with their pictures and videos (Micropub) | [integrating/blog-endpoint.md](integrating/blog-endpoint.md) |
 | Making speech, transcripts, pictures, music, sound effects or video for artifacts with your app's own models | [integrating/media-adapter.md](integrating/media-adapter.md) |
 | Lending your app's MCP servers to pages | [integrating/connectors.md](integrating/connectors.md) |
 | Adapters not written in JavaScript | [integrating/non-node.md](integrating/non-node.md) |

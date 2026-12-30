@@ -1,6 +1,6 @@
 /**
- * `open-artifacts send …`: an artifact to another service (the drafts of a WeChat Official Account, Feishu, Google Docs)
- * or a program of the person's, from the command line, the same as the Export page of its Share panel and Settings →
+ * `open-artifacts send …`: an artifact to another service (the drafts of a WeChat Official Account, Feishu, Google Docs, a
+ * blog or website) or a program of the person's, from the command line, the same as the Export page of its Share panel and Settings →
  * Send targets on the home page.
  *
  *   send <artifact> [--json]                                 where it can go, what each place asks for, what was sent last
@@ -13,6 +13,8 @@
  *   send targets set <name> [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L]   changes one
  *   send targets add | set <name> … --agent-may-send on|off   whether agents may send there when the person asks them to
  *   send targets test | signin | signout | remove <name>
+ *   send targets check <name> [--publish] [--yes] [--json]   tries a blog's or website's endpoint, for whoever builds it: asks
+ *                                                            first, since a post stays there, and ends with 1 when something is wrong
  *
  * Setting a target up and letting agents send there are the person's: inside an agent's session they are refused
  * (`agent-session.ts`), and the daemon refuses them too. So is a send there, unless it only makes a draft, or the person
@@ -23,16 +25,20 @@
 import { resolve } from 'node:path';
 import {
   isSendFormat,
+  OpenArtifactsError,
   SEND_FORMATS,
   SEND_LIBRARY_ROUTES,
   SEND_PROVIDERS,
   sendProviderOf,
+  type SendCheckResult,
+  type SendDrafts,
   type SendError,
   type SendFactsResponse,
   type SendListResponse,
   type SendRequest,
   type SendRun,
   type SendSignInResponse,
+  type SendSiteFacts,
   type SendStep,
   type SendTargetConfig,
   type SendTargetView,
@@ -52,6 +58,9 @@ export interface SendCommandIo {
   personOnly(act: PersonAct, command: string): void;
   /** A Library API call; `body` undefined is a read. Its failure is thrown. */
   call<T>(name: string, body?: unknown, query?: Record<string, string | undefined>): Promise<T>;
+  /** There is a terminal to {@link ask} at. */
+  interactive?: boolean;
+  ask?(question: string): Promise<string>;
   /** Reads all of standard input. */
   stdin(): Promise<string>;
   /** Opens an address in the computer's browser; false when it cannot. */
@@ -67,20 +76,23 @@ const S = SEND_LIBRARY_ROUTES;
 
 export const SEND_USAGE = `open-artifacts send <artifact> [--json]               where an artifact can be sent, and what each place asks for
 open-artifacts send <artifact> --to <target> [--tab T] [--title T] [--field name=value]… [--new | --update] [--force] [--json]
-                                                      sends it to WeChat drafts, Feishu, Google Docs or your own program
+                                                      sends it to WeChat drafts, Feishu, Google Docs, a blog or your own program
 open-artifacts send targets [list] [--json]           the places you set up
 open-artifacts send targets add <name> --provider ${SEND_PROVIDERS.map((p) => p.id).join('|')} [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L]
 open-artifacts send targets add <name> [--format F] [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L] -- <program> [args…]
                                                       a program of your own
 open-artifacts send targets set <name> [--set name=value]… [--secret-env NAME | --secret-stdin] [--label L] [--agent-may-send on|off]
                                                       --agent-may-send: whether agents may send there when you ask them to
-open-artifacts send targets test | signin | signout | remove <name>`;
+open-artifacts send targets test | signin | signout | remove <name>
+open-artifacts send targets check <name> [--publish] [--yes] [--json]
+                                                      tries the endpoint of a blog or website, and leaves a test post there
+                                                      (--publish: go on where that post may be public)`;
 
 const STEPS: Record<SendStep, string> = {
   convert: 'Converting the document',
   check: 'Checking it',
   connect: 'Connecting',
-  pictures: 'Uploading pictures',
+  pictures: 'Uploading files',
   upload: 'Uploading',
   create: 'Writing it there',
   wait: 'Waiting for the service',
@@ -131,6 +143,13 @@ function secretWords(target: SendTargetView): string {
   return views.map((view) => (view.env ? `key from $${view.env.name}${view.env.set ? '' : ' (not set)'}` : `key ${view.hint ? `…${view.hint}` : 'kept'}`)).join(', ');
 }
 
+/** Whether a site keeps a draft from readers, as a sentence. */
+const DRAFTS: Record<SendDrafts, string> = {
+  yes: 'It keeps drafts.',
+  no: 'It keeps no drafts: a post is public as soon as it is sent.',
+  unknown: 'It does not say whether it keeps drafts: a post may be public at once.',
+};
+
 /** The targets as lines. */
 export function sendTargetsText(list: SendListResponse): string {
   if (!list.targets.length) {
@@ -142,6 +161,7 @@ export function sendTargetsText(list: SendListResponse): string {
       const settings = Object.entries(target.settings).map(([name, value]) => `${name} ${value}`);
       const lines = [`${target.name}: ${[target.label, ...(what === target.label ? [] : [what]), ...settings, secretWords(target)].join(', ')}${target.ready ? '' : ` (not ready: ${target.problem ?? 'something is missing'})`}`];
       if (target.signIn) lines.push(`  ${target.signIn.state === 'in' ? `Signed in${target.signIn.account ? ` as ${target.signIn.account}` : ''}` : target.signIn.state === 'expired' ? 'The sign-in has ended' : 'Not signed in'}. Callback address: ${target.signIn.callback}`);
+      if (target.drafts) lines.push(`  ${DRAFTS[target.drafts]}`);
       const agents = agentWords(target);
       if (agents) lines.push(`  ${agents}`);
       return lines.join('\n');
@@ -165,8 +185,9 @@ export function sendFactsText({ facts, targets, last }: SendFactsResponse): stri
   if (!targets.length) lines.push('There is no place it can go yet: open-artifacts send targets add …');
   for (const target of targets) {
     lines.push(`${target.name}: ${target.label}${target.ready ? '' : ` (not ready: ${target.problem ?? 'something is missing'})`}`);
+    if (target.drafts) lines.push(`  ${DRAFTS[target.drafts]}`);
     for (const field of target.fields) {
-      const how = [field.type === 'switch' ? 'true or false' : field.type === 'choice' ? (field.choices ?? []).map((c) => c.id).join(' | ') : field.type === 'picture' ? 'a picture file' : 'text', ...(field.default ? ['true unless you say false'] : []), ...(field.required ? ['needed'] : []), ...(field.maxLength ? [`up to ${field.maxLength} characters`] : [])];
+      const how = [field.type === 'switch' ? 'true or false' : field.type === 'choice' ? (field.choices ?? []).map((c) => c.id).join(' | ') : field.type === 'picture' ? 'a picture file' : 'text', ...(field.default ? ['true unless you say false'] : []), ...(field.required ? ['needed'] : []), ...(field.newOnly ? ['for a new one only'] : []), ...(field.maxLength ? [`up to ${field.maxLength} characters`] : [])];
       lines.push(`  --field ${field.name}=…  ${field.label} (${how.join(', ')})`);
     }
     const sent = Object.hasOwn(last, target.name) ? last[target.name] : undefined;
@@ -181,6 +202,13 @@ function progressText(run: SendRun): string {
 }
 
 const STATES = { draft: 'It is in the drafts of', created: 'Made a new one at', updated: 'Replaced the last one at' } as const;
+
+/** What a send made, as a sentence. A site has posts where a service has a place for drafts. */
+function madeText({ label, result }: SendRun, drafts: SendDrafts | undefined): string {
+  if (drafts && result!.state === 'created') return `Published at ${label}.`;
+  if (drafts && result!.state === 'draft') return drafts === 'unknown' ? `Sent as a draft to ${label}, which does not say whether it keeps drafts: open it and see whether it is public.` : `It is a draft at ${label}.`;
+  return `${STATES[result!.state]} ${label}.`;
+}
 
 /** `send <artifact> --to <target> …` */
 async function sendOne(artifact: string, io: SendCommandIo): Promise<void> {
@@ -244,7 +272,7 @@ async function sendOne(artifact: string, io: SendCommandIo): Promise<void> {
   if (run.state !== 'done') process.exitCode = 1;
   if (json) return io.out(run);
   if (!run.result) return io.out(run.error ? errorLines(run.error) : 'It was not sent.');
-  io.out([`${STATES[run.result.state]} ${run.label}.${run.result.url ? ` ${run.result.url}` : ''}`, ...run.result.notes.map((note) => `  ${sendNoteText(note)}`)].join('\n'));
+  io.out([`${madeText(run, target?.drafts)}${run.result.url ? ` ${run.result.url}` : ''}`, ...run.result.notes.map((note) => `  ${sendNoteText(note)}`)].join('\n'));
 }
 
 /** `--secret-env` or `--secret-stdin`, as the target keeps it. */
@@ -266,7 +294,7 @@ async function secretOf(io: SendCommandIo): Promise<string | undefined> {
 async function saveTarget(io: SendCommandIo, name: string, add: boolean): Promise<void> {
   const dash = io.args.indexOf('--');
   const program = dash >= 0 ? io.args.splice(dash).slice(1) : [];
-  if (io.args.some((arg) => /^--(secret|key|app-?secret|client-?secret)(=|$)/i.test(arg))) io.fail('A secret is never an argument, where other programs can see it: --secret-env NAME, or --secret-stdin.');
+  if (io.args.some((arg) => /^--(secret|key|token|app-?secret|client-?secret)(=|$)/i.test(arg))) io.fail('A secret is never an argument, where other programs can see it: --secret-env NAME, or --secret-stdin.');
   const agent = take(io, 'agent-may-send');
   if (agent !== undefined && agent !== 'on' && agent !== 'off') io.fail('--agent-may-send: on or off.');
   const letAgents = (): Promise<SendListResponse> => io.call<SendListResponse>(S.sendAgent, { name, allowed: agent === 'on' });
@@ -304,6 +332,60 @@ async function saveTarget(io: SendCommandIo, name: string, add: boolean): Promis
   io.out(sendTargetsText(list));
   const now = list.targets.find((one) => one.name === name);
   if (now?.signIn && now.signIn.state !== 'in') io.say(`Next: open-artifacts send targets signin ${name}${service === 'feishu' ? ', once the callback address above is registered with your app' : ''}.`);
+  // A site may take files at another host, which only a test shows and confirms.
+  if (now?.drafts && now.ready) io.say(`Next: open-artifacts send targets test ${name}`);
+}
+
+/** What a test of a site found, as lines. That it can post is not among them: a site may answer this to anyone. */
+function siteText(name: string, { label, drafts, mediaHost }: SendSiteFacts): string {
+  return [
+    `${name} can be reached${label ? `, and calls itself ${label}` : ''}. Whether the token may post shows when you send something.`,
+    `  ${mediaHost ? `Pictures and files go to ${mediaHost}, and the token with them.` : 'It takes no files, so a doc with pictures cannot go there.'}`,
+    `  ${DRAFTS[drafts]}`,
+  ].join('\n');
+}
+
+const MARKS = { pass: '✓', unsupported: '–', fail: '✗' } as const;
+
+/** What a check of a site found: a line for each thing it tried, and the post it left. */
+export function sendCheckText({ ok, steps, url, error }: SendCheckResult): string {
+  const failed = steps.filter((step) => step.state === 'fail').length;
+  return [
+    ...steps.map((step) => `${MARKS[step.state]} ${step.id.padEnd(8)} ${step.detail}`),
+    ...(error ? [errorLines(error)] : [ok ? 'Nothing is wrong.' : `${failed} ${failed === 1 ? 'thing is' : 'things are'} wrong.`]),
+    ...(url ? [`The test post stays there until you delete it: ${url}`] : []),
+  ].join('\n');
+}
+
+/** `send targets check <name>`: tries everything a send may use at a site. It leaves a post there, so it asks first. */
+async function checkTarget(io: SendCommandIo, name: string): Promise<void> {
+  const json = has(io.args, 'json');
+  const publish = has(io.args, 'publish');
+  const yes = has(io.args, 'yes');
+  nothingLeft(io);
+  const command = `open-artifacts send targets check ${name}${publish ? ' --publish' : ''}`;
+  const target = (await io.call<SendListResponse>(S.sendList)).targets.find((one) => one.name === name);
+  if (target && !target.drafts) io.fail(`Only a blog or website can be checked. For ${name}: open-artifacts send targets test ${name}`);
+  // What the site says now, so that the question can tell what will happen there.
+  const { site, error } = await io.call<SendTestResult>(S.sendTest, { name });
+  if (!site) io.fail(error ? errorLines(error) : `${name} is no blog or website.`);
+  if (site.drafts !== 'yes' && !publish) {
+    throw new OpenArtifactsError('invalid_argument', `Nothing was checked. ${DRAFTS[site.drafts]} The check makes a post, which anyone could then read until you delete it.`, { fix: `To go on all the same: ${command} --publish` });
+  }
+  if (!yes) {
+    const question = [
+      `This tries what a send uses at ${site.label ?? target!.label}: it uploads a small picture and a small video${site.mediaHost ? ` to ${site.mediaHost}` : ''}, and makes a post whose title says that it is a test.`,
+      site.drafts === 'yes' ? 'The post is a draft. It stays there until you delete it.' : `${DRAFTS[site.drafts]} The post stays there until you delete it.`,
+    ].join('\n');
+    if (!io.interactive || !io.ask) throw new OpenArtifactsError('invalid_argument', `Nothing was checked: there is no terminal to ask at.\n${question}`, { fix: `Read the above, then run ${command} --yes.` });
+    io.say(question);
+    const answer = (await io.ask('Check it? [y/N] ')).trim().toLowerCase();
+    if (answer !== 'y' && answer !== 'yes') return io.out('Nothing was checked.');
+  }
+  io.say('Checking. This can take two minutes…');
+  const result = await io.call<SendCheckResult>(S.sendCheck, { name, ...(publish ? { publish } : {}) });
+  if (!result.ok) process.exitCode = 1;
+  io.out(json ? result : sendCheckText(result));
 }
 
 /** `send targets signin <name>`: opens the service's page, and waits for the person to come back from it. */
@@ -334,15 +416,16 @@ async function targetsCommand(io: SendCommandIo): Promise<void> {
   const name = io.args[0]?.startsWith('--') ? undefined : io.args.shift();
   // Its other arguments stay out of the refusal: one of them may be a secret that does not belong there.
   io.personOnly('send-targets', `open-artifacts send targets ${sub}${name ? ` ${name}` : ''}`);
-  if (!['add', 'set', 'test', 'signin', 'signout', 'remove'].includes(sub)) io.fail(`send targets ${sub}: not a command.\n${SEND_USAGE}`);
+  if (!['add', 'set', 'test', 'check', 'signin', 'signout', 'remove'].includes(sub)) io.fail(`send targets ${sub}: not a command.\n${SEND_USAGE}`);
   if (!name) io.fail(`send targets ${sub} <name>`);
   if (sub === 'add' || sub === 'set') return saveTarget(io, name, sub === 'add');
+  if (sub === 'check') return checkTarget(io, name);
   nothingLeft(io);
   if (sub === 'signin') return signIn(io, name);
   if (sub === 'test') {
     const result = await io.call<SendTestResult>(S.sendTest, { name });
     if (!result.ok) process.exitCode = 1;
-    return io.out(result.ok ? 'It works.' : errorLines(result.error!));
+    return io.out(!result.ok ? errorLines(result.error!) : result.site ? siteText(name, result.site) : 'It works.');
   }
   io.out(sendTargetsText(await io.call<SendListResponse>(sub === 'signout' ? S.sendSignOut : S.sendRemove, { name })));
 }

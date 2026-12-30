@@ -420,7 +420,8 @@ daemon 通过 profile 认识每个 harness：标题、Agent 名字、层级、�
 | 用你应用的模型替页面调用模型 | [integrating/sampling.zh-CN.md](integrating/sampling.zh-CN.md) |
 | 自己写程序为作品生成语音、转写、图片、配乐、音效或视频（媒体来源） | [integrating/media.zh-CN.md](integrating/media.zh-CN.md) |
 | 用一份对应方式把 MCP 服务器的一个工具当作媒体来源 | [integrating/media.zh-CN.md#连接器里的工具](integrating/media.zh-CN.md#连接器里的工具) |
-| 自己写程序接收发送的文档：博客、wiki、邮件服务（发送目标） | [integrating/send-program.zh-CN.md](integrating/send-program.zh-CN.md) |
+| 自己写程序接收发送的文档：wiki、邮件服务、放文章的文件夹（发送目标） | [integrating/send-program.zh-CN.md](integrating/send-program.zh-CN.md) |
+| 给自己的博客或网站加一个接口，接收文档连同图片和视频（Micropub） | [integrating/blog-endpoint.zh-CN.md](integrating/blog-endpoint.zh-CN.md) |
 | 用你应用自己的模型为作品生成语音、转写、图片、配乐、音效或视频 | [integrating/media-adapter.zh-CN.md](integrating/media-adapter.zh-CN.md) |
 | 把你应用的 MCP 服务器借给页面 | [integrating/connectors.zh-CN.md](integrating/connectors.zh-CN.md) |
 | 不用 JavaScript 写的适配器 | [integrating/non-node.zh-CN.md](integrating/non-node.zh-CN.md) |

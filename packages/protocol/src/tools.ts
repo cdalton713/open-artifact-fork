@@ -551,7 +551,7 @@ const ARTIFACT_SCHEMA: ToolInputSchema = {
     args: {
       type: 'object',
       additionalProperties: true,
-      description: "call: the action's arguments. upload: {file: absolute path, name?, group?}. media: {} says who makes speech, transcripts, pictures, music, sound effects and video here; {kind, ..., upload?} makes them into the artifact's uploads (upload: more arguments for its upload, such as {group}).{{#docs}} send: {} says where the person set up to send the doc (WeChat drafts, Feishu, Google Docs, ...) and what each place takes; {to, title?, fields?: {cover, author, comments, ...}, ...} sends it.{{/}}",
+      description: "call: the action's arguments. upload: {file: absolute path, name?, group?}. media: {} says who makes speech, transcripts, pictures, music, sound effects and video here; {kind, ..., upload?} makes them into the artifact's uploads (upload: more arguments for its upload, such as {group}).{{#docs}} send: {} says where the person set up to send the doc (WeChat drafts, Feishu, Google Docs, a blog, ...) and what each place takes; {to, title?, fields?: {cover, author, comments, ...}, ...} sends it.{{/}}",
     },
     panel: {
       type: 'string',
@@ -661,7 +661,7 @@ export const TOOL_SCHEMAS: Record<ToolName, ToolInputSchema> = schemasFor();
 /** {@link TOOL_DESCRIPTIONS}, with the marks of {@link offeredText}. */
 const DESCRIPTIONS: Record<ToolName, string> = {
   Artifact: [
-    'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export.{{#docs}} To send an existing local doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs, check send_targets from read {url} first. Use call {url, name: "send", args: {}} for fields and permissions. WeChat saves drafts only.{{/}} Actions:',
+    'Make and change artifacts: typed folders of files that open as live pages the person can view, edit, comment on and export.{{#docs}} To send an existing local doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书), Google Docs or a blog, check send_targets from read {url} first. Use call {url, name: "send", args: {}} for fields and permissions. WeChat saves drafts only.{{/}} Actions:',
     '- quickstart {intent, type?}: call first for a new artifact. With type (or an intent that names a type exactly) it returns the call that creates it, the steps for this app and similar artifacts that already exist — and if type is not installed locally, searches the official marketplace (open-artifacts) and installs an exact match automatically. With any other intent it returns the catalog of installed templates and types plus uninstalled official_templates: choose one and call quickstart again with its type.',
     '- list {scope: "mine" | "all" | "types" | "folders", type?, query?}: find existing artifacts (each with its library_folder when it is in one), the installed types, or the person\'s library folders.',
     "- publish {type_url, title, folder?, open?}: create an artifact; the result carries its root folder and the type's instructions. publish {url, files, if_match?, check?}: write files when you have no file tools of your own.{{#page}} A page artifact also takes capabilities (on create or write): the runtime capabilities its page may use.{{/}}",

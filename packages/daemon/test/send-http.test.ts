@@ -1,12 +1,14 @@
 /**
  * The requests of the send providers (`send/providers/http.ts`): what is sent twice and what never is, answers that are
- * too long, too late or make no sense, and what of a service's own words may be shown.
+ * too long, too late or make no sense, those that say all by their status, an address opened as a reader does, and what
+ * of a service's own words may be shown.
  */
 
 import './helpers.ts';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { ask, originOf, said } from '../src/send/providers/http.ts';
+import { SendFailure } from '../src/send/provider.ts';
+import { ask, look, originOf, said } from '../src/send/providers/http.ts';
 import { startFakeWechat } from '../../../e2e/lib/fake-send-services.mjs';
 import { failureOf } from './send-provider-rig.ts';
 
@@ -51,6 +53,31 @@ test('a service’s words are shown in one line, without a secret or the query o
   assert.equal(said('x'.repeat(1000))!.length, 300);
   assert.equal(said(undefined), undefined);
   assert.equal(said(' \n'), undefined);
+  assert.equal(said('a\u202e\u0085b'), 'a b');
+});
+
+test('an answer that says all by its status: an empty one is one, and a redirect is told to whoever asks', async () => {
+  fake.fail('empty', undefined, { status: 201, headers: { location: '/posts/1' } });
+  const made = await ask(at('empty'), { label, signal, json: {}, creates: true, byStatus: true });
+  assert.deepEqual([made.ok, made.status, made.json, made.headers.get('location')], [true, 201, false, '/posts/1']);
+  // For the others an answer that cannot be read leaves open what was made.
+  fake.fail('empty', undefined, { status: 201 });
+  assert.equal((await failureOf(ask(at('empty'), { label, signal, json: {}, creates: true }))).code, 'uncertain');
+
+  fake.fail('moved', {}, { status: 302, headers: { location: 'https://example.com/new?token=abc#d' } });
+  const told: (string | undefined)[] = [];
+  const failure = await failureOf(ask(at('moved'), { label, signal, json: {}, redirected: (to) => (told.push(to), new SendFailure('upstream_error', 'Moved.')) }));
+  assert.deepEqual([failure.message, told], ['Moved.', ['https://example.com/new']]);
+});
+
+test('an address a site gave is opened without a token, without following it further, and only so far', async () => {
+  fake.fail('long', { text: 'x'.repeat(5000) }, { headers: { 'content-type': 'text/html' } });
+  const seen = await look(at('long'), { label, signal, maxBytes: 100 });
+  assert.deepEqual([seen.status, seen.type, seen.bytes.length <= 100], [200, 'text/html', true]);
+  assert.equal(fake.asked('long').at(-1)!.headers.authorization, undefined);
+  fake.fail('away', {}, { status: 302, headers: { location: `${fake.origin}/never` } });
+  assert.equal((await look(at('away'), { label, signal })).status, 302);
+  assert.equal(fake.asked('never').length, 0);
 });
 
 test('only an address of this computer stands in for a service', () => {

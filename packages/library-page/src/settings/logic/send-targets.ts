@@ -13,10 +13,13 @@ import {
   SEND_LIBRARY_ROUTES,
   SEND_PROVIDERS,
   SEND_TARGET_NAME,
+  isLoopbackHostName,
   sendProviderOf,
   sendTargetProblem,
   type SendCommandDescription,
+  type SendDrafts,
   type SendError,
+  type SendErrorCode,
   type SendFormat,
   type SendListResponse,
   type SendProviderInfo,
@@ -24,6 +27,7 @@ import {
   type SendSetRequest,
   type SendSetting,
   type SendSignInResponse,
+  type SendSiteFacts,
   type SendTargetConfig,
   type SendTargetView,
   type SendTestRequest,
@@ -52,6 +56,10 @@ interface ServiceWords {
   about: SettingsKey;
   /** Where the keys are found, a line each. */
   help: readonly SettingsKey[];
+  /** What to read about it: a page of `docs/`, without `.md`, and what the link says. */
+  docs?: { page: string; label: SettingsKey };
+  /** The hint of the name a list shows, where the general one does not fit. */
+  labelHint?: SettingsKey;
   settings?: Readonly<Record<string, { label?: SettingsKey; help?: SettingsKey; choices?: Readonly<Record<string, SettingsKey>> }>>;
   /** Where the address of `ip_not_allowed` is added. */
   ip?: SettingsKey;
@@ -59,6 +67,8 @@ interface ServiceWords {
   callback?: SettingsKey;
   /** What its own codes for `bad_credentials` mean, with what to do: a frozen key, a permission the account lacks. */
   codes?: Readonly<Record<string, SettingsKey>>;
+  /** The codes whose general words would be wrong for it. */
+  errors?: Readonly<Partial<Record<SendErrorCode, SettingsKey>>>;
 }
 
 const SERVICES: Readonly<Record<string, ServiceWords>> = Object.freeze({
@@ -94,6 +104,17 @@ const SERVICES: Readonly<Record<string, ServiceWords>> = Object.freeze({
       org_internal: 'sendErrorGooglePolicy',
     },
   },
+  micropub: {
+    label: 'sendServiceMicropub',
+    about: 'sendAboutMicropub',
+    help: ['sendHelpMicropub'],
+    docs: { page: 'integrating/blog-endpoint', label: 'sendHelpMicropubDocs' },
+    labelHint: 'sendLabelHintMicropub',
+    settings: { endpoint: { label: 'sendSettingEndpoint', help: 'sendSettingEndpointHint' }, token: { label: 'sendSettingToken', help: 'sendSettingTokenHint' } },
+    codes: { insufficient_scope: 'sendErrorMicropubScope' },
+    // Its key is a token, a post that is gone was not "published", and an answer nobody understands is no broken connection.
+    errors: { bad_credentials: 'sendErrorMicropubToken', previous_gone: 'sendErrorMicropubGone', remote_changed: 'sendErrorMicropubChanged', uncertain: 'sendErrorMicropubUncertain' },
+  },
 });
 
 const servicesWords = (id: string | undefined): ServiceWords | undefined => (id !== undefined && Object.hasOwn(SERVICES, id) ? SERVICES[id] : undefined);
@@ -108,6 +129,13 @@ export const sendServiceName = (info: Pick<SendProviderInfo, 'id' | 'label'>): S
 export const sendServiceAbout = (id: string): SettingsKey | null => servicesWords(id)?.about ?? null;
 /** Where its keys are found, a line each. */
 export const sendServiceHelp = (id: string): readonly SettingsKey[] => servicesWords(id)?.help ?? [];
+/** What to read about it, in the page's language; null when there is nothing. */
+export const sendServiceDocs = (id: string, lang: string): { url: string; label: SettingsKey } | null => {
+  const docs = servicesWords(id)?.docs;
+  return docs ? { url: `https://github.com/openartifactsai/open-artifacts/blob/main/docs/${docs.page}${lang.toLowerCase().startsWith('zh') ? '.zh-CN' : ''}.md`, label: docs.label } : null;
+};
+/** The hint of the name a list shows. */
+export const sendLabelHint = (id: string): SettingsKey => servicesWords(id)?.labelHint ?? 'sendLabelHint';
 /** The page its keys come from (https only); '' when none is known. */
 export const sendConsoleUrl = (info: Pick<SendProviderInfo, 'id' | 'consoleUrl'>, settings: Readonly<Record<string, string>> = {}): string => {
   // Lark's apps are made on its own site.
@@ -139,10 +167,21 @@ export const SEND_FORMAT_WORDS: Readonly<Record<SendFormat, SettingsKey>> = Obje
   text: 'sendFormatText',
 });
 
-/** What a list calls a target: the name the person gave it, else the service's in the page's language. */
-export function sendTargetTitle(view: Pick<SendTargetView, 'label' | 'provider' | 'name'>): SendWords {
+/**
+ * The host of the address a service is reached at, where the person gives that address (a blog's endpoint): what tells
+ * two targets of the same service apart. '' for a service that has one place for everyone, and for no address yet.
+ */
+export function sendSiteHost(info: Pick<SendProviderInfo, 'settings'> | undefined, settings: Readonly<Record<string, string>> = {}): string {
+  const text = settings[info?.settings.find((setting) => setting.address)?.name ?? '']?.trim() ?? '';
+  return isHttpAddress(text) ? new URL(text).host.replace(/^www\./, '') : '';
+}
+
+/** What a list calls a target: the name the person gave it, else its site, else the service's in the page's language. */
+export function sendTargetTitle(view: Pick<SendTargetView, 'label' | 'provider' | 'name'> & Partial<Pick<SendTargetView, 'settings'>>): SendWords {
   const info = sendProviderOf(view.provider);
-  return info && (!view.label || view.label === info.label) ? sendServiceName(info) : { text: view.label || view.name };
+  if (!info || (view.label && view.label !== info.label)) return { text: view.label || view.name };
+  const host = sendSiteHost(info, view.settings);
+  return host ? { text: host } : sendServiceName(info);
 }
 
 /** What a target is: its service, or a program of the person's. */
@@ -205,6 +244,37 @@ export function sendCallbackOf(view: SendTargetView): { address: string; where: 
   return { address: view.signIn.callback, where: known?.callback ?? 'sendCallbackWhere' };
 }
 
+// ---- a blog or website -----------------------------------------------------------------------------------------------
+
+/**
+ * Whether the site a target posts to keeps drafts; null for a target that is no site. One that was not asked yet counts
+ * as one that does not say.
+ */
+export const sendDraftsOf = (view: Pick<SendTargetView, 'provider' | 'drafts'>): SendDrafts | null => view.drafts ?? (view.provider === 'micropub' ? 'unknown' : null);
+
+/** What the switch that lets agents send to a target says, a sentence each: also that a post may be public, where no draft is certain. */
+export function sendAgentHints(view: Pick<SendTargetView, 'provider' | 'drafts' | 'agent'>): SettingsKey[] {
+  const drafts = sendDraftsOf(view);
+  return [view.agent === 'access' ? 'sendAgentAccess' : 'sendAgentHint', ...(drafts === null || drafts === 'yes' ? [] : [drafts === 'no' ? ('sendAgentPublic' as const) : ('sendAgentMayBePublic' as const)])];
+}
+
+/**
+ * What a test of a site found, a line each: that it answered (a site may answer that to anyone, so not that it takes a
+ * post), where the files go, and whether it keeps drafts (`care`: a post may be public at once). `host` names a site
+ * that says no name of its own.
+ */
+export function sendSiteSays(site: SendSiteFacts | undefined, host: string): { words: SendWords; care?: true }[] {
+  const name = site?.label?.trim();
+  const answered: SendWords = name ? { key: 'sendTestSiteNamed', params: { site: name } } : { key: 'sendTestSite', params: { site: host } };
+  if (!site) return [{ words: answered }];
+  const drafts = ({ yes: 'sendTestDraftsYes', no: 'sendTestDraftsNo', unknown: 'sendTestDraftsUnknown' } as const)[site.drafts] ?? 'sendTestDraftsUnknown';
+  return [
+    { words: answered },
+    { words: site.mediaHost ? { key: 'sendTestFiles', params: { host: site.mediaHost } } : { key: 'sendTestNoFiles' } },
+    { words: { key: drafts }, ...(drafts === 'sendTestDraftsYes' ? {} : { care: true as const }) },
+  ];
+}
+
 // ---- the steps ------------------------------------------------------------------------------------------------------
 
 /** The service select's value for a program of the person's. */
@@ -232,8 +302,12 @@ export const PROGRAM_SECRET = 'key';
 const isProgram = (draft: Pick<SendTargetDraft, 'service'>): boolean => draft.service === SEND_PROGRAM;
 const infoOf = (draft: Pick<SendTargetDraft, 'service'>, providers: readonly SendProviderInfo[]): SendProviderInfo | undefined => providers.find((p) => p.id === draft.service);
 
-/** The name a new target gets: the service's id (`wechat`, then `wechat-2`), or `my-program`. */
-export const sendDefaultName = (service: string, taken: readonly string[]): string => freeMediaName(service === SEND_PROGRAM ? 'my-program' : service, taken);
+/** The name a new target gets: the site it is at (`blog.example.com`), the service's id (`wechat`, then `wechat-2`), or `my-program`. */
+export function sendDefaultName(service: string, taken: readonly string[], host = ''): string {
+  // `localhost:4321` is no name a target may have.
+  const site = host.replace(/:(?=\d+$)/, '-');
+  return freeMediaName(service === SEND_PROGRAM ? 'my-program' : SEND_TARGET_NAME.test(site) ? site : service, taken);
+}
 
 /** The draft with another service: its settings start at their defaults, and nothing typed for the one before goes along. */
 export function withSendService(draft: SendTargetDraft, service: string, providers: readonly SendProviderInfo[]): SendTargetDraft {
@@ -275,8 +349,8 @@ export function sendDraftOfView(view: SendTargetView, providers: readonly SendPr
   const draft = withSendService({ service, command: '', format: view.format, config: '', name: view.name, label: '', settings: {}, secrets: {} }, service, providers);
   return {
     ...draft,
-    // The service's own English name is what the list says without a label of the person's.
-    label: view.label === view.name || view.label === info?.label ? '' : view.label,
+    // The service's own English name, or the site's address, is what the list says without a label of the person's.
+    label: [view.name, info?.label, sendSiteHost(info, view.settings)].includes(view.label) ? '' : view.label,
     command: view.command ? joinCommandLine(view.command) : '',
     config: view.command ? configLines(view.settings) : '',
     settings: view.command ? {} : { ...draft.settings, ...view.settings },
@@ -286,8 +360,16 @@ export function sendDraftOfView(view: SendTargetView, providers: readonly SendPr
 /** A service setting's value as it counts: what is typed, else its default. */
 const valueOf = (settings: Readonly<Record<string, string>>, setting: SendSetting): string => settings[setting.name]?.trim() || setting.default || '';
 
-/** The setting is an address: its default is one. */
-const isAddress = (setting: SendSetting): boolean => /^https?:\/\//i.test(setting.default ?? '');
+/** What is wrong with an address, or null. */
+function addressProblem(setting: SendSetting, text: string): SettingsKey | null {
+  // A setting that only has an address for its default takes any web address here; the daemon says what else is wrong.
+  if (!setting.address) return /^https?:\/\//i.test(setting.default ?? '') && !isHttpAddress(text) ? 'mediaBaseUrlBad' : null;
+  if (!isHttpAddress(text)) return 'sendAddressBad';
+  const url = new URL(text.trim());
+  // The secret goes there: never in the clear, but to this computer.
+  if (url.protocol !== 'https:' && !isLoopbackHostName(url.hostname)) return 'sendAddressBad';
+  return url.username || url.password ? 'sendAddressLogin' : null;
+}
 
 /** The settings (or the program) that say where the secrets go are as saved, so a secret left empty is kept. */
 export function sendSecretsStay(draft: SendTargetDraft, editing: SendTargetView, providers: readonly SendProviderInfo[]): boolean {
@@ -336,7 +418,11 @@ export function sendDraftProblem(
       const kept = !!editing?.secrets[setting.name];
       if (setting.required && !given && !(kept && stay)) return { at, words: { key: kept ? 'sendSecretAgain' : 'sendSettingMissing' } };
     } else if (setting.required && !valueOf(draft.settings, setting)) return { at, words: { key: 'sendSettingMissing' } };
-    else if (isAddress(setting) && draft.settings[setting.name]?.trim() && !isHttpAddress(draft.settings[setting.name]!)) return { at, words: { key: 'mediaBaseUrlBad' } };
+    else {
+      const typed = draft.settings[setting.name]?.trim();
+      const wrong = typed ? addressProblem(setting, typed) : null;
+      if (wrong) return { at, words: { key: wrong } };
+    }
   }
   const refused = sendTargetProblem(sendTargetOf(draft, providers));
   return refused ? { at: isProgram(draft) ? 'command' : 'service', words: { text: refused } } : null;
@@ -450,6 +536,8 @@ export function sendErrorWords(error: SendError, about: SendErrorAbout): SendWor
   const exact = exactWords(error, about.provider);
   if (exact) return { key: exact };
   if (setting && !field) return { key: 'sendErrorSetting', params: { setting, target } };
+  const own = field ? undefined : servicesWords(about.provider)?.errors?.[error.code];
+  if (own) return { key: own, params: { target } };
   const { ip, limit, actual, field: at } = error.data ?? {};
   switch (error.code) {
     case 'missing_field':
@@ -508,7 +596,9 @@ export function sendErrorDetail(error: SendError, about: Pick<SendErrorAbout, 'p
   const number = code === undefined || code === '' ? '' : `(${code})`;
   // A form's field says all of it, but for what is wrong with a value; so does a code with words of its own.
   const told = (!about.field || error.code === 'invalid_request') && !exactWords(error, about.provider) && (TOLD_BY_MESSAGE.has(error.code) || (error.code === 'needs_sign_in' && !!number));
-  const said = told ? [error.message, error.fix] : [message?.trim()];
+  // What a site answers is anyone's text: in quotation marks, so that it does not read as ours.
+  const answered = message?.trim() && about.provider === 'micropub' ? `“${message.trim()}”` : message?.trim();
+  const said = told ? [error.message, error.fix] : [answered];
   return [...said, number].filter(Boolean).join(' ');
 }
 

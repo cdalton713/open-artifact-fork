@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BLOB_ID, blobRef, mediaType } from '@openartifactsai/docs-core';
+import { BLOB_ID, blobRef, mediaType, videoType } from '@openartifactsai/docs-core';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { extensionOf } from '../http.ts';
 import { sha256 } from '../store.ts';
@@ -53,6 +53,37 @@ export function readDocBlob(artifactRoot: string, ref: string): Buffer | null {
   try {
     const file = blobFile(new WorkspaceDirectory(artifactRoot), ref.replace(/^blob\//, ''));
     return file ? fs.readFileSync(file) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A video the doc keeps: its file, to be copied and not read, as it can be hundreds of megabytes. */
+export interface DocVideo {
+  file: string;
+  /** Its blob id, a fingerprint of its bytes. */
+  key: string;
+  mime: string;
+  bytes: number;
+}
+
+/** The first bytes of a file, which say whether it is a video. */
+const VIDEO_HEAD = 64;
+
+/** The stored video of `blob/<id>`; null when there is none, or it is something else. */
+export function docVideo(artifactRoot: string, ref: string): DocVideo | null {
+  try {
+    const key = ref.replace(/^blob\//, '');
+    const file = blobFile(new WorkspaceDirectory(artifactRoot), key);
+    if (!file) return null;
+    const opened = fs.openSync(file, 'r');
+    try {
+      const head = Buffer.alloc(VIDEO_HEAD);
+      const mime = videoType(head.subarray(0, fs.readSync(opened, head, 0, VIDEO_HEAD, 0)));
+      return mime ? { file, key, mime, bytes: fs.fstatSync(opened).size } : null;
+    } finally {
+      fs.closeSync(opened);
+    }
   } catch {
     return null;
   }

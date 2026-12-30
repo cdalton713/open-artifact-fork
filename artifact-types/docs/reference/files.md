@@ -186,7 +186,7 @@ that toolbar, **Zoom → Print** is available when the owner allows printing.
 - To paste a tab into another site's editor, the person uses the page's **Copy HTML**. It is there only where the doc has
   a public address (a site, a copy shared to the web), never on this computer; anyone with a picture's link can open it.
 
-### To WeChat, Feishu or Google Docs
+### To WeChat, Feishu, Google Docs or a blog
 
 The person sets these places up in **Settings → Send targets**; their keys are never yours to ask for. Under a daemon you
 send the doc there when the person asks, in two calls:
@@ -227,6 +227,11 @@ Artifact {action: "call", url, name: "send", args: {to: "wechat", title: "…", 
 - Afterwards say that it is in the drafts and not published, give the `url`, and pass on the `notes` (what did not come
   along). On an `error`, give its `message` and `fix`; do not send again by yourself.
 
+A blog or website (`provider: "micropub"`) takes, unless its `fields` say otherwise, `digest`, `tags` (separated by commas),
+`cover`, `slug` (the end of the post's address) and `publish`. A new post is a draft unless `publish` is `true`: only when
+the person asked to publish. When `notes` say that the site may have published the draft all the same, tell them to open it
+and look. Uploaded videos go along.
+
 ### An article, for a program
 
 `export` with `format: "article"` is for a program that puts the doc into an editor of another service, not for a
@@ -241,6 +246,10 @@ person: HTML with inline styles only, in a folder with its pictures. `out` is th
   block and a formula in a line are such pictures too (a formula has `formula: true`: no cover), and their source where
   they can't be made, counted as above; CSV and Markdown blocks are a table and formatted text. With `made`, a folder,
   no article is written: only the pictures that have to be made, as `<key>.png`, those already there not again.
+- `look`: `styled` (default), or `plain` for a site with a style sheet of its own: the tags alone.
+- `markdown`: `true` adds the same text as Markdown, without any HTML.
+- `videos`: `{types, maxBytes?}` lets uploaded MP4 and WebM videos go along as they are, in `videos/`. Without it, or where
+  one does not fit, its name stands in the text.
 - `title`: the article's title, when it is not the doc's. A first heading that says the title is left out of the text.
 
 Code and tables too wide for a phone scroll sideways in their own box. Dates are in the doc's language, an owner with no
@@ -248,5 +257,6 @@ name (`@You`) is left out of a byline, and `digest` does not open with that line
 heading that only names it.
 
 The folder holds `article.json` (`{v, title, digest, language, html, characters, pictures, notes}`), the same HTML as
-`article.html`, and `pictures/`. In the HTML a picture is `<img src="oa-picture:p1">`: put its address in place of that.
+`article.html`, and `pictures/`; `markdown` and `videos` are in it too when asked for. In the HTML a picture is
+`<img src="oa-picture:p1">` and a video `oa-video:v1`: put its address in place of that.
 `{facts: true}` writes nothing and answers `{facts: {title, digest, tabs, only?, pictures}}` (`only`: the one tab of a doc without others).

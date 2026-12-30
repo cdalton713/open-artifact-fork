@@ -194,7 +194,7 @@ agent makes media for a published artifact on the computer it was published from
 ([Hosting](../docs/hosting.md#pages-and-editors-that-make-media)).
 
 For an existing local doc, agents check `send_targets` in `Artifact {action: "read", url}` before looking for another tool.
-This lists compatible WeChat, Feishu, Google Docs and custom targets ([Sending a doc](../docs/send.md), [for
+This lists compatible WeChat, Feishu, Google Docs, blog and custom targets ([Sending a doc](../docs/send.md), [for
 agents](../docs/agent-guide.md#sending-a-doc-to-another-service-send)). `Artifact {action: "call", url, name: "send", args: {}}`
 lists the fields. Passing the target's `to` in `args` sends the doc. At any access level, agents can save WeChat
 drafts without publishing. Other targets require **Let agents send here**, `sharing` or `full` access. Otherwise

@@ -7,16 +7,16 @@
 import type { SendError, SendField, SendRun, SendTargetView } from '@openartifactsai/protocol';
 import { SEND_PROVIDERS, sendLength } from '@openartifactsai/protocol';
 import { ServiceLogo } from '@openartifactsai/library-page';
-import { sendCallbackOf, sendErrorDetail, sendErrorSetting, sendErrorWords, sendIpWhere, sendServiceName, sendTargetKind, sendTargetState, sendTargetTitle, sendText } from '@openartifactsai/library-page/settings';
+import { sendAgentHints, sendCallbackOf, sendDraftsOf, sendErrorDetail, sendErrorSetting, sendErrorWords, sendIpWhere, sendServiceName, sendTargetKind, sendTargetState, sendTargetTitle, sendText, sentences } from '@openartifactsai/library-page/settings';
 import { SwitchInput, TextArea, TextInput, cn } from '@openartifactsai/ui';
 import { Check, CircleCheck, Copy, ExternalLink, FileText, ImagePlus, LoaderCircle, Newspaper, Plus, Send, SquareTerminal, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../../../lib/api.ts';
 import { ago, copyText } from '../../../lib/format.ts';
-import { t } from '../../../lib/i18n.ts';
+import { t, type MessageKey } from '../../../lib/i18n.ts';
 import { openExternal } from '../../bridge.ts';
 import { cancelSend, changeSend, leaveSendPage, letAgentsSend, openSendPage, openSendSettings, sendAsNew, signInSend, startSend, uploadSendPicture } from '../../send-actions.ts';
-import { canUpdate, docTabs, errorField, fieldWords, formPart, lookAt, noteGroups, partsOf, remediesOf, resultLink, resultWords, sendView, shownFields, shownRun, stepShare, stepWords, type SendForm, type SendPart, type SendRemedy, type SendState, type Words } from '../../send.ts';
+import { canUpdate, docTabs, draftRisk, draftUnsure, errorField, fieldWords, formPart, lookAt, noteGroups, openWords, partsOf, PUBLISH, remediesOf, resultLink, resultWords, sendView, shownFields, shownRun, stepShare, stepWords, type SendForm, type SendPart, type SendRemedy, type SendState, type Words } from '../../send.ts';
 import { useBoot, useShell } from '../../store.ts';
 import { OPENS, PanelBody, PanelHeader, PanelLine, PanelRow, RowGroup } from './PanelRows.tsx';
 import { PanelButton } from './parts.tsx';
@@ -331,7 +331,7 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
   const at = errorField(error, target);
   // What is wrong with a field takes the keyboard there.
   useEffect(() => {
-    if (error && at) box.current?.querySelector<HTMLElement>(`[data-send-field="${CSS.escape(at)}"]`)?.focus();
+    if (error && at) box.current?.querySelector<HTMLElement>(`[data-send-field="${CSS.escape(at)}"], [data-send-switch="${CSS.escape(at)}"] [role="switch"]`)?.focus();
   }, [error, at]);
   if (!form) return null;
   const { name } = target;
@@ -346,6 +346,7 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
     return [sendText(sendErrorWords(error, about), t), sendErrorDetail(error, about)].filter(Boolean).join(' ');
   };
   const titleError = wrong('title', t('sendOutFieldTitle'));
+  const risk = part ? draftRisk(target, form) : null;
   const titleLong = target.titleMax !== undefined && sendLength(form.title.trim()) > target.titleMax;
   return (
     <form
@@ -383,10 +384,15 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
             />
           </Row>
           {shownFields(target, form).map((field) => (
-            <Field key={field.name} id={`${id}-${field.name}`} target={target} field={field} form={form} part={part} busy={send.busy[name] === 'upload'} error={wrong(field.name, said(fieldWords(target, field).label))} onChange={(value) => change(field.name, value)} />
+            <Field key={field.name} id={`${id}-${field.name}`} target={target} field={field} form={form} part={part} busy={send.busy[name] === 'upload'} error={wrong(field.name, said(fieldWords(target, field, form).label))} onChange={(value) => change(field.name, value)} />
           ))}
           <Mode target={target} form={form} part={part} name={`${id}-mode`} onChange={(mode) => change('mode', mode)} />
           {target.leaves === 'draft' ? <p className="m-0 mt-3.5 text-note text-fg-muted">{t('sendOutToDrafts')}</p> : null}
+          {form.mode === 'update' && sendDraftsOf(target) ? (
+            <p className="m-0 mt-3.5 text-note text-fg-muted" data-send-stays="">
+              {t('sendOutUpdateStays')}
+            </p>
+          ) : null}
         </>
       ) : error ? null : (
         <p role="status" className="m-0 mt-3.5 flex items-center gap-2 text-fg-muted">
@@ -395,6 +401,12 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
         </p>
       )}
       {error && !at ? <Failure error={error} target={target} title={title} /> : null}
+      {risk === 'unknown' ? (
+        <p id={`${id}-risk`} data-send-risk={risk} className="m-0 mt-3.5 flex gap-2 rounded-[14px] bg-surface-2 p-3">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+          <span className="min-w-0 break-words">{t('sendOutDraftUnknown')}</span>
+        </p>
+      ) : null}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         {last?.url ? (
           <PanelButton variant="ghost" className="-ml-2.5" icon={<ExternalLink className="size-3.5" />} onClick={() => openExternal(last.url ?? '')}>
@@ -404,7 +416,7 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
           <span />
         )}
         {/* As it is, it would be refused again: the button in the failure is the one to press. */}
-        <PanelButton type="submit" variant={error?.code === 'remote_changed' || error?.code === 'previous_gone' ? 'secondary' : 'primary'} data-send-go="" aria-busy={send.busy[name] === 'start' || undefined} disabled={busy || !part} icon={send.busy[name] === 'start' ? <LoaderCircle className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}>
+        <PanelButton type="submit" variant={error?.code === 'remote_changed' || error?.code === 'previous_gone' ? 'secondary' : 'primary'} data-send-go="" aria-busy={send.busy[name] === 'start' || undefined} aria-describedby={risk ? `${id}-${risk === 'no' ? `${PUBLISH}-hint` : 'risk'}` : undefined} disabled={busy || !part || risk === 'no'} icon={send.busy[name] === 'start' ? <LoaderCircle className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}>
           {t('sendOutGo')}
         </PanelButton>
       </div>
@@ -428,34 +440,40 @@ function AgentLeave({ target, busy }: { target: SendTargetView; busy: boolean })
         <SwitchInput checked={agent !== 'refused'} disabled={busy || agent === 'access'} aria-label={t('sendAgent')} aria-describedby={`${id}-hint`} onChange={(allowed) => void letAgentsSend(name, allowed)} />
       </label>
       <div id={`${id}-hint`} className="text-note text-fg-muted">
-        {t(agent === 'access' ? 'sendAgentAccess' : 'sendAgentHint')}
+        {sentences(...sendAgentHints(target).map((key) => t(key)))}
       </div>
     </div>
   );
 }
 
 function Field({ id, target, field, form, part, busy, error, onChange }: { id: string; target: SendTargetView; field: SendField; form: SendForm; part: SendPart; busy: boolean; error?: string | undefined; onChange: (value: string | boolean) => void }) {
-  const words = fieldWords(target, field);
+  const words = fieldWords(target, field, form);
   const label = said(words.label);
   const hint = words.hint ? said(words.hint) : undefined;
   const value = form.fields[field.name];
   if (field.type === 'switch') {
+    // Why nothing can be sent yet is told here, where it is changed.
+    const stops = field.name === PUBLISH && draftRisk(target, form) === 'no';
     return (
-      <div className="mt-2.5">
+      <div className="mt-2.5" data-send-switch={field.name}>
         <label className="flex min-h-9 cursor-default items-center gap-3 py-1">
           <span className="min-w-0 flex-1 font-medium">{label}</span>
-          <SwitchInput checked={value === true} aria-label={label} onChange={onChange} />
+          <SwitchInput checked={value === true} aria-label={label} aria-describedby={hint ? `${id}-hint` : undefined} onChange={onChange} />
         </label>
         {error ? (
           <div role="alert" className="text-note text-danger">
             {error}
           </div>
         ) : null}
-        {hint ? <div className="text-note text-fg-muted">{hint}</div> : null}
+        {hint ? (
+          <div id={`${id}-hint`} className={cn('text-note', stops ? 'text-warning' : 'text-fg-muted')} data-send-risk={stops ? 'no' : undefined}>
+            {hint}
+          </div>
+        ) : null}
       </div>
     );
   }
-  if (field.type === 'picture') return <PictureField id={id} name={target.name} field={field} label={label} hint={hint} none={t(words.none)} value={String(value ?? '')} part={part} busy={busy} error={error} onChange={onChange} />;
+  if (field.type === 'picture') return <PictureField id={id} name={target.name} field={field} label={label} hint={hint} none={words.none} value={String(value ?? '')} part={part} busy={busy} error={error} onChange={onChange} />;
   const text = String(value ?? '');
   if (field.type === 'choice') {
     return (
@@ -492,16 +510,17 @@ function Field({ id, target, field, form, part, busy, error, onChange }: { id: s
   );
 }
 
-/** A picture: one of the doc's, one uploaded, or none (which for a cover is the first in the text). */
-function PictureField({ id, name, field, label, hint, none, value, part, busy, error, onChange }: { id: string; name: string; field: SendField; label: string; hint?: string | undefined; none: string; value: string; part: SendPart; busy: boolean; error?: string | undefined; onChange: (value: string) => void }) {
+/** A picture: one of the doc's, one uploaded, or none (which for some covers is the first in the text: `none` says so). */
+function PictureField({ id, name, field, label, hint, none, value, part, busy, error, onChange }: { id: string; name: string; field: SendField; label: string; hint?: string | undefined; none: MessageKey; value: string; part: SendPart; busy: boolean; error?: string | undefined; onChange: (value: string) => void }) {
   const boot = useBoot();
   const file = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState('');
   const { pictures } = part.facts;
-  const first = field.name === 'cover' ? pictures[0] : undefined;
+  const takesFirst = none === 'sendOutCoverFirst';
+  const first = takesFirst ? pictures[0] : undefined;
   const wrong = error || problem;
   const tiles = [
-    { ref: '', label: none, src: first ? api.sendPictureUrl(boot.id, first.ref) : '' },
+    { ref: '', label: t(none), src: first ? api.sendPictureUrl(boot.id, first.ref) : '' },
     ...pictures.map((picture, index) => ({ ref: picture.ref, label: picture.alt || t('sendOutCoverPicture', { n: index + 1 }), src: api.sendPictureUrl(boot.id, picture.ref) })),
     // Uploaded here, or picked before from a doc that has changed since.
     ...(value && !pictures.some((picture) => picture.ref === value) ? [{ ref: value, label: t('sendOutCoverChosen'), src: api.sendPictureUrl(boot.id, value) }] : []),
@@ -553,7 +572,7 @@ function PictureField({ id, name, field, label, hint, none, value, part, busy, e
           {wrong}
         </div>
       ) : null}
-      {hint || (field.name === 'cover' && !pictures.length) ? (
+      {hint || (takesFirst && !pictures.length) ? (
         <div id={`${id}-hint`} className="mt-1.5 text-note text-fg-muted">
           {hint ?? t('sendOutCoverEmpty')}
         </div>
@@ -634,10 +653,16 @@ function Result({ run, target, title }: { run: SendRun; target: SendTargetView; 
           <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
           <span className="min-w-0 break-words">{t(resultWords(run, target), { target: title })}</span>
         </p>
+        {draftUnsure(run, target) ? (
+          <p className="m-0 mt-2 flex gap-2" data-send-unsure="">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+            <span className="min-w-0 break-words">{t('sendOutDraftLook')}</span>
+          </p>
+        ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
           {link ? (
             <PanelButton variant="primary" data-send-open={link} icon={<ExternalLink className="size-3.5" />} onClick={() => openExternal(link)}>
-              {t(run.result?.state === 'draft' || target.leaves === 'draft' ? 'sendOutOpenDrafts' : 'sendOutOpen')}
+              {t(openWords(run, target))}
             </PanelButton>
           ) : null}
           <PanelButton data-send-again="" onClick={() => useShell.getState().updateSend((state) => ({ ...state, putAway: { ...state.putAway, [target.name]: run.id } }))}>

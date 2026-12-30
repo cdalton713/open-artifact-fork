@@ -1,7 +1,7 @@
 /**
  * The logos of the services a doc can be sent to, as each of them draws its own: WeChat's from mp.weixin.qq.com, Feishu's
  * from open.feishu.cn, Google Docs' from Google's product logos. They are the marks of their owners (NOTICE), so they
- * keep their colours in both themes.
+ * keep their colours in both themes. A blog or website has no mark: a page in a browser window, drawn here.
  */
 
 import { useId, type ReactNode } from 'react';
@@ -65,8 +65,18 @@ function GoogleDocsLogo() {
   );
 }
 
+function SiteLogo() {
+  return (
+    <>
+      <rect width="24" height="24" rx="5.5" fill="#5B6B80" />
+      <path fill="#fff" fillRule="evenodd" d="M6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9A2.5 2.5 0 0 1 6.5 5ZM5.6 9.2v7.3c0 .5.4.9.9.9h11c.5 0 .9-.4.9-.9V9.2Z" />
+      <path stroke="#fff" strokeWidth="1.6" strokeLinecap="round" d="M8.3 12h7.4M8.3 14.8h4.4" />
+    </>
+  );
+}
+
 /** By the ids of `SEND_PROVIDERS`. */
-const LOGOS: Readonly<Record<string, () => ReactNode>> = { wechat: WeChatLogo, feishu: FeishuLogo, google: GoogleDocsLogo };
+const LOGOS: Readonly<Record<string, () => ReactNode>> = { wechat: WeChatLogo, feishu: FeishuLogo, google: GoogleDocsLogo, micropub: SiteLogo };
 
 /** The logo of the service `service`; `fallback` for one that has none here. Its name is always beside it. */
 export function ServiceLogo({ service, size = 22, fallback = null }: { service: string | undefined; size?: number; fallback?: ReactNode }) {

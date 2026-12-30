@@ -118,6 +118,9 @@ no.
   and in files of mode `0600` in a home of your app's own, unless its `settings.json` says otherwise (`keyStorage`:
   `system` or `file`). No route, page, log line or error carries one. Each source with a key stops after its calls of
   the day (500 for models). See [Where your keys are kept](../settings.md#where-your-keys-are-kept).
+- A key goes only to the service it is for. A blog's token goes to the endpoint the person gave, and to the host that
+  endpoint names for files, which the person saw in a test. A redirect is never followed
+  ([what a site is sent](blog-endpoint.md#what-open-artifacts-sends)).
 - **No server ever keeps a person's keys**: no site has a route that takes, stores or answers one
   ([the project's rule](../../AGENTS.md#security-rules-that-stay)). If your app adds a service of its own, keep them out
   of it as well.

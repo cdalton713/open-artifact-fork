@@ -8,7 +8,7 @@
  */
 
 import { sendFieldsProblem, type ChromeReport, type SendDocFacts, type SendError, type SendErrorCode, type SendFactsResponse, type SendField, type SendNote, type SendRequest, type SendRun, type SendTargetView, type ShellBoot } from '@openartifactsai/protocol';
-import { sendTargetState, type SendTargetState } from '@openartifactsai/library-page/settings';
+import { sendDraftsOf, sendTargetState, type SendTargetState } from '@openartifactsai/library-page/settings';
 import type { MessageKey } from '../lib/i18n.ts';
 
 /** The whole doc, as `SendRequest.tab` names it. */
@@ -112,6 +112,8 @@ export const canUpdate = (target: Pick<SendTargetView, 'name' | 'update'>, part:
 
 /** A field as it starts: what was sent last time, else the doc's own (its summary, when it fits), else the field's default. */
 function fieldDefault(field: SendField, target: Pick<SendTargetView, 'name'>, { facts, last }: SendPart): string | boolean {
+  // Said again for each new one: that the last post was published at once does not publish the next.
+  if (field.type === 'switch' && field.newOnly) return field.default === true;
   const before = last[target.name]?.fields[field.name];
   if (field.type === 'switch') return typeof before === 'boolean' ? before : field.default === true;
   if (typeof before === 'string') return field.type === 'choice' && !field.choices?.some((choice) => choice.id === before) ? '' : before;
@@ -154,8 +156,14 @@ export function changeForm(form: SendForm, name: string, value: string | boolean
   return { ...form, fields: { ...form.fields, [name]: value }, touched };
 }
 
+/** The fields that count for this send: one for something new only is not among them while the last one is updated. */
+const sentFields = (target: Pick<SendTargetView, 'fields'>, form: Pick<SendForm, 'mode'>): SendField[] => target.fields.filter((field) => !field.newOnly || form.mode === 'new');
+
 /** What is wrong with the form, or `null`: the check the daemon makes too. */
-export const formProblem = (target: SendTargetView, form: SendForm): SendError | null => sendFieldsProblem(target, form.title, form.fields);
+export function formProblem(target: SendTargetView, form: SendForm): SendError | null {
+  const fields = sentFields(target, form);
+  return sendFieldsProblem({ ...target, fields }, form.title, Object.fromEntries(fields.map(({ name }) => [name, form.fields[name]])));
+}
 
 /** `send.start`'s body. Fields the person emptied go along as empty, so that last time's do not come back. */
 export function requestOf(artifact: string, target: SendTargetView, form: SendForm, options: { force?: boolean } = {}): SendRequest {
@@ -164,7 +172,7 @@ export function requestOf(artifact: string, target: SendTargetView, form: SendFo
     to: target.name,
     ...(form.tab ? { tab: form.tab } : {}),
     title: form.title.trim(),
-    fields: Object.fromEntries(target.fields.map((field) => [field.name, typeof form.fields[field.name] === 'string' ? (form.fields[field.name] as string).trim() : (form.fields[field.name] ?? '')])),
+    fields: Object.fromEntries(sentFields(target, form).map((field) => [field.name, typeof form.fields[field.name] === 'string' ? (form.fields[field.name] as string).trim() : (form.fields[field.name] ?? '')])),
     mode: form.mode,
     ...(options.force ? { force: true } : {}),
   };
@@ -186,6 +194,16 @@ const FIELD_WORDS: Readonly<Record<string, Readonly<Record<string, { label: Mess
     comments: { label: 'sendOutComments' },
     fansOnly: { label: 'sendOutFansOnly', under: 'comments' },
   },
+  // The fields of its own that a site asks for come with their words.
+  micropub: {
+    digest: { label: 'sendOutDigest' },
+    tags: { label: 'sendOutTags', hint: 'sendOutTagsHint' },
+    cover: { label: 'sendOutCover' },
+    slug: { label: 'sendOutSlug', hint: 'sendOutSlugHint' },
+    // Its hint is by what the site says of drafts (`publishHint`).
+    publish: { label: 'sendOutPublish' },
+    destination: { label: 'sendOutDestination' },
+  },
 };
 
 /** The words this page has for a field, by its service. */
@@ -194,9 +212,9 @@ const wordsOf = (target: Pick<SendTargetView, 'provider'>, name: string) => {
   return Object.hasOwn(service, name) ? service[name] : undefined;
 };
 
-/** The fields a form shows: not one whose switch is off, which would change nothing. */
-export const shownFields = (target: Pick<SendTargetView, 'provider' | 'fields'>, form: Pick<SendForm, 'fields'>): SendField[] =>
-  target.fields.filter((field) => {
+/** The fields a form shows: not one that would change nothing, as its switch is off or the last one is updated. */
+export const shownFields = (target: Pick<SendTargetView, 'provider' | 'fields'>, form: Pick<SendForm, 'fields' | 'mode'>): SendField[] =>
+  sentFields(target, form).filter((field) => {
     const under = wordsOf(target, field.name)?.under;
     return !under || form.fields[under] === true;
   });
@@ -205,13 +223,39 @@ export const shownFields = (target: Pick<SendTargetView, 'provider' | 'fields'>,
 export type Words = { key: MessageKey } | { text: string };
 
 /** A field's label, its hint, and what a picture field says for none. */
-export function fieldWords(target: Pick<SendTargetView, 'provider'>, field: SendField): { label: Words; hint: Words | null; none: MessageKey } {
+export function fieldWords(target: Pick<SendTargetView, 'provider' | 'drafts'>, field: SendField, form: Pick<SendForm, 'fields' | 'mode'>): { label: Words; hint: Words | null; none: MessageKey } {
   const words = wordsOf(target, field.name);
+  // A post that is there has an address already.
+  const kept = words?.hint === 'sendOutSlugHint' && form.mode === 'update';
+  const hint = words && field.name === PUBLISH ? publishHint(target, form) : kept ? 'sendOutSlugKeep' : words?.hint;
   return {
     label: words ? { key: words.label } : { text: field.label },
-    hint: words?.hint ? { key: words.hint } : !words && field.help ? { text: field.help } : null,
+    hint: hint ? { key: hint } : !words && field.help ? { text: field.help } : null,
     none: words?.none ?? 'sendOutCoverNone',
   };
+}
+
+// ---- a blog or website ----------------------------------------------------------------------------------------------
+
+/** The switch of a site's form that makes the post public at once. */
+export const PUBLISH = 'publish';
+
+/**
+ * What to say before a new post goes to a site as a draft: `unknown`, the site does not say whether it keeps drafts, so
+ * the post may be public at once; `no`, it keeps none, so nothing can be sent until {@link PUBLISH} is on. `null`:
+ * nothing (a post to be published, an update, a service that is no site).
+ */
+export function draftRisk(target: Pick<SendTargetView, 'provider' | 'drafts'>, form: Pick<SendForm, 'fields' | 'mode'>): 'unknown' | 'no' | null {
+  const drafts = sendDraftsOf(target);
+  return drafts === null || drafts === 'yes' || form.mode !== 'new' || form.fields[PUBLISH] === true ? null : drafts;
+}
+
+/** What the switch {@link PUBLISH} says under it. */
+function publishHint(target: Pick<SendTargetView, 'provider' | 'drafts'>, form: Pick<SendForm, 'fields' | 'mode'>): MessageKey | undefined {
+  const drafts = sendDraftsOf(target);
+  if (drafts === 'yes') return 'sendOutPublishHint';
+  if (drafts === 'no') return draftRisk(target, form) ? 'sendOutPublishNeeded' : undefined;
+  return 'sendOutPublishAsk';
 }
 
 // ---- a send ---------------------------------------------------------------------------------------------------------
@@ -390,9 +434,11 @@ export function stepWords(run: Pick<SendRun, 'step' | 'stepText'>): Words {
 /** How far a step is, when it counts: 0 to 1. */
 export const stepShare = ({ done, total }: Pick<SendRun, 'done' | 'total'>): number | null => (total && total > 0 && done !== undefined ? Math.min(1, Math.max(0, done / total)) : null);
 
-/** What a send that ended well made. */
-export function resultWords(run: Pick<SendRun, 'result'>, target: Pick<SendTargetView, 'leaves'> | null): MessageKey {
+/** What a send that ended well made. At a site a new post is a draft or published, and one that does not say so may have made either of a draft. */
+export function resultWords(run: Pick<SendRun, 'result'>, target: Pick<SendTargetView, 'leaves' | 'provider' | 'drafts'> | null): MessageKey {
   if (run.result?.state === 'updated') return 'sendOutUpdated';
+  const drafts = target && sendDraftsOf(target);
+  if (drafts) return run.result?.state !== 'draft' ? 'sendOutPublished' : drafts === 'yes' ? 'sendOutSiteDrafted' : 'sendOutSiteDraftSent';
   return run.result?.state === 'draft' || target?.leaves === 'draft' ? 'sendOutDrafted' : 'sendOutCreated';
 }
 
@@ -401,6 +447,13 @@ export function resultLink(run: Pick<SendRun, 'result'>, target: Pick<SendTarget
   const url = webAddress(run.result?.url);
   return url || (target && run.result?.state === 'draft' ? lookAt(target, null) : '');
 }
+
+/** Whether a draft was sent to a site that may have published it: the person is asked to look. */
+export const draftUnsure = (run: Pick<SendRun, 'result'>, target: Pick<SendTargetView, 'provider' | 'drafts'>): boolean => run.result?.state === 'draft' && sendDraftsOf(target) === 'unknown';
+
+/** What the button that opens a result says: a site's draft is opened itself, others are in a place for drafts. */
+export const openWords = (run: Pick<SendRun, 'result'>, target: Pick<SendTargetView, 'leaves' | 'provider' | 'drafts'> | null): MessageKey =>
+  target && sendDraftsOf(target) === null && (run.result?.state === 'draft' || target.leaves === 'draft') ? 'sendOutOpenDrafts' : 'sendOutOpen';
 
 /** The names a type or a service gives what did not come along, in words; one not listed is shown as it came. */
 const NOTE_WORDS: Readonly<Record<string, MessageKey>> = {
@@ -413,6 +466,9 @@ const NOTE_WORDS: Readonly<Record<string, MessageKey>> = {
   'video (its picture and link)': 'sendOutNoteVideoPicture',
   'video (its link)': 'sendOutNoteVideoLink',
   'video (description only)': 'sendOutNoteVideo',
+  'video (the site did not take the file)': 'sendOutNoteVideoRefused',
+  'merged cells (Markdown)': 'sendOutNoteMergedCells',
+  'The site has taken the post and is still building its page: it opens a little later.': 'sendOutNoteBuilding',
   'link (its address)': 'sendOutNoteLink',
   'diagram (its source)': 'sendOutNoteDiagram',
   'formula (its source)': 'sendOutNoteFormula',
@@ -488,6 +544,9 @@ export function lookAt(target: Pick<SendTargetView, 'name' | 'provider' | 'setti
       return target.settings['region'] === 'lark' ? 'https://www.larksuite.com/drive/' : 'https://www.feishu.cn/drive/';
     case 'google':
       return 'https://docs.google.com/document/';
+    case 'micropub':
+      // Where its posts are listed is the site's own affair: its front page.
+      return originOf(target.settings['endpoint']) || last;
     default:
       return last;
   }
@@ -507,3 +566,6 @@ export function sendErrorOf(error: unknown): SendError {
 
 /** A web address a result or a sign-in may open; '' for anything else. */
 export const webAddress = (url: string | undefined): string => (url && /^https?:\/\//i.test(url) ? url : '');
+
+/** The front page of the site a web address is at; '' for anything else. */
+const originOf = (url: string | undefined): string => (webAddress(url) && URL.canParse(url!) ? `${new URL(url!).origin}/` : '');

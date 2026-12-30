@@ -7,12 +7,14 @@ test('a target is a known service or a program, with its secrets apart from its 
   assert.equal(sendTargetProblem({ command: ['node', '~/bin/to-blog.mjs'], format: 'markdown', secrets: { key: '${BLOG_KEY}' } }), null);
   assert.match(sendTargetProblem({})!, /provider or command/);
   assert.match(sendTargetProblem({ provider: 'wechat', command: ['x'] })!, /provider or command/);
-  assert.match(sendTargetProblem({ provider: 'nowhere' })!, /wechat, feishu, google/);
+  assert.match(sendTargetProblem({ provider: 'nowhere' })!, /wechat, feishu, google, micropub/);
   assert.match(sendTargetProblem({ provider: 'wechat', settings: { appSecret: 's' } })!, /it is a secret/);
   assert.match(sendTargetProblem({ provider: 'wechat', secrets: { appId: 'wx1' } })!, /not a secret/);
   assert.match(sendTargetProblem({ provider: 'wechat', settings: { nope: 'x' } })!, /no such setting/);
   assert.match(sendTargetProblem({ provider: 'wechat', settings: { appId: 'wx1\r\nX: y' } })!, /one line/);
   assert.match(sendTargetProblem({ provider: 'feishu', settings: { region: 'mars' } })!, /feishu, lark/);
+  assert.equal(sendTargetProblem({ provider: 'micropub', settings: { endpoint: 'https://example.com/micropub' }, secrets: { token: 't' } }), null);
+  assert.match(sendTargetProblem({ provider: 'micropub', settings: { endpoint: 'https://example.com/micropub', token: 't' } })!, /it is a secret/);
   assert.match(sendTargetProblem({ command: ['x'], format: 'pptx' })!, /article, docx/);
   assert.match(sendTargetProblem({ command: ['x'], secrets: { other: 'y' } })!, /one secret/);
 });
@@ -38,7 +40,7 @@ test('a title and fields are counted in characters and checked before anything i
 });
 
 test('only a draft at a service the daemon knows counts as one: not a doc, nor what a program says of itself', () => {
-  assert.deepEqual(['wechat', 'feishu', 'google', 'nowhere'].map((provider) => sendsDraftOnly({ provider })), [true, false, false, false]);
+  assert.deepEqual(['wechat', 'feishu', 'google', 'micropub', 'nowhere'].map((provider) => sendsDraftOnly({ provider })), [true, false, false, false, false]);
   assert.equal(sendsDraftOnly({}), false);
 });
 

@@ -171,7 +171,8 @@ The Orca plugin's panel tests (`plugins/orca/test/panel.test.tsx`) need Orca ins
 `reference/` files reachable by name: see "What goes in `SKILL.md`" in [artifact-types.md](artifact-types.md).
 
 `examples/harness-node`, `examples/host-app` and `examples/harness-stdio` (Python; skipped without `python3`) run against a real daemon in a
-temporary home as part of `npm test`. `open-artifacts doctor --harness <name> --session <id> --json` is the conformance
+temporary home as part of `npm test`. So does `examples/blog-endpoint`, without a daemon: its test also runs the code and the
+JSON examples of `docs/integrating/blog-endpoint.md` and its Chinese version. `open-artifacts doctor --harness <name> --session <id> --json` is the conformance
 run an agent app can put in its own CI (`docs/integrating/testing.md`).
 
 Sharing to the web is tested against a fake share service, `e2e/lib/fake-share-server.mjs` (types in

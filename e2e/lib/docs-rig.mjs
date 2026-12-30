@@ -93,6 +93,8 @@ export async function startDocsDaemon({ root, work, settings = {}, env: more = {
     OPEN_ARTIFACTS_IDLE_MS: '0',
   };
   for (const key of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION', 'OPEN_ARTIFACTS_DAEMON_BIN', 'OPEN_ARTIFACTS_OFFICIAL_SITE', 'OPEN_ARTIFACTS_OFFICIAL_SITE_URL', 'OPEN_ARTIFACTS_DEFAULT_SITE', 'OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY']) delete env[key];
+  // The person's own terminal: a run started by an agent would otherwise be told to leave the targets to them.
+  for (const key of Object.keys(env)) if (/^(?:CLAUDECODE$|CLAUDE_CODE_|CODEX_)/.test(key)) delete env[key];
   Object.assign(env, more);
   const daemon = startNode([CLI, 'daemon', 'run', '--port', String(await freePort())], env, work);
   assert.ok(await until(() => fs.existsSync(path.join(at('home'), 'daemon.json')), 30000), `the daemon did not start:\n${daemon.log}`);

@@ -269,7 +269,7 @@ doesn't list.
 `exports/` and markdown to stdout. `notes` counts what stayed out (unwritten `pending` sections, …): tell the person.
 The paper defaults to this computer's region. Without Chrome, and details: `reference/files.md`.
 
-Into WeChat drafts (公众号), Feishu or Google Docs: Artifact call `send`, with a cover, author and comment settings.
+Into WeChat drafts (公众号), Feishu, Google Docs or a blog: Artifact call `send` (cover, author, comments).
 Read `reference/files.md` first.
 
 ## Comments
@@ -317,7 +317,7 @@ by email (here: a link per role on the local network).
 | `reference/diagram.md` | drawing a diagram with editable SVG labels and comment targets |
 | `reference/model.md` | helping someone use the page’s model tools, Review or Catch me up |
 | `reference/tabs.md` | a second tab, nesting, renaming the doc or a tab, moving tabs, dropdown lists, the lock |
-| `reference/files.md` | importing or exporting a file; writing from captions (`read-captions`, `coverage`); sending it to WeChat, Feishu or Google Docs |
+| `reference/files.md` | importing or exporting a file; writing from captions (`read-captions`, `coverage`); sending it (WeChat, Feishu, Google Docs, a blog) |
 | `reference/comments.md` | answering a comment or a request sent from the page; commenting on the doc yourself; what the person has open or selected |
 | `reference/versions.md` | looking back through a tab's versions; restoring one |
 | `reference/cli.md` | working standalone; an archive, what the folder holds, keeping it in git |

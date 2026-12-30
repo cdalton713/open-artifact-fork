@@ -443,6 +443,12 @@ export const spanOf = (value: unknown) => {
   return Number.isInteger(span) && span > 1 ? Math.min(span, 1000) : 1;
 };
 
+/** The number a numbered list begins with. */
+export const listStart = (list: Block): number => {
+  const start = Number(list.attrs?.start ?? 1);
+  return Number.isInteger(start) ? start : 1;
+};
+
 export const headingOf = (block: Block) => {
   const level = Number(block.attrs?.heading);
   return Number.isInteger(level) && level >= 1 && level <= 6 ? level : 0;

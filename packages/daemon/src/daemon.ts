@@ -5043,7 +5043,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     if (from) return refuse(from);
     const reads: string[] = [S.sendList, S.sendFacts, S.sendPicture, S.sendRun];
     if (reads.includes(name) !== get) throw new OpenArtifactsError('invalid_argument', `${name} is a ${get ? 'write (POST)' : 'read (GET)'}.`, { status: 405 });
-    const setup: string[] = [S.sendSet, S.sendRemove, S.sendTest, S.sendSignIn, S.sendSignOut, S.sendAgent];
+    const setup: string[] = [S.sendSet, S.sendRemove, S.sendTest, S.sendCheck, S.sendSignIn, S.sendSignOut, S.sendAgent];
     if (setup.includes(name) && this.agentDenied(req, 'send-targets')) {
       return refuse(personDecides('Adding, changing, removing and testing send targets, signing in to them, and letting agents send there, are', 'settings', 'do it in Settings → Send targets on the home page, or with open-artifacts send targets in their own terminal'));
     }
@@ -5082,7 +5082,13 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         }
         case S.sendTest: {
           const result = await this.send.test(body);
-          this.log(`audit: tested ${typeof body.name === 'string' ? `the send target ${body.name}` : 'an unsaved send target'} (${result.ok ? 'it works' : result.error?.code}), asked by ${by()}`);
+          this.log(`audit: tested ${typeof body.name === 'string' ? `the send target ${body.name}` : 'an unsaved send target'} (${result.ok ? `it works${result.site?.mediaHost ? `, its files go to ${result.site.mediaHost}` : ''}` : result.error?.code}), asked by ${by()}`);
+          return sendJson(res, 200, result);
+        }
+        case S.sendCheck: {
+          const result = await this.send.check(body);
+          const failed = result.steps.filter((step) => step.state === 'fail').map((step) => step.id);
+          this.log(`audit: checked the send target ${String(body.name)} (${result.error?.code ?? (failed.length ? `wrong: ${failed.join(', ')}` : 'nothing wrong')}${result.url ? '; a post stays there' : ''}), asked by ${by()}`);
           return sendJson(res, 200, result);
         }
         case S.sendSignIn: {
@@ -5700,6 +5706,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case R.sendSet:
       case R.sendRemove:
       case R.sendTest:
+      case R.sendCheck:
       case R.sendSignIn:
       case R.sendSignOut:
       case R.sendAgent:

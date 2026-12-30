@@ -9,7 +9,7 @@ import { toast } from '@openartifactsai/ui';
 import { ApiError, api } from '../lib/api.ts';
 import { t } from '../lib/i18n.ts';
 import { openExternal } from './bridge.ts';
-import { docTabs, openPage, editForm, formProblem, leavePage, maySend, partOf, requestOf, resultLink, sendErrorOf, tabOfHash, targetOf, uploadProblem, webAddress, withEntry, withFacts, withoutError, withRun, type SendState } from './send.ts';
+import { docTabs, draftRisk, openPage, openWords, editForm, formProblem, leavePage, maySend, partOf, requestOf, resultLink, sendErrorOf, tabOfHash, targetOf, uploadProblem, webAddress, withEntry, withFacts, withoutError, withRun, type SendState } from './send.ts';
 import { isExportPage, useShell } from './store.ts';
 
 /** How often a send that runs is asked about, ms: its events may be lost (the stream broke, the computer slept). */
@@ -106,8 +106,9 @@ function sayEnded(run: SendRun): void {
     toasts.set(run.to, toast.add({ title: t('sendOutToastFailed', { target }), type: 'error' }));
     return;
   }
-  const link = resultLink(run, targetOf(send(), run.to));
-  const action = link ? { actionProps: { children: t(run.result?.state === 'draft' ? 'sendOutOpenDrafts' : 'sendOutOpen'), onClick: () => openExternal(link) } } : {};
+  const to = targetOf(send(), run.to);
+  const link = resultLink(run, to);
+  const action = link ? { actionProps: { children: t(openWords(run, to)), onClick: () => openExternal(link) } } : {};
   toasts.set(run.to, toast.add({ title: t('sendOutToastDone', { target }), ...action }));
 }
 
@@ -180,7 +181,8 @@ export async function startSend(name: string, options: { force?: boolean } = {})
   const id = sendable();
   const target = targetOf(send(), name);
   const form = send().forms[name];
-  if (!id || !target || !form || send().busy[name]) return;
+  // A site that keeps no drafts gets nothing until the person says "publish": the form tells them.
+  if (!id || !target || !form || send().busy[name] || draftRisk(target, form) === 'no') return;
   const problem = formProblem(target, form);
   if (problem) return setError(name, problem);
   update((state) => withoutError(state, name));
@@ -200,9 +202,15 @@ export async function startSend(name: string, options: { force?: boolean } = {})
   }
 }
 
-/** Sends it as a new one: what was made last time is gone, or stays as it is. */
+/**
+ * Sends it as a new one: what was made last time is gone, or stays as it is. Where the new post may be public at once,
+ * the form says so first, with the switch that an update does not have: the person presses Send there.
+ */
 export function sendAsNew(name: string): void {
   update((state) => editForm(state, name, 'mode', 'new'));
+  const target = targetOf(send(), name);
+  const form = send().forms[name];
+  if (target && form && draftRisk(target, form)) return;
   void startSend(name);
 }
 

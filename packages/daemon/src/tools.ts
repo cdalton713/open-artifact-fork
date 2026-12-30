@@ -108,6 +108,7 @@ import {
   MEDIA_ACTION,
   SEND_ACTION,
   SEND_FORMATS,
+  type SendDrafts,
   type SendTargetView,
   isSendFormat,
   type SendError,
@@ -263,6 +264,7 @@ const agentTarget = (target: SendTargetView, mayModify: boolean) => ({
   ready: target.ready,
   allowed: mayModify && target.agent !== undefined && target.agent !== 'refused',
   leaves: target.leaves,
+  ...(target.drafts ? { drafts: target.drafts } : {}),
 });
 
 /** A send that failed, as the tool answers it: its `data` says which field, how much fits, which address. */
@@ -282,6 +284,15 @@ const sendFromPanel = (): string =>
 /** How an agent sends, once it may. */
 const SEND_HOW =
   'Send only when the person asks: args {to, title?, fields?, tab?, mode?: "new" | "update", force?}. It replaces the last one sent there, with whatever was changed in it by hand; mode "new" makes another. A title left out is the document\'s own; a field left out stays as it was last sent there. Omit tab unless tabs is listed. A picture field takes a ref of pictures, any other upload of the artifact (blob/<id>), or the absolute path of a file. leaves "draft": nothing is published, so say that the person checks and publishes it there.';
+/** What an agent is told of sites, by whether they keep drafts, where the targets have one. */
+const draftWords = (targets: readonly { drafts?: SendDrafts }[]): string[] => {
+  const some = (drafts: SendDrafts): boolean => targets.some((target) => target.drafts === drafts);
+  return [
+    ...(targets.some((target) => target.drafts) ? ['A blog or website gets a new post as a draft unless fields.publish is true: set that only when the person asks you to publish.'] : []),
+    ...(some('unknown') ? ['drafts "unknown": the site does not say that it keeps drafts, so it may publish the post at once. Say so before the first send there.'] : []),
+    ...(some('no') ? ['drafts "no": every post there is public at once, so nothing is sent without publish: true.'] : []),
+  ];
+};
 /** How many of a document's pictures an agent is told of, to pick a cover from. */
 const SEND_PICTURES_SHOWN = 30;
 
@@ -3288,7 +3299,7 @@ export class Tools {
           note: !mayModify ? SEND_READ_ONLY : !targets.length
             ? `Nothing is set up to send this to. ${sendSetup()}`
             : [
-                ...(allowed.length ? [SEND_HOW] : []),
+                ...(allowed.length ? [SEND_HOW, ...draftWords(allowed)] : []),
                 ...(allowed.length < targets.length ? [`${allowed.length ? 'A target with allowed: false' : 'Sending there'} needs the person's leave first: ${sendFromPanel()}`] : []),
                 `A target that is not ready is the person's to complete in ${placeName('settings', 'Settings → Send targets')}.`,
               ].join(' '),

@@ -10,13 +10,16 @@ import { registerHooks } from 'node:module';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SEND_ERROR_CODES, SEND_PROVIDERS, sendProviderOf, type SendError, type SendErrorCode, type SendFactsResponse, type SendRun, type SendStep, type SendTargetView, type ShellBoot } from '@openartifactsai/protocol';
-import { sendErrorWords, sendText } from '@openartifactsai/library-page/settings';
+import { sendAgentHints, sendErrorWords, sendTargetTitle, sendText } from '@openartifactsai/library-page/settings';
 import { transformSync } from 'esbuild';
 import { translate, type MessageKey } from '../src/lib/i18n.ts';
+import shellKo from '../src/lib/locales/ko.json' with { type: 'json' };
 import {
   canUpdate,
   changeForm,
   closePage,
+  draftRisk,
+  draftUnsure,
   editForm,
   EMPTY_SEND,
   ENDED_SHOWN_MS,
@@ -29,6 +32,7 @@ import {
   newForm,
   noteGroups,
   openPage,
+  openWords,
   partOf,
   partsOf,
   refreshForm,
@@ -74,6 +78,21 @@ const WECHAT = targetOfService('wechat', { name: 'mp', label: 'Field Notes', set
 const FEISHU = targetOfService('feishu', { settings: { region: 'feishu', appId: 'cli_1' }, secrets: { appSecret: {} }, signIn: { state: 'in', callback: 'http://localhost:4800/api/open-artifacts.send.callback' } });
 const GOOGLE = targetOfService('google', { settings: { clientId: 'x' }, secrets: { clientSecret: {} }, signIn: { state: 'in', callback: 'http://localhost:4800/api/open-artifacts.send.callback' } });
 const PROGRAM: SendTargetView = { name: 'blog', label: 'My blog', command: ['node', 'send.mjs'], format: 'markdown', settings: {}, secrets: {}, fields: [{ name: 'section', label: 'Section', type: 'choice', required: true, choices: [{ id: 'notes', label: 'Notes' }, { id: 'essays', label: 'Essays' }] }], update: 'none', leaves: 'document', ready: true };
+
+/** A blog that says it keeps drafts, with a field of its own; `drafts` for one that says otherwise. */
+const SITE = targetOfService('micropub', {
+  name: 'my-blog',
+  label: 'My blog',
+  settings: { endpoint: 'https://example.com/micropub' },
+  secrets: { token: { hint: 'ab12' } },
+  fields: [
+    ...sendProviderOf('micropub')!.fields,
+    { name: 'destination', label: 'Destination', type: 'choice', choices: [{ id: 'https://notes.example.com/', label: 'Notes' }] },
+    { name: 'series', label: 'Series', type: 'text', required: true, newOnly: true, help: 'The series it belongs to.' },
+  ],
+  drafts: 'yes',
+});
+const siteWith = (drafts: SendTargetView['drafts']): SendTargetView => ({ ...SITE, drafts });
 
 const ONE = '1a2b3c4d-0001';
 const TWO = '1a2b3c4d-0002';
@@ -178,8 +197,91 @@ describe('the form', () => {
   });
 
   it('has words of its own for every field of a service it knows, and a program’s as it gives them', () => {
-    for (const info of SEND_PROVIDERS) for (const field of info.fields) assert.ok('key' in fieldWords({ provider: info.id }, field).label, `${info.id} ${field.name}`);
-    assert.deepEqual(fieldWords({}, { ...PROGRAM.fields[0]!, help: 'Where it goes.' }), { label: { text: 'Section' }, hint: { text: 'Where it goes.' }, none: 'sendOutCoverNone' });
+    const form = newForm(PROGRAM, answer(), '');
+    for (const info of SEND_PROVIDERS) for (const field of info.fields) assert.ok('key' in fieldWords({ provider: info.id }, field, form).label, `${info.id} ${field.name}`);
+    assert.deepEqual(fieldWords({}, { ...PROGRAM.fields[0]!, help: 'Where it goes.' }, form), { label: { text: 'Section' }, hint: { text: 'Where it goes.' }, none: 'sendOutCoverNone' });
+  });
+});
+
+describe('the form for a blog or website', () => {
+  const last = { 'my-blog': { title: 'Shorter', fields: { digest: 'Before.', publish: true, series: 'field' }, at: AT, url: 'https://example.com/notes/a' } };
+  const names = (target: SendTargetView, form: SendForm): string[] => shownFields(target, form).map((field) => field.name);
+  const hintOf = (target: SendTargetView, form: SendForm, name = 'publish') => fieldWords(target, target.fields.find((field) => field.name === name)!, form).hint;
+
+  it('has words for its fields in every language, and the site’s own for those the site asks for', () => {
+    const form = newForm(SITE, answer(), '');
+    const words = SITE.fields.filter((field) => field.name !== 'series').map((field) => fieldWords(SITE, field, form));
+    const keys = words.flatMap(({ label, hint }) => [label, ...(hint ? [hint] : [])]).map((said) => ('key' in said ? said.key : assert.fail(said.text)));
+    assert.equal(keys.length, 9);
+    for (const key of keys) {
+      for (const lang of LANGS) assert.ok(translate(lang, key), `${lang} ${key}`);
+      assert.ok(Object.hasOwn(shellKo, key), `ko ${key}`);
+    }
+    assert.deepEqual(fieldWords(SITE, SITE.fields.at(-1)!, form), { label: { text: 'Series' }, hint: { text: 'The series it belongs to.' }, none: 'sendOutCoverNone' });
+    // Without a cover it has none: not the first picture of the text, as at WeChat.
+    assert.equal(fieldWords(SITE, SITE.fields.find((field) => field.name === 'cover')!, form).none, 'sendOutCoverNone');
+  });
+
+  it('shows and sends what is for a new post only when it makes one', () => {
+    const form = newForm(SITE, answer({}, { last }), '');
+    assert.equal(form.mode, 'update');
+    assert.deepEqual(names(SITE, form), ['digest', 'tags', 'cover', 'slug', 'destination']);
+    assert.deepEqual(Object.keys(requestOf('art_1', SITE, form).fields!), ['digest', 'tags', 'cover', 'slug', 'destination']);
+    // Left empty, the address of a post that is there stays; only a new one gets its address from the site.
+    assert.deepEqual([hintOf(SITE, form, 'slug'), hintOf(SITE, changeForm(form, 'mode', 'new'), 'slug')], [{ key: 'sendOutSlugKeep' }, { key: 'sendOutSlugHint' }]);
+    // Not asked for, so not missing either.
+    assert.equal(formProblem(SITE, changeForm(form, 'series', '')), null);
+
+    const anew = changeForm(changeForm(form, 'mode', 'new'), 'publish', true);
+    assert.deepEqual(names(SITE, anew).filter((name) => name === 'publish' || name === 'series'), ['publish', 'series']);
+    assert.equal(requestOf('art_1', SITE, anew).fields!.publish, true);
+    assert.deepEqual([formProblem(SITE, changeForm(anew, 'series', ''))?.code, formProblem(SITE, anew)], ['missing_field', null]);
+    // Back to the update and here again: as the person left it.
+    const again = changeForm(changeForm(anew, 'mode', 'update'), 'mode', 'new');
+    assert.deepEqual([names(SITE, again), again.fields.publish], [names(SITE, anew), true]);
+  });
+
+  it('starts as a draft each time, also after one that was published at once', () => {
+    const form = newForm(SITE, answer({}, { last }), '');
+    assert.deepEqual([form.fields.publish, form.fields.series, form.fields.digest], [false, 'field', 'Before.']);
+    let state = editForm(editForm(openPage(read(answer({}, { targets: [SITE] })), 'my-blog'), 'my-blog', 'publish', true), 'my-blog', 'series', 'field');
+    state = withRun(withRun(state, run({ to: 'my-blog' })), run({ to: 'my-blog', state: 'done', endedAt: AT, result: { state: 'created', notes: [] } }));
+    state = withFacts(state, '', answer({}, { targets: [SITE], last }));
+    assert.deepEqual([state.forms['my-blog']?.mode, state.forms['my-blog']?.fields.publish], ['update', false]);
+  });
+
+  it('says what may become of a draft before it is sent', () => {
+    const draft = newForm(SITE, answer(), '');
+    const published = changeForm(draft, 'publish', true);
+    const update = newForm(SITE, answer({}, { last }), '');
+    const risks = (drafts: SendTargetView['drafts']) => [draft, published, update].map((form) => draftRisk(siteWith(drafts), form));
+    assert.deepEqual(risks('yes'), [null, null, null]);
+    assert.deepEqual(risks('unknown'), ['unknown', null, null]);
+    assert.deepEqual(risks('no'), ['no', null, null]);
+    const { drafts: _none, ...silent } = SITE;
+    assert.equal(draftRisk(silent, draft), 'unknown', 'a site nobody asked yet');
+    for (const other of [WECHAT, GOOGLE, PROGRAM]) assert.equal(draftRisk(other, newForm(other, answer(), '')), null, other.name);
+
+    assert.deepEqual(hintOf(SITE, draft), { key: 'sendOutPublishHint' });
+    // Not "the site keeps it as a draft" where that is not known.
+    assert.deepEqual(hintOf(siteWith('unknown'), draft), { key: 'sendOutPublishAsk' });
+    assert.deepEqual(hintOf(siteWith('no'), draft), { key: 'sendOutPublishNeeded' });
+    assert.equal(hintOf(siteWith('no'), published), null);
+  });
+
+  it('says that a post an agent sends may be public where no draft is certain', () => {
+    const hints = (view: SendTargetView): string[] => sendAgentHints(view);
+    assert.deepEqual(hints({ ...SITE, agent: 'refused' }), ['sendAgentHint']);
+    assert.deepEqual(hints({ ...siteWith('unknown'), agent: 'refused' }), ['sendAgentHint', 'sendAgentMayBePublic']);
+    assert.deepEqual(hints({ ...siteWith('no'), agent: 'access' }), ['sendAgentAccess', 'sendAgentPublic']);
+    assert.deepEqual(hints({ ...GOOGLE, agent: 'allowed' }), ['sendAgentHint']);
+  });
+
+  it('is called by its address when nobody gave it a name, so that two blogs can be told apart', () => {
+    const { label } = sendProviderOf('micropub')!;
+    assert.deepEqual(sendTargetTitle({ ...SITE, label }), { text: 'example.com' });
+    assert.deepEqual(sendTargetTitle(SITE), { text: 'My blog' });
+    assert.deepEqual(sendTargetTitle({ ...SITE, label, settings: {} }), { key: 'sendServiceMicropub' });
   });
 });
 
@@ -303,6 +405,21 @@ describe('a send in words', () => {
     assert.equal(resultWords(run({ result: { state: 'updated', notes: [] } }), GOOGLE), 'sendOutUpdated');
     assert.equal(resultLink(run({ result: { state: 'created', url: 'https://docs.google.com/document/d/1', notes: [] } }), GOOGLE), 'https://docs.google.com/document/d/1');
     assert.equal(resultLink(run({ result: { state: 'created', url: 'javascript:alert(1)', notes: [] } }), PROGRAM), '');
+    assert.deepEqual([openWords(draft, WECHAT), openWords(run({ result: { state: 'created', notes: [] } }), GOOGLE)], ['sendOutOpenDrafts', 'sendOutOpen']);
+  });
+
+  it('says of a site’s post whether it is a draft or published, and asks to look when that is not certain', () => {
+    const made = (state: 'draft' | 'created' | 'updated', url?: string): SendRun => run({ to: 'my-blog', state: 'done', result: { state, ...(url ? { url } : {}), notes: [] } });
+    const words = (drafts: SendTargetView['drafts']) => (['draft', 'created', 'updated'] as const).map((state) => resultWords(made(state), siteWith(drafts)));
+    assert.deepEqual(words('yes'), ['sendOutSiteDrafted', 'sendOutPublished', 'sendOutUpdated']);
+    assert.deepEqual(words('unknown'), ['sendOutSiteDraftSent', 'sendOutPublished', 'sendOutUpdated']);
+    assert.equal(translate('en', 'sendOutSiteDrafted', { target: 'My blog' }), 'Saved as a draft at My blog.');
+    assert.deepEqual((['draft', 'created', 'updated'] as const).map((state) => draftUnsure(made(state), siteWith('unknown'))), [true, false, false]);
+    assert.deepEqual([draftUnsure(made('draft'), SITE), draftUnsure(made('draft'), WECHAT)], [false, false]);
+    // The draft itself is opened, not a place where drafts are.
+    assert.equal(openWords(made('draft'), SITE), 'sendOutOpen');
+    assert.equal(resultLink(made('draft', 'https://example.com/?p=12'), SITE), 'https://example.com/?p=12');
+    assert.equal(resultLink(made('draft'), SITE), 'https://example.com/');
   });
 
   it('counts what was left out in the person’s words, and shows what it does not know as it came', () => {
@@ -314,13 +431,15 @@ describe('a send in words', () => {
     ]);
     const source = noteGroups([{ code: 'kept_as_text', what: 'diagram (its source)', count: 2 }, { code: 'kept_as_text', what: 'formula (its source)', count: 1 }]);
     assert.deepEqual(source.flatMap(({ lines }) => lines), [{ what: { key: 'sendOutNoteDiagram' }, count: 2 }, { what: { key: 'sendOutNoteFormula' }, count: 1 }]);
+    const site = noteGroups([{ code: 'kept_as_text', what: 'video (the site did not take the file)', count: 1 }, { code: 'kept_as_text', what: 'merged cells (Markdown)', count: 3 }]);
+    assert.deepEqual(site.flatMap(({ lines }) => lines), [{ what: { key: 'sendOutNoteVideoRefused' }, count: 1 }, { what: { key: 'sendOutNoteMergedCells' }, count: 3 }]);
   });
 });
 
 describe('a failure', () => {
   it('has words in every language for every code', () => {
-    for (const lang of LANGS) for (const code of SEND_ERROR_CODES) {
-      const words = sendErrorWords(failure(code, { limit: 64, actual: 70, ip: '203.0.113.7' }), { target: 'Field Notes', provider: 'wechat' });
+    for (const provider of ['wechat', 'micropub']) for (const lang of LANGS) for (const code of SEND_ERROR_CODES) {
+      const words = sendErrorWords(failure(code, { limit: 64, actual: 70, ip: '203.0.113.7' }), { target: 'Field Notes', provider });
       const text = sendText(words, (key, params) => translate(lang, key, params));
       assert.ok(words.key && text && !text.includes('{'), `${lang} ${code}: ${text}`);
       if (lang !== 'en') assert.notEqual(text, sendText(words, (key, params) => translate('en', key, params)), `${lang} ${code}`);
@@ -351,6 +470,12 @@ describe('a failure', () => {
     assert.equal(lookAt(GOOGLE, last, failure('uncertain')), 'https://docs.google.com/document/');
     assert.equal(lookAt({ ...FEISHU, settings: { region: 'lark' } }, null), 'https://www.larksuite.com/drive/');
     assert.equal(lookAt(PROGRAM, null, failure('uncertain')), '');
+    // A site: the last post, else its front page, wherever its endpoint is.
+    const post = { last: { 'my-blog': { title: 'x', fields: {}, at: AT, url: 'https://example.com/notes/a' } } };
+    assert.equal(lookAt(SITE, post, failure('remote_changed')), 'https://example.com/notes/a');
+    assert.equal(lookAt(SITE, post, failure('uncertain')), 'https://example.com/');
+    assert.equal(lookAt({ ...SITE, settings: { endpoint: 'http://localhost:4321/api/micropub?x=1' } }, null), 'http://localhost:4321/');
+    assert.equal(lookAt({ ...SITE, settings: { endpoint: 'javascript:alert(1)' } }, null), '');
   });
 
   it('keeps the daemon’s code, words and data', () => {
@@ -447,6 +572,40 @@ describe('the calls behind it', () => {
     assert.deepEqual(state().busy, {});
     actions.onSendProgress(run({ state: 'done', endedAt: AT, result: { state: 'draft', notes: [] } }));
     assert.equal(sendView(state(), WECHAT, t).view, 'done');
+  });
+
+  it('sends a site nothing new before the person has seen that it may be public', async () => {
+    let drafts: SendTargetView['drafts'] = 'unknown';
+    const last = { 'my-blog': { title: 'Shorter', fields: { series: 'field' }, at: AT, url: 'https://example.com/notes/a' } };
+    answers = (route) => (route === 'send.start' ? { status: 409, body: { code: 'previous_gone', message: 'gone' } } : { body: answer({}, { targets: [siteWith(drafts)], last }) });
+    const sent = (): string[] => calls.filter((call) => call.route === 'send.start').map((call) => (call.body as { mode: string }).mode);
+    const gone = async (): Promise<void> => {
+      open();
+      await actions.loadSend();
+      actions.openSendPage('my-blog');
+      await actions.startSend('my-blog');
+      assert.equal(state().errors['my-blog']?.code, 'previous_gone');
+      calls.length = 0;
+      actions.sendAsNew('my-blog');
+      assert.deepEqual([state().forms['my-blog']?.mode, state().errors['my-blog']], ['new', undefined]);
+    };
+    await gone();
+    assert.deepEqual(sent(), [], 'the form shows the notice first');
+    await actions.startSend('my-blog');
+    assert.deepEqual(sent(), ['new'], 'and is no obstacle');
+
+    drafts = 'no';
+    await gone();
+    await actions.startSend('my-blog');
+    assert.deepEqual(sent(), [], 'it keeps no drafts');
+    await actions.changeSend('my-blog', 'publish', true);
+    await actions.startSend('my-blog');
+    assert.deepEqual(sent(), ['new']);
+
+    // Nothing to say: sent at once, as anywhere else.
+    drafts = 'yes';
+    await gone();
+    assert.deepEqual(sent(), ['new']);
   });
 
   it('starts the next send of another tab with what was sent from it, with the panel closed meanwhile', async () => {

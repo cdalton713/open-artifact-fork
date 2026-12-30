@@ -24,8 +24,11 @@ import {
   startFileName,
   type SendAgentLeave,
   type SendAgentRequest,
-  type SendCommandDescription,
+  type SendCheckRequest,
+  type SendCheckResult,
+  type SendConfig,
   type SendDocFacts,
+  type SendDrafts,
   type SendError,
   type SendErrorCode,
   type SendFactsResponse,
@@ -54,7 +57,7 @@ import { files } from '../paths.ts';
 import { oursOnly, placeName } from '../person-step.ts';
 import { describeSendProgram, programInfo, SEND_LIMIT_MS, sendProgram, webAddress, type ProgramSendContext } from './command.ts';
 import { exportedArticle, exportedFile, fieldPicture, FORMAT_FILES, pictureTypeOf, sendNotesOf, sendNoteText, SendUploads } from './files.ts';
-import { SendFailure, type SendJob, type SendProvider } from './provider.ts';
+import { SendFailure, type SendDescription, type SendJob, type SendProvider } from './provider.ts';
 import { SendRecords } from './records.ts';
 import { SendScrubber } from './scrub.ts';
 import { SendSignIns, type SignInPage } from './signin.ts';
@@ -130,12 +133,17 @@ const LIMITS = {
   answerWaitMs: 20_000,
   /** How often a page hears of progress. */
   progressMs: 250,
-  /** How long a list waits for the programs to say what they take, and how long what they said counts. */
+  /** How long a list waits for the programs and sites to say what they take, and how long what they said counts. */
   describeWaitMs: 3_000,
   describedMs: 60_000,
   /** The same for a program that failed to say it: someone may be mending it. */
   undescribedMs: 5_000,
+  /** How long a site may take to say it, and how long what it said counts: a site seldom changes, and is far away. */
+  siteMs: 15_000,
+  siteDescribedMs: 10 * 60_000,
   testMs: 30_000,
+  /** Everything a check of a site tries. */
+  checkMs: 2 * 60_000,
   signInMs: 10 * 60_000,
   uploadMs: 3_600_000,
 };
@@ -154,12 +162,14 @@ interface Live {
   dir?: string;
   /** The folder around it, when it was made for it. */
   around?: string;
+  /** Whether the site it goes to keeps drafts. */
+  drafts?: SendDrafts;
 }
 
 interface Described {
   of: string;
   at: number;
-  description?: SendCommandDescription;
+  description?: SendDescription;
   problem?: string;
   asking?: Promise<void>;
 }
@@ -168,12 +178,17 @@ interface Described {
 interface Looked {
   config: SendTargetConfig;
   provider: SendProvider | null;
+  /** The service's facts, with what the target said of itself in their place. */
+  info: SendProviderInfo;
+  description: SendDescription | null;
   view: SendTargetView;
   secrets: Record<string, string>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const invalid = (message: string, field?: string): SendFailure => new SendFailure('invalid_request', message, field ? { data: { field } } : {});
+/** What an agent is told of a draft at a site that does not say whether it keeps them. */
+const DRAFT_UNSURE = 'The site does not say whether it keeps drafts, so the post may be public already: ask the person to open it and look.';
 const sendSettings = (): string => placeName('settings', 'Settings → Send targets on the home page');
 
 export class SendService {
@@ -190,6 +205,10 @@ export class SendService {
   /** The latest send, by artifact and target. */
   readonly #latest = new Map<string, string>();
   readonly #described = new Map<string, Described>();
+  /** The other host a site takes files at, by its place, as the tests of this run found them. */
+  readonly #hosts = new Map<string, string>();
+  /** Checks of a site that are going on. */
+  #checking = 0;
   readonly #sweeper: ReturnType<typeof setInterval>;
   #closed = false;
 
@@ -245,8 +264,12 @@ export class SendService {
     await this.#load(sendTargetOf(readSend(path), sendTargetName(request.name)));
     let signedOut: boolean | undefined;
     const { name, target, before, said } = await this.#keys.change(this.#file(), () => {
-      const change = applySendSet(readSend(path), request);
+      const config = readSend(path);
+      const change = applySendSet(config, this.#withoutOwnName(config, request));
       const { name, target, before } = change;
+      // Tested before it was saved: the person saw then where its files go.
+      const host = this.#hosts.get(sendPlaceOf(target));
+      if (host) target.mediaHost = host;
       this.#provider(name, target, null)?.checkSettings?.(sendSettingsOf(target));
       return {
         value: withSendTarget(name, target, path),
@@ -261,6 +284,18 @@ export class SendService {
     this.#described.delete(name);
     this.#changed();
     return { list: await this.list(), said: `${said}${signedOut ? ' and dropped its sign-in' : ''}` };
+  }
+
+  /**
+   * A change of a target without the label it says of itself: a form or a command line gives back what it was shown,
+   * and kept as the person's own it would stay when the site changes its name.
+   */
+  #withoutOwnName(config: SendConfig, request: Partial<SendSetRequest>): Partial<SendSetRequest> {
+    const before = typeof request.name === 'string' ? sendTargetOf(config, request.name) : undefined;
+    const { target } = request;
+    if (!before || before.label || !target?.label || target.label !== this.#look(request.name!, before).view.label) return request;
+    const { label: _, ...rest } = target;
+    return { ...request, target: rest };
   }
 
   /** Takes a target out with its keys, its sign-in and what is known of the sends to it. */
@@ -310,7 +345,7 @@ export class SendService {
       if (lacking) throw new SendFailure('missing_field', `${lacking.label} is needed.`, { data: { field: lacking.name } });
       const settings = sendSettingsOf(target);
       if (target.command) {
-        const description = this.#scrub.value(await describeSendProgram(target, { settings, secrets, signal, log: (line) => this.#log(line) }, this.#programOptions()));
+        const description = await this.#asked(name, target, secrets, signal);
         if (saved && signedIn) {
           this.#described.set(name, { of: this.#printOf(target), at: Date.now(), description });
           this.#changed();
@@ -323,13 +358,78 @@ export class SendService {
       const label = provider.info.label;
       const ctx = this.#context(name, target, provider, { settings, secrets, signal, label });
       if (!signedIn) ctx.token = () => Promise.reject(new SendFailure('needs_sign_in', `${label} is not signed in with these settings.`, { fix: 'Save the target, then sign in.' }));
-      await untilAborted(provider.test(ctx), signal);
-      return { ok: true };
+      const site = await untilAborted(provider.test(ctx), signal);
+      if (!site) return { ok: true };
+      await this.#keepHost(name, target, saved, site.mediaHost);
+      if (saved && signedIn) {
+        this.#described.delete(name);
+        await untilAborted(this.#describe(name, target), signal).catch(() => undefined);
+        this.#changed();
+      }
+      return { ok: true, site: this.#scrub.value(site) };
     } catch (error) {
       const failure = signal.aborted ? new SendFailure('timeout', `It did not answer within ${Math.round(this.#limits.testMs / 1000)} seconds.`) : this.#failure(error);
       this.#logFailure(request.name === undefined ? 'testing an unsaved send target' : `testing the send target ${name}`, failure);
       return { ok: false, error: this.#publicError(failure.toError()) };
     }
+  }
+
+  /**
+   * Writes down the host a site's files go to, when that is another one than the address the person typed: the token
+   * goes there too, and they have now seen it. For a target that is not saved yet, {@link set} does it.
+   */
+  async #keepHost(name: string, target: SendTargetConfig, saved: SendTargetConfig | undefined, found: string | undefined): Promise<void> {
+    const place = sendPlaceOf(target);
+    const host = found && found !== typedHost(target) ? found : undefined;
+    if (host) this.#hosts.set(place, host);
+    else this.#hosts.delete(place);
+    if (!saved || sendPlaceOf(saved) !== place || saved.mediaHost === host) return;
+    const { path } = this.#file();
+    await this.#keys.change(this.#file(), () => {
+      const now = sendTargetOf(readSend(path), name);
+      // Changed or removed while the site was asked: this host belongs to nothing here.
+      if (!now || sendPlaceOf(now) !== place) return { value: withSendTarget(name, now ?? null, path), answer: null };
+      const { mediaHost: _, ...rest } = now;
+      return { value: withSendTarget(name, { ...rest, ...(host ? { mediaHost: host } : {}) }, path), answer: null };
+    });
+  }
+
+  /**
+   * Tries everything a send may use at a site, for someone who builds its endpoint. It leaves a post there, so only the
+   * person asks for it. What was tried is answered even when the time is over before the end.
+   */
+  async check(request: Partial<SendCheckRequest>): Promise<SendCheckResult> {
+    const { name, target } = this.#existing(request.name);
+    if (request.publish !== undefined && typeof request.publish !== 'boolean') throw invalid('publish: true or false.', 'publish');
+    await this.#load(target);
+    const { provider, view, secrets } = this.#look(name, target);
+    if (!provider?.examine) throw new SendFailure('unsupported', `Only a blog or website can be checked; ${view.label} is none.`, { fix: `Test it instead${oursOnly(`: open-artifacts send targets test ${name}`) ?? ''}.` });
+    if (!view.ready) throw notReady(name, view);
+    const signal = AbortSignal.timeout(this.#limits.checkMs);
+    const steps: SendCheckResult['steps'] = [];
+    let left: string | undefined;
+    let error: SendError | undefined;
+    this.#checking++;
+    try {
+      const ctx = this.#context(name, target, provider, { settings: sendSettingsOf(target), secrets, signal, label: view.label });
+      await untilAborted(
+        provider.examine(ctx, {
+          publish: request.publish === true,
+          found: (step) => void (signal.aborted || steps.push({ ...step, detail: this.#scrub.text(step.detail) })),
+          left: (url) => {
+            left = this.#address(url);
+          },
+        }),
+        signal,
+      );
+    } catch (thrown) {
+      const failure = signal.aborted ? new SendFailure('timeout', `The check took longer than ${Math.round(this.#limits.checkMs / 1000)} seconds; it was stopped.`) : this.#failure(thrown);
+      this.#logFailure(`checking the send target ${name}`, failure);
+      error = this.#publicError(failure.toError());
+    } finally {
+      this.#checking--;
+    }
+    return { ok: !error && steps.every((step) => step.state !== 'fail'), steps, ...(left ? { url: left } : {}), ...(error ? { error } : {}) };
   }
 
   // ---- signing in ---------------------------------------------------------------------------------------------------
@@ -408,7 +508,7 @@ export class SendService {
 
   // ---- an artifact's form -------------------------------------------------------------------------------------------
 
-  /** Match the type's formats using local settings and any program descriptions already in memory. */
+  /** Match the type's formats using local settings and what programs and sites said of themselves before. */
   targetsFor(formats: readonly SendFormat[], targets = readSend(this.#o.files?.targets).targets): SendTargetView[] {
     return Object.entries(targets).map(([name, target]) => this.#look(name, target).view).filter((view) => formats.includes(view.format));
   }
@@ -501,7 +601,8 @@ export class SendService {
     const answer = (): { error: SendError } | SendAnswer => {
       const { to, label, result, error } = this.#public(live.run);
       if (!result) return { error: error! };
-      return { to, label, state: result.state, ...(result.url ? { url: result.url } : {}), ...(result.notes.length ? { notes: result.notes.map(sendNoteText) } : {}) };
+      const notes = [...result.notes.map(sendNoteText), ...(result.state === 'draft' && live.drafts === 'unknown' ? [DRAFT_UNSURE] : [])];
+      return { to, label, state: result.state, ...(result.url ? { url: result.url } : {}), ...(notes.length ? { notes } : {}) };
     };
     if (await this.#waited(live, this.#limits.answerWaitMs)) return answer();
     const task = `send-${randomBytes(6).toString('hex')}`;
@@ -530,8 +631,9 @@ export class SendService {
     return Object.values(readSend(this.#o.files?.targets).targets).some(which);
   }
 
-  /** Whether a send is running. */
+  /** Whether a send or a check is running. */
   busy(): boolean {
+    if (this.#checking) return true;
     for (const live of this.#runs.values()) if (live.run.state === 'running') return true;
     return false;
   }
@@ -625,24 +727,30 @@ export class SendService {
     };
     try {
       await within(this.#load(config));
-      if (config.command) {
+      if (this.#describes(name, config)) {
         await within(this.#describe(name, config));
         const described = this.#described.get(name);
-        if (described?.problem) throw new SendFailure('upstream_error', described.problem);
+        // A site that does not say what it takes may still take a post, or says in its own answer why not.
+        if (config.command && described?.problem) throw new SendFailure('upstream_error', described.problem);
       }
-      const { provider, view, secrets } = this.#look(name, config);
+      const { provider, info, description, view, secrets } = this.#look(name, config);
       live.run.label = view.label;
+      if (view.drafts) live.drafts = view.drafts;
       if (!provider || !view.ready) throw notReady(name, view);
       if (!source.formats.includes(view.format)) throw new SendFailure('unsupported', `${view.label} takes ${view.format}, which this artifact is not exported as.`);
       const { facts, part } = await within(write(this.#factsOf(source, request.tab)));
       const previous = this.#previous(request, view, part, facts.only);
       const last = caller.keepsFields && previous ? Object.fromEntries(Object.entries(previous.fields ?? {}).filter(([field]) => view.fields.some((one) => one.name === field))) : {};
-      const given = { ...last, ...request.fields };
-      const { title, fields } = filled(view, facts, request.title, given);
+      // A field that counts only for something new is neither asked for in an update nor sent with one.
+      const idle = new Set(previous ? view.fields.filter((field) => field.newOnly).map((field) => field.name) : []);
+      const asks = view.fields.filter((field) => !idle.has(field.name));
+      const without = <T>(values: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(values).filter(([field]) => !idle.has(field)));
+      const given = without({ ...last, ...request.fields });
+      const { title, fields } = filled({ ...view, fields: asks }, facts, request.title, given);
       const dir = this.#folder(live, source.folder);
       const pictures: SendJob['pictures'] = {};
       const texts: SendJob['fields'] = { ...fields };
-      for (const field of view.fields) {
+      for (const field of asks) {
         if (field.type !== 'picture' || typeof fields[field.name] !== 'string') continue;
         delete texts[field.name];
         if (!fields[field.name]) continue;
@@ -653,24 +761,29 @@ export class SendService {
           throw new SendFailure(failure.code, failure.message, { ...(failure.fix ? { fix: failure.fix } : {}), data: { ...failure.data, field: field.name } });
         }
       }
-      const { job, notes } = await this.#convert(dir, provider.info, source, part, title, (work) => within(write(work)));
-      Object.assign(job, { fields: texts, pictures, force: request.force === true, ...(previous ? { previous: previous.remote } : {}) } satisfies Partial<SendJob>);
+      const { job, notes } = await this.#convert(dir, info, source, part, title, (work) => within(write(work)));
+      Object.assign(job, { fields: texts, pictures, force: request.force === true, ...(previous ? { previous: previous.remote, last: { title: previous.title, fields: without(previous.fields) } } : {}) } satisfies Partial<SendJob>);
       this.#progress(live, 'check');
-      provider.check?.(job);
+      provider.check?.(job, description ?? undefined);
       signal.throwIfAborted();
       this.#progress(live, 'connect');
       const ctx = this.#context(name, config, provider, { settings: sendSettingsOf(config), secrets, signal, label: view.label, live, ...(part ? { tab: part } : {}) });
       const outcome = await afterAbort(write(provider.deliver(job, ctx)), signal, this.#limits.graceMs);
       const url = this.#address(outcome.remote.url);
       const { url: _, ...remote } = outcome.remote;
+      // An address with a key in it is kept nowhere: the next send then makes a new one.
+      if (this.#scrub.holds(remote.id)) remote.id = '';
       const record: SendRecord = {
         to: name,
         ...(part ? { tab: part } : facts.only ? { only: facts.only } : {}),
         remote: { ...remote, ...(url ? { url } : {}) },
         title,
         // What a form can fill in again: neither a file of this computer nor a picture that is kept for an hour, nor a
-        // summary that was the document's first words.
-        fields: Object.fromEntries(Object.entries(given).filter(([field, text]) => !(field in pictures) || /^\/?_?blob\//.test(text as string))),
+        // summary that was the document's first words. What counted only for the first send is still how it was made.
+        fields: Object.fromEntries([
+          ...Object.entries(previous?.fields ?? {}).filter(([field]) => idle.has(field)),
+          ...Object.entries(given).filter(([field, text]) => !(field in pictures) || /^\/?_?blob\//.test(text as string)),
+        ]),
         at: new Date().toISOString(),
       };
       const unkept = this.#keep(request.artifact, name, config, record);
@@ -707,7 +820,9 @@ export class SendService {
     const folder = join(dir, 'document');
     mkdirSync(folder);
     const asked = join(folder, `document${ext}`);
-    const args = format === 'article' ? { format, title, out: folder, pictures: info.article?.pictures ?? { types: ['image/png', 'image/jpeg'] }, links: info.article?.links ?? 'keep' } : { format, out: asked };
+    const { pictures = { types: ['image/png', 'image/jpeg'] }, links = 'keep', look, markdown, videos } = info.article ?? {};
+    const more = { ...(look ? { look } : {}), ...(markdown ? { markdown } : {}), ...(videos ? { videos } : {}) };
+    const args = format === 'article' ? { format, title, out: folder, pictures, links, ...more } : { format, out: asked };
     const { answer, warnings } = await within(source.export({ ...args, ...(part ? { tab: part } : {}) }));
     const made = format === 'article' ? exportedArticle(folder) : { ...exportedFile(folder, asked, answer.out), article: undefined };
     const { article } = made;
@@ -758,9 +873,14 @@ export class SendService {
     throw new SendFailure('not_found', `There is no send target ${name}.`, { fix: names.length ? `The targets here: ${names.slice(0, 30).join(', ')}.` : `The person adds one in ${sendSettings()}${oursOnly(', or with open-artifacts send targets add') ?? ''}.` });
   }
 
-  #provider(name: string, target: SendTargetConfig, description: SendCommandDescription | null): SendProvider | null {
+  #provider(name: string, target: SendTargetConfig, description: SendDescription | null): SendProvider | null {
     if (target.command) return sendProgram(name, target, description, this.#programOptions());
     return this.#o.providers.find((provider) => provider.info.id === target.provider) ?? null;
+  }
+
+  /** Whether a target says itself what it takes: a program, or a service whose places differ (a site). */
+  #describes(name: string, target: SendTargetConfig): boolean {
+    return !!target.command || !!this.#provider(name, target, null)?.describe;
   }
 
   #programOptions(): { env: NodeJS.ProcessEnv; tmpRoot?: string } {
@@ -779,10 +899,12 @@ export class SendService {
 
   /** A target as it is now: what it takes, whether it can be sent to, and what is missing. */
   #look(name: string, config: SendTargetConfig): Looked {
-    const described = config.command ? this.#described.get(name) : undefined;
+    const described = this.#described.get(name);
     const description = described?.of === this.#printOf(config) ? (described.description ?? null) : null;
     const provider = this.#provider(name, config, description);
-    const info = config.command ? programInfo(name, config, description) : (provider?.info ?? sendProviderOf(config.provider)!);
+    const info = config.command ? programInfo(name, config, description) : providerInfo(provider?.info ?? sendProviderOf(config.provider)!, description, provider?.called?.(sendSettingsOf(config)));
+    // A site that was not read yet, or cannot be, does not say.
+    const drafts = provider?.describe ? (description?.drafts ?? 'unknown') : undefined;
     const { secrets, missing } = this.#secretsOf(config);
     // A secret the key store was not asked for yet is not missing.
     const unread = Object.values(config.secrets ?? {}).some((kept) => isKeyReference(this.#keys.reveal(kept)) && !this.#keys.failed(kept));
@@ -796,11 +918,11 @@ export class SendService {
     if (config.command) problem ??= described?.problem ?? (description ? undefined : 'Its program has not said yet what it takes.');
     const signIn = provider?.signIn ? { ...this.#tokens.state(name), callback: this.#callback(provider) } : undefined;
     if (signIn && signIn.state !== 'in') problem ??= signIn.state === 'out' ? 'Not signed in.' : 'The sign-in has ended.';
-    const view = sendTargetView(name, config, { ...info, label: config.label ?? info.label }, { ...(signIn ? { signIn } : {}), ...(problem ? { problem } : {}), agent: this.#o.agent?.(config) }, this.#env);
-    return { config, provider, view, secrets };
+    const view = sendTargetView(name, config, { ...info, label: config.label ?? info.label, ...(drafts ? { drafts } : {}) }, { ...(signIn ? { signIn } : {}), ...(problem ? { problem } : {}), agent: this.#o.agent?.(config) }, this.#env);
+    return { config, provider, info, description, view, secrets };
   }
 
-  /** What a program's description depends on; a change of it asks again. Never shown. */
+  /** What a target's description depends on; a change of it asks again. Never shown. */
   #printOf(target: SendTargetConfig): string {
     return JSON.stringify([target.command, target.settings ?? {}, target.secrets ?? {}]);
   }
@@ -815,13 +937,13 @@ export class SendService {
     clearTimeout(timer);
   }
 
-  /** Asks each program among the targets what it takes, and waits a little: a slow one is heard of later. */
+  /** Asks each program and site among the targets what it takes, and waits a little: a slow one is heard of later. */
   async #describeAll(targets: Record<string, SendTargetConfig>): Promise<void> {
-    const programs = Object.entries(targets).filter(([, target]) => target.command);
-    if (!programs.length) return;
+    const asked = Object.entries(targets).filter(([name, target]) => this.#describes(name, target));
+    if (!asked.length) return;
     let late = false;
     const all = Promise.all(
-      programs.map(async ([name, target]) => {
+      asked.map(async ([name, target]) => {
         const before = this.#described.get(name);
         await this.#describe(name, target);
         return this.#described.get(name) !== before;
@@ -841,28 +963,39 @@ export class SendService {
     clearTimeout(timer);
   }
 
-  /** Learns what a program takes, unless that was asked a moment ago. Never throws: what went wrong is kept. */
+  /** What a target says of itself, asked now. Throws when it does not say. */
+  async #asked(name: string, target: SendTargetConfig, secrets: Record<string, string>, signal: AbortSignal): Promise<SendDescription> {
+    const settings = sendSettingsOf(target);
+    if (target.command) return this.#scrub.value(await describeSendProgram(target, { settings, secrets, signal, log: (line) => this.#log(line) }, this.#programOptions()));
+    const provider = this.#provider(name, target, null)!;
+    provider.checkSettings?.(settings);
+    return this.#scrub.value(await provider.describe!(this.#context(name, target, provider, { settings, secrets, signal, label: provider.info.label })));
+  }
+
+  /** Learns what a program or a site takes, unless that was asked a while ago. Never throws: what went wrong is kept. */
   #describe(name: string, target: SendTargetConfig): Promise<void> {
     const of = this.#printOf(target);
     const known = this.#described.get(name);
     if (known?.of === of && known.asking) return known.asking;
-    if (known?.of === of && Date.now() - known.at < (known.problem ? this.#limits.undescribedMs : this.#limits.describedMs)) return Promise.resolve();
+    const counts = known?.problem ? this.#limits.undescribedMs : target.command ? this.#limits.describedMs : this.#limits.siteDescribedMs;
+    if (known?.of === of && Date.now() - known.at < counts) return Promise.resolve();
     const entry: Described = { of, at: Date.now(), ...(known?.of === of && known.description ? { description: known.description } : {}) };
     let missing: string | undefined;
-    const ask = async (): Promise<SendCommandDescription> => {
+    const ask = async (): Promise<SendDescription> => {
       await this.#load(target);
       const read = this.#secretsOf(target);
       missing = read.missing;
       if (missing) throw new SendFailure('bad_credentials', missing);
-      return describeSendProgram(target, { settings: sendSettingsOf(target), secrets: read.secrets, signal: new AbortController().signal, log: (line) => this.#log(line) }, this.#programOptions());
+      return this.#asked(name, target, read.secrets, target.command ? new AbortController().signal : AbortSignal.timeout(this.#limits.siteMs));
     };
     entry.asking = ask().then(
       (description) => {
-        entry.description = this.#scrub.value(description);
+        entry.description = description;
       },
       (error: unknown) => {
         const failure = this.#failure(error);
-        delete entry.description;
+        // A site that cannot be reached now takes what it took before.
+        if (target.command) delete entry.description;
         entry.problem = this.#scrub.text(failure.message);
         if (!missing) this.#logFailure(`asking the send target ${name} what it takes`, failure);
       },
@@ -880,6 +1013,7 @@ export class SendService {
     return {
       settings,
       secrets,
+      ...(typeof config.mediaHost === 'string' ? { mediaHost: config.mediaHost } : {}),
       signal,
       log: (line) => this.#log(`send target ${name}: ${line}`),
       progress: (step, done, total) => {
@@ -1039,6 +1173,20 @@ export class SendService {
   errorOf(error: unknown): SendError {
     return this.#publicError(this.#failure(error).toError());
   }
+}
+
+/** The host of the address the person typed for a target (a site's endpoint); undefined for a service with one place for everyone. */
+function typedHost(target: SendTargetConfig): string | undefined {
+  const setting = (sendProviderOf(target.provider)?.settings ?? []).find((one) => one.address);
+  const address = setting && sendSettingsOf(target)[setting.name];
+  return address && URL.canParse(address) ? new URL(address).host : undefined;
+}
+
+/** A service's facts, with what one target of it said of itself put in their place. `called`: its name while it said none. */
+function providerInfo(info: SendProviderInfo, description: SendDescription | null, called: string | undefined): SendProviderInfo {
+  const { label = called, article, titleMax, fields, update } = description ?? {};
+  // Never `leaves`: what an agent may do without being allowed to follows from the service, not from what a site says.
+  return { ...info, ...(label ? { label } : {}), ...(article ? { article } : {}), ...(titleMax ? { titleMax } : {}), ...(fields ? { fields } : {}), ...(update ? { update } : {}) };
 }
 
 /** A request's shape, checked; whether its title and fields fit is said once the target is known. */

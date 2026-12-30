@@ -18,6 +18,7 @@ import {
   SEND_FORMAT_WORDS,
   SEND_PROGRAM,
   sendActions,
+  sendAgentHints,
   sendCallbackOf,
   sendConsoleUrl,
   sendDefaultName,
@@ -27,17 +28,21 @@ import {
   sendErrorSetting,
   sendErrorWords,
   sendIpWhere,
+  sendLabelHint,
   sendProgramSays,
   sendSaveRequest,
   sendSecretLines,
   sendSecretsStay,
   sendSecretWords,
   sendServiceAbout,
+  sendServiceDocs,
   sendServiceHelp,
   sendServiceName,
   sendSettingWords,
   sendSignInAddress,
   sendSignInRefusal,
+  sendSiteHost,
+  sendSiteSays,
   sendStepOneProblem,
   sendTargetKind,
   sendTargetState,
@@ -164,6 +169,7 @@ export function SendTargetRow({ target, list, reload, onEdit, onRemove }: { targ
   const secrets = sendSecretLines(target, t, list.providers);
   const callback = sendCallbackOf(target);
   const signedIn = target.signIn?.state === 'in';
+  const host = sendSiteHost(list.providers.find((p) => p.id === target.provider), target.settings);
   useEffect(() => {
     if (signedIn) setWaiting('');
   }, [signedIn]);
@@ -258,13 +264,13 @@ export function SendTargetRow({ target, list, reload, onEdit, onRemove }: { targ
                   {t('sendAgent')}
                 </span>
                 <span className="oa-set-hint" id={`${agentId}-hint`}>
-                  {t(target.agent === 'access' ? 'sendAgentAccess' : 'sendAgentHint')}
+                  {sentences(...sendAgentHints(target).map((key) => t(key)))}
                 </span>
               </span>
               <SettingsSwitch checked={target.agent !== 'refused'} disabled={!!busy || target.agent === 'access'} aria-labelledby={`${agentId}-label`} aria-describedby={`${agentId}-hint`} onChange={(allowed) => void letAgents(allowed)} />
             </div>
           )}
-          <TestOutcome result={result} title={title} provider={target.provider} />
+          <TestOutcome result={result} title={title} provider={target.provider} host={host} />
           {error && <SettingsNote tone="danger">{error}</SettingsNote>}
         </>
       }
@@ -294,11 +300,24 @@ export function SendTargetRow({ target, list, reload, onEdit, onRemove }: { targ
   );
 }
 
-/** How a test went. */
-function TestOutcome({ result, title, provider }: { result: SendTestResult | null; title: string; provider: string | undefined }) {
+/** How a test went. `host`: the target is a site of the person's, there. */
+export function TestOutcome({ result, title, provider, host }: { result: SendTestResult | null; title: string; provider: string | undefined; host: string }) {
   const { t } = useSettings();
   if (!result) return null;
   if (!result.ok) return <SendFailure error={result.error} title={title} provider={provider} />;
+  if (host) {
+    const [answered, ...found] = sendSiteSays(result.site, host);
+    return (
+      <div className="oa-set-field" role="status" data-send-tested="" data-drafts={result.site?.drafts}>
+        <SettingsNote tone="success">{sendText(answered!.words, t)}</SettingsNote>
+        {found.map(({ words, care }) => (
+          <SettingsNote key={words.key} tone={care ? 'warning' : 'info'}>
+            {sendText(words, t)}
+          </SettingsNote>
+        ))}
+      </div>
+    );
+  }
   const says = sendProgramSays(result.description, t);
   return (
     <SettingsNote tone="success" role="status" data-send-tested="">
@@ -337,13 +356,13 @@ export interface SendTargetFormProps {
 
 /** The add-a-target steps; changing a saved target starts at the second. Enter in a field goes on, or saves. */
 export function SendTargetForm({ list, editing, service, onDone }: SendTargetFormProps) {
-  const { api, t } = useSettings();
+  const { api, t, lang } = useSettings();
   const calls = sendActions(api);
   const { providers } = list;
   const taken = list.targets.map((target) => target.name);
   const [draft, setDraft] = useState<SendTargetDraft>(() => (editing ? sendDraftOfView(editing, providers) : newSendDraft(list, service)));
   const [step, setStep] = useState<1 | 2>(editing ? 2 : 1);
-  // A name the person typed stays; else it follows the service.
+  // A name the person typed stays; else it follows the service, or the site.
   const [named, setNamed] = useState(!!editing);
   const [busy, setBusy] = useState<'test' | 'save' | null>(null);
   const [problem, setProblem] = useState<SendDraftProblem | null>(null);
@@ -357,7 +376,8 @@ export function SendTargetForm({ list, editing, service, onDone }: SendTargetFor
   const program = draft.service === SEND_PROGRAM;
   const info = providers.find((p) => p.id === draft.service);
   const serviceName = program ? t('sendServiceProgram') : info ? sendText(sendServiceName(info), t) : draft.service;
-  const shown = draft.label.trim() || serviceName;
+  const host = sendSiteHost(info, draft.settings);
+  const shown = draft.label.trim() || host || serviceName;
   const title = editing ? t('sourceFormEditTitle', { source: sendText(sendTargetTitle(editing), t) }) : t('sendAddTitle');
   const stay = !!editing && sendSecretsStay(draft, editing, providers);
 
@@ -372,15 +392,12 @@ export function SendTargetForm({ list, editing, service, onDone }: SendTargetFor
 
   const change = (next: SendTargetDraft) => {
     revision.current++;
-    setDraft(next);
+    setDraft(named ? next : { ...next, name: sendDefaultName(next.service, taken, sendSiteHost(providers.find((p) => p.id === next.service), next.settings)) });
     setProblem(null);
     setResult(null);
     setFailure('');
   };
-  const choose = (service: string) => {
-    const next = withSendService(draft, service, providers);
-    change(named ? next : { ...next, name: sendDefaultName(service, taken) });
-  };
+  const choose = (service: string) => change(withSendService(draft, service, providers));
   const next = () => {
     const found = sendStepOneProblem(draft);
     point(found);
@@ -474,6 +491,7 @@ export function SendTargetForm({ list, editing, service, onDone }: SendTargetFor
   };
   const about = program ? 'sendAboutProgram' : sendServiceAbout(draft.service);
   const link = info ? sendConsoleUrl(info, draft.settings) : '';
+  const docs = sendServiceDocs(draft.service, lang);
 
   return (
     <form
@@ -539,6 +557,12 @@ export function SendTargetForm({ list, editing, service, onDone }: SendTargetFor
                   <Icon d={ICON.external} size={12} />
                 </a>
               )}
+              {docs && (
+                <a className="oa-set-ext" href={docs.url} target="_blank" rel="noopener noreferrer" data-send-docs="">
+                  {t(docs.label)}
+                  <Icon d={ICON.external} size={12} />
+                </a>
+              )}
             </div>
           )}
           {program && editing && (
@@ -555,8 +579,8 @@ export function SendTargetForm({ list, editing, service, onDone }: SendTargetFor
             field('config', t('sendProgramSettings'), t('sendProgramSettingsHint'), (attributes) => (
               <textarea {...attributes} {...text} className="oa-set-textarea" rows={2} value={draft.config} onChange={(event) => change({ ...draft, config: event.target.value })} />
             ))}
-          {field('label', t('sendLabel'), t('sendLabelHint'), (attributes) => (
-            <input {...attributes} className="oa-set-input" autoComplete="off" value={draft.label} placeholder={serviceName} onChange={(event) => change({ ...draft, label: event.target.value })} />
+          {field('label', t('sendLabel'), t(sendLabelHint(draft.service)), (attributes) => (
+            <input {...attributes} className="oa-set-input" autoComplete="off" value={draft.label} placeholder={host || serviceName} onChange={(event) => change({ ...draft, label: event.target.value })} />
           ))}
           {field('name', t('sourceName'), t('sendNameHint'), (attributes) => (
             <input
@@ -572,7 +596,7 @@ export function SendTargetForm({ list, editing, service, onDone }: SendTargetFor
               }}
             />
           ))}
-          <TestOutcome result={result} title={shown} provider={program ? undefined : draft.service} />
+          <TestOutcome result={result} title={shown} provider={program ? undefined : draft.service} host={host} />
           {failure && <SettingsNote tone="danger">{failure}</SettingsNote>}
           <div className="oa-set-form-actions">
             <SettingsButton className="oa-set-push" data-send-form-test="" disabled={!!busy} onClick={() => void test()}>

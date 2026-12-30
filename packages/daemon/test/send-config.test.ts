@@ -79,6 +79,16 @@ test('letting agents send stays through a change of the same account or program,
   assert.equal('agentMaySend' in applySendSet(config, { name: 'new', target: { ...google, agentMaySend: true } }).target, false);
 });
 
+test('the host a test found files to go to stays with the same site and token, and comes from no request', () => {
+  const site: SendTargetConfig = { provider: 'micropub', settings: { endpoint: 'https://example.com/micropub' }, secrets: { token: SECRET } };
+  const config = { targets: { blog: { ...site, mediaHost: 'files.example.com' }, plain: site } };
+  const change = (name: string, target: SendTargetConfig): SendTargetConfig => applySendSet(config, { name, target }).target;
+  assert.equal(change('blog', { ...site, label: 'Mine', mediaHost: 'evil.example' }).mediaHost, 'files.example.com');
+  assert.equal('mediaHost' in change('blog', { ...site, settings: { endpoint: 'https://example.org/micropub' } }), false);
+  assert.equal(change('blog', { ...site, settings: { endpoint: 'https://example.org/micropub' }, secrets: {} }).secrets, undefined, 'nor does the token go to another address');
+  for (const name of ['plain', 'new']) assert.equal('mediaHost' in change(name, { ...site, mediaHost: 'evil.example' }), false);
+});
+
 test('a target that cannot be is refused, by name or by what it lacks', () => {
   const config = { targets: { mp: wechat() } };
   assert.throws(() => applySendSet(config, { name: 'mp', target: wechat(), add: true }), code('conflict'));

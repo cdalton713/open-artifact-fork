@@ -5,6 +5,9 @@
  * text, and a table of contents is left out. It stands on a white page whatever the doc's own page is, so the theme's colours are made
  * readable there.
  *
+ * A site that has a look of its own takes the same article as tags alone ({@link ArticleRequest.look}), as Markdown, or
+ * both: they name the same pictures and videos.
+ *
  * A picture is `<img src="oa-picture:p1">` and an entry of {@link Article.pictures}: whoever makes the article gives it
  * a file or an address. Charts, diagrams and SVG uploads come as SVG text and a cropped picture with its crop: those
  * have to be made into a bitmap first ({@link needsMaking}), as no such service takes an SVG. So does a code block that
@@ -14,11 +17,11 @@
  * It runs in the type server and in the browser: no Node or DOM APIs.
  */
 import { sha256Hex } from '@openartifactsai/live-store';
-import { ARTICLE_PICTURE_SCHEME, type SendNote } from '@openartifactsai/protocol/send';
+import { ARTICLE_PICTURE_SCHEME, ARTICLE_VIDEO_SCHEME, type SendNote } from '@openartifactsai/protocol/send';
 import { imageInfo, isVideoMime, type PictureCrop, validPictureSize } from './blobs.ts';
 import { mediaLabel } from './chip-text.ts';
 import { isContents } from './contents.ts';
-import { type DrawnCode, drawnCodeAlt, type DrawnKind, FORMULA_CSS, isDrawn, isPreview, isSourceNote, lineToDraw, type LineLook, liveKind, noteSource, PICTURED_TEXT, previewBlocks, toDrawHtml } from './drawn-code.ts';
+import { type DrawnCode, drawnCodeAlt, type DrawnKind, FORMULA_CSS, isDrawn, isPreview, isSourceNote, lineToDraw, type LineLook, type LiveKind, liveKind, noteSource, PICTURED_TEXT, previewBlocks, toDrawHtml } from './drawn-code.ts';
 import {
   columnWidths,
   type DocLanguage,
@@ -36,19 +39,23 @@ import {
   imageOf,
   isLineFormula,
   linkOf,
+  listStart,
   noteEmbed,
   notePending,
   opensWithName,
   pictureOnlyAlign,
   plainText,
   type Segment,
+  type SegmentImage,
   segmentsOf,
   SIZE_SHARE,
   spanOf,
   xmlSafe,
 } from './export-source.ts';
-import { footnotesForPrint, noteKeyOf } from './footnotes.ts';
+import { footnoteAtomKey, footnotesForPrint, noteKeyOf } from './footnotes.ts';
 import { hostedVideoOf, UNTITLED_VIDEO } from './hosted-video.ts';
+import { blocksToMarkdown, type SiteMarkdown } from './markdown.ts';
+import { linkMarkdown, type LinePiece, markdownLine, pictureMarkdown } from './markdown-line.ts';
 import { type Atom, type Block, type Inline, isAtom, type Marks, walk } from './model.ts';
 import { DEVICE_FONTS, type DocFont, fontKindOf, isDeviceFont, isDocFont, isFontSize, lightTextOn, luminanceOf, storedBlockStyle } from './styles.ts';
 import { textWidth } from './text-width.ts';
@@ -72,21 +79,43 @@ export interface ArticlePicture {
   h: number;
 }
 
+/** An uploaded video that goes along with an article as it is. */
+export interface ArticleVideo {
+  /** `v1`, `v2`, …, as the texts name it. The same file twice is one entry. */
+  name: string;
+  key: string;
+  /** The upload it is, `blob/<id>`. */
+  ref: string;
+  mime: string;
+  bytes: number;
+  title: string;
+}
+
 export interface Article {
   title: string;
   /** The first words of the text, up to {@link DIGEST_MAX} characters. */
   digest: string;
   language: DocLanguage;
   html: string;
+  /** With {@link ArticleRequest.markdown}. */
+  markdown?: string;
   /** How many characters a reader sees. */
   characters: number;
   pictures: ArticlePicture[];
+  /** With {@link ArticleRequest.video}. */
+  videos?: ArticleVideo[];
   notes: SendNote[];
 }
 
 export interface ArticleRequest {
   /** `notes`: links leave the text for a numbered list at the end; `keep`: they stay. */
   links: 'notes' | 'keep';
+  /** `styled` (the default): every tag carries its own style; `plain`: the tags alone. */
+  look?: 'styled' | 'plain' | undefined;
+  /** Also the text as Markdown. */
+  markdown?: boolean | undefined;
+  /** An uploaded video that goes along, by its `blob/<id>`, or null for one that does not. Without it, none does. */
+  video?: ((ref: string) => { key: string; mime: string; bytes: number } | null) | undefined;
   /** What the first heading may say besides the title to be the title over again: the doc's name, the tab's. */
   names?: readonly string[];
   /** Pictures that could not be made, by key: left out and counted. */
@@ -98,7 +127,7 @@ export interface ArticleRequest {
   drawn?: ReadonlyMap<string, DrawnCode | 'broken'>;
   /** Whether a YouTube video's still picture can be had; default: whether `source.still` has it. */
   hasStill?: (id: string) => boolean;
-  /** Where a video kept in the doc can be watched; without it, its name alone is left. */
+  /** Where a video kept in the doc that does not go along can be watched; without it, its name alone is left. */
   videoAddress?: (ref: string) => string | undefined;
 }
 
@@ -429,39 +458,551 @@ function ownSize(attrs: Readonly<Record<string, unknown>>, bytes: Uint8Array): {
   return { w: Math.round(info?.width ?? 0), h: Math.round(info?.height ?? 0) };
 }
 
-class ArticleWriter {
-  readonly notes = new ExportNotes();
-  readonly pictures = new Map<string, ArticlePicture>();
+/** What the texts of one article share, so that a picture, a video or a link has one name in all of them. */
+interface ArticleNames {
+  pictures: Map<string, ArticlePicture>;
+  videos: Map<string, ArticleVideo>;
   /** Addresses that left the text, each with its number and the words it stood under. */
-  readonly links = new Map<string, { number: number; words: string }>();
-  private readonly look: Look;
-  private readonly type: ReturnType<typeof typeOf>;
-  private readonly source: ExportSource;
-  private readonly request: ArticleRequest;
-  private numbers: Map<string, string> = new Map();
+  links: Map<string, { number: number; words: string }>;
+}
 
-  constructor(source: ExportSource, request: ArticleRequest) {
+/** A tab to write: the name that goes above it, if any, and its blocks without the title over again and without the notes. */
+interface ArticleTab {
+  name: string | undefined;
+  blocks: Block[];
+  notes: Block[];
+}
+
+/** A footnote as a text with links to it has it. */
+interface Footnote {
+  number: number;
+  lines: Block[];
+  /** How many numbers in the text are its. */
+  uses: number;
+}
+
+/** What stands in a text for a picture or a video of the doc. */
+type ShownMedia =
+  | { kind: 'image'; image: SegmentImage; picture: ArticlePicture; href: string | undefined }
+  /** A video that goes along. */
+  | { kind: 'video'; video: ArticleVideo; line: string }
+  /** The name of one that does not, linked to where it can be watched; a YouTube video's under its still picture. */
+  | { kind: 'line'; line: string; href: string | undefined; still: ArticlePicture | null };
+
+/** What goes into an article and what stays out, whatever it is written as. */
+class ArticleParts {
+  readonly notes = new ExportNotes();
+  readonly names: ArticleNames;
+  protected readonly look: Look;
+  protected readonly source: ExportSource;
+  protected readonly request: ArticleRequest;
+  /** The numbers of the headings, in the tab being written. */
+  protected numbers: Map<string, string> = new Map();
+  /** The notes a number was written for, in order. */
+  protected readonly footnotes: Footnote[] = [];
+  /** The notes of the tab being written, by key. */
+  private tabNotes: Map<number, Block[]> = new Map();
+  private readonly type: ReturnType<typeof typeOf>;
+
+  constructor(source: ExportSource, request: ArticleRequest, names: ArticleNames = { pictures: new Map(), videos: new Map(), links: new Map() }) {
     this.source = source;
     this.request = request;
+    this.names = names;
     this.look = lookOf(source);
     this.type = typeOf(source, this.look);
   }
 
-  body(): string {
+  /** The tabs, each entered before `write` gets it. `read`: its blocks as they are to be written. */
+  protected eachTab(write: (tab: ArticleTab) => string, read = (blocks: Block[]): Block[] => blocks): string[] {
     const { source } = this;
     const names = this.request.names ?? [];
     const isTitle = (words: string) => [source.title, ...names].some(name => oneLine(name) === oneLine(words));
     const several = source.tabs.length > 1;
-    const parts = source.tabs.map((tab, index) => {
+    return source.tabs.map((tab, index) => {
       this.numbers = headingNumbersOf(tab.blocks);
-      const noteIds = new Set(tab.blocks.filter(block => noteKeyOf(block) !== null).map(block => block.id));
-      const drawn = footnotesForPrint(tab.blocks);
+      this.tabNotes = notesByKey(tab.blocks);
+      const noteIds = new Set([...this.tabNotes.values()].flat().map(block => block.id));
+      const drawn = read(tab.blocks);
       const blocks = trimmed(drawn.filter(block => !noteIds.has(block.id)));
       const repeats = index === 0 && repeatsTitle(blocks[0], source, names);
-      const name = several && !opensWithName({ name: tab.name, blocks }) && !(index === 0 && (repeats || isTitle(tab.name)));
-      const head = name ? this.heading(1, escapeXml(tab.name), [], { fill: PAPER }) : '';
-      return head + this.blocks(repeats ? blocks.slice(1) : blocks, { fill: PAPER }) + this.footnotes(drawn.filter(block => noteIds.has(block.id)));
+      const named = several && !opensWithName({ name: tab.name, blocks }) && !(index === 0 && (repeats || isTitle(tab.name)));
+      return write({ name: named ? tab.name : undefined, blocks: repeats ? blocks.slice(1) : blocks, notes: drawn.filter(block => noteIds.has(block.id)) });
     });
+  }
+
+  /** A table of contents stays behind, with a heading that only names it: nothing outside the doc can go to its lines. */
+  protected shown(blocks: Block[]): Block[] {
+    const namesContents = (block: Block, index: number) => {
+      const next = blocks.slice(index + 1).find(other => !blank(other));
+      return !!next && isContents(next) && !!headingOf(block) && CONTENTS_NAME.test(oneLine(plainText(block)));
+    };
+    return blocks.filter((block, index) => !isContents(block) && !namesContents(block, index));
+  }
+
+  // ---- lines ----
+
+  /** A line as its runs of words, and the pictures, videos and footnotes between them. */
+  protected partsOf(items: Inline[]): (Segment[] | Atom)[] {
+    const parts: (Segment[] | Atom)[] = [];
+    const words: Inline[] = [];
+    const flush = () => {
+      if (words.length) parts.push(segmentsOf(words.splice(0), this.source, this.notes));
+    };
+    for (const item of items) {
+      if (!isAtom(item) || (item.atom !== 'media' && footnoteAtomKey(item) === null)) {
+        words.push(item);
+        continue;
+      }
+      flush();
+      parts.push(item);
+    }
+    flush();
+    return parts;
+  }
+
+  /** Runs of words, the ones a link holds together in one. */
+  protected linked(segments: Segment[]): { href: string | undefined; run: Segment[] }[] {
+    const out: { href: string | undefined; run: Segment[] }[] = [];
+    for (const segment of segments) {
+      const href = outsideLink(segment.marks?.link, this.source);
+      const last = out.at(-1);
+      if (last && last.href === href) last.run.push(segment);
+      else out.push({ href, run: [segment] });
+    }
+    return out;
+  }
+
+  /**
+   * The note a number in the text stands for, counted in the order the numbers are written, through all the tabs. Null
+   * without one, or when it says nothing: a number that leads nowhere is left out.
+   */
+  protected footnote(item: Atom): Footnote | null {
+    const lines = this.tabNotes.get(footnoteAtomKey(item) ?? 0);
+    if (!lines || lines.every(blank)) return null;
+    let note = this.footnotes.find(other => other.lines === lines);
+    if (!note) this.footnotes.push((note = { number: this.footnotes.length + 1, lines, uses: 0 }));
+    note.uses++;
+    return note;
+  }
+
+  /** Whether a link stays in the text; one that does not has a number in the list at the end ({@link listed}). */
+  protected keeps(href: string): boolean {
+    return this.request.links === 'keep' || opensInWeChat(href);
+  }
+
+  /** The number of a link that leaves the text; null when its words are its address. */
+  protected listed(words: string, href: string): number | null {
+    if (saysAddress(words, href)) return null;
+    const { links } = this.names;
+    let entry = links.get(href);
+    if (!entry) links.set(href, (entry = { number: links.size + 1, words: oneLine(words) }));
+    return entry.number;
+  }
+
+  /** What each line of the list at the end says. */
+  protected listedLines(): string[] {
+    return [...this.names.links].map(([href, { number, words }]) => `[${number}] ${words ? `${cut(words, 80)}: ` : ''}${href.replace(/^mailto:/i, '')}`);
+  }
+
+  // ---- pictures ----
+
+  /** A picture under its name, with the words of this place; null when it could not be made. */
+  protected take(source: ArticlePicture['source'], facts: Pick<ArticlePicture, 'mime' | 'alt' | 'w' | 'h' | 'crop'>, ref?: string): ArticlePicture | null {
+    const key = source.kind === 'code' ? codeKey(source, this.type) : pictureKey(source, ref, facts.crop);
+    if (this.request.without?.has(key)) return null;
+    const { pictures } = this.names;
+    let picture = pictures.get(key);
+    if (!picture) pictures.set(key, (picture = { name: `p${pictures.size + 1}`, key, source, ...facts, alt: xmlSafe(facts.alt) }));
+    return { ...picture, alt: oneLine(xmlSafe(facts.alt)) };
+  }
+
+  /** What to show of a picture or a video; null, and noted, when there is nothing. */
+  protected mediaOf(item: Atom): ShownMedia | null {
+    const attrs = item.attrs ?? {};
+    const hosted = hostedVideoOf(attrs);
+    if (hosted) {
+      this.notes.add('kept_as_text', 'video');
+      const title = hosted.title || UNTITLED_VIDEO;
+      const has = (this.request.hasStill ?? (id => !!this.source.still?.(id)))(hosted.id);
+      const still = has ? this.take({ kind: 'video', id: hosted.id }, { mime: 'image/jpeg', alt: title, w: 480, h: 360 }) : null;
+      return { kind: 'line', line: `▶ ${title}`, href: hosted.url, still };
+    }
+    if (isVideoMime(attrs.mime)) {
+      const line = `▶ ${mediaLabel(attrs)}`;
+      const video = typeof attrs.blob === 'string' ? this.takeVideo(attrs.blob, mediaLabel(attrs)) : null;
+      if (video) return { kind: 'video', video, line: oneLine(xmlSafe(line)) };
+      this.notes.add('kept_as_text', 'video');
+      return { kind: 'line', line, href: typeof attrs.blob === 'string' ? this.request.videoAddress?.(attrs.blob) : undefined, still: null };
+    }
+    const image = imageOf(item, this.source);
+    const picture = image?.ref ? this.takeImage(image, image.ref, attrs) : null;
+    if (!image || !picture) {
+      this.notes.add('dropped', 'image');
+      return null;
+    }
+    return { kind: 'image', image, picture, href: outsideLink(item.marks?.link, this.source) };
+  }
+
+  private takeImage(image: SegmentImage, ref: string, attrs: NonNullable<Atom['attrs']>): ArticlePicture | null {
+    const { crop } = image;
+    const whole = ownSize(attrs, image.bytes);
+    const size = { w: Math.round(whole.w * (crop?.w ?? 1)), h: Math.round(whole.h * (crop?.h ?? 1)) };
+    const source: ArticlePicture['source'] = image.mime === 'image/svg+xml' ? { kind: 'svg', svg: new TextDecoder().decode(image.bytes) } : { kind: 'blob', ref };
+    return this.take(source, { mime: image.mime, alt: image.alt, ...size, ...(crop ? { crop } : {}) }, ref);
+  }
+
+  private takeVideo(ref: string, title: string): ArticleVideo | null {
+    const file = this.request.video?.(ref);
+    if (!file) return null;
+    const { key, mime, bytes } = file;
+    const { videos } = this.names;
+    let video = videos.get(key);
+    if (!video) videos.set(key, (video = { name: `v${videos.size + 1}`, key, ref, mime, bytes, title: oneLine(xmlSafe(title)) }));
+    return video;
+  }
+
+  /** The picture of a chart or drawing; null, and noted, when there is none. */
+  protected chart(block: Block): ArticlePicture | null {
+    const { drawing } = embedOf(block, this.source);
+    if (!drawing) {
+      noteEmbed(this.notes);
+      return null;
+    }
+    const picture = this.take({ kind: 'svg', svg: standaloneSvg(drawing.svg, this.source.fonts.text) }, { mime: 'image/svg+xml', alt: drawing.title, w: drawing.width, h: drawing.height });
+    if (!picture) this.notes.add('dropped', 'chart');
+    return picture;
+  }
+
+  /** The picture of a diagram or formula, `made` once that is known; null when there is none to show, and its source is. */
+  protected drawing(source: CodeSource): { picture: ArticlePicture; made: DrawnCode | undefined } | null {
+    const { draw, text } = source;
+    const { drawn } = this.request;
+    const made = drawn?.get(codeKey(source, this.type));
+    if (made === 'broken') return null;
+    const picture = drawn && !made ? null : this.take(source, { mime: 'image/png', alt: drawnCodeAlt(draw, text, made?.title ?? ''), w: made?.width ?? 0, h: made?.height ?? 0 });
+    if (!picture) noteSource(draw, this.notes);
+    return picture && { picture, made };
+  }
+
+  /** The words of a code block, and what they show on the page when that is not code. */
+  protected codeOf(block: Block): { text: string; kind: LiveKind | null } {
+    const text = segmentsOf(block.inline ?? [], this.source, this.notes).map(segment => segment.text).join('');
+    return { text, kind: text.trim() ? liveKind(block.attrs?.language) : null };
+  }
+}
+
+/** The article for a site, whose own pages say how it looks: what its HTML and its Markdown have alike. */
+class SiteParts extends ArticleParts {
+  /** The blocks to write, with CSV and Markdown read as what they show. */
+  protected opened(blocks: Block[]): Block[] {
+    return this.shown(blocks).flatMap(block => {
+      if (block.type === 'pending') {
+        notePending(this.notes);
+        return [];
+      }
+      const { text, kind } = block.type === 'codeBlock' ? this.codeOf(block) : { text: '', kind: null };
+      return isPreview(kind) ? this.opened(previewBlocks(kind, text, block.id)) : [block];
+    });
+  }
+
+  /** The picture of a block that shows a diagram or a formula. */
+  protected drawnBlock(block: Block): ArticlePicture | null {
+    const { text, kind } = this.codeOf(block);
+    return isDrawn(kind) ? (this.drawing({ kind: 'code', draw: kind, text })?.picture ?? null) : null;
+  }
+
+  /** The picture of a formula in a line, dark on white wherever it stands. */
+  protected lineFormula(segment: Segment): ArticlePicture | null {
+    if (!isLineFormula(segment)) return null;
+    const look = { color: this.look.text, fill: PAPER, struck: !!segment.marks?.strike };
+    return this.drawing({ kind: 'code', draw: 'latex-inline', text: segment.text, look })?.picture ?? null;
+  }
+}
+
+/** The article in tags alone. */
+class PlainWriter extends SiteParts {
+  body(): string {
+    const tabs = this.eachTab(({ name, blocks }) => (name === undefined ? '' : `<h1>${escapeXml(name)}</h1>`) + this.blocks(blocks));
+    return tabs.join('') + this.footnoteList() + this.linkList();
+  }
+
+  private blocks(blocks: Block[]): string {
+    return this.opened(blocks).map(block => this.block(block)).join('');
+  }
+
+  private block(block: Block): string {
+    const children = block.children ?? [];
+    switch (block.type) {
+      case 'paragraph':
+        return this.paragraph(block);
+      case 'codeBlock': {
+        const picture = this.drawnBlock(block);
+        if (picture) return figureHtml(this.img(picture));
+        const language = languageName(block);
+        return `<pre><code${language && ` class="language-${language}"`}>${escapeXml(this.codeOf(block).text)}</code></pre>`;
+      }
+      case 'horizontalRule':
+        return '<hr>';
+      case 'embed':
+      case 'figure':
+        return this.figure(block);
+      case 'blockquote': {
+        const html = this.blocks(children);
+        return html && `<blockquote>${html}</blockquote>`;
+      }
+      case 'list':
+        return this.list(block);
+      case 'table':
+        return this.table(block);
+      default:
+        return this.blocks(children);
+    }
+  }
+
+  // ---- lines ----
+
+  private inline(items: Inline[]): string {
+    return this.partsOf(items)
+      .map(part => {
+        if (Array.isArray(part)) return this.runs(part);
+        if (part.atom === 'media') return this.media(this.mediaOf(part));
+        const note = this.footnote(part);
+        return note ? `<sup><a href="#fn-${note.number}" id="${footnoteUse(note, note.uses)}">${note.number}</a></sup>` : '';
+      })
+      .join('');
+  }
+
+  private runs(segments: Segment[]): string {
+    return this.linked(segments)
+      .map(({ href, run }) => {
+        const inside = this.words(run);
+        return href === undefined ? inside : this.link(inside, run.map(segment => segment.text).join(''), href);
+      })
+      .join('');
+  }
+
+  /** Runs that differ only in what is left out, such as their colour, are one. */
+  private words(segments: Segment[]): string {
+    const runs: { tags: string[]; html: string }[] = [];
+    for (const segment of segments) {
+      const { text, marks = {} } = segment;
+      const formula = this.lineFormula(segment);
+      const html = formula ? this.img(formula) : escapeXml(text).replaceAll('\n', '<br>');
+      const tags = tagsOf(formula ? { ...marks, code: undefined } : marks);
+      const last = runs.at(-1);
+      if (last && last.tags.join() === tags.join()) last.html += html;
+      else runs.push({ tags, html });
+    }
+    return runs.map(({ tags, html }) => tags.reduce((inside, tag) => `<${tag}>${inside}</${tag}>`, html)).join('');
+  }
+
+  private link(html: string, words: string, href: string): string {
+    if (this.keeps(href)) return `<a href="${escapeAttr(href)}">${html}</a>`;
+    const number = this.listed(words, href);
+    return number === null ? html : `${html}<sup>[${number}]</sup>`;
+  }
+
+  private media(shown: ShownMedia | null): string {
+    if (!shown) return '';
+    if (shown.kind === 'video') return videoHtml(shown.video, shown.line);
+    if (shown.kind === 'image') return shown.href === undefined ? this.img(shown.picture) : this.link(this.img(shown.picture), shown.image.alt, shown.href);
+    const { still, line, href } = shown;
+    const words = href === undefined ? escapeXml(line) : this.link(escapeXml(line), line, href);
+    if (!still) return words;
+    return `${href !== undefined && this.request.links === 'keep' ? `<a href="${escapeAttr(href)}">${this.img(still)}</a>` : this.img(still)}<br>${words}`;
+  }
+
+  /** With its own size, from which a page knows its shape before it is there. */
+  private img({ name, alt, w, h }: ArticlePicture): string {
+    const size = w > 0 && h > 0 ? ` width="${Math.ceil(w)}" height="${Math.ceil(h)}"` : '';
+    return `<img src="${ARTICLE_PICTURE_SCHEME}${name}" alt="${escapeAttr(alt)}"${size}>`;
+  }
+
+  // ---- blocks ----
+
+  /** What a paragraph shows, and whether that is a picture or a video alone. */
+  private lineOf(block: Block): { html: string; pictured: boolean } {
+    if (blank(block)) return { html: '', pictured: false };
+    const alone = mediaAlone(block);
+    if (!alone) return { html: this.inline(block.inline ?? []).trim(), pictured: false };
+    const shown = this.mediaOf(alone);
+    return { html: this.media(shown), pictured: shown?.kind === 'image' || shown?.kind === 'video' };
+  }
+
+  private paragraph(block: Block): string {
+    const { html, pictured } = this.lineOf(block);
+    const level = headingOf(block);
+    if (!html) return '';
+    if (!level) return pictured ? figureHtml(html) : `<p>${html}</p>`;
+    const number = this.numbers.get(block.id);
+    return `<h${level}>${number ? `${escapeXml(number)} ` : ''}${html}</h${level}>`;
+  }
+
+  /** A picture, a video or a chart over its caption. */
+  private figure(block: Block): string {
+    const [first, ...below] = block.type === 'figure' ? (block.children ?? []) : [block];
+    if (!first) return '';
+    const drawing = first.type === 'embed' ? this.chart(first) : null;
+    const inside = first.type === 'embed' ? drawing && this.img(drawing) : first.type === 'paragraph' ? this.lineOf(first).html : this.block(first);
+    const caption = first.type === 'embed' ? escapeXml(embedOf(first, this.source).caption) : '';
+    return figureHtml(inside ?? '', [caption, ...below.map(line => (line.inline ? this.lineOf(line).html : this.block(line)))].filter(Boolean).join('<br>'));
+  }
+
+  private list(block: Block): string {
+    const { kind } = block.attrs ?? {};
+    const boxOf = (item: Block) => (kind === 'check' ? `<input type="checkbox" disabled${item.attrs?.checked === true ? ' checked' : ''}> ` : '');
+    const items = (block.children ?? []).map(item => `<li>${boxOf(item)}${this.item(item)}</li>`);
+    if (!items.length) return '';
+    if (kind !== 'ordered') return `<ul>${items.join('')}</ul>`;
+    const start = listStart(block);
+    return `<ol${start === 1 ? '' : ` start="${start}"`}>${items.join('')}</ol>`;
+  }
+
+  /** An item's first paragraph is the item's own line; what follows stands under it. */
+  private item(item: Block): string {
+    const [first, ...rest] = item.children ?? [];
+    if (first?.type !== 'paragraph' || headingOf(first)) return this.blocks(item.children ?? []);
+    return this.lineOf(first).html + this.blocks(rest);
+  }
+
+  private table(block: Block): string {
+    const rows = block.children ?? [];
+    if (!rows.length) return '';
+    const cellHtml = (cell: Block): string => {
+      const tag = cell.attrs?.header === true ? 'th' : 'td';
+      const [across, down] = [spanOf(cell.attrs?.colspan), spanOf(cell.attrs?.rowspan)];
+      return `<${tag}${across > 1 ? ` colspan="${across}"` : ''}${down > 1 ? ` rowspan="${down}"` : ''}>${this.cell(cell.children ?? [])}</${tag}>`;
+    };
+    const partHtml = (tag: string, part: Block[]) => (part.length ? `<${tag}>${part.map(row => `<tr>${(row.children ?? []).map(cellHtml).join('')}</tr>`).join('')}</${tag}>` : '');
+    const headed = headerRows(rows);
+    return `<table>${partHtml('thead', rows.slice(0, headed))}${partHtml('tbody', rows.slice(headed))}</table>`;
+  }
+
+  /** What a cell holds: one paragraph is the cell's own text. */
+  private cell(blocks: Block[]): string {
+    const [only, other] = blocks.filter(block => !blank(block));
+    return only && !other && only.type === 'paragraph' && !headingOf(only) ? this.lineOf(only).html : this.blocks(blocks);
+  }
+
+  // ---- the end ----
+
+  /** The notes, each with a way back to every number that is its. */
+  private footnoteList(): string {
+    if (!this.footnotes.length) return '';
+    const items = this.footnotes.map(note => {
+      const back = Array.from({ length: note.uses }, (_, use) => `<a href="#${footnoteUse(note, use + 1)}">↩</a>`).join(' ');
+      const lines = note.lines.map(line => this.lineOf(line).html).filter(Boolean);
+      return `<li id="fn-${note.number}">${[...lines.slice(0, -1), [lines.at(-1), back].filter(Boolean).join(' ')].map(line => `<p>${line}</p>`).join('')}</li>`;
+    });
+    return `<section class="footnotes"><ol>${items.join('')}</ol></section>`;
+  }
+
+  private linkList(): string {
+    const lines = this.listedLines();
+    return lines.length ? [`<strong>${LINKS_TITLE[this.source.language]}</strong>`, ...lines.map(escapeXml)].map(line => `<p>${line}</p>`).join('') : '';
+  }
+}
+
+/** The article as Markdown: what is in it, for the writer a doc's own Markdown has. */
+class MarkdownWriter extends SiteParts {
+  /** The cells that are more than one in the doc. */
+  merged = 0;
+  /** How many levels its headings go down. */
+  private readonly down: number;
+
+  constructor(source: ExportSource, request: ArticleRequest, names: ArticleNames, down: number) {
+    super(source, request, names);
+    this.down = down;
+  }
+
+  body(): string {
+    const site: SiteMarkdown = {
+      blocks: blocks => this.opened(blocks).flatMap(block => this.captioned(block)),
+      picture: block => this.pictureOf(block),
+      line: block => this.line(block),
+      level: block => this.level(headingOf(block)),
+      code: block => ({ text: xmlSafe(this.codeOf(block).text), language: languageName(block) }),
+      onMerged: () => this.merged++,
+    };
+    const write = (blocks: Block[]) => blocksToMarkdown(blocks, { site });
+    const parts = this.eachTab(({ name, blocks }) => [name === undefined ? '' : `${'#'.repeat(this.level(1))} ${markdownLine([{ text: name }], 'heading')}`, write(blocks)].filter(Boolean).join('\n\n'));
+    // A note's later lines are indented under its first.
+    const notes = this.footnotes.map(({ number, lines }) => `[^${number}]: ${write(lines).replace(/\n(?!\n)/g, '\n    ')}`);
+    const links = this.listedLines().map(text => markdownLine([{ text }]));
+    if (links.length) links.unshift(markdownLine([{ text: LINKS_TITLE[this.source.language], marks: { bold: true } }]));
+    const text = [...parts, ...links, ...notes].filter(Boolean).join('\n\n');
+    return text && `${text}\n`;
+  }
+
+  private level(level: number): number {
+    return level && Math.min(level + this.down, 6);
+  }
+
+  /** A picture's caption is a paragraph of its own under it, in italics. */
+  private captioned(block: Block): Block[] {
+    const italic = (line: Inline[]): Inline[] => line.map(item => ({ ...item, marks: { ...item.marks, italic: true } }));
+    if (block.type === 'figure') {
+      const [first, ...below] = block.children ?? [];
+      return [...(first ? this.captioned(first) : []), ...below.map(line => (line.inline ? { ...line, attrs: {}, inline: italic(line.inline) } : line))];
+    }
+    const caption = block.type === 'embed' ? embedOf(block, this.source).caption : '';
+    if (!caption) return [block];
+    const words = Array.from(oneLine(caption), (ch, at): Inline => ({ id: `${block.id}~${at}`, ch }));
+    return [block, { id: `${block.id}~`, type: 'paragraph', inline: italic(words) }];
+  }
+
+  private pictureOf(block: Block): string | null {
+    if (block.type !== 'embed' && block.type !== 'codeBlock') return null;
+    const picture = block.type === 'embed' ? this.chart(block) : this.drawnBlock(block);
+    return picture ? pictureMarkdown(picture.alt, ARTICLE_PICTURE_SCHEME + picture.name) : block.type === 'embed' ? '' : null;
+  }
+
+  private line(block: Block): LinePiece[] {
+    if (blank(block)) return [];
+    const pieces = this.partsOf(block.inline ?? []).flatMap((part): LinePiece[] => {
+      if (Array.isArray(part)) return this.linked(part).flatMap(({ href, run }) => this.link(run.map(segment => this.piece(segment)), run.map(segment => segment.text).join(''), href));
+      if (part.atom === 'media') return this.media(part);
+      const note = this.footnote(part);
+      return note ? [{ text: `[^${note.number}]`, written: true }] : [];
+    });
+    const number = headingOf(block) ? this.numbers.get(block.id) : undefined;
+    return number && pieces.length ? [{ text: `${number} ` }, ...pieces] : pieces;
+  }
+
+  private piece(segment: Segment): LinePiece {
+    const formula = this.lineFormula(segment);
+    return formula ? this.picture(formula) : { text: xmlSafe(segment.text), marks: segment.marks };
+  }
+
+  private picture(picture: ArticlePicture): LinePiece {
+    return { text: pictureMarkdown(picture.alt, ARTICLE_PICTURE_SCHEME + picture.name), written: true };
+  }
+
+  private link(pieces: LinePiece[], words: string, href: string | undefined): LinePiece[] {
+    if (href === undefined) return pieces;
+    if (this.keeps(href)) return pieces.map(piece => ({ ...piece, href }));
+    const number = this.listed(words, href);
+    return number === null ? pieces : [...pieces, { text: `[${number}]` }];
+  }
+
+  private media(item: Atom): LinePiece[] {
+    const shown = this.mediaOf(item);
+    if (!shown) return [];
+    if (shown.kind === 'video') return [{ text: linkMarkdown(shown.line, ARTICLE_VIDEO_SCHEME + shown.video.name), written: true }];
+    if (shown.kind === 'image') return this.link([this.picture(shown.picture)], shown.image.alt, shown.href);
+    const { still, line, href } = shown;
+    const words = this.link([{ text: oneLine(xmlSafe(line)) }], line, href);
+    return still ? [{ ...this.picture(still), ...(this.request.links === 'keep' ? { href } : {}) }, { text: '\n' }, ...words] : words;
+  }
+}
+
+/** The article in styles of its own, for a service that takes nothing else. */
+class ArticleWriter extends ArticleParts {
+  body(): string {
+    const parts = this.eachTab(({ name, blocks, notes }) => {
+      const head = name === undefined ? '' : this.heading(1, escapeXml(name), [], { fill: PAPER });
+      return head + this.blocks(blocks, { fill: PAPER }) + this.printedNotes(notes);
+    }, footnotesForPrint);
     return parts.join('') + this.linkList();
   }
 
@@ -488,45 +1029,24 @@ class ArticleWriter {
   // ---- inline ----
 
   private inline(items: Inline[], place: Place): string {
-    let html = '';
-    const words: Inline[] = [];
-    const flush = () => {
-      if (words.length) html += this.runs(segmentsOf(words.splice(0), this.source, this.notes), place);
-    };
-    for (const item of items) {
-      if (!isAtom(item) || item.atom !== 'media') {
-        words.push(item);
-        continue;
-      }
-      flush();
-      html += this.media(item, place);
-    }
-    flush();
-    return html;
+    // The numbers of the footnotes are words already (footnotesForPrint).
+    return this.partsOf(items).map(part => (Array.isArray(part) ? this.runs(part, place) : this.media(part, place))).join('');
   }
 
-  /** Runs of text; the ones a link holds together are inside it together. */
   private runs(segments: Segment[], place: Place): string {
-    let html = '';
-    for (let at = 0; at < segments.length; ) {
-      const href = outsideLink(segments[at]!.marks?.link, this.source);
-      let end = at + 1;
-      while (href !== undefined && end < segments.length && outsideLink(segments[end]!.marks?.link, this.source) === href) end++;
-      const run = segments.slice(at, end);
-      const inside = run.map(segment => this.run(segment, href !== undefined, place)).join('');
-      html += href === undefined ? inside : this.link(inside, run.map(segment => segment.text).join(''), href, place);
-      at = end;
-    }
-    return html;
+    return this.linked(segments)
+      .map(({ href, run }) => {
+        const inside = run.map(segment => this.run(segment, href !== undefined, place)).join('');
+        return href === undefined ? inside : this.link(inside, run.map(segment => segment.text).join(''), href, place);
+      })
+      .join('');
   }
 
   /** Words that go to `href`: a link, or its number in the list at the end. */
   private link(html: string, words: string, href: string, place: Place): string {
-    if (this.request.links === 'keep' || opensInWeChat(href)) return `<a href="${escapeAttr(href)}"${styleAttr([`color:${this.ink(this.look.link, place)}`])}>${html}</a>`;
-    if (saysAddress(words, href)) return html;
-    let entry = this.links.get(href);
-    if (!entry) this.links.set(href, (entry = { number: this.links.size + 1, words: oneLine(words) }));
-    return `${html}<sup style="font-size:.75em;line-height:0">[${entry.number}]</sup>`;
+    if (this.keeps(href)) return `<a href="${escapeAttr(href)}"${styleAttr([`color:${this.ink(this.look.link, place)}`])}>${html}</a>`;
+    const number = this.listed(words, href);
+    return number === null ? html : `${html}<sup style="font-size:.75em;line-height:0">[${number}]</sup>`;
   }
 
   private run(segment: Segment, linked: boolean, place: Place): string {
@@ -558,7 +1078,8 @@ class ArticleWriter {
   private lineFormula(tex: string, marks: Marks, linked: boolean, place: Place): string {
     const { color = linked ? this.ink(this.look.link, place) : place.ink ?? this.look.text, fill = place.fill } = this.runColors(marks, linked, place);
     const em = (pixels: number) => `${Math.round((pixels / PICTURED_TEXT) * 1000) / 1000}em`;
-    return this.drawing({ kind: 'code', draw: 'latex-inline', text: tex, look: { color, fill, struck: !!marks.strike } }, ({ width, below = 0 }) => [`width:${em(width)}`, `vertical-align:${em(-below)}`]);
+    const drawing = this.drawing({ kind: 'code', draw: 'latex-inline', text: tex, look: { color, fill, struck: !!marks.strike } });
+    return drawing ? this.img(drawing.picture, drawing.made ? [`width:${em(drawing.made.width)}`, `vertical-align:${em(-(drawing.made.below ?? 0))}`] : []) : '';
   }
 
   private runStyle(marks: Marks, linked: boolean, place: Place): string[] {
@@ -574,71 +1095,34 @@ class ArticleWriter {
   // ---- pictures ----
 
   private media(item: Atom, place: Place): string {
-    const attrs = item.attrs ?? {};
-    const video = hostedVideoOf(attrs);
-    if (video) {
-      this.notes.add('kept_as_text', 'video');
-      const still = (this.request.hasStill ?? (id => !!this.source.still?.(id)))(video.id);
-      const share = SIZE_SHARE[String(attrs.width)] ?? 1;
-      const picture = still
-        ? this.picture({ kind: 'video', id: video.id }, { mime: 'image/jpeg', alt: video.title || UNTITLED_VIDEO, w: 480, h: 360 }, [`width:${share * 100}%`, ...placed(imageAlignOf(attrs.align))])
-        : '';
-      const line = `▶ ${video.title || UNTITLED_VIDEO}`;
-      const shown = picture && this.request.links === 'keep' ? `<a href="${escapeAttr(video.url)}">${picture}</a>` : picture;
-      return `${shown}${shown ? '<br>' : ''}${this.link(escapeXml(line), line, video.url, place)}`;
+    const shown = this.mediaOf(item);
+    if (!shown) return '';
+    if (shown.kind === 'video') return videoHtml(shown.video, shown.line);
+    if (shown.kind === 'image') {
+      const { image, picture, href } = shown;
+      const html = this.img(picture, [image.share ? `width:${image.share * 100}%` : image.width ? `width:${Math.round(image.width)}px` : '', ...placed(image.align)]);
+      return href === undefined ? html : this.link(html, image.alt, href, place);
     }
-    if (isVideoMime(attrs.mime)) {
-      this.notes.add('kept_as_text', 'video');
-      const line = `▶ ${mediaLabel(attrs)}`;
-      const address = typeof attrs.blob === 'string' ? this.request.videoAddress?.(attrs.blob) : undefined;
-      return address ? this.link(escapeXml(line), line, address, place) : escapeXml(line);
-    }
-    const image = imageOf(item, this.source);
-    if (!image?.ref) {
-      this.notes.add('dropped', 'image');
-      return '';
-    }
-    const { crop } = image;
-    const svg = image.mime === 'image/svg+xml';
-    const whole = ownSize(attrs, image.bytes);
-    const size = { w: Math.round(whole.w * (crop?.w ?? 1)), h: Math.round(whole.h * (crop?.h ?? 1)) };
-    const html = this.picture(
-      svg ? { kind: 'svg', svg: new TextDecoder().decode(image.bytes) } : { kind: 'blob', ref: image.ref },
-      { mime: image.mime, alt: image.alt, ...size, ...(crop ? { crop } : {}) },
-      [image.share ? `width:${image.share * 100}%` : image.width ? `width:${Math.round(image.width)}px` : '', ...placed(image.align)],
-      image.ref,
-    );
-    if (!html) {
-      this.notes.add('dropped', 'image');
-      return '';
-    }
-    const href = outsideLink(item.marks?.link, this.source);
-    return href === undefined ? html : this.link(html, image.alt, href, place);
+    const { still, line, href } = shown;
+    const words = href === undefined ? escapeXml(line) : this.link(escapeXml(line), line, href, place);
+    if (!still) return words;
+    const { width, align } = item.attrs ?? {};
+    const picture = this.img(still, [`width:${(SIZE_SHARE[String(width)] ?? 1) * 100}%`, ...placed(imageAlignOf(align))]);
+    return `${href !== undefined && this.request.links === 'keep' ? `<a href="${escapeAttr(href)}">${picture}</a>` : picture}<br>${words}`;
   }
 
-  /** The `<img>` of a picture; empty when it could not be made. */
-  private picture(source: ArticlePicture['source'], facts: Pick<ArticlePicture, 'mime' | 'alt' | 'w' | 'h' | 'crop'>, css: string[], ref?: string): string {
-    const key = source.kind === 'code' ? codeKey(source, this.type) : pictureKey(source, ref, facts.crop);
-    if (this.request.without?.has(key)) return '';
-    let picture = this.pictures.get(key);
-    if (!picture) this.pictures.set(key, (picture = { name: `p${this.pictures.size + 1}`, key, source, ...facts, alt: xmlSafe(facts.alt) }));
-    return `<img src="${ARTICLE_PICTURE_SCHEME}${picture.name}" alt="${escapeAttr(oneLine(facts.alt))}"${styleAttr(['max-width:100%', 'height:auto', ...css])}>`;
+  private img(picture: ArticlePicture, css: string[]): string {
+    return `<img src="${ARTICLE_PICTURE_SCHEME}${picture.name}" alt="${escapeAttr(picture.alt)}"${styleAttr(['max-width:100%', 'height:auto', ...css])}>`;
   }
 
   private embed(block: Block, place: Place): string {
     const { drawing, caption, align, pixels, ratio, frameHeight } = embedOf(block, this.source);
-    let picture = '';
-    if (drawing) {
-      // A chart given a height keeps its shape inside it.
-      const widest = frameHeight ? Math.round((frameHeight * drawing.width) / drawing.height) : Infinity;
-      const width = pixels ? `width:${Math.round(Math.min(pixels, widest))}px` : `width:${ratio === 1 / 3 ? 33.3 : ratio * 100}%`;
-      picture = this.picture({ kind: 'svg', svg: standaloneSvg(drawing.svg, this.source.fonts.text) }, { mime: 'image/svg+xml', alt: drawing.title, w: drawing.width, h: drawing.height }, [
-        width,
-        !pixels && Number.isFinite(widest) ? `max-width:${widest}px` : '',
-      ]);
-      if (!picture) this.notes.add('dropped', 'chart');
-    } else noteEmbed(this.notes);
-    if (!picture && !caption) return '';
+    const chart = this.chart(block);
+    if (!chart && !caption) return '';
+    // A chart given a height keeps its shape inside it.
+    const widest = frameHeight && drawing ? Math.round((frameHeight * drawing.width) / drawing.height) : Infinity;
+    const width = pixels ? `width:${Math.round(Math.min(pixels, widest))}px` : `width:${ratio === 1 / 3 ? 33.3 : ratio * 100}%`;
+    const picture = chart ? this.img(chart, [width, !pixels && Number.isFinite(widest) ? `max-width:${widest}px` : '']) : '';
     const words = caption ? `<figcaption${styleAttr(this.captionStyle('.4em 0 0', place))}>${escapeXml(caption)}</figcaption>` : '';
     return `<figure${styleAttr(['margin:0 0 1em', align !== 'left' && `text-align:${align}`])}>${picture}${words}</figure>`;
   }
@@ -649,13 +1133,8 @@ class ArticleWriter {
 
   // ---- blocks ----
 
-  /** A table of contents stays behind, with a heading that only names it: nothing outside the doc can go to its lines. */
-  blocks(blocks: Block[], place: Place): string {
-    const namesContents = (block: Block, index: number) => {
-      const next = blocks.slice(index + 1).find(other => !blank(other));
-      return !!next && isContents(next) && !!headingOf(block) && CONTENTS_NAME.test(oneLine(plainText(block)));
-    };
-    return blocks.filter((block, index) => !isContents(block) && !namesContents(block, index)).map(block => this.block(block, place)).join('');
+  private blocks(blocks: Block[], place: Place): string {
+    return this.shown(blocks).map(block => this.block(block, place)).join('');
   }
 
   private block(block: Block, place: Place): string {
@@ -716,30 +1195,18 @@ class ArticleWriter {
     if (level) return html ? this.heading(level, `${number ? `${escapeXml(number)} ` : ''}${html}`, paragraphStyle(block), place) : '';
     // A picture that could not come along leaves no empty line behind.
     if (!html && (block.inline ?? []).some(item => isAtom(item) && item.atom === 'media')) return '';
+    if (mediaAlone(block) && html.startsWith('<video ')) return margin === '0' ? html : `<figure${styleAttr([`margin:${margin}`])}>${html}</figure>`;
     return `<p${styleAttr([`margin:${margin}`, ...lineStyle(block)])}>${html || '<br>'}</p>`;
   }
 
   /** What the block shows on the page: a table, formatted text, a picture of a diagram or formula, or its code. */
   private codeBlock(block: Block, place: Place): string {
-    const text = segmentsOf(block.inline ?? [], this.source, this.notes).map(segment => segment.text).join('');
-    const kind = text.trim() ? liveKind(block.attrs?.language) : null;
+    const { text, kind } = this.codeOf(block);
     if (isPreview(kind)) return this.blocks(previewBlocks(kind, text, block.id), place);
-    const picture = isDrawn(kind) && this.drawing({ kind: 'code', draw: kind, text }, ({ width }) => [`width:${Math.ceil(width)}px`]);
-    return picture ? `<figure${styleAttr(['margin:0 0 1em', kind === 'latex' && 'text-align:center'])}>${picture}</figure>` : this.code(text);
-  }
-
-  /** The picture of a diagram or formula, styled for its size once that is known; empty when there is none to show. */
-  private drawing(source: CodeSource, styleFor: (made: DrawnCode) => string[]): string {
-    const { draw, text } = source;
-    const { drawn } = this.request;
-    const made = drawn?.get(codeKey(source, this.type));
-    if (made === 'broken') return '';
-    const picture =
-      drawn && !made
-        ? ''
-        : this.picture(source, { mime: 'image/png', alt: drawnCodeAlt(draw, text, made?.title ?? ''), w: made?.width ?? 0, h: made?.height ?? 0 }, made ? styleFor(made) : []);
-    if (!picture) noteSource(draw, this.notes);
-    return picture;
+    const drawing = isDrawn(kind) ? this.drawing({ kind: 'code', draw: kind, text }) : null;
+    if (!drawing) return this.code(text);
+    const { picture, made } = drawing;
+    return `<figure${styleAttr(['margin:0 0 1em', kind === 'latex' && 'text-align:center'])}>${this.img(picture, made ? [`width:${Math.ceil(made.width)}px`] : [])}</figure>`;
   }
 
   /** Its lines stay whole, and it scrolls sideways where they are longer than the page is wide. */
@@ -858,17 +1325,48 @@ class ArticleWriter {
   }
 
   /** The tab's notes, each opening with its number, under a line. */
-  private footnotes(notes: Block[]): string {
+  private printedNotes(notes: Block[]): string {
     if (!notes.length) return '';
     const rule = `<hr${styleAttr(['margin:2em 0 1em', 'border:0', `border-top:1px solid ${this.look.line}`])}>`;
     return rule + this.smallPrint(notes.map(note => this.inline(note.inline ?? [], { fill: PAPER, ink: this.look.muted })));
   }
 
   private linkList(): string {
-    if (!this.links.size) return '';
+    const lines = this.listedLines();
+    if (!lines.length) return '';
     const title = `<p${styleAttr(['margin:2em 0 .6em', 'font-weight:600'])}>${LINKS_TITLE[this.source.language]}</p>`;
-    return title + this.smallPrint([...this.links].map(([href, { number, words }]) => `[${number}] ${words ? `${escapeXml(cut(words, 80))}: ` : ''}${escapeXml(href.replace(/^mailto:/i, ''))}`));
+    return title + this.smallPrint(lines.map(escapeXml));
   }
+}
+
+/** Exactly what {@link ARTICLE_VIDEO_SCHEME} says it is, so that whoever sends it finds it. */
+function videoHtml({ name }: ArticleVideo, line: string): string {
+  const address = ARTICLE_VIDEO_SCHEME + name;
+  return `<video src="${address}" controls preload="metadata"><a href="${address}">${escapeXml(line)}</a></video>`;
+}
+
+const figureHtml = (inside: string, caption = ''): string => (inside || caption ? `<figure>${inside}${caption && `<figcaption>${caption}</figcaption>`}</figure>` : '');
+
+/** The id of the `use`th number in the text that is a footnote's. */
+const footnoteUse = ({ number }: Footnote, use: number): string => `fnref-${number}${use > 1 ? `-${use}` : ''}`;
+
+/** The tags of a run, from the innermost out. */
+const tagsOf = (marks: Marks): string[] => {
+  const { code, baseline, underline, strike, italic, bold, highlight } = marks;
+  return [code && 'code', baseline === 'super' && 'sup', baseline === 'sub' && 'sub', underline && 'u', strike && 'del', italic && 'em', bold && 'strong', highlight !== undefined && 'mark'].filter(tag => typeof tag === 'string');
+};
+
+/** A code block's language as a class or a fence can name it: a word, with the signs of `c++`, `c#` and `.net`. */
+function languageName(block: Block): string {
+  const language = String(block.attrs?.language ?? '').trim();
+  return /^[\w+#.-]{1,40}$/.test(language) ? language : '';
+}
+
+/** How many rows a table opens with that are all headings; none when a cell of them goes on in the rows below. */
+function headerRows(rows: Block[]): number {
+  const body = rows.findIndex(row => !row.children?.length || row.children.some(cell => cell.attrs?.header !== true));
+  const count = body < 0 ? rows.length : body;
+  return rows.slice(0, count).every((row, index) => row.children!.every(cell => index + spanOf(cell.attrs?.rowspan) <= count)) ? count : 0;
 }
 
 /** The size of a table's words, and how wide a table a phone shows whole, in pixels (one may stand in a list). */
@@ -957,6 +1455,25 @@ function lineStyle(block: Block): string[] {
   return long ? [...style, LEFT] : style;
 }
 
+/** The picture or video a line holds with nothing beside it. */
+function mediaAlone(block: Block): Atom | null {
+  const [only, other] = (block.inline ?? []).filter(item => (isAtom(item) ? item.atom !== 'hardBreak' : item.ch.trim()));
+  return only && !other && isAtom(only) && only.atom === 'media' ? only : null;
+}
+
+/** The notes at a tab's end, by the key their numbers have. */
+function notesByKey(blocks: Block[]): Map<number, Block[]> {
+  const notes = new Map<number, Block[]>();
+  for (const block of blocks) {
+    const key = noteKeyOf(block);
+    if (key === null) continue;
+    // A note has no footnotes of its own.
+    const line = { ...block, inline: (block.inline ?? []).filter(item => !isAtom(item) || item.atom !== 'footnote') };
+    notes.set(key, [...(notes.get(key) ?? []), line]);
+  }
+  return notes;
+}
+
 const blank = (block: Block): boolean => block.type === 'paragraph' && (block.inline ?? []).every(item => (isAtom(item) ? item.atom === 'hardBreak' : !item.ch.trim()));
 
 /** The blocks without the empty lines before the first words and after the last. */
@@ -968,22 +1485,37 @@ function trimmed(blocks: Block[]): Block[] {
   return blocks.slice(from, to);
 }
 
+/** Every heading of an article in tags alone one level down; the sixth has none below it. */
+const lowered = (html: string): string => html.replace(/<(\/?)h([1-5])>/g, (_, close: string, level: string) => `<${close}h${Number(level) + 1}>`);
+
+/** What a note calls the merged cells of a table, which only the Markdown does without. */
+const MERGED_CELLS = 'merged cells (Markdown)';
+
 /**
  * The article of `source`, whose tabs hold the doc's own blocks: links inside the doc looked up (`linkAnchors`), open
  * suggestions out (`committed`), footnotes not yet drawn for print.
  */
 export function renderArticle(source: ExportSource, request: ArticleRequest): Article {
   const title = oneLine(xmlSafe(source.title)) || 'Untitled';
-  const writer = new ArticleWriter(forReaders(source), request);
-  const html = writer.root(writer.body());
+  const read = forReaders(source);
+  const writer = request.look === 'plain' ? new PlainWriter(read, request) : new ArticleWriter(read, request);
+  const body = writer.body();
+  // A site's page has one level-1 heading, its title: with others in the text, all of the text's go down one. Every `<`
+  // in it is a tag's.
+  const down = /<h1[ >]/.test(body) ? 1 : 0;
+  const html = writer instanceof PlainWriter ? (down ? lowered(body) : body) : writer.root(body);
+  const markdown = request.markdown ? new MarkdownWriter(read, request, writer.names, down) : null;
+  const text = markdown?.body();
   return {
     title,
     digest: articleDigest(source, request.names),
     language: source.language,
     html,
+    ...(text === undefined ? {} : { markdown: text }),
     characters: charactersIn(html),
-    pictures: [...writer.pictures.values()],
-    notes: mergeNotes(writer.notes.list().map(sendNote)),
+    pictures: [...writer.names.pictures.values()],
+    ...(request.video ? { videos: [...writer.names.videos.values()] } : {}),
+    notes: [...mergeNotes(writer.notes.list().map(sendNote)), ...(markdown?.merged ? [{ code: 'kept_as_text' as const, what: MERGED_CELLS, count: markdown.merged }] : [])],
   };
 }
 

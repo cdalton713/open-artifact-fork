@@ -7,19 +7,21 @@ import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, copyFileSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { sniffImage, type SendArticle, type SendArticlePicture, type SendFormat, type SendNote } from '@openartifactsai/protocol';
+import { sniffImage, sniffVideo, type SendArticle, type SendArticlePicture, type SendArticleVideo, type SendFormat, type SendNote } from '@openartifactsai/protocol';
 import { inside, realInside } from '../paths.ts';
 import { SendFailure, type SendJob, type SendPictureFile } from './provider.ts';
 
 const MB = 1 << 20;
 /** A picture a form uploads or a field names. */
 export const PICTURE_MAX_BYTES = 10 * MB;
-/** What an export may write: its file, an article's JSON, one of its pictures, all of them. */
+/** What an export may write: its file, an article's JSON, one of its pictures or videos, all of them. */
 const FILE_MAX_BYTES = 200 * MB;
 const ARTICLE_MAX_BYTES = 8 * MB;
 const ARTICLE_PICTURE_MAX_BYTES = 32 * MB;
-const ARTICLE_PICTURES_MAX_BYTES = 300 * MB;
+const ARTICLE_VIDEO_MAX_BYTES = 200 * MB;
+const ARTICLE_FILES_MAX_BYTES = 300 * MB;
 const ARTICLE_PICTURES_MAX = 500;
+const ARTICLE_VIDEOS_MAX = 100;
 
 /** The file each format is written to; an article is a folder. */
 export const FORMAT_FILES: Readonly<Record<SendFormat, { ext: string; mime: string }>> = Object.freeze({
@@ -38,15 +40,24 @@ const text = (value: unknown, max: number): string => (typeof value === 'string'
 const number = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0);
 const wrong = (what: string): SendFailure => new SendFailure('upstream_error', `The document could not be converted: ${what}`);
 
-/** What the first bytes of a file say it is, when it is a picture made of pixels. */
-export function pictureTypeOf(path: string): string | null {
+/** The first bytes of a file, which say what it is. */
+function headOf(path: string): Buffer {
   const fd = openSync(path, 'r');
   try {
-    const head = Buffer.alloc(16);
-    return sniffImage(head.subarray(0, readSync(fd, head, 0, head.length, 0)));
+    const head = Buffer.alloc(64);
+    return head.subarray(0, readSync(fd, head, 0, head.length, 0));
   } finally {
     closeSync(fd);
   }
+}
+
+/** What a file is, when it is a picture made of pixels. */
+export const pictureTypeOf = (path: string): string | null => sniffImage(headOf(path));
+
+/** What a file is, when it is a video a browser plays. */
+function videoTypeOf(path: string): string | null {
+  const type = sniffVideo(headOf(path));
+  return type === 'video/mp4' || type === 'video/webm' ? type : null;
 }
 
 /** Something that did not go along, as an export or a program says it. */
@@ -80,7 +91,7 @@ export function exportedFile(folder: string, asked: string, said: unknown): { pa
   throw wrong('its export wrote no file.');
 }
 
-/** An `article` export's folder: `article.json` and its pictures, each checked to be a picture inside it. */
+/** An `article` export's folder: `article.json`, its pictures and its videos, each checked to be one and inside it. */
 export function exportedArticle(folder: string): { path: string; bytes: number; article: NonNullable<SendJob['article']> } {
   const { path, bytes } = exportedFile(folder, join(folder, 'article.json'), undefined);
   if (bytes > ARTICLE_MAX_BYTES) throw new SendFailure('too_large', `The text is ${Math.ceil(bytes / MB)} MB; at most ${ARTICLE_MAX_BYTES / MB} MB can be sent.`, { data: { field: 'text', limit: ARTICLE_MAX_BYTES, actual: bytes } });
@@ -92,11 +103,12 @@ export function exportedArticle(folder: string): { path: string; bytes: number; 
   }
   const value = read as Partial<SendArticle> | null;
   if (!isRecord(value) || value.v !== 1 || typeof value.html !== 'string' || !Array.isArray(value.pictures)) throw wrong('article.json is not an article this version knows.');
-  if (value.pictures.length > ARTICLE_PICTURES_MAX) throw new SendFailure('too_large', `It has ${value.pictures.length} pictures; at most ${ARTICLE_PICTURES_MAX} can be sent.`, { data: { field: 'pictures', limit: ARTICLE_PICTURES_MAX, actual: value.pictures.length } });
+  if (value.videos !== undefined && !Array.isArray(value.videos)) throw wrong('article.json is not an article this version knows.');
   let total = 0;
-  const pictures = value.pictures.map((picture: unknown): SendArticlePicture & { path: string } => {
-    if (!isRecord(picture) || typeof picture.name !== 'string' || !/^p\d{1,6}$/.test(picture.name) || typeof picture.file !== 'string') throw wrong('a picture has no name or file.');
-    const { name, file } = picture;
+  /** One file of the folder that the article names: where it is and how large. */
+  const fileOf = (kind: 'picture' | 'video', of: unknown): { of: Record<string, unknown>; name: string; file: string; path: string; bytes: number } => {
+    if (!isRecord(of) || typeof of.name !== 'string' || !(kind === 'picture' ? /^p\d{1,6}$/ : /^v\d{1,6}$/).test(of.name) || typeof of.file !== 'string') throw wrong(`a ${kind} has no name or file.`);
+    const { name, file } = of;
     let at: string;
     let size: number;
     try {
@@ -104,15 +116,32 @@ export function exportedArticle(folder: string): { path: string; bytes: number; 
       if (!lstatSync(at).isFile() || !realInside(folder, at)) throw new Error('not a file in the folder');
       size = statSync(at).size;
     } catch {
-      throw wrong(`the picture ${name} is not in its folder.`);
+      throw wrong(`the ${kind} ${name} is not in its folder.`);
     }
-    if (size > ARTICLE_PICTURE_MAX_BYTES) throw new SendFailure('too_large', `The picture ${name} is ${Math.ceil(size / MB)} MB.`, { data: { field: 'pictures', limit: ARTICLE_PICTURE_MAX_BYTES, actual: size } });
+    const limit = kind === 'picture' ? ARTICLE_PICTURE_MAX_BYTES : ARTICLE_VIDEO_MAX_BYTES;
+    if (size > limit) throw new SendFailure('too_large', `The ${kind} ${name} is ${Math.ceil(size / MB)} MB.`, { data: { field: `${kind}s`, limit, actual: size } });
     total += size;
-    const mime = pictureTypeOf(at);
+    return { of, name, file, path: at, bytes: size };
+  };
+  for (const [kind, list, most] of [['pictures', value.pictures, ARTICLE_PICTURES_MAX], ['videos', value.videos ?? [], ARTICLE_VIDEOS_MAX]] as const) {
+    if (list.length > most) throw new SendFailure('too_large', `It has ${list.length} ${kind}; at most ${most} can be sent.`, { data: { field: kind, limit: most, actual: list.length } });
+  }
+  const pictures = value.pictures.map((picture: unknown): SendArticlePicture & { path: string } => {
+    const { of, name, file, path, bytes } = fileOf('picture', picture);
+    const mime = pictureTypeOf(path);
     if (!mime) throw wrong(`${name} is not a PNG, JPEG, WebP or GIF picture.`);
-    return { name, key: text(picture.key, 200) || name, file, mime, bytes: size, alt: text(picture.alt, 2000), w: number(picture.w), h: number(picture.h), ...(picture.formula === true ? { formula: true } : {}), path: at };
+    return { name, key: text(of.key, 200) || name, file, mime, bytes, alt: text(of.alt, 2000), w: number(of.w), h: number(of.h), ...(of.formula === true ? { formula: true } : {}), path };
   });
-  if (total > ARTICLE_PICTURES_MAX_BYTES) throw new SendFailure('too_large', `Its pictures are ${Math.ceil(total / MB)} MB together.`, { data: { field: 'pictures', limit: ARTICLE_PICTURES_MAX_BYTES, actual: total } });
+  const videos = value.videos?.map((video: unknown): SendArticleVideo & { path: string } => {
+    const { of, name, file, path, bytes } = fileOf('video', video);
+    const mime = videoTypeOf(path);
+    if (!mime) throw wrong(`${name} is not an MP4 or WebM video.`);
+    return { name, key: text(of.key, 200) || name, file, mime, bytes, title: text(of.title, 1000), path };
+  });
+  if (total > ARTICLE_FILES_MAX_BYTES) {
+    const what = videos?.length ? 'pictures and videos' : 'pictures';
+    throw new SendFailure('too_large', `Its ${what} are ${Math.ceil(total / MB)} MB together.`, { data: { field: videos?.length ? 'videos' : 'pictures', limit: ARTICLE_FILES_MAX_BYTES, actual: total } });
+  }
   return {
     path,
     bytes,
@@ -122,8 +151,10 @@ export function exportedArticle(folder: string): { path: string; bytes: number; 
       digest: text(value.digest, 1000),
       language: text(value.language, 40),
       html: value.html,
+      ...(typeof value.markdown === 'string' ? { markdown: value.markdown } : {}),
       characters: number(value.characters),
       pictures,
+      ...(videos ? { videos } : {}),
       notes: sendNotesOf(value.notes),
     },
   };

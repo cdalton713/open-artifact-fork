@@ -2,7 +2,8 @@
  * `open-artifacts send …` as its own process (`bin/open-artifacts.ts`) against this process's daemon: targets added,
  * changed, listed, tested and removed; an artifact sent, with what each place asks for, its progress and what comes
  * back; exit code 1 when it fails; a secret taken from a variable or standard input and never as an argument; and the
- * person's part refused inside an agent's session. The place is a program (`fixtures/send-program.mjs`): no network.
+ * person's part refused inside an agent's session. The place is a program (`fixtures/send-program.mjs`) or a fake site on
+ * this computer: no network.
  */
 
 import { tempDir } from './helpers.ts';
@@ -18,12 +19,14 @@ import { sendCommand, sendTargetsText, type SendCommandIo } from '../src/cli-sen
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
 import { PNG, startLetterType } from './send-letter-type.ts';
+import { startFakeMicropub, type FakeMicropub } from '../../../e2e/lib/fake-send-services.mjs';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/send-program.mjs', import.meta.url));
 const KEY = 'program-key-0123456789-TAIL';
 
 let daemon: Daemon;
 let types: Server;
+let site: FakeMicropub;
 let letter = '';
 const folder = tempDir('open-artifacts-send-cli-out-');
 const dump = join(folder, 'given.json');
@@ -36,7 +39,7 @@ interface Run {
   stderr: string;
 }
 
-async function cli(args: string[], options: { stdin?: string; env?: Record<string, string>; cwd?: string } = {}): Promise<Run> {
+async function cli(args: string[], options: { stdin?: string; env?: Record<string, string>; cwd?: string; interactive?: boolean; ask?: (question: string) => Promise<string> } = {}): Promise<Run> {
   const result = await runTestCli(args, options);
   outputs.push(result.stdout, result.stderr);
   return result;
@@ -50,15 +53,17 @@ const kept = (): Record<string, any> => JSON.parse(readFileSync(files.send(), 'u
 
 before(async () => {
   types = await startLetterType();
+  site = await startFakeMicropub();
   daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
   const root = join(tempDir('open-artifacts-send-cli-'), 'letter');
   mkdirSync(root);
   letter = daemon.store.create({ root, type: 'letter', title: 'A letter' }).id;
 });
 
-after(() => {
+after(async () => {
   daemon.close();
   types.close();
+  await site.close();
 });
 
 test('targets: added with a key from standard input or a variable, changed, tested, listed, removed', async () => {
@@ -91,6 +96,8 @@ test('a secret is never an argument, and is not repeated when someone gives it a
     ['--provider', 'wechat', '--set', 'appId=wx1', '--secret-env', secret],
     ['--provider', 'wechat', '--set', 'appId=wx1', secret],
     ['--set', `key=${secret}`, '--', process.execPath, FIXTURE],
+    ['--provider', 'micropub', '--set', 'endpoint=https://example.com/micropub', '--set', `token=${secret}`],
+    ['--provider', 'micropub', '--set', 'endpoint=https://example.com/micropub', '--token', secret],
   ]) {
     const run = await cli(['send', 'targets', 'add', 'other', ...args]);
     assert.equal(run.code, 1, args.join(' '));
@@ -133,7 +140,7 @@ test('a send that fails says why and what to do, and ends with 1', async () => {
 
 test("inside an agent's session: the targets are the person's; a send too, until they allow it", async () => {
   const env = { CLAUDECODE: '1' };
-  for (const args of [['add', 'x', '--provider', 'wechat'], ['set', 'blog', '--label', 'x'], ['test', 'blog'], ['signin', 'blog'], ['signout', 'blog'], ['remove', 'blog'], ['set', 'blog', '--agent-may-send', 'on']]) {
+  for (const args of [['add', 'x', '--provider', 'wechat'], ['set', 'blog', '--label', 'x'], ['test', 'blog'], ['check', 'blog', '--yes'], ['signin', 'blog'], ['signout', 'blog'], ['remove', 'blog'], ['set', 'blog', '--agent-may-send', 'on']]) {
     const run = await cli(['send', 'targets', ...args], { env });
     assert.equal(run.code, 1, args.join(' '));
     assert.match(run.stderr, /Only the person can do this/);
@@ -165,6 +172,61 @@ test("inside an agent's session: the targets are the person's; a send too, until
   await good(['config', 'set', 'agentAccess', 'protected']);
 });
 
+test('a blog or website: added by its address and token, tested, sent to, and checked once the person agrees', async () => {
+  const { host } = new URL(site.origin);
+  const added = await good(['send', 'targets', 'add', 'site', '--provider', 'micropub', '--set', `endpoint=${site.endpoint}`, '--secret-stdin'], { stdin: site.token });
+  assert.match(added.stdout, /^site: My blog, Blog or website, endpoint http:.*\/micropub, key …\S{4}$/m);
+  assert.match(added.stdout, /^  It keeps drafts\.$/m);
+  assert.match(added.stderr, /^Next: open-artifacts send targets test site$/m);
+  assert.deepEqual([kept().site.secrets, 'label' in kept().site], [{ token: site.token }, false]);
+  assert.equal((await good(['send', 'targets', 'test', 'site'])).stdout, `site can be reached, and calls itself My blog. Whether the token may post shows when you send something.\n  Pictures and files go to ${host}, and the token with them.\n  It keeps drafts.\n`);
+
+  assert.match((await good(['send', letter])).stdout, /--field publish=…  Publish at once \(true or false, for a new one only\)/);
+  assert.match((await good(['send', letter, '--to', 'site', '--field', 'tags=one,two'])).stdout, /^It is a draft at My blog\. http:\S+\/posts\/a-letter\?preview=/);
+  assert.match((await good(['send', letter, '--to', 'site'])).stdout, /^Replaced the last one at My blog\./);
+  assert.match((await good(['send', letter, '--to', 'site', '--new', '--field', 'publish=true'])).stdout, /^Published at My blog\. http:\S+\/posts\/a-letter-2$/m);
+
+  // It leaves a post there: only with the person's word.
+  const posts = site.posts.size;
+  const alone = await cli(['send', 'targets', 'check', 'site']);
+  assert.equal(alone.code, 1);
+  assert.match(alone.stderr, /Nothing was checked: there is no terminal to ask at\.[^]*The post is a draft\. It stays there until you delete it\.[^]*open-artifacts send targets check site --yes/);
+  const questions: string[] = [];
+  const answering = (answer: string): Parameters<typeof cli>[1] => ({ interactive: true, ask: async (question) => (questions.push(question), answer) });
+  assert.match((await good(['send', 'targets', 'check', 'site'], answering(''))).stdout, /^Nothing was checked\.$/m);
+  assert.equal(site.posts.size, posts);
+  const checked = await good(['send', 'targets', 'check', 'site'], answering('y'));
+  assert.deepEqual(questions, ['Check it? [y/N] ', 'Check it? [y/N] ']);
+  assert.match(checked.stdout, /^✓ config   It answers q=config\. Files: .*\n✓ token    It refuses a wrong token \(HTTP 403\)\.\n✓ picture  /);
+  assert.match(checked.stdout, /\nNothing is wrong\.\nThe test post stays there until you delete it: http:\S+\/posts\/\S+\n$/);
+  assert.equal(site.posts.size, posts + 1);
+
+  // Something it gets wrong; what it does without is no error.
+  Object.assign(site.state, { videos: false, location: false });
+  const failed = await cli(['send', 'targets', 'check', 'site', '--yes']);
+  assert.equal(failed.code, 1);
+  assert.match(failed.stdout, /^– video    .*\n✗ create   It answered HTTP 201 without the header Location/m);
+  assert.match(failed.stdout, /^2 things are wrong\.$/m);
+  Object.assign(site.state, { videos: true, location: true });
+
+  // Without a word of drafts the post may be public, which takes a word more.
+  site.state.config = { 'open-artifacts': undefined };
+  const silent = await cli(['send', 'targets', 'check', 'site', '--yes']);
+  assert.equal(silent.code, 1);
+  assert.match(silent.stderr, /Nothing was checked\. It does not say whether it keeps drafts: a post may be public at once\.[^]*check site --publish/);
+  const open = JSON.parse((await good(['send', 'targets', 'check', 'site', '--publish', '--yes', '--json'])).stdout);
+  assert.equal(open.ok, true);
+  assert.match((await good(['send', letter, '--to', 'site', '--new'])).stdout, /^Sent as a draft to \S+, which does not say whether it keeps drafts: open it and see whether it is public\. /);
+  site.state.config = undefined;
+
+  assert.match((await cli(['send', 'targets', 'check', 'blog', '--yes'])).stderr, /Only a blog or website can be checked/);
+  site.expireTokens();
+  const refused = await cli(['send', 'targets', 'check', 'site', '--yes']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, / did not accept the token\./);
+  await good(['send', 'targets', 'remove', 'site']);
+});
+
 test('signing in: the address is shown when no browser opens, and the command waits for the person', async () => {
   const states = ['out', 'out', 'in'];
   const out: string[] = [];
@@ -187,7 +249,7 @@ test('signing in: the address is shown when no browser opens, and the command wa
 });
 
 test('the key is in no output; the tool says `send` in a few words', () => {
-  assert.equal(outputs.join('\n').includes(KEY), false);
+  for (const key of [KEY, ...site.tokens()]) assert.equal(outputs.join('\n').includes(key), false);
   assert.match(sendTargetsText({ targets: [], providers: [] }), /Settings → Send targets/);
   assert.match(JSON.stringify(TOOL_SCHEMAS), /send a doc's/);
 });

@@ -13,6 +13,8 @@ import {
   SEND_FORMATS,
   SEND_KEY_ENV,
   type ArticleOptions,
+  type ArticlePictureLimits,
+  type ArticleVideoLimits,
   type SendChoice,
   type SendCommandDescription,
   type SendCommandRequest,
@@ -25,6 +27,7 @@ import { CHILD_ENV, childEnv, PROGRAM_OUTPUT_MB, programOf, runProgram, type Pro
 import { placeName } from '../person-step.ts';
 import { sendNotesOf } from './files.ts';
 import { SendFailure, type SendContext, type SendJob, type SendOutcome, type SendProvider } from './provider.ts';
+import { CONTROLS } from './providers/http.ts';
 
 /** How long a program may take to say what it takes. */
 const DESCRIBE_LIMIT_MS = 15_000;
@@ -47,7 +50,7 @@ export interface SendProgramOptions {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const line = (value: unknown, max: number): string | undefined => (typeof value === 'string' && value.trim() ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max) : undefined);
+const line = (value: unknown, max: number): string | undefined => (typeof value === 'string' && value.trim() ? value.replace(CONTROLS, ' ').trim().slice(0, max) : undefined);
 const count = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
 /** Only an address a browser opens as a page: what a program or a service answers becomes a link. */
 export const webAddress = (value: unknown): string | undefined => {
@@ -61,67 +64,108 @@ export const webAddress = (value: unknown): string | undefined => {
 
 const FIELD_TYPES: readonly SendField['type'][] = ['text', 'textarea', 'picture', 'switch', 'choice'];
 const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const VIDEO_TYPES = ['video/mp4', 'video/webm'];
+/** How many fields a description may have. */
+export const FIELDS_MOST = 40;
 /** How an article is made for a program that does not say. */
 const ARTICLE_DEFAULTS: ArticleOptions = { pictures: { types: PICTURE_TYPES }, links: 'keep' };
 
+/**
+ * Makes the error for a part of a description that is wrong. A program's description is one its author corrects, so any
+ * error refuses all of it; a site's (`providers/micropub.ts`) loses that part only. Both are checked part by part here.
+ */
+export type WrongPart = (what: string) => SendFailure;
+
+/** The types and limits of a picture or a video: `{types, maxBytes, maxWidth}`. */
+function limitsOf(value: unknown, at: string, known: readonly string[], limits: readonly ('maxBytes' | 'maxWidth')[], wrong: WrongPart): ArticlePictureLimits {
+  const types = isRecord(value) && Array.isArray(value.types) ? known.filter((type) => (value.types as unknown[]).includes(type)) : [];
+  if (!isRecord(value) || !types.length) throw wrong(`${at}.types: some of ${known.join(', ')}.`);
+  const out: ArticlePictureLimits = { types };
+  for (const limit of limits) {
+    if (value[limit] === undefined) continue;
+    out[limit] = atLeastOne(value[limit], `${at}.${limit}`, wrong);
+  }
+  return out;
+}
+
+export const pictureLimitsOf = (value: unknown, at: string, wrong: WrongPart): ArticlePictureLimits => limitsOf(value, at, PICTURE_TYPES, ['maxBytes', 'maxWidth'], wrong);
+export const videoLimitsOf = (value: unknown, at: string, wrong: WrongPart): ArticleVideoLimits => limitsOf(value, at, VIDEO_TYPES, ['maxBytes'], wrong);
+
+/** A whole number above 0. */
+export function atLeastOne(value: unknown, at: string, wrong: WrongPart): number {
+  const number = Math.floor(count(value) ?? 0);
+  if (!number) throw wrong(`${at}: a number above 0.`);
+  return number;
+}
+
+/** What a target calls itself, on one line. */
+export const labelPart = (value: unknown): string | undefined => line(value, 80);
+
+/** One field of a form. */
+export function fieldPart(field: unknown, at: string, wrong: WrongPart): SendField {
+  if (!isRecord(field)) throw wrong(`${at}: an object.`);
+  const name = field.name;
+  if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name)) throw wrong(`${at}.name: letters, digits, dash and underscore, a letter first (up to 40).`);
+  if (name === 'title') throw wrong(`${at}.name: every send has a title already.`);
+  const type = field.type ?? 'text';
+  if (!FIELD_TYPES.includes(type as SendField['type'])) throw wrong(`${at}.type: ${FIELD_TYPES.join(', ')}.`);
+  const choices = Array.isArray(field.choices)
+    ? field.choices.slice(0, 100).flatMap((choice: unknown): SendChoice[] => (isRecord(choice) && line(choice.id, 200) ? [{ id: String(choice.id), label: line(choice.label, 200) ?? String(choice.id) }] : []))
+    : [];
+  if (type === 'choice' && !choices.length) throw wrong(`${at}.choices: at least one {"id", "label"}.`);
+  const help = line(field.help, 500);
+  const maxLength = count(field.maxLength);
+  return {
+    name,
+    label: line(field.label, 80) ?? name,
+    type: type as SendField['type'],
+    ...(field.required === true ? { required: true } : {}),
+    ...(field.newOnly === true ? { newOnly: true } : {}),
+    ...(maxLength ? { maxLength: Math.floor(maxLength) } : {}),
+    ...(help ? { help } : {}),
+    ...(type === 'choice' ? { choices } : {}),
+  };
+}
+
+/** How an article is made for a program. */
+function articlePart(value: unknown, wrong: WrongPart): ArticleOptions {
+  const article = isRecord(value) ? value : {};
+  const pictures = pictureLimitsOf(article.pictures, 'article.pictures', wrong);
+  for (const [name, values] of [['links', ['notes', 'keep']], ['look', ['styled', 'plain']], ['markdown', [true, false]]] as const) {
+    if (article[name] !== undefined && !(values as readonly unknown[]).includes(article[name])) throw wrong(`article.${name}: ${values.join(' or ')}.`);
+  }
+  return {
+    pictures,
+    links: (article.links as ArticleOptions['links'] | undefined) ?? 'keep',
+    ...(article.look !== undefined ? { look: article.look as 'styled' | 'plain' } : {}),
+    ...(article.markdown !== undefined ? { markdown: article.markdown as boolean } : {}),
+    ...(article.videos !== undefined ? { videos: videoLimitsOf(article.videos, 'article.videos', wrong) } : {}),
+  };
+}
+
 /** What a program says of itself, checked; throws with what is wrong, for the person who writes it. */
 export function sendDescriptionOf(value: unknown): SendCommandDescription {
-  const wrong = (what: string): SendFailure => new SendFailure('upstream_error', `The program's description is wrong: ${what}`, { fix: 'Correct what it answers to describe.' });
+  const wrong: WrongPart = (what) => new SendFailure('upstream_error', `The program's description is wrong: ${what}`, { fix: 'Correct what it answers to describe.' });
   if (!isRecord(value)) throw wrong('an object is needed.');
   const out: SendCommandDescription = {};
-  if (value.label !== undefined) out.label = line(value.label, 80) ?? '';
-  if (!out.label) delete out.label;
+  const label = labelPart(value.label);
+  if (label) out.label = label;
   if (value.format !== undefined) {
     if (!isSendFormat(value.format)) throw wrong(`format: ${SEND_FORMATS.join(', ')}.`);
     out.format = value.format;
   }
-  if (value.article !== undefined) {
-    const pictures = isRecord(value.article) ? value.article.pictures : undefined;
-    const links = isRecord(value.article) ? value.article.links : undefined;
-    const types = isRecord(pictures) && Array.isArray(pictures.types) ? PICTURE_TYPES.filter((type) => (pictures.types as unknown[]).includes(type)) : [];
-    if (!isRecord(pictures) || !types.length) throw wrong(`article.pictures.types: some of ${PICTURE_TYPES.join(', ')}.`);
-    if (links !== undefined && links !== 'notes' && links !== 'keep') throw wrong('article.links: notes or keep.');
-    for (const limit of ['maxBytes', 'maxWidth'] as const) if (pictures[limit] !== undefined && !(count(pictures[limit]) ?? 0)) throw wrong(`article.pictures.${limit}: a number above 0.`);
-    out.article = {
-      pictures: { types, ...(pictures.maxBytes !== undefined ? { maxBytes: Math.floor(pictures.maxBytes as number) } : {}), ...(pictures.maxWidth !== undefined ? { maxWidth: Math.floor(pictures.maxWidth as number) } : {}) },
-      links: links ?? 'keep',
-    };
-  }
-  if (value.titleMax !== undefined) {
-    if (!(count(value.titleMax) ?? 0)) throw wrong('titleMax: a number above 0.');
-    out.titleMax = Math.floor(value.titleMax as number);
-  }
+  if (value.article !== undefined) out.article = articlePart(value.article, wrong);
+  if (value.titleMax !== undefined) out.titleMax = atLeastOne(value.titleMax, 'titleMax', wrong);
   for (const [name, values] of [['update', ['replace', 'none']], ['leaves', ['draft', 'document']]] as const) {
     if (value[name] !== undefined && !(values as readonly unknown[]).includes(value[name])) throw wrong(`${name}: ${values.join(' or ')}.`);
   }
   if (value.update !== undefined) out.update = value.update as 'replace' | 'none';
   if (value.leaves !== undefined) out.leaves = value.leaves as 'draft' | 'document';
   if (value.fields !== undefined) {
-    if (!Array.isArray(value.fields) || value.fields.length > 40) throw wrong('fields: a list of up to 40.');
-    out.fields = value.fields.map((field: unknown, i): SendField => {
-      const at = `fields[${i}]`;
-      if (!isRecord(field)) throw wrong(`${at}: an object.`);
-      const name = field.name;
-      if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name)) throw wrong(`${at}.name: letters, digits, dash and underscore, a letter first (up to 40).`);
-      if (name === 'title') throw wrong(`${at}.name: every send has a title already.`);
-      if ((value.fields as { name?: unknown }[]).findIndex((other) => other?.name === name) !== i) throw wrong(`${at}.name: ${name} is there twice.`);
-      const type = field.type ?? 'text';
-      if (!FIELD_TYPES.includes(type as SendField['type'])) throw wrong(`${at}.type: ${FIELD_TYPES.join(', ')}.`);
-      const choices = Array.isArray(field.choices)
-        ? field.choices.slice(0, 100).flatMap((choice: unknown): SendChoice[] => (isRecord(choice) && line(choice.id, 200) ? [{ id: String(choice.id), label: line(choice.label, 200) ?? String(choice.id) }] : []))
-        : [];
-      if (type === 'choice' && !choices.length) throw wrong(`${at}.choices: at least one {"id", "label"}.`);
-      const help = line(field.help, 500);
-      const maxLength = count(field.maxLength);
-      return {
-        name,
-        label: line(field.label, 80) ?? name,
-        type: type as SendField['type'],
-        ...(field.required === true ? { required: true } : {}),
-        ...(maxLength ? { maxLength: Math.floor(maxLength) } : {}),
-        ...(help ? { help } : {}),
-        ...(type === 'choice' ? { choices } : {}),
-      };
+    if (!Array.isArray(value.fields) || value.fields.length > FIELDS_MOST) throw wrong(`fields: a list of up to ${FIELDS_MOST}.`);
+    out.fields = value.fields.map((field: unknown, i) => fieldPart(field, `fields[${i}]`, wrong));
+    out.fields.forEach(({ name }, i) => {
+      if (out.fields!.findIndex((other) => other.name === name) !== i) throw wrong(`fields[${i}].name: ${name} is there twice.`);
     });
   }
   return out;

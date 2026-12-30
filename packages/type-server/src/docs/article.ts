@@ -1,15 +1,17 @@
 /**
  * A doc, or one tab of it, as an article in a folder: `article.json` (`SendArticle`), its HTML once more as
- * `article.html`, and `pictures/`, each as the service that takes it asks. And the facts a send form shows. The article
- * itself is docs-core's (`article.ts`); here its pictures get their files.
+ * `article.html`, `pictures/`, each as the service that takes it asks, and `videos/`, those it takes as they are. And
+ * the facts a send form shows. The article itself is docs-core's (`article.ts`); here its pictures and videos get their
+ * files.
  */
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { articleDigest, articleDrawingPage, type ArticlePicture, type ArticleRequest, articleUploads, type ExportSource, imageInfo, isCodePicture, needsMaking, renderArticle } from '@openartifactsai/docs-core';
-import type { ArticleOptions, SendArticle, SendArticlePicture, SendDocFacts } from '@openartifactsai/protocol/send';
+import type { ArticleOptions, ArticleVideoLimits, SendArticle, SendArticlePicture, SendArticleVideo, SendDocFacts } from '@openartifactsai/protocol/send';
 import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { extensionOf } from '../http.ts';
+import { type DocVideo, docVideo } from './blobs.ts';
 import type { DocPerson } from './calls.ts';
 import { codePictures, type CodePictures } from './draw.ts';
 import { articleSourceOf } from './export.ts';
@@ -24,13 +26,26 @@ export interface ArticleExport extends ArticleOptions {
 }
 
 const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const VIDEO_TYPES = ['video/mp4', 'video/webm'];
 
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+/** Which videos go along, as an action's arguments say it, or what is wrong with that. */
+function videoLimitsOf(given: unknown): ArticleVideoLimits | string {
+  if (typeof given !== 'object' || given === null || Array.isArray(given)) return 'videos is {types, maxBytes?}.';
+  const { types, maxBytes } = given as { types?: unknown; maxBytes?: unknown };
+  if (!Array.isArray(types) || !types.every(type => VIDEO_TYPES.includes(type as string))) return `videos.types is a list of ${VIDEO_TYPES.join(', ')}.`;
+  if (maxBytes !== undefined && !positive(maxBytes)) return 'videos.maxBytes is a number above 0.';
+  return { types: types as string[], ...(maxBytes === undefined ? {} : { maxBytes }) };
+}
 
 /** The options of an `article` export as an action's arguments give them, or what is wrong with them. */
 export function articleOptionsOf(args: Record<string, unknown>): ArticleOptions | string {
   const links = args.links ?? 'keep';
   if (links !== 'keep' && links !== 'notes') return 'links is notes or keep.';
+  const { look, markdown } = args;
+  if (look !== undefined && look !== 'styled' && look !== 'plain') return 'look is styled or plain.';
+  if (markdown !== undefined && typeof markdown !== 'boolean') return 'markdown is true or false.';
   const given = (args.pictures ?? {}) as { types?: unknown; maxBytes?: unknown; maxWidth?: unknown };
   if (typeof given !== 'object' || Array.isArray(given)) return 'pictures is {types, maxBytes?, maxWidth?}.';
   const types = given.types ?? ['image/png', 'image/jpeg'];
@@ -39,8 +54,13 @@ export function articleOptionsOf(args: Record<string, unknown>): ArticleOptions 
     return `pictures.types is a list of ${PICTURE_TYPES.join(', ')}, with image/png or image/jpeg in it.`;
   }
   for (const key of ['maxBytes', 'maxWidth'] as const) if (given[key] !== undefined && !positive(given[key])) return `pictures.${key} is a number above 0.`;
+  const videos = args.videos === undefined ? undefined : videoLimitsOf(args.videos);
+  if (typeof videos === 'string') return videos;
   return {
     links,
+    ...(look === undefined ? {} : { look }),
+    ...(markdown === undefined ? {} : { markdown }),
+    ...(videos === undefined ? {} : { videos }),
     pictures: { types: types as string[], ...(positive(given.maxBytes) ? { maxBytes: given.maxBytes } : {}), ...(positive(given.maxWidth) ? { maxWidth: given.maxWidth } : {}) },
   };
 }
@@ -71,6 +91,20 @@ function sourceOf(picture: ArticlePicture, source: ExportSource, drawn: CodePict
   return { bytes: bytesOf(picture, source, drawn) ?? new Uint8Array(), mime: picture.mime, w: picture.w / (picture.crop?.w ?? 1), h: picture.h / (picture.crop?.h ?? 1), ...(picture.crop ? { crop: picture.crop } : {}) };
 }
 
+/** The doc's videos a service takes, by their `blob/<id>`; null for one it does not. */
+function videosFor(limits: ArticleVideoLimits, artifactRoot: string): (ref: string) => DocVideo | null {
+  const found = new Map<string, DocVideo | null>();
+  return ref => {
+    let video = found.get(ref);
+    if (video === undefined) {
+      video = docVideo(artifactRoot, ref);
+      if (video && (!limits.types.includes(video.mime) || video.bytes > (limits.maxBytes ?? Infinity))) video = null;
+      found.set(ref, video);
+    }
+    return video;
+  };
+}
+
 /**
  * Writes the article into `out` and answers what `article.json` holds. A picture that could not be made (no Chrome on
  * this computer, or none may start: `allowBrowser`) is left out of the text and counted in `notes`; a diagram or formula
@@ -81,7 +115,8 @@ export async function exportArticle(store: DocStore, person: DocPerson, request:
   const stills = await stillsOf(source.tabs);
   source.still = id => stills.get(id) ?? null;
   const { allowBrowser = true } = options;
-  const write = (made: Pick<ArticleRequest, 'drawn' | 'without'>) => renderArticle(source, { links: request.links, names, ...made });
+  const video = request.videos && videosFor(request.videos, path.dirname(store.root));
+  const write = (made: Pick<ArticleRequest, 'drawn' | 'without'>) => renderArticle(source, { links: request.links, look: request.look, markdown: request.markdown, video, names, ...made });
   const drawn = await drawnOf(write({}).pictures, source, allowBrowser);
   const whole = write({ drawn });
   const fitted = await fitPictures(whole.pictures.map(picture => sourceOf(picture, source, drawn)), request.pictures, allowBrowser);
@@ -98,8 +133,14 @@ export async function exportArticle(store: DocStore, person: DocPerson, request:
     const formula = isCodePicture(picture) && picture.source.draw !== 'mermaid';
     return { name: picture.name, key: picture.key, file, mime, bytes: bytes.length, alt: picture.alt, w, h, ...(formula ? { formula } : {}) };
   });
-  const { title, digest, language, html, characters, notes } = article;
-  const made: SendArticle = { v: 1, title, digest, language, html, characters, pictures, notes };
+  const videos = article.videos?.map(({ name, key, ref, mime, bytes, title }): SendArticleVideo => {
+    const file = `videos/${name}.${extensionOf(mime)}`;
+    fs.mkdirSync(into('videos'), { recursive: true });
+    fs.copyFileSync(video!(ref)!.file, into(file), fs.constants.COPYFILE_FICLONE);
+    return { name, key, file, mime, bytes, title };
+  });
+  const { title, digest, language, html, markdown, characters, notes } = article;
+  const made: SendArticle = { v: 1, title, digest, language, html, ...(markdown === undefined ? {} : { markdown }), characters, pictures, ...(videos ? { videos } : {}), notes };
   fs.writeFileSync(into('article.html'), html);
   fs.writeFileSync(into('article.json'), `${JSON.stringify(made, null, 2)}\n`);
   return made;

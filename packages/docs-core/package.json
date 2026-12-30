@@ -11,5 +11,8 @@
     "@openartifactsai/live-store": "0.42.0",
     "@openartifactsai/protocol": "0.42.0"
   },
+  "devDependencies": {
+    "marked": "16.4.2"
+  },
   "license": "Apache-2.0"
 }

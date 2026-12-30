@@ -13,13 +13,14 @@ import { fileURLToPath } from 'node:url';
 import { SEND_ERROR_CODES, SEND_LIBRARY_ROUTES, SEND_PROVIDERS, sendProviderOf, sendTargetProblem, type SendError, type SendErrorCode, type SendListResponse, type SendProviderInfo, type SendTargetView } from '@openartifactsai/protocol';
 import { transformSync } from 'esbuild';
 import type { PageApi, SettingsApi, SettingsCall } from '../src/api.ts';
-import { en, ptBR, translator, zh } from '../src/i18n.ts';
+import { en, ko, ptBR, translator, zh } from '../src/i18n.ts';
 import { SETTINGS_ROUTES, settingsRouteOf } from '../src/library/index.ts';
 import {
   newSendDraft,
   readConfigLines,
   SEND_PROGRAM,
   sendActions,
+  sendAgentHints,
   sendCallbackOf,
   sendConsoleUrl,
   sendDefaultName,
@@ -29,14 +30,21 @@ import {
   sendErrorSetting,
   sendErrorWords,
   sendIpWhere,
+  sendLabelHint,
   sendProgramSays,
   sendSaveRequest,
   sendSecretLines,
   sendSecretsStay,
+  sendServiceAbout,
+  sendServiceDocs,
+  sendServiceHelp,
+  sendServiceName,
   sendSettingWords,
   sendShown,
   sendSignInAddress,
   sendSignInRefusal,
+  sendSiteHost,
+  sendSiteSays,
   sendStepOneProblem,
   sendTargetOf,
   sendTargetState,
@@ -59,7 +67,13 @@ registerHooks({
 });
 
 const t = translator((key) => (en as Record<string, string>)[key] ?? key);
-const DICTIONARIES = { en, zh, ptBR } as const;
+const DICTIONARIES = { en, zh, ptBR, ko } as const;
+/** A text of every language's dictionary, with what goes in it. */
+const inEach = (key: string, params?: Record<string, string>): [language: string, said: string][] =>
+  Object.entries(DICTIONARIES).map(([language, dictionary]) => {
+    assert.ok((dictionary as Record<string, string>)[key], `${language}: ${key}`);
+    return [language, translator((name) => (dictionary as Record<string, string>)[name] ?? name)(key as never, params)];
+  });
 
 /** A target as `send.list` lists it, of a service the daemon knows. */
 const target = (provider: string, more: Partial<SendTargetView> = {}): SendTargetView => {
@@ -82,6 +96,7 @@ const PROGRAM: SendTargetView = {
   leaves: 'document',
   ready: true,
 };
+const SITE = target('micropub', { name: 'example.com', label: 'Blog or website', settings: { endpoint: 'https://example.com/micropub' }, secrets: { token: { hint: 'ab12' } }, drafts: 'unknown', agent: 'refused' });
 const LIST: SendListResponse = { targets: [WECHAT, FEISHU, GOOGLE, PROGRAM], providers: SEND_PROVIDERS };
 
 /** A settings API that answers every route with the answer given and keeps what it was asked. */
@@ -106,6 +121,8 @@ describe('the send targets routes', () => {
     assert.equal(SETTINGS_ROUTES[sendList], 'GET');
     for (const name of [sendSet, sendRemove, sendTest, sendSignIn, sendSignOut, sendAgent]) assert.equal(SETTINGS_ROUTES[name], 'POST', name);
     for (const name of Object.values(others)) assert.equal(settingsRouteOf(name), null, name);
+    // It leaves a post at the site: the person's command line only.
+    assert.ok('sendCheck' in others);
   });
 
   it('are called with the bodies the daemon takes', async () => {
@@ -274,6 +291,117 @@ describe('changing a saved target', () => {
   });
 });
 
+describe('a blog or website', () => {
+  const draft = (endpoint: string, token = 'a-token'): SendTargetDraft => draftFor('micropub', { settings: { endpoint }, secrets: { token } });
+
+  it('is explained in every language, with its interface document in the page’s', () => {
+    const keys = [sendServiceName(sendProviderOf('micropub')!).key, sendServiceAbout('micropub'), ...sendServiceHelp('micropub'), sendLabelHint('micropub'), sendServiceDocs('micropub', 'en')?.label];
+    for (const setting of sendProviderOf('micropub')!.settings) {
+      const { label, help } = sendSettingWords('micropub', setting);
+      keys.push(label.key, help?.key);
+    }
+    assert.equal(keys.length, 9);
+    for (const key of keys) assert.ok(inEach(key!));
+    assert.match(sendServiceDocs('micropub', 'en')!.url, /^https:.*\/docs\/integrating\/blog-endpoint\.md$/);
+    assert.match(sendServiceDocs('micropub', 'zh-CN')!.url, /\/docs\/integrating\/blog-endpoint\.zh-CN\.md$/);
+    assert.match(sendServiceDocs('micropub', 'pt-BR')!.url, /\/docs\/integrating\/blog-endpoint\.md$/);
+    assert.deepEqual([sendServiceDocs('wechat', 'en'), sendLabelHint('wechat')], [null, 'sendLabelHint']);
+  });
+
+  it('is at an https address, or at this computer', () => {
+    for (const good of ['https://example.com/micropub', ' https://example.com/?rest_route=/micropub/1.0/endpoint ', 'http://localhost:4321/micropub', 'http://127.0.0.1/micropub', 'http://[::1]:8080/micropub']) assert.equal(problemOf(draft(good)), null, good);
+    for (const bad of ['http://example.com/micropub', 'http://192.168.1.20/micropub', 'example.com/micropub', 'ftp://example.com/', 'javascript:alert(1)']) assert.deepEqual(problemOf(draft(bad)), { at: 'setting:endpoint', words: { key: 'sendAddressBad' } }, bad);
+    assert.deepEqual(problemOf(draft('https://ana:pass@example.com/micropub')), { at: 'setting:endpoint', words: { key: 'sendAddressLogin' } });
+    // Before a test as before a save.
+    assert.equal(problemOf(draft('http://example.com/'), { forTest: true })?.words.key, 'sendAddressBad');
+    assert.deepEqual([problemOf(draft(''))?.words.key, problemOf(draft('https://example.com/', ''))?.at], ['sendSettingMissing', 'setting:token']);
+    for (const key of ['sendAddressBad', 'sendAddressLogin']) assert.ok(inEach(key));
+    // WeChat's proxy: any web address here, as before; the daemon says the rest.
+    const wechat = (apiBase: string) => problemOf(draftFor('wechat', { settings: { appId: 'wx1', apiBase }, secrets: { appSecret: 'x' } }));
+    assert.equal(wechat('http://proxy.example.com'), null);
+    assert.deepEqual(wechat('my proxy'), { at: 'setting:apiBase', words: { key: 'mediaBaseUrlBad' } });
+  });
+
+  it('gives its target a name, so that a second blog has another', () => {
+    const { settings } = sendProviderOf('micropub')!;
+    const host = (endpoint: string): string => sendSiteHost({ settings }, { endpoint });
+    assert.deepEqual(['https://www.example.com/micropub', 'http://localhost:4321/x', 'https://', ''].map(host), ['example.com', 'localhost:4321', '', '']);
+    assert.equal(sendSiteHost(sendProviderOf('wechat'), { apiBase: 'https://proxy.example.com' }), '', 'a service that is one place for everyone');
+    assert.equal(sendDefaultName('micropub', [], host('https://blog.example.com/micropub')), 'blog.example.com');
+    assert.equal(sendDefaultName('micropub', ['blog.example.com'], 'blog.example.com'), 'blog.example.com-2');
+    assert.equal(sendDefaultName('micropub', [], 'localhost:4321'), 'localhost-4321');
+    // Nothing to name it for yet, or nothing a name can be.
+    for (const none of ['', '[::1]:8080']) assert.equal(sendDefaultName('micropub', [], none), 'micropub');
+    for (const name of ['blog.example.com', 'localhost-4321', 'blog.example.com-2']) assert.equal(problemOf({ ...draft('https://example.com/'), name }), null, name);
+  });
+
+  it('is listed under its address, which is no name the person gave it', () => {
+    assert.deepEqual(sendTargetTitle(SITE), { text: 'example.com' });
+    assert.deepEqual(sendTargetTitle({ ...SITE, label: 'My blog' }), { text: 'My blog' });
+    for (const label of ['Blog or website', 'example.com']) assert.equal(sendDraftOfView({ ...SITE, name: 'other', label }, SEND_PROVIDERS).label, '', label);
+    assert.equal(sendDraftOfView({ ...SITE, label: 'My blog' }, SEND_PROVIDERS).label, 'My blog');
+    assert.deepEqual(sendSecretLines(SITE, t), ['Token: …ab12']);
+  });
+
+  it('asks for the token again when it goes to another address', () => {
+    const saved = sendDraftOfView(SITE, SEND_PROVIDERS);
+    assert.equal(problemOf(saved, { editing: SITE }), null);
+    assert.deepEqual(problemOf({ ...saved, settings: { endpoint: 'https://example.com/other' } }, { editing: SITE }), { at: 'setting:token', words: { key: 'sendSecretAgain' } });
+  });
+
+  it('says what a test found: that it answers, where files go and whether it keeps drafts, not that sending works', () => {
+    const says = (site: Parameters<typeof sendSiteSays>[0]) => sendSiteSays(site, 'example.com').map(({ words, care }) => [sendText(words, t), !!care]);
+    assert.deepEqual(says({ label: 'My blog', drafts: 'yes', mediaHost: 'media.example.com' }), [
+      ['The site “My blog” can be reached. Whether it takes a post shows when you send one.', false],
+      ['Pictures and files go to media.example.com; the token is sent there too.', false],
+      ['It keeps drafts.', false],
+    ]);
+    assert.deepEqual(says({ drafts: 'unknown' }), [
+      ['example.com can be reached. Whether it takes a post shows when you send one.', false],
+      ['It takes no files, so pictures cannot go along.', false],
+      ['It does not say whether it keeps drafts, so a post may be public at once.', true],
+    ]);
+    assert.deepEqual(says({ drafts: 'no', mediaHost: 'example.com' }).at(-1), ['It keeps no drafts: every post is public at once.', true]);
+    assert.equal(says(undefined).length, 1, 'a daemon that says nothing of it');
+    for (const drafts of ['yes', 'no', 'unknown'] as const) for (const site of [{ drafts }, { drafts, label: 'x', mediaHost: 'y' }]) {
+      for (const { words } of sendSiteSays(site, 'z')) {
+        assert.ok(words.key);
+        for (const [language, said] of inEach(words.key, words.params)) assert.doesNotMatch(said, /\{\w+\}/, `${language}: ${words.key}`);
+      }
+    }
+  });
+
+  it('says that a post an agent sends may be public, unless the site keeps drafts', () => {
+    assert.deepEqual(sendAgentHints(SITE), ['sendAgentHint', 'sendAgentMayBePublic']);
+    assert.deepEqual(sendAgentHints({ ...SITE, drafts: 'no' }), ['sendAgentHint', 'sendAgentPublic']);
+    assert.deepEqual(sendAgentHints({ ...SITE, drafts: 'yes' }), ['sendAgentHint']);
+    assert.deepEqual(sendAgentHints({ ...GOOGLE, agent: 'access' }), ['sendAgentAccess']);
+    for (const key of ['sendAgentPublic', 'sendAgentMayBePublic']) assert.ok(inEach(key));
+  });
+
+  it('has its own words for the failures that others would say wrong', () => {
+    const failure = (code: SendErrorCode, data?: SendError['data']): SendError => ({ code, message: 'The site refused.', ...(data ? { data } : {}) });
+    const about = { target: 'My blog', provider: 'micropub' };
+    const key = (error: SendError, more = {}) => sendErrorWords(error, { ...about, ...more }).key;
+    assert.deepEqual((['bad_credentials', 'previous_gone', 'remote_changed', 'uncertain'] as const).map((code) => key(failure(code))), ['sendErrorMicropubToken', 'sendErrorMicropubGone', 'sendErrorMicropubChanged', 'sendErrorMicropubUncertain']);
+    assert.deepEqual((['rate_limited', 'timeout', 'upstream_error'] as const).map((code) => key(failure(code))), ['sendErrorRate', 'sendErrorTimeout', 'sendErrorUpstream']);
+    assert.equal(key(failure('too_large', { field: 'pictures' })), 'sendErrorPicturesLarge');
+    assert.equal(key(failure('bad_credentials', { upstream: { code: 'insufficient_scope' } })), 'sendErrorMicropubScope');
+    // A setting is named as one, and other services keep theirs.
+    assert.equal(key(failure('bad_credentials', { field: 'token' }), { setting: 'Token' }), 'sendErrorSetting');
+    assert.equal(sendErrorWords(failure('previous_gone'), { target: 'x', provider: 'google' }).key, 'sendErrorGone');
+    for (const words of ['sendErrorMicropubToken', 'sendErrorMicropubScope', 'sendErrorMicropubGone', 'sendErrorMicropubChanged', 'sendErrorMicropubUncertain']) {
+      for (const [language, said] of inEach(words, { target: 'My blog' })) assert.doesNotMatch(said, /\{\w+\}/, `${language}: ${words}`);
+    }
+  });
+
+  it('quotes what the site answered: it is not ours', () => {
+    const error: SendError = { code: 'rate_limited', message: 'x', data: { upstream: { code: 429, message: ' Come back tomorrow. ' } } };
+    assert.equal(sendErrorDetail(error, { provider: 'micropub' }), '“Come back tomorrow.” (429)');
+    assert.equal(sendErrorDetail(error, { provider: 'wechat' }), 'Come back tomorrow. (429)');
+  });
+});
+
 describe('a failure in words', () => {
   const failure = (code: SendErrorCode, data?: SendError['data']): SendError => ({ code, message: 'The daemon’s own sentence.', fix: 'Do this.', ...(data ? { data } : {}) });
 
@@ -283,12 +411,7 @@ describe('a failure in words', () => {
         for (const field of [undefined, 'Title']) {
           const words = sendErrorWords(failure(code, data), { target: 'Field Notes', ...(field ? { field } : {}) });
           assert.ok(words.key, `${code} has no words`);
-          for (const [language, dictionary] of Object.entries(DICTIONARIES)) {
-            const raw = (dictionary as Record<string, string>)[words.key];
-            assert.ok(raw, `${language}: ${words.key}`);
-            const said = translator((key) => (dictionary as Record<string, string>)[key] ?? key)(words.key, words.params);
-            assert.doesNotMatch(said, /\{\w+\}/, `${language}: ${words.key}`);
-          }
+          for (const [language, said] of inEach(words.key, words.params)) assert.doesNotMatch(said, /\{\w+\}/, `${language}: ${words.key}`);
         }
       }
     }
@@ -443,6 +566,36 @@ describe('the section, drawn', () => {
     assert.match(html, /<code>203\.0\.113\.9<\/code>/);
     assert.match(html, /role="alert"/);
     assert.match(html, /API IP allow-list/);
+  });
+
+  it('draws a blog’s form with its help, the interface document and its two settings', () => {
+    const html = render(fakeApi().api, draw(page.SendTargetForm, { list: LIST, editing: SITE, onDone: nothing }));
+    assert.match(html, /speaks Micropub/);
+    assert.match(html, /<a[^>]*href="https:[^"]*\/docs\/integrating\/blog-endpoint\.md"[^>]*data-send-docs=""/);
+    assert.match(html, /value="https:\/\/example\.com\/micropub"/);
+    assert.equal(html.match(/type="password"/g)?.length, 1);
+    // What lists call it when the name is left empty.
+    assert.match(html, /placeholder="example\.com"/);
+    assert.doesNotMatch(render(fakeApi().api, draw(page.SendTargetForm, { list: LIST, editing: WECHAT, onDone: nothing })), /data-send-docs/);
+  });
+
+  it('lists two blogs apart, and says what an agent’s post there may become', () => {
+    const other = { ...SITE, name: 'notes.example.com', settings: { endpoint: 'https://notes.example.com/micropub' }, drafts: 'yes' as const };
+    const html = render(fakeApi().api, draw(page.SendTargetsView, { list: { targets: [SITE, other], providers: SEND_PROVIDERS }, reload: nothing }));
+    assert.equal(html.match(/data-service-logo="micropub"/g)?.length, 2);
+    assert.match(html, /aria-label="Edit: example\.com"/);
+    assert.match(html, /aria-label="Edit: notes\.example\.com"/);
+    assert.equal(html.match(/may be public at once/g)?.length, 1);
+  });
+
+  it('says what a test of a blog found, the drafts that are not certain as a warning', () => {
+    const outcome = (site: unknown, provider = 'micropub', host = 'example.com') => render(fakeApi().api, draw(page.TestOutcome, { result: { ok: true, site }, title: 'x', provider, host }));
+    const html = outcome({ drafts: 'unknown', mediaHost: 'media.example.com' });
+    assert.match(html, /role="status"[^>]*data-drafts="unknown"/);
+    assert.match(html, /data-tone="warning"[^>]*>It does not say whether it keeps drafts/);
+    assert.doesNotMatch(outcome({ drafts: 'yes' }), /data-tone="warning"/);
+    assert.doesNotMatch(html, /It works/);
+    assert.match(outcome(undefined, 'wechat', ''), /It works: the keys were accepted\./);
   });
 
   it('is a section of the settings, but not of a site’s page', () => {

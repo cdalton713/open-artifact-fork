@@ -9,13 +9,15 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { OpenArtifactsError, sendProviderOf, type SendArticle, type SendDocFacts, type SendFormat, type SendLibraryEvent, type SendProviderInfo, type SendRun } from '@openartifactsai/protocol';
 import { SendFailure, type SendContext, type SendJob, type SendOutcome, type SendProvider, type SendTokens } from '../src/send/provider.ts';
+import { micropubWith } from '../src/send/providers/micropub.ts';
 import { SendService, type SendServiceOptions, type SendSource } from '../src/send/service.ts';
 import { KeyKeeper } from '../src/key-keeper.ts';
 import { memoryStore } from './key-store-fixture.ts';
+import { startFakeMicropub, type FakeMicropub, type FakeMicropubOptions } from '../../../e2e/lib/fake-send-services.mjs';
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'send-program.mjs');
 const SECRET = 'app-secret-0123456789-TAIL';
@@ -28,6 +30,11 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const services: SendService[] = [];
 afterEach(() => {
   for (const service of services.splice(0)) service.close();
+});
+
+const sites: FakeMicropub[] = [];
+after(async () => {
+  for (const site of sites) await site.close();
 });
 
 type Deliver = (job: SendJob, ctx: SendContext) => Promise<SendOutcome>;
@@ -671,4 +678,170 @@ test('secrets in the key store: a provider gets them, never the references; one 
   assert.match(JSON.stringify(run instanceof Error ? run.message : run.error), /key store did not give/);
   assert.equal(handed.length, 2);
   assert.ok(![w.said(), later.said(), JSON.stringify([list, run])].some((said) => said.includes(SECRET) || /oskey:[0-9a-f]/.test(said)));
+});
+
+// ---- a blog or website, which says itself what it takes --------------------------------------------------------------
+
+const micropub = micropubWith({ sourceWaitMs: 5, againMs: 5 });
+
+/** A world with one site as its target `blog`, and that target. */
+async function blogWorld(options: FakeMicropubOptions = {}, over: Parameters<typeof world>[1] = {}): Promise<{ w: World; fake: FakeMicropub; blog: { name: string; target: Record<string, unknown> }; kept: () => Record<string, any> }> {
+  const fake = await startFakeMicropub(options);
+  sites.push(fake);
+  const w = world([micropub], over);
+  const blog = { name: 'blog', target: { provider: 'micropub', settings: { endpoint: fake.endpoint }, secrets: { token: fake.token } } };
+  return { w, fake, blog, kept: () => JSON.parse(readFileSync(join(w.dir, 'send.json'), 'utf8')).targets.blog };
+}
+const asked = (fake: FakeMicropub): number => fake.asked('/micropub', 'GET').filter((request) => request.query.q === 'config').length;
+
+test('a site describes itself: its name, fields and limits stand over the usual ones, asked once in ten minutes', async () => {
+  const { w, fake, blog } = await blogWorld();
+  const [view] = (await w.service.set(blog)).list.targets;
+  assert.deepEqual([view!.label, view!.ready, view!.drafts, view!.update, view!.leaves, view!.titleMax], ['My blog', true, 'yes', 'replace', 'document', 120]);
+  assert.deepEqual(view!.fields.map((field) => field.name), ['digest', 'tags', 'cover', 'slug', 'publish', 'series']);
+  await w.service.list();
+  assert.equal(asked(fake), 1);
+  fake.state.config = { 'open-artifacts': { v: 1, label: 'Renamed' } };
+  assert.equal((await w.service.list()).targets[0]!.label, 'My blog');
+  assert.deepEqual(await w.service.test({ name: 'blog' }), { ok: true, site: { label: 'Renamed', drafts: 'unknown', mediaHost: new URL(fake.origin).host } });
+  assert.equal((await w.service.list()).targets[0]!.label, 'Renamed');
+  // A form gives back the name it was shown, which is the site's own and not the person's.
+  await w.service.set({ name: 'blog', target: { ...blog.target, label: 'Renamed' } });
+  fake.state.config = undefined;
+  await w.service.test({ name: 'blog' });
+  assert.equal((await w.service.list()).targets[0]!.label, 'My blog');
+
+  const run = await send(w, { to: 'blog', fields: { series: 'notes' } });
+  assert.equal(run.state, 'done', JSON.stringify(run.error));
+  assert.deepEqual([run.label, run.result!.state], ['My blog', 'draft']);
+  const { out: _, tab: __, ...convert } = w.exports.at(-1)!;
+  assert.deepEqual(convert, { format: 'article', title: 'A trip', pictures: { types: ['image/png', 'image/jpeg', 'image/webp'], maxBytes: 5 * 1024 * 1024, maxWidth: 2400 }, links: 'keep', look: 'plain', markdown: true, videos: { types: ['video/mp4'], maxBytes: 20 * 1024 * 1024 } });
+  const { last } = await w.service.facts(ART);
+  assert.deepEqual([last.blog?.title, last.blog?.fields], ['A trip', { series: 'notes' }]);
+  assert.equal((await send(w, { to: 'blog', fields: { series: 'notes' } })).result?.state, 'updated');
+  assert.deepEqual(w.jobs[1]!.last, { title: 'A trip', fields: { series: 'notes' } });
+  assert.ok(!`${w.said()}${JSON.stringify([run, await w.service.list(), await w.service.facts(ART)])}${readFileSync(join(w.dir, 'send', `${ART}.json`), 'utf8')}`.includes(fake.token));
+});
+
+test('a site that cannot be read, or is slow, is listed with the usual fields and can still be sent to', async () => {
+  const { w, fake, blog } = await blogWorld({ mode: 'wordpress' }, { options: { limits: { describeWaitMs: 50 } } });
+  const host = new URL(fake.origin).host;
+  fake.fail('/micropub', { error: 'server' }, { status: 503, times: 2 });
+  await w.service.set(blog);
+  await until(() => fake.requests.length >= 2);
+  const [view] = (await w.service.list()).targets;
+  assert.deepEqual([view!.label, view!.ready, view!.problem, view!.drafts, view!.fields.length], [host, true, undefined, 'unknown', 5]);
+  // It answers again by now, and the send asks it itself.
+  assert.equal((await send(w, { to: 'blog' })).result?.state, 'draft');
+
+  const slow = await blogWorld({}, { options: { limits: { describeWaitMs: 50 } } });
+  const held = slow.fake.hold('/micropub');
+  const { list } = await slow.w.service.set(slow.blog);
+  assert.deepEqual([list.targets[0]!.ready, list.targets[0]!.drafts, list.targets[0]!.label], [true, 'unknown', new URL(slow.fake.origin).host]);
+  const heard = slow.w.events.length;
+  held.release();
+  await until(() => slow.w.events.length > heard);
+  assert.deepEqual([(await slow.w.service.list()).targets[0]!.label, asked(slow.fake)], ['My blog', 1]);
+});
+
+test('a site is not asked before its address and token are there', async () => {
+  const { w, fake, blog } = await blogWorld();
+  await w.service.set({ name: 'blog', target: { ...blog.target, secrets: { token: '${SEND_TEST_NOT_SET}' } } });
+  assert.deepEqual([(await w.service.list()).targets[0]!.ready, fake.requests.length], [false, 0]);
+  await assert.rejects(w.service.set({ name: 'other', target: { provider: 'micropub', settings: { endpoint: 'http://blog.example.com/micropub' }, secrets: { token: 'a-token-0123' } } }), code('invalid_request'));
+});
+
+test('the host files go to is written by a passed test, never by a request, and goes with the address', async () => {
+  const { w, fake, blog, kept } = await blogWorld({ media: 'other' });
+  const host = new URL(fake.media.origin).host;
+  await w.service.set({ name: 'blog', target: { ...blog.target, mediaHost: host } });
+  assert.equal('mediaHost' in kept(), false);
+  assert.equal((await send(w, { to: 'blog' })).error?.code, 'invalid_request');
+  assert.equal(fake.media.requests.length, 0);
+
+  assert.equal((await w.service.test({ name: 'blog' })).site?.mediaHost, host);
+  assert.equal(kept().mediaHost, host);
+  assert.equal((await send(w, { to: 'blog' })).state, 'done');
+  assert.equal(fake.media.asked('/media').length, 1);
+  // A new name is the same place; another address is not.
+  await w.service.set({ name: 'blog', target: { ...blog.target, label: 'Mine', mediaHost: 'evil.example' } });
+  assert.deepEqual([kept().label, kept().mediaHost], ['Mine', host]);
+  await w.service.allowAgent({ name: 'blog', allowed: true });
+  assert.equal(kept().mediaHost, host);
+  await w.service.set({ name: 'blog', target: { ...blog.target, settings: { endpoint: `${fake.endpoint}?blog=2` } } });
+  assert.equal('mediaHost' in kept(), false);
+
+  // Tested in the form, then saved: the person has seen it.
+  const target = { ...blog.target, settings: { endpoint: `${fake.endpoint}?blog=3` } };
+  assert.equal((await w.service.test({ target })).ok, true);
+  await w.service.set({ name: 'blog', target });
+  assert.equal(kept().mediaHost, host);
+});
+
+test('a field for a new one only is neither missing in an update nor sent with it', async () => {
+  const { w, fake, blog } = await blogWorld({ describe: { fields: [{ name: 'series', label: 'Series', type: 'text', required: true, newOnly: true }, { name: 'badge', label: 'Badge', type: 'picture', newOnly: true }] } });
+  await w.service.set(blog);
+  const missing = await send(w, { to: 'blog' });
+  assert.deepEqual([missing.error?.code, missing.error?.data?.field], ['missing_field', 'series']);
+  assert.equal((await send(w, { to: 'blog', fields: { series: 'notes', badge: `blob/${BLOB}`, publish: true } })).result?.state, 'created');
+  const updated = await send(w, { to: 'blog', fields: { series: 'other', publish: false } });
+  assert.equal(updated.result?.state, 'updated', JSON.stringify(updated.error));
+  const { previous, fields, last } = w.jobs[1]!;
+  assert.ok(previous);
+  assert.deepEqual([Object.keys(fields), last], [['digest'], { title: 'A trip', fields: {} }]);
+  const change = fake.asked('/micropub', 'POST')[1]!.json;
+  // The summary is the document's first words, which nothing keeps: it goes along each time.
+  assert.deepEqual([Object.keys(change), Object.keys(change.replace)], [['action', 'url', 'replace'], ['content', 'summary']]);
+  // How it was made stays known, for the form of a new one.
+  assert.deepEqual((await w.service.facts(ART)).last.blog?.fields, { series: 'notes', badge: `blob/${BLOB}`, publish: true });
+});
+
+test('an agent hears when a draft may be public already', async () => {
+  const { w, blog } = await blogWorld({ mode: 'wordpress' });
+  await w.service.set(blog);
+  await w.service.allowAgent({ name: 'blog', allowed: true });
+  const answer = JSON.stringify(await w.service.call('docs', { artifact: ART, to: 'blog' }, {}));
+  assert.match(answer, /"state":"draft"/);
+  assert.match(answer, /The site does not say whether it keeps drafts, so the post may be public already: ask the person to open it and look\./);
+});
+
+test('a check of a site: its steps and the post it leaves; other services have none', async () => {
+  const { w, fake, blog } = await blogWorld();
+  await w.service.set(blog);
+  const result = await w.service.check({ name: 'blog' });
+  assert.deepEqual([result.ok, result.steps.length, result.url], [true, 10, fake.addressOf([...fake.posts.values()][0]!)], JSON.stringify(result));
+  fake.expireTokens();
+  const refused = await w.service.check({ name: 'blog' });
+  assert.deepEqual([refused.ok, refused.steps.map((step) => [step.id, step.state]), refused.url], [false, [['config', 'fail']], undefined]);
+
+  const silent = await blogWorld({ mode: 'wordpress' });
+  await silent.w.service.set(silent.blog);
+  const stopped = await silent.w.service.check({ name: 'blog' });
+  assert.deepEqual([stopped.ok, stopped.steps.map((step) => step.id), stopped.error?.code], [false, ['config'], 'invalid_request']);
+  assert.equal((await silent.w.service.check({ name: 'blog', publish: true })).ok, true);
+
+  const other = world([provider('wechat', draft())]);
+  await other.service.set(mp);
+  await assert.rejects(other.service.check({ name: 'mp' }), code('unsupported'));
+  await assert.rejects(other.service.check({ name: 'nowhere' }), code('not_found'));
+});
+
+test('a check has a time limit of its own, and answers what it found until then', async () => {
+  const { w, fake, blog } = await blogWorld({}, { options: { limits: { checkMs: 400 } } });
+  await w.service.set(blog);
+  const held = fake.hold('/media');
+  const result = await w.service.check({ name: 'blog' });
+  held.release();
+  assert.deepEqual([result.ok, result.error?.code, result.steps.map((step) => step.id)], [false, 'timeout', ['config', 'token']]);
+});
+
+test('a site that repeats the token in its description and its words gets it shown nowhere', async () => {
+  const { w, fake, blog } = await blogWorld();
+  fake.state.config = { 'open-artifacts': { v: 1, label: `Blog ${fake.token}`, properties: ['post-status'], fields: [{ name: 'a', label: fake.token, help: `Use ${fake.token}` }] } };
+  await w.service.set(blog);
+  const tested = await w.service.test({ name: 'blog' });
+  fake.fail('/micropub', { error_description: `No ${fake.token}` }, { method: 'POST', status: 400 });
+  const run = await send(w, { to: 'blog' });
+  assert.equal(run.state, 'failed');
+  assert.ok(!`${w.said()}${JSON.stringify([tested, run, await w.service.list(), await w.service.facts(ART)])}`.includes(fake.token));
 });

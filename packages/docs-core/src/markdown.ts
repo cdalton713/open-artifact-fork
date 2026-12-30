@@ -10,10 +10,11 @@
 import { BLOB_REF } from './blobs.ts';
 import { type IdSource, textToInline } from './content.ts';
 import { isContents } from './contents.ts';
-import { embedText, type ExportSource } from './export-source.ts';
+import { embedText, type ExportSource, listStart, spanOf } from './export-source.ts';
 import { footnoteAtomKey, footnoteKeyFrom, footnoteNumbers, noteKeyOf } from './footnotes.ts';
 import { hostedVideoAttrs, hostedVideoOf, videoStills, youtubeLinkOf } from './hosted-video.ts';
 import { drawsAsFormula, type DollarSpan, formulaAt } from './inline-math.ts';
+import { fencedCode, type LinePiece, markdownLine } from './markdown-line.ts';
 import { type Atom, type Block, footnoteKeyOf, type Inline, type Marks, isAtom, isFormulaMarks, newBlock, textColorOf } from './model.ts';
 
 export type Chip = Record<string, unknown> & { type: string };
@@ -1040,6 +1041,26 @@ export interface ExportContext extends Pick<ExportSource, 'visual'> {
   stills?: boolean;
   /** The footnotes' numbers by key (footnoteNumbers), worked out once for the whole tab. */
   footnotes?: ReadonlyMap<number, number>;
+  /**
+   * For a site, whose own reader of Markdown makes a page of it. Without it, the Markdown is for this file to read back.
+   * With it there is no HTML in it, as many sites drop that, and it reads back in any reader of CommonMark and GFM.
+   */
+  site?: SiteMarkdown;
+}
+
+/** What the doc's parts are on a site: whoever writes for one knows its pictures and links, this file how Markdown writes them. */
+export interface SiteMarkdown {
+  /** The blocks to write of these. */
+  blocks: (blocks: Block[]) => Block[];
+  /** A block that is a picture there, as Markdown; '' when nothing is left of it, null for any other. */
+  picture: (block: Block) => string | null;
+  /** What a paragraph or a heading says. */
+  line: (block: Block) => LinePiece[];
+  /** A heading's level there; 0 for any other block. */
+  level: (block: Block) => number;
+  code: (block: Block) => { text: string; language: string };
+  /** Told of each merged cell: a table in Markdown has none, and its words go into the first of those it covers. */
+  onMerged: () => void;
 }
 
 const escapeMarkdown = (text: string) => text.replace(/([\\`*_[\]<>|~=])/g, '\\$1');
@@ -1186,6 +1207,7 @@ function toggleToMarkdown(item: Block, context: ExportContext): string {
 }
 
 export function blocksToMarkdown(blocks: Block[], context: ExportContext = {}): string {
+  if (context.site) return siteBlocks(blocks, context.site).join('\n\n');
   const footnotes = context.footnotes ?? footnoteNumbers(blocks);
   const shared = context.footnotes ? context : { ...context, footnotes };
   return blocks
@@ -1256,4 +1278,115 @@ function blockToMarkdown(block: Block, context: ExportContext): string | null {
     default:
       return blocksToMarkdown(block.children ?? [], context);
   }
+}
+
+// ---- out, for a site ---------------------------------------------------------------------------------------------
+
+/** The blocks that say something, each as Markdown that a blank line goes around. */
+function siteBlocks(blocks: Block[], site: SiteMarkdown): string[] {
+  const out: string[] = [];
+  let mark = '';
+  for (const block of site.blocks(blocks)) {
+    // Two lists one after the other are one to a reader of Markdown, unless their marks differ.
+    const [one, other] = block.attrs?.kind === 'ordered' ? ['.', ')'] : ['-', '*'];
+    const own = block.type !== 'list' ? '' : mark === one ? other : one;
+    const text = own ? siteList(block, site, own) : siteBlock(block, site);
+    if (!text) continue;
+    out.push(text);
+    mark = own;
+  }
+  return out;
+}
+
+function siteBlock(block: Block, site: SiteMarkdown): string {
+  const picture = site.picture(block);
+  if (picture !== null) return picture;
+  switch (block.type) {
+    case 'paragraph': {
+      const level = site.level(block);
+      const text = markdownLine(site.line(block), level ? 'heading' : 'paragraph');
+      return level && text ? `${'#'.repeat(level)} ${text}` : text;
+    }
+    case 'codeBlock': {
+      const { text, language } = site.code(block);
+      return fencedCode(text, language);
+    }
+    case 'horizontalRule':
+      // At the start of a file, `---` opens what a site keeps there about the post; in a list, stars would be an item's.
+      return '___';
+    case 'blockquote':
+      return siteBlocks(block.children ?? [], site)
+        .join('\n\n')
+        .split('\n')
+        .map(line => (line ? `> ${line}` : '>'))
+        .join('\n');
+    case 'table':
+      return siteTable(block, site);
+    default:
+      return siteBlocks(block.children ?? [], site).join('\n\n');
+  }
+}
+
+/** A list Markdown reads right under a line of words, without a blank line, which would set the items of the list around it apart. */
+const LIST_UNDER_WORDS = /^(?:[-*]|1[.)]) \S/;
+
+function siteList(list: Block, site: SiteMarkdown, mark: string): string {
+  const items = list.children ?? [];
+  const { kind } = list.attrs ?? {};
+  // A number has nine digits at most.
+  let number = Math.min(Math.max(listStart(list), 0), 999_999_999 - items.length);
+  return items
+    .map(item => {
+      const [first, ...rest] = item.children ?? [];
+      const line = first?.type === 'paragraph' && !site.level(first) ? first : null;
+      const box = kind === 'check' ? `[${item.attrs?.checked === true ? 'x' : ' '}]` : '';
+      const words = [box, line ? siteBlock(line, site) : ''].filter(Boolean).join(' ');
+      const under = siteBlocks(line ? rest : (item.children ?? []), site);
+      const body = [...(words ? [words] : []), ...under].join('\n\n');
+      const text = words && LIST_UNDER_WORDS.test(under[0] ?? '') ? body.replace(`${words}\n`, () => words) : body;
+      const marker = kind === 'ordered' ? `${number++}${mark}` : mark;
+      const pad = ' '.repeat(marker.length + 1);
+      return `${marker} ${text}`
+        .trimEnd()
+        .split('\n')
+        .map((each, at) => (at && each ? pad + each : each))
+        .join('\n');
+    })
+    .join('\n');
+}
+
+/** A table has no merged cells in Markdown: the words of one go into the first of the cells it covers, and the others stay empty. */
+function siteTable(table: Block, site: SiteMarkdown): string {
+  const { children = [] } = table;
+  const rows: string[][] = children.map(() => []);
+  for (const [at, row] of children.entries()) {
+    let column = 0;
+    for (const cell of row.children ?? []) {
+      while (rows[at]![column] !== undefined) column++;
+      const [across, down] = [spanOf(cell.attrs?.colspan), spanOf(cell.attrs?.rowspan)];
+      if (across > 1 || down > 1) site.onMerged();
+      const words = cellWords(cell.children ?? [], site).replaceAll('|', '\\|');
+      for (const [below, covered] of rows.slice(at, at + down).entries()) for (let beside = 0; beside < across; beside++) covered[column + beside] = below || beside ? '' : words;
+      column += across;
+    }
+  }
+  const width = Math.max(0, ...rows.map(row => row.length));
+  if (!width) return '';
+  const [head, ...body] = rows.map(row => `| ${Array.from({ length: width }, (_, column) => row[column] ?? '').join(' | ')} |`);
+  return [head, `|${' --- |'.repeat(width)}`, ...body].join('\n');
+}
+
+/** What a cell says on the one line it has in Markdown: its paragraphs one after the other, the items of a list with their marks. */
+function cellWords(blocks: Block[], site: SiteMarkdown): string {
+  const words = site.blocks(blocks).map(block => {
+    const picture = site.picture(block);
+    if (picture !== null) return picture;
+    if (block.type === 'codeBlock') return markdownLine([{ text: site.code(block).text, marks: { code: true } }], 'cell');
+    if (block.inline) return markdownLine(site.line(block), 'cell');
+    if (block.type !== 'list') return cellWords(block.children ?? [], site);
+    const start = listStart(block);
+    const markOf = (item: Block, at: number) => (block.attrs?.kind === 'ordered' ? `${start + at}.` : block.attrs?.kind !== 'check' ? '•' : item.attrs?.checked === true ? '☑' : '☐');
+    return (block.children ?? []).map((item, at) => `${markOf(item, at)} ${cellWords(item.children ?? [], site)}`.trimEnd()).join(' ');
+  });
+  return words.filter(Boolean).join(' ');
 }

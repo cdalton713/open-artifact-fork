@@ -24,8 +24,14 @@ const KEY = 'sk-person-secret-key-7f3a9c21';
 /** The daemon's routes that take, use or list a person's keys. */
 const KEY_ROUTES = [...Object.values(SAMPLE_LIBRARY_ROUTES), ...Object.values(MEDIA_LIBRARY_ROUTES), ...Object.values(SEND_LIBRARY_ROUTES), 'config', 'config.set', 'config.get'];
 
+/** What a send target is, for a service and for the person's own site. */
+const TARGETS = [
+  { target: { provider: 'wechat', settings: { appId: 'wx1' }, secrets: { appSecret: KEY } }, secrets: { appSecret: KEY } },
+  { target: { provider: 'micropub', settings: { endpoint: 'https://example.com/micropub' }, secrets: { token: KEY } }, secrets: { token: KEY }, token: KEY },
+];
+
 /** A key in every place one of those routes takes it. */
-const withKey = (id: string): Record<string, unknown> => ({
+const withKey = (id: string, target = TARGETS[0]!): Record<string, unknown> => ({
   id,
   name: 'mine',
   apiKey: KEY,
@@ -33,8 +39,7 @@ const withKey = (id: string): Record<string, unknown> => ({
   value: 'file',
   provider: { kind: 'openai', baseUrl: 'https://models.example.com/v1', apiKey: KEY, models: { default: 'm' } },
   source: { provider: 'my-speech', kinds: ['speech'], apiKey: KEY },
-  target: { provider: 'wechat', settings: { appId: 'wx1' }, secrets: { appSecret: KEY } },
-  secrets: { appSecret: KEY },
+  ...target,
   settings: { apiKey: KEY },
   models: { providers: { mine: { kind: 'openai', apiKey: KEY, models: { default: 'm' } } } },
   media: { sources: { mine: { provider: 'my-speech', kinds: ['speech'], apiKey: KEY } } },
@@ -100,17 +105,19 @@ describe('no server keeps a person’s API keys', () => {
     const before = await kept();
     for (const name of KEY_ROUTES) {
       for (const [who, cookie] of Object.entries(cookies)) {
-        for (const method of ['GET', 'POST', 'PUT']) {
-          const response = await app.fetch(`/api/open-artifacts.${name}`, { method, ...(cookie ? { cookie } : {}), ...(method === 'GET' ? {} : { body: withKey(boardId) }) });
+        for (const [method, body] of [['GET'], ...TARGETS.flatMap((target) => ['POST', 'PUT'].map((method) => [method, withKey(boardId, target)] as const))] as const) {
+          const response = await app.fetch(`/api/open-artifacts.${name}`, { method, ...(cookie ? { cookie } : {}), ...(body ? { body } : {}) });
           const text = await response.text();
           assert.equal(response.status, 404, `${method} ${name} as ${who}: ${text}`);
           assert.ok(!text.includes(KEY), `${method} ${name} says the key`);
         }
       }
       // The Link API, which a person's own computer calls, has none either.
-      const linked = await app.fetch(`${LINK_API_PREFIX}${name}`, { headers: { authorization: `Bearer ${token}` }, origin: null, body: withKey(boardId) });
-      assert.equal(linked.status, 404, `link ${name}`);
-      await linked.body?.cancel();
+      for (const target of TARGETS) {
+        const linked = await app.fetch(`${LINK_API_PREFIX}${name}`, { headers: { authorization: `Bearer ${token}` }, origin: null, body: withKey(boardId, target) });
+        assert.equal(linked.status, 404, `link ${name}`);
+        await linked.body?.cancel();
+      }
     }
     assert.equal(await kept(), before);
   });
@@ -122,14 +129,14 @@ describe('no server keeps a person’s API keys', () => {
     for (const [n, route] of writes.entries()) {
       const method = route.method === '*' ? 'POST' : route.method;
       const link = route.pattern.startsWith(LINK_API_PREFIX);
-      for (const who of link ? ['computer'] : ['owner', 'admin', 'visitor']) {
+      for (const [who, target] of (link ? ['computer'] : ['owner', 'admin', 'visitor']).flatMap((who) => TARGETS.map((target) => [who, target] as const))) {
         // Signed in anew, with an artifact of their own: a route before may have signed them out or deleted it.
-        const person = await app.person(`P${n}`, `p${n}-${who}@example.com`, who === 'admin' ? { siteRole: 'admin' } : {});
+        const person = await app.person(`P${n}`, `p${n}-${who}-${target.target.provider}@example.com`, who === 'admin' ? { siteRole: 'admin' } : {});
         const { id } = await app.artifact(person.user, { generalAccess: 'link' });
         const access = link ? (await app.catalog.issueAgentToken({ userId: person.user.id, label: 'Laptop', scopes: ['link', 'share'], accessTtlMs: 3600_000 })).accessToken : '';
         const response = await app.fetch(pathOf(route.pattern, id), {
           method,
-          body: withKey(id),
+          body: withKey(id, target),
           ...(link ? { headers: { authorization: `Bearer ${access}` }, origin: null } : who === 'visitor' ? {} : { cookie: person.cookie }),
         });
         if (response.ok) answered.add(route.pattern);

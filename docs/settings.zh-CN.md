@@ -275,7 +275,7 @@ open-artifacts config set agentAccess protected
 | --- | --- |
 | **分享** | 作品分享到的站点（本网络、官方站点、你添加的站点）：添加站点、登录、默认站点、自动分享、关闭站点、移除站点（见[站点](sharing.zh-CN.md#站点)）。在 Open Artifacts Desktop 里，站点的 **…** 菜单还有**打开站点**：提供实时分享的站点在 Desktop 标签页里打开，其他站点在浏览器里打开它的页面（见[在 Desktop 里管理站点](sharing.zh-CN.md#在-desktop-里管理站点)）。 |
 | **模型** | 你的模型来源：添加、编辑、测试、设为默认、删除；密钥存在哪里；以及每个 Agent 应用的命令行用哪个模型、多大推理强度（见[下文](#模型允许和连接器)）。在**媒体**一组里设置由谁为作品生成语音、转写、图片、配乐、音效和视频（见[媒体](#媒体声音图片和视频)）。 |
-| **发送目标** | 文档可以发到哪里，比如公众号、飞书、Google Docs 或你自己的程序：添加、编辑、测试、登录、删除（见[下文](#发送目标)）。 |
+| **发送目标** | 文档可以发到哪里，比如公众号、飞书、Google Docs、你的博客或你自己的程序：添加、编辑、测试、登录、删除（见[下文](#发送目标)）。 |
 | **权限与限额** | 本机作品库的 [Agent 权限](#agent-权限)和[远程访问](#通过-https-打开自己的作品库)；**页面调用模型**里的**以后都允许**和它用的来源、你按类型允许过的类型（每一项都能撤销）、每个作品每小时的调用次数、每个来源每天的调用次数和今天用了多少、每次回答最多输出的 token，以及媒体每小时和每天的限额。 |
 | **用量** | 每个作品今天、本月和累计的文本模型调用次数、token 和媒体用量。按**次数**排序时计入文本和媒体调用。**导出 JSON** 和 **导出 CSV** 会分开记录这两类用量。 |
 | **类型** | 模板归属开关（**在元信息中注明 Open Artifacts 模板与开源链接**，对所有模板记住生效）、类型从哪些文件夹找、**安装类型**、**新建类型**、启用或停用类型、更新或卸载安装的类型、信任项目里的类型（见[自己做类型](custom-types.zh-CN.md)）。你连接的网站上的类型在**模板库**里，这一节有去那里的链接。 |
@@ -651,17 +651,19 @@ agent 怎么用来源、没有来源时怎么办，见 [Agent 使用指南](agen
 
 ### 发送目标
 
-**发送目标**是文档可以从页面直接发过去的地方：微信公众号的草稿箱、飞书或 Lark、Google Docs，或者你自己的程序。每种服务怎么设置，见
+**发送目标**是文档可以从页面直接发过去的地方：微信公众号的草稿箱、飞书或 Lark、Google Docs、博客或网站，或者你自己的程序。每种服务怎么设置，见
 [发送文档](send.zh-CN.md)。在**设置 → 发送目标**里设置，也可以在终端里：
 
 ```bash
 open-artifacts send targets                              # 看设置了哪些；给程序用加 --json
 open-artifacts send targets add mp --provider wechat --set appId=wx… --secret-env WECHAT_APP_SECRET
 open-artifacts send targets add fs --provider feishu --set region=lark --set appId=cli_… --secret-stdin
-open-artifacts send targets add blog --set folder=/Users/me/posts -- node ~/bin/to-blog.mjs
+open-artifacts send targets add my-blog --provider micropub --set endpoint=https://example.com/micropub --secret-env BLOG_TOKEN
+open-artifacts send targets add posts --set folder=/Users/me/posts -- node ~/bin/to-blog.mjs
 open-artifacts send targets set mp --label "我们的公众号"   # 修改；没写的保持不变
 open-artifacts send targets set fs --agent-may-send on   # 你让 Agent 发时，它可以发到这里；off 收回
 open-artifacts send targets test mp
+open-artifacts send targets check my-blog                # 只用于博客或网站：每样都试一遍，会在那边留下一篇测试文章
 open-artifacts send targets signin fs                    # 在浏览器里打开对方的登录页
 open-artifacts send targets remove mp
 ```
@@ -674,12 +676,16 @@ Agent 读取本地文档时，能看到哪些目标接收这种文档、有没�
 公众号没有这个开关。Agent 总能把文档存进草稿箱，只有你能发布
 （见[让 Agent 替你发](send.zh-CN.md#让-agent-替你发)）。
 
-`--set` 的名字：`wechat` 有 `appId` 和 `apiBase`，`feishu` 有 `region`、`appId` 和 `folder`，`google` 有 `clientId`；你自己的程序用什么名字都行
-（见[编写发送文档的程序](integrating/send-program.zh-CN.md)）。程序也可以有密钥，`--format` 选交给它哪种文件。
+`--set` 的名字：`wechat` 有 `appId` 和 `apiBase`，`feishu` 有 `region`、`appId` 和 `folder`，`google` 有 `clientId`，`micropub`（博客或网站，
+密钥是它的令牌）有 `endpoint`；你自己的程序用什么名字都行（见[编写发送文档的程序](integrating/send-program.zh-CN.md)）。程序也可以有密钥，
+`--format` 选交给它哪种文件。
+
+`check` 是给写网站接口的人用的。它会传文件、新建一篇文章、读出来再更新，每一步打印一行（见[试一试](integrating/blog-endpoint.zh-CN.md#试一试)）。
+这篇文章会留在网站上。网站没有写明支持草稿时，它可能会公开，所以要加上 `--publish` 才会继续。
 
 | 文件（在 `~/.agents/open-artifacts/`，或 `$OPEN_ARTIFACTS_HOME`） | 内容 |
 | --- | --- |
-| `send.json` | 目标、代表[密钥库](#密钥存在哪里)里那些密钥的引用（或密钥本身），以及是否允许 Agent 发送（`agentMaySend`），权限 `0600`。页面、agent 和列表都拿不到密钥，只显示最后四位 |
+| `send.json` | 目标、代表[密钥库](#密钥存在哪里)里那些密钥的引用（或密钥本身），是否允许 Agent 发送（`agentMaySend`），还有上次测试时发现的、网站用来收文件的另一个域名（`mediaHost`），权限 `0600`。页面、agent 和列表都拿不到密钥，只显示最后四位 |
 | `send-tokens.json` | 飞书和 Google 的登录，权限 `0600`。**退出登录**或删除目标会删掉它 |
 | `send/<作品 id>.json` | 发到过哪里：标题、填过的内容、那边文档的 id，下次发送靠它更新。作品在回收站里时仍然保留 |
 

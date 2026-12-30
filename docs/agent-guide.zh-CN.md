@@ -256,7 +256,7 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
 
 ### 把文档发到别的服务（`send`）
 
-这台电脑上的文档有一个由 daemon 回答的 `send` 动作：把文档放进微信公众号的草稿箱、飞书或 Google Docs，或者交给用户自己的程序
+这台电脑上的文档有一个由 daemon 回答的 `send` 动作：把文档放进微信公众号的草稿箱、飞书、Google Docs 或用户的博客，或者交给用户自己的程序
 （见[发送文档](send.zh-CN.md)）。这些去处叫**发送目标**，由用户设置。只有用户要求时才发送。
 
 先用 `Artifact {action: "read", url}` 读本地文档，可以直接传入 `http://127.0.0.1:4800/a/art_…#…` 这样的本机页面链接。
@@ -277,6 +277,9 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
    开关只能由用户打开：不管用户怎么说，都不要替他们打开。
    - 公众号的 `fields`：`author`（作者）、`digest`（摘要）、`cover`（封面）、`sourceUrl`（阅读原文）、`comments`（留言，不写 `false` 就是打开）和
      `fansOnly`（`true`：仅粉丝可留言）。例如 `{to: "mp", title: "…", fields: {author: "…", cover: "/path/to/cover.png", fansOnly: true}}`。
+   - 博客或网站（`provider: "micropub"`）的 `fields`：`digest`（摘要）、`tags`（标签，用逗号分开）、`cover`（封面）、`slug`（网址短名）、
+     `publish`（直接发布），以及网站自己加的字段。有的网站会少几项。新文章默认是草稿，只有用户要求发布时才写 `publish: true`。
+     网站没有说明支不支持草稿时，草稿也可能直接公开，`notes` 会写明：请用户打开看一眼。更新不会改变文章是否公开。
    - 不写标题就用文档的标题，不写摘要就用正文开头。替换上次那篇时，其他没写的字段保持上次的内容。带 `default: true`
      的字段不写就是打开，要关就写 `false`：公众号的 `comments`（留言）就是这样。
    - 没返回 `tabs` 时省略 `tab`。有多个标签页时，填返回的 id 或名字，默认发第一个。要发整篇文档就填 `"all"`。
@@ -286,7 +289,7 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
    结果稍后以 `[Artifact task finished]` 消息送到。
 
 失败时返回 `{error: {code, message, fix?, data?}}`。把 `message` 和 `fix` 转告用户：要在微信加白名单的 IP（`ip_not_allowed`）、需要登录
-（`needs_sign_in`）、标题太长（`too_large`，`data.limit` 是上限）。`remote_changed` 表示有人在那边改过：先问用户，再用 `force: true` 重发。
+（`needs_sign_in`）、标题太长（`too_large`，`data.limit` 是上限）。`remote_changed` 表示有人在那边改过（博客上也可能只是发布了它）：先问用户，再用 `force: true` 重发。
 `uncertain` 表示可能已经发到了：请用户先去看一眼。不要自己重发。
 
 发到公众号只会留下草稿，从不发布：要告诉用户。设置、测试和登录目标，在任何权限档位都会拒绝你；也不要索要密钥。通过站点的远程 MCP 调用返回

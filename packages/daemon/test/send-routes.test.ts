@@ -1,7 +1,7 @@
 /**
  * Sending an artifact to another service through a running daemon: the Library API's `send.*` calls and the agent's
  * `Artifact call send`, with the real providers against fakes of the services on this computer (nothing here reaches
- * WeChat, Feishu or Google). Who may do what: a target is set up, tested and signed in to by the person alone, whatever
+ * WeChat, Feishu or Google, nor a real site). Who may do what: a target is set up, tested and signed in to by the person alone, whatever
  * agents are allowed; a send is allowed them as sharing is; another site's page gets none of it; a sign-in's callback
  * works once and for its own `state` only. And no key, code or token is in any answer, event or line of the log.
  */
@@ -17,6 +17,7 @@ import {
   LIBRARY_ROUTES,
   SEND_LIBRARY_ROUTES as S,
   type DaemonState,
+  type SendCheckResult,
   type SendFactsResponse,
   type SendListResponse,
   type SendRun,
@@ -130,6 +131,7 @@ const wechat = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const google = () => ({ name: 'gdocs', target: { provider: 'google', settings: { clientId: services.google.clientId }, secrets: { clientSecret: services.google.clientSecret } } });
+const site = () => ({ name: 'site', target: { provider: 'micropub', settings: { endpoint: services.micropub.endpoint }, secrets: { token: services.micropub.token } } });
 const program = (settings: Record<string, string> = {}, name = 'blog') => ({ name, target: { command: [process.execPath, FIXTURE], settings, secrets: { key: PROGRAM_KEY } } });
 
 async function ended(id: string): Promise<SendRun> {
@@ -231,6 +233,7 @@ test('setting targets up is refused to an agent at every access level, and nothi
       [S.sendRemove, { name: 'mp' }],
       [S.sendTest, { name: 'mp' }],
       [S.sendTest, { target: wechat().target }],
+      [S.sendCheck, { name: 'mp' }],
       [S.sendSignIn, { name: 'mp' }],
       [S.sendSignOut, { name: 'mp' }],
       [S.sendAgent, { name: 'mp', allowed: true }],
@@ -322,7 +325,7 @@ test("another site's page, and a process without the token, get none of it", asy
   for (const route of [S.sendList, `${S.sendFacts}?artifact=${letter}`, `${S.sendPicture}?artifact=${letter}&ref=blob/${'a'.repeat(32)}`, `${S.sendRun}?id=x`]) {
     assert.equal((await call(route, undefined, 'otherSite')).status, 403, route);
   }
-  for (const route of [S.sendSet, S.sendRemove, S.sendTest, S.sendSignIn, S.sendSignOut, S.sendAgent, S.sendStart, S.sendCancel, S.sendUpload]) {
+  for (const route of [S.sendSet, S.sendRemove, S.sendTest, S.sendCheck, S.sendSignIn, S.sendSignOut, S.sendAgent, S.sendStart, S.sendCancel, S.sendUpload]) {
     assert.equal((await call(route, { name: 'mp' }, 'otherSite')).status, 403, route);
     assert.equal((await call(route, { name: 'mp' }, 'nobody')).status, 403, route);
     assert.equal((await call(route)).status, 405, `${route} is no read`);
@@ -498,6 +501,53 @@ test('the agent’s action puts a doc in the WeChat drafts without more leave th
   assert.equal((await askSend({ to: 'blog' }, id)).error!.code, 'not_granted');
 });
 
+test('a blog or website: set up, tested and checked by the person; an agent is told what it says of itself', async () => {
+  const { micropub } = services;
+  await allow('protected');
+  const set = await call<SendListResponse>(S.sendSet, { ...site(), target: { ...site().target, mediaHost: 'files.example.com' } }, 'page');
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  const view = set.body.targets.find((target) => target.name === 'site')!;
+  assert.deepEqual([view.label, view.drafts, view.agent], ['My blog', 'yes', 'refused']);
+  assert.equal('mediaHost' in JSON.parse(readFileSync(files.send(), 'utf8')).targets.site, false);
+  assert.deepEqual((await call<SendTestResult>(S.sendTest, { name: 'site' }, 'page')).body, { ok: true, site: { label: 'My blog', drafts: 'yes', mediaHost: new URL(micropub.origin).host } });
+
+  const checked = await call<SendCheckResult>(S.sendCheck, { name: 'site' }, 'page');
+  assert.equal(checked.status, 200, JSON.stringify(checked.body));
+  assert.deepEqual([checked.body.ok, checked.body.steps.map((step) => step.state).join()], [true, Array(10).fill('pass').join()], JSON.stringify(checked.body));
+  assert.ok(checked.body.url!.startsWith(micropub.origin));
+  assert.equal((await call(S.sendCheck, { name: 'nowhere' })).status, 404);
+  await call(S.sendSet, wechat());
+  assert.equal((await call(S.sendCheck, { name: 'mp' })).status, 409);
+  assert.equal((await call(S.sendCheck, { name: 'site', publish: 'yes' })).status, 400);
+
+  // Reading the record asks the site nothing; what it said before is known.
+  const before = micropub.requests.length;
+  const record = await tool({ action: 'read', url: urlOf(letter) });
+  assert.equal(micropub.requests.length, before);
+  assert.deepEqual((record.send_targets as { to: string }[]).find((target) => target.to === 'site'), { to: 'site', provider: 'micropub', label: 'My blog', ready: true, allowed: false, leaves: 'document', drafts: 'yes', supports: ['digest', 'tags', 'cover', 'slug', 'publish', 'series'] });
+  assert.equal((await askSend({ to: 'site' })).error!.code, 'not_granted');
+
+  assert.equal((await call(S.sendAgent, { name: 'site', allowed: true }, 'page')).status, 200);
+  const where = await askSend({});
+  const target = (where.targets as Array<Record<string, any>>).find(({ to }) => to === 'site')!;
+  assert.deepEqual([target.allowed, target.drafts, target.fields.find(({ name }: { name: string }) => name === 'publish').newOnly], [true, 'yes', true]);
+  assert.match(String(where.note), /gets a new post as a draft unless fields\.publish is true: set that only when the person asks you to publish/);
+  assert.doesNotMatch(String(where.note), /drafts "unknown"/);
+  const sent = await askSend({ to: 'site', fields: { tags: 'one, two' } });
+  assert.deepEqual([sent.error, sent.state], [undefined, 'draft']);
+  assert.match(String(sent.url), /\?preview=/);
+  assert.deepEqual(micropub.postAt(`${micropub.origin}/posts/a-letter`)!.properties.category, ['one', 'two']);
+
+  // One that does not say whether it keeps drafts.
+  micropub.state.config = { 'open-artifacts': undefined };
+  await call(S.sendTest, { name: 'site' });
+  assert.match(String((await askSend({})).note), /drafts "unknown": the site does not say that it keeps drafts, so it may publish the post at once\. Say so before the first send there\./);
+  const again = await askSend({ to: 'site', mode: 'new' });
+  assert.match(JSON.stringify(again.notes), /the post may be public already: ask the person to open it and look/);
+  micropub.state.config = undefined;
+  await call(S.sendRemove, { name: 'site' });
+});
+
 test('what was sent is kept while the artifact is in the trash, and goes with a target that is removed', async () => {
   await call(S.sendSet, program({ folder: tempDir('open-artifacts-send-out-') }));
   const id = make('letter');
@@ -520,10 +570,10 @@ test('no key, password or token is in an answer, an event or the log; every chan
   await call(S.sendTest, { target: { ...wechat().target, secrets: { appSecret: 'wrong-secret-0123456789' } } });
   const log = readFileSync(join(files.logs(), 'daemon.log'), 'utf8');
   const said = heard.join('\n');
-  for (const secret of [services.wechat.appSecret, services.google.clientSecret, PROGRAM_KEY, 'wrong-secret-0123456789', ...services.wechat.tokens(), ...services.google.tokens()]) {
+  for (const secret of [services.wechat.appSecret, services.google.clientSecret, PROGRAM_KEY, 'wrong-secret-0123456789', ...services.wechat.tokens(), ...services.google.tokens(), ...services.micropub.tokens()]) {
     assert.equal(said.includes(secret), false, 'in an answer or an event');
     assert.equal(log.includes(secret), false, 'in the log');
   }
-  for (const line of [/audit: .*mp.*asked by .*the Shell.*send\.set/, /audit: sending art_\w+ to mp, asked by/, /audit: signing in to the send target gdocs/, /audit: tested the send target mp \(it works\)/, /audit: removed the send target blog/]) assert.match(log, line);
+  for (const line of [/audit: .*mp.*asked by .*the Shell.*send\.set/, /audit: sending art_\w+ to mp, asked by/, /audit: signing in to the send target gdocs/, /audit: tested the send target mp \(it works\)/, /audit: tested the send target site \(it works, its files go to 127\.0\.0\.1:\d+\)/, /audit: checked the send target site \(nothing wrong; a post stays there\), asked by/, /audit: removed the send target blog/]) assert.match(log, line);
   assert.match(said, /"send\/(progress|changed)/);
 });

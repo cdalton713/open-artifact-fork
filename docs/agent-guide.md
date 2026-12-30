@@ -326,8 +326,8 @@ with `media`, above.
 ### Sending a doc to another service (`send`)
 
 A doc on this computer has a `send` action that the daemon answers: it puts the doc into the drafts of a WeChat Official
-Account, Feishu, Google Docs, or whatever a program of the person's does with it ([Sending a doc](send.md)). The places are
-**send targets**, which the person sets up. Send only when they ask.
+Account, Feishu, Google Docs, the person's blog, or whatever a program of theirs does with it ([Sending a doc](send.md)). The
+places are **send targets**, which the person sets up. Send only when they ask.
 
 Start with `Artifact {action: "read", url}`. You can pass a local link such as `http://127.0.0.1:4800/a/art_…#…` directly.
 Use the returned `url` for later calls. The record's `send_targets` lists compatible targets and `send_hint`
@@ -349,6 +349,11 @@ example, an account with `provider: "wechat"` may have `to: "mp"`. Check `ready`
    - WeChat's `fields`: `author`, `digest` (the summary), `cover`, `sourceUrl` (阅读原文, Read more), `comments` (on unless `false`)
      and `fansOnly` (`true`: only followers can comment). For example
      `{to: "mp", title: "…", fields: {author: "…", cover: "/path/to/cover.png", fansOnly: true}}`.
+   - A blog's or website's (`provider: "micropub"`) `fields`: `digest`, `tags` (separated by commas), `cover`, `slug` (the end
+     of the post's address), `publish` and what the site adds of its own; a site may have fewer. A new post is a draft unless
+     `publish` is `true`: set that only when the person asked you to publish. When the site does not say whether it keeps
+     drafts, the draft may be public at once, and `notes` says so: tell the person to open it and look. An update never
+     changes whether the post is public.
    - A title left out is the doc's own. A summary left out is its first words. When the send replaces an earlier one, the
      other fields stay as they were then. A field with `default: true` is on unless you say `false`: WeChat's `comments`.
    - Omit `tab` if the answer has no `tabs`. Otherwise use the returned id or name, or `"all"` for the whole doc.
@@ -362,7 +367,7 @@ example, an account with `provider: "wechat"` may have `to: "mp"`. Check `ready`
 
 A failure is `{error: {code, message, fix?, data?}}`. Give the person the `message` and the `fix`: an address to allow at
 WeChat (`ip_not_allowed`), a sign-in (`needs_sign_in`), a title that is too long (`too_large`, with `data.limit`). On
-`remote_changed` someone edited it there since: ask before you send again with `force: true`. On `uncertain` it may have
+`remote_changed` someone edited it there since (at a blog perhaps only published it): ask before you send again with `force: true`. On `uncertain` it may have
 arrived all the same: have the person look first. Never send again by yourself.
 
 A WeChat send leaves a draft and never publishes: say so. Setting a target up, testing it and signing in are refused to you
