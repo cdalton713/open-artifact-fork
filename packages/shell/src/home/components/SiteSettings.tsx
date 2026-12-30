@@ -220,7 +220,7 @@ export function siteSettingsSections(sections: readonly SiteSection[]): Settings
           id: 'types',
           label: t('types'),
           icon: <Shapes {...ICON} />,
-          description: t(builtin ? 'siteTypesOneDomain' : 'siteTypesSub'),
+          description: t(!builtin ? 'siteTypesSub' : builtin.some(({ id }) => id === 'page') ? 'siteTypesOneDomainPages' : 'siteTypesOneDomain'),
           render: () => (builtin ? <BuiltinTypesSection types={builtin} /> : <TypesSection />),
         };
       }

@@ -1556,7 +1556,7 @@ export interface HomeBoot {
     limits?: { importBytes: number };
     /** The site keeps published types and serves the catalog API. */
     siteTypes?: boolean;
-    /** The built-in editors shown to a site admin in Settings on a one-domain site. */
+    /** The built-in editors shown to a site admin in Settings on a one-domain site (`page` among them where pages run). */
     builtinTypes?: Pick<TypeView, 'id' | 'title'>[];
     /** Show site administration in Settings. Each request checks the current role again. */
     siteAdmin?: boolean;

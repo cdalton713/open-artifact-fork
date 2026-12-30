@@ -892,14 +892,14 @@ open-artifacts types unpublish trip-planner --remote work
   publisher's, as with an installed one.
 
 Who may publish types at all is the site's choice (`OA_TYPES_PUBLISH`: site admins by default; always `off` on a
-site with one domain for both, `OA_CONTENT_SAME_SITE=true`, which runs no pages).
+site with one domain for both, `OA_CONTENT_SAME_SITE=true`, even when its admin runs Page artifacts there).
 
 ## A type's page on a site
 
 With [one domain for both](hosting.md#one-domain-for-both), only admins see **Settings → Types**. The list is
 read-only and shows the site's built-in editors. There are no published types or type pages in this mode.
 
-On Node and Cloudflare sites that run pages, each published type has a page at `https://<site>/t/<id>`.
+On Node and Cloudflare sites whose artifacts have a domain of their own, each published type has a page at `https://<site>/t/<id>`.
 **Settings → Types** (`/#settings/types` or `/#types`) links to your own types and the types shared with the
 whole site. Site admins see all published types. Each page shows the site's name (a link home), with your account
 or **Sign in** beside it and, when you are signed in, a link back to Settings → Types. It shows

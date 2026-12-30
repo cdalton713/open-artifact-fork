@@ -335,34 +335,50 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   /** The viewer of the request being handled (the agent hook and comment touches are called inside it). */
   const current = new AsyncLocalStorage<SiteViewer>();
   /** Page hosts made, per artifact: opaque → principal (kept on disk too, so a restart keeps open pages working). */
-  const index = new Map<string, Map<string, PrincipalRef>>();
+  const index = new Map<string, Promise<Map<string, PrincipalRef>>>();
   const indexDir = join(options.dataDir, 'page-hosts');
+  /** The last write of each artifact's index: they go one after another, as two people may open a page at once. */
+  const indexWrites = new Map<string, Promise<void>>();
   /** The page hosts of snapshot addresses, until they end: never in the index. */
   const snapshots = new SnapshotPages(config.signingKeys);
 
-  const loadIndex = async (id: string): Promise<Map<string, PrincipalRef>> => {
-    let known = index.get(id);
-    if (known) return known;
-    known = new Map();
+  const readIndex = async (id: string): Promise<Map<string, PrincipalRef>> => {
+    const known = new Map<string, PrincipalRef>();
     try {
       const saved = JSON.parse(await readFile(join(indexDir, `${id}.json`), 'utf8')) as Record<string, PrincipalRef>;
       for (const [opaque, ref] of Object.entries(saved)) if (ref && typeof ref.kind === 'string' && typeof ref.id === 'string') known.set(opaque, { kind: ref.kind, id: ref.id });
     } catch {
       // none yet
     }
-    index.set(id, known);
     return known;
+  };
+  const loadIndex = (id: string): Promise<Map<string, PrincipalRef>> => {
+    let known = index.get(id);
+    if (!known) index.set(id, (known = readIndex(id)));
+    return known;
+  };
+  /** Runs `write` once the artifact's earlier index writes are over, however they went. */
+  const writeIndex = async (id: string, write: () => Promise<void>): Promise<void> => {
+    const mine = (indexWrites.get(id) ?? Promise.resolve()).catch(() => undefined).then(write);
+    indexWrites.set(id, mine);
+    try {
+      await mine;
+    } finally {
+      if (indexWrites.get(id) === mine) indexWrites.delete(id);
+    }
   };
   const remember = async (id: string, opaque: string, ref: PrincipalRef): Promise<void> => {
     const known = await loadIndex(id);
     const had = known.get(opaque);
     if (had && refKey(had) === refKey(ref)) return;
     known.set(opaque, ref);
-    await mkdir(indexDir, { recursive: true, mode: 0o700 });
-    const file = join(indexDir, `${id}.json`);
-    const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, JSON.stringify(Object.fromEntries(known)), { mode: 0o600 });
-    await rename(temp, file);
+    await writeIndex(id, async () => {
+      await mkdir(indexDir, { recursive: true, mode: 0o700 });
+      const file = join(indexDir, `${id}.json`);
+      const temp = `${file}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify(Object.fromEntries(known)), { mode: 0o600 });
+      await rename(temp, file);
+    });
   };
 
   /** The page's origin for a viewer of an artifact: its own page host. */
@@ -708,7 +724,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     async forget(id) {
       engine.close(id);
       index.delete(id);
-      await rm(join(indexDir, `${id}.json`), { force: true });
+      await writeIndex(id, () => rm(join(indexDir, `${id}.json`), { force: true }));
     },
 
     close(id) {

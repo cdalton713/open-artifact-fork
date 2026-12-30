@@ -16,7 +16,7 @@
 
 import BUILD from 'open-artifacts:build';
 import PLUGINS from 'open-artifacts:plugins';
-import { Catalog, parseMcpConfig, type HostConfig, type McpConfig, type Plugins } from '@openartifactsai/host';
+import { Catalog, parseMcpConfig, runsPublishedTypes, type HostConfig, type McpConfig, type Plugins } from '@openartifactsai/host';
 import type { ExecutionContext, ProductEnv } from './bindings.ts';
 import { parseCloudflareConfig, parseRoomTimings, stringVars } from './config.ts';
 import { d1Driver, ensureMigrated, type D1Driver } from './d1.ts';
@@ -93,12 +93,13 @@ export class ArtifactObject {
       this.#error = error instanceof Error ? error : new Error(String(error));
       return;
     }
-    // Page artifacts, unless one origin serves both (the build's `page` type; its browser files from static assets),
-    // and the types published to the site (their files copied from D1 into this object's SQLite: `site-types.ts`).
+    // Page artifacts, where the site runs them (the build's `page` type; its browser files from static assets), and,
+    // unless one domain serves both, the types published to the site (their files copied from D1 into this object's
+    // SQLite: `site-types.ts`).
     const pages = sitePagesOf(parsed.config, vars, BUILD.frames);
-    const frameTypes = pages
-      ? withCatalogTypes(bundledFrameTypes(pages.build, (request) => env.ASSETS.fetch(request)), catalogFrameTypes({ driver: this.#driver, storage: state.storage, log: (line) => console.log(line) }))
-      : null;
+    const bundled = pages ? bundledFrameTypes(pages.build, (request) => env.ASSETS.fetch(request)) : null;
+    const frameTypes =
+      bundled && runsPublishedTypes(parsed.config) ? withCatalogTypes(bundled, catalogFrameTypes({ driver: this.#driver, storage: state.storage, log: (line) => console.log(line) })) : bundled;
     host = createProductRoomHost({
       config: parsed.config,
       catalog,

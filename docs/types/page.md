@@ -145,7 +145,9 @@ that has the type.
 
 A page goes to a site (`open-artifacts publish <id>`, publishing by itself, or `Artifact share {cloud}` where the
 person lets agents publish) when the site runs pages: its Link `hello` says `features.pages`. An older site, or one in
-single-domain mode (`OA_CONTENT_SAME_SITE`), refuses it with `unsupported`, and the page stays on this computer. The
+single-domain mode (`OA_CONTENT_SAME_SITE`) whose admin has not
+[turned pages on](../hosting.md#page-artifacts-on-one-domain) (`OA_SAME_SITE_PAGES`), refuses it with `unsupported`, and
+the page stays on this computer. The
 Cloudflare host runs pages as the Node site does ([Page artifacts](../hosting-cloudflare.md#page-artifacts)).
 
 - **Where it runs**: the artifact's content host frames the inner shell (`art-<id>.<content domain>/page/<page token>/`),

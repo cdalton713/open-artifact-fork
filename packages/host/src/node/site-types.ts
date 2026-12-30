@@ -244,7 +244,12 @@ export function siteTypeImport(site: NodeSiteTypes | null, builtIn: (type: strin
       const type = typeof marker?.type === 'string' ? marker.type : null;
       if (!type || builtIn(type)) return;
       const uid = typeof marker?.typeUid === 'string' && marker.typeUid ? marker.typeUid : null;
-      const row = site?.row(type);
+      if (!site) {
+        throw new OpenArtifactsError('type_missing', `The archive was made with the type ${type}, and this site runs no published types: its app and its artifacts share one domain (OA_CONTENT_SAME_SITE=true).`, {
+          fix: 'Publish it to a site with a separate domain for its artifacts.',
+        });
+      }
+      const row = site.row(type);
       if (!row) {
         throw new OpenArtifactsError('type_missing', `The archive was made with the type ${type}${uid ? ` (uid ${uid})` : ''}, and this site has no published type ${uid ? 'with that id and uid' : 'with that id'}.`, {
           fix: `Publish the type to this site first (open-artifacts types publish ${type} --remote <site>), or publish the artifact with --with-type.`,
@@ -264,6 +269,7 @@ export function siteTypeImport(site: NodeSiteTypes | null, builtIn: (type: strin
 const CHECKED = Symbol('open-artifacts.site-type.checked');
 
 /** The site's frame types: the built-in ones, then the published ones. */
-export function withSiteTypes(base: SiteFrameTypes, site: NodeSiteTypes): SiteFrameTypes {
+export function withSiteTypes(base: SiteFrameTypes, site: NodeSiteTypes | null): SiteFrameTypes {
+  if (!site) return base;
   return { typeOf: (type) => base.typeOf(type) ?? site.frameType(type), client: base.client };
 }

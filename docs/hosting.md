@@ -17,7 +17,9 @@ This page explains how a site works and helps you pick where to run one. The ste
 >   public; whether a dashboard's data may be published.
 > - **One domain for both** (`OA_CONTENT_SAME_SITE=true`) is the person's decision, never yours. Offer a second name
 >   first (a second domain, `nip.io` on a LAN, `workers.dev` on Cloudflare). If there is none, show them
->   [what it weakens](#one-domain-for-both) and turn it on only after they say yes to that.
+>   [what it weakens](#one-domain-for-both) and turn it on only after they say yes to that. Running Page artifacts there
+>   (`OA_SAME_SITE_PAGES=true`) is a second decision of theirs: show them
+>   [what they accept](#page-artifacts-on-one-domain) first.
 > - Only the person can: add DNS records, sign in with the owner key, approve a computer, pay or accept a plan.
 > - Never print a secret (signing keys, the owner key, Link tokens, OAuth secrets). Say where it is stored instead.
 > - Ask before you create or delete a cloud resource, or anything that costs money.
@@ -156,14 +158,16 @@ The guides show how to set it up: [LAN](hosting-lan.md#one-domain-for-both),
 **Settings → Types** shows site admins a read-only list of the built-in editors on this site. It includes each
 type's name and ID, even on an empty site. Other members have no Types section in this mode.
 
-[Page artifacts](#page-artifacts) and [published types](#published-types) are disabled for everyone, including
-admins. Setting `OA_TYPES_PUBLISH=admins` or allowing a [trusted portal](#embedding-an-artifact-in-a-portal)
-in `OA_FRAME_ANCESTORS` leaves that restriction in place.
+[Page artifacts](#page-artifacts) are off by default. The person who runs the site can turn them on with
+`OA_SAME_SITE_PAGES=true`, after reading [Page artifacts on one domain](#page-artifacts-on-one-domain).
+
+[Published types](#published-types) are disabled for everyone, including admins. Setting `OA_TYPES_PUBLISH=admins` or
+allowing a [trusted portal](#embedding-an-artifact-in-a-portal) in `OA_FRAME_ANCESTORS` changes neither.
 
 To see which built-in types an agent can use, ask it to call `Artifact {action: "list", scope: "types"}` on
-the [site's MCP server](connecting-agents.md#remote-mcp). To run Page artifacts or published types, use a different
-registrable domain for the content origin and leave `OA_CONTENT_SAME_SITE` unset. Keep the portal and the app on the
-same site for signed-in access.
+the [site's MCP server](connecting-agents.md#remote-mcp). To run published types, or Page artifacts without the risks
+of one domain, use a different registrable domain for the content origin and leave `OA_CONTENT_SAME_SITE` unset. Keep
+the portal and the app on the same site for signed-in access.
 
 ### What it weakens, and what the site does about it
 
@@ -242,6 +246,51 @@ noticing. On a LAN, prefer two names: `nip.io` for the artifacts needs nothing b
 **Signing keys.** A Node site whose app origin is on this computer or a private network makes its own signing key
 (`keys.json`), in either mode. Same-site mode changes nothing there: the key signs page addresses and share links,
 which no neighbour host can read.
+
+### Page artifacts on one domain
+
+In this mode [Page artifacts](#page-artifacts) are off. Whoever runs the site can turn them on, and then carries the
+risk:
+
+```dotenv
+OA_CONTENT_SAME_SITE=true
+OA_SAME_SITE_PAGES=true
+```
+
+Restart the site afterwards (on Cloudflare, put both in the Worker's `vars` and redeploy). `OA_SAME_SITE_PAGES` is
+`false` by default. It does nothing without `OA_CONTENT_SAME_SITE`: a site whose artifacts have a domain of their own
+always runs pages.
+
+**What you accept.** A page is HTML and JavaScript that a person or an agent wrote. Here it runs on the app's own
+domain, in the browser of everyone who opens it, and the site does not check what its code does. A page written to do
+harm can do everything the table above lists as remaining. Before you turn this on:
+
+- **Trust everyone who can write a page.** That is every member of the site, since anyone with an account can make or
+  upload one, and every editor of a page, including people who joined by an editor link. No setting keeps writing pages
+  to admins. Leave `OA_SIGNUP` at `invite` (the default), and set `OA_LINK_MAX_ROLE` to `viewer` or `commenter` if
+  links should never make someone an editor.
+- **Use https.** On plain http, a hostile page can sign a visitor in to the attacker's account, and what the visitor
+  writes there goes to the attacker. The site still starts, with a warning.
+- **Check what else uses the domain.** A page can read the cookies that other apps set for the whole domain without
+  `HttpOnly`, and can set cookies that those apps then receive.
+- **Leave `OA_PAGE_NETWORK` at `self`** (the default) unless your pages need other sites. The browser then also blocks
+  a page's fetches, images, frames and forms to the app, before the app has to refuse them.
+
+People can use a page without being able to write it. When a page declares that viewers may write some of its data
+(a `db` rule with `write: "view"`), a viewer can vote or tick off a list, and cannot change the page's code. Share such
+pages with the viewer role.
+
+**What still protects the app.** Each person's page runs on a host name of its own. The app refuses the writes it
+sends, gives it no answers to read and cannot be framed by it. On https the app also ignores any session cookie it
+sets.
+
+[Published types](#published-types) stay off in this mode, whatever `OA_TYPES_PUBLISH` says.
+
+**Check:** the start-up lines say `pages:   on`, and below it a `note:` (on https) or a `warning:` (on plain http) that
+names `OA_SAME_SITE_PAGES`. On https, pages need a [wildcard certificate](#page-artifacts) here too.
+
+**To turn it off,** remove the setting and restart. Pages already on the site stay in the library and on disk, and do
+not open until it is on again.
 
 ## Embedding an artifact in a portal
 
@@ -347,8 +396,11 @@ Cloudflare) on one more host name per person, under the same wildcard as the con
   `fetch`, frame or post a form to them, and `network.origins()` does not list them. Origins only: no path, no
   wildcard, no plain http. Unset (the default), nothing more loads. It applies to the built-in page type; a published
   type keeps its manifest's list. The start-up line `pages:` lists them.
-- **One domain for both** (`OA_CONTENT_SAME_SITE=true`): the site runs no pages. Publishing one is refused, and the
-  start-up lines say `pages: off`. The Cloudflare host runs pages too ([Page artifacts](hosting-cloudflare.md#page-artifacts)).
+- **One domain for both** (`OA_CONTENT_SAME_SITE=true`): the site runs no pages unless `OA_SAME_SITE_PAGES=true` turns
+  them on ([Page artifacts on one domain](#page-artifacts-on-one-domain)). While they are off, publishing one is
+  refused, and the start-up lines say `pages:   off`.
+
+The Cloudflare host runs pages too ([Page artifacts](hosting-cloudflare.md#page-artifacts)).
 
 What each role may do on a page, and what syncs with the computer it was published from:
 [Page on a site](types/page.md#on-a-site).

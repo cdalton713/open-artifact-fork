@@ -85,7 +85,7 @@ export interface RoomsOptions {
   changeWatch?: { settleMs?: number; lookMs?: number; rest?: number };
   /**
    * The frame engine's types and the pages' network (`frames.ts`): `page` artifacts run on the frame core. Absent or
-   * null: no page artifact runs here (one domain for both origins, `OA_CONTENT_SAME_SITE`, or a test without them).
+   * null: no page artifact runs here (one domain for both origins without `OA_SAME_SITE_PAGES`, or a test without them).
    */
   frames?: { types: SiteFrameTypes; network: PageNetwork; siteTypes?: NodeSiteTypes | null } | null;
 }

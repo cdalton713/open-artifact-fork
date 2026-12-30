@@ -27,7 +27,7 @@
  *
  * Agents: the Link API and remote MCP (`agents.ts`) are mounted here; the Link's event stream is the hub's.
  *
- * Published types (while the site runs pages, never under `OA_CONTENT_SAME_SITE`): the core's site type routes and the
+ * Published types ({@link Site.runsTypes}: while the site runs pages, never under `OA_CONTENT_SAME_SITE`): the core's site type routes and the
  * type page (`siteTypeRoutes`: `/t/<id>`, `types`, `type`, `types.update`, `types.unpublish`) over
  * {@link Site.siteTypes}, which the home page's Types tab and the site's MCP read too. The package route
  * (`types.package`) is this host's, registered first: the same rules and headers, streamed from D1 instead of put
@@ -53,6 +53,7 @@ import {
   errorResponse,
   isMcpPath,
   isPotentiallyTrustworthyOrigin,
+  runsPublishedTypes,
   httpError,
   libraryRoutes,
   linkRoutes,
@@ -181,7 +182,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   cloudflareLinkRoutes(router, site);
   adminRoutes(router);
   adminPluginRoutes(router);
-  if (site.pages) {
+  if (site.runsTypes) {
     // The package download, streamed (registered first, it is matched first); then the core's routes and type page.
     router.get(siteTypeApiPath(SITE_TYPE_ROUTES.package), async (request, ctx) => {
       const { row, person } = await seeSiteType(request, ctx, new URL(request.url).searchParams.get('id') ?? '');
@@ -270,6 +271,11 @@ export class Site {
     return this.catalog;
   }
 
+  /** Whether the site keeps the types people publish to it and runs them: where pages run, never on one domain. */
+  get runsTypes(): boolean {
+    return this.pages !== null && runsPublishedTypes(this.config);
+  }
+
   /** One artifact's object. */
   room(id: string): RoomClient {
     return new RoomClient(this.env.ROOMS.get(this.env.ROOMS.idFromName(id)), id);
@@ -295,7 +301,7 @@ export class Site {
 
   /** A published type's row (kept {@link TYPE_ROW_MS}; `fresh`: read now), or null. Never read for a built-in type. */
   async publishedType(type: string, fresh = false): Promise<SiteTypeRow | null> {
-    if (!this.pages || this.#builtIn(type)) return null;
+    if (!this.runsTypes || this.#builtIn(type)) return null;
     const have = this.#typeRows.get(type);
     const at = Date.now();
     if (have && !fresh && at - have.at < TYPE_ROW_MS) return have.row;
@@ -309,7 +315,7 @@ export class Site {
    * each call: its tools name a published type synchronously (`McpServices.publishedType`, for the third-party notice).
    */
   async publishedTypes(fresh = false): Promise<void> {
-    if (!this.pages) return;
+    if (!this.runsTypes) return;
     const at = Date.now();
     if (!fresh && at - this.#typeRowsAt < TYPE_ROW_MS) return;
     const rows = await siteTypeRows(this.driver);
@@ -324,13 +330,13 @@ export class Site {
   }
 
   /**
-   * The site's type catalog (while the site runs pages), for the Link, the app origin and the site's MCP: packages and
+   * The site's type catalog (while it runs published types), for the Link, the app origin and the site's MCP: packages and
    * their SKILL.md in D1 (`site-types.ts`); a changed row reaches the rooms running it through the hub. A new artifact
    * of a published type (the site's MCP) is made by its object: its `.artifact.json` alone, naming the type's uid and
    * its type page (`<app origin>/t/<id>`) as where it came from, as the Node site's `scaffoldArtifact` writes it.
    */
   siteTypes(): SiteTypeServices | undefined {
-    if (!this.pages) return undefined;
+    if (!this.runsTypes) return undefined;
     const appOrigin = this.config.appOrigin;
     return cloudflareSiteTypeServices({
       driver: this.driver,
@@ -398,7 +404,7 @@ export class Site {
           );
         }
       },
-      builtinTypes: () => Array.from(this.#types.values(), ({ id, title }) => ({ id, title })),
+      builtinTypes: () => [...Array.from(this.#types.values(), ({ id, title }) => ({ id, title })), ...(this.pages ? [{ id: PAGE_TYPE, title: PAGE_TITLE }] : [])],
       typeInfo: (type) => this.typeInfo(type),
       archive: async (id, method) => {
         const artifact = await catalog.getArtifact(id);

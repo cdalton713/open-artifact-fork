@@ -1271,6 +1271,7 @@ const EN = {
   // site settings for built-in and published types, and a published type’s page
   siteBuiltinTypes: 'Built-in types',
   siteTypesOneDomain: 'This site uses one domain for the app and its content, so Page artifacts and custom types are disabled.',
+  siteTypesOneDomainPages: 'This site uses one domain for the app and its content, so custom types are disabled. Page artifacts run because the site’s settings turn them on.',
   siteTypesSub: 'The types published to this site that you can see, and each one’s page.',
   siteTypesNote: 'Types people on this site published from their computers. An agent connected to this site can make artifacts of them; you can also install one on your computer.',
   siteTypesYouMayPublish: 'You may publish one here: open-artifacts types publish <id> --remote <this site>.',
@@ -2725,6 +2726,7 @@ const ZH: Partial<Record<MessageKey, string>> = {
   openTrash: '打开回收站',
   siteBuiltinTypes: '内置类型',
   siteTypesOneDomain: '本站的应用和内容共用一个域名，因此无法运行 Page 作品和自定义类型。',
+  siteTypesOneDomainPages: '本站的应用和内容共用一个域名，因此无法运行自定义类型。站点设置里已开启 Page 作品。',
   siteTypesSub: '这个站点上你能看到的已发布类型，以及每个类型的页面。',
   siteTypesNote: '这个站点上的人从自己电脑发布的类型。连到这个站点的 agent 可以用它们做作品；你也可以把某个类型安装到自己电脑上。',
   siteTypesYouMayPublish: '你可以在这里发布类型：open-artifacts types publish <id> --remote <这个站点>。',

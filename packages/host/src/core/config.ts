@@ -21,6 +21,7 @@
  * | `OA_OWNER_NAME` | none: the name the owner-key user starts with (`Owner`) |
  * | `OA_ALLOW_HTTP` | `false`: `true` allows plain http for any host name, not only this computer and a private network |
  * | `OA_CONTENT_SAME_SITE` | `false`: `true` lets the content origin be on the app origin's registrable domain (one domain for both) |
+ * | `OA_SAME_SITE_PAGES` | `false`: `true` runs page artifacts with `OA_CONTENT_SAME_SITE` too (without it they always run) |
  * | `OA_FRAME_ANCESTORS` | empty: comma-separated portal origins allowed to frame individual artifacts |
  * | `OA_TYPES_PUBLISH` | `admins` (`off`, `admins`, `members`): who may publish artifact types to the site; always `off` with `OA_CONTENT_SAME_SITE` |
  * | `OA_GUESTS` | `true`: `false` lets a share link in only for people signed in (no guests by name; existing guests get nothing) |
@@ -33,6 +34,8 @@
  * `OA_CONTENT_SAME_SITE` is on. That mode is weaker, and how is written down in `docs/hosting.md` ("One domain for
  * both"): browsers send the app's `SameSite=Lax` cookies on requests an artifact page makes, and a page may set cookies
  * for the shared parent domain. Even then the hosts stay apart: the app's host is never a content host, nor under one.
+ * Page artifacts are off in that mode until whoever runs the site turns them on with `OA_SAME_SITE_PAGES`
+ * ({@link runsPages}); published types stay off ({@link runsPublishedTypes}).
  *
  * Plain http is accepted for `OA_APP_ORIGIN` and `OA_CONTENT_ORIGIN` on this computer and on a private network, judged
  * by the name as written (`isPrivateNetworkHostName`: private addresses, `.local`, `.lan`, `.home.arpa`, `.internal`,
@@ -74,6 +77,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const appOrigin = parseOrigin('OA_APP_ORIGIN', value('OA_APP_ORIGIN') ?? DEFAULT_APP_ORIGIN, allowHttp);
   const contentOrigin = parseContentOrigin(value('OA_CONTENT_ORIGIN') ?? DEFAULT_CONTENT_ORIGIN, allowHttp);
   const contentSameSite = parseBoolean('OA_CONTENT_SAME_SITE', value('OA_CONTENT_SAME_SITE') ?? 'false');
+  const sameSitePages = parseBoolean('OA_SAME_SITE_PAGES', value('OA_SAME_SITE_PAGES') ?? 'false');
   const hostProblem = contentHostProblem(appOrigin, contentOrigin);
   if (hostProblem) throw new ConfigError('OA_CONTENT_ORIGIN', hostProblem);
   if (!contentSameSite && siteOf(new URL(appOrigin)) === siteOf(new URL(contentOrigin.replace('{id}', 'art-0000000000')))) {
@@ -140,10 +144,34 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     ...(ownerKey !== undefined ? { ownerKey } : {}),
     ...(ownerName !== undefined ? { ownerName } : {}),
     ...(contentSameSite ? { contentSameSite: true } : {}),
+    // Without one domain for both there is nothing to opt in to: pages run.
+    ...(contentSameSite && sameSitePages ? { sameSitePages: true } : {}),
     ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
     ...(frameAncestors.length ? { frameAncestors } : {}),
     ...(pageTtlSeconds !== undefined ? { pageTtlSeconds } : {}),
   };
+}
+
+/**
+ * Whether the site runs page artifacts, as far as its settings go (a build without the page type runs none either): on
+ * two sites always; with one domain for both only when `OA_SAME_SITE_PAGES` turns them on, whose risks
+ * `docs/hosting.md` ("Page artifacts on one domain") leaves to whoever runs the site.
+ */
+export function runsPages(config: Pick<HostConfig, 'contentSameSite' | 'sameSitePages'>): boolean {
+  return !config.contentSameSite || config.sameSitePages === true;
+}
+
+/** What the start-up lines say of pages on one domain (`OA_SAME_SITE_PAGES`): who must be trusted, and more on http. */
+export function sameSitePagesNotice(appOrigin: string): string {
+  const read = 'read "Page artifacts on one domain" in docs/hosting.md';
+  return appOrigin.startsWith('https:')
+    ? `  note:    pages run on the app's own domain (OA_SAME_SITE_PAGES): let only people you trust write them; ${read}`
+    : `  warning: pages run on the app's own domain over plain http (OA_SAME_SITE_PAGES): a hostile page can sign a visitor in to an account that is not theirs. Use https, or a second name for the artifacts; ${read}`;
+}
+
+/** Whether the site may keep types people publish to it, and run them: never with one domain for both. */
+export function runsPublishedTypes(config: Pick<HostConfig, 'contentSameSite'>): boolean {
+  return !config.contentSameSite;
 }
 
 function parseGroupFolders(text: string | undefined): Record<string, string> | undefined {
@@ -456,9 +484,9 @@ export function signInMethodsProblem(config: Pick<HostConfig, 'auth'>, plugins: 
 }
 
 /**
- * `OA_TYPES_PUBLISH`: who may publish artifact types to the site. A published type's pages run on the content origin,
- * and with one domain for both (`OA_CONTENT_SAME_SITE`) page artifacts do not run at all, so publishing is `off`
- * there whatever the variable says (the `types.import` route says why).
+ * `OA_TYPES_PUBLISH`: who may publish artifact types to the site. With one domain for both (`OA_CONTENT_SAME_SITE`) no
+ * published type runs, `OA_SAME_SITE_PAGES` or not, so publishing is `off` there whatever the variable says (the
+ * `types.import` route says why).
  */
 function parseTypesPublish(raw: string | undefined, sameSite: boolean): TypesPublishPolicy {
   const v = raw?.toLowerCase();

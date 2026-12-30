@@ -4,7 +4,7 @@
  * - the rules both sites share are the Node site's (`node/frames.ts`, `node/mcp.ts`): levels, colours, the network
  *   setting and its CSP, the page type the agent tools list, the marker a new page gets;
  * - the Worker sends a page host to the artifact's object (no cookie), and refuses it as a stray name where pages do
- *   not run (one origin for both, or a build with no frame type); `typeInfo('page')` and `OA_PAGE_NETWORK` follow;
+ *   not run (one domain for both without `OA_SAME_SITE_PAGES`, or a build with no frame type); `typeInfo('page')` and `OA_PAGE_NETWORK` follow;
  * - the Link and MCP services carry `pages` only where pages run, and a capabilities change not made by the Link is
  *   told to it.
  */
@@ -59,10 +59,12 @@ describe('the rules both sites share', () => {
     assert.deepEqual(JSON.parse(pageScaffold('art_x', 'Poll')['.artifact.json']!), { type: 'page', id: 'art_x', title: 'Poll', release: null, capabilities: {} });
   });
 
-  it('pages run unless one origin serves both or the build has no frame type', () => {
+  it('pages run unless one domain serves both without OA_SAME_SITE_PAGES, or the build has no frame type', () => {
     assert.deepEqual(sitePagesOf({}, {}, frameBuild())?.network, 'self');
     assert.equal(sitePagesOf({}, { OA_PAGE_NETWORK: 'https' }, frameBuild())?.network, 'https');
     assert.equal(sitePagesOf({ contentSameSite: true }, {}, frameBuild()), null);
+    assert.equal(sitePagesOf({ contentSameSite: true, sameSitePages: true }, {}, frameBuild())?.network, 'self');
+    assert.equal(sitePagesOf({ contentSameSite: true, sameSitePages: true }, {}, undefined), null);
     assert.equal(sitePagesOf({}, {}, undefined), null);
     assert.equal(sitePagesOf({}, {}, { ...frameBuild(), types: [] }), null);
     assert.throws(() => sitePagesOf({}, { OA_PAGE_NETWORK: 'all' }, frameBuild()), /OA_PAGE_NETWORK/);
@@ -121,6 +123,22 @@ test('without pages (one origin for both, or no frame type in the build) a page 
     assert.equal(answer.status, 421, host);
     assert.equal(sent.length, 0);
   }
+});
+
+test('OA_SAME_SITE_PAGES sends a page host of the one domain to its object, and keeps published types off', async () => {
+  const { site, sent, page, host } = await siteWith({ ...SAME, OA_SAME_SITE_PAGES: 'true', OA_TYPES_PUBLISH: 'admins' }, frameBuild());
+  assert.ok(site.pages);
+  assert.equal(site.runsTypes, false);
+  assert.equal(site.siteTypes(), undefined);
+  assert.equal(await site.publishedType('poll-kit', true), null);
+  assert.deepEqual(site.typeInfo('page'), { title: 'Page' });
+  const answer = await site.fetch(new Request(`http://${host}/`, { headers: { cookie: 'oa_session=secret' } }), { waitUntil: () => undefined });
+  assert.equal(answer.status, 200);
+  assert.equal(answer.headers.get('set-cookie'), null);
+  assert.equal(answer.headers.get('origin-agent-cluster'), '?1');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.headers.get('cookie'), null);
+  assert.equal(sent[0]!.headers.get(ARTIFACT_HEADER), page.id);
 });
 
 test('a bad OA_PAGE_NETWORK is a configuration error naming it', () => {

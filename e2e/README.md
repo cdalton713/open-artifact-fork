@@ -1977,6 +1977,14 @@ suite becomes a source and the first dialog has none.
 - With a `Host` header: the page host answers no API, a page host made up for the other artifact is refused, and the page cannot reach the shell's API.
 - Shared by link as viewer, then commenter, then editor: each role can do what it may and no more, on the same page host while it keeps access. Once the guest is removed, their page host is refused and the owner's still answers.
 
+**Page artifacts on a site with one domain** (`host-same-site-pages.test.mjs`, Chrome only)
+
+- A Node host started from source behind an https front with a certificate of the test's own: the app on `box.tail.test`, the artifacts on names under it, `OA_CONTENT_SAME_SITE` and `OA_SAME_SITE_PAGES` on. `E2E_ONE_DOMAIN=<name>` runs it with another name.
+- Without `OA_SAME_SITE_PAGES`, importing a page is refused.
+- The owner and a member who may only view open the poll page, each on a page host of their own; each one's vote shows on the other's open page. The viewer cannot change the question or the page's files. **Settings → Types** lists `page` and says custom types are off.
+- A hostile page, opened by that member with `OA_PAGE_NETWORK=https`, so that its requests reach the app: its rename is sent with their session and refused (403), its JSON write stops at the preflight, a share link in an image joins nothing, and it can neither read or frame the app, reach the windows around it, move the tab, open a popup nor replace the session cookie.
+- What remains: a cookie it sets for the whole domain reaches another service of that domain.
+
 **A design system synced automatically on a site** (`site-auto-sync.test.mjs`, Chrome only)
 
 - One design system with a copy in two design canvases and a deck, on the Node host. The Theme tab's "Automatically sync updates" is off; turned on in one canvas and in the deck it syncs that copy, and the other canvas keeps its own.
@@ -1998,6 +2006,7 @@ suite becomes a source and the first dialog has none.
 
 - A daemon linked to the Worker publishes the synthetic poll page; owner and a guest by share link use it on their own page hosts, as in `host-page.test.mjs`. Run it outside an agent session: inside one (`CLAUDECODE` or another app's marker set) the daemon refuses `remote add`, and the first case fails at once.
 - A report page and a totals page uploaded as zips: the report's Shell has `frame-src 'self'`, `/a/<totals>?open_artifacts_embed=1` is `frame-ancestors 'self'`. The editable and the view-only embed go live as overlays of the report's Shell, input and emit travel, the view-only one refuses a vote, a missing id is `not_found`, and the page reports no problems. A guest who joins by the report's viewer link sees the embeds `blocked` (`not_found`) and no overlay.
+- One domain for both, two Workers: a page uploaded is refused; with `OA_SAME_SITE_PAGES` it is taken, runs on a page host of that domain and saves a vote, while a write from a neighbour host is refused (403) and there are no type pages.
 
 **A content origin with a label suffix** (`host-content-suffix.test.mjs`, Chrome only)
 

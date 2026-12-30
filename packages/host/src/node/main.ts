@@ -44,7 +44,7 @@ import { signInWith } from '../core/auth/accounts.ts';
 import { ensureOwnerKey, OWNER_KEY_ATTEMPTS, OWNER_KEY_HASH, OWNER_KEY_PROVIDER, OWNER_SUBJECT } from '../core/auth/owner-key.ts';
 import { SIGN_IN_PATH } from '../core/auth/routes.ts';
 import { newArtifactId, type Catalog } from '../core/catalog/catalog.ts';
-import { ConfigError, DEFAULT_APP_ORIGIN, mediaSummary, parseConfig, sampleSummary, signInMethodsProblem } from '../core/config.ts';
+import { ConfigError, DEFAULT_APP_ORIGIN, mediaSummary, parseConfig, runsPages, runsPublishedTypes, sameSitePagesNotice, sampleSummary, signInMethodsProblem } from '../core/config.ts';
 import { parseTrashDays } from '../core/catalog/trash.ts';
 import { LINK_ACCESS_TTL_MS, LINK_REFRESH_TTL_MS, LINK_SCOPE } from '../core/link/services.ts';
 import type { HostConfig } from '../core/types.ts';
@@ -169,8 +169,9 @@ async function serve(env: Env): Promise<void> {
   log(
     frames
       ? `  pages:   on (each page on its own host, ${new URL(config.contentOrigin.replace('{id}', 'oa-id-placeholder')).host.replace('oa-id-placeholder', '<id>--<opaque>')}; network: ${parsePageNetwork(filled)}${config.pageCdnOrigins ? `; scripts, styles and fonts also from ${config.pageCdnOrigins.join(', ')}` : ''})`
-      : '  pages:   off: page artifacts need an artifact domain of their own (OA_CONTENT_SAME_SITE puts both on one), so publishing one here is refused',
+      : '  pages:   off: page artifacts need an artifact domain of their own (OA_CONTENT_SAME_SITE puts both on one), so publishing one here is refused; OA_SAME_SITE_PAGES=true turns them on, at a risk: read "Page artifacts on one domain" in docs/hosting.md first',
   );
+  if (frames && config.contentSameSite) log(sameSitePagesNotice(config.appOrigin));
   if (ask) {
     log(
       `  tls-ask: ${ask.listening}/tls-ask (internal; page hosts ${
@@ -255,10 +256,10 @@ async function importCommand(env: Env, args: string[]): Promise<void> {
     const folders = kept ?? localFolders(node.dataDir);
     let imported: { type: string; title: string };
     try {
-      // A page artifact (told by its .artifact.json) only where pages run: an artifact domain of their own.
-      const pages = !config.contentSameSite;
-      // A published type's artifact too (by its .artifact.json type and typeUid), where pages run.
-      const siteTypes = pages ? nodeSiteTypes({ dataDir: node.dataDir, driver, store }) : null;
+      // A page artifact (told by its .artifact.json) only where pages run.
+      const pages = runsPages(config);
+      // A published type's artifact too (by its .artifact.json type and typeUid), where those run.
+      const siteTypes = pages && runsPublishedTypes(config) ? nodeSiteTypes({ dataDir: node.dataDir, driver, store }) : null;
       await siteTypes?.load();
       imported = await makeFolder(folders, id, (root) => importInto(root, id, bytes, { pages, siteTypes }));
       if (!isTypeName(imported.type) && !(pages && (imported.type === PAGE_TYPE || siteTypes?.row(imported.type)))) throw new ConfigError('import', `the ${imported.type} type is not installed on this host.`);

@@ -42,7 +42,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { ConfigError, frameLevelOf, type ArtifactRole, type CurrentAccess, type HostConfig, type PrincipalRef } from '@openartifactsai/host';
+import { ConfigError, frameLevelOf, runsPages, type ArtifactRole, type CurrentAccess, type HostConfig, type PrincipalRef } from '@openartifactsai/host';
 import { installedTypeCsp, titleInHtml } from '@openartifactsai/protocol';
 import { FrameCore, frameActions, pageDeclaration, replyBytes } from '@openartifactsai/server-sdk/frame/core';
 import type { FrameClientFiles, FrameEmbedTarget, FrameEnv, FrameFile, FramePerson, FrameReply, FrameRequest, FrameTypeSource, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
@@ -79,13 +79,13 @@ export function parsePageNetwork(env: Record<string, string | undefined>): PageN
 }
 
 /**
- * Whether this site runs page artifacts, and how: not on one origin (`OA_CONTENT_SAME_SITE`: a page host would share
- * the app's site, as on Node), nor with a build that bundled no frame type. Throws `ConfigError` on a bad
+ * Whether this site runs page artifacts, and how: not with one domain for both (`OA_CONTENT_SAME_SITE`) unless
+ * `OA_SAME_SITE_PAGES` turns them on (`runsPages`, as on Node), nor with a build that bundled no frame type. Throws `ConfigError` on a bad
  * `OA_PAGE_NETWORK`.
  */
-export function sitePagesOf(config: Pick<HostConfig, 'contentSameSite'>, vars: Record<string, string | undefined>, build: FrameBuild | undefined): { network: PageNetwork; build: FrameBuild } | null {
+export function sitePagesOf(config: Pick<HostConfig, 'contentSameSite' | 'sameSitePages'>, vars: Record<string, string | undefined>, build: FrameBuild | undefined): { network: PageNetwork; build: FrameBuild } | null {
   const network = parsePageNetwork(vars);
-  if (config.contentSameSite || !build || build.types.length === 0) return null;
+  if (!runsPages(config) || !build || build.types.length === 0) return null;
   return { network, build };
 }
 

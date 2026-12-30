@@ -10,7 +10,7 @@
  *
  * Everything else is the core's (`OA_APP_ORIGIN`, `OA_CONTENT_ORIGIN`, `OA_FRAME_ANCESTORS`, `OA_SIGNING_KEYS`, `OA_AUTH`, `OA_OWNERS`,
  * `OA_SIGNUP`, `OA_LINK_MAX_ROLE`, `OA_PUBLIC_ACCESS`, `OA_GUESTS`, `OA_SHARE_PEOPLE`, `OA_OWNER_NAME`, `OA_CONTENT_SAME_SITE` for one zone serving
- * both origins, where `site.ts` then refuses hosts that are neither), `OA_TRASH_DAYS` (checked here, read by the
+ * both origins, where `site.ts` then refuses hosts that are neither, `OA_SAME_SITE_PAGES` for pages there), `OA_TRASH_DAYS` (checked here, read by the
  * hourly upkeep), the rooms' timings `OA_ROOM_IDLE_CLOSE_MS` and `OA_SSE_HEARTBEAT_MS` ({@link parseRoomTimings}), and
  * `OA_PAGE_NETWORK` (what a page artifact may reach: `self` or `https`, `frames.ts`), `OA_SAMPLE` /
  * `OA_SAMPLE_ENDPOINTS` (a page's `sample` answered in the viewer's browser with their own key, or off), and `OA_MEDIA`

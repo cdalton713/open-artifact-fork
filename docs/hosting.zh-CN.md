@@ -15,6 +15,7 @@ Open Artifacts 在你自己的电脑上生成作品：幻灯片、文档、表�
 > - 这些要问，不要猜：域名；用哪个云账号；谁可以注册；作品能不能设为公开；仪表盘的数据能不能发布。
 > - **只有一个域名**（`OA_CONTENT_SAME_SITE=true`）由这个人来决定，不由你决定。先建议用第二个名字（第二个域名、内网里的
 >   `nip.io`、Cloudflare 上的 `workers.dev`）。确实没有的话，把[它削弱了什么](#只有一个域名)给对方看，对方同意了再打开。
+>   在这种站点上运行页面类作品（`OA_SAME_SITE_PAGES=true`）要对方另外决定：先给对方看[要接受哪些风险](#一个域名上的页面类作品)。
 > - 只有人能做：添加 DNS 记录、用 owner key 登录、批准这台电脑、付费或选择付费套餐。
 > - 不要打印任何密钥（签名密钥、owner key、Link 令牌、OAuth 密钥），只说明它存在哪里。
 > - 创建或删除云资源、或做任何要花钱的事之前，先问。
@@ -136,12 +137,15 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 站点管理员可以在**设置 → 类型**查看本站能打开的内置类型。这个只读列表显示每种类型的名称和 ID，
 即使站点还没有作品也能查看。其他成员在这个模式下看不到「类型」。
 
-这个模式对所有人停用[页面类作品](#页面类作品)和[发布的类型](#发布的类型)，管理员也一样。设置
-`OA_TYPES_PUBLISH=admins` 或通过 `OA_FRAME_ANCESTORS` [允许门户嵌入作品](#在门户中嵌入作品)都不会解除限制。
+[页面类作品](#页面类作品)默认关闭。运行站点的人读过[一个域名上的页面类作品](#一个域名上的页面类作品)之后，可以用
+`OA_SAME_SITE_PAGES=true` 打开。
+
+[发布的类型](#发布的类型)对所有人停用，管理员也一样。设置 `OA_TYPES_PUBLISH=admins` 或通过 `OA_FRAME_ANCESTORS`
+[允许门户嵌入作品](#在门户中嵌入作品)，对这两条都没有影响。
 
 要查 Agent 能在本站使用哪些内置类型，让它通过[站点远程 MCP](connecting-agents.zh-CN.md#远程-mcp) 调用
-`Artifact {action: "list", scope: "types"}`。要运行页面类作品或发布的类型，请让内容源和应用源使用不同的
-可注册域名，并取消设置 `OA_CONTENT_SAME_SITE`。需要登录后在门户中查看作品时，门户和应用仍应同站。
+`Artifact {action: "list", scope: "types"}`。要运行发布的类型，或者不想承担一个域名的风险来运行页面类作品，
+请让内容源和应用源使用不同的可注册域名，并取消设置 `OA_CONTENT_SAME_SITE`。需要登录后在门户中查看作品时，门户和应用仍应同站。
 
 ### 它削弱了什么，站点做了什么
 
@@ -204,6 +208,44 @@ open-artifacts-host: OA_CONTENT_ORIGIN: must be a different site from OA_APP_ORI
 
 **签名密钥。** 应用源在本机或内网上的 Node 站点会自己生成签名密钥（`keys.json`），两种模式都一样。同站模式不改变这一点：
 密钥签的是页面地址和分享链接，邻居主机读不到。
+
+### 一个域名上的页面类作品
+
+这个模式默认不运行[页面类作品](#页面类作品)。站点管理员可以自己打开，风险也由管理员承担：
+
+```dotenv
+OA_CONTENT_SAME_SITE=true
+OA_SAME_SITE_PAGES=true
+```
+
+改完重启站点（在 Cloudflare 上，把两项都写进 Worker 的 `vars` 并重新部署）。`OA_SAME_SITE_PAGES` 默认是 `false`。没有
+`OA_CONTENT_SAME_SITE` 时它不起作用：作品有自己的域名时，站点总是运行页面。
+
+**打开就意味着接受这些风险。** 页面是人或 Agent 写的 HTML 和 JavaScript。在这里，它运行在应用自己的域名上，在每个打开它的人的
+浏览器里执行，站点不检查代码做了什么。存心作恶的页面能做到上面表格里“还剩什么”列出的每一件事。打开之前先确认：
+
+- **能写页面的人你都信得过。** 站点的每个成员都算，因为有账号就能新建或上传页面；页面的每个编辑者也算，包括通过编辑链接加入的
+  人。没有“只让管理员写页面”的设置。`OA_SIGNUP` 保持默认的 `invite`；如果不想让链接带来编辑者，把 `OA_LINK_MAX_ROLE` 设为
+  `viewer` 或 `commenter`。
+- **用 https。** 在纯 http 上，恶意页面能让访问者登进攻击者的账号，访问者在那里写的东西就归了攻击者。站点仍会启动，并打印一行
+  警告。
+- **看看这个域名上还有什么。** 其他应用给整个域名设的、不带 `HttpOnly` 的 cookie，页面能读到；页面也能设 cookie，那些应用会
+  收到。
+- **`OA_PAGE_NETWORK` 保持默认的 `self`**，除非页面确实要访问别的网站。这样浏览器会先拦下页面发往应用的 fetch、图片、框架和
+  表单，不必等应用来拒绝。
+
+使用页面不需要编辑权限。页面声明某部分数据允许查看者写入时（`db` 规则里的 `write: "view"`），查看者就能投票、勾选清单，但改不了
+页面的代码。这样的页面用查看者角色分享即可。
+
+**仍在起作用的保护。** 每个人看到的页面都在单独的主机名上运行。应用拒绝它发来的写操作，不让它读到回答，也不允许它嵌入应用。
+在 https 上，应用还会忽略它设的登录 cookie。
+
+[发布的类型](#发布的类型)在这个模式下始终关闭，`OA_TYPES_PUBLISH` 怎么设都一样。
+
+**检查：** 启动输出里有 `pages:   on`，下面还有一行提到 `OA_SAME_SITE_PAGES`：https 上是 `note:`，纯 http 上是 `warning:`。
+在 https 上，这里的页面同样需要[通配符证书](#页面类作品)。
+
+**关闭：** 去掉这个设置并重启。站点上已有的页面仍留在作品库和磁盘上，重新打开设置之前无法访问。
 
 ## 在门户中嵌入作品
 
@@ -294,8 +336,10 @@ addEventListener('message', (event) => {
   （`OA_PAGE_CDN_ORIGINS=https://cdn.jsdelivr.net,https://cdnjs.cloudflare.com`）。只放行加载：页面仍然不能对它们
   `fetch`、嵌入框架或提交表单，`network.origins()` 也不列出它们。只写源，不带路径、通配符，不能是 http。不设置（默认）时
   不额外放行。只作用于内置的 page 类型，已发布的类型仍按它清单里的列表。启动输出的 `pages:` 一行会列出它们。
-- **只有一个域名**（`OA_CONTENT_SAME_SITE=true`）：站点不运行页面，发布页面会被拒绝，启动输出会写 `pages: off`。Cloudflare
-  站点也运行页面（见 [Page 作品](hosting-cloudflare.zh-CN.md#page-作品)）。
+- **只有一个域名**（`OA_CONTENT_SAME_SITE=true`）：站点不运行页面，除非用 `OA_SAME_SITE_PAGES=true` 打开
+  （见[一个域名上的页面类作品](#一个域名上的页面类作品)）。关闭时，发布页面会被拒绝，启动输出会写 `pages:   off`。
+
+Cloudflare 站点也运行页面（见 [Page 作品](hosting-cloudflare.zh-CN.md#page-作品)）。
 
 每个角色在页面上能做什么、哪些内容和发布它的电脑同步：见 [站点上的 Page](types/page.zh-CN.md#在站点上)。
 

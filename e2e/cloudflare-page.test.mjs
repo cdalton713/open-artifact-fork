@@ -18,6 +18,8 @@
 // - A page that embeds another page of the Worker: the report's Shell draws it over the report (`/a/<id>` with
 //   `open_artifacts_embed=1`, which only the app itself may frame), live, with its input and emit, view-only where
 //   asked; a guest of the report alone sees the embeds refused and the elements' own words.
+// - One domain for both (`OA_CONTENT_SAME_SITE`): a page uploaded is refused; with `OA_SAME_SITE_PAGES` it is taken and
+//   runs on a page host of that domain, whose writes to the app are refused.
 //
 // Skipped (with the reason) when deploy/cloudflare has no node_modules, with E2E_BROWSER=0, without Chrome, or before
 // `npm run build`.
@@ -455,5 +457,57 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     assert.ok(await inReport(join, "document.getElementById('edit-link').getBoundingClientRect().height > 0"), 'the element\'s own link shows');
     await join.close();
     await page.close();
+  });
+
+  it('with one domain for both, takes and runs a page only where OA_SAME_SITE_PAGES turns pages on', T, async () => {
+    const folder = tmpDir('cf-one-domain-page');
+    fs.writeFileSync(path.join(folder, '.artifact.json'), JSON.stringify({ type: 'page', title: 'Team poll', capabilities: { db: { rules: [{ path: 'votes', write: 'view' }] }, user: true } }));
+    for (const file of ['index.html', 'logo.svg']) fs.copyFileSync(path.join(FIXTURE, file), path.join(folder, file));
+    const zip = Buffer.from(await zipFolder(folder)).toString('base64');
+    /** A Worker with both origins under `oa.localhost`, its owner signed in; the page uploaded from its own home page. */
+    const site = async extra => {
+      const port = await freePort();
+      const app = `http://app.oa.localhost:${port}`;
+      const server = await startWrangler({
+        port,
+        state: tmpDir('cloudflare-one-domain'),
+        vars: { OA_APP_ORIGIN: app, OA_CONTENT_ORIGIN: `http://{id}.oa.localhost:${port}`, OA_CONTENT_SAME_SITE: 'true', OA_SIGNING_KEYS: SIGNING_KEY, OA_OWNER_KEY: OWNER_KEY, ...extra },
+        ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
+      });
+      servers.push(server);
+      const home = await ctx.owner.load(`${app}/auth/sign-in#key=${OWNER_KEY}`, { ready: "document.getElementById('key')?.value.length > 0", ignore: IGNORE });
+      await clickOn(home, "document.querySelector('form[action=\"/auth/owner-key\"] button[type=submit]')", 'Sign in');
+      assert.ok(await home.waitFor(`location.href === ${JSON.stringify(`${app}/`)}`, 20000), `not signed in: ${await home.evaluate('location.href')}`);
+      const upload = await home.evaluate(`fetch('/api/open-artifacts.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: Uint8Array.from(atob(${JSON.stringify(zip)}), c => c.charCodeAt(0)) }).then(async r => ({ status: r.status, body: await r.json() }))`);
+      return { app, port, server, home, upload };
+    };
+    const servers = [];
+    try {
+      const off = await site({});
+      assert.ok(off.upload.status >= 400 && off.upload.status < 500, `a page was taken with pages off: ${JSON.stringify(off.upload)}`);
+      await off.home.close();
+
+      const on = await site({ OA_SAME_SITE_PAGES: 'true' });
+      assert.equal(on.upload.status, 201, JSON.stringify(on.upload));
+      const id = on.upload.body.id ?? on.upload.body.artifact.id;
+      const page = await ctx.owner.load(`${on.app}/a/${id}`, { ready: 'true', ignore: IGNORE });
+      const here = expression => page.evaluateAll(`/^art-[0-9a-z]+--[a-z2-7]{24}\\.oa\\.localhost$/.test(location.hostname) ? (${expression}) : undefined`).then(values => values.find(v => v !== undefined && v !== null), () => undefined);
+      assert.ok(await until(async () => (await here("document.getElementById('status')?.textContent")) === 'ready', 60000), `the page did not start: ${JSON.stringify(await page.evaluateAll('location.href'))}\n${on.server.log().slice(-2500)}`);
+      assert.equal(await here("pageTest.vote('owner', 'noodles')"), 'ok');
+      assert.ok(await until(async () => (await here("document.querySelector('[data-vote=owner]')?.textContent")) === 'noodles', 20000), 'the vote does not show');
+      // The app refuses a write a neighbour host sends with the owner's session; published types stay off.
+      const session = await cookieOf(on.home, on.app, 'oa_session');
+      const write = await new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: on.port, path: '/api/open-artifacts.artifacts.update', method: 'POST', headers: { host: new URL(on.app).host, origin: `http://${id.replace('_', '-')}.oa.localhost:${on.port}`, 'sec-fetch-site': 'same-site', 'content-type': 'text/plain', cookie: `oa_session=${session}` } }, res => (res.resume(), resolve(res.statusCode)));
+        req.on('error', reject);
+        req.end(JSON.stringify({ id, title: 'Renamed' }));
+      });
+      assert.equal(write, 403);
+      assert.equal(await on.home.evaluate("fetch('/t/art').then(r => r.status)"), 404, 'no type pages');
+      await page.close();
+      await on.home.close();
+    } finally {
+      await Promise.all(servers.map(server => server.stop()));
+    }
   });
 });

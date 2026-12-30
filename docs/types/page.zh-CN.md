@@ -126,8 +126,8 @@ Page 没有独立的类型 CLI：页面需要守护进程来提供。
 ### 在站点上
 
 站点运行页面时（它的 Link `hello` 带 `features.pages`），页面可以发布过去：`open-artifacts publish <id>`、自动发布，或者在
-用户允许 Agent 发布时用 `Artifact share {cloud}`。旧版站点、或单域名模式（`OA_CONTENT_SAME_SITE`）的站点会以 `unsupported`
-拒绝，页面留在本机。Cloudflare 站点和 Node 站点一样运行页面（见 [Page 作品](../hosting-cloudflare.zh-CN.md#page-作品)）。
+用户允许 Agent 发布时用 `Artifact share {cloud}`。旧版站点，或者单域名模式（`OA_CONTENT_SAME_SITE`）下管理员没有
+[打开页面](../hosting.zh-CN.md#一个域名上的页面类作品)（`OA_SAME_SITE_PAGES`）的站点，会以 `unsupported` 拒绝，页面留在本机。Cloudflare 站点和 Node 站点一样运行页面（见 [Page 作品](../hosting-cloudflare.zh-CN.md#page-作品)）。
 
 - **在哪里运行**：作品的内容主机提供内层外壳（`art-<id>.<内容域名>/page/<页面令牌>/`），内层外壳再把页面放在这个访问者自己的
   页面主机 `art-<id>--<opaque>.<内容域名>` 上。页面主机只读地提供页面的文件；所有写入和能力调用都经过内层外壳。

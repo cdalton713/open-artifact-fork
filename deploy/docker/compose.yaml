@@ -28,6 +28,8 @@ services:
       OA_CONTENT_ORIGIN: https://{id}.${CONTENT_DOMAIN:?set CONTENT_DOMAIN in .env}
       # true only when CONTENT_DOMAIN is APP_HOST's own domain (docs/hosting.md, "One domain for both").
       OA_CONTENT_SAME_SITE: ${OA_CONTENT_SAME_SITE:-false}
+      # Page artifacts on that one domain too (docs/hosting.md, "Page artifacts on one domain").
+      OA_SAME_SITE_PAGES: ${OA_SAME_SITE_PAGES:-false}
       OA_FRAME_ANCESTORS: ${OA_FRAME_ANCESTORS:-}
       OA_GROUP_FOLDERS: ${OA_GROUP_FOLDERS:-}
       OA_SIGNING_KEYS: ${OA_SIGNING_KEYS:?set OA_SIGNING_KEYS in .env}
