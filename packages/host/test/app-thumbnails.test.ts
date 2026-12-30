@@ -179,6 +179,36 @@ test('a long library is looked at in parts, each page once', async (t) => {
   assert.deepEqual([...pictures.looked].sort(), [...ids].sort());
 });
 
+test('a list that was read before other pages were looked at has the next ones looked at, not the same again', async (t) => {
+  const { app, pictures } = await site(t);
+  const ada = await app.person('Ada');
+  const ids: string[] = [];
+  for (let i = 0; i < PAGES_PER_LOOK + 5; i++) ids.push((await page(app, ada.user, `Page ${i}`)).id);
+  // One list has read the catalog and is held there, while another answers and its pages are looked at.
+  const read = app.catalog.listArtifactsWithAccess.bind(app.catalog);
+  let goOn!: () => void;
+  const others = new Promise<void>((resolve) => (goOn = resolve));
+  let hasRead = false;
+  const reads = t.mock.method(app.catalog, 'listArtifactsWithAccess', async (...args: Parameters<typeof read>) => {
+    const rows = await read(...args);
+    hasRead = true;
+    await others;
+    return rows;
+  });
+  const held = list(app, ada.cookie);
+  await until('the held list has read the catalog', () => hasRead);
+  reads.mock.restore();
+  await list(app, ada.cookie);
+  await until('the first pages were looked at', () => pictures.looked.length === PAGES_PER_LOOK);
+  await looked(app, ...pictures.looked);
+
+  goOn();
+  await held;
+  await until('the rest was looked at', () => pictures.looked.length >= ids.length);
+  assert.deepEqual([...pictures.looked].sort(), [...ids].sort());
+  await looked(app, ...ids);
+});
+
 test('a site without pages shows no pictures', async (t) => {
   const app = await makeApp();
   t.after(() => app.close());

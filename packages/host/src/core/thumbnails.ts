@@ -58,6 +58,11 @@ export interface LookCtx {
 export class PageThumbnails {
   readonly #pictures: PagePictures;
   readonly #looking = new Set<string>();
+  /**
+   * The change number each page was last looked at with, once the catalog has it. A list may have read its rows before
+   * that and come here after: its rows still say the page is due, and looking again would take the place of the next ones.
+   */
+  readonly #looked = new Map<string, number>();
 
   constructor(pictures: PagePictures) {
     this.#pictures = pictures;
@@ -70,8 +75,12 @@ export class PageThumbnails {
 
   /** Looks at the listed pages that changed since they were last looked at; null when there is none. Does not throw. */
   look(rows: readonly ArtifactRow[], ctx: LookCtx): Promise<void> | null {
-    const due = rows.filter((row) => row.type === PAGE_TYPE && row.trashedAt === null && row.thumbnailChange !== (row.change ?? 0) && !this.#looking.has(row.id)).slice(0, PAGES_PER_LOOK);
+    const due = rows.filter((row) => row.type === PAGE_TYPE && row.trashedAt === null && this.#isDue(row)).slice(0, PAGES_PER_LOOK);
     return due.length ? this.#look(due, ctx) : null;
+  }
+
+  #isDue({ id, change = 0, thumbnailChange }: ArtifactRow): boolean {
+    return thumbnailChange !== change && !this.#looking.has(id) && (this.#looked.get(id) ?? -1) < change;
   }
 
   async #look(rows: readonly ArtifactRow[], { catalog, events, log }: LookCtx): Promise<void> {
@@ -92,6 +101,7 @@ export class PageThumbnails {
       };
       await Promise.all(Array.from({ length: Math.min(AT_ONCE, rows.length) }, work));
       await catalog.savePageThumbnails(found);
+      for (const { id, change } of found) this.#looked.set(id, change);
       const had = new Map(rows.map((row) => [row.id, row.thumbnail ?? null]));
       const ids = found.filter(({ id, version }) => had.get(id) !== version).map(({ id }) => id);
       if (ids.length) events.emit('thumbnails-changed', { ids });
