@@ -4,16 +4,17 @@
  * each editor and each frame their own browser origins. The port assignments survive restarts so browser storage
  * never moves from one artifact to another.
  */
-import { randomBytes, randomInt, timingSafeEqual, X509Certificate } from 'node:crypto';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { randomInt, timingSafeEqual, X509Certificate } from 'node:crypto';
+import { existsSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer, type Server } from 'node:https';
 import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { createSecureContext } from 'node:tls';
-import { LIBRARY_ROUTES as R, MEDIA_LIBRARY_ROUTES, OpenArtifactsError, OWNER_SIGN_OUT_PATH, PWA_MANIFEST_PATH, SAMPLE_LIBRARY_ROUTES, SEND_LIBRARY_ROUTES, SHARES_ROUTES, SITES_ROUTES, WEB_SHARE_ROUTES } from '@openartifactsai/protocol';
+import { LIBRARY_ROUTES as R, MEDIA_LIBRARY_ROUTES, OpenArtifactsError, OWNER_SIGN_OUT_PATH, PWA_MANIFEST_PATH, SAMPLE_LIBRARY_ROUTES, SEND_LIBRARY_ROUTES, SHARES_ROUTES, SITES_ROUTES, WEB_SHARE_ROUTES, type RemoteDevice } from '@openartifactsai/protocol';
 import { artifactHostOf, typeHostOf } from '@openartifactsai/protocol/local-names';
+import { OwnerDevices, type SignIn } from './owner-devices.ts';
 import { files, readJson, writeJson } from './paths.ts';
 
 export interface OwnerOptions {
@@ -33,6 +34,8 @@ export interface OwnerStatus {
   listening?: number[];
   problem?: string;
   loginCode?: string;
+  /** The browsers signed in (`access devices`, `access logout`). */
+  devices?: RemoteDevice[];
 }
 
 interface Handler {
@@ -40,6 +43,8 @@ interface Handler {
   page(req: IncomingMessage, res: ServerResponse): Promise<void>;
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>;
   log(line: string): void;
+  /** A browser signed in or was signed out. */
+  devicesChanged(): void;
 }
 
 const CODE_MS = 5 * 60_000;
@@ -47,9 +52,8 @@ const CODE_MS = 5 * 60_000;
 const CODE_TRIES = 5;
 /** Crockford's base 32: no I, L, O or U, so a code read off a terminal is typed back without mix-ups. */
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const SESSION_MS = 12 * 60 * 60_000;
 const COOKIE = '__Host-oa-owner';
-const secret = () => randomBytes(24).toString('base64url');
+const OFF = 'Owner access is off. Run open-artifacts access enable first.';
 const invalid = (message: string) => new OpenArtifactsError('invalid_argument', message);
 
 /** A single-use sign-in code: twelve characters in groups of four (`7K2M-Q9XD-4HTR`), easy to type on a phone. */
@@ -113,7 +117,7 @@ function ownerPath(path: string): boolean {
 }
 
 /** No scripts, imported assets, credentials in URLs, or arbitrary redirect targets. Colors follow the library page. */
-function loginPage(res: ServerResponse, chinese: boolean, retry = false): void {
+function loginPage(res: ServerResponse, chinese: boolean, { retry = false, keep = false } = {}): void {
   const w = chinese
     ? {
         title: '登录作品库',
@@ -121,6 +125,8 @@ function loginPage(res: ServerResponse, chinese: boolean, retry = false): void {
         then: '把它显示的登录码填在下面。每个登录码只能用一次，5 分钟内有效，输错 5 次就会作废。',
         warning: '登录码不对：可能输错了、已经用过或已过期。请重新获取一个再试。',
         label: '登录码',
+        keep: '在这台设备上保持登录',
+        keepHint: '连续 30 天没有使用才需要重新登录。不勾选时，最多保持 12 小时，电脑上的 Open Artifacts 重启后也要重新登录。',
         button: '登录',
         foot: '只在你自己的设备上登录：登录后，这个浏览器可以管理整个作品库。',
       }
@@ -130,6 +136,8 @@ function loginPage(res: ServerResponse, chinese: boolean, retry = false): void {
         then: 'Enter the code it prints. Each code works once, for 5 minutes, and stops working after 5 wrong tries.',
         warning: 'That code didn’t work. It may be mistyped, already used or expired. Get a new code and try again.',
         label: 'Sign-in code',
+        keep: 'Stay signed in on this device',
+        keepHint: 'Until you don’t use it for 30 days. Otherwise you sign in again after 12 hours, or when Open Artifacts restarts.',
         button: 'Sign in',
         foot: 'Sign in only on your own devices. A signed-in browser can manage the whole library.',
       };
@@ -151,6 +159,11 @@ input{display:block;width:100%;height:40px;margin:0 0 12px;padding:0 12px;border
 input::placeholder{color:var(--muted);opacity:.6;letter-spacing:.08em}
 input:focus{border-color:var(--accent);box-shadow:0 0 0 .5px var(--accent)}
 input[aria-invalid=true]{border-color:var(--danger);box-shadow:0 0 0 .5px var(--danger)}
+.keep{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;align-items:center;margin:0 0 16px;font-weight:400}
+.keep input{width:16px;height:16px;margin:0;padding:0;accent-color:var(--accent)}
+.keep input:focus{box-shadow:none}
+.keep input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.keep small{grid-column:2;color:var(--muted);font-size:12px;line-height:18px}
 button{display:block;width:100%;height:36px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent);font:inherit;font-weight:500;cursor:pointer}
 button:hover{filter:brightness(1.08)}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -159,18 +172,12 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 <main><p class=brand>Open Artifacts</p><h1>${w.title}</h1><p>${w.step}</p><code>open-artifacts access code</code><p>${w.then}</p>
 <form method=post><label for=code>${w.label}</label><input id=code type=text name=code autocomplete=one-time-code autocapitalize=characters autocorrect=off spellcheck=false placeholder=XXXX-XXXX-XXXX required autofocus maxlength=64${retry ? ' aria-invalid=true aria-describedby=problem' : ''}>
-${retry ? '<p role=alert id=problem>' + w.warning + '</p>' : ''}<button>${w.button}</button></form><p class=foot>${w.foot}</p></main></html>`);
+${retry ? '<p role=alert id=problem>' + w.warning + '</p>' : ''}<label class=keep><input type=checkbox name=keep value=1${keep ? ' checked' : ''}><span>${w.keep}</span><small>${w.keepHint}</small></label><button>${w.button}</button></form><p class=foot>${w.foot}</p></main></html>`);
 }
 
 function reject(req: IncomingMessage, res: ServerResponse, status: number): void {
   req.resume();
   res.writeHead(status, { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' }).end(status === 401 ? 'Sign in to Open Artifacts.' : 'Request refused.');
-}
-
-interface Session {
-  expires: number;
-  sockets: Set<Duplex>;
-  timer: NodeJS.Timeout;
 }
 
 /** One enabled configuration. All sockets, including WebSockets and streams, close on disable. */
@@ -184,7 +191,7 @@ class Listener {
   private readonly listening = new Map<number, Server>();
   private readonly assigned = new Map<number, string>();
   private readonly frames = new Set<string>();
-  private readonly sessions = new Map<string, Session>();
+  private readonly devices: OwnerDevices;
   /** The code as {@link codeKey} reads it, until when it works, and the wrong tries so far. */
   private code: { key: string; until: number; tries: number } | null = null;
   private closed = false;
@@ -223,6 +230,7 @@ class Listener {
       }
     }
     if (this.assigned.has(o.port) && this.assigned.get(o.port) !== 'app') throw invalid('This port was assigned to an editor. Choose a different library port.');
+    this.devices = new OwnerDevices((line) => handler.log(line), () => handler.devicesChanged());
   }
 
   async start(): Promise<void> {
@@ -239,6 +247,21 @@ class Listener {
     return { enabled: true, origin: this.app.origin, host: this.options.host, lastPort: this.options.lastPort, listening: [...this.listening.keys()] };
   }
 
+  signedIn(): RemoteDevice[] {
+    return this.devices.list();
+  }
+
+  signOut(id: string): void {
+    const one = this.devices.find(id);
+    if (!one) throw new OpenArtifactsError('not_found', `No signed-in device ${id}. See open-artifacts access devices.`);
+    this.devices.end(one);
+    this.handler.log(`audit: the person signed ${this.named(one)} out of the owner library`);
+  }
+
+  private named({ id, browser, system }: SignIn): string {
+    return `browser ${id} (${[browser, system].filter(Boolean).join(' on ') || 'unknown'})`;
+  }
+
   issue(): OwnerStatus {
     const code = signInCode();
     this.code = { key: codeKey(code), until: Date.now() + CODE_MS, tries: 0 };
@@ -250,8 +273,7 @@ class Listener {
     this.code = null;
     for (const server of this.listening.values()) if (server.listening) server.close();
     for (const socket of this.sockets) socket.destroy();
-    for (const session of this.sessions.values()) clearTimeout(session.timer);
-    this.sessions.clear();
+    this.devices.close();
   }
 
   /** Allocate only on an authenticated open. No editor listener ever serves library requests. */
@@ -306,7 +328,7 @@ class Listener {
       socket.once('close', () => this.sockets.delete(socket));
     });
     server.on('upgrade', (req, socket, head) => {
-      if (label === 'app' || !this.valid(req, url) || !this.authorized(req) || !this.editorHeaders(req, url, label)) {
+      if (label === 'app' || !this.valid(req, url) || !this.signIn(req) || !this.editorHeaders(req, url, label)) {
         socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
         return;
       }
@@ -341,23 +363,31 @@ class Listener {
     return cookie?.slice(COOKIE.length + 1) ?? '';
   }
 
-  private endSession(ticket: string, keep?: Duplex): void {
-    const session = this.sessions.get(ticket);
-    if (!session) return;
-    this.sessions.delete(ticket);
-    clearTimeout(session.timer);
-    for (const socket of session.sockets) if (socket !== keep) socket.destroy();
+  /** The browser that asks, when it is signed in. */
+  private signIn(req: IncomingMessage): SignIn | undefined {
+    const one = this.devices.use(this.ticket(req));
+    const socket = req.socket;
+    if (one && !one.sockets.has(socket)) {
+      one.sockets.add(socket);
+      socket.once('close', () => one.sockets.delete(socket));
+    }
+    return one;
   }
 
-  private authorized(req: IncomingMessage): boolean {
-    const session = this.sessions.get(this.ticket(req));
-    if (!session || session.expires <= Date.now()) return false;
-    const socket = req.socket;
-    if (!session.sockets.has(socket)) {
-      session.sockets.add(socket);
-      socket.once('close', () => session.sockets.delete(socket));
+  private cookie(ticket: string, maxAge: number): string {
+    return `${COOKIE}=${ticket}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+  }
+
+  /** Ends the sign-in this browser has, if any: it signs out, or signed in anew. Its cookie goes either way. */
+  private endOwn(req: IncomingMessage): void {
+    const one = this.devices.use(this.ticket(req));
+    if (!one) return;
+    try {
+      this.devices.end(one, req.socket);
+      this.handler.log(`audit: ${this.named(one)} signed out of the owner library`);
+    } catch (error) {
+      this.handler.log(`owner access: ${this.named(one)} could not be signed out: ${(error as Error).message}`);
     }
-    return true;
   }
 
   private async login(req: IncomingMessage, res: ServerResponse, path: string, chinese: boolean): Promise<void> {
@@ -368,7 +398,9 @@ class Listener {
       if ((size += chunk.length) > 512) return reject(req, res, 413);
       chunks.push(chunk);
     }
-    const typed = Buffer.from(codeKey(new URLSearchParams(Buffer.concat(chunks).toString()).get('code') ?? ''));
+    const form = new URLSearchParams(Buffer.concat(chunks).toString());
+    const keep = form.get('keep') === '1';
+    const typed = Buffer.from(codeKey(form.get('code') ?? ''));
     const code = this.code;
     const live = !!code && code.until > Date.now();
     if (!code || !live || typed.length !== code.key.length || !timingSafeEqual(typed, Buffer.from(code.key))) {
@@ -376,19 +408,13 @@ class Listener {
         this.code = null;
         this.handler.log(`audit: an owner sign-in code was cancelled after ${CODE_TRIES} wrong tries`);
       }
-      return loginPage(res, chinese, true);
+      return loginPage(res, chinese, { retry: true, keep });
     }
     this.code = null;
-    const ticket = secret();
-    const sockets = new Set<Duplex>();
-    const timer = setTimeout(() => this.endSession(ticket), SESSION_MS);
-    timer.unref();
-    this.sessions.set(ticket, { sockets, timer, expires: Date.now() + SESSION_MS });
-    this.handler.log('audit: a browser signed in to the owner library over HTTPS');
-    res.writeHead(303, {
-      Location: path,
-      'Set-Cookie': `${COOKIE}=${ticket}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_MS / 1000}`,
-    }).end();
+    const { ticket, one } = this.devices.add(req.headers['user-agent'], keep);
+    this.endOwn(req);
+    this.handler.log(`audit: ${this.named(one)} signed in to the owner library over HTTPS${keep ? ' and stays signed in' : ''}`);
+    res.writeHead(303, { Location: path, 'Set-Cookie': this.cookie(ticket, this.devices.maxAge(one)) }).end();
   }
 
   /** The browser cannot pass the login cookie or a daemon credential to an editor. */
@@ -421,7 +447,7 @@ class Listener {
         }).end();
         return;
       }
-      if (!this.authorized(req)) return reject(req, res, 401);
+      if (!this.signIn(req)) return reject(req, res, 401);
       if (!this.editorHeaders(req, url, label)) return reject(req, res, 403);
       if (req.headers.origin === this.app.origin) res.setHeader('Access-Control-Allow-Credentials', 'true');
       return this.handler.page(req, res);
@@ -442,11 +468,8 @@ class Listener {
     if (path === OWNER_SIGN_OUT_PATH) {
       if (req.method !== 'POST' || origin !== this.app.origin) return reject(req, res, 403);
       req.resume();
-      this.endSession(this.ticket(req), req.socket);
-      res.writeHead(303, {
-        Location: '/', Connection: 'close',
-        'Set-Cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`,
-      }).end();
+      this.endOwn(req);
+      res.writeHead(303, { Location: '/', Connection: 'close', 'Set-Cookie': this.cookie('', 0) }).end();
       return;
     }
     const page = path === '/' || path === '/index.html' || /^\/a\//.test(path);
@@ -454,11 +477,14 @@ class Listener {
     if (page && req.method === 'POST' && req.headers['content-type'] === 'application/x-www-form-urlencoded') {
       return this.login(req, res, path, chinese);
     }
-    if (!this.authorized(req)) {
+    const one = this.signIn(req);
+    if (!one) {
       if (!page || req.method !== 'GET') return reject(req, res, 401);
       req.resume();
       return loginPage(res, chinese);
     }
+    const maxAge = this.devices.renew(one);
+    if (maxAge !== null) res.setHeader('Set-Cookie', this.cookie(this.ticket(req), maxAge));
     delete req.headers.authorization;
     delete req.headers.cookie;
     return this.handler.request(req, res);
@@ -513,13 +539,30 @@ export class OwnerAccess {
     }
   }
 
-  async command(action: unknown, options: Partial<OwnerOptions> = {}): Promise<OwnerStatus> {
+  /** The browsers signed in now; `undefined` while access is off. */
+  get devices(): RemoteDevice[] | undefined {
+    return this.current?.signedIn();
+  }
+
+  /** Signs one browser out (`access logout`, Settings on this computer). */
+  signOut(device: unknown): void {
+    if (typeof device !== 'string' || !device) throw invalid('Name the device to sign out. See open-artifacts access devices.');
+    if (!this.current) throw invalid(OFF);
+    this.current.signOut(device);
+  }
+
+  async command(action: unknown, options: Partial<OwnerOptions> = {}, device?: unknown): Promise<OwnerStatus> {
     if (this.changing) throw new OpenArtifactsError('conflict', 'An access change is in progress.');
     this.changing = true;
     try {
-      if (action === 'status') return this.current?.status() ?? { enabled: false, ...(this.failure ? { problem: this.failure } : {}) };
+      if (action === 'logout') this.signOut(device);
+      if (action === 'status' || action === 'devices' || action === 'logout') {
+        if (!this.current) return { enabled: false, ...(this.failure ? { problem: this.failure } : {}) };
+        return { ...this.current.status(), ...(action === 'status' ? {} : { devices: this.current.signedIn() }) };
+      }
       if (action === 'disable') {
         this.close();
+        rmSync(files.ownerDevices(), { force: true });
         if (existsSync(files.ownerAccess())) unlinkSync(files.ownerAccess());
         this.failure = undefined;
         this.handler.log('audit: owner access disabled');
@@ -528,8 +571,8 @@ export class OwnerAccess {
       if (action === 'enable') {
         if (this.current) throw new OpenArtifactsError('conflict', 'Owner access is already enabled. Use access code for a new sign-in, or access disable before changing its address.');
         await this.enable(options, true);
-      } else if (action !== 'code') throw invalid('Use access enable, status, code or disable.');
-      if (!this.current) throw invalid('Owner access is off. Run open-artifacts access enable first.');
+      } else if (action !== 'code') throw invalid('Use access enable, status, code, devices, logout or disable.');
+      if (!this.current) throw invalid(OFF);
       return this.current.issue();
     } finally {
       this.changing = false;

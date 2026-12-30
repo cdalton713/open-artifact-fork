@@ -25,6 +25,7 @@ import { followHomeLanguage, keepSaidLanguage } from '../../lib/host-language.ts
 import { hostsForHellos } from '../../lib/host-origins.ts';
 import { libraryText, locale, t as homeWords, type MessageKey } from '../../lib/i18n.ts';
 import { registerPwaServiceWorker } from '../../lib/pwa.ts';
+import { stillSignedIn } from '../../lib/signed-in.ts';
 import {
   adoptRuntimeStatus,
   checkForRuntimeUpdate,
@@ -82,7 +83,18 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-const api = daemonApi(undefined, () => app);
+/**
+ * Over HTTPS from another device, once this browser's sign-in ended: the page's own address is the sign-in page now, so
+ * it loads again. Not while something typed would go with it (a request for a new artifact, a folder's name).
+ */
+async function toSignInOnceOut(): Promise<void> {
+  if (document.hidden || (await stillSignedIn()) !== false) return;
+  const typed = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=radio]), textarea')].some((field) => field.value.trim());
+  if (typed) store.getState().showToast(homeWords('librarySignedOut'), 'error');
+  else location.reload();
+}
+
+const api = daemonApi(undefined, () => app, { onRefused: () => void toSignInOnceOut() });
 const settings = daemonSettings(undefined, adoptRuntimeStatus);
 const store = createPageStore({
   api,
@@ -188,7 +200,9 @@ if (window === window.top) offerUndo(null, t, store.getState().showToast);
 injectStyles('open-artifacts-library/page.css', TOKEN_CSS + PAGE_CSS + UPDATE_CSS);
 void loadRuntimeStatus({ forceCheck: true });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') void loadRuntimeStatus();
+  if (document.visibilityState !== 'visible') return;
+  void loadRuntimeStatus();
+  void toSignInOnceOut();
 });
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

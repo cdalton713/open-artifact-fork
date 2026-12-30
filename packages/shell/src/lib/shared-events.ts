@@ -22,6 +22,9 @@
  * On a site that takes a WebSocket for its events, the stream's address says so
  * and what holds it opens a socket instead (socket-source.ts). The sharing is
  * the same.
+ *
+ * Whatever holds the stream opens it again when it was refused ({@link keptOpen}),
+ * so a page left open goes on once the person has signed in again.
  */
 
 import { openEvents } from './socket-source.ts';
@@ -34,6 +37,70 @@ export interface SourceLike {
   /** 2 (`CLOSED`): it gave up and will not connect again. */
   readonly readyState?: number;
   close(): void;
+}
+
+/** A stream that is opened again after it gave up ({@link keptOpen}). */
+export interface KeptSource extends SourceLike {
+  /** It gave up, and is opened again later: each time it does. */
+  onrefused: (() => void) | null;
+}
+
+/** What {@link createSharedStream} hands its listeners, instead of a message, when the stream was refused. */
+export const REFUSED = 'refused';
+
+/** `readyState` of a source that gave up and will not connect again. */
+const CLOSED = 2;
+/** The longest wait before a stream that was refused is opened again, ms. */
+const MAX_WAIT_MS = 30_000;
+
+/**
+ * The stream `open` opens, opened again after it gave up, less and less often. An `EventSource` connects again by
+ * itself when the connection drops, but any answer that is no stream ends it for good: the 401 a daemon gives a browser
+ * over HTTPS once its sign-in ended (a restart ends them all), or a proxy's error page. A page left open then never
+ * heard that it could go on, although the person had signed in again. `onceOpened`: one that never opened does give up.
+ */
+export function keptOpen(open: () => SourceLike, { onceOpened = false } = {}): KeptSource {
+  let source: SourceLike;
+  let state: number | null = null;
+  let opened = false;
+  let refusals = 0;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+
+  const kept: KeptSource = {
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onrefused: null,
+    get readyState() {
+      return state ?? source.readyState;
+    },
+    close() {
+      state = CLOSED;
+      clearTimeout(waiting);
+      source.close();
+    },
+  };
+  const connect = (): void => {
+    const own = (source = open());
+    state = null;
+    own.onopen = () => {
+      opened = true;
+      refusals = 0;
+      kept.onopen?.();
+    };
+    own.onmessage = (event) => kept.onmessage?.(event);
+    own.onerror = () => {
+      if (state !== null) return;
+      if (own.readyState === CLOSED && (opened || !onceOpened)) {
+        state = 0; // connecting, as an `EventSource` between two tries
+        waiting = setTimeout(connect, Math.min(MAX_WAIT_MS, 1000 * 2 ** refusals++));
+        kept.onrefused?.();
+      }
+      kept.onerror?.();
+    };
+  };
+  connect();
+  return kept;
 }
 
 /** The parts of `BroadcastChannel` used here. */
@@ -104,11 +171,15 @@ export function createSharedStream(url: string, env: SharedStreamEnv): SharedStr
       .request(name, { signal: own.signal }, async () => {
         // Granted after this page stopped listening: let the next page have it.
         if (own.signal.aborted) return;
-        const source = env.openSource(url);
+        const source = keptOpen(() => env.openSource(url));
         // A stream reopened after a disconnect, or a new tab took over. Consumers can refresh any missed changes.
         source.onopen = () => {
           deliver('');
           channel?.postMessage('');
+        };
+        source.onrefused = () => {
+          deliver(REFUSED);
+          channel?.postMessage(REFUSED);
         };
         source.onmessage = (event) => {
           // A broadcast does not come back to its sender: this page hears it here.
@@ -195,7 +266,7 @@ export function createWorkerStream(url: string, env: WorkerStreamEnv): SharedStr
 
   const openOwn = (): void => {
     if (own) return;
-    own = env.openSource(url);
+    own = keptOpen(() => env.openSource(url));
     own.onopen = () => deliver('');
     own.onmessage = (event) => deliver(event.data);
   };
@@ -303,20 +374,16 @@ export function createEventsHub(openSource: ((url: string) => SourceLike) | null
     }
     let stream = streams.get(url);
     if (!stream) {
-      const source = openSource(url);
-      const opened = { ever: false };
+      const source = keptOpen(() => openSource(url), { onceOpened: true });
       stream = { source, ports: new Set() };
       streams.set(url, stream);
       // Opened, or opened again after a break: the pages can read what they missed.
-      source.onopen = () => {
-        opened.ever = true;
-        send(url, '');
-      };
+      source.onopen = () => send(url, '');
       source.onmessage = (event) => send(url, event.data);
       // It never opened and gave up (refused by the worker's own CSP, or by the server): the pages open their own
       // rather than hear nothing.
       source.onerror = () => {
-        if (opened.ever || source.readyState !== 2 || streams.get(url)?.source !== source) return;
+        if (source.readyState !== CLOSED || streams.get(url)?.source !== source) return;
         const ports = streams.get(url)!.ports;
         streams.delete(url);
         source.close();

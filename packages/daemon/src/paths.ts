@@ -103,6 +103,8 @@ export function homeRootProblem(root: string, home: string = openArtifactsHome()
 export const files = {
   ownerAccess: (): string => join(openArtifactsHome(), 'owner-access.json'),
   ownerPorts: (): string => join(openArtifactsHome(), 'owner-ports.json'),
+  /** The browsers that stay signed in over HTTPS, each by the hash of its ticket (`owner-devices.ts`). */
+  ownerDevices: (): string => join(openArtifactsHome(), 'owner-devices.json'),
   daemon: (): string => join(openArtifactsHome(), 'daemon.json'),
   lock: (): string => join(openArtifactsHome(), 'daemon.lock'),
   settings: (): string => join(openArtifactsHome(), 'settings.json'),

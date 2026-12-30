@@ -538,13 +538,27 @@ at a file that exists in this repository.
 ## Owner access and delegation
 
 - `packages/daemon/src/owner-access.ts` runs optional HTTPS listeners inside the local daemon. `open-artifacts
-  access enable|status|code|disable` uses the local token-protected `owner.access` command. Only status is available
+  access enable|status|code|devices|logout|disable` uses the local token-protected `owner.access` command. Only status is available
   to agent sessions. `owner-access.json` stores the explicit bind IP, browser name, port range and PEM paths.
   It restores on startup independently of loopback. Workspace-only daemons do not enable it.
-- Sessions and the latest one-use code live in memory. Code lifetime is five minutes, session lifetime twelve hours.
-  Disabling access destroys every connection. The host-only cookie spans ports, so use a dedicated name. The
-  listener checks Host, Origin and fetch metadata, limits the main port to browser routes and removes credentials
-  before forwarding. The CLI, MCP, Type API and Harness API stay on loopback.
+- The latest one-use code lives in memory for five minutes. `owner-devices.ts` keeps the sign-ins, by the SHA-256 of
+  the cookie's ticket. One for a visit lasts twelve hours, in memory. One the person keeps (`keep=1` on the sign-in
+  form) lasts until 30 days without use and is also in `owner-devices.json` (mode `600`). A use is written, and the
+  cookie sent again on the main port, at most once an hour. The end is a timer that looks again every twelve hours,
+  because Node's timers hold 24.8 days at most. A sign-out is written before it counts, so that a restart cannot bring
+  the browser back. A damaged file signs those browsers out and leaves the listener on.
+- Only the person on this computer gets `remote.devices` in `access.status` and may call `access.signout`: not a browser
+  signed in over HTTPS, nor an agent session. `access/changed` goes to the Library event streams only (`libraryEvent`),
+  not to adapters.
+- Disabling access destroys every connection and removes `owner-devices.json`. A page left open is refused its event stream (401) until the person signs
+  in again. `keptOpen` (`shell/src/lib/shared-events.ts`) keeps asking, up to 30 seconds apart. Once the stream is back
+  the Shell asks for its page's address, which opens the editor's port again. Each refusal also reaches every page of
+  the browser (`REFUSED`), and so does coming back to the front: over HTTPS the page then asks `access.status`
+  (`shell/src/lib/signed-in.ts`). On a 401 an artifact shows a line with **Sign in** (`signed-out.ts`,
+  `PageEndedNotice.tsx`) and the library page loads again, which is the sign-in page.
+- The host-only cookie spans ports, so use a dedicated name. The listener checks Host, Origin and fetch metadata,
+  limits the main port to browser routes and removes credentials before forwarding. The CLI, MCP, Type API and
+  Harness API stay on loopback.
 - Editors and frame content use separate HTTPS ports, assigned on demand. `owner-ports.json` reserves origins across
   restarts. The daemon dispatches authenticated editor requests by internal name with port `0`, through the same
   control-path filter as local named requests. The type server receives `ownerOrigins` on open. Its Shell allowlist
@@ -555,7 +569,7 @@ at a file that exists in this repository.
   daemon. `sharing` delegates artifact and folder shares. `full` also delegates CLI administration. Neither grants
   control of delegation, HTTPS access or browser-only consents. `access.status` reads the agent permission and
   browser connection state. `access.agent.set` changes only the agent permission. A same-origin POST to
-  `/_open-artifacts/sign-out` revokes one browser session and closes its streams. The CLI has `config get|set|unset agentAccess`.
+  `/_open-artifacts/sign-out` revokes the session of the browser that asks and closes its streams. The CLI has `config get|set|unset agentAccess`.
 - The prompt, portable skill, Harness skill, quickstart and tool definitions describe these grants. A delegated
   `Artifact share` with `lan` checks `modify`, requests one link (viewer by default) or stops sharing, and records the
   caller. Keep the agent header on delegated CLI requests. Cached text never replaces the check on the operation.

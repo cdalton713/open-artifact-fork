@@ -14,7 +14,7 @@ person; it defends against **web pages** and **other people's words**.
 | Boundary | Guarded by |
 | --- | --- |
 | an app calling the daemon | the token in `<home>/daemon.json` (mode `600`) and a loopback connection. `doctor` checks whether anyone else can read the token file |
-| a browser on another device | optional [owner access](../settings.md#open-your-library-over-https) with HTTPS, a single-use code and a browser session. This listener serves only the browser interface |
+| a browser on another device | optional [owner access](../settings.md#open-your-library-over-https) with HTTPS, a single-use code and a browser session, which the person can keep on a device until 30 days without use and end from this computer. This listener serves only the browser interface |
 | an artifact's page reading another's | a separate origin for each static artifact (`<id>.frame.localhost` locally, a distinct port over HTTPS) |
 | a page in your app speaking for it | declared origins, view tickets ([embedding](embedding.md)); a ticket your app asks for itself (`view.open`) is issued only for this daemon's own artifacts, and a view is taken back (`view.resume`) only by the harness it was issued to, with the ticket |
 | a collaborator's comment acting as the owner | `source.from` ([wake](wake.md#who-sent-it-sourcefrom)) |

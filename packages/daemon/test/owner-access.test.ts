@@ -18,9 +18,10 @@ import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { artifactIdOf } from '@openartifactsai/protocol';
+import { artifactIdOf, type LibraryAccessStatus, type RemoteDevice } from '@openartifactsai/protocol';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { OwnerAccess, type OwnerStatus } from '../src/owner-access.ts';
+import { deviceOf } from '../src/owner-devices.ts';
 import { selfSignedCert } from '../../../e2e/lib/self-signed-cert.mjs';
 
 const slidesBuilt = fs.existsSync(path.join(import.meta.dirname, '..', '..', '..', 'artifact-types', 'slides', 'scripts', 'cli.mjs'));
@@ -54,6 +55,25 @@ interface Ask {
   method?: string;
 }
 
+describe('the name of a signed-in browser', () => {
+  const webkit = 'AppleWebKit/605.1.15 (KHTML, like Gecko)';
+  const chrome = 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0';
+  const cases: Array<[agent: string | undefined, name: ReturnType<typeof deviceOf>]> = [
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 27_1 like Mac OS X) ${webkit} Version/27.1 Mobile/15E148 Safari/604.1`, { browser: 'Safari', system: 'iPhone' }],
+    [`Mozilla/5.0 (iPhone; CPU iPhone OS 27_1 like Mac OS X) ${webkit} CriOS/143.0.7499.38 Mobile/15E148 Safari/604.1`, { browser: 'Chrome', system: 'iPhone' }],
+    [`Mozilla/5.0 (iPad; CPU OS 27_1 like Mac OS X) ${webkit} FxiOS/148.0 Mobile/15E148 Safari/605.1.15`, { browser: 'Firefox', system: 'iPad' }],
+    [`Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${webkit} Version/27.1 Safari/605.1.15`, { browser: 'Safari', system: 'Mac' }],
+    [`Mozilla/5.0 (Linux; Android 10; K) ${chrome} Mobile Safari/537.36`, { browser: 'Chrome', system: 'Android' }],
+    [`Mozilla/5.0 (Linux; Android 16; SM-S931B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/29.0 Chrome/136.0.0.0 Mobile Safari/537.36`, { browser: 'Samsung Internet', system: 'Android' }],
+    [`Mozilla/5.0 (Windows NT 10.0; Win64; x64) ${chrome} Safari/537.36 Edg/143.0.0.0`, { browser: 'Edge', system: 'Windows' }],
+    [`Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) ${chrome} Safari/537.36`, { browser: 'Chrome', system: 'ChromeOS' }],
+    ['Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0', { browser: 'Firefox', system: 'Linux' }],
+    ['<b>curl</b>/8.9', {}],
+    [undefined, {}],
+  ];
+  for (const [agent, name] of cases) it(`${name.browser ?? 'nothing'} on ${name.system ?? 'nothing'}`, () => assert.deepEqual(deviceOf(agent), name));
+});
+
 describe('HTTPS owner library', () => {
   let daemon: Daemon;
   let origin: string;
@@ -84,10 +104,19 @@ describe('HTTPS owner library', () => {
       request.on('error', reject);
       request.end(body);
     });
-  const login = (code: string): Promise<Answer> => send(origin, { headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body: 'code=' + code });
+  const login = (code: string, { keep = false, ...headers }: { keep?: boolean; cookie?: string; 'user-agent'?: string } = {}): Promise<Answer> =>
+    send(origin, { headers: { origin, 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: 'code=' + code + (keep ? '&keep=1' : '') });
   const cookieOf = (signed: Answer): string => signed.headers['set-cookie']![0]!.split(';')[0]!;
-  /** Signs a browser in with a new code: its session's cookie. */
-  const signIn = async (): Promise<string> => cookieOf(await login((await cli('code')).loginCode!));
+  /** Signs a browser in with a new code: its session's cookie. `keep`: with "Stay signed in on this device" ticked. */
+  const signIn = async (as: Parameters<typeof login>[1] = {}): Promise<string> => cookieOf(await login((await cli('code')).loginCode!, as));
+  const devices = async (): Promise<RemoteDevice[]> => (await cli('devices')).devices!;
+  const devicesFile = (): string => path.join(TEST_HOME, 'owner-devices.json');
+  const restart = async (): Promise<void> => {
+    daemon.close();
+    await daemon.drained();
+    daemon = await start();
+  };
+  const artifacts = async (cookie: string): Promise<Answer> => send(api('artifacts'), { headers: { cookie } });
   const api = (route: string): string => origin + '/api/open-artifacts.' + route;
   const postAs = (cookie: string) => (route: string, body: unknown, extra: OutgoingHttpHeaders = {}) =>
     send(api(route), { headers: { cookie, origin, 'content-type': 'application/json', ...extra }, body: JSON.stringify(body) });
@@ -209,7 +238,8 @@ describe('HTTPS owner library', () => {
     const other = { cookie: await signIn() };
     const status = api('access.status');
     assert.deepEqual(JSON.parse((await send(status, { headers: first })).text), { agentAccess: 'protected', remote: { origin, signedIn: true } });
-    assert.deepEqual(await (await fetch(`${daemon.origin}/api/open-artifacts.access.status`)).json(), { agentAccess: 'protected', remote: { origin, signedIn: false } });
+    const here = (await (await fetch(`${daemon.origin}/api/open-artifacts.access.status`)).json()) as LibraryAccessStatus;
+    assert.deepEqual({ ...here.remote, devices: here.remote!.devices!.length > 1 }, { origin, signedIn: false, devices: true });
     const signOut = origin + '/_open-artifacts/sign-out';
     assert.equal((await send(signOut, { headers: first })).status, 403);
     assert.equal((await send(signOut, { headers: { ...first, origin: 'https://other.invalid' }, method: 'POST' })).status, 403);
@@ -233,6 +263,135 @@ describe('HTTPS owner library', () => {
     assert.equal((await send(api('artifacts'), { headers })).status, 200);
     clock += 12 * 60 * 60_000;
     assert.equal((await send(api('artifacts'), { headers })).status, 401);
+  });
+
+  // Issue #238, 2026-12-30: a phone had to be signed in again after 12 hours and after every restart, with a code from
+  // the computer it was away from.
+  it('a browser that chose to stay signed in does so over restarts, until 30 days without use', async (t) => {
+    assert.match((await send(origin)).text, /<input type=checkbox name=keep value=1>/, 'offered, and not ticked by itself');
+    const kept = await login((await cli('code')).loginCode!, { keep: true });
+    assert.match(kept.headers['set-cookie']![0]!, /HttpOnly; Secure; SameSite=Strict; Max-Age=2592000$/);
+    const cookie = cookieOf(kept);
+    const visit = await login((await cli('code')).loginCode!);
+    assert.match(visit.headers['set-cookie']![0]!, /Max-Age=43200$/);
+
+    await restart();
+    assert.equal((await artifacts(cookie)).status, 200, 'still signed in after a restart');
+    assert.equal((await artifacts(cookieOf(visit))).status, 401, 'one that did not choose it is not');
+
+    let clock = Date.now();
+    const day = 24 * 60 * 60_000;
+    t.mock.method(Date, 'now', () => clock);
+    clock += 29 * day;
+    const used = await artifacts(cookie);
+    assert.equal(used.status, 200);
+    assert.equal(cookieOf(used), cookie, 'the browser is told to keep the same cookie for another 30 days');
+    assert.match(used.headers['set-cookie']![0]!, /Max-Age=2592000$/);
+    assert.equal((await artifacts(cookie)).headers['set-cookie'], undefined, 'once an hour is enough');
+    // The use counts after a restart too.
+    clock += 29 * day;
+    await restart();
+    assert.equal((await artifacts(cookie)).status, 200, '30 days count from the last use');
+    clock += 30 * day;
+    assert.equal((await artifacts(cookie)).status, 401);
+    await restart();
+    assert.equal((await artifacts(cookie)).status, 401);
+    assert.deepEqual(await devices(), []);
+  });
+
+  it('keeps no secret of a remembered browser on disk, only what names it', async () => {
+    const cookie = await signIn({ keep: true, 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Mobile/15E148 Safari/604.1' });
+    const visit = await signIn({ 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0' });
+    const saved = fs.readFileSync(devicesFile(), 'utf8');
+    const ticket = cookie.split('=')[1]!;
+    assert.ok(!saved.includes(ticket) && !daemonLog().includes(ticket));
+    assert.equal(JSON.parse(saved).devices.length, 1, 'a sign-in for a visit is not written');
+    if (process.platform !== 'win32') assert.equal(fs.statSync(devicesFile()).mode & 0o777, 0o600);
+    // What is on disk signs nobody in.
+    assert.equal((await artifacts('__Host-oa-owner=' + JSON.parse(saved).devices[0].hash)).status, 401);
+
+    const listed = await devices();
+    assert.deepEqual(listed.map((d) => [d.browser, d.system, d.remembered]), [['Firefox', 'Linux', false], ['Safari', 'iPhone', true]]);
+    for (const d of listed) assert.ok(Date.now() - Date.parse(d.lastUsedAt) < 60_000 && Date.parse(d.signedInAt) <= Date.parse(d.lastUsedAt), JSON.stringify(d));
+    assert.ok(!JSON.stringify(listed).includes(ticket) && !JSON.stringify(listed).includes('hash'));
+    const shown = await access('devices');
+    assert.equal(shown.code, 0, shown.stderr);
+    assert.match(shown.stdout, new RegExp(`Safari on iPhone.*${listed[1]!.id}|${listed[1]!.id}.*Safari on iPhone`));
+
+    for (const { id } of listed) await cli('logout', id);
+    assert.equal((await artifacts(cookie)).status, 401);
+    assert.equal((await artifacts(visit)).status, 401);
+  });
+
+  it("signs one browser out from this computer, for good; not from the other browsers, nor by an agent", async () => {
+    const lost = await signIn({ keep: true });
+    const other = await signIn({ keep: true });
+    const [mine, theirs] = await devices();
+    const local = (extra: Record<string, string> = {}) => ({ origin: daemon.origin, 'content-type': 'application/json', ...extra });
+    const signOut = (headers: Record<string, string>, device: unknown) => fetch(`${daemon.origin}/api/open-artifacts.access.signout`, { method: 'POST', headers, body: JSON.stringify({ device }) });
+    const status = async (headers: Record<string, string> = {}) => (await (await fetch(`${daemon.origin}/api/open-artifacts.access.status`, { headers })).json()) as LibraryAccessStatus;
+
+    // The remembered browsers neither see each other nor sign each other out.
+    assert.equal((JSON.parse((await send(api('access.status'), { headers: { cookie: other } })).text) as LibraryAccessStatus).remote!.devices, undefined);
+    assert.equal((await postAs(other)('access.signout', { device: theirs!.id })).status, 404);
+    // An agent's session, and a page of another site.
+    const agent = { 'x-open-artifacts-agent': 'dsh session e2e-owner' };
+    assert.equal((await status(agent)).remote!.devices, undefined);
+    assert.equal((await signOut(local(agent), theirs!.id)).status, 403);
+    assert.equal((await signOut(local({ origin: 'https://elsewhere.invalid' }), theirs!.id)).status, 403);
+    for (const act of [{ action: 'devices' }, { action: 'logout', device: theirs!.id }]) {
+      const refused = await fetch(`${daemon.origin}/api/open-artifacts.owner.access`, { method: 'POST', headers: { ...agent, 'content-type': 'application/json', authorization: `Bearer ${daemon.token}` }, body: JSON.stringify(act) });
+      assert.equal(refused.status, 403, act.action);
+    }
+    assert.equal((await artifacts(lost)).status, 200, 'nobody was signed out by any of that');
+
+    // Settings on this computer lists both and signs the lost one out; what it had open closes.
+    const ids = (list: RemoteDevice[] = []) => list.map((d) => d.id).sort();
+    assert.deepEqual(ids((await status()).remote!.devices), ids([mine!, theirs!]));
+    const stream = await new Promise<IncomingMessage>((resolve, reject) => {
+      https.get(`https://127.0.0.1:${port}/api/open-artifacts.events`, { ca, headers: { cookie: lost, host: new URL(origin).host }, agent: false }, resolve).on('error', reject);
+    });
+    const closed = new Promise((resolve) => stream.once('close', resolve));
+    stream.on('error', () => undefined);
+    stream.resume();
+    assert.equal((await signOut(local(), theirs!.id)).status, 200);
+    await closed;
+    assert.equal((await artifacts(lost)).status, 401);
+    assert.equal((await artifacts(other)).status, 200);
+    const unknown = await access('logout', theirs!.id);
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.stderr, /access devices/);
+
+    await restart();
+    assert.equal((await artifacts(lost)).status, 401);
+    assert.equal((await artifacts(other)).status, 200);
+    // Its own Sign out ends it for good as well.
+    assert.equal((await send(origin + '/_open-artifacts/sign-out', { headers: { cookie: other, origin }, method: 'POST' })).status, 303);
+    await restart();
+    assert.equal((await artifacts(other)).status, 401);
+    assert.deepEqual(await devices(), []);
+  });
+
+  it('signing in again in the same browser takes the place of its last sign-in', async () => {
+    const first = await signIn({ keep: true });
+    const second = await signIn({ keep: true, cookie: first });
+    assert.notEqual(first, second);
+    assert.equal((await artifacts(first)).status, 401);
+    const [only, ...others] = await devices();
+    assert.deepEqual(others, []);
+    await cli('logout', only!.id);
+  });
+
+  it('a damaged list of remembered browsers signs them out and leaves remote access on', async () => {
+    const cookie = await signIn({ keep: true });
+    fs.writeFileSync(devicesFile(), '{');
+    await restart();
+    assert.equal((await cli('status')).enabled, true);
+    assert.equal((await artifacts(cookie)).status, 401);
+    const again = await signIn({ keep: true });
+    await restart();
+    assert.equal((await artifacts(again)).status, 200);
+    await cli('logout', (await devices())[0]!.id);
   });
 
   it('restores the address after restart without keeping codes or sessions', { timeout: 90_000 }, async () => {
@@ -279,9 +438,7 @@ describe('HTTPS owner library', () => {
     for (const at of before.filter((other) => other !== port)) assert.equal((await send(`https://library.test:${at}`)).status, 401, 'an editor’s port needs the sign-in too');
     assert.equal((await send(api('artifacts'), { headers: { cookie } })).status, 200);
 
-    daemon.close();
-    await daemon.drained();
-    daemon = await start();
+    await restart();
     const status = await cli('status');
     assert.equal(status.origin, origin);
     assert.deepEqual(status.listening, [port]);
@@ -299,7 +456,7 @@ describe('HTTPS owner library', () => {
 
   it('disabling closes every listener and leaves the local daemon working', async () => {
     const { listening } = await cli('status');
-    const cookie = await signIn();
+    const cookie = await signIn({ keep: true });
     const stream = await new Promise<IncomingMessage>((resolve, reject) => {
       const req = https.get(`https://127.0.0.1:${port}/api/open-artifacts.events`, { ca, headers: { cookie, host: new URL(origin).host }, agent: false }, resolve);
       req.on('error', reject);
@@ -312,6 +469,11 @@ describe('HTTPS owner library', () => {
     await closed;
     for (const at of listening!) await assert.rejects(send(`https://library.test:${at}`));
     assert.equal((await fetch(daemon.origin)).status, 200);
+    // Nobody stays signed in: not after it is turned on again either.
+    assert.equal(fs.existsSync(devicesFile()), false);
+    await cli('enable', '--host', '127.0.0.1', '--port', String(port), '--name', 'library.test', '--cert', cert, '--key', key);
+    assert.equal((await artifacts(cookie)).status, 401);
+    assert.deepEqual(await cli('disable'), { enabled: false });
   });
 
   it('cancels a pending enable when the daemon closes', async () => {
@@ -325,10 +487,8 @@ describe('HTTPS owner library', () => {
   });
 
   it('an invalid certificate or damaged origin map leaves only the local daemon running', async () => {
-    const restart = async (): Promise<string> => {
-      daemon.close();
-      await daemon.drained();
-      daemon = await start();
+    const broken = async (): Promise<string> => {
+      await restart();
       assert.equal((await fetch(daemon.origin)).status, 200);
       const status = await cli('status');
       assert.equal(status.enabled, false);
@@ -337,14 +497,14 @@ describe('HTTPS owner library', () => {
     };
     await cli('enable', '--host', '127.0.0.1', '--name', 'library.test', '--port', String(port), '--cert', cert, '--key', key);
     fs.writeFileSync(path.join(TEST_HOME, 'owner-ports.json'), '{"7":"bad"}');
-    assert.match(await restart(), /Invalid owner port assignment/);
+    assert.match(await broken(), /Invalid owner port assignment/);
     fs.unlinkSync(cert);
-    assert.match(await restart(), /Cannot read --cert .*ENOENT/);
+    assert.match(await broken(), /Cannot read --cert .*ENOENT/);
     // Settings says why remote access is off, on this computer.
     const status = await (await fetch(`${daemon.origin}/api/open-artifacts.access.status`)).json();
     assert.deepEqual(status.remote, { origin: null, signedIn: false, problem: (await cli('status')).problem });
     fs.writeFileSync(path.join(TEST_HOME, 'owner-access.json'), '{');
-    assert.match(await restart(), /--host|settings|JSON/i);
+    assert.match(await broken(), /--host|settings|JSON/i);
     assert.deepEqual(await cli('disable'), { enabled: false });
     assert.equal(fs.existsSync(path.join(TEST_HOME, 'owner-access.json')), false);
   });

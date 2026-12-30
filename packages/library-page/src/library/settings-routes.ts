@@ -8,6 +8,8 @@
 export const SETTINGS_ROUTES = Object.freeze({
   'access.status': 'GET',
   'access.agent.set': 'POST',
+  // Signs one browser out that came in over HTTPS: the person's, on this computer.
+  'access.signout': 'POST',
   'models.list': 'GET',
   'models.catalog': 'GET',
   'models.set': 'POST',

@@ -91,12 +91,13 @@ export async function libraryCall<T>(fetcher: typeof fetch, name: string, init?:
 /**
  * The page's routes, over the daemon's Library API (same-origin writes need no token). `app`: the app that frames the
  * page now; the list is the artifacts its hello asks for, and its harness's sessions are the ones the page can open.
- * `stream`: where its events come from (the stream the daemon's pages share, by default; tests pass fakes).
+ * `stream`: where its events come from (the stream the daemon's pages share, by default; tests pass fakes), and what to
+ * do when it is refused.
  */
 export function daemonApi(
   fetcher: typeof fetch = (...args) => fetch(...args),
   app: () => Pick<LibraryHostApp, 'harness' | 'library'> | null = () => null,
-  stream: Pick<LibraryStreamOptions, 'shared' | 'EventSource'> = {},
+  stream: Pick<LibraryStreamOptions, 'shared' | 'EventSource' | 'onRefused'> = {},
 ): PageApi {
   const get = <T>(name: string, query?: Record<string, string>) => libraryCall<T>(fetcher, name, query ? { query } : undefined);
   const post = <T>(name: string, body: unknown) => libraryCall<T>(fetcher, name, { body });

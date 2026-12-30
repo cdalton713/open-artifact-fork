@@ -637,6 +637,8 @@ export type LibraryEvent =
   | { type: typeof REPLICA_EVENT; id: string; status: ReplicaStatus }
   /** Signing in to the share service or out of it changed what `webshare.account` answers. */
   | { type: 'webshare/account' }
+  /** A browser signed in over HTTPS or was signed out: read `access.status` again. */
+  | { type: 'access/changed' }
   /** `grant/ask`, `grant/answered`, `sample/used`: a page's use of a model (sample.ts). */
   | SampleLibraryEvent
   /** A media call ended. The artifact's Shell reads its usage summary again. */
@@ -976,9 +978,24 @@ export interface LibraryAccessStatus {
   agentAccess: AgentAccess;
   /**
    * HTTPS access to this library (`open-artifacts access`): its address while on, whether this browser came through
-   * it, and, while off, why the saved listener could not start again.
+   * it, and, while off, why the saved listener could not start again. `devices`: the browsers signed in through it, only
+   * for the person on this computer (not for one of those browsers, nor inside an agent's session).
    */
-  remote?: { origin: string | null; signedIn: boolean; problem?: string };
+  remote?: { origin: string | null; signedIn: boolean; problem?: string; devices?: RemoteDevice[] };
+}
+
+/** A browser signed in to the library over HTTPS. */
+export interface RemoteDevice {
+  /** Names it in `open-artifacts access logout <id>` and {@link LIBRARY_ROUTES.accessSignOut}. It opens nothing. */
+  id: string;
+  /** What it says it is, as product names (`Safari`, `iPhone`). Safari on an iPad says it is a Mac. */
+  browser?: string;
+  system?: string;
+  /** The person chose to stay signed in: until 30 days without use, over restarts. Otherwise up to 12 hours, and no restart. */
+  remembered: boolean;
+  /** ISO times. */
+  signedInAt: string;
+  lastUsedAt: string;
 }
 
 /** Library API route names (after `/api/open-artifacts.`). */
@@ -1002,6 +1019,12 @@ export const LIBRARY_ROUTES = {
   /** The settings view reads {@link LibraryAccessStatus} and can only change agentAccess. */
   accessStatus: 'access.status',
   setAgentAccess: 'access.agent.set',
+  /**
+   * `POST { device }`: signs one browser out of this library ({@link RemoteDevice}), as `open-artifacts access logout`
+   * does. The person's, on this computer: refused from another origin and inside an agent's session, and not served to
+   * the browsers signed in over HTTPS (each signs itself out at {@link OWNER_SIGN_OUT_PATH}).
+   */
+  accessSignOut: 'access.signout',
   events: 'events',
   share: 'artifact.share',
   /** `GET`/`HEAD ?id=`: the artifact's folder as a .zip (the type server's `/__open-artifacts/archive`). */

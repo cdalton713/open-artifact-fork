@@ -192,6 +192,8 @@ export interface ShellState {
    * not saved (`moved-page.ts`): the person says when to open it again. `upgraded`: the service has another version now.
    */
   pageMoved: { upgraded: boolean } | null;
+  /** This browser's sign-in to the library over HTTPS ended: nothing saves until the person signs in again. */
+  signedOut: boolean;
   /** The artifact as the library has it (owner status, pinned, size). */
   artifact: ArtifactDetail | null;
   /** What the page reports (chrome protocol). */
@@ -360,6 +362,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   pageReady: false,
   pageEnded: false,
   pageMoved: null,
+  signedOut: false,
   artifact: null,
   report: {},
   rememberedChrome: {},
@@ -406,6 +409,7 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
       pageReady: !boot?.pending && (!boot?.page || !!boot.empty || !!boot.problem),
       pageEnded: false,
       pageMoved: null,
+      signedOut: false,
       // Another artifact's targets, forms and sends are not this one's.
       ...(state.boot && state.boot.id !== boot?.id && { send: EMPTY_SEND, titleEdit: null, copy: EMPTY_COPY }),
       report: {}, rememberedChrome: boot && (boot.pending || (boot.page && !boot.empty && !boot.problem)) ? restoreSlots(boot.id) : {},

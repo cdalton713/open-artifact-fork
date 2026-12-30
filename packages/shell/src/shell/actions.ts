@@ -46,6 +46,7 @@ import { expectRemoval } from './broker.ts';
 import { filesChanged, openedAsView, openExternal, renameInPage, toHost } from './bridge.ts';
 import { hostPickThumbnail, hostRename } from './details-host.ts';
 import { lookForPage } from './moved-page.ts';
+import { checkSignedIn } from './signed-out.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { HOME_SCREEN_ATTRIBUTE, homeScreenInvitation, homeScreenStart } from './home-screen.ts';
 import { previewPlace, sharedPlace } from './place.ts';
@@ -1389,10 +1390,13 @@ export function startEvents(): () => void {
   const refreshSite = (): void => {
     if (useShell.getState().boot?.cloud) void refreshArtifact();
   };
+  // When the stream is refused, and when the page comes to the front: a phone may keep the tab that holds the stream asleep.
+  const signedIn = (): void => void checkSignedIn(() => void checkPageAddress());
   const visible = (): void => {
     if (document.hidden) return;
     refreshSite();
     void copyInFront();
+    signedIn();
   };
   document.addEventListener('visibilitychange', visible);
   window.addEventListener('online', refreshSite);
@@ -1477,7 +1481,9 @@ export function startEvents(): () => void {
         break;
     }
   }, {
+    onRefused: signedIn,
     onOpen: () => {
+      if (useShell.getState().signedOut) useShell.setState({ signedOut: false });
       refreshSite();
       // What it said while the stream was away.
       if (useShell.getState().copy.status) void readCopy();
