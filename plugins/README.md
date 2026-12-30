@@ -736,7 +736,9 @@ told it may write the Open Artifacts folder. The whole of it, with what was meas
   the computer's runtime with the same arguments (for the hooks too; a hook never downloads one), and the server is
   started with `--no-workspace` (below).
   The `--harness` it names wins over the session variables of other agent apps (`CLAUDECODE`, `CODEX_THREAD_ID`), which
-  an app started from inside another agent's session inherits.
+  an app started from inside another agent's session inherits. With `--harness codex` the tools come with shorter texts,
+  which Codex shows its agent whole; the actions and arguments are the same. The instructions begin with a short text
+  that is whole where Codex cuts them.
 - With MCP Apps, [Claude Desktop](claude-code/README.md#claude-desktop) (chat and Claude Code sessions), [Codex Desktop](codex/README.md#the-card-in-the-conversation)
   and the [GitHub Copilot desktop app](copilot/README.md#github-copilot-desktop-app) share a read-only preview card.
   [OpenCode Desktop](opencode/README.md#optional-preview-cards-in-opencode-desktop) adds it alongside the native

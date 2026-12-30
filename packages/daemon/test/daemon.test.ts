@@ -88,6 +88,65 @@ test('MCP: tools/list needs the token and lists the tools', async () => {
   assert.ok(!names.includes('ShowArtifact'), 'ShowArtifact is only for clients that show MCP Apps');
 });
 
+/**
+ * What Codex (0.147 and later) keeps of an MCP tool of a plugin: it adds a sentence that names the plugin to the
+ * description and cuts the result at 1,000 bytes; it drops the text of every argument when the schema, with an empty
+ * `properties` written into every object that has none, is over 5,000 bytes, and the arguments themselves when the whole
+ * declaration is over 8,000.
+ */
+test('MCP: the tools fit what Codex gives its model, with the text of every argument', async () => {
+  type Listed = { name: string; description: string; inputSchema: { properties: Record<string, { description?: string }> } };
+  const list = async (harness: string): Promise<Listed[]> => {
+    const response = await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'X-Open-Artifacts-Harness': harness });
+    return ((await response.json()) as { result: { tools: Listed[] } }).result.tools;
+  };
+  const bytes = (value: unknown): number => Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value));
+  const tools = await list('codex');
+  assert.deepEqual(tools.map((tool) => tool.name), ['Artifact', 'ArtifactData', 'ArtifactComments']);
+  for (const { name, description, inputSchema } of tools) {
+    const said = `${description} This tool is part of plugin \`Open Artifacts\`.`;
+    assert.ok(bytes(said) <= 1_000, `${name}: the description is ${bytes(said)} bytes, Codex keeps 1000`);
+    assert.ok(bytes(inputSchema) + bytes('"properties":{},') * (JSON.stringify(inputSchema).split('"additionalProperties"').length - 1) <= 5_000, `${name}: the arguments are ${bytes(inputSchema)} bytes, over 5000 Codex drops their texts`);
+    assert.ok(bytes({ type: 'function', name, description: said, strict: false, parameters: inputSchema }) <= 8_000, `${name}: over 8000 bytes Codex drops the arguments`);
+  }
+  // The same arguments as everyone's, each with a text; other apps get the whole texts.
+  const whole = await list('claude-code');
+  for (const [i, tool] of tools.entries()) {
+    assert.deepEqual(Object.keys(tool.inputSchema.properties), Object.keys(whole[i]!.inputSchema.properties), tool.name);
+    for (const [field, property] of Object.entries(whole[i]!.inputSchema.properties)) {
+      assert.equal(!!tool.inputSchema.properties[field]!.description, !!property.description, `${tool.name}.${field}`);
+    }
+  }
+  assert.deepEqual(whole, await list('some-other-app'));
+  assert.ok(bytes(whole[0]!.description) > 3_000);
+});
+
+test('MCP: what Codex keeps of the instructions is whole by itself, and the whole text follows', async () => {
+  const given = async (harness: string, capabilities: Record<string, unknown> = {}): Promise<string> => {
+    const params = { protocolVersion: '2025-06-18', capabilities, clientInfo: { name: 'codex-mcp-client', version: '1' } };
+    const response = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params }, { 'X-Open-Artifacts-Harness': harness });
+    return ((await response.json()) as { result: { instructions: string } }).result.instructions;
+  };
+  const apps = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
+  const whole = await given('claude-code');
+  assert.ok(whole.startsWith('<open_artifacts>'));
+  for (const capabilities of [{}, apps]) {
+    const text = await given('codex', capabilities);
+    // A plugin's instructions reach the model as the first 1,000 bytes of the description of its tools' namespace.
+    const kept = Buffer.from(text).subarray(0, 1_000).toString();
+    assert.match(kept, /quickstart/, 'how to begin');
+    assert.match(kept, /ArtifactComments/, 'comments');
+    assert.match(kept, /view_url/, 'what to give the person');
+    assert.match(kept, /agentAccess: protected/, 'the permission now');
+    for (const type of daemon.types.list(workspace).filter((t) => t.enabled && t.runnable && t.scope === 'builtin')) {
+      assert.match(kept, new RegExp(`[ ,]${type.id}[,.]`), `the type ${type.id}`);
+    }
+    assert.match(kept.trimEnd(), /\.$/, 'ends with a sentence');
+    // A server written in config.toml is not cut: nothing is missing there.
+    assert.ok(text.slice(kept.length).includes(whole.slice(0, whole.indexOf('<boundaries>'))), 'the whole text follows');
+  }
+});
+
 test('MCP Apps: the view asks for the network permission its frame needs', () => {
   for (const origin of ['http://127.0.0.1:4800', 'http://127.1.2.3:80', 'http://localhost:4800', 'http://a.frame.localhost:4800', 'http://[::1]:4800']) {
     assert.equal(networkPermission(origin), 'loopbackNetwork', origin);

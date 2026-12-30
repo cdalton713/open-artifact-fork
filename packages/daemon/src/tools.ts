@@ -32,6 +32,8 @@ import {
   SHELL_PARAMS,
   actionKindOf,
   agentPrompt,
+  instructionsShortFirst,
+  shortToolDefinitions,
   toolDefinitions,
   sharingOf,
   quickstartSteps,
@@ -866,6 +868,9 @@ export function inFolder(root: string, folder: string): boolean {
   return full === top || full.startsWith(top.endsWith(sep) ? top : top + sep);
 }
 
+/** The harnesses whose app cuts long tool texts and instructions before its model sees them (`short-tools.ts` says how). */
+const SHORT_TOOL_TEXTS: ReadonlySet<string> = new Set(['codex']);
+
 /** The tools. */
 export class Tools {
   private readonly o: ToolsOptions;
@@ -877,8 +882,9 @@ export class Tools {
   /**
    * The tool definitions (MCP `tools/list`, `tools.list`). Each lists the actions that leave this computer for a
    * remote type (`remoteActions`). `openWorldHint` also covers permission to publish or share on the network.
+   * Given the harness, with short texts for one that cuts long ones ({@link SHORT_TOOL_TEXTS}).
    */
-  definitions(workspace?: string | null): ToolDefinition[] {
+  definitions(workspace?: string | null, harness?: string | null): ToolDefinition[] {
     let any = false;
     let actions = false;
     let builtins: string[] | undefined;
@@ -903,12 +909,14 @@ export class Tools {
     const canPublish = !!this.o.link && Object.values(sharingOf(settings).sites).some((site) => site.agentMayPublish);
     const networkSharing = !!this.o.networkSharing && agentMay('share-start', null, settings);
     const send = !!this.o.send?.hasTargets((target) => agentMaySend(target, settings));
-    return toolDefinitions({ any: any || canPublish, actions, media, send, networkSharing }, builtins);
+    const definitions = toolDefinitions({ any: any || canPublish, actions, media, send, networkSharing }, builtins);
+    return harness && SHORT_TOOL_TEXTS.has(harness) ? shortToolDefinitions(definitions, builtins) : definitions;
   }
 
   /**
    * The always-on prompt (MCP instructions, `/api/open-artifacts.tools`): {@link agentPrompt} with this workspace's types.
-   * Given the harness, its tool names, and no offers when its `policy.offer` is `asked`.
+   * Given the harness, its tool names, no offers when its `policy.offer` is `asked`, and a short text first for one that
+   * cuts long ones ({@link SHORT_TOOL_TEXTS}).
    */
   instructions(workspace?: string | null, harness?: string | null): string {
     const { agentAccess, offers: saved } = this.o.settings();
@@ -921,7 +929,8 @@ export class Tools {
     const profile = harnessProfile(harness);
     const base = agentPrompt({ types, agentAccess, toolNames: profile.toolNames, offer: profile.policy?.offer !== 'asked', builtins, cards: showsCards(harness) });
     const rules = String(profile.rules ?? '').trim();
-    return rules ? `The rules of ${profile.title || harness}, the app you work in. They win over everything else here:\n\n${rules}\n\n${base}` : base;
+    const text = rules ? `The rules of ${profile.title || harness}, the app you work in. They win over everything else here:\n\n${rules}\n\n${base}` : base;
+    return SHORT_TOOL_TEXTS.has(harness) ? instructionsShortFirst(text, { types, agentAccess }) : text;
   }
 
   /** The installed types and the ones the person lets agents offer: what `skill.get` and `commands.list` list. */

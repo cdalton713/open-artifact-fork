@@ -31,6 +31,8 @@
 | `ArtifactComments` | `read`、`reply`、`resolve`、`reopen`、`wait` | 读取评论线程、以 Agent 身份回复、标记已解决/重新打开，或阻塞等待页面发来的评论。 |
 | `ShowArtifact` | `{url?}` | 仅在声明支持 MCP Apps（`io.modelcontextprotocol/ui`）的应用中可用。传入作品的 `url` 在对话里展示作品，省略 `url` 则展示 Open Artifacts 作品库。 |
 
+在 Codex 里，这几个工具的说明写得更短，因为 Codex 会截掉过长的说明。动作和参数与其他应用相同，其余的内容见技能和 `quickstart` 返回的步骤。出于同样的原因，它收到的使用说明以一段短文字开头，写明主要规则和已安装的类型。
+
 [VS Code 本地聊天](../plugins/copilot/README.md#vs-code-local-chat)、[Grok Build 经典 IDE](../plugins/cursor/README.md#grok-build-3354) 和 Antigravity 可在卡片中嵌入实时页面。Grok Build 3.35.4 的 Agents Window 只显示工具调用，请提供 `view_url` 链接。Antigravity 左侧边栏和侧边面板 `+` 菜单打开的作品库与 DSH 和 Desktop 相同。
 点类型卡片可以新建作品，点作品卡片可以在原处打开作品。点首页图标回到作品库，标题菜单里有 **Open in browser**（在浏览器打开）。
 如果宿主拦截了嵌入的页面，而又允许卡片调用工具，卡片会改为显示作品各页的图片，并提供 **Open in browser** 按钮；否则提供这个按钮和可复制的地址。

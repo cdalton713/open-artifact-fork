@@ -671,6 +671,18 @@ when its controller is released, another replaces it or the page reloads.
     `promptLine`, and an update that changes it `changes.promptLine` (`previewPromptLine`).
   - `ArtifactData`: `get`, `list`, `query`, `set`, `update`, `delete`, `str_replace`, `batch`.
   - `ArtifactComments`: `read`, `reply`, `resolve`, `reopen`, `wait`. The daemon and remote MCP resolve a thread ID against the full list before checking its delivery state or previous reply. Writes use the resulting full ID. `reply`, `resolve` and `reopen` write only in a thread that was sent to the agent (it has `agent`) or, with `asked_in: "chat"`, in one the person asked about in the conversation; else they answer `NOT_SENT_NOTE`. The rule is `mayAnswerThread` in `packages/protocol/src/comment-threads.ts`, for both. Nothing can check `asked_in`: it keeps an agent out of threads between people unless it was asked, and is not a permission.
+  - Codex gets the three tools with short texts. For a plugin's tool it gives its model the first 1,000 bytes of the
+    description, a sentence with the plugin's name included, drops the text of every argument when the schema is over
+    5,000 bytes, and drops the arguments too when the whole declaration is over 8,000 (Codex 0.147 to 0.181).
+    The 5,000 holds for every MCP server, one written in `config.toml` included.
+    `Tools.definitions` hands a harness of `SHORT_TOOL_TEXTS` the texts of `packages/protocol/src/short-tools.ts`; names,
+    arguments and `enum`s are the same for every app. An argument added to `Artifact` needs a short text there, or
+    `short-tools.test.ts` fails; `daemon.test.ts` checks what `/mcp` answers `--harness codex` against the three limits.
+  - Codex also cuts a plugin's MCP `instructions` at 1,000 bytes (they become the description of the tools' namespace);
+    those of a server written in `config.toml` stay whole. The daemon cannot tell the two apart, so
+    `Tools.instructions` puts `shortInstructions` (at most 950 bytes: the main rules, `agentAccess`, the ids of the
+    installed types) first, fills it with spaces up to the cut, and lets the whole prompt follow
+    (`instructionsShortFirst`). A rule the agent needs before its first call belongs in the short text too.
   - Only MCP clients declaring the `io.modelcontextprotocol/ui` extension get `ShowArtifact`.
     If the extension lists `mimeTypes` it must include `text/html;profile=mcp-app`. In `packages/daemon/src/mcp-app.ts`,
     `clientAppMode` selects a read-only preview for `clientInfo.name` equal to `codex-mcp-client` (Codex Desktop),

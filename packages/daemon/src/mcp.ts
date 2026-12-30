@@ -125,7 +125,7 @@ function resolveCaller(
 
 /** What {@link handleMcp} needs from the tools. */
 export interface McpTools {
-  definitions(workspace?: string | null): ToolDefinition[];
+  definitions(workspace?: string | null, harness?: string | null): ToolDefinition[];
   instructions(workspace?: string | null, harness?: string | null): string;
   /** `options.feedback: false`: feedback from pages stays out of the result (the client takes it as events). */
   call(name: string, args: Record<string, unknown>, caller: SessionRef, options?: { feedback?: boolean }): Promise<ToolCallResult>;
@@ -221,7 +221,7 @@ export async function handleMcp(
       return apps ? `${instructions}\n\n${preview ? PREVIEW_NOTE : MCP_APP_NOTE}`.trim() : instructions;
     },
     tools: (apps) => {
-      const definitions = tools.definitions(caller.workspace);
+      const definitions = tools.definitions(caller.workspace, caller.harness);
       if (!apps) return definitions;
       // The live view shows a preview too, when its host keeps the page out.
       return [...definitions, preview ? PREVIEW_SHOW : SHOW_TOOL, PREVIEW_TOOL];
