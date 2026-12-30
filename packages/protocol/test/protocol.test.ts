@@ -14,6 +14,7 @@ import {
   TOOL_DEFINITIONS,
   TOOL_DESCRIPTIONS,
   agentPrompt,
+  onDemandPrompt,
   sessionPrompt,
   artifactIdOf,
   artifactUrl,
@@ -262,6 +263,17 @@ test('agentPrompt: without the new fields, types are listed as before', () => {
 });
 
 // An agent without the artifact tools was still told to use them (#234).
+test('onDemandPrompt: what Open Artifacts is, the tool to call first, and where output goes', () => {
+  const text = onDemandPrompt(AGENT_PROMPT, 'open_artifacts');
+  assert.match(text, /^<open_artifacts>\nOpen Artifacts lets you make artifacts: [^\n]* call open_artifacts: it adds/);
+  const where = /<where_output_goes>[\s\S]*<\/where_output_goes>/.exec(AGENT_PROMPT)![0];
+  assert.ok(text.endsWith(`\n\n${where}\n</open_artifacts>`));
+  assert.doesNotMatch(text, /You make and change them with|making_artifacts|<comments>|<boundaries>/);
+  assert.ok(text.length < 2600, `${text.length} characters`);
+  // From a daemon that says it another way: this build's words.
+  assert.equal(onDemandPrompt('<open_artifacts>\nSomething else.\n</open_artifacts>', 'open_artifacts'), text);
+});
+
 test('sessionPrompt: a session is told only of the tools it has', () => {
   const only = (...tools: string[]) => (name: string) => tools.includes(name);
   const types = [{ id: 'slides', title: 'Slides', when: 'The person wants a deck.', offer: 'when they plan a talk.' }];

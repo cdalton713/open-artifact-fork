@@ -386,3 +386,25 @@ export function sessionPrompt(prompt: string, has: (tool: ToolName) => boolean):
   const narrowed = narrow(prompt);
   return TOOL_NAMES.some((name) => !tools.includes(name) && new RegExp(`\\b${name}\\b`).test(narrowed)) ? narrow(AGENT_PROMPT) : narrowed;
 }
+
+const WHAT_IT_IS = /<open_artifacts>\n([^\n]*?) You make and change them with [^\n]*/;
+const WHERE_IT_GOES = /<where_output_goes>[\s\S]*?<\/where_output_goes>/;
+
+/**
+ * The short text of a session that starts without the tools, in an app that adds them, and {@link sessionPrompt} with
+ * them, once the session needs them: what Open Artifacts is, the tool that brings the rest (`entry`, its name), and
+ * where output goes, which an agent decides before it calls anything. `prompt` is the always-on prompt.
+ */
+export function onDemandPrompt(prompt: string, entry: string): string {
+  const what = WHAT_IT_IS.exec(prompt)?.[1];
+  const where = WHERE_IT_GOES.exec(prompt)?.[0];
+  // A daemon that words it another way: the text this build has.
+  if (!what || !where) return onDemandPrompt(AGENT_PROMPT, entry);
+  return [
+    '<open_artifacts>',
+    `${what} Before you make, change, open or read one, or act on a comment on one, call ${entry}: it adds the tools for that, and their instructions, to this session.`,
+    '',
+    where,
+    '</open_artifacts>',
+  ].join('\n');
+}

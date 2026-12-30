@@ -1,0 +1,152 @@
+/**
+ * `loading: on-demand`: a session starts with a short text and one small tool, and gets the artifact tools with their
+ * instructions when it first needs them, so a session that makes no artifact does not carry them.
+ *
+ * DSH takes an agent's messages out of its inbox (`agent/inbox/claimed`) right before it reads the agent's tools and
+ * system prompt for the step. Both decisions are made there, so what a message needs is in the same request:
+ *
+ * - An agent's first message: the tools are held back (`tools.restrict` on the agent's own scope) unless the message
+ *   needs them or the session had them before. By then the app's own tool filter is on: an agent that has no `Artifact`
+ *   tool is left as it is, with nothing to offer it.
+ * - Any later message that needs them gives them back: a comment or a request from a page, `/open-artifacts`, or the
+ *   address of an artifact or a type. So does the agent itself, with {@link ENTRY_TOOL}.
+ *
+ * Given back, they stay: taking them away again would change the request's start, which the model has cached, and leave
+ * it with a history of tools it does not have. A session that is resumed or forked keeps them for the same reason.
+ */
+import { WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
+import type { DshAgent, DshInboxMessage, DshSession, DshToolDefinition, DshTools } from './dsh.ts';
+import { SKILL_NAME } from './skill.ts';
+
+/** The tool a session has instead of the others until it needs them. */
+export const ENTRY_TOOL = 'open_artifacts';
+
+/** What the plugin tells {@link OnDemand}. */
+export interface OnDemandHost {
+  /** The names of the tools registered now. */
+  tools(): readonly string[];
+  /** Whether the agent can use the tool now (true where this DSH does not say). */
+  has(agent: object, tool: string): boolean;
+  warn(message: string): void;
+}
+
+/** `/open-artifacts` as a word, or an address of ours (`open-artifacts://artifact/…`, `open-artifacts://type/…`). */
+const ASKS = new RegExp(`(?:^|\\s)/${SKILL_NAME}(?![\\w-])|\\b${SKILL_NAME}://`);
+
+/** Whether a message cannot be answered without the tools. */
+export function needsTools(message: DshInboxMessage | undefined): boolean {
+  if (message?.source?.kind === WAKE_SOURCE_KIND) return true;
+  return (message?.content ?? []).some((part) => typeof part?.text === 'string' && ASKS.test(part.text));
+}
+
+/** What the session's last request carried: its tools by name, and whether its system prompt had the instructions. */
+function carried(session: DshSession | undefined): { tools: readonly string[]; instructions: boolean } {
+  const tools = (session?.requestHeader?.()?.tools ?? []).map((tool) => tool.name);
+  // Where the model calls tools from programs, its requests name the program tool alone: the instructions tell.
+  const instructions = (session?.deriveMessages?.() ?? []).some(
+    (message) => message.role === 'system' && (message.content ?? []).some((part) => typeof part?.text === 'string' && part.text.includes('<making_artifacts>')),
+  );
+  return { tools, instructions };
+}
+
+export class OnDemand {
+  private readonly host: OnDemandHost;
+  /** Agents made while the plugin was on that have not had their first message. */
+  private readonly fresh = new WeakSet<object>();
+  /** The agents whose tools are held back, with what gives them back. */
+  private readonly held = new Map<object, { tools: DshTools; restrictions: Array<() => void> }>();
+  /** What removes the entry tool from the agents that got it. */
+  private readonly entries = new Map<object, () => void>();
+
+  constructor(host: OnDemandHost) {
+    this.host = host;
+  }
+
+  /** `agent/created`. An agent from before the plugin was on never comes here, and keeps its tools. */
+  created(agent: object | undefined): void {
+    if (agent) this.fresh.add(agent);
+  }
+
+  /** `agent/inbox/claimed`: the agent reads `message` in the step DSH is about to put together. */
+  claimed(agent: DshAgent | undefined, message: DshInboxMessage | undefined): void {
+    if (!agent) return;
+    const needs = needsTools(message);
+    if (!this.fresh.delete(agent)) {
+      if (needs) this.release(agent);
+      return;
+    }
+    try {
+      if (!this.host.has(agent, 'Artifact')) return;
+      const before = carried(agent.session);
+      const had = before.instructions || this.host.tools().some((name) => before.tools.includes(name));
+      const holds = !had && !needs;
+      if (holds) this.hold(agent);
+      // Also where its last request had it: the request's start, which the model has cached, stays as it was.
+      if (holds || before.tools.includes(ENTRY_TOOL)) this.offer(agent);
+    } catch (error) {
+      // Without a way to hold them back, the session has them from the start.
+      this.release(agent);
+      this.host.warn(`the artifact tools are there from the start: ${(error as Error).message}`);
+    }
+  }
+
+  /** `agent/disposed`: DSH takes down what was on the agent's scope. */
+  disposed(agent: object | undefined): void {
+    if (!agent) return;
+    this.held.delete(agent);
+    this.entries.delete(agent);
+  }
+
+  /** Whether the agent's tools are held back now. */
+  holds(agent: object | undefined): boolean {
+    return agent !== undefined && this.held.has(agent);
+  }
+
+  /** Gives the agent its tools, for good. */
+  release(agent: object): void {
+    const held = this.held.get(agent);
+    this.held.delete(agent);
+    for (const lift of held?.restrictions ?? []) lift();
+  }
+
+  /** A tool the daemon added after sessions began: held back from the same ones. */
+  added(name: string): void {
+    for (const { tools, restrictions } of this.held.values()) restrictions.push(tools.restrict!({ deny: [name] }));
+  }
+
+  /** The plugin goes off: every agent as it was. */
+  close(): void {
+    for (const agent of [...this.held.keys()]) this.release(agent);
+    for (const remove of this.entries.values()) remove();
+    this.entries.clear();
+  }
+
+  private hold(agent: DshAgent): void {
+    const tools = agent.ctx!.tools!;
+    if (typeof tools.restrict !== 'function') throw new Error('this DSH cannot hold a tool back from one agent');
+    this.held.set(agent, { tools, restrictions: [tools.restrict({ deny: [...this.host.tools()] })] });
+  }
+
+  /** Registers the entry tool for this agent alone. */
+  private offer(agent: DshAgent): void {
+    if (this.entries.has(agent)) return;
+    const remove = agent.ctx?.tools?.register(this.entryTool());
+    this.entries.set(agent, typeof remove === 'function' ? (remove as () => void) : () => undefined);
+  }
+
+  private entryTool(): DshToolDefinition {
+    return {
+      name: ENTRY_TOOL,
+      description: 'Adds the Open Artifacts tools and their instructions to this session. Call it once, before anything else you do with an artifact.',
+      parameters: { type: 'object', properties: {} },
+      output: { schema: {}, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+      execute: async (_args, exec) => {
+        const agent = exec?.agent;
+        if (agent) this.release(agent);
+        const names = this.host.tools().filter((name) => !agent || this.host.has(agent, name));
+        if (!names.length) return 'This session may not use the Open Artifacts tools.';
+        return `This session has the Open Artifacts tools now (${names.join(', ')}), and their instructions. Go on with the request.`;
+      },
+    };
+  }
+}

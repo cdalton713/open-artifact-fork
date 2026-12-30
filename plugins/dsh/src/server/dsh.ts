@@ -55,12 +55,28 @@ export interface DshUserMessage {
   readonly source: Readonly<Record<string, unknown>> & { kind: string; form: 'notice'; summary: string };
 }
 
+/** What the plugin reads of a session's history. */
+export interface DshSession {
+  /** What the session's last request carried beside its messages; undefined before the first. */
+  requestHeader?(): { tools?: readonly { name: string }[] } | undefined;
+  /** The messages the next request starts with, the system prompt's among them. */
+  deriveMessages?(): readonly { role: string; content?: readonly { text?: unknown }[] }[];
+}
+
+/** A message in an agent's inbox: the person's, or one of ours ({@link DshUserMessage}). */
+export interface DshInboxMessage {
+  content?: readonly { type?: string; text?: unknown }[];
+  source?: { kind?: string };
+}
+
 /** A live agent (`ctx.agents.get(session)`). */
 export interface DshAgent {
   /** `idle`, `running`, … */
   status: string;
+  /** The agent's own context: what is registered or restricted through it holds for this agent alone. */
+  ctx?: { tools?: DshTools };
   /** The agent's session object: the key of the session events DSH emits. */
-  session?: object;
+  session?: DshSession;
   /** Start a new turn with the message once the agent is idle. */
   followup(message: DshUserMessage): void;
   /** Hand the message to the running turn, which reads it at its next step. */
@@ -228,8 +244,18 @@ export interface DshAgentStatus {
   status?: string;
 }
 
+/** An agent made or gone (`agent/created`, `agent/disposed`). */
+export interface DshAgentChange {
+  agent?: DshAgent;
+}
+
 /** The events the plugin listens to. */
 export interface DshEvents {
+  /** An agent is ready and has read nothing yet. */
+  'agent/created': (change: DshAgentChange) => undefined;
+  'agent/disposed': (change: DshAgentChange) => void;
+  /** An agent takes a message for its next step, before DSH reads its tools and system prompt for it. */
+  'agent/inbox/claimed': (change: DshAgentChange & { message?: DshInboxMessage }) => void;
   'session/event': (session: object, event: DshSessionEvent) => void;
   'agent/status': (change: DshAgentStatus) => void;
 }
@@ -244,6 +270,8 @@ export interface DshTools {
   getRegistration?(name: string, scope?: object): unknown;
   /** The tool the agent's model can call. */
   get?(name: string, scope?: object): unknown;
+  /** Holds tools back from the agent whose context this is, until the function it returns is called. */
+  restrict?(filter: { deny: readonly string[] }): () => void;
 }
 
 /** The Cordis context DSH hands a server plugin's `apply`: the subset this plugin uses. */

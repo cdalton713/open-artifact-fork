@@ -641,7 +641,11 @@ when its controller is released, another replaces it or the page reloads.
     `MAX_INSTALLED_TEMPLATE_TEXT`, 160), then id and title up to `MAX_LISTED_TEMPLATES` (24), the rest counted.
     `AGENT_PROMPT_VERSION` changes with the text. The adapters that put it in a system prompt themselves (DSH, Pi, OMP,
     OpenCode) pass it through `sessionPrompt` with the tools the session has, for each turn: nothing for a session with
-    none of them, and no word of a tool it lacks. Where an app does not say which tools a session has, the text is whole. The install preview carries the template's line as
+    none of them, and no word of a tool it lacks. Where an app does not say which tools a session has, the text is whole.
+    DSH's `loading: on-demand` (`plugins/dsh/src/server/on-demand.ts`) holds the tools back from an agent (`tools.restrict` on its own scope) and
+    gives `onDemandPrompt` and one small tool instead. It decides on `agent/inbox/claimed`, the last event before DSH reads the
+    step's tools and system prompt, so a message that needs the tools has them in its own request. A session whose last
+    request had the tools (`requestHeader`) or the instructions keeps them. The install preview carries the template's line as
     `promptLine`, and an update that changes it `changes.promptLine` (`previewPromptLine`).
   - `ArtifactData`: `get`, `list`, `query`, `set`, `update`, `delete`, `str_replace`, `batch`.
   - `ArtifactComments`: `read`, `reply`, `resolve`, `reopen`, `wait`. The daemon and remote MCP resolve a thread ID against the full list before checking its delivery state or previous reply. Writes use the resulting full ID. `reply`, `resolve` and `reopen` write only in a thread that was sent to the agent (it has `agent`) or, with `asked_in: "chat"`, in one the person asked about in the conversation; else they answer `NOT_SENT_NOTE`. The rule is `mayAnswerThread` in `packages/protocol/src/comment-threads.ts`, for both. Nothing can check `asked_in`: it keeps an agent out of threads between people unless it was asked, and is not a permission.

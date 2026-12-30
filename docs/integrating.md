@@ -499,7 +499,10 @@ your app may use its own name, given in `commands` (`createHarness({ commands: [
   that is the short text on when to make an artifact, where output goes and what to do with comments. When some of your
   sessions have fewer tools (a bot, a subagent with a tool filter), pass it through
   `sessionPrompt(skill.prompt, (name) => <whether the session has that tool>)` from `@openartifactsai/protocol`: empty
-  for a session with none of the three, and naming no tool the session lacks. Keep `full` for an agent with only a shell. Pass `form` to `renderSkill`, `installSkill`, `localSkill`, `keepSkillInstalled` or
+  for a session with none of the three, and naming no tool the session lacks. If your app can add tools to a running
+  session, sessions can start without them: give `onDemandPrompt(skill.prompt, "<a small tool of yours>")` and that tool, and add
+  the three tools with `skill.prompt` once it is called, or a message needs them (`loading: on-demand` of
+  [the DeepSeek Harness plugin](../plugins/dsh/README.md#sessions-that-seldom-make-an-artifact)). Keep `full` for an agent with only a shell. Pass `form` to `renderSkill`, `installSkill`, `localSkill`, `keepSkillInstalled` or
   `skill.get`; on the command line it is `skill render --form entry`.
 - `opens` says how the page reaches the person, and so how the skill's "show it" step reads. Pass it to
   `installSkill`, `renderSkill`, `localSkill` and `keepSkillInstalled`:

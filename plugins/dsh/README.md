@@ -16,6 +16,7 @@ guide is [docs/integrating.md](../../docs/integrating.md).
 | Start forms | A type's tile on the library page with a start form (a template's `inputs`): the plugin's `create` and `source` routes have the daemon make the artifact with the person's request and write their files into its `sources/`, then a new session starts with the prompt that has it adopt the artifact, and adopting hands it the request | `src/server/routes.ts`, `src/client/api.ts`, `src/client/page-host.ts` |
 | Skill | `/open-artifacts <type or template> …`, rendered by the daemon for DSH | `src/server/skill.ts` |
 | System prompt | When and how to use the tools, as the `open-artifacts` section. It follows the tools each agent has: one whose tool filter (`tools.restrict`) leaves none of them gets no section, one with some of them reads only about those | `src/server/index.ts` |
+| On demand | With `loading: on-demand`, a session starts with a short text and one small tool, and gets the three tools and the section when it first needs them ([below](#sessions-that-seldom-make-an-artifact)) | `src/server/on-demand.ts` |
 | Status | A session going `running` and back to `idle` is passed on, so the Shell shows the agent working only while it is | `src/server/index.ts` |
 
 A request from a page shows in the chat as a card with the words the person typed (`userText`) and a chip of what was
@@ -105,7 +106,42 @@ still knows it as `dsh-open-artifact`, does not load it (no Open Artifacts page 
 | `autoStart` | `true` | start the daemon when none runs |
 | `daemonBin` | — | an `open-artifacts.mjs` to start, skipping the runtime choice |
 | `endWithApp` | `true` in the desktop app on Windows, else `false` | a daemon the plugin starts ends when DSH quits ([below](#when-dsh-quits)) |
+| `loading` | `always` | `on-demand`: a session gets the tools and their instructions when it first needs them ([below](#sessions-that-seldom-make-an-artifact)) |
 | `workspace` | — | the folder new artifacts go to when a session has none |
+
+A setting goes in your profile's `cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` for the desktop app,
+`~/.dsh/profiles/web/cordis.patch.yml` for `dsh web`), in a row for the plugin. Keep the rows that are there, then
+restart DSH:
+
+```yaml
+- id: open-artifacts
+  config:
+    loading: on-demand
+```
+
+## Sessions that seldom make an artifact
+
+Every session carries the three tools and their instructions from its start, about 28,000 characters, whether it makes an
+artifact or not. If most of yours do not, set `loading` to `on-demand`. A new session then starts with about 2,300: what
+Open Artifacts is, when something belongs in an artifact, and one small tool, `open_artifacts`, which the agent calls to
+get the rest.
+
+The session has the tools and the instructions, without that call, as soon as you use `/open-artifacts`, start it from an
+artifact's page or the Open Artifacts page, name an artifact by its `open-artifacts://` address, or send it a comment or a
+request from a page.
+
+- Once a session has them, it keeps them, also after DSH restarts. Other sessions are not affected, and a session that
+  started before you changed the setting stays as it is.
+- When the agent makes the call itself, the first artifact of a session takes one more model request.
+- With DeepSeek's models, what is cached of the session stays valid: DSH adds the tools and the instructions after it. A
+  model that takes no tools in the middle of a session reads its start again, once.
+- An agent whose tool filter leaves out `Artifact` is offered nothing.
+- With the preset whose model calls tools from programs (`ptc`), DSH declares all tools in one text and sends it whole
+  again when one is added, about 67,000 characters. It still pays there if few of your sessions make an artifact, or when
+  you start those with `/open-artifacts`.
+
+How often an agent makes the call when it should, next to having the tools all along, has not been measured, so the
+default is `always`.
 
 ## Where artifacts go
 
