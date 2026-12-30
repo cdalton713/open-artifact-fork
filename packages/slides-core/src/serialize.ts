@@ -114,7 +114,7 @@ export function serializeRuns(runs: readonly Run[], gradientText = false): strin
 }
 
 /** What an element's layer adds to its written style. */
-type LayerStyle = StyleMap & { 'z-index'?: '-1'; isolation?: 'isolate' };
+type LayerStyle = StyleMap & { 'z-index'?: '-1'; isolation?: 'isolate'; 'box-sizing'?: 'border-box' };
 
 /** The style of a pinned element beneath the others, or of the box that holds one. */
 export function layerStyle(node: SlideNode): LayerStyle {
@@ -126,7 +126,7 @@ export function layerStyle(node: SlideNode): LayerStyle {
 
 /** ` style="…"` or nothing. */
 function styleAttr(style: LayerStyle): string {
-  const text = [formatStyle(style), style.isolation && `isolation:${style.isolation}`, style['z-index'] && `z-index:${style['z-index']}`].filter(Boolean).join(';');
+  const text = [formatStyle(style), style['box-sizing'] && `box-sizing:${style['box-sizing']}`, style.isolation && `isolation:${style.isolation}`, style['z-index'] && `z-index:${style['z-index']}`].filter(Boolean).join(';');
   return text ? ` style="${escapeAttribute(text)}"` : '';
 }
 
@@ -179,15 +179,29 @@ export interface SerializeOptions {
    * form `patchSourceSlide` compares, never a file's.
    */
   marks?: boolean;
+  /**
+   * Write a file. Sizes there leave out padding and borders unless the element says otherwise, while a node's take them
+   * in, so an element with both says so.
+   */
+  file?: boolean;
+}
+
+/** Whether padding or a border would be added to the size this node states, were it read from a file as it is. */
+function growsInFile(node: SlideNode): boolean {
+  if (node.kind !== 'text' && node.kind !== 'list' && node.kind !== 'textbox' && node.kind !== 'box') return false;
+  const names = Object.keys(node.style);
+  return names.some((name) => /^(?:min-|max-)?(?:width|height)$/.test(name)) && names.some((name) => /^(?:padding|border)(?:-(?:top|right|bottom|left))?$/.test(name));
 }
 
 /** Serializes slides as indented lines. */
 class Writer {
   readonly lines: string[] = [];
   private readonly marks: boolean;
+  private readonly file: boolean;
 
   constructor(options: SerializeOptions = {}) {
     this.marks = options.marks === true;
+    this.file = options.file === true;
   }
 
   /** The attributes every element node may carry, and its source place when asked. */
@@ -227,7 +241,7 @@ class Writer {
   }
 
   node(given: SlideNode, depth: number): void {
-    const node = { ...given, style: layerStyle(given) } as SlideNode;
+    const node = { ...given, style: { ...layerStyle(given), ...(this.file && growsInFile(given) ? { 'box-sizing': 'border-box' } : {}) } } as SlideNode;
     switch (node.kind) {
       case 'text':
         this.line(depth, `<${node.tag}${this.common(node)}${attr('lang', node.lang)}${attr('dir', node.dir)}${this.textLayoutAttrs(node)}${attr('data-starter', keptStarter(node))}${styleAttr(node.style)}>${serializeRuns(node.runs, isGradientText(node.style))}</${node.tag}>`);
@@ -278,7 +292,7 @@ class Writer {
           const label = node.label;
           const ink = label.style.color ? '' : ' data-ink';
           const starter = label.kind === 'list' ? keptStarter(label)?.replaceAll('\n', '|') : keptStarter(label);
-          const attrs = attr('lang', label.lang) + this.textLayoutAttrs(label) + attr('data-starter', starter) + styleAttr(label.style) + ink;
+          const attrs = attr('data-fit', label.fit) + attr('lang', label.lang) + this.textLayoutAttrs(label) + attr('data-starter', starter) + styleAttr(label.style) + ink;
           if (label.kind === 'text') {
             this.line(depth + 1, `<${label.tag}${attr('dir', label.dir)}${attrs}>${serializeRuns(label.runs)}</${label.tag}>`);
           } else this.list(label, depth + 1, attrs + attr('start', label.start) + attr('reversed', label.reversed));

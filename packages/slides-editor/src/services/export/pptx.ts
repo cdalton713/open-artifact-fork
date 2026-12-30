@@ -1152,7 +1152,7 @@ class SlideReader {
         b: Math.max(0, px(label.bottom) * frame.sy - nativeY),
       });
       const seated = seatText(body, oneLine, room);
-      owner.text = { ...seated.body, anchor: 'ctr', inset: withinEdges(addEdges(room, seated.edges)) };
+      owner.text = { ...seated.body, anchor: anchorOf(label), inset: withinEdges(addEdges(room, seated.edges)) };
       return;
     }
     const seated = seatText(body, oneLine);

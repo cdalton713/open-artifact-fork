@@ -984,8 +984,10 @@ function ShapeView({ node, path, editor }: NodeProps<ShapeNode> & { editor?: Rea
   const insetCss = node.textInset
     ? `${node.textInset.top}% ${node.textInset.right}% ${node.textInset.bottom}% ${node.textInset.left}%`
     : INSETS[shape] ?? '6%';
+  // The label is as high as its words: the room around it says where they stand.
+  const stands = label?.style['align-content'];
   const words = content ? (
-    <div data-shape-label style={{ position: 'absolute', inset: insetCss, display: 'flex', justifyContent: 'center', flexDirection: 'column', color: shapeInk(node.style.background, background) }}>
+    <div data-shape-label style={{ position: 'absolute', inset: insetCss, display: 'flex', justifyContent: stands === 'start' || stands === 'end' ? `flex-${stands}` : 'center', flexDirection: 'column', color: shapeInk(node.style.background, background) }}>
       {content}
     </div>
   ) : null;

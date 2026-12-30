@@ -1989,7 +1989,7 @@ class SlideCompiler {
       label = { kind: 'text', tag: 'p', style: {}, runs };
     } else if (single?.type === 'element' && ([...TEXT_TAGS, 'ol', 'ul'] as string[]).includes(single.tag)) {
       const original = attrMap(single);
-      const attrs = new Map([...original].filter(([name]) => ['lang', 'dir', 'style', 'start', 'reversed', ...MARKER_ATTRIBUTES, 'data-space', 'data-lines', 'data-columns', 'data-tabs', 'data-starter'].includes(name)));
+      const attrs = new Map([...original].filter(([name]) => ['lang', 'dir', 'style', 'start', 'reversed', 'data-fit', ...MARKER_ATTRIBUTES, 'data-space', 'data-lines', 'data-columns', 'data-tabs', 'data-starter'].includes(name)));
       const inside: Place = {
         ...place, section: false, parentDisplay: 'none', autoAxes: [],
         background: original.has('data-ink') ? null : place.background,

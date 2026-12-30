@@ -655,7 +655,7 @@ export function editTextSubject(node: SlideNode, edit: (subject: SlideNode) => S
 }
 
 export function labelProperty(key: string): boolean {
-  return /^(?:font-|text-|letter-spacing$|line-height$|color$|background-clip$|-webkit-text-fill-color$|white-space$|word-|list-style|padding-inline-start$|gap$|direction$)/.test(key);
+  return /^(?:font-|text-|align-content$|letter-spacing$|line-height$|color$|background-clip$|-webkit-text-fill-color$|white-space$|word-|list-style|padding-inline-start$|gap$|direction$)/.test(key);
 }
 
 /** True when a box paints something (otherwise it is an invisible layout box). */

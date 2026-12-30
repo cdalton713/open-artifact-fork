@@ -291,6 +291,15 @@ describe('writing edits back', () => {
     assert.match(sized ?? '', /<div class="card" style="width:500px;box-sizing:border-box">/);
   });
 
+  it('writes a new file whose padded and bordered text reads back at the size it had', () => {
+    const made = compileSlide('<section id="s"><p style="width:500px;height:200px;padding:7px 14px;border:3px solid #112233">A</p><p style="width:500px">B</p></section>', { id: 's', lints: false }).slide;
+    const file = serializeSlide(made, { file: true });
+    assert.match(file, /height:200px;[^"]*box-sizing:border-box">A/);
+    assert.doesNotMatch(file, /box-sizing[^>]*>B/);
+    const again = readSourceSlide(file, createSourceDeck(''), { id: 's', index: 0, lints: false }).slide;
+    assert.deepEqual(again.children.map((child) => [child.style.width, child.style.height]), [['500px', '200px'], ['500px', undefined]]);
+  });
+
   it('removes and adds elements without touching the rest', () => {
     const removed = patch((s) => (s.children[1] as BoxNode).children.splice(1, 1));
     assert.ok(removed && !removed.includes('Second') && removed.includes('<div class="card">'));

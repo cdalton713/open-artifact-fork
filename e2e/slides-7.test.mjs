@@ -508,7 +508,8 @@ describe('slides charts and exports', { skip: skipFor('slides') || browserOff ||
       b: `<table style="${at(-60, -30, 900)}"><tr><td>Cell <x-icon name="Star" style="width:40px;height:40px;color:#ff0000"></x-icon></td><td><img src="TINY" alt="Tiny" style="width:60px;height:60px"></td></tr></table>` +
         `<x-icon name="Check" aria-label="Go on" data-href="next" style="${box(100, 400, 100, 100)}"></x-icon><div data-href="https://example.org/" style="${box(300, 400, 200, 100)}"></div>` +
         `<x-icon name="Check" aria-label="Kept" data-href="next" data-locked style="${box(600, 400, 100, 100)}"></x-icon><img src="DRAWN" data-crop="2 50% 50%" alt="Quay" style="${box(100, 600, 400, 200)}">`,
-      c: `<h1 style="${at(100, 100, 900)}">Last</h1>`,
+      c: `<h1 style="${at(100, 100, 900)}">Last</h1>` + ['start', 'center', 'end'].map((place, i) =>
+        `<x-shape kind="ellipse" style="${box(100 + i * 500, 400, 400, 400, 'background:#dbeafe')}"><p style="align-content:${place}">Word ${place}</p></x-shape>`).join(''),
     }, {
       setup: ({ upload, slides }) => {
         const tiny = upload(png([10, 90, 200], { width: 60, height: 60 }));
@@ -529,6 +530,11 @@ describe('slides charts and exports', { skip: skipFor('slides') || browserOff ||
     const [x, y, w, h] = place(first.find(shape => shape.includes('A longer label')));
     const [left, top, width, height] = place(diamonds[1]);
     assert.ok(x > left + width / 5 && x + w < left + (width * 4) / 5 && y > top + height / 5 && y + h < top + (height * 4) / 5, 'the label leaves the diamond');
+
+    const third = shapes(part(file, 'ppt/slides/slide3.xml'));
+    for (const [word, anchor] of [['start', 't'], ['center', 'ctr'], ['end', 'b']]) {
+      assert.match(third.find(shape => shape.includes(`Word ${word}`)), new RegExp(`prst="ellipse"[^]*anchor="${anchor}"`), word);
+    }
 
     const second = shapes(part(file, 'ppt/slides/slide2.xml'));
     const named = name => second.find(shape => shape.includes(`descr="${name}"`));

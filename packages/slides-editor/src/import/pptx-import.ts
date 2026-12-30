@@ -32,6 +32,7 @@ import {
   type Crop,
   type HeadKind,
   type ImageNode,
+  type ListNode,
   type Run,
   type ShapeKind,
   type ShapeNode,
@@ -48,6 +49,7 @@ import type { ImportMessage, ReportLoss } from './import-messages.ts';
 import { DeckImportError, pageNames, type PageNames, type ImportedAsset, type ImportedDeck, type ImportedLayout, type ImportSummaryNote } from './import-model.ts';
 import { allByLocal, firstByLocal, localChildren, parseXml, readRels, type RelEntry } from './presentation-xml.ts';
 import { presentationComments } from './presentation-comments.ts';
+import { boldByDefault, boxSeatStyle, firstLevels, shapeSeat, sideOf, textSeat, type Side } from './presentation-text.ts';
 import { objectTimings, slidePlayback } from './presentation-playback.ts';
 import { importSize } from './import-size.ts';
 import { relatedPart, placeholder, placeholderDefaults, showMaster, slideTemplates, type PresentationPart } from './presentation-layouts.ts';
@@ -242,6 +244,13 @@ function mapPresetShape(prst: string | null): ShapeKind {
   }
 }
 
+/** The corners of a rounded rectangle, as far as its yellow handle was dragged: a share of its shorter side. */
+function cornerRadius(props: Element, box: { w: number; h: number }): number {
+  const own = allByLocal(props, 'gd').find(guide => guide.getAttribute('name') === 'adj')?.getAttribute('fmla');
+  const share = Number(own?.match(/^val (\d+)$/)?.[1] ?? 16667);
+  return Math.round(Math.min(box.w, box.h) * Math.min(share, 50000) / 100000);
+}
+
 function readHeadKind(el: Element | null): HeadKind {
   const t = el?.getAttribute('type') ?? 'none';
   if (t === 'triangle' || t === 'stealth') return 'filled';
@@ -316,24 +325,18 @@ function extractParagraphs(
   family: (name: string | undefined) => string | undefined,
   defaultFont?: string,
   shapeLink?: string | null,
-): { runs: Run[]; fontFamily?: string; fontSize?: number; color?: string; align?: string; isList?: 'ul' | 'ol'; items?: Array<{ runs: Run[] }> } {
+): { runs: Run[]; fontFamily?: string; fontSize?: number; color?: string; align?: Side; isList?: 'ul' | 'ol'; items?: Array<{ runs: Run[] }> } {
   const ps = localChildren(txBody, 'p');
   const items: Array<{ runs: Run[] }> = [];
   let firstFamily: string | undefined;
   let firstSize: number | undefined;
   let firstColor: string | undefined;
-  let firstAlign: string | undefined;
+  let firstAlign: Side | undefined;
   let listKind: 'ul' | 'ol' | undefined;
 
   ps.forEach(p => {
     const pPr = localChildren(p, 'pPr')[0];
     if (pPr) {
-      const algn = pPr.getAttribute('algn');
-      if (!firstAlign) {
-        if (algn === 'ctr') firstAlign = 'center';
-        else if (algn === 'r') firstAlign = 'right';
-        else if (algn === 'just') firstAlign = 'justify';
-      }
       if (firstByLocal(pPr, 'buFont') || firstByLocal(pPr, 'buBlip') || firstByLocal(pPr, 'buClr')) warn('text');
       if (firstByLocal(pPr, 'buAutoNum')) listKind = 'ol';
       else if (firstByLocal(pPr, 'buChar')) listKind = listKind ?? 'ul';
@@ -394,7 +397,9 @@ function extractParagraphs(
       }
     }
 
-    if (pRuns.length > 0) items.push({ runs: normalizeRuns(pRuns) });
+    if (!pRuns.length) return;
+    if (!items.length) firstAlign = sideOf(pPr);
+    items.push({ runs: normalizeRuns(pRuns) });
   });
 
   return {
@@ -671,7 +676,9 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
     const layoutShape = placeholderDefaults(layout);
     const warn = (message: ImportMessage) => recordNote(message, slideNum);
 
+    let standIn = false; // Whether a font of the shape being read had to be replaced.
     const family = (name: string | undefined) => familyFor(name, theme, (from, to) => {
+      standIn = true;
       if (from.length > 100 || (!substitutions.has(from) && substitutions.size >= LIMITS.faces)) {
         warn('text');
         return;
@@ -736,9 +743,15 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
         const def = defaults && firstByLocal(defaults, 'defRPr');
         const role = slot?.getAttribute('type') ?? inherited?.getAttribute('type');
         const heading = role === 'title' || role === 'ctrTitle';
+        const levels = firstLevels([el, parent, base || null], master?.doc, slot ? role ?? 'obj' : undefined);
+        const bold = boldByDefault(el, levels);
+        // A heading of the deck is semibold unless told otherwise, other text regular.
+        const weightAs = (tag: TextNode['tag'] | ListNode['tag']): StyleMap =>
+          bold ? { 'font-weight': '700' } : tag === 'h2' ? { 'font-weight': '400' } : {};
         const ref = firstByLocal(el, 'fontRef')?.getAttribute('idx');
         const defaultFont = (def && firstByLocal(def, 'latin')?.getAttribute('typeface'))
           || (ref === 'major' || (!ref && heading) ? theme.headingFont : theme.bodyFont);
+        standIn = false;
         const textInfo = txBody ? extractParagraphs(txBody, theme, slideRels, ptScale, warn, family, defaultFont, shapeLink) : null;
         const textProps = txBody ? textLayout(txBody, scale, warn) : {};
         if (textInfo && def) {
@@ -746,6 +759,15 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
           if (size > 0) textInfo.fontSize ??= Math.round(size * ptScale / 100);
           textInfo.color ??= readColorNode(firstByLocal(def, 'solidFill'), theme);
         }
+        if (textInfo) textInfo.color ??= readColorNode(firstByLocal(el, 'fontRef'), theme);
+        const shapeKind = mapPresetShape(prst);
+        const radius = shapeKind === 'rounded' ? cornerRadius(spPr!, box) : 0;
+        const border = strokeHex ? strokeW ?? 2 : 0;
+        const painted = Boolean(fillHex || strokeHex);
+        const seat = textSeat([el, parent, base || null], levels, textInfo?.align, scale);
+        const placed = (size: number, list = false): StyleMap => boxSeatStyle(seat, box, { size, border, radius, list });
+        // Words in a stand-in font may be wider than they were, so they may shrink to stay in their box.
+        const fit = seat.runsOver && !standIn ? { fit: 'none' as const } : {};
         const baseStyle: StyleMap = {
           position: 'absolute',
           left: `${box.x}px`,
@@ -753,72 +775,59 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
           width: `${box.w}px`,
           height: `${box.h}px`,
           ...(fillHex ? { background: fillHex } : {}),
-          ...(strokeHex ? { border: `${strokeW ?? 2}px solid ${strokeHex}` } : {}),
+          ...(strokeHex ? { border: `${border}px solid ${strokeHex}` } : {}),
+          ...(radius && painted ? { 'border-radius': `${radius}px` } : {}),
           ...(box.rot ? { transform: `rotate(${box.rot}deg)` } : {}),
         };
 
-        if (textInfo?.fontFamily) baseStyle['font-family'] = textInfo.fontFamily;
+        const face: StyleMap = textInfo?.fontFamily ? { 'font-family': textInfo.fontFamily } : {};
         if (slot && !page) {
           if (!textInfo?.fontFamily) {
             const font = family(defaultFont);
-            if (font) baseStyle['font-family'] = font;
+            if (font) face['font-family'] = font;
           }
           const words = textInfo?.runs.length ? textInfo.runs : [{ text: heading ? 'Title' : 'Text' }];
+          const size = textInfo?.fontSize ?? (heading ? 52 : 28);
           children.push({
             kind: 'text', tag: heading ? 'h2' : 'p', starter: runsText(words), ...textProps,
             runs: words,
-            style: { ...baseStyle, 'font-size': `${textInfo?.fontSize ?? (heading ? 52 : 28)}px`,
-              ...(textInfo?.color ? { color: textInfo.color } : {}) },
+            style: { ...baseStyle, ...face, 'font-size': `${size}px`, ...weightAs(heading ? 'h2' : 'p'),
+              ...(textInfo?.color ? { color: textInfo.color } : {}), ...placed(size) },
           });
           return;
         }
         const hasText = Boolean(textInfo && textInfo.runs.length > 0);
-        const shapeKind = mapPresetShape(prst);
-
-        if (hasText && (!prst || prst === 'rect') && !fillHex && !strokeHex) {
-          if (textInfo!.isList && textInfo!.items) {
-            children.push({
-              kind: 'list',
-              tag: textInfo!.isList,
-              ...textProps,
-              style: {
-                ...baseStyle,
-                ...(textInfo!.fontSize ? { 'font-size': `${textInfo!.fontSize}px` } : { 'font-size': '28px' }),
-                ...(textInfo!.color ? { color: textInfo!.color } : {}),
-                ...(textInfo!.align ? { 'text-align': textInfo!.align } : {}),
-              },
-              items: textInfo!.items,
-            });
-          } else {
-            const isHeading = (textInfo!.fontSize ?? 0) >= 40;
-            const node: TextNode = {
-              kind: 'text',
-              tag: isHeading ? 'h2' : 'p',
-              ...textProps,
-              style: {
-                ...baseStyle,
-                ...(textInfo!.fontSize ? { 'font-size': `${textInfo!.fontSize}px` } : { 'font-size': '28px' }),
-                ...(textInfo!.color ? { color: textInfo!.color } : {}),
-                ...(textInfo!.align ? { 'text-align': textInfo!.align } : {}),
-              },
-              runs: textInfo!.runs,
-            };
-            children.push(node);
+        if (hasText && (shapeKind === 'rect' || shapeKind === 'rounded')) {
+          const { runs, items, isList, color } = textInfo!;
+          const size = textInfo!.fontSize ?? (painted ? 24 : 28);
+          const styled = (tag: TextNode['tag'] | ListNode['tag']): StyleMap => ({
+            ...baseStyle, ...face, 'font-size': `${size}px`, ...weightAs(tag), ...(color ? { color } : {}), ...placed(size, tag === isList),
+          });
+          if (isList && items) children.push({ kind: 'list', tag: isList, ...textProps, ...fit, style: styled(isList), items });
+          else {
+            const tag = size >= 40 && !painted ? 'h2' : 'p';
+            children.push({ kind: 'text', tag, ...textProps, ...fit, style: styled(tag), runs });
           }
-        } else if (fillHex || strokeHex || hasText) {
+        } else if (painted || hasText) {
+          const size = textInfo?.fontSize ?? 24;
+          const inside = hasText ? shapeSeat(seat, shapeKind, box, size) : null;
           const shape: ShapeNode = {
             kind: 'shape',
             shape: shapeKind,
             style: baseStyle,
-            ...(hasText
+            ...(inside
               ? {
+                  textInset: inside.textInset,
                   label: {
                     kind: 'text',
                     tag: 'p',
+                    ...fit,
                     style: {
-                      ...(textInfo!.fontSize ? { 'font-size': `${textInfo!.fontSize}px` } : { 'font-size': '24px' }),
+                      ...face,
+                      'font-size': `${size}px`,
+                      ...weightAs('p'),
                       ...(textInfo!.color ? { color: textInfo!.color } : {}),
-                      ...(textInfo!.align ? { 'text-align': textInfo!.align } : {}),
+                      ...inside.style,
                     },
                     runs: textInfo!.runs,
                   },
@@ -932,6 +941,7 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
                 warn('cell');
               }
               const fill = tcPr ? readColorNode(localChildren(tcPr, 'solidFill')[0] ?? null, theme) : undefined;
+              const anchor = tcPr?.getAttribute('anchor');
               const colspan = tableSpan(tc, 'gridSpan', LIMITS.tableColumns - c, warn);
               const rowspan = tableSpan(tc, 'rowSpan', Math.min(LIMITS.tableRows, trEls.length) - r, warn);
               cells.push({
@@ -944,7 +954,8 @@ export async function parsePptxFile(bytes: Uint8Array, filename: string, nameOf:
                   ...(info?.color ? { color: info.color } : {}),
                   ...(info?.fontFamily ? { 'font-family': info.fontFamily } : {}),
                   ...(info?.fontSize ? { 'font-size': `${info.fontSize}px` } : {}),
-                  ...(info?.align ? { 'text-align': info.align } : {}),
+                  ...(info?.align === 'center' || info?.align === 'right' ? { 'text-align': info.align } : {}),
+                  ...(anchor === 'ctr' || anchor === 'b' ? { 'vertical-align': anchor === 'b' ? 'bottom' : 'middle' } : {}),
                 },
               });
             }
