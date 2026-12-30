@@ -382,6 +382,11 @@ A page that declares `sample`, and an editor's model feature (Sheets' Suggest to
 Cloudflare) with **the viewer's own key**. The site has no key of its own, no sign-in with a provider, and lists no
 agent apps.
 
+**No site keeps a person's keys.** It has no route that takes one, stores one or answers one, for models, media or send
+targets, and this is a [lasting rule](../AGENTS.md#security-rules-that-stay) of the project, held by a test over every
+route of the host. A key a site's operator gives a [plugin](plugins.md) is the operator's own, in the site's
+configuration.
+
 - The first call opens the same consent dialog as on a computer. The viewer adds a model source there, or in the home
   page's **Settings → Models**: an endpoint, an API key, its models. The key is kept in that browser, for the app origin and
   the signed-in account (`anon` for someone not signed in). **This tab only** keeps it in the tab's memory instead,
@@ -402,7 +407,9 @@ agent apps.
   connection test says when the browser could not reach it. On an https site, an endpoint is https (or `localhost`);
   a browser may also refuse a public site's call to an address on the viewer's own network unless the endpoint allows
   it.
-- Permissions, limits, the AI mark and its usage panel work as on a computer, and are kept per browser and account.
+- Permissions, limits, the AI mark and its usage panel work as on a computer, and are kept per browser and account: the
+  hourly limit of an artifact, and the [daily limit](settings.md#models-permissions-and-connectors) of a source (500
+  calls unless the viewer sets another), which counts what this browser sent.
 - **`OA_SAMPLE`** defaults to `viewer-key`. With `off`, a page's `sample` call returns `tools_unavailable` without
   a prompt, and editors hide features that use `sample`. The start-up line `models:` shows the setting.
   Media has its own switch. If the site offers media, Settings → Models still shows the media sources and
@@ -425,7 +432,8 @@ for the kinds it makes. Video is not made on a site (below).
   who can edit this artifact can make media for it here." Nothing is asked and nothing is sent.
 - The first call opens the same consent dialog as on a computer. `limits()` answers as there: what each kind would use
   and what is left of the hour. A kind's hourly limit is 10 calls for music, 4 for video and 30 for the others unless
-  the viewer sets one (or the plugin, for its kinds).
+  the viewer sets one (or the plugin, for its kinds). A source with the viewer's key also has a daily limit, ten times
+  the hourly one unless they set it.
 - **The viewer's own key** (`OA_MEDIA=viewer-key`, the default). The home page's **Settings → Models** has a row per
   kind. The viewer adds a source there: a provider, its address, a key. The key is kept as a model source's key is
   (above): in that browser, for the app origin and the account, with **This tab only** and **Forget**, and signing out

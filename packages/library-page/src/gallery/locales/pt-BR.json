@@ -279,5 +279,21 @@
   "template.makes.motion": "uma animação",
   "template.makes.whiteboard": "um quadro branco",
   "template.makes.page": "uma página web",
-  "template.makes.other": "um artefato {type}"
+  "template.makes.other": "um artefato {type}",
+  "gallery.updateSteps": "As instruções da nova versão levam seu agente a endereços novos ou fazem com que ele execute comandos ou scripts novos. Atualize só se parecerem corretos: {list}",
+  "gallery.changesStepAddresses": "Endereços novos nas instruções: {list}",
+  "gallery.changesStepCommands": "Comandos novos nas instruções: {list}",
+  "gallery.changesStepScripts": "Arquivos de script novos ou alterados: {list}",
+  "withdrawn.title": "O modelo “{name}” {version} foi retirado",
+  "withdrawn.replaced": "Este computador agora tem a {version}.",
+  "withdrawn.off": "Ele está desativado neste computador. Ainda não há uma versão para substituí-lo.",
+  "withdrawn.offNewer": "Ele está desativado neste computador. Você pode substituí-lo pela {version}: veja as mudanças antes.",
+  "withdrawn.gone": "Ele não está mais neste computador.",
+  "withdrawn.more": "Saiba mais",
+  "withdrawn.see": "Ver a atualização",
+  "withdrawn.ok": "OK",
+  "withdrawn.made": "Confira o que foi feito com ele ({count}) e procure links, textos ou arquivos que você não pediu:",
+  "withdrawn.rest": "mais {count}",
+  "withdrawn.agent": "Confira também o que seu agente executou e abriu enquanto seguia este modelo.",
+  "withdrawn.notKept": "Não foi possível dispensar este aviso: {error}"
 }

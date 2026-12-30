@@ -8,7 +8,7 @@
  * 3. what the source can do (`images_unavailable`; a source without native tools has them emulated in text,
  *    {@link emulateTools}), and which model answers;
  * 4. the cache, then an identical call already running (both spend nothing and are not limited);
- * 5. the artifact's turn ({@link SampleLimiter}), then the rounds ({@link runRounds});
+ * 5. the artifact's turn, and the source's day ({@link SampleLimiter}), then the rounds ({@link runRounds});
  * 6. a `json` reply that does not read as JSON fails `invalid_json` and is not cached; a good answer is stored;
  * 7. one usage record per call that reached a source, and one per call refused `not_granted` (no source, no tokens).
  */
@@ -67,6 +67,12 @@ export interface ResolvedSource {
   inheritModel?: string;
   /** How hard it thinks when the page does not say (the person's setting for the source); a page's `effort` wins. */
   effort?: ModelEffort;
+  /** It uses a key of the person's own: its calls count toward the source's day ({@link ModelGatewayOptions.perSourcePerDay}). */
+  keyed?: boolean;
+  /** Its key has still to be read: answers the source with it. Asked once the person allowed the call. */
+  prepare?: () => Promise<ResolvedSource>;
+  /** Why it cannot answer now (its key could not be read): a call fails so, and nothing is sent. */
+  problem?: SampleFailure;
   /**
    * `provider` already emulates tools itself (for the usage record). Not needed otherwise: the gateway emulates them
    * for a source whose `describe().tools` is false, and marks the record then.
@@ -108,6 +114,8 @@ export interface ModelGatewayOptions {
   cache?: SampleCache;
   /** The output cap of every round. */
   maxOutputTokens?: number;
+  /** Calls that may go to one source with a key per day, read at each call; 0 (the default): no cap. */
+  perSourcePerDay?: () => number;
   now?: () => number;
 }
 
@@ -133,6 +141,7 @@ export class ModelGateway {
   readonly limiter: SampleLimiter;
   readonly cache: SampleCache;
   readonly #maxOutputTokens: number;
+  readonly #perSourcePerDay: () => number;
   readonly #now: () => number;
   readonly #running = new Map<string, SharedRun>();
 
@@ -141,6 +150,7 @@ export class ModelGateway {
     this.limiter = options.limiter ?? new SampleLimiter();
     this.cache = options.cache ?? new SampleCache();
     this.#maxOutputTokens = options.maxOutputTokens ?? SAMPLE_DEFAULT_MAX_OUTPUT_TOKENS;
+    this.#perSourcePerDay = options.perSourcePerDay ?? (() => 0);
     this.#now = options.now ?? Date.now;
   }
 
@@ -185,6 +195,7 @@ export class ModelGateway {
     let source: ResolvedSource;
     try {
       source = await this.host.authorize(context, { images: images.length > 0 }, () => call.onWait?.('consent'), signal);
+      if (source.prepare) source = await source.prepare();
     } catch (error) {
       if (!signal.aborted && toSampleFailure(error).code === 'not_granted') {
         this.host.record?.({ at: new Date(askedAt).toISOString(), artifactId: context.artifactId, provider: '', input: 0, output: 0, tokens: 'exact', ms: this.#now() - askedAt, code: 'not_granted', rounds: 0 });
@@ -198,6 +209,8 @@ export class ModelGateway {
     const emulated = tools.length > 0 && !description.tools ? emulateTools(source.provider) : null;
     const provider = emulated ?? source.provider;
     const runTools = call.runTools && emulated ? emulated.screen(call.runTools) : call.runTools;
+    // Set once the call has its turn: from there it goes to the source.
+    let sent = false;
     const record = (code: SampleUsageRecord['code'], extra: Partial<SampleUsageRecord> = {}): void => {
       this.host.record?.({
         at: new Date(startedAt).toISOString(),
@@ -207,12 +220,17 @@ export class ModelGateway {
         ms: this.#now() - startedAt,
         code,
         rounds: 0,
+        sent,
         ...(source.emulatedTools || emulated ? { emulatedTools: true } : {}),
         ...extra,
       });
     };
 
     // 3. What the source can do, and which model answers.
+    if (source.problem) {
+      record(source.problem.code);
+      throw source.problem;
+    }
     if (images.length && !description.images) throw new SampleFailure('images_unavailable', `${description.label} does not take images.`);
     const asked = { modelTier: call.modelTier, ...(options.model ? { model: options.model } : {}) };
     const resolution = resolveTierModel(asked, source);
@@ -262,7 +280,13 @@ export class ModelGateway {
     // 5 and 6. The turn, the rounds, the answer's check.
     let usageExtra: Partial<SampleUsageRecord> = {};
     const run = async (onDelta: (text: string) => void, runSignal: AbortSignal): Promise<SampleCallResult> => {
-      const release = await this.limiter.acquire(context.artifactId, { images: images.length > 0, signal: runSignal, onWait: () => call.onWait?.('turn') });
+      const release = await this.limiter.acquire(context.artifactId, {
+        images: images.length > 0,
+        signal: runSignal,
+        onWait: () => call.onWait?.('turn'),
+        ...(source.keyed ? { day: { source: source.ref, limit: this.#perSourcePerDay() } } : {}),
+      });
+      sent = true;
       try {
         const rounds = async (used: TierResolution) => {
           const result = await runRounds({

@@ -56,6 +56,8 @@ process.env.OPEN_ARTIFACTS_OFFICIAL_SITE_URL = 'http://127.0.0.1:9';
 // the real one. A test of marketplaces points them at a server of its own.
 process.env.OPEN_ARTIFACTS_GITHUB_API = 'http://127.0.0.1:9';
 process.env.OPEN_ARTIFACTS_GITHUB_RAW = 'http://127.0.0.1:9';
+// The suites' own official lists carry no signature: the ones about signatures set their keys (official-signed.test.ts).
+process.env.OPEN_ARTIFACTS_OFFICIAL_KEYS = '[]';
 // Anonymous statistics (`statistics.ts`): off, so no test counts anything or reaches the service. A test of them takes
 // this out and names a server of its own.
 process.env.OPEN_ARTIFACTS_STATISTICS = 'off';

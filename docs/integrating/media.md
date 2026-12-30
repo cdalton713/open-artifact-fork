@@ -25,7 +25,8 @@ the files (it measures them and stores them in the artifact), and the usage reco
    the source cannot do and must have is refused `unsupported` before anything runs; what the request only prefers is
    dropped.
 4. It checks the input files before counting the call against the hourly limit. Each artifact gets 30 calls per
-   kind per hour by default (10 for music, 4 for video). Up to 2 can run and 4 can wait per artifact and kind.
+   kind per hour by default (10 for music, 4 for video). Up to 2 can run and 4 can wait per artifact and kind. A source
+   with a key of the person's also has a daily limit over all artifacts, ten times the hourly one by default.
 5. It runs `<program> [args] run` with the request on standard input and an empty folder for the files.
 6. It reads the files from that folder, measures them (seconds of audio, pixels of pictures) and stores each one as an
    upload of the artifact through the type's own `upload` action (`/_blob/<id>`), with the call's `upload` object added

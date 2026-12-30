@@ -142,7 +142,7 @@ function trust(name) {
  */
 function first({ folder, name, version }) {
   console.log(`npm claim: ${name}@${version} (first publish)`);
-  return spawnSync(npm, ['publish', ...tagArgs(version), '--auth-type=web'], { cwd: join(OUT, folder), stdio: 'inherit' }).status === 0;
+  return spawnSync(npm, ['publish', '--ignore-scripts', ...tagArgs(version), '--auth-type=web'], { cwd: join(OUT, folder), stdio: 'inherit' }).status === 0;
 }
 
 if (process.argv.includes('--claim')) {
@@ -202,7 +202,7 @@ for (const { folder, name, version } of packages) {
     continue;
   }
   console.log(`npm publish: ${name}@${version}${version.includes('-') ? ' (next)' : ''}${dryRun ? ' (dry run)' : ''}`);
-  const args = ['publish', ...tagArgs(version), ...(dryRun ? ['--dry-run'] : []), ...(ci ? [] : ['--auth-type=web'])];
+  const args = ['publish', '--ignore-scripts', ...tagArgs(version), ...(dryRun ? ['--dry-run'] : []), ...(ci ? [] : ['--auth-type=web'])];
   const run = spawnSync(npm, args, { cwd: join(OUT, folder), stdio: 'inherit' });
   if (run.status !== 0) {
     console.error(`npm publish: ${name}@${version} failed; nothing after it was published`);

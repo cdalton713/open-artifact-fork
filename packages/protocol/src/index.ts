@@ -37,6 +37,7 @@
  * - `network.ts`: which host names plain `http` is allowed for (this computer, a private network).
  * - `title-from.ts`: reading a type's `titleFrom` (where an artifact's title lives in its files).
  * - `page-capabilities.ts`: the runtime capabilities of a frame page, and a `page` artifact's declaration of them.
+ * - `key-storage.ts`: where a person's keys are kept on their computer, and how a file names one in its key store.
  * - `sample.ts`: the `sample` capability: the page API, its wire messages, `models.json`, `grants.json`, usage records.
  * - `media.ts`: speech, transcripts, pictures, music, sound effects and video from sources the person sets up: the requests and results, the command
  *   source's protocol, `models.json`'s `media`, the person's routes. `media-kinds.ts`: music, sound effects and video
@@ -54,6 +55,7 @@
  *
  * - `template.ts`: templates (types with a `base`), start inputs and prompts, the gallery fields.
  * - `marketplace.ts`: marketplaces (`marketplace.json`, its lock), and what the gallery is answered.
+ * - `marketplace-signature.ts`: the official list's signature (`marketplace.signed.json`) and withdrawn versions.
  * - `embedding-host.ts`: what an app that carries Open Artifacts in a home of its own offers (`host.json`).
  * - `statistics.ts`: anonymous statistics: the two requests' bodies, the names they may carry, and how a report is built.
  * - `start-files.ts`: the files a person adds on a start form, kept in the new artifact's `sources/`.
@@ -62,6 +64,7 @@
  */
 export * from './refs.ts';
 export * from './errors.ts';
+export * from './key-storage.ts';
 export * from './comment-threads.ts';
 export * from './manifest.ts';
 export * from './library.ts';
@@ -120,6 +123,7 @@ export * from './prompt-languages.ts';
 export * from './start-form.ts';
 export * from './start-prompt.ts';
 export * from './marketplace.ts';
+export * from './marketplace-signature.ts';
 export * from './embedding-host.ts';
 export * from './statistics.ts';
 export * from './stream.ts';

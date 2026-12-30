@@ -279,5 +279,21 @@
   "gallery.lastUsed": "마지막 사용: {when}",
   "gallery.makeOwnAbout": "자주 만드는 아티팩트를 템플릿으로 만들어 두면 다음에는 자료만 넣으면 됩니다.",
   "gallery.makeStart": "만들기",
-  "template.firstUse": "아직 설치되지 않았습니다. 공식 마켓에서 {what} 설치를 먼저 진행합니다."
+  "template.firstUse": "아직 설치되지 않았습니다. 공식 마켓에서 {what} 설치를 먼저 진행합니다.",
+  "gallery.updateSteps": "새 버전의 지침은 에이전트를 새 주소로 보내거나 새 명령 또는 스크립트를 실행하게 합니다. 문제가 없는지 확인한 뒤 업데이트하세요: {list}",
+  "gallery.changesStepAddresses": "지침에 추가된 주소: {list}",
+  "gallery.changesStepCommands": "지침에 추가된 명령: {list}",
+  "gallery.changesStepScripts": "추가되거나 바뀐 스크립트 파일: {list}",
+  "withdrawn.title": "템플릿 “{name}” {version} 버전이 철회되었습니다",
+  "withdrawn.replaced": "이 컴퓨터에는 이제 {version} 버전이 있습니다.",
+  "withdrawn.off": "이 컴퓨터에서 사용이 중지되었습니다. 아직 대체할 버전이 없습니다.",
+  "withdrawn.offNewer": "이 컴퓨터에서 사용이 중지되었습니다. 변경 내용을 확인한 뒤 {version} 버전으로 바꿀 수 있습니다.",
+  "withdrawn.gone": "이 컴퓨터에는 더 이상 없습니다.",
+  "withdrawn.more": "자세히 알아보기",
+  "withdrawn.see": "업데이트 보기",
+  "withdrawn.ok": "확인",
+  "withdrawn.made": "이 템플릿으로 만든 아티팩트({count}개)에 요청하지 않은 링크, 내용 또는 파일이 있는지 확인해 주세요:",
+  "withdrawn.rest": "{count}개 더",
+  "withdrawn.agent": "에이전트가 이 템플릿을 따르면서 실행한 명령과 연 주소도 확인해 주세요.",
+  "withdrawn.notKept": "이 알림을 닫지 못했습니다: {error}"
 }

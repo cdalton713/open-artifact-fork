@@ -217,6 +217,13 @@ absolute path or on `PATH` (Codex's `nudge`) is not looked for under it. `helper
 the preload when running a daemon test file by hand. `session-starter.test.ts` checks that the variable hides an app
 running in the person's home.
 
+No test touches the person's own key store. Any home but the default one keeps keys in its files, so does the default one
+under a `HOME` that is not the account's, and the tests of moving keys use a store in memory
+(`packages/daemon/test/key-store-fixture.ts`). `secret-store.test.ts` also runs the real program of the system it is on:
+on macOS on a keychain file it makes and deletes, named to the store by `OPEN_ARTIFACTS_KEYCHAIN` (for tests: a keychain
+file to use in place of the login keychain); on Windows DPAPI, which keeps nothing. Linux's `secret-tool` is only tested
+through a stand-in.
+
 No test opens anything on the screen of the person who runs it. `scripts/test-env.mjs` and `e2e/lib/no-browser.mjs`
 (which `e2e/lib/target.mjs` imports) always set `OPEN_ARTIFACTS_BROWSER=none` and `OPEN_ARTIFACTS_DESKTOP_LAUNCH=off`;
 a test of opening sets them itself, with a stand-in for the opener. The e2e suites also have stand-ins for `open` and
@@ -466,8 +473,8 @@ For a stable version, each publisher verifies that both tags point at its checko
 `scripts/release-checks.mjs` reads Actions metadata for that SHA. It requires successful `push` runs of
 `ci.yml` and `ci-windows.yml` on `main`. A pull request or manual run cannot substitute for either.
 The npm publisher also requires the Desktop tag's successful candidate download, which follows all three
-native test jobs and both package jobs. Desktop requires the npm tag's successful plugin packaging step,
-which follows npm staging. Both steps precede the wait so neither side waits for the other to publish.
+native test jobs and both package jobs. Desktop requires the npm tag's uploaded release candidate, the last step
+of that run's `build` job. Both steps precede the wait so neither side waits for the other to publish.
 Each publisher uses only its own files. An npm prerelease uses only its npm tag and both CI checks.
 
 The wait polls every 20 seconds for up to one hour. A failed or cancelled prerequisite blocks publication.
@@ -476,6 +483,25 @@ Rerun failed CI jobs on their original push runs, then retry the failed tag runs
 choose a new version and keep the original tags. For a rehearsal, dispatch `publish-npm.yml` with
 `dry-run=true` and `desktop-release.yml` with `mode=package` on main. These build without the tag barrier
 or any publication. Manual Desktop retries through 0.40.5 use the checks that existed on those tags.
+
+### What can publish
+
+`publish-npm.yml` has two jobs, so that no code from npm runs where something can be published:
+
+- `build` installs the dependencies (`npm ci --ignore-scripts`: none of their install scripts runs) and builds with
+  `contents: read` and no secret. It packs what is released (`dist/npm`, `dist/plugins`, the plugin ZIPs and
+  `skills/open-artifacts`) into the `release-candidate` artifact and answers its sha256.
+- `publish` has the rights (npm's trusted publishing, the GitHub release, the plugin repositories' deploy keys) and
+  installs nothing. It takes this run's candidate, checks the sha256, waits for the checks above, and publishes. The
+  scripts it runs use only Node. Packages are published with `--ignore-scripts`.
+
+`scripts/release-checks.test.mjs` fails when a job of a publishing workflow both installs dependencies and may publish.
+A retry (`gh run rerun <run-id> --failed`) keeps the candidate of the build that passed.
+
+`publish` runs in the GitHub environment `npm-release`. GitHub makes it on the first run, without any protection.
+In the repository's settings, a maintainer adds the required reviewers and limits it to `v*` tags and `main`. Then
+move the plugin repositories' deploy keys from the repository's secrets to the environment's, and name the environment
+in each package's trusted publisher on npmjs.com, so that no other workflow or branch can use either.
 
 Local/first-time helpers:
 - `node scripts/publish-npm.mjs --dry-run` — preview local npm publishing.

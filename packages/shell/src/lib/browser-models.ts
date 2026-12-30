@@ -85,7 +85,7 @@ class StoredUsage extends UsageBook {
 
   protected override keep(_record: SampleUsageRecord): void {
     // Another tab may have added some since this one read: keep theirs too.
-    this.#store.write(mergeUsage(this.#store.read(), this.records()));
+    this.#store.write(mergeUsage(this.#store.read(), this.records(), this.now()));
   }
 
   /** A refusal still counting its minute is stored as it counts, so the other tabs see it. */
@@ -95,7 +95,7 @@ class StoredUsage extends UsageBook {
 
   protected override compacted(records: SampleUsageRecord[]): void {
     try {
-      this.#store.write(mergeUsage([], records));
+      this.#store.write(mergeUsage([], records, this.now()));
     } catch {
       /* kept in memory */
     }
@@ -199,7 +199,7 @@ export class BrowserModels {
     });
     this.usage = new StoredUsage(this.#usageStore, this.#now);
     const limits = limitsOf(this.models());
-    this.limiter = new SampleLimiter({ perHour: limits.perArtifactPerHour, counter: this.usage.counter(), now: this.#now });
+    this.limiter = new SampleLimiter({ perHour: limits.perArtifactPerHour, counter: this.usage.counter(), days: this.usage.sourceCounter(), now: this.#now });
     this.cache = new SampleCache({ now: this.#now });
     this.consent = new ConsentHost({
       grants: {
@@ -236,7 +236,7 @@ export class BrowserModels {
   }
 
   #newGateway(): ModelGateway {
-    return new ModelGateway({ host: this.consent, limiter: this.limiter, cache: this.cache, maxOutputTokens: this.#maxOutputTokens, now: this.#now });
+    return new ModelGateway({ host: this.consent, limiter: this.limiter, cache: this.cache, maxOutputTokens: this.#maxOutputTokens, perSourcePerDay: () => limitsOf(this.models()).perSourcePerDay, now: this.#now });
   }
 
   /** The gateway, with the limits as they are now. */
@@ -338,11 +338,16 @@ export class BrowserModels {
   /** `models.list`: never a key. No agent app is listed: none answers on a site. */
   modelsList(): ModelsListResponse & { providers: BrowserProviderView[] } {
     const models = this.models();
+    const limits = limitsOf(models);
     return {
       default: models.default && models.providers[models.default] ? models.default : null,
-      providers: Object.entries(models.providers).map(([name, config]) => ({ ...providerView(name, config), ...(this.#tabOnly[name] ? { tabOnly: true } : {}) })),
+      providers: Object.entries(models.providers).map(([name, config]) => ({
+        ...providerView(name, config),
+        ...(config.apiKey ? { day: { calls: this.limiter.dayCalls(name), limit: limits.perSourcePerDay } } : {}),
+        ...(this.#tabOnly[name] ? { tabOnly: true } : {}),
+      })),
       harnesses: [],
-      limits: limitsOf(models),
+      limits,
     };
   }
 

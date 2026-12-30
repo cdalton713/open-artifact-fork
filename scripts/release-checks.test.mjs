@@ -8,7 +8,7 @@ const version = '1.2.3';
 
 function fixture(publisher = 'npm', release = version) {
   const npm = publisher === 'npm';
-  const peerStep = npm ? 'Download the verified native candidates' : 'Package prebuilt plugins';
+  const [peerJob, peerStep] = npm ? ['publish', 'Download the verified native candidates'] : ['build', 'Upload the release candidate'];
   const run = (id, file, ref) => ({
     id, head_branch: ref, path: `.github/workflows/${file}.yml`, event: 'push', head_sha: sha,
     status: 'completed', conclusion: 'success', run_attempt: 2,
@@ -20,7 +20,7 @@ function fixture(publisher = 'npm', release = version) {
   peer.conclusion = null;
   const runs = [ubuntu, windows, peer];
   const step = { name: peerStep, conclusion: 'success' };
-  const job = { name: 'publish', head_sha: sha, run_attempt: 2, status: 'in_progress', steps: [step] };
+  const job = { name: peerJob, head_sha: sha, run_attempt: 2, status: 'in_progress', steps: [step] };
   const api = async path => {
     if (path === `runs?head_sha=${sha}&event=push&per_page=100`) return { workflow_runs: runs };
     assert.equal(path, 'runs/3/jobs?filter=latest');
@@ -33,6 +33,9 @@ for (const publisher of ['npm', 'desktop']) {
   test(`${publisher} waits for the other build, without waiting for the other publication`, async () => {
     const { step, check, job, peer } = fixture(publisher);
     assert.deepEqual(await check(), []);
+    peer.status = 'waiting';
+    assert.deepEqual(await check(), []);
+    peer.status = 'in_progress';
     step.conclusion = null;
     assert.equal((await check()).length, 1);
     step.conclusion = 'skipped';
@@ -79,16 +82,40 @@ test('an npm prerelease still needs CI but has no stable Desktop tag', async () 
   assert.equal((await check()).length, 1);
 });
 
+const workflowOf = file => readFileSync(new URL(`../.github/workflows/${file}.yml`, import.meta.url), 'utf8');
+
+/** One job of a workflow, as text: from its name to the next one's. */
+function jobOf(workflow, name) {
+  const from = workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1);
+  assert.ok(from.startsWith(`  ${name}:`), `no job ${name}`);
+  const next = from.slice(1).search(/\n  [a-z-]+:\n/);
+  return next < 0 ? from : from.slice(0, next + 1);
+}
+
 test('the candidate steps precede both barriers and every public write', () => {
   for (const [publisher, file, candidate, publish] of [
-    ['npm', 'publish-npm', 'Package prebuilt plugins', 'node scripts/publish-npm.mjs ${{'],
+    ['npm', 'publish-npm', 'Take the release candidate', 'node scripts/publish-npm.mjs ${{'],
     ['desktop', 'desktop-release', 'Download the verified native candidates', 'node apps/desktop/scripts/release.ts publish'],
   ]) {
-    const workflow = readFileSync(new URL(`../.github/workflows/${file}.yml`, import.meta.url), 'utf8');
-    const job = workflow.slice(workflow.indexOf('\n  publish:\n'));
+    const job = jobOf(workflowOf(file), 'publish');
     const ready = job.indexOf('- name: ' + candidate);
     const gate = job.indexOf('node scripts/release-checks.mjs ' + publisher);
     assert.ok(ready > 0 && gate > ready && job.indexOf(publish) > gate);
-    if (publisher === 'desktop') assert.match(job, /needs: \[plan, test, build, build-windows\]/);
+    assert.match(job, publisher === 'desktop' ? /needs: \[plan, test, build, build-windows\]/ : /needs: build\n/);
   }
+  assert.ok(jobOf(workflowOf('publish-npm'), 'build').includes('- name: Upload the release candidate\n'));
+});
+
+test('nothing installed from npm runs where something can be published', () => {
+  const workflow = workflowOf('publish-npm');
+  assert.match(workflow, /\npermissions: \{\}\n/);
+  const build = jobOf(workflow, 'build');
+  const publish = jobOf(workflow, 'publish');
+  assert.match(build, /permissions:\n      contents: read\n    [a-z]/);
+  assert.doesNotMatch(build, /secrets\.|github\.token|id-token|: write/);
+  assert.match(build, /npm ci --ignore-scripts/);
+  for (const job of [publish, jobOf(workflowOf('desktop-release'), 'publish')]) assert.doesNotMatch(job, /npm (ci|i|install|exec|run)\b|npx /);
+  assert.match(publish, /environment: npm-release/);
+  // What `build` handed over is checked before anything of it is unpacked or used.
+  assert.ok(publish.indexOf('sha256sum --check --strict') > 0 && publish.indexOf('sha256sum --check --strict') < publish.indexOf('tar -xf'));
 });

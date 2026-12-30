@@ -7,8 +7,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const candidates = {
-  npm: { file: 'publish-npm.yml', prefix: 'v', step: 'Package prebuilt plugins' },
-  desktop: { file: 'desktop-release.yml', prefix: 'desktop-v', step: 'Download the verified native candidates' },
+  npm: { file: 'publish-npm.yml', prefix: 'v', job: 'build', step: 'Upload the release candidate' },
+  desktop: { file: 'desktop-release.yml', prefix: 'desktop-v', job: 'publish', step: 'Download the verified native candidates' },
 };
 
 // Desktop only ships stable versions. npm also publishes prereleases under the next dist-tag.
@@ -21,17 +21,17 @@ export async function pendingChecks({ sha, version, publisher }, api) {
   const pending = [];
   const required = [{ file: 'ci.yml', ref: 'main' }, { file: 'ci-windows.yml', ref: 'main' }];
   if (!npmPreview(publisher, version)) required.push({ ...peer, ref: peer.prefix + version });
-  for (const { file, ref, step } of required) {
+  for (const { file, ref, job: candidate, step } of required) {
     const run = runs.filter(r => r.event === 'push' && r.head_sha === sha && r.head_branch === ref &&
       r.path === `.github/workflows/${file}`).sort((a, b) => b.id - a.id)[0];
     if (run?.status === 'completed' && run.conclusion !== 'success') {
       throw new Error(`${file} on ${ref}: ${run.conclusion} (${run.html_url}). Retry failed checks before publishing.`);
     }
     if (!step && run?.status === 'completed') continue;
-    // The peer is waiting here too. Its last preparation step precedes this barrier in both workflows.
-    if (step && (run?.status === 'in_progress' || run?.status === 'completed')) {
+    // The peer is waiting too: at this barrier, or for a person to approve its environment. Its candidate is ready before either.
+    if (step && ['in_progress', 'waiting', 'completed'].includes(run?.status)) {
       const { jobs } = await api(`runs/${run.id}/jobs?filter=latest`);
-      const job = jobs.find(j => j.name === 'publish' && j.head_sha === sha && j.run_attempt === run.run_attempt);
+      const job = jobs.find(j => j.name === candidate && j.head_sha === sha && j.run_attempt === run.run_attempt);
       if (job?.steps.some(s => s.name === step && s.conclusion === 'success') &&
           (job.status === 'in_progress' || job.conclusion === 'success')) continue;
       if (run.status === 'completed') throw new Error(`Missing successful "${step}" in ${run.html_url}`);

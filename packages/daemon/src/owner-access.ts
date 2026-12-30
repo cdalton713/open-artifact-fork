@@ -96,7 +96,7 @@ const browserRoutes = new Set<string>([
   R.folderShare, R.designSystemsDefault, R.delete, R.ask, R.attach, R.source, R.unrestrict, R.import,
   R.typesNew, R.typesFrom, R.typesEnable, R.typesDisable, R.typesTrust, R.typesAttribution, R.typesPreview, R.typesPack, R.typesInstall,
   R.typesUninstall, R.typesUpdate, R.typesSites, R.marketplaces, R.marketplacesEntries, R.marketplacesSearch,
-  R.marketplacesImage, R.marketplacesAdd, R.marketplacesRemove, R.marketplacesUpdate,
+  R.marketplacesImage, R.marketplacesAdd, R.marketplacesRemove, R.marketplacesUpdate, R.marketplacesWithdrawn, R.marketplacesWithdrawnDismiss,
   R.statistics, R.statisticsNotice, R.statisticsSet, R.statisticsClear,
   R.runtimeStatus, R.runtimeCheck, R.runtimeChangelog, R.runtimeUpdate, R.runtimePolicy, R.runtimeRestart,
   ...Object.values(SITES_ROUTES), ...Object.values(SHARES_ROUTES), ...Object.values(WEB_SHARE_ROUTES),

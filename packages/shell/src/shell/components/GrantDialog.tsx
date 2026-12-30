@@ -238,7 +238,7 @@ export function GrantDialog() {
           />
         ) : null}
         {formOpen ? (
-          <ModelSourceForm taken={takenKeys} onSaved={saved} onCancel={() => update({ selected: keptChoice(rows, null, ask.preselect) })} />
+          <ModelSourceForm taken={takenKeys} keys={sources?.keys} onSaved={saved} onCancel={() => update({ selected: keptChoice(rows, null, ask.preselect) })} />
         ) : null}
         {selectedRow?.artifactOnly && !selectedRow.disabled ? (
           <p data-grant-page-only="" className="mt-3 flex items-start gap-1.5 text-xs text-fg-muted">

@@ -255,6 +255,21 @@ describe('a site’s media in the viewer’s browser: a call', () => {
     assert.equal(t.made.length, 1);
   });
 
+  it('the day’s limit per source and kind, over every artifact and after a reload: past it the source is not asked', async () => {
+    const t = setup({ viewerKey: true });
+    await t.media.mediaSet({ name: 'openai', source: { provider: 'openai', kinds: ['image'], apiKey: KEY }, dailyLimits: { image: 2 } } as never);
+    await run(t, { kind: 'image', prompt: 'one' });
+    await run(t, { kind: 'image', prompt: 'two' }, { ...ART, id: 'art_other' });
+    const again = setup({ viewerKey: true }, { storage: t.storage });
+    const listed = await again.media.mediaList();
+    assert.deepEqual([listed.dailyLimits.image, listed.dailyLimits.music, listed.sources[0]!.day], [2, 100, { image: { calls: 2, limit: 2 } }]);
+    assert.deepEqual((await again.media.offers(ART)).image?.day, { calls: 2, limit: 2 });
+    await assert.rejects(again.media.run({ artifact: ART, request: { kind: 'image', prompt: 'three' }, inputs: async () => [] }, finish), (e: unknown) => e instanceof BrowserMediaFailure && e.code === 'rate_limited' && /for today/.test(e.message) && /Settings/.test(String(e.fix)));
+    assert.deepEqual([t.made.length, again.made.length], [2, 0]);
+    await assert.rejects(again.media.mediaSet({ dailyLimits: { image: -1 } }), /whole number/);
+    await assert.rejects(again.media.mediaSet({ name: 'ref', source: { provider: 'openai', kinds: ['image'], apiKey: 'oskey:00ff#wxyz' } }), (e: Error & { code?: string }) => e.code === 'invalid_argument');
+  });
+
   it('no source: no_source, with where to set one', async () => {
     const t = setup({ viewerKey: true });
     await assert.rejects(t.media.run({ artifact: ART, request: { kind: 'image', prompt: 'x' }, inputs: async () => [] }, finish), (e: unknown) => e instanceof BrowserMediaFailure && e.code === 'no_source' && /Settings/.test(String(e.fix)));

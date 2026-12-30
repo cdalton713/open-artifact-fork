@@ -8,7 +8,9 @@ import { useState } from 'react';
 import { Dialog } from '../components/Dialog.tsx';
 import { Icon, ICON } from '../look.tsx';
 import { HarnessEditor } from './HarnessEditor.tsx';
+import { KeysKept } from './KeyWords.tsx';
 import { MediaSources } from './MediaSources.tsx';
+import { keyIsKept } from './logic/key-storage.ts';
 import { harnessChoiceSummary } from './logic/model-picker.ts';
 import { savedKeyText } from './logic/model-sources.ts';
 import { harnessDetailOf } from './logic/usage.ts';
@@ -142,6 +144,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
         editing === source.name ? (
           <div key={source.name} className="oa-set-row" data-model-source={source.name}>
             <SourceForm
+              keys={models.keys}
               initial={source}
               taken={taken}
               onSaved={() => {
@@ -184,6 +187,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
       {adding && (
         <div className="oa-set-row">
           <SourceForm
+            keys={models.keys}
             taken={taken}
             onSaved={() => {
               setAdding(false);
@@ -209,6 +213,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
           </SettingsSelect>
         </SettingsRow>
       )}
+      {!browser && models.providers.some(keyIsKept) && <KeysKept keys={models.keys} />}
       {error && <SettingsRow detail={<SettingsNote tone="danger">{error}</SettingsNote>} />}
       {removing && (
         <Dialog label={t(browser ? 'browserForgetConfirm' : 'modelsRemoveConfirm', { source: removing.label || removing.name })} onClose={() => setRemoving(null)}>
@@ -305,7 +310,7 @@ function ModelsAndMedia() {
     <div data-testid="model-settings" className="oa-set-stack">
       {models.error && <SettingsNote tone="danger">{t('modelsCouldNotLoad', { error: models.error })}</SettingsNote>}
       <Sources models={models.data} reload={models.again} />
-      <MediaSources />
+      <MediaSources keysSaid={models.data.providers.some(keyIsKept)} />
     </div>
   );
 }

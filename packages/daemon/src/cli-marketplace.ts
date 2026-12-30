@@ -44,7 +44,7 @@ const valueOf = (args: string[], name: string): string | undefined => {
 
 /** One marketplace on one line, then its failure on the next. */
 function viewText(v: MarketplaceView): string {
-  const read = v.readAt ? `${v.entries ?? 0} entries, read ${v.readAt.slice(0, 16).replace('T', ' ')}${v.at ? ` at ${v.at.slice(0, 12)}` : ''}` : 'not read yet';
+  const read = v.readAt ? `${v.entries ?? 0} entries, read ${v.readAt.slice(0, 16).replace('T', ' ')}${v.at ? ` at ${v.at.slice(0, 12)}` : ''}${v.signed ? `, signed ${v.signed.at.slice(0, 10)}, list ${v.signed.sequence}` : ''}` : 'not read yet';
   return `${v.name}${v.official ? ' (official)' : ''}\t${v.sourceText}\t${read}${v.error ? `\n  ${v.code ?? 'error'}: ${v.error}` : ''}`;
 }
 

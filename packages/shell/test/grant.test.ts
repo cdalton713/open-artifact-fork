@@ -271,7 +271,7 @@ describe('the add-a-model-source form', () => {
 
   it('saves with models.set, then reads back only what models.list shows', async () => {
     const view = { name: 'work', kind: 'openai', label: 'Work', baseUrl: 'https://api.openai.com/v1', host: 'api.openai.com', hasKey: true, keyHint: '1234', models: { default: 'gpt-5' }, allowModels: [] };
-    const list: ModelsListResponse = { default: null, providers: [view as ModelsListResponse['providers'][number]], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000 } };
+    const list: ModelsListResponse = { default: null, providers: [view as ModelsListResponse['providers'][number]], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000, perSourcePerDay: 500 } };
     const { fetch, calls } = fakeFetch({ '/api/open-artifacts.models.set': { body: {} }, '/api/open-artifacts.models.list': { body: list } });
     const api = createLibraryApi({ fetch });
     const draft: SourceDraft = { ...emptyDraft('openai'), name: 'Work', apiKey: 'sk-abcdefgh1234', models: { default: 'gpt-5', quick: '', complex: '' } };
@@ -304,7 +304,7 @@ describe('the add-a-model-source form', () => {
     assert.equal(draftOfView({ ...view, label: '', baseUrl: '' }).name, 'work');
     assert.equal(draftOfView({ ...view, label: '', baseUrl: '' }).baseUrl, DEFAULT_MODEL_BASE_URLS.openai);
 
-    const list: ModelsListResponse = { default: null, providers: [{ ...view, label: 'Team OpenAI' }], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000 } };
+    const list: ModelsListResponse = { default: null, providers: [{ ...view, label: 'Team OpenAI' }], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000, perSourcePerDay: 500 } };
     const { fetch, calls } = fakeFetch({ '/api/open-artifacts.models.set': { body: {} }, '/api/open-artifacts.models.list': { body: list } });
     const saved = await saveSource(createLibraryApi({ fetch }), renamed, ['work'], view);
     assert.equal(saved.key, 'work');
@@ -321,7 +321,7 @@ describe('permissions.request("sample"): the dialog without a call', () => {
       { name: 'env', kind: 'openai', label: '', baseUrl: 'https://x.example/v1', host: 'x.example', hasKey: true, keyEnv: { name: 'X_KEY', set: false }, models: { default: 'm' }, allowModels: [] },
     ],
     harnesses: [{ provider: 'harness:codex', title: 'Codex', available: false, reason: 'Codex is not connected' }],
-    limits: { perArtifactPerHour: 60, maxOutputTokens: 16000 },
+    limits: { perArtifactPerHour: 60, maxOutputTokens: 16000, perSourcePerDay: 500 },
   };
 
   it('offers what a call would: apps first, then key sources; an unset variable cannot be picked', () => {

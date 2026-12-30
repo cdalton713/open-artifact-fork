@@ -12,7 +12,7 @@ Load this reference whenever adding, modifying, or removing features, artifact t
 
 - `README.md` & `README.zh-CN.md` — Project landing page (overview, 8-type summary table, plugin install matrix, self-hosting links, dev/release basics, repo layout).
 - `AGENTS.md` (included by `CLAUDE.md`) — Concise orientation, essential commands, mandatory doc sync rule, release rule, and progressive-loading index to `docs/references/`.
-- `docs/references/*.md` — Deep contributor/coding-agent references (`architecture.md`, `artifact-types.md`, `build-test-release.md`, `docs-maintenance.md`).
+- `docs/references/*.md` — Deep contributor/coding-agent references (`architecture.md`, `artifact-types.md`, `build-test-release.md`, `official-templates.md`, `docs-maintenance.md`).
 
 ### User & agent guides in `docs/` (all bilingual: `<name>.md` + `<name>.zh-CN.md`)
 

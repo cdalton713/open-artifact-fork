@@ -6,7 +6,7 @@
  * this browser (or, with "This tab only", in this tab's memory) and sent only to the endpoint.
  */
 
-import { SAMPLE_EFFORTS, type ModelProviderKind, type ModelProviderView, type ModelsTestResult, type SampleEffort } from '@openartifactsai/protocol';
+import { SAMPLE_EFFORTS, type KeyStorageView, type ModelProviderKind, type ModelProviderView, type ModelsTestResult, type SampleEffort } from '@openartifactsai/protocol';
 import { Button, SelectInput, TextInput } from '@openartifactsai/ui';
 import { CircleCheck, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
@@ -22,6 +22,8 @@ import {
   draftProblem,
   emptyDraft,
   hostOf,
+  keyKeptWords,
+  sentences,
   keyStays,
   modelOptions,
   providerConfigOf,
@@ -48,6 +50,8 @@ export interface SavedSourceInfo {
 export interface ModelSourceFormProps {
   /** The keys of the sources there are (a new one may not take one). */
   taken: readonly string[];
+  /** Where the computer keeps keys (`models.list`'s `keys`); not asked of a site, where the browser does. */
+  keys?: KeyStorageView;
   onSaved(source: SavedSourceInfo): void;
   onCancel(): void;
   /**
@@ -68,7 +72,7 @@ const ENV_EXAMPLE = '${OPENAI_API_KEY}';
  * A labelled field: its label above, the control, a hint below. A select (`select`) names itself (`aria-label`), so
  * its label is only shown.
  */
-function Field({ id, label, hint, select, children }: { id: string; label: string; hint?: string; select?: boolean; children: ReactNode }) {
+function Field({ id, label, hint, select, children }: { id: string; label: string; hint?: ReactNode; select?: boolean; children: ReactNode }) {
   return (
     <div className="mt-3 first:mt-0">
       {select ? (
@@ -100,7 +104,7 @@ function Outcome({ result }: { result: { ok: boolean; message: string } }) {
 }
 
 /** The form. Enter in a field saves. */
-export function ModelSourceForm({ taken, onSaved, onCancel, initial = null, api = defaultApi }: ModelSourceFormProps) {
+export function ModelSourceForm({ taken, keys, onSaved, onCancel, initial = null, api = defaultApi }: ModelSourceFormProps) {
   const [draft, setDraft] = useState<SourceDraft>(() => (initial ? draftOfView(initial) : emptyDraft()));
   // A key saved for this source stays only while the kind and the endpoint's origin do; else it must be typed again.
   const keptKey = initial ? savedKeyText(initial) : '';
@@ -126,7 +130,7 @@ export function ModelSourceForm({ taken, onSaved, onCancel, initial = null, api 
       : t('siteKeyHint', { host: keyHost })
     : savedKey
       ? t('sourceKeyKeepHint', { key: savedKey, example: ENV_EXAMPLE })
-      : t('sourceKeyHint', { example: ENV_EXAMPLE });
+      : sentences(t(keyKeptWords(keys)), t('sourceKeyHint', { example: ENV_EXAMPLE }));
 
   const problem = draftProblem(draft, taken, initial);
   const patch = (next: Partial<SourceDraft>): void => {
@@ -263,7 +267,12 @@ export function ModelSourceForm({ taken, onSaved, onCancel, initial = null, api 
       <Field
         id={ids.key}
         label={t('sourceKey')}
-        hint={keyHint}
+        hint={
+          <>
+            {keyHint}
+            <span className="mt-0.5 block" data-key-advice="">{t('keyOwnHint')}</span>
+          </>
+        }
       >
         <TextInput
           id={ids.key}

@@ -14,6 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { OpenArtifactsError, sendProviderOf, type SendArticle, type SendDocFacts, type SendFormat, type SendLibraryEvent, type SendProviderInfo, type SendRun } from '@openartifactsai/protocol';
 import { SendFailure, type SendContext, type SendJob, type SendOutcome, type SendProvider, type SendTokens } from '../src/send/provider.ts';
 import { SendService, type SendServiceOptions, type SendSource } from '../src/send/service.ts';
+import { KeyKeeper } from '../src/key-keeper.ts';
+import { memoryStore } from './key-store-fixture.ts';
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'send-program.mjs');
 const SECRET = 'app-secret-0123456789-TAIL';
@@ -504,7 +506,7 @@ function signInWorld(options: { exchange?: () => Promise<SendTokens>; deliver?: 
   ]);
   const back = (query: Record<string, string>) => w.service.callback(new URLSearchParams(query));
   const signIn = async (): Promise<string> => {
-    w.service.signIn({ name: 'fs' });
+    await w.service.signIn({ name: 'fs' });
     const { state } = asked.authorize!;
     assert.equal((await back({ state, code: 'the-code-0123' })).page, 'done');
     return state;
@@ -514,7 +516,7 @@ function signInWorld(options: { exchange?: () => Promise<SendTokens>; deliver?: 
 
 test('signing in: PKCE, a state that works once, tokens in no answer', async () => {
   const { w, asked, back, signIn } = signInWorld();
-  assert.throws(() => w.service.signIn({ name: 'fs' }), code('not_found'));
+  await assert.rejects(w.service.signIn({ name: 'fs' }), code('not_found'));
   await w.service.set(feishu);
   const view = async () => (await w.service.list()).targets[0]!;
   assert.deepEqual([(await view()).ready, (await view()).signIn], [false, { state: 'out', callback: 'http://localhost:4800/api/open-artifacts.send.callback' }]);
@@ -528,9 +530,9 @@ test('signing in: PKCE, a state that works once, tokens in no answer', async () 
   assert.equal((await back({ state, code: 'again' })).page, 'stale');
   assert.equal((await back({ state: 'made-up', code: 'x' })).page, 'stale');
   assert.equal((await back({ code: 'x' })).page, 'stale');
-  w.service.signIn({ name: 'fs' });
+  await w.service.signIn({ name: 'fs' });
   const replaced = asked.authorize!.state;
-  w.service.signIn({ name: 'fs' });
+  await w.service.signIn({ name: 'fs' });
   assert.equal((await back({ state: replaced, code: 'x' })).page, 'stale');
   assert.equal((await back({ state: asked.authorize!.state, error: 'access_denied' })).page, 'refused');
   assert.equal(asked.exchange!.code, 'the-code-0123', 'nothing else was exchanged');
@@ -547,7 +549,7 @@ test('signing in: PKCE, a state that works once, tokens in no answer', async () 
 test('a sign-in for settings that changed meanwhile is not taken; a change of them drops the one there is', async () => {
   const { w, asked, back, signIn } = signInWorld();
   await w.service.set(feishu);
-  w.service.signIn({ name: 'fs' });
+  await w.service.signIn({ name: 'fs' });
   const other = { ...feishu, target: { ...feishu.target, settings: { appId: 'cli_2' } } };
   await w.service.set(other);
   assert.equal((await back({ state: asked.authorize!.state, code: 'x' })).page, 'stale');
@@ -574,7 +576,7 @@ test('a refused token is renewed once; a failed exchange signs nobody in', async
   assert.deepEqual([handed, asked.refreshed], [[ACCESS, ACCESS, `${ACCESS}-1`, `${ACCESS}-1`], 1]);
   const failing = signInWorld({ exchange: async () => { throw new SendFailure('bad_credentials', `Wrong ${SECRET}`); } });
   await failing.w.service.set(feishu);
-  failing.w.service.signIn({ name: 'fs' });
+  await failing.w.service.signIn({ name: 'fs' });
   assert.equal((await failing.back({ state: failing.asked.authorize!.state, code: 'c0de' })).page, 'failed');
   assert.equal((await failing.w.service.list()).targets[0]!.signIn?.state, 'out');
   assert.ok(!failing.w.said().includes(SECRET));
@@ -637,4 +639,36 @@ test('an artifact confined to a workspace is converted inside its own folder, an
   assert.equal((await send(w, { to: 'mp' })).state, 'done');
   await until(() => readdirSync(folder).length === 0);
   assert.ok(existsSync(folder), 'one that was there before stays');
+});
+
+test('secrets in the key store: a provider gets them, never the references; one the store does not give stops the send', async () => {
+  const memory = memoryStore();
+  const handed: unknown[] = [];
+  const providers = [
+    provider('wechat', async (_, ctx) => {
+      handed.push({ ...ctx.secrets });
+      return { state: 'draft', remote: { id: 'm' } };
+    }),
+  ];
+  const keys = () => new KeyKeeper({ storage: () => 'system', store: () => memory.store });
+  const w = world(providers, { options: { keys: keys() } });
+  await w.service.set(mp);
+  const text = readFileSync(join(w.dir, 'send.json'), 'utf8');
+  assert.ok(!text.includes(SECRET) && /"appSecret": "oskey:/.test(text));
+  assert.equal((await send(w, { to: 'mp' })).state, 'done');
+  assert.deepEqual(handed, [{ appSecret: SECRET }]);
+  // Kept when it is left out, and still the same one.
+  await w.service.set({ ...mp, target: { ...mp.target, label: 'Mine', secrets: {} } });
+  assert.equal((await send(w, { to: 'mp' })).state, 'done');
+  assert.deepEqual(handed[1], { appSecret: SECRET });
+
+  memory.state.broken = 'get';
+  const later = world(providers, { options: { keys: keys(), files: { targets: join(w.dir, 'send.json'), tokens: join(w.dir, 'send-tokens.json'), records: join(w.dir, 'send') } } });
+  const list = await later.service.list();
+  assert.equal(list.targets[0]!.ready, false);
+  assert.match(list.keys!.problem!, /locked/);
+  const run = await send(later, { to: 'mp' }).catch((error: Error) => error);
+  assert.match(JSON.stringify(run instanceof Error ? run.message : run.error), /key store did not give/);
+  assert.equal(handed.length, 2);
+  assert.ok(![w.said(), later.said(), JSON.stringify([list, run])].some((said) => said.includes(SECRET) || /oskey:[0-9a-f]/.test(said)));
 });

@@ -1,11 +1,14 @@
 /**
  * `send.json`: the targets artifacts are sent to (a service, or a program of the person's), their settings and their
- * secrets. Mode 0600. A secret is a literal or `${NAME}`, read from the environment when a send runs; no view built here
- * carries one. A change keeps the secrets it leaves out, unless it changes where they would go.
+ * secrets. Mode 0600. A secret is a literal, `${NAME}`, read from the environment when a send runs, or a reference to
+ * this computer's key store, which the service reads (key-keeper.ts); no view built here carries one. A change keeps the
+ * secrets it leaves out, unless it changes where they would go.
  */
 
 import { existsSync } from 'node:fs';
 import {
+  isKeyReference,
+  keyHintOf,
   OpenArtifactsError,
   SEND_TARGET_NAME,
   sendProviderOf,
@@ -20,6 +23,7 @@ import {
   type SendTargetConfig,
   type SendTargetView,
 } from '@openartifactsai/protocol';
+import { KEY_REFERENCE_MESSAGE } from '@openartifactsai/model-gateway';
 import { expandVariables } from '../models/config.ts';
 import { keyVariableOf } from '../media/config.ts';
 import { files, readJson, writeJson } from '../paths.ts';
@@ -43,15 +47,20 @@ export function readSend(file = files.send()): SendConfig {
   return { targets };
 }
 
-/** Writes one target (`null` takes it out), keeping the others as they are. Atomic, mode 0600. */
+/** Writes one target (`null` takes it out), its secrets as given (the service writes through the key keeper). Atomic, mode 0600. */
 export function writeSendTarget(name: string, target: SendTargetConfig | null, file = files.send()): void {
+  writeJson(file, withSendTarget(name, target, file), 0o600);
+}
+
+/** The file's object with one target changed (`null` takes it out), the others as they are. */
+export function withSendTarget(name: string, target: SendTargetConfig | null, file = files.send()): { targets: Record<string, unknown> } {
   const kept = rawTargets(file);
   // Edited by hand and broken: writing it anew would lose every target and key in it.
   if (!kept) throw new OpenArtifactsError('conflict', `${file} cannot be read: it is not JSON.`, { fix: 'Correct it, or move it away, then try again.' });
   // A changed one keeps its place in the list.
   const others = Object.entries(kept).flatMap(([other, value]) => (other !== name ? [[other, value]] : target ? [[name, target]] : []));
   if (target && !Object.hasOwn(kept, name)) others.push([name, target]);
-  writeJson(file, { targets: Object.fromEntries(others) }, 0o600);
+  return { targets: Object.fromEntries(others) };
 }
 
 /** A target of this name, or undefined (never a property every object has). */
@@ -79,6 +88,7 @@ export function sendTargetFrom(value: unknown): SendTargetConfig {
   if (bad !== undefined) throw new OpenArtifactsError('invalid_argument', `target.settings: ${JSON.stringify(bad.slice(0, 80))} is not a name a setting can have.`);
   const broken = /[\u0000-\u001f\u007f]/;
   if (target.command?.some((word) => word.includes('\0'))) throw new OpenArtifactsError('invalid_argument', 'target.command: the program and its arguments, a list of texts.');
+  if (Object.values(secrets).some(isKeyReference)) throw new OpenArtifactsError('invalid_argument', `target.secrets: ${KEY_REFERENCE_MESSAGE}`);
   if (Object.values(secrets).some((secret) => broken.test(secret))) throw new OpenArtifactsError('invalid_argument', 'target.secrets: each is one line.');
   return {
     ...(target.provider ? { provider: target.provider } : { command: [...target.command!] }),
@@ -118,7 +128,10 @@ function holderOf(target: SendTargetConfig): string {
  */
 export const sendPlaceOf = (target: SendTargetConfig): string => (target.command ? 'command' : holderOf(target));
 
-/** What a target's sign-in was made with: once this changes, the sign-in is of no use, or of another account. */
+/**
+ * What a target's sign-in was made with (its secrets themselves, not the references to them): once this changes, the
+ * sign-in is of no use, or of another account.
+ */
 export const sendBindingOf = (target: SendTargetConfig): string =>
   JSON.stringify([holderOf(target), sendSecretNames(target).map(({ name }) => target.secrets?.[name] ?? '')]);
 
@@ -156,13 +169,20 @@ export function applySendSet(config: SendConfig, request: Partial<SendSetRequest
   return { name, target, ...(before ? { before } : {}), said: `${before ? 'changed' : 'added'} the send target ${name} (${what}, ${how})${agent && !stays ? '; agents may no longer send there' : ''}` };
 }
 
-/** A target's secrets, read now, and the first one that is needed and missing, in words. */
+/** What a target whose secret the key store did not give is told: nothing is sent in its place. */
+const secretLost = (label: string): string => `${label}: this computer's key store did not give it. Enter it again in the settings of this target.`;
+
+/** A target's secrets, read now, and the first one that is needed and missing, in words. A reference is no secret. */
 export function sendSecretsOf(target: SendTargetConfig, env: NodeJS.ProcessEnv = process.env): { secrets: Record<string, string>; missing?: string } {
   const secrets: Record<string, string> = {};
   let missing: string | undefined;
   for (const { name, label, required } of sendSecretNames(target)) {
     const kept = target.secrets?.[name];
     const variable = keyVariableOf(kept);
+    if (kept !== undefined && isKeyReference(kept)) {
+      missing ??= secretLost(label);
+      continue;
+    }
     const value = kept === undefined ? '' : variable ? expandVariables(kept, env) : kept;
     if (value) secrets[name] = value;
     else if (kept !== undefined) missing ??= `The variable ${variable} is not set where Open Artifacts runs.`;
@@ -171,11 +191,12 @@ export function sendSecretsOf(target: SendTargetConfig, env: NodeJS.ProcessEnv =
   return { secrets, ...(missing ? { missing } : {}) };
 }
 
-/** A secret as lists show it: the end of a long literal, or the variable's name. */
+/** A secret as lists show it: the end of a long one, or the variable's name. */
 export function sendSecretView(kept: string, env: NodeJS.ProcessEnv = process.env): SendSecretView {
   const variable = keyVariableOf(kept);
   if (variable) return { env: { name: variable, set: !!expandVariables(kept, env) } };
-  return kept.length >= 12 ? { hint: kept.slice(-4) } : {};
+  const hint = keyHintOf(kept);
+  return hint ? { hint } : {};
 }
 
 /** What a target takes and leaves: the service's own facts, or what the program said of itself. */

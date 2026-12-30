@@ -69,10 +69,11 @@ function imageLine(offer: MediaKindOffer): string[] {
   return parts;
 }
 
-/** What a source says it can do for one kind, and whether this hour's calls are spent. */
+/** What a source says it can do for one kind, and whether this hour's calls, or its source's of today, are spent. */
 function capsOf(kind: MediaKind, offer: MediaKindOffer, truncated: boolean): string[] {
   const parts = kind === 'speech' ? speechLine(offer, truncated) : kind === 'transcript' ? transcriptLine(offer) : kind === 'image' ? imageLine(offer) : clipCapsParts(kind, offer);
-  if (offer.hour.limit && offer.hour.calls >= offer.hour.limit) parts.push(`none left this hour (${offer.hour.limit} an hour)`);
+  if (offer.day?.limit && offer.day.calls >= offer.day.limit) parts.push(`none left today (${offer.day.limit} a day)`);
+  else if (offer.hour.limit && offer.hour.calls >= offer.hour.limit) parts.push(`none left this hour (${offer.hour.limit} an hour)`);
   return parts;
 }
 

@@ -122,6 +122,7 @@ export type PersonAct =
   | 'type-untrust'
   | 'owner-access'
   | 'agent-access'
+  | 'key-storage'
   | 'config-set'
   | 'type-install'
   | 'type-update'
@@ -183,6 +184,8 @@ const ACT_TEXT: Record<PersonAct, { what: string; panel: string }> = {
   // Where artifacts go and the like: standing configuration of this computer or of a repository.
   'owner-access': { what: 'Managing remote access to the whole library', panel: 'run the command' },
   'agent-access': { what: 'Changing the permissions of agent sessions', panel: 'choose agent access in Settings' },
+  // A key in a file is one an agent can read.
+  'key-storage': { what: "Choosing where the person's keys are kept", panel: 'run the command' },
   'config-set': { what: 'Changing an Open Artifacts setting', panel: 'run the command' },
   // Another publisher's type, whose instructions agents will be given: the person reads it and decides.
   'type-install': { what: 'Installing a type', panel: 'install it from the Types tab of the home page, where they read it first' },
@@ -227,11 +230,17 @@ const SHARE_ACTIONS = new Set<PersonAct>([
   'publish', 'unpublish', 'share-start', 'share-update', 'share-auto', 'share-settings', 'share-stop', 'folder-share', 'folder-stop', 'send',
 ]);
 
-// Never delegated, whatever the access level: an agent's own permissions, remote access to the library, media sources
-// and send targets (their keys, like model sources and the person's answers to a page's model and media calls, which no
+// Never delegated, whatever the access level: an agent's own permissions, remote access to the library, where the
+// person's keys are kept, media sources and send targets (their keys, like model sources and the person's answers to a page's model and media calls, which no
 // level hands to an agent either: the daemon's `media.*` and `grants.*` routes, and those of `send.*` that set targets
 // up, refuse an agent session at every level).
-const PERSON_ONLY = new Set<PersonAct>(['agent-access', 'owner-access', 'media-sources', 'send-targets']);
+const PERSON_ONLY = new Set<PersonAct>(['agent-access', 'key-storage', 'owner-access', 'media-sources', 'send-targets']);
+
+/** The act that setting a `config` key is. */
+export const configAct = (key: unknown): PersonAct => {
+  const name = String(key).trim();
+  return name === 'agentAccess' ? 'agent-access' : name === 'keyStorage' ? 'key-storage' : 'config-set';
+};
 
 /** An agent cannot grant its own permissions, even with full CLI access. */
 export function agentMay(act: PersonAct, remote: string | null | undefined, settings: SharingKeys): boolean {

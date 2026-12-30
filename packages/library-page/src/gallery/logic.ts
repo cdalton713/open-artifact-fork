@@ -42,6 +42,7 @@ import {
   type TypePackagePreview,
   type TypesSiteType,
   type TypeUpdateChanges,
+  type WithdrawnNotice,
   type TypeView,
 } from '@openartifactsai/protocol';
 import { errorCode, errorReason, type PageArtifact, type TypeTile } from '../library/routes.ts';
@@ -60,7 +61,7 @@ const LANGUAGES_MAX = 20;
 const str = (value: unknown): value is string => typeof value === 'string';
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 const SCOPES: readonly TypeScope[] = ['project', 'user', 'extra', 'installed', 'builtin'];
-const CODES: readonly MarketplaceErrorCode[] = ['unreachable', 'timeout', 'not_found', 'invalid', 'conflict', 'error'];
+const CODES: readonly MarketplaceErrorCode[] = ['unreachable', 'timeout', 'not_found', 'invalid', 'conflict', 'signature', 'error'];
 
 /** One line of a publisher's words: control characters out, spaces folded, cut to `max`. */
 export function plainText(value: unknown, max: number): string {
@@ -140,6 +141,41 @@ export function marketplaceViewOf(value: unknown): MarketplaceView | null {
 export function marketplacesOf(value: unknown): MarketplaceView[] {
   const list = record(value)?.marketplaces;
   return (Array.isArray(list) ? list : []).map(marketplaceViewOf).filter((m): m is MarketplaceView => m !== null);
+}
+
+/** The notices of withdrawn template versions of `marketplaces.withdrawn`'s answer; what is not one is left out. */
+export function withdrawnOf(value: unknown): WithdrawnNotice[] {
+  const list = record(value)?.withdrawn;
+  return (Array.isArray(list) ? list : []).flatMap((item): WithdrawnNotice[] => {
+    const v = record(item);
+    const reason = plainText(v?.reason, GALLERY_TEXT_LIMITS.note);
+    if (!v || !str(v.id) || !str(v.uid) || !str(v.slug) || !str(v.version) || !str(v.digest) || !reason) return [];
+    const reasons = Object.fromEntries(Object.entries(record(v.reasons) ?? {}).slice(0, LANGUAGES_MAX).map(([lang, text]) => [lang, plainText(text, GALLERY_TEXT_LIMITS.note)] as const).filter(([, text]) => text));
+    const artifacts = (Array.isArray(v.artifacts) ? v.artifacts : []).flatMap((a) => {
+      const made = record(a);
+      return made && str(made.id) && str(made.title) ? [{ id: made.id, title: plainText(made.title, GALLERY_TEXT_LIMITS.title) || made.id, updatedAt: str(made.updatedAt) ? made.updatedAt : '' }] : [];
+    });
+    return [
+      {
+        id: v.id,
+        uid: v.uid,
+        slug: v.slug,
+        name: plainText(v.name, GALLERY_TEXT_LIMITS.name) || v.slug,
+        version: v.version,
+        digest: v.digest,
+        at: str(v.at) ? v.at : '',
+        foundAt: str(v.foundAt) ? v.foundAt : '',
+        reason,
+        ...(Object.keys(reasons).length ? { reasons } : {}),
+        ...(str(v.url) && /^https:\/\//.test(v.url) ? { url: v.url } : {}),
+        state: v.state === 'replaced' || v.state === 'gone' ? v.state : 'off',
+        ...(str(v.to) ? { to: v.to } : {}),
+        ...(str(v.newer) ? { newer: v.newer } : {}),
+        artifacts,
+        count: Math.max(typeof v.count === 'number' && Number.isFinite(v.count) ? v.count : 0, artifacts.length),
+      },
+    ];
+  });
 }
 
 /** Whether the person may add marketplaces here (`mayAdd: false` from an app that carries Open Artifacts: no). */
@@ -711,9 +747,15 @@ export function updateLink(card: Pick<GalleryCard, 'standing' | 'local' | 'sourc
   return offer === 'update' && card.source.kind === 'marketplace' && card.source.official ? 'here' : 'details';
 }
 
-/** Whether an update brings nothing the person has to look at first: it asks for no more, and replaces no change of theirs. */
+/** What an update's instructions send an agent to, or have it run, that the installed ones do not: each in one line. */
+export const newStepsOf = (changes: TypeUpdateChanges | undefined): string[] => (changes?.steps ? [...changes.steps.addresses, ...changes.steps.commands, ...changes.steps.scripts].map((s) => plainText(s, 200)).concat(changes.steps.more ? `+${changes.steps.more}` : []) : []);
+
+/**
+ * Whether an update brings nothing the person has to look at first: it asks for no more, replaces no change of theirs,
+ * and its instructions send an agent nowhere new.
+ */
 export const plainUpdate = (changes: TypeUpdateChanges | undefined): boolean =>
-  !!changes && !changes.edited && !changes.capabilities.added.length && !changes.network.added.length;
+  !!changes && !changes.edited && !changes.capabilities.added.length && !changes.network.added.length && !newStepsOf(changes).length;
 
 /** What Uninstall does for a card: the type it takes (`types.uninstall {id}`), and whether it is a folder of the person's own. */
 export interface Removal {

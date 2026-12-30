@@ -34,6 +34,8 @@ import {
   cleanMediaSource,
   mediaConfigOf,
   mediaInputRefs,
+  keyHintOf,
+  mediaDailyLimitsOf,
   mediaLimitsOf,
   mediaSettingsOf,
   mediaSourceProblem,
@@ -81,11 +83,12 @@ import {
   type SiteMediaMakeResponse,
   type SiteMediaWireFile,
   type UsageSummaryResponse,
+  isKeyReference,
   isMediaErrorCode,
   siteMediaBase64,
   siteMediaBytes,
 } from '@openartifactsai/protocol';
-import { SampleLimiter, UsageBook } from '@openartifactsai/model-gateway';
+import { KEY_REFERENCE_MESSAGE, SampleLimiter, UsageBook } from '@openartifactsai/model-gateway';
 import { BrowserMediaConsent, MediaConsentFailure } from './browser-media-consent.ts';
 import { JsonStore, mergeUsage, type StorageEvents } from './browser-storage.ts';
 import { SITE_MEDIA_KEY } from './site-media.ts';
@@ -191,7 +194,7 @@ class MediaUsage extends UsageBook {
     return this.#store.read();
   }
   protected override keep(): void {
-    this.#store.write(mergeUsage(this.#store.read(), this.records()));
+    this.#store.write(mergeUsage(this.#store.read(), this.records(), this.now()));
   }
   protected override keepOpen(): void {
     this.keep();
@@ -345,6 +348,9 @@ export class BrowserMedia {
 
   #view(name: string, source: MediaSourceConfig, providers: readonly MediaProviderInfo[]): BrowserMediaSourceView {
     const label = source.label || providers.find((p) => p.provider === source.provider)?.label || source.provider || name;
+    const hint = source.apiKey ? keyHintOf(source.apiKey) : undefined;
+    const media = this.media();
+    const [limits, daily] = [mediaLimitsOf(media), mediaDailyLimitsOf(media)];
     return {
       name,
       label,
@@ -352,7 +358,8 @@ export class BrowserMedia {
       kinds: [...source.kinds],
       ...(source.baseUrl ? { baseUrl: source.baseUrl } : {}),
       hasKey: !!source.apiKey,
-      ...(source.apiKey ? { keyHint: source.apiKey.slice(-4) } : {}),
+      ...(hint ? { keyHint: hint } : {}),
+      ...(source.apiKey ? { day: Object.fromEntries(source.kinds.map((kind) => [kind, { calls: this.#limiter(kind, limits[kind]).dayCalls(name), limit: daily[kind] }])) } : {}),
       remote: remoteOf(source),
       ...Object.fromEntries(MEDIA_KINDS.filter((kind) => source[kind]).map((kind) => [kind, { ...source[kind] }])),
       ...(this.#tabOnly[name] ? { tabOnly: true } : {}),
@@ -368,6 +375,7 @@ export class BrowserMedia {
 
   /** `media.list`. */
   async mediaList(): Promise<MediaListResponse> {
+    this.#usage.reload();
     const media = this.media();
     const providers = this.config.viewerKey ? (await this.#providersModule()).providerCatalog() : [];
     this.#catalog = providers;
@@ -386,6 +394,7 @@ export class BrowserMedia {
       sources,
       default: { ...media.default, ...defaults },
       limits,
+      dailyLimits: mediaDailyLimitsOf(media),
       // No agent app makes media on a site.
       prefer: Object.fromEntries(MEDIA_KINDS.map((kind) => [kind, 'source'])) as MediaListResponse['prefer'],
       kinds,
@@ -414,6 +423,7 @@ export class BrowserMedia {
     const info = providers.find((p) => p.provider === source.provider);
     if (!info) return `provider: ${source.provider} is not one a web page can call.`;
     if (source.apiKey && /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(source.apiKey)) return 'apiKey: a web page reads no environment; paste the key.';
+    if (source.apiKey && isKeyReference(source.apiKey)) return `apiKey: ${KEY_REFERENCE_MESSAGE}`;
     const address = source.baseUrl || info.baseUrl;
     if (address) {
       const problem = siteEndpointProblem(address, { mode: 'viewer-key', ...(this.config.endpoints ? { endpoints: this.config.endpoints } : {}) }, this.origin);
@@ -476,14 +486,15 @@ export class BrowserMedia {
         return { ...c, default: defaults };
       });
     }
-    if (request.limits !== undefined) {
+    for (const field of ['limits', 'dailyLimits'] as const) {
+      if (request[field] === undefined) continue;
       const set: Partial<Record<MediaKind, number>> = {};
-      for (const [kind, n] of Object.entries(request.limits ?? {})) {
-        if (!MEDIA_KINDS.includes(kind as MediaKind)) throw new OpenArtifactsError('invalid_argument', `limits.${kind}: not a media kind.`);
-        if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new OpenArtifactsError('invalid_argument', `limits.${kind}: a whole number, 0 for no hourly cap.`);
+      for (const [kind, n] of Object.entries(request[field] ?? {})) {
+        if (!MEDIA_KINDS.includes(kind as MediaKind)) throw new OpenArtifactsError('invalid_argument', `${field}.${kind}: not a media kind.`);
+        if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new OpenArtifactsError('invalid_argument', `${field}.${kind}: a whole number, 0 for no ${field === 'limits' ? 'hourly' : 'daily'} cap.`);
         set[kind as MediaKind] = n;
       }
-      this.#write((c) => ({ ...c, limits: { ...c.limits, ...set } }));
+      this.#write((c) => ({ ...c, [field]: { ...c[field], ...set } }));
     }
     return this.mediaList();
   }
@@ -658,6 +669,7 @@ export class BrowserMedia {
         maxWaiting: MEDIA_MAX_WAITING,
         perHour,
         counter: this.#usage.counter(kind),
+        days: this.#usage.sourceCounter(kind),
         now: this.#now,
         words: { calls: KIND_CALLS(kind), caller: 'artifact' },
       });
@@ -682,6 +694,7 @@ export class BrowserMedia {
   async offers(artifact: MediaArtifact): Promise<MediaOffers> {
     this.#usage.reload();
     const limits = mediaLimitsOf(this.media());
+    const daily = mediaDailyLimitsOf(this.media());
     const out = { setup: this.config.viewerKey ? SITE_MEDIA_SETUP : 'This site makes only the kinds its own source makes.' } as MediaOffers;
     let providers: MediaProvidersModule | null = null;
     if (this.config.viewerKey) {
@@ -707,7 +720,8 @@ export class BrowserMedia {
         continue;
       }
       const hour = choice.site ? (siteHour[kind] ?? { calls: 0, limit: 0 }) : { calls: this.#limiter(kind, limits[kind]).hourCalls(artifact.id), limit: limits[kind] };
-      const named = { source: choice.label, name: choice.name, remote: choice.remote, hour, ...(!choice.site && choice.via ? { via: choice.via } : {}) };
+      const day = !choice.site && choice.source.apiKey ? { day: { calls: this.#limiter(kind, limits[kind]).dayCalls(choice.name), limit: daily[kind] } } : {};
+      const named = { source: choice.label, name: choice.name, remote: choice.remote, hour, ...day, ...(!choice.site && choice.via ? { via: choice.via } : {}) };
       const problem = artifact.edits ? null : SITE_MEDIA_EDITORS_ONLY;
       if (problem) {
         out[kind] = { ...named, available: false, reason: problem };
@@ -764,6 +778,8 @@ export class BrowserMedia {
       throw new BrowserMediaFailure('no_source', `No source makes ${kind} for you on this site.`, this.config.viewerKey ? SITE_MEDIA_SETUP : undefined);
     }
     const started = this.#now();
+    // Set once the call has its turn: from there it goes to the source.
+    let sent = false;
     const record = (code: SampleUsageRecord['code'], extra: { model?: string; units?: MediaUnits } = {}): void => {
       this.#usage.reload();
       this.#usage.append({
@@ -774,6 +790,7 @@ export class BrowserMedia {
         ms: Math.max(0, this.#now() - started),
         code,
         rounds: 0,
+        sent,
         kind,
         source: choice.label,
         ...(extra.model ? { model: extra.model.slice(0, 120) } : {}),
@@ -811,16 +828,19 @@ export class BrowserMedia {
     const degraded = siteMediaDegrade(request, description);
     let release: (() => void) | null = null;
     if (!choice.site) {
-      const limit = mediaLimitsOf(this.media())[kind];
+      const media = this.media();
+      const limit = mediaLimitsOf(media)[kind];
+      const day = choice.source.apiKey ? { source: choice.name, limit: mediaDailyLimitsOf(media)[kind] } : undefined;
       try {
         this.#usage.reload();
-        release = await this.#limiter(kind, limit).acquire(artifact.id, signal ? { signal } : {});
+        release = await this.#limiter(kind, limit).acquire(artifact.id, { ...(signal ? { signal } : {}), ...(day ? { day } : {}) });
       } catch (error) {
         const code = (error as { code?: string })?.code === 'cancelled' ? 'cancelled' : 'rate_limited';
         record(code);
-        throw new BrowserMediaFailure(code, (error as Error).message, code === 'rate_limited' ? `The hourly limit is set in Settings → Models on this site (now ${limit || 'none'}).` : undefined);
+        throw new BrowserMediaFailure(code, (error as Error).message, code === 'rate_limited' ? `The limits are set in Settings → Access & limits on this site (now ${limit || 'no cap'} per artifact per hour${day ? `, ${day.limit || 'no cap'} per source per day` : ''}).` : undefined);
       }
     }
+    sent = true;
     try {
       const inputs = await call.inputs();
       const inputProblem = siteMediaInputProblem(request, inputs);

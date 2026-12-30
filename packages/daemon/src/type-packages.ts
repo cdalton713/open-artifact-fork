@@ -45,6 +45,8 @@ import {
 import { checkTypePackage, leftOutOfPackage, type CheckedTypePackage } from '@openartifactsai/server-sdk/type-package';
 import { moveIntoPlace, unpackZip, unpackZipFile, zipBytes, ZipRefusal, type ArchiveEntry, type CheckedZipFile } from '@openartifactsai/server-sdk/zip';
 import { bringsCode, currentHost, offeredStarters, refusalHere, templateHere } from './embedding-host.ts';
+import { hasSteps, instructionSteps, isInstructionFile, newSteps, toldSteps, type StepFile } from './instruction-steps.ts';
+import { withdrawnSentence, withdrawnVersion } from './official-list.ts';
 import { ensureDir, files, readJson, writeFileAtomic } from './paths.ts';
 import { checkType, packageFolderEntries } from './type-authoring.ts';
 import { folderFacts, listingDigest, packageDigest, typeChanges } from './type-changes.ts';
@@ -240,12 +242,16 @@ export async function readTypePackage(bytes: Uint8Array, source: string, o: { as
   const promptLine = previewPromptLine(manifest, { id, skill: skillText, entry: o.entry ?? null });
   const linedBefore = before && known ? previewPromptLine(before.manifest, { id, skill: before.skill, entry: known.marketplace ? `${known.marketplace.slug}@${known.marketplace.name}` : null }) : null;
   const edited = !!known?.digest && existsSync(folder) && folderDigest(folder) !== known.digest;
+  const steps = changed && facts ? newSteps(stepsOf(folderStepFiles(folder, facts.manifest?.skill), facts.manifest), stepsOf(await packageStepFiles(bytes, pkg.files, pkg.manifest.skill), pkg.manifest)) : null;
   const changes = changed && {
     ...changed,
+    ...(hasSteps(steps) ? { steps: toldSteps(steps) } : {}),
     ...(linedBefore !== promptLine ? { promptLine: { from: linedBefore, to: promptLine } } : {}),
     ...(edited ? { edited: true as const } : {}),
   };
   const digest = await packageDigest(bytes, pkg.files);
+  const withdrawn = withdrawnVersion(uid, digest);
+  if (withdrawn) throw new OpenArtifactsError('unsupported', withdrawnSentence(withdrawn, id), { status: 403 });
   return {
     preview: {
       id,
@@ -332,6 +338,13 @@ function marketplaceLines(p: TypePackagePreview): string[] {
   if (c.edited) lines.push('  edited here:  its files were changed on this computer; installing this replaces those changes');
   lines.push(`  changes:      capabilities ${both(c.capabilities)}`);
   lines.push(`                network ${both(c.network)}`);
+  if (c.steps) {
+    lines.push('                its instructions now send an agent to:');
+    for (const [what, items] of [['address', c.steps.addresses], ['command', c.steps.commands], ['script', c.steps.scripts]] as const) {
+      for (const item of items) lines.push(`                  + ${what} ${plainLine(item)}`);
+    }
+    if (c.steps.more) lines.push(`                  + ${c.steps.more} more: read the new version's files before you agree`);
+  }
   if (c.base) lines.push(`                base ${c.base.from.join(', ') || 'none'} -> ${c.base.to.join(', ') || 'none'}`);
   if (c.promptLine) {
     lines.push('                agent prompt line changed:');
@@ -478,6 +491,27 @@ export async function folderPackageBytes(dir: string): Promise<Uint8Array> {
 export function folderDigest(dir: string): string {
   const files = packageFolderEntries(dir).filter((e) => e.kind !== 'dir' && !leftOutOfPackage(e.path));
   return listingDigest(files.map((e) => ({ path: e.path, sha256: e.kind === 'file' ? sha256(readFileSync(join(dir, ...e.path.split('/')))) : e.kind })));
+}
+
+/** The files of an installed type as {@link newSteps} compares them. */
+function folderStepFiles(dir: string, skill: unknown): StepFile[] {
+  return packageFolderEntries(dir)
+    .filter((e) => e.kind === 'file' && !leftOutOfPackage(e.path))
+    .map((e) => stepFile(e.path, readFileSync(join(dir, ...e.path.split('/'))), skill));
+}
+
+/** The files of a package, the same way (each inflated once). */
+async function packageStepFiles(bytes: Uint8Array, list: readonly CheckedZipFile[], skill: unknown): Promise<StepFile[]> {
+  const out: StepFile[] = [];
+  for (const file of list) out.push(stepFile(file.path, await unpackZipFile(bytes, file), skill));
+  return out;
+}
+
+const stepFile = (path: string, bytes: Uint8Array, skill: unknown): StepFile => ({ path, sha256: sha256(bytes), ...(isInstructionFile(path, skill) ? { text: Buffer.from(bytes).toString('utf8') } : {}) });
+
+/** The steps in a type's instructions, with the files they were found in. */
+function stepsOf(list: StepFile[], manifest: (ArtifactTypeManifest & Record<string, unknown>) | null): { steps: ReturnType<typeof instructionSteps>; files: StepFile[] } {
+  return { steps: instructionSteps(list, manifest, manifest ? templateBases(manifest).map((b) => starterFolderOf(manifest, b)) : []), files: list };
 }
 
 /** Names in one line: the first few, then how many more. */

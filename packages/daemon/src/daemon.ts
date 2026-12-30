@@ -83,6 +83,7 @@ import {
   WORK_HERE_PARAMS,
   hereOrigin,
   withWorkHere,
+  type WithdrawnResponse,
   type WorkHere,
   taskMessage,
   type ArtifactDetail,
@@ -287,7 +288,7 @@ import { mergeFiles } from './replica/merge/index.ts';
 import { ReplicaTriggers } from './replica-triggers.ts';
 import { conflictAnswersOf } from './replica-text.ts';
 import type { Replicas } from './replica/types.ts';
-import { agentMay, agentMaySend, agentSendsTo, type PersonAct } from './agent-session.ts';
+import { agentMay, agentMaySend, agentSendsTo, configAct, type PersonAct } from './agent-session.ts';
 import { loadSettings, saveSettings, saveSharingSettings, type SharingPatch } from './settings.ts';
 import { ArtifactStore, sessionKeyOf, userEditsAfter, type StoreChange } from './store.ts';
 import { FolderShares, checkedSource } from './folder-shares.ts';
@@ -295,6 +296,7 @@ import { FolderStore } from './folders.ts';
 import { DesignDefaults } from './design-defaults.ts';
 import { ModelService, SAMPLE_BODY_LIMIT, type SampleArtifact } from './models/service.ts';
 import { MediaService } from './media/service.ts';
+import { KeyKeeper } from './key-keeper.ts';
 import { SendFailure, type SendProvider } from './send/provider.ts';
 import { PICTURE_MAX_BYTES } from './send/files.ts';
 import { sendProviders } from './send/providers/index.ts';
@@ -319,7 +321,9 @@ import { PageMetaCache, type PageMeta, type PageThumbnail } from './page-meta.ts
 import { Thumbnails } from './thumbnails.ts';
 import { checkType, newType, setProjectTrusted, setTypeEnabled, typeFromPage, typeFromSaved } from './type-authoring.ts';
 import { basesOf, newTemplate, templateFromArtifact, templateFromSkill } from './template-authoring.ts';
+import { withdrawnTypes } from './official-list.ts';
 import { TemplateUpdates } from './template-updates.ts';
+import { dismissWithdrawn, noteWithdrawn, withdrawnNotices } from './withdrawn-templates.ts';
 import { WakeRouter, type WakeItem, type WakeResult } from './wake.ts';
 import { askAttachments, markAskAttachmentsSent, saveAskAttachment } from './ask-attachments.ts';
 import { acceptWebSocket, type WebSocketConnection } from '@openartifactsai/server-sdk/ws';
@@ -364,6 +368,8 @@ export const LIBRARY_PATH = `${UI_PATHS.home}library/`;
 
 /** How long a `preinstall` entry that could not be read waits for the next try, ms. */
 const PREINSTALL_RETRY_MS = 5 * 60_000;
+/** How often a daemon that runs on looks whether a template that is here was withdrawn, ms. */
+const OFFICIAL_CHECK_MS = 6 * 60 * 60_000;
 /** The longest a call that needs a template waits for `preinstall` to end. */
 const PREINSTALL_WAIT_MS = 10_000;
 const PAGE_IDLE_MS = Number(process.env.OPEN_ARTIFACTS_PAGE_IDLE_MS ?? 15 * 60_000);
@@ -760,6 +766,8 @@ export interface DaemonOptions {
   appPid?: number | null;
   /** No log lines on stderr. */
   quiet?: boolean;
+  /** Keeps the person's keys (tests: a key store of their own). */
+  keys?: (log: (line: string) => void) => KeyKeeper;
   /** The built Shell (`index.html` and assets). Default {@link defaultUiDir}`('shell')`. */
   shellDir?: string;
   /** The built home page. Default {@link defaultUiDir}`('home')`. */
@@ -938,6 +946,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   readonly data: DataRefresher;
   /** The runtimes on this computer and updates (`runtime.ts`). */
   readonly runtime: RuntimeManager;
+  /** Where the person's keys are kept (`key-keeper.ts`): of model and media sources, and send targets. */
+  readonly keys: KeyKeeper;
   /** Pages' `sample` calls: the model gateway, consent, `models.json`, `grants.json` and usage (`models/`). */
   readonly models: ModelService;
   /** An artifact's `media` action (speech, transcripts, pictures, music, sound effects, video) and the `media.*` routes (`media/`). */
@@ -1010,6 +1020,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   private lastActivity = Date.now();
   private timer: ReturnType<typeof setInterval> | undefined;
   private closed = false;
+  /** When the official list was last looked at for withdrawn versions ({@link tick}): first at the first tick. */
+  private officialAt = 0;
 
   constructor(options: DaemonOptions = {}) {
     super();
@@ -1046,6 +1058,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       changed: () => (this.settings = loadSettings(this.preset)),
       locals: () => this.localTypes(),
       installs: { kept: () => this.statistics.kept(), read: () => this.statistics.installs() },
+      signedListRead: () => void this.withdrawnListed().catch((error: unknown) => this.log(`what the official list withdraws could not be handled (it is off all the same): ${(error as Error)?.message ?? error}`)),
     });
     this.templateUpdates = new TemplateUpdates({
       marketplaces: this.marketplaces,
@@ -1073,7 +1086,9 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     this.hostStarters = options.hostStarters ?? new HostStarters({ log });
     this.appLinks = options.appLinks ?? new AppLinks({ log });
     this.sessionOpener = options.sessionOpener ?? new SessionOpener({ log });
+    this.keys = options.keys?.(log) ?? KeyKeeper.ofHome({ log });
     this.models = new ModelService({
+      keys: this.keys,
       harnesses: this.harnessSources,
       emit: (event) => this.libraryEvent(event),
       shellShowing: (id) => this.shellShowing(id),
@@ -1084,6 +1099,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     });
     this.mediaLinks = new MediaLinks(() => this.origin);
     this.media = new MediaService({
+      keys: this.keys,
       // One usage log for models and media: media records carry their kind.
       usage: this.models.usage,
       usageChanged: (artifactId) => this.libraryEvent({ type: 'media/used', artifactId }),
@@ -1118,6 +1134,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       ...(options.mediaToolFetch ? { toolFetch: options.mediaToolFetch } : {}),
     });
     this.send = new SendService({
+      keys: this.keys,
       providers: options.sendProviders ?? sendProviders,
       source: (id) => this.tools.sendSource(id),
       known: (id) => !!this.store.get(id) || !!this.store.trashed(id),
@@ -1868,6 +1885,8 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     } catch (error) {
       this.log(`runtime: registering this runtime failed: ${(error as Error)?.message ?? error}`);
     }
+    // The keys go where the setting says, and are read once, so that a call need not wait for the key store.
+    void this.keys.settle();
     this.runPreinstall();
     this.titles.recover();
     // Links handed out before a restart keep working: open what is shared again.
@@ -2054,6 +2073,11 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
   private tick(): void {
     const now = Date.now();
     if (now - this.preinstallAt > PREINSTALL_RETRY_MS) this.runPreinstall();
+    // Whether a template that is here was withdrawn, also when nobody makes anything with it for a while.
+    if (now - this.officialAt > OFFICIAL_CHECK_MS) {
+      this.officialAt = now;
+      void this.marketplaces.checkOfficial();
+    }
     for (const [key, task] of this.tasks) {
       if (now - task.at > TASK_TTL_MS) {
         this.tasks.delete(key);
@@ -3721,6 +3745,19 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       .finally(() => (this.preinstalling = null));
   }
 
+  /**
+   * A signed official list was read: installed versions it withdraws are off from now on (the registry refuses them), the
+   * pages are told, and a safe version takes the place of each that can take one by itself.
+   */
+  private async withdrawnListed(): Promise<void> {
+    const found = noteWithdrawn();
+    for (const { id, withdrawn: w } of found) this.log(`audit: the official template ${id} ${w.version} was withdrawn (${w.at}) and is off: ${w.reason}`);
+    if (found.length) this.typesChanged();
+    await this.templateUpdates.replaceWithdrawn();
+    // One that stays off: the list may now have a safe version for the person to look at.
+    if (withdrawnTypes().size && !this.closed) this.broadcast({ type: 'types/changed' });
+  }
+
   /** The installed types changed: read the settings again, tell the pages, and settle what waited for one of them. */
   private typesChanged(): void {
     this.settings = loadSettings(this.preset);
@@ -3846,7 +3883,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
 
   private async marketplacesRoute(req: IncomingMessage, res: ServerResponse, name: string, url: URL, get: boolean): Promise<void> {
     const R = LIBRARY_ROUTES;
-    const writes: string[] = [R.marketplacesAdd, R.marketplacesRemove, R.marketplacesUpdate];
+    const writes: string[] = [R.marketplacesAdd, R.marketplacesRemove, R.marketplacesUpdate, R.marketplacesWithdrawnDismiss];
     const write = writes.includes(name);
     if (write === get) {
       req.resume();
@@ -3867,6 +3904,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         return sendJson(res, 200, await this.marketplaces.entries(query('name'), query('refresh') === '1'));
       case R.marketplacesSearch:
         return sendJson(res, 200, this.marketplaces.search(query('q')));
+      case R.marketplacesWithdrawn:
+        return sendJson(res, 200, { withdrawn: withdrawnNotices(this.store.list(), (uid) => this.marketplaces.officialVersion(uid)) } satisfies WithdrawnResponse);
+      case R.marketplacesWithdrawnDismiss: {
+        const { digest } = await readJsonBody<{ digest?: unknown }>(req);
+        if (typeof digest !== 'string' || !dismissWithdrawn(digest)) throw new OpenArtifactsError('not_found', 'digest: of a withdrawn version that marketplaces.withdrawn lists.');
+        this.broadcast({ type: 'types/changed' });
+        return sendJson(res, 200, { ok: true });
+      }
       case R.marketplacesImage: {
         const image = await this.marketplaces.image(query('name'), query('slug'), query('path'));
         // `as=json`: for a host whose page is of another origin, the picture as a data: URL.
@@ -4787,12 +4832,12 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     const by = (): string => this.askedBy(req, name);
     switch (name) {
       case S.modelsSet: {
-        const said = this.models.set(body);
+        const said = await this.models.set(body);
         this.log(`audit: ${said.join(', ')}, asked by ${by()}`);
         return sendJson(res, 200, this.models.list());
       }
       case S.modelsRemove: {
-        const removed = this.models.remove(body);
+        const removed = await this.models.remove(body);
         this.log(`audit: ${removed ? 'removed' : 'asked to remove (not there)'} the model source ${String(body.name)}, asked by ${by()}`);
         return sendJson(res, 200, this.models.list());
       }
@@ -5005,7 +5050,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           return sendJson(res, 200, result);
         }
         case S.sendSignIn: {
-          const answer = this.send.signIn(body);
+          const answer = await this.send.signIn(body);
           this.log(`audit: signing in to the send target ${String(body.name)}, asked by ${by()}`);
           return sendJson(res, 200, answer);
         }
@@ -5576,6 +5621,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case R.marketplacesAdd:
       case R.marketplacesRemove:
       case R.marketplacesUpdate:
+      case R.marketplacesWithdrawn:
+      case R.marketplacesWithdrawnDismiss:
         return this.marketplacesCall(req, res, name, url, get);
       case R.typesNew:
       case R.typesCheck:
@@ -5728,7 +5775,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         if (name === R.setAgentAccess && typeof body.value !== 'string') throw new OpenArtifactsError('invalid_argument', 'Choose an agent access level.');
         // The settings view can only change this one value. It has no general config.set bridge.
         const request = name === R.setAgentAccess ? { key: 'agentAccess', value: body.value } : body;
-        if (this.agentDenied(req, String(request.key).trim() === 'agentAccess' ? 'agent-access' : 'config-set')) {
+        if (this.agentDenied(req, configAct(request.key))) {
           return sendJson(res, 403, { code: 'not_granted', message: personDecides('Changing this setting is', 'settings', 'run open-artifacts config set in their own terminal') });
         }
         const done = configSet(request as ConfigSetRequest);
@@ -5736,6 +5783,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         // Set to on in the person's own terminal is being told; by an agent they gave full access, it is not.
         if (done.key === 'statistics') this.statistics.settingChanged(done.value === true && !req.headers['x-open-artifacts-agent'] ? 'terminal' : null);
         if (done.key === 'templateAttribution') this.broadcast({ type: 'types/changed' });
+        if (done.key === 'keyStorage') await this.keys.settle();
         this.log(`audit: ${done.value === null ? 'removed' : 'set'} ${done.key}${done.value === null ? '' : ` = ${JSON.stringify(done.value)}`} in ${done.file}${done.scope === 'local' ? ` (for ${done.project})` : ''}, asked by ${this.askedBy(req, name)}`);
         return sendJson(res, 200, done);
       }

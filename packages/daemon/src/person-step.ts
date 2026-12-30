@@ -32,6 +32,9 @@ export function placeName(place: HostPlace, ours: string): string {
   return !at ? ours : at.offered ? at.text : productName();
 }
 
+/** Where the person changes how much artifacts may spend. */
+export const limitsPlace = (): string => placeName('settings', 'Settings → Access & limits');
+
 /** `ours`, or nothing in a host's home: an address of our home page, or a command for the person's terminal. */
 export const oursOnly = <T>(ours: T): T | null => (currentHost() ? null : ours);
 

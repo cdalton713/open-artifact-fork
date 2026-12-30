@@ -154,12 +154,29 @@ export interface TypePackagePreview {
   site?: { origin: string; publisher: string | null; remote: string | null };
 }
 
+/** What a type's instructions send an agent to (`instruction-steps.ts` in the daemon). Each list sorted, without repeats. */
+export interface InstructionSteps {
+  /** `https://host`, for a host where anyone may put things (`github.com`) with what says whose it is; `mailto:` for an e-mail address. */
+  addresses: string[];
+  /** Commands, on one line each. */
+  commands: string[];
+  /** Program files the package brings, by path (a starter's page programs apart). */
+  scripts: string[];
+  /** How many there are beside those listed; absent for none. */
+  more?: number;
+}
+
 /** What an update changes that the person decided on when installing ({@link TypePackagePreview.changes}). */
 export interface TypeUpdateChanges {
   capabilities: { added: string[]; removed: string[] };
   network: { added: string[]; removed: string[] };
   /** `SKILL.md`: whether it changed, and its changed lines as `+ line` / `- line` (cut), or null when unchanged. */
   skill: { changed: boolean; lines: string[] | null };
+  /**
+   * What its instructions send an agent to that the installed copy's do not: addresses, commands, script files. Absent
+   * when there is nothing new. An official template with any is not updated by itself.
+   */
+  steps?: InstructionSteps;
   /** A template's bases, when they changed. */
   base?: { from: string[]; to: string[] };
   /** A template's line in the always-on prompt ({@link TypePackagePreview.promptLine}), when it changed (null: none). */

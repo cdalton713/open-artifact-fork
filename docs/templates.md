@@ -187,8 +187,12 @@ not on your computer yet adds one to that count: the dialog and the command line
 version are sent. Templates from anywhere else are never counted. See [Anonymous statistics](statistics.md), which also
 says how to turn it off.
 
-An official template is brought to its newest version before each use, unless the new one asks for more or you changed
-its files; any other template changes when you update it. See [Updates](custom-types.md#updates).
+An official template is brought to its newest version before each use, unless the new one asks for more, sends your agent
+to a new address, has it run a new command, or you changed its files; any other template changes when you update it. See
+[Updates](custom-types.md#updates).
+
+If an official template turns out to be harmful, its version is withdrawn: your computer stops using it, and the home page
+says why and which of your artifacts were made with it. See [Withdrawn versions](custom-types.md#withdrawn-versions).
 
 A template someone else made can do less than one of your own: see
 [Install someone else's type](custom-types.md#install-someone-elses-type).

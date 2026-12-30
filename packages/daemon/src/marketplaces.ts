@@ -17,6 +17,10 @@
  * (tests point them at this computer). The first list of the official marketplace has one more way: when GitHub does not
  * give it at all, the copy our website has (`officialCopy`); the files still come from GitHub, checked against its lock.
  *
+ * The official marketplace's list is taken only as it was signed (`marketplace.signed.json`, `official-list.ts`): the
+ * index and the lock at the commit the signature names, whatever the branch holds now. Its entries are its own folders:
+ * one that is elsewhere, or that the lock does not list, is left out, and so is a withdrawn version.
+ *
  * Everything a marketplace sends is someone else's: fetched over `https://` only (plain `http://` only from this
  * computer), without cookies or credentials, with limits on size and time; its words are cut and kept as plain text.
  * What was read is kept under `<OPEN_ARTIFACTS_HOME>/marketplaces/<name>/` (its entries, its state, the pictures the
@@ -42,6 +46,8 @@ import {
   MARKETPLACE_LOCK_FILE,
   MARKETPLACE_NAME,
   MARKET_STALE_MS,
+  SIGNED_LIST_FILE,
+  SIGNED_LIST_LIMITS,
   OFFICIAL_LIST_PATH,
   OFFICIAL_MARKETPLACE,
   OpenArtifactsError,
@@ -90,6 +96,7 @@ import {
   type MarketplacesResponse,
   type MarketplaceView,
   type OpenArtifactsSettings,
+  type SignedListPayload,
   type QuickstartCandidate,
   type TypeScope,
   githubTypeSourceText,
@@ -101,6 +108,7 @@ import { checkTypePackage, type CheckedTypePackage } from '@openartifactsai/serv
 import { unpackZipFile, zipBytes } from '@openartifactsai/server-sdk/zip';
 import { agentInstallMarketplaces, bringsCode, currentHost, isHostMarketplace, offeredStarters, refusalHere, sameSourceOnly, templateHere } from './embedding-host.ts';
 import { expandHome, files, readJson, writeFileAtomic, writeJson } from './paths.ts';
+import { checkSignedList, isOfficialKey, isOfficialSource, keepSignedList, listDigest, officialListSigned, officialState, olderThanSeen, withdrawnVersion } from './official-list.ts';
 import { marketplaceNotice, oursOnly, personStep } from './person-step.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { officialSiteUrl } from './sites.ts';
@@ -214,7 +222,7 @@ export function marketplaceReason(error: unknown): MarketplaceErrorReason | null
 /** The {@link MarketplaceErrorCode} of any error. */
 function codeOf(error: unknown): MarketplaceErrorCode {
   const code = (error as { code?: unknown })?.code;
-  if (code === 'unreachable' || code === 'timeout' || code === 'not_found' || code === 'invalid' || code === 'conflict') return code;
+  if (code === 'unreachable' || code === 'timeout' || code === 'not_found' || code === 'invalid' || code === 'conflict' || code === 'signature') return code;
   if (code === 'download_failed') return 'unreachable';
   if (code === 'too_large' || code === 'bad_archive' || code === 'invalid_argument' || code === 'checksum_mismatch') return 'invalid';
   return 'error';
@@ -783,6 +791,15 @@ export interface CachedRead {
   entries: CachedEntry[];
   /** Entries left out, and why. */
   notes: string[];
+  /** The official marketplace's: the signature its list was taken by. */
+  signed?: SignedBy;
+}
+
+/** Which signed list it is: its number, when it was signed, and the key. */
+export interface SignedBy {
+  sequence: number;
+  signedAt: string;
+  key: string;
 }
 
 /** The state of a marketplace's last read: when, and its failure if it failed. */
@@ -803,6 +820,9 @@ export function cachedRead(name: string, source: MarketplaceSource): CachedRead 
   if (!MARKETPLACE_NAME.test(name)) return null;
   const read = readJson<CachedRead | null>(readFile(name), null);
   if (!read || typeof read !== 'object' || read.sourceText !== marketplaceSourceText(source) || !Array.isArray(read.entries)) return null;
+  // Counts as never read: the official list as an older version kept it, before it was signed; one signed with a key that
+  // counts no more; and one whose withdrawals are not known here any more (their file was lost or broken).
+  if (isOfficialSource(source) && officialListSigned() && !(isOfficialKey(read.signed?.key) && read.signed!.sequence <= officialState().sequence)) return null;
   return read;
 }
 
@@ -820,6 +840,34 @@ export interface FetchedMarketplace {
   place: Place;
   at: string;
   notes: string[];
+  /** The official marketplace's list: its entries are its own folders. */
+  official?: true;
+  /** What was signed, when it had to be. */
+  signed?: { payload: SignedListPayload; by: SignedBy };
+}
+
+/** A failure to take the official list as signed. What was read and installed before stays as it is. */
+const unsigned = (why: string): OpenArtifactsError =>
+  failure('signature', `The official template list was not taken: ${why}. Nothing was installed or updated from it.`, 'Templates that are here keep working. Try again later; if it stays, update Open Artifacts.');
+
+/** The signed file `value`, checked: a key of ours signed it, and it is not older than one read here before. */
+function signedList(value: unknown): NonNullable<FetchedMarketplace['signed']> {
+  let checked: ReturnType<typeof checkSignedList>;
+  try {
+    checked = checkSignedList(value);
+  } catch (error) {
+    throw unsigned(messageOf(error));
+  }
+  const old = olderThanSeen(checked.payload);
+  if (old) throw unsigned(old);
+  const { payload, key } = checked;
+  return { payload, by: { sequence: payload.sequence, signedAt: payload.signedAt, key } };
+}
+
+/** Refuses an index or a lock that is not the one that was signed. */
+function assertSigned(payload: SignedListPayload, index: unknown, lock: unknown): void {
+  if (listDigest(index) !== payload.index) throw unsigned(`its ${MARKETPLACE_FILE} is not the one that was signed`);
+  if (listDigest(lock) !== payload.lock) throw unsigned(`its ${MARKETPLACE_LOCK_FILE} is not the one that was signed`);
 }
 
 /** The place of a marketplace's source, and where its index is looked for. */
@@ -839,6 +887,8 @@ async function placeOf(source: MarketplaceSource): Promise<{ place: Place; index
 
 /** Reads a marketplace's index and its lock now ({@link FetchedMarketplace}). */
 export async function fetchMarketplace(source: MarketplaceSource): Promise<FetchedMarketplace> {
+  const official = isOfficialSource(source);
+  if (official && officialListSigned()) return fetchSigned(source as Extract<MarketplaceSource, { source: 'github' }>);
   const { place, indexAt } = await placeOf(source);
   let indexBytes: Buffer | null = null;
   let lockBytes: Buffer | null = null;
@@ -871,7 +921,28 @@ export async function fetchMarketplace(source: MarketplaceSource): Promise<Fetch
     }
   }
   const at = place.commit ?? sha256(Buffer.concat([indexBytes, lockBytes ?? Buffer.alloc(0)])).slice(0, 12);
-  return { index, lock, place, at, notes };
+  return { index, lock, place, at, notes, ...(official ? { official } : {}) };
+}
+
+/** The official marketplace as it was signed: what its signed file says now, at the commit that names. */
+async function fetchSigned(source: Extract<MarketplaceSource, { source: 'github' }>): Promise<FetchedMarketplace> {
+  const { place: now } = await placeOf(source);
+  const bytes = await now.read(SIGNED_LIST_FILE, SIGNED_LIST_LIMITS.bytes);
+  if (bytes === null) throw unsigned(`${now.where(SIGNED_LIST_FILE)} is not there`);
+  const signed = signedList(parseJson(bytes, now.where(SIGNED_LIST_FILE)));
+  const { commit } = signed.payload;
+  const place = githubPlace(source.repo, commit, source.path);
+  const part = async (file: string): Promise<{ bytes: Buffer; value: unknown }> => {
+    const read = await place.read(file, MARKETPLACE_LIMITS.indexBytes);
+    if (read === null) throw unsigned(`${place.where(file)} is not there`);
+    return { bytes: read, value: parseJson(read, place.where(file)) };
+  };
+  const index = await part(MARKETPLACE_FILE);
+  const lock = await part(MARKETPLACE_LOCK_FILE);
+  assertSigned(signed.payload, index.value, lock.value);
+  const { index: listed, notes } = parseIndex(index.bytes, place.where(MARKETPLACE_FILE));
+  const { lock: locked, notes: more } = parseLock(lock.bytes, listed.name, place.where(MARKETPLACE_LOCK_FILE));
+  return { index: listed, lock: locked, place, at: commit, notes: [...notes, ...more], official: true, signed };
 }
 
 /**
@@ -900,11 +971,17 @@ async function officialCopy(): Promise<FetchedMarketplace | null> {
   if (!isObject(copy) || copy.schema !== 1 || copy.repo !== repo || typeof copy.commit !== 'string' || !COMMIT.test(copy.commit)) {
     throw failure('invalid', `${address} is not a copy of ${repo}'s list this runtime reads.`);
   }
+  let signed: FetchedMarketplace['signed'];
+  if (officialListSigned()) {
+    signed = signedList(copy.signed);
+    if (signed.payload.commit !== copy.commit) throw unsigned(`${address} is not the copy at the commit that was signed`);
+    assertSigned(signed.payload, copy.index, copy.lock);
+  }
   const part = (value: unknown): Buffer => Buffer.from(JSON.stringify(value ?? null));
   const { index, notes } = parseIndex(part(copy.index), address);
   const { lock, notes: more } = parseLock(part(copy.lock), name, address);
   if (index.name !== name) throw failure('invalid', `${address} is the list of ${index.name}, not of ${name}.`);
-  return { index, lock, place: githubPlace(repo, copy.commit), at: copy.commit, notes: [...notes, ...more] };
+  return { index, lock, place: githubPlace(repo, copy.commit), at: copy.commit, notes: [...notes, ...more], official: true, ...(signed ? { signed } : {}) };
 }
 
 /** One entry read from where it is (no lock, or the lock does not list it). */
@@ -930,6 +1007,18 @@ async function readEntry(ref: MarketplaceEntryRef, place: Place): Promise<Cached
 }
 
 /**
+ * Why the official marketplace does not list an entry, or null. It holds its own templates only: there is no way in for
+ * one kept anywhere else, signed or not, so a third party's never becomes official by being pointed to. Signed, each is
+ * in the lock with its files, since that is what the signature covers; and a withdrawn version is not offered again.
+ */
+function officialRefusal(ref: MarketplaceEntryRef, locked: MarketplaceLockEntry | undefined, signed: SignedListPayload | undefined): string | null {
+  if (isElsewhere(ref)) return "the official marketplace lists only templates in its own folder";
+  if (!signed) return null;
+  if (!locked?.digest || !locked.files?.length) return 'the signed lock does not list its files';
+  return withdrawnVersion(locked.uid, locked.digest, signed) ? `${locked.slug} ${locked.version} was withdrawn` : null;
+}
+
+/**
  * All the entries of a fetched marketplace: from its lock where it lists them, else read one by one (failures noted).
  * Where a marketplace is kept to its own folder ({@link sameSourceOnly}), one that is elsewhere is not read to be listed:
  * its lock's words list it with the reason ({@link entryBlocked}), and without them there is only a note.
@@ -941,7 +1030,9 @@ async function entriesOf(fetched: FetchedMarketplace): Promise<{ entries: Cached
   for (const ref of fetched.index.entries) {
     const locked = fetched.lock?.entries.find((e) => sameRef(e.ref, ref));
     try {
-      if (locked) {
+      const refused = fetched.official && officialRefusal(ref, locked, fetched.signed?.payload);
+      if (refused) notes.push(`${refText(ref)}: ${refused}; left out.`);
+      else if (locked) {
         const where = entryWhere(ref);
         entries.push(where.kind === 'folder' ? { ...locked, ref, folder: where.folder } : { ...locked, ref });
         fromLock++;
@@ -1021,8 +1112,7 @@ export function sameMarketplace(added: MarketplaceSource, given: MarketplaceSour
 
 /** The official marketplace: its name and its repository's folder ({@link OFFICIAL_MARKETPLACE}), whatever the ref. */
 export function isOfficial(name: string, source: MarketplaceSource): boolean {
-  const official = OFFICIAL_MARKETPLACE.source as Extract<MarketplaceSource, { source: 'github' }>;
-  return name === OFFICIAL_MARKETPLACE.name && source.source === 'github' && source.repo.toLowerCase() === official.repo && (source.path ?? '') === (official.path ?? '');
+  return name === OFFICIAL_MARKETPLACE.name && isOfficialSource(source);
 }
 
 /** Whether the genuine official marketplace is configured in `settings` and allowed by `allowedMarketplaces`. */
@@ -1193,6 +1283,8 @@ export interface MarketplacesOptions {
   changed?: () => void;
   /** The types of this computer, for how each entry stands here. */
   locals?: () => LocalType[];
+  /** The official list was read, checked and kept: versions may have been withdrawn. Called at once, never waited for. */
+  signedListRead?: () => void;
   /** How often each official template was installed (`statistics.ts`): `kept` as last read, `read` asking when it is time. */
   installs?: { kept(): Record<string, number> | null; read(): Promise<Record<string, number> | null> };
 }
@@ -1237,6 +1329,7 @@ export class Marketplaces {
       at: read?.at ?? null,
       readAt: state?.readAt ?? read?.readAt ?? null,
       entries: read ? read.entries.length : null,
+      ...(read?.signed ? { signed: { at: read.signed.signedAt, sequence: read.signed.sequence } } : {}),
       error: !allowed ? "This computer's settings allow only the marketplaces in allowedMarketplaces: this one is not read." : (state?.error ?? null),
       code: !allowed ? 'error' : (state?.code ?? null),
       ...(isHostMarketplace(name) ? { fixed: true as const } : {}),
@@ -1279,9 +1372,14 @@ export class Marketplaces {
         locked,
         entries,
         notes: notes.map((n) => plain(n, 400)).slice(0, 100),
+        ...(fetched.signed ? { signed: fetched.signed.by } : {}),
       };
+      // Before the list itself: once a newer list was seen, no older one is taken, whatever happens to this one.
+      const old = fetched.signed && keepSignedList(fetched.signed.payload, fetched.signed.by.key);
+      if (old) throw unsigned(old);
       writeJson(readFile(name), read);
       writeJson(stateFile(name), { sourceText, readAt, error: null, code: null } satisfies CachedState);
+      if (fetched.signed) this.o.signedListRead?.();
       return read;
     } catch (error) {
       writeJson(stateFile(name), { sourceText, readAt, error: plain(messageOf(error), 500), code: codeOf(error) } satisfies CachedState);
@@ -1517,6 +1615,30 @@ export class Marketplaces {
   private async directReads(marketplaces: ReadonlyArray<{ name: string; setting: MarketplaceSetting }>, miss: boolean): Promise<DirectRead[]> {
     const reads = await Promise.all(marketplaces.map(async (m) => ({ m, read: await this.ensureRead(m, miss) })));
     return reads.flatMap(({ m, read }) => (read ? [{ name: m.name, official: isOfficial(m.name, m.setting.source), read, entries: read.entries.filter((e) => !entryBlocked(e)).map(asOffered) }] : []));
+  }
+
+  /**
+   * Reads the official list again when it is old ({@link ensureRead}) and something of it is installed, from there or
+   * from a file or a folder of a template it has: a version may have been withdrawn ({@link MarketplacesOptions.signedListRead} is told). Never throws, and does nothing while the
+   * list needs no signature, or where the person removed the marketplace or it may not be read.
+   */
+  async checkOfficial(): Promise<void> {
+    try {
+      if (!officialListSigned()) return;
+      const settings = this.settings();
+      const market = configuredMarketplaces(settings).find((m) => isOfficial(m.name, m.setting.source));
+      const known = new Set(market ? cachedRead(market.name, market.setting.source)?.entries.map((e) => e.uid) : []);
+      if (!Object.values(installedIndex().types).some((e) => this.officialInstall(e.marketplace) || known.has(e.uid))) return;
+      if (market && marketplaceAllowed(settings, market.setting.source)) await this.ensureRead(market, false);
+    } catch {
+      // Told at the next read that someone waits for.
+    }
+  }
+
+  /** The version the official list has for `uid`, as last read; null for none. */
+  officialVersion(uid: string): string | null {
+    const market = configuredMarketplaces(this.settings()).find((m) => isOfficial(m.name, m.setting.source));
+    return (market && cachedRead(market.name, market.setting.source)?.entries.find((e) => e.uid === uid)?.version) ?? null;
   }
 
   /**

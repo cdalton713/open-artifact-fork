@@ -44,6 +44,8 @@ process.env.OPEN_ARTIFACTS_DOWNLOADS ??= 'folder';
 // (lib/fake-github.mjs) and points these at it.
 process.env.OPEN_ARTIFACTS_GITHUB_API ??= 'http://127.0.0.1:9/api';
 process.env.OPEN_ARTIFACTS_GITHUB_RAW ??= 'http://127.0.0.1:9/raw';
+// The suites' own official lists carry no signature; the one about signatures sets its key.
+process.env.OPEN_ARTIFACTS_OFFICIAL_KEYS ??= '[]';
 
 // Nor the release notes of a newer runtime on offer, which the library page would ask of the web: `off` asks nowhere.
 // The installed version's notes still come from the CHANGELOG.md the daemon carries.

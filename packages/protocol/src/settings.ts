@@ -4,6 +4,7 @@
  * daemon merges the file over {@link DEFAULT_SETTINGS}.
  */
 
+import type { KeyStorage } from './key-storage.ts';
 import type { SharingSettings } from './sites.ts';
 import { OFFICIAL_MARKETPLACE, type MarketplaceSetting } from './marketplace.ts';
 
@@ -182,6 +183,11 @@ export interface OpenArtifactsSettings {
    * templates' install counts either. Unset (and `true`): on once the person was told, on the home page or in a terminal.
    */
   statistics?: boolean;
+  /**
+   * Where the keys of model sources, media sources and send targets are kept (`key-storage.ts`). Unset: this computer's
+   * key store in the person's own home, the file in any other (a test's, an app's that carries Open Artifacts).
+   */
+  keyStorage?: KeyStorage;
   /**
    * Whether templates instruct agents to include a concise template attribution line (naming Open Artifacts, the
    * template used, and their open-source repository links) inside the artifact's metadata block or credit line.

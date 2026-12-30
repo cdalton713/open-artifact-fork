@@ -14,6 +14,8 @@ import { MEDIA_KINDS, type MediaKind, type MediaListResponse, type MediaPrefer, 
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Dialog } from '../components/Dialog.tsx';
 import { Icon, ICON } from '../look.tsx';
+import { KeyHint, KeysKept } from './KeyWords.tsx';
+import { keyIsKept, keyKeptWords, sentences } from './logic/key-storage.ts';
 import {
   joinCommandLine,
   MEDIA_KIND_WORDS,
@@ -50,17 +52,20 @@ import { errorText, Loading, useRead, useSettings } from './shared.tsx';
 import { Field } from './SourceForm.tsx';
 import type { SettingsKey } from './words.ts';
 
-/** The media part, under the model sources; nothing on a site's page (it never asks for `media.list` there). */
-export function MediaSources() {
+/**
+ * The media part, under the model sources; nothing on a site's page (it never asks for `media.list` there). `keysSaid`: the
+ * model sources above already say where keys are kept.
+ */
+export function MediaSources({ keysSaid = false }: { keysSaid?: boolean }) {
   const { api } = useSettings();
-  return mediaShown(api) ? <MediaLoaded /> : null;
+  return mediaShown(api) ? <MediaLoaded keysSaid={keysSaid} /> : null;
 }
 
 /** Reads `media.list`, and again when the library changes. */
-function MediaLoaded() {
+function MediaLoaded({ keysSaid }: { keysSaid: boolean }) {
   const { t } = useSettings();
   const media = useRead<MediaListResponse>('media.list');
-  if (media.data) return <MediaGroups media={media.data} reload={media.again} loadError={media.error} />;
+  if (media.data) return <MediaGroups media={media.data} reload={media.again} loadError={media.error} keysSaid={keysSaid} />;
   if (!media.error) return <Loading t={t} />;
   return (
     <SettingsGroup title={t('mediaHeading')} data-testid="media-settings">
@@ -76,10 +81,12 @@ export interface MediaGroupsProps {
   reload(): void;
   /** Why the last read again failed ('' when it did not): the list shown is the one before. */
   loadError?: string;
+  /** Where keys are kept is already said above. */
+  keysSaid?: boolean;
 }
 
 /** The kinds (with the offers of the environment's keys and the add-a-source steps) and the saved sources. */
-export function MediaGroups({ media, reload, loadError = '' }: MediaGroupsProps) {
+export function MediaGroups({ media, reload, loadError = '', keysSaid = false }: MediaGroupsProps) {
   const { api, t } = useSettings();
   const calls = mediaActions(api);
   const [steps, setSteps] = useState<{ kind: MediaKind | null; editing: MediaSourceView | null } | null>(null);
@@ -145,6 +152,7 @@ export function MediaGroups({ media, reload, loadError = '' }: MediaGroupsProps)
               />
             ),
           )}
+          {!keysSaid && !api.browserMedia && media.sources.some(keyIsKept) && <KeysKept keys={media.keys} />}
           {removing && (
             <Dialog label={t(api.browserMedia ? 'browserForgetConfirm' : 'modelsRemoveConfirm', { source: removing.label || removing.name })} onClose={() => setRemoving(null)}>
               <h2>{t(api.browserMedia ? 'browserForgetConfirm' : 'modelsRemoveConfirm', { source: removing.label || removing.name })}</h2>
@@ -618,7 +626,7 @@ export function MediaSourceForm({ kind, editing, media, reload, onDone }: MediaS
       ? t('mediaKeyReenter')
       : savedKey
         ? t('mediaKeyKeepHint', { key: savedKey })
-        : t('mediaKeyPasteHint');
+        : sentences(t(keyKeptWords(media.keys)), t('mediaKeyPasteHint'));
   const keyUrl = draft.origin === 'provider' ? safeLink(info?.keyUrl) : undefined;
   const voiceList = voices ?? info?.voices ?? [];
   const current = kind ? (media.kinds.find((k) => k.kind === kind)?.source ?? media.default[kind] ?? null) : null;
@@ -800,7 +808,7 @@ export function MediaSourceForm({ kind, editing, media, reload, onDone }: MediaS
                     onChange={(event) => changed({ apiKey: event.target.value })}
                   />
                   <span id={`${ids.keyField}-hint`} className="oa-set-hint">
-                    {pasteHint}
+                    <KeyHint>{pasteHint}</KeyHint>
                   </span>
                 </>
               )}

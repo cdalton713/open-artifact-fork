@@ -496,7 +496,8 @@ portable ZIP and a Squirrel.Windows installer (`windows-distribution.ts`, unsign
 runtime versions agree. `ci-windows.yml` checks selected Desktop release regressions on pull requests and main.
 The two stable tag builds overlap with main CI. `scripts/release-checks.mjs` reads Actions metadata for the exact
 commit. Each publisher requires both main push workflows and the other tag's successful preparation step before
-writing externally. Native candidates stay within their original run. See [release checks](build-test-release.md#releasing).
+writing externally. The npm run builds without rights and publishes without dependencies
+([what can publish](build-test-release.md#what-can-publish)). Native candidates stay within their original run. See [release checks](build-test-release.md#releasing).
 In `desktop-release.yml`, `plan` checks the selected commit against `origin/main` and passes its SHA to each job.
 The macOS arm64 and Windows x64 development tests run in parallel with the native package builds and their
 packaged tests. The macOS launcher test rebuilds the runtime in a separate checkout. Only the
@@ -620,7 +621,8 @@ when its controller is released, another replaces it or the page reloads.
     `MARKET_STALE_MS` (`Marketplaces.latestOfficial`), compares the entry's digest and version with `types.json`, and
     installs the entry's package over it. It answers `held` instead when `folderDigest` is not the digest recorded at the
     install (files changed here), or the list or then the package asks for a capability or site the folder's manifest
-    does not (`typeChanges`); `publish` turns that into a note. Types without a `base`, other marketplaces, disabled
+    does not (`typeChanges`), or the package's instructions have new steps (`newSteps` in `instruction-steps.ts`, compared
+    whole: addresses, commands, script files; `Changes.steps`, cut by `toldSteps` with `more`, which the details show too); `publish` turns that into a note. Types without a `base`, other marketplaces, disabled
     types and sessions that may not create are left alone. A call waits 5 s for the list and 15 s for the package; a
     package that comes later is kept for the next call and never installed behind an answer. Updates are audited and
     not counted in the statistics.
@@ -968,6 +970,17 @@ when its controller is released, another replaces it or the page reloads.
   `sample.cancel` to a host that declared `caps.sample` and passes its `sample.delta` on. `doctor --harness` reports
   the way (`harness-generate` check) without running a model; conformance checks a profile that declares
   `caps.sample` lists `sample.create`.
+- **Keys** (`secret-store.ts`, `key-keeper.ts`): the keys in `models.json` and `send.json` are in the operating system's
+  key store (`security`, `secret-tool`, DPAPI through PowerShell; a secret goes in on standard input, each run has a time
+  limit), the file having a reference in the same field (`oskey:<id>#<last four>`, `dpapi:<ciphertext>#<last four>`;
+  `packages/protocol/src/key-storage.ts`), or in the file itself (`keyStorage`, `file` by default outside the shared
+  home). `KeyKeeper.change` puts and reads back new keys before the file is written; `settle` moves what is there at the
+  start and when the setting changes; `key-store.json` lists the ids of this home, so one no file names is swept. A
+  reference is resolved in the daemon only, just before a call: the gateway never gets one, and a request that gives one
+  as its key is refused. Runtimes up to 0.41.0 know nothing of references and send them as keys
+  ([settings](../settings.md#where-your-keys-are-kept)).
+- **Daily limits**: `SampleLimiter`'s `days` counts per source over every artifact, from the usage records of the local
+  day (`UsageBook.sourceCounter`, a record's `sent`) and the calls running now; only a source with a key passes one.
 - **A source's model and effort**: a key source's `effort` and `models.json`'s `harness.<name>` (`{models?, effort?}`,
   the person's choice for an app's command line) are parsed and changed by model-gateway `sources.ts`
   (`modelsFileOf`, `applyModelsSet`, with `HarnessSources.checkChoice` as the host's check). `HarnessSources` merges the
@@ -1025,7 +1038,7 @@ when its controller is released, another replaces it or the page reloads.
   daemon) go the same way: a video (`MEDIA_BACKGROUND_KINDS`) always answers as a task once accepted or after 3 s and runs up to
   `MEDIA_VIDEO_RUN_TIMEOUT_MS` (30 min; the broker's media wait and the page's per-progress wait follow it), and is
   measured by `videoInfo` (`media-measure.ts`: the `moov` box, no decoder). Their default hourly limits are lower
-  (music 10, video 4); the Settings test of a video source only describes it. One record per call goes into the usage log shared with `sample` (`usage/models.jsonl`), with `kind`
+  (music 10, video 4), the daily ones per source with a key ten times those (`mediaDailyLimitsOf`); the Settings test of a video source only describes it. One record per call goes into the usage log shared with `sample` (`usage/models.jsonl`), with `kind`
   and `units` (`chars`, `seconds`, `images`, `pixels` for a video's frames), never the text, audio, prompt or key; model-gateway's `UsageBook` keeps
   them out of the model totals and sums them in `ArtifactUsageSummary.media`. When a media call ends, the daemon
   sends `media/used` with just the artifact ID to Library streams. Its Shell refreshes the summary and any open
@@ -2115,7 +2128,19 @@ when its controller is released, another replaces it or the page reloads.
   inside, no links). `fetchLimited` is https (or loopback http), `credentials: 'omit'`, manual same-scheme redirects,
   `MARKETPLACE_LIMITS` sizes and `MARKETPLACE_FETCH_MS`. `fetchMarketplace` reads `marketplace.json` (else
   `.open-artifacts/marketplace.json`) and the lock beside it; entries come from the lock, else each manifest is read;
-  text is `plain()`. What was read goes to `<home>/marketplaces/<name>/read.json` (+ `state.json`, `images/`); the
+  text is `plain()`. The official source's list (`isOfficialSource`, whatever its name here) is read at the commit its
+  `marketplace.signed.json` names once `officialKeys()` has a key: `checkSignedList` (the signature, over
+  `SIGNED_LIST_CONTEXT` and the payload's text), the digests of index and lock, `olderThanSeen`, entries with files
+  elsewhere left out; the website's copy has to carry the same file (`signed`). A failure has the code `signature` and
+  keeps the last read. `keepSignedList` writes `<home>/official-templates.json` (`key`, `sequence`, `signedAt`, `withdrawn`, and
+  `found`: the withdrawn versions that were here), never over a newer one; what a key signed that counts no more is left
+  aside, and `cachedRead` takes the list on disk only while that file knows it. `withdrawnTypes()` matches it against `types.json` by `uid` and digest:
+  such a type is `blocked` in the registry (before any reason of the host's), `readTypePackage` answers 403 for the digest, `TemplateUpdates.replaceWithdrawn`
+  puts the safe version in, `Daemon.withdrawnListed` tells open pages, and `Tools` puts `withdrawnTemplateLine` or
+  `madeWithWithdrawnLine` into what an agent reads of an artifact made with one. The page's notices come from the routes
+  `marketplaces.withdrawn` and `marketplaces.withdrawn.dismiss` (`withdrawnNotices`, `gallery/Withdrawn.tsx`). The daemon
+  reads the list again every `OFFICIAL_CHECK_MS`. See [official-templates.md](official-templates.md).
+  What was read goes to `<home>/marketplaces/<name>/read.json` (+ `state.json`, `images/`); the
   routes `marketplaces`, `.entries`, `.search`, `.image` read it (`originRefusal`; agents may), `.add`, `.remove`,
   `.update` are refused with `X-Open-Artifacts-Agent` (`PersonAct` `marketplace-*` in the CLI) and log `audit:`
   lines. `marketplaces.add {source, as?, preview: true}` (`Marketplaces.preview`) runs the add's checks (`toAdd`:

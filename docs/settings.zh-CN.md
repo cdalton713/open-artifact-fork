@@ -139,6 +139,12 @@ daemon 往它的终端输入（在聊天里就是发送）固定的一行，它�
 | --- | --- | --- |
 | `statistics` | 不设 | `false`：不计数，不发送，也不读取官方模板的安装次数。`true` 或不设：告诉过你之后开启。和**设置 → 匿名统计**里的开关、`open-artifacts statistics on` / `off` 是同一个。环境变量 `DO_NOT_TRACK=1` 和 `OPEN_ARTIFACTS_STATISTICS=off` 不管它怎么设都会关掉统计。计数和发送过的内容在主目录的 `statistics/` 里，不在这个文件里。 |
 
+你填的密钥（见[密钥存在哪里](#密钥存在哪里)）：
+
+| 键 | 默认 | 含义 |
+| --- | --- | --- |
+| `keyStorage` | 不设 | `system`：存在这台电脑自带的密钥库里。`file`：存在 `models.json` 和 `send.json` 里，只有你能读。不设时，你自己的主目录 `~/.agents/open-artifacts` 用 `system`，别的主目录（设了 `OPEN_ARTIFACTS_HOME`，或者应用自己的主目录）用 `file`。`open-artifacts config set keyStorage file` 马上把密钥搬回文件，设成 `system` 则搬进密钥库。只有你能改：不管 [Agent 权限](#agent-权限)是哪一档，agent 来改都会被拒绝。 |
+
 主目录里还有 `agent-plugins/`，它不是设置：`open-artifacts agents install` 为各个 agent 应用组装的插件文件夹（按 marketplace
 的样子摆放，应用自己的命令从这里安装；Hermes 和 Devin 是交给应用的文件夹，由 `agents install` 生成、`agents update`
 替换；ZCode 是 `agents prepare` 准备的文件夹；Grok Bot 是它写出的 ZIP，`agent-plugins/grok-bot/open-artifacts-grok-bot.zip`；豆包工作是它写出的 ZIP，`agent-plugins/doubao/open-artifacts-doubao.zip`，
@@ -198,7 +204,7 @@ open-artifacts config set artifactsDir docs/artifacts --project   # 写进这个
 open-artifacts config unset artifactsLocation [--local | --project]
 ```
 
-- **键：**`artifactsLocation`、`artifactsDir`、`homeWorkspace`、`serverPort`、`agentAccess`、`sharing.enabled`、`sharing.defaultSite`、`sharing.autoShare`、`sharing.sync`、`sharing.syncEvery`，旧的 `share.endpoint` 和 `share.enabled`（会写成取代它们的 `sharing` 键），`orca.wakeIdleAgents`、`orca.wakeLine`，`language`（[界面语言](library.zh-CN.md)：`en`、`zh-CN`、`pt-BR` 或 `ko`），`statistics`（[匿名统计](statistics.zh-CN.md)：`on` 或 `off`），以及 `templateAttribution`（使用模板时是否在作品元信息中注明 Open Artifacts 模板与开源链接：`on` 或 `off`）。`--project` 和 `--local` 只接受前两个。`sharing` 各键见[把作品分享到网上](sharing.zh-CN.md#设置)，`orca` 各键见[叫醒 Orca 终端里的 agent](#你的文件)；它们只有你自己的文件里才有。
+- **键：**`artifactsLocation`、`artifactsDir`、`homeWorkspace`、`serverPort`、`agentAccess`、`sharing.enabled`、`sharing.defaultSite`、`sharing.autoShare`、`sharing.sync`、`sharing.syncEvery`，旧的 `share.endpoint` 和 `share.enabled`（会写成取代它们的 `sharing` 键），`orca.wakeIdleAgents`、`orca.wakeLine`，`language`（[界面语言](library.zh-CN.md)：`en`、`zh-CN`、`pt-BR` 或 `ko`），`statistics`（[匿名统计](statistics.zh-CN.md)：`on` 或 `off`），`keyStorage`（[密钥存在哪里](#密钥存在哪里)：`system` 或 `file`），以及 `templateAttribution`（使用模板时是否在作品元信息中注明 Open Artifacts 模板与开源链接：`on` 或 `off`）。`--project` 和 `--local` 只接受前两个。`sharing` 各键见[把作品分享到网上](sharing.zh-CN.md#设置)，`orca` 各键见[叫醒 Orca 终端里的 agent](#你的文件)；它们只有你自己的文件里才有。
 - **本地副本什么时候同步：**`sharing.sync` 是 `auto`（默认）或 `manual`；`sharing.syncEvery` 是 5 到 1440 之间的分钟数，0（默认）表示
   不定时同步。它们针对你发布过的作品在[你电脑上的副本](connecting-agents.zh-CN.md#什么时候同步)。
 - **哪个项目：**当前文件夹所在的项目；`--workspace <dir>` 指定另一个。`--harness <name>` 让 `list` 和 `get` 按那个
@@ -206,7 +212,7 @@ open-artifacts config unset artifactsLocation [--local | --project]
 - `list` 给每个值一个 `source`：`local`（你，对这个项目）、`project`（项目的文件）、`user`（你）、`environment`、
   `harness`（应用的默认值）或 `default`。`project.ignored` 列出项目文件里没被采用的键。
 - `set` 和 `unset` 经过 daemon，所以改动立刻生效。手动改了文件之后，重启它：`open-artifacts daemon restart`。
-- Agent 可以用 `list` 和 `get`。更改设置需要**完整访问**。删除最后一项项目设置时，空文件会一起删掉。
+- Agent 可以用 `list` 和 `get`。更改设置需要**完整访问**，`keyStorage` 则始终只有你能改。删除最后一项项目设置时，空文件会一起删掉。
 
 ## Agent 权限
 
@@ -268,9 +274,9 @@ open-artifacts config set agentAccess protected
 | 分区 | 在这里做什么 |
 | --- | --- |
 | **分享** | 作品分享到的站点（本网络、官方站点、你添加的站点）：添加站点、登录、默认站点、自动分享、关闭站点、移除站点（见[站点](sharing.zh-CN.md#站点)）。在 Open Artifacts Desktop 里，站点的 **…** 菜单还有**打开站点**：提供实时分享的站点在 Desktop 标签页里打开，其他站点在浏览器里打开它的页面（见[在 Desktop 里管理站点](sharing.zh-CN.md#在-desktop-里管理站点)）。 |
-| **模型** | 你的模型来源：添加、编辑、测试、设为默认、删除；以及每个 Agent 应用的命令行用哪个模型、多大推理强度（见[下文](#模型允许和连接器)）。在**媒体**一组里设置由谁为作品生成语音、转写、图片、配乐、音效和视频（见[媒体](#媒体声音图片和视频)）。 |
+| **模型** | 你的模型来源：添加、编辑、测试、设为默认、删除；密钥存在哪里；以及每个 Agent 应用的命令行用哪个模型、多大推理强度（见[下文](#模型允许和连接器)）。在**媒体**一组里设置由谁为作品生成语音、转写、图片、配乐、音效和视频（见[媒体](#媒体声音图片和视频)）。 |
 | **发送目标** | 文档可以发到哪里，比如公众号、飞书、Google Docs 或你自己的程序：添加、编辑、测试、登录、删除（见[下文](#发送目标)）。 |
-| **权限与限额** | 本机作品库的 [Agent 权限](#agent-权限)和[远程访问](#通过-https-打开自己的作品库)；**页面调用模型**里的**以后都允许**和它用的来源、你按类型允许过的类型（每一项都能撤销）、每个作品每小时的调用次数、每次回答最多输出的 token。 |
+| **权限与限额** | 本机作品库的 [Agent 权限](#agent-权限)和[远程访问](#通过-https-打开自己的作品库)；**页面调用模型**里的**以后都允许**和它用的来源、你按类型允许过的类型（每一项都能撤销）、每个作品每小时的调用次数、每个来源每天的调用次数和今天用了多少、每次回答最多输出的 token，以及媒体每小时和每天的限额。 |
 | **用量** | 每个作品今天、本月和累计的文本模型调用次数、token 和媒体用量。按**次数**排序时计入文本和媒体调用。**导出 JSON** 和 **导出 CSV** 会分开记录这两类用量。 |
 | **类型** | 模板归属开关（**在元信息中注明 Open Artifacts 模板与开源链接**，对所有模板记住生效）、类型从哪些文件夹找、**安装类型**、**新建类型**、启用或停用类型、更新或卸载安装的类型、信任项目里的类型（见[自己做类型](custom-types.zh-CN.md)）。你连接的网站上的类型在**模板库**里，这一节有去那里的链接。 |
 | **匿名统计** | 这台电脑的[匿名统计](statistics.zh-CN.md)（不是**用量**，那是页面调用模型的次数）：开关，以及环境变量把它关掉时的原因；发送什么、从不发送什么；接下来会发送的内容和已经发送的内容，一字不差；**清空记录**会清空后者。 |
@@ -333,7 +339,7 @@ API key（OpenAI、Anthropic 或 Gemini 兼容的接口、代理，或者你网�
 
 | 文件（在 `~/.agents/open-artifacts/` 里，或 `$OPEN_ARTIFACTS_HOME`） | 存的是 | 在哪里改 |
 | --- | --- | --- |
-| `models.json`（`$OPEN_ARTIFACTS_MODELS` 可指定别的路径） | 你的密钥来源（含各自的推理强度）、默认来源、限额，你为每个 Agent 应用的命令行选的模型和推理强度（`harness`），以及你的媒体来源（`media`，见[下文](#媒体声音图片和视频)）。写入时权限是 `0600`；密钥可以写成 `${ENV_VAR}`，从环境变量里读。没有哪个接口会返回密钥：列表里只显示最后四个字符。 | 首页的**设置 → 模型**；授权对话框里的**添加模型来源…** |
+| `models.json`（`$OPEN_ARTIFACTS_MODELS` 可指定别的路径） | 你的密钥来源（含各自的推理强度）、默认来源、限额，你为每个 Agent 应用的命令行选的模型和推理强度（`harness`），以及你的媒体来源（`media`，见[下文](#媒体声音图片和视频)）。写入时权限是 `0600`。密钥本身存在这台电脑的密钥库里，文件里只有代表它的引用（见[下文](#密钥存在哪里)）；密钥也可以写成 `${ENV_VAR}`，从环境变量里读。没有哪个接口会返回密钥：列表里只显示最后四个字符。 | 首页的**设置 → 模型**；授权对话框里的**添加模型来源…** |
 | `grants.json` | 你允许过什么：一个作品、某个类型的所有作品，或所有作品（**以后都允许**）；用**这个页面不允许**拒绝的页面；每个作品的连接器许可；以及你为页面允许或拒绝过的设备（摄像头、麦克风等）。作品删除后，它的条目一起删掉。 | 页面第一次调用时弹出的对话框；页面的 **AI 模型**和**权限**面板；**设置 → 权限与限额** |
 | `usage/models.jsonl` | 每次模型调用一行：时间、哪个作品、来源、模型、token（精确、估算或未报告）、耗时、结果。媒体调用那一行记的是它的 `kind` 和 `units`，不是 token。从不记提示词和回答，也从不记密钥。你拒绝的调用也会记下，显示为「未允许」，不计入任何合计；同一个作品在同一分钟里同一错误码的拒绝合成一行，带一个次数（面板里显示 ×N）。超过 400 天的记录合成每个作品一条合计；超过 50,000 行时，最早的几天合成每天一条合计。文件不会越来越大，合计也不变。 | 不用改：只是记录（在**设置 → 用量**里查看） |
 | `connectors.json`（`$OPEN_ARTIFACTS_CONNECTORS` 可指定别的路径） | 你的连接器：页面和 Data 看板可以调用的 MCP 服务器。 | 手动编辑（[Data](types/data.zh-CN.md)） |
@@ -344,7 +350,13 @@ API key（OpenAI、Anthropic 或 Gemini 兼容的接口、代理，或者你网�
 | 键 | 默认 | 含义 |
 | --- | --- | --- |
 | `limits.perArtifactPerHour` | `60` | 每个作品每小时真正调到模型的次数；`0` 表示不限。超出的那次以 `rate_limited` 拒绝。 |
+| `limits.perSourcePerDay` | `500` | 每个用你自己密钥的来源，一天里真正调到它的次数，所有作品合计，按这台电脑的日期算；`0` 表示不限。超出的那次还没发给来源就以 `rate_limited` 拒绝。 |
 | `limits.maxOutputTokens` | `16000` | 每次回答的输出上限。 |
+
+每日限额管的是：一个页面，或者一个调用 daemon 的程序，一天里最多能用你的密钥花多少。次数从用量记录里数，重启不会清零，
+同时来很多调用也不会超。一次提问中途用了几轮页面的工具，仍算一次。Agent 应用用它自己的订阅回答、没有密钥的来源，以及**测试**
+都不计入。**设置 → 权限与限额**里能看到每个来源今天用了多少，用到 80% 和用完时有提醒。密钥要是被人拿走、在别处用，这个限额
+管不着，只有服务商那边的消费上限管得住。
 
 在**设置 → 模型**里选来源的模型和推理强度：
 
@@ -385,6 +397,51 @@ API key（OpenAI、Anthropic 或 Gemini 兼容的接口、代理，或者你网�
 上的账户，由浏览器直接调用接口，从不经过站点的服务器（接口必须允许来自这个站点的调用，即 CORS）。选**只在这个标签页用，
 不保存**，密钥就只留在这个标签页的内存里。你的许可和用量也存在浏览器里，退出登录会先忘掉这个账户的密钥。只有在这个站点上你自己拥有的作品里，才能按类型或对所有作品允许。站点的运营者可以
 关掉这项功能，或限定可用的接口（[自托管](hosting.zh-CN.md)）。站点上的页面用不了连接器。
+
+### 密钥存在哪里
+
+你为模型来源、媒体来源和发送目标填的密钥都留在这台电脑上，存在系统自带的密钥库里：
+
+| 系统 | 密钥存在 |
+| --- | --- |
+| macOS | 你的登录钥匙串，条目名是 **Open Artifacts** |
+| 有桌面的 Linux | 密钥环（Secret Service，如 GNOME Keyring、KWallet），通过 `secret-tool` 存取（Debian 和 Ubuntu 的包名是 `libsecret-tools`） |
+| Windows | 仍在文件里，但已用你的 Windows 账户加密（DPAPI） |
+
+`models.json` 和 `send.json` 里原来放密钥的地方换成一个引用：`oskey:…#wxyz`，或者带着密文的 `dpapi:…#wxyz`。末尾四个字符是
+密钥的最后四位（密钥至少 12 个字符才有），给列表显示用。写成 `${ENV_VAR}` 的密钥原样不动。
+
+- **以前存下的密钥**在 daemon 启动时搬过去：每一个先存进密钥库，再读出来比对，对得上才替换文件里的那份。中间哪一步失败，
+  文件都保持原样。`<主目录>/logs/daemon.log` 里记一行，不含密钥。
+- **没有密钥库**（通过 SSH、没有桌面的服务器、CI）、密钥库锁着，或者没有回应时，密钥存在权限 `0600` 的文件里，和 0.41.0 及更早的
+  版本一样。**设置 → 模型**的 **key 的保存位置**和 `open-artifacts doctor` 会说明这一点和原因。
+- **密钥库给不出密钥**时，那个来源会失败，并提示重新填写。这个版本从不把引用本身发给服务商。
+- 删掉来源或目标，或者换了密钥，旧的那个会从密钥库里删掉。`<主目录>/key-store.json` 记着哪些条目属于这个主目录，不含密钥。
+- 引用换一台电脑就没用了。把整个文件夹拷过去，或者恢复了旧的 `models.json`，都要重新填密钥。
+- 想让密钥留在文件里：`open-artifacts config set keyStorage file`。
+
+**它防得住什么，防不住什么。** 备份、同步盘、打包给别人排查问题的日志，或者到处搜集配置文件的程序，不会再顺手带走你的密钥。
+它只是把门槛抬高了一些：以你的身份运行的程序，照样可以像 Open Artifacts 一样去问密钥库。所以还要做到：
+
+- 给 Open Artifacts **单独建一个密钥，并在服务商那里设好消费上限**。密钥在哪里被用，这个上限都有效；出了事只停掉它，不影响别的。
+- 每日限额设得接近你平时的用量。
+- 装过信不过的东西，就去服务商那里把密钥停掉。只在这里删除不够。
+
+**仍然存在文件里的**（权限 `0600`，只有你能读）：飞书和 Google 的登录（`send-tokens.json`）、各个站点的登录，以及 daemon 自己的
+令牌（`daemon.json`）。
+
+**旧版本用不了这些密钥。** 这台电脑上的应用共用一个 daemon，由它们带来的运行时里最新的那个启动，所以带着旧版本的应用平时
+用的也是新的。只有两种情况会跑旧版本：你用 `open-artifacts runtime pin` 固定了它，或者新版本在这里启动不了。旧版本会把引用当成
+密钥发出去，服务商回答密钥无效。它保存模型或媒体设置时，还会丢掉每日限额，之后按默认值算。所以，退回 0.41.0 或更早的版本之前，先运行：
+
+```bash
+open-artifacts config set keyStorage file    # 用新版本运行：密钥回到文件里
+```
+
+已经退回去了，就换回新版本再运行这条命令，或者重新填一遍密钥。
+
+**没有哪个服务器保存你的密钥。** 这是项目[一直不变的规则](../AGENTS.md#security-rules-that-stay)：任何站点，包括官方站点，都不接收、
+不保存、也不返回它们。在站点上，密钥只留在你的浏览器里（见上文）。
 
 ### 媒体：声音、图片和视频
 
@@ -497,7 +554,7 @@ open-artifacts media add <name> --server <connector> --tool <tool> [--kinds <kin
 open-artifacts media tools [<connector>] [--json]     the connectors' tools a source can bind, and the shipped mappings
 open-artifacts media use <kind> <name>|harness:<app>|none   the source of a kind (speech, transcript, image, music, sfx, video)
 open-artifacts media prefer <kind> app|source         the agent app's own tool first (the default), or always your source
-open-artifacts media remove <name> | limit <kind> <n> | install
+open-artifacts media remove <name> | limit <kind> <n> [--daily] | install
 open-artifacts media test <name> [--kind <kind>] [--text <words>] [--out <file>]   one short real call
 ```
 
@@ -511,13 +568,14 @@ open-artifacts media add openai-voice --provider openai --kinds speech --key-env
 open-artifacts media use speech openai-voice          # 以后用 OpenAI 的声音，不用 ElevenLabs 的
 open-artifacts media test eleven --kind speech --out ~/test.mp3
 open-artifacts media limit image 10                   # 每个作品每小时 10 次图片调用
+open-artifacts media limit image 50 --daily           # 每个用密钥的来源每天 50 次图片调用，所有作品合计
 open-artifacts media prefer image source              # 图片都用你的来源，不用 agent 应用自带的工具
 open-artifacts media tools                            # 列出连接器和它们的工具
 open-artifacts media add eleven-mcp --server elevenlabs --tool text_to_speech   # 按工具名自动用现成的对应方式
 ```
 
 - 密钥从不写在命令行上。`--key-env NAME` 存成 `${NAME}`，daemon 在来源运行时读这个变量，所以要在 daemon 启动的地方设好它。
-  `--key-stdin` 从标准输入读密钥，存进 `models.json`。
+  `--key-stdin` 从标准输入读密钥，存到[密钥该在的地方](#密钥存在哪里)。
 - 不给 `--kinds` 时，provider 来源做这个 provider 能做的所有种类（要这台电脑上有 providers 包才知道是哪些）。`--model`
   设这个来源每一种的模型，`--voice` 设语音的声音，`--default` 让它马上成为它那几种的来源。
 - `media add --server … --tool …` 有同名工具的现成对应方式时就用它（有几个时用 `--preset` 选），或者用 `--map-file` 给你自己的；
@@ -540,6 +598,7 @@ open-artifacts media add eleven-mcp --server elevenlabs --tool text_to_speech   
     },
     "default": { "speech": "eleven", "transcript": "eleven", "image": "pictures" },
     "limits": { "image": 10 },
+    "dailyLimits": { "image": 50 },
     "prefer": { "image": "source" }
   }
 }
@@ -551,7 +610,7 @@ open-artifacts media add eleven-mcp --server elevenlabs --tool text_to_speech   
 | `provider` 或 `command` | 二选一（或者下面的 `tool`）：providers 包里的一个 provider，或者你的程序和它的参数（一个列表，从不经过 shell；`~`，以及以 `~/` 开头的程序或参数，指你的主目录）。 |
 | `kinds` | 它做的种类。 |
 | `tool` | 代替 `provider` 或 `command`：`{server, name}`，连接器（`connectors.json` 里的名字，或 `host:<名字>`）和工具。配 `preset`（现成对应方式的名字）、`map`（你自己的，按种类写）或者两个都有（你的盖在现成的上面）。没有 `apiKey` 和 `baseUrl`：连接器有它自己的。 |
-| `apiKey` | 密钥，或者 `${ENV_VAR}`。来源从环境变量 `OPEN_ARTIFACTS_MEDIA_KEY` 拿到它，从不放在它的命令行上。 |
+| `apiKey` | 代表[密钥库](#密钥存在哪里)里那个密钥的引用、密钥本身，或者 `${ENV_VAR}`。来源从环境变量 `OPEN_ARTIFACTS_MEDIA_KEY` 拿到它，从不放在它的命令行上。 |
 | `baseUrl` | 厂商服务的另一个地址（代理、兼容的服务）。 |
 | `label` | 列表里显示的名字。不写时，服务商来源显示服务商的名称，你自己的程序显示来源名。 |
 | `timeoutMs` | 一次运行最长多久：1,000 到 1,800,000 毫秒；不写就是 10 分钟（视频 30 分钟）。任何一种都不会超过它自己的时限。连接器里的工具：每次调用另外最多等 10 分钟，`host:` 服务器 2 分钟。 |
@@ -560,8 +619,9 @@ open-artifacts media add eleven-mcp --server elevenlabs --tool text_to_speech   
 | `default.<种类>` | 每一种的来源。没有的那一种就是没有来源，agent 不用它。 |
 | `prefer.<种类>` | `source`：这一种全都用你的来源，排在 agent 应用自带的工具和它的适配器前面。不写（`app`）：先用 agent 应用自带的工具。 |
 | `limits.<种类>` | 每个作品每小时的调用次数：不写是 `30`（配乐 `10`，视频 `4`），`0` 表示不限。同一个作品同一种最多 2 个同时在跑、4 个在等；再多的以 `rate_limited` 拒绝。 |
+| `dailyLimits.<种类>` | 每个用你自己密钥的来源每天的调用次数，所有作品合计：不写是这一种每小时限额的十倍，`0` 表示不限。超出的那次还没发给来源就以 `rate_limited` 拒绝。Agent 应用自己的来源和没有密钥的来源不计入。两种限额都在**设置 → 权限与限额**的**媒体限额**里，旁边有今天的次数。 |
 
-这个文件的规矩和模型来源一样：权限 `0600`，密钥可以写成 `${ENV_VAR}`，没有哪个接口会返回密钥（列表里只显示最后四个字符，
+这个文件的规矩和模型来源一样：权限 `0600`，密钥存在密钥库里，也可以写成 `${ENV_VAR}`，没有哪个接口会返回密钥（列表里只显示最后四个字符，
 或者变量名和它现在有没有设）。编辑时没给密钥、`options` 或 `timeoutMs`，就保留原来的；但来源的 provider、地址或命令改了，已存的密钥就不保留，要重新给。
 
 每次媒体调用在 `usage/models.jsonl` 里记一行，带它的 `kind` 和 `units`：`chars`（读了多少字符）、`seconds`（生成了多少秒
@@ -585,7 +645,7 @@ agent 怎么用来源、没有来源时怎么办，见 [Agent 使用指南](agen
 也不会让一个任务跑那么久。它那一行写明这一点，没有**添加**，调用会被拒绝（`unsupported`）：请作品的 agent 在电脑上生成，
 用 Link 发布的作品同步时会把它带到站点上。站点有自有来源（主机插件）时，它生成的那几种在对应的行里写着它的名字：这几种不用你的密钥、
 先用它，并受站点的每小时限额约束。授权对话框、限额和用量和这台电脑上一样，按浏览器和账户分别记（**设置 → 用量**）：没设时，
-每种每小时的上限是配乐 10 次、视频 4 次、其他 30 次。站点的
+每种每小时的上限是配乐 10 次、视频 4 次、其他 30 次；用密钥的来源在那里同样有[每日限额](#媒体声音图片和视频)。站点的
 运营者可以关掉你自己的密钥，或限定可用的地址（[自托管](hosting.zh-CN.md#生成媒体的页面和编辑器)）。
 
 ### 发送目标
@@ -618,7 +678,7 @@ Agent 读取本地文档时，能看到哪些目标接收这种文档、有没�
 
 | 文件（在 `~/.agents/open-artifacts/`，或 `$OPEN_ARTIFACTS_HOME`） | 内容 |
 | --- | --- |
-| `send.json` | 目标、它们的密钥，以及是否允许 Agent 发送（`agentMaySend`），权限 `0600`。页面、agent 和列表都拿不到密钥，只显示最后四位 |
+| `send.json` | 目标、代表[密钥库](#密钥存在哪里)里那些密钥的引用（或密钥本身），以及是否允许 Agent 发送（`agentMaySend`），权限 `0600`。页面、agent 和列表都拿不到密钥，只显示最后四位 |
 | `send-tokens.json` | 飞书和 Google 的登录，权限 `0600`。**退出登录**或删除目标会删掉它 |
 | `send/<作品 id>.json` | 发到过哪里：标题、填过的内容、那边文档的 id，下次发送靠它更新。作品在回收站里时仍然保留 |
 
@@ -703,7 +763,7 @@ ssh -N -L 4800:127.0.0.1:4800 you@server      # 在你的电脑上运行，然�
 open-artifacts doctor --harness claude-code      # 在项目里运行；--workspace <dir> 指定另一个文件夹
 ```
 
-它的检查里有六项和这一页有关：
+它的检查里有七项和这一页有关：
 
 | 检查 | 说明 |
 | --- | --- |
@@ -713,6 +773,7 @@ open-artifacts doctor --harness claude-code      # 在项目里运行；--worksp
 | `settings-projects` | 你的设置里 `projects` 的条目，文件夹已经不在了，或者不是用绝对路径命名的，给出警告。 |
 | `local-copies` | 你在每个站点的[本地副本](connecting-agents.zh-CN.md#你电脑上的副本)：从第一次同步到现在，有多少次同步带来或送出了改动，其中多少次两边都有改动，又有多少次要你来选。只在这台电脑上计数，不发到任何地方；经常要你选，就可以让它同步得勤一些（`sharing.syncEvery`）。 |
 | `media` | 语音、转写、图片、配乐、音效和视频各由谁来做，以及 providers 包在哪。某个来源的密钥来自一个这里没设的环境变量，或者绑定的连接器在 `connectors.json` 里没有或被关掉时，给出警告。它只读 `models.json` 和 `connectors.json`：不运行任何来源或连接器，什么都不发出去。 |
+| `keys` | 模型和媒体来源、发送目标的密钥各存在哪里。有密钥没能存进这台电脑的密钥库时给出警告，写明原因和文件里还有几个。它不会打开密钥库。 |
 
 它的 `home` 检查会说 0.23 之前的主目录是不是已经挪过来；旧目录还在用（两个目录都在，或者挪不动）时给出警告和
 处理办法。

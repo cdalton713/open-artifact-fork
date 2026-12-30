@@ -76,6 +76,7 @@ const MEDIA: MediaListResponse = {
   ],
   default: { speech: 'fix', image: 'fix' },
   limits: { speech: 0, transcript: 0, image: 0, music: 0, sfx: 0, video: 0 },
+  dailyLimits: { speech: 0, transcript: 0, image: 0, music: 0, sfx: 0, video: 0 },
   prefer: { speech: 'app', transcript: 'app', image: 'app', music: 'app', sfx: 'app', video: 'app' },
   kinds: [],
   providers: [],

@@ -53,6 +53,7 @@ import {
 } from '@openartifactsai/protocol';
 import { defaultBuiltinTypesDir, packagedTypes } from './builtin-types.ts';
 import { currentHost, folderBringsCode } from './embedding-host.ts';
+import { withdrawnSentence, withdrawnTypes } from './official-list.ts';
 import { onceAPass } from './one-pass.ts';
 import { files, readJson } from './paths.ts';
 
@@ -218,7 +219,10 @@ export const hereFirst = (types: readonly ListedType[]): ListedType[] => [...typ
 export interface ListedType extends TypeInfo {
   /** Neither turned off in the settings nor {@link blocked}. */
   enabled: boolean;
-  /** Why the app that carries Open Artifacts does not offer it (`embedding-host.ts`), or null. */
+  /**
+   * Why it is not used here, or null: the app that carries Open Artifacts does not offer it (`embedding-host.ts`), or the
+   * installed version was withdrawn (`official-list.ts`).
+   */
   blocked: HostRefusal | null;
   /** Scope of the root whose type of the same id wins over this one. */
   shadowedBy: TypeScope | null;
@@ -592,7 +596,14 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
   private readList(workspace: string | null | undefined, options: { includeShadowed?: boolean }): ListedType[] {
     const disabled = new Set(this.settings().disabledTypes ?? []);
     const host = this.host();
-    const found = this.roots(workspace).flatMap((where) => this.scanRoot(where).map((type) => ({ type, blocked: this.blockedBy(host, type) })));
+    const withdrawn = withdrawnTypes();
+    const found = this.roots(workspace).flatMap((where) =>
+      this.scanRoot(where).map((type) => {
+        const bad = type.scope === 'installed' ? withdrawn.get(type.id) : undefined;
+        // First of the two: a version the host does not offer may still be the one an artifact here was made with, and its words are not given then.
+        return { type, blocked: bad ? { code: 'withdrawn' as const, reason: withdrawnSentence(bad, type.id) } : this.blockedBy(host, type) };
+      }),
+    );
     const offered = new Set(found.filter((f) => !f.blocked).map((f) => f.type.id));
     const seen = new Map<string, TypeScope>();
     const all: ListedType[] = [];

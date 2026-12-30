@@ -73,6 +73,19 @@ When a commit addresses a GitHub issue, include the issue author as a co-author 
 the commit message body, then add one `Co-authored-by: Name <ID+LOGIN@users.noreply.github.com>` trailer per distinct
 issue author. Use their login if they have no display name. Keep these trailers when squashing commits.
 
+## Security rules that stay
+
+Change these only when the project owner says so in as many words:
+
+- **No server keeps a person's API keys.** Keys for models, media services and send targets stay on the person's own
+  computer. A host, the share service, a remote and the website neither ask for them, nor accept them, nor store them.
+- **No third-party templates in the official marketplace** until every version is reviewed and what a template can do is
+  isolated. Other people's templates come from marketplaces that people add themselves, are never updated by themselves,
+  and never carry the Official mark.
+
+Official templates reach people only through a list a maintainer signed by hand. Never sign it in CI, never ask for or use a
+signing key, and never weaken the check: [docs/references/official-templates.md](docs/references/official-templates.md).
+
 ## Documentation sync rule (mandatory)
 
 Whenever you **add, remove, or modify** a user-facing or agent-facing feature, you MUST update the corresponding
@@ -81,6 +94,8 @@ documentation in the same change—both English (`*.md`) and Simplified Chinese 
 | If you change… | Update these docs |
 | --- | --- |
 | How templates are made, shared or installed (`/open-artifacts new-template`, Make a template, Export, `types pack`, `types install` sources) | `skills/open-artifacts/reference/new-template.md`, `docs/templates.md` & `.zh-CN.md`, `docs/custom-types.md` & `.zh-CN.md`, the skill's text in `packages/protocol/src/skill.ts` (then `node scripts/build-skill.mjs`), and `plugins/README.md`. |
+| How the official list is signed, checked or withdrawn, or what holds an update back (`marketplace-signature.ts`, `official-list.ts`, `withdrawn-templates.ts`, `instruction-steps.ts`, `scripts/sign-templates.mjs`) | `docs/references/official-templates.md`, `docs/templates.md`, `docs/custom-types.md` (Marketplaces, Updates), `docs/agent-guide.md` & their `.zh-CN.md`, `docs/references/architecture.md`. |
+| Where a person's keys are kept (`keyStorage`, `key-keeper.ts`, `secret-store.ts`), the hourly and daily limits, or `doctor`'s `keys` check | `docs/settings.md`, `docs/send.md`, `docs/hosting.md`, `docs/integrating/security.md` & their `.zh-CN.md`, `docs/references/architecture.md`. |
 | An artifact type's features, commands, format, imports, or exports | `artifact-types/<type>/SKILL.md` (+ `reference/`), `artifact-types/<type>/artifact-type.json`, `docs/types/<type>.md` & `.zh-CN.md`, and `docs/artifact-types.md` & `.zh-CN.md` (plus `README.md` & `README.zh-CN.md` if summary/exports change). |
 | Add or remove an artifact type | All of the above, plus `skills/open-artifacts/SKILL.md`, `docs/README.md` & `.zh-CN.md`, `README.md` & `README.zh-CN.md`, `plugins/README.md`, `docs/references/artifact-types.md`, and the type lists in `.github/ISSUE_TEMPLATE/bug.yml` & `feature.yml`. |
 | MCP tools, CLI commands, hooks, or comment/wake behavior | `skills/open-artifacts/SKILL.md`, `docs/agent-guide.md` & `.zh-CN.md`, `plugins/README.md`, and `docs/references/architecture.md`. |
@@ -109,6 +124,10 @@ skill to `open-artifacts-skills`, and attaches one `open-artifacts-<app>.zip` pe
 website's download on the previous Desktop. A release is done when both the Publish to npm and the Desktop release
 workflows have passed for `x.y.z`. The website (open-artifacts.ai) is maintained outside this repository and is deployed
 separately after a release.
+
+The npm workflow builds in a job without any right to publish, and publishes in one that installs no dependency. Keep it
+so: a step that needs an npm package belongs in `build`
+([What can publish](docs/references/build-test-release.md#what-can-publish)).
 
 Desktop release pins one trusted commit. Development tests, the macOS launcher test and the two native packages
 run in separate checkouts in parallel. Publication requires all of them. Retry failed jobs in the same run to reuse
@@ -172,5 +191,6 @@ Read these only when relevant to your task:
 - [docs/references/architecture.md](docs/references/architecture.md) — Platform architecture, package responsibilities, MCP & wake flow, hosting, WASM crates.
 - [docs/references/artifact-types.md](docs/references/artifact-types.md) — Storage models, `artifact-type.json`, editor/core split, adding or modifying a type.
 - [docs/references/build-test-release.md](docs/references/build-test-release.md) — Build pipeline details, WASM & plugin builds, testing, npm publishing & release checks.
+- [docs/references/official-templates.md](docs/references/official-templates.md) — Signing the official template list, withdrawing a version, what holds an update back.
 - [docs/references/docs-maintenance.md](docs/references/docs-maintenance.md) — Full documentation inventory, sync rules, bilingual parity, and style guide.
 - [docs/README.md](docs/README.md) — User & agent documentation index (EN / zh-CN).

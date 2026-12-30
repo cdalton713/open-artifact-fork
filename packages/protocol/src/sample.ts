@@ -23,6 +23,7 @@
  * Platform neutral: no Node or DOM APIs.
  */
 
+import type { KeyStorageView } from './key-storage.ts';
 import type { McpAskEvent, McpRemember, McpUsageCount } from './page-mcp.ts';
 import type { DeviceConsentUnit } from './page-capabilities.ts';
 import type { MediaArtifactGrants, MediaConfig, MediaErrorCode, MediaGrantAsk, MediaKind, MediaUnits, MediaUsageTotals } from './media.ts';
@@ -106,6 +107,11 @@ export const SAMPLE_CACHE_MAX_MS = 86_400_000;
 
 /** `models.json`'s `limits.perArtifactPerHour` when it says none: calls that reach a model, per artifact, per hour. */
 export const SAMPLE_DEFAULT_PER_ARTIFACT_PER_HOUR = 60;
+/**
+ * `models.json`'s `limits.perSourcePerDay` when it says none: calls that go to one source with a key, over every
+ * artifact, per day (the computer's calendar day).
+ */
+export const SAMPLE_DEFAULT_PER_SOURCE_PER_DAY = 500;
 /** `models.json`'s `limits.maxOutputTokens` when it says none: the output cap of each round. */
 export const SAMPLE_DEFAULT_MAX_OUTPUT_TOKENS = 16_000;
 
@@ -662,7 +668,7 @@ export interface ModelProviderConfig {
   label?: string;
   /** Default {@link DEFAULT_MODEL_BASE_URLS}. */
   baseUrl?: string;
-  /** The key, or `${ENV_VAR}`; absent for a local model that needs none. */
+  /** The key, `${ENV_VAR}`, or a reference to this computer's key store (`key-storage.ts`); absent for a local model that needs none. */
   apiKey?: string;
   models: TierModels;
   /** Models a page may name in `options.model`; empty or absent: none (named models answer with the tier). */
@@ -690,6 +696,8 @@ export interface ModelLimitsConfig {
   perArtifactPerHour?: number;
   /** Default {@link SAMPLE_DEFAULT_MAX_OUTPUT_TOKENS}. */
   maxOutputTokens?: number;
+  /** Default {@link SAMPLE_DEFAULT_PER_SOURCE_PER_DAY}; 0: no daily cap. Only sources with a key count. */
+  perSourcePerDay?: number;
 }
 
 /**
@@ -855,13 +863,15 @@ export interface ModelProviderView {
   host: string;
   /** A key is set (literally or as `${ENV}`). */
   hasKey: boolean;
-  /** A literal key's last four characters. */
+  /** The last four characters of a long key. */
   keyHint?: string;
   /** The variable a `${ENV}` key names, and whether it is set now. */
   keyEnv?: { name: string; set: boolean };
   models: TierModels;
   allowModels: string[];
   effort?: SampleEffort;
+  /** For a source with a key: the calls of today that went to it, over every artifact, and `limits.perSourcePerDay` (0: none). */
+  day?: { calls: number; limit: number };
 }
 
 /** A Harness as a model source: an agent app that can answer on the page's behalf. */
@@ -948,6 +958,8 @@ export interface ModelsListResponse {
   harnesses: HarnessSourceView[];
   /** `limits` with the defaults filled in. */
   limits: Required<ModelLimitsConfig>;
+  /** Where this computer keeps keys; absent in a browser, which keeps its own. */
+  keys?: KeyStorageView;
 }
 
 /**
@@ -1227,6 +1239,8 @@ export interface SampleUsageRecord {
   /** `ok`, or the error code (a media call's may be one of its own, media.ts). */
   code: 'ok' | SampleErrorCode | MediaErrorCode;
   rounds: number;
+  /** Whether the call went to its source, and so counts toward the hour and the day. Absent: made before this was kept. */
+  sent?: boolean;
   /** Replayed from the cache or shared with an identical running call (no tokens spent). */
   cached?: boolean;
   /** The source has no native tools: they were emulated in text. */
@@ -1252,6 +1266,8 @@ export interface SampleUsageRecord {
    * with their tokens summed. It counts in the totals as those calls did, and is listed among no recent calls.
    */
   aggregate?: boolean;
+  /** With `aggregate`, of one day: how many of its calls went to `provider` ({@link sent}). */
+  sentCount?: number;
 }
 
 /** How many days of usage records the log keeps one by one; older ones are folded into {@link SampleUsageRecord.aggregate} sums. */

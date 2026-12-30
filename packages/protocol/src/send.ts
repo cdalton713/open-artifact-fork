@@ -19,6 +19,8 @@
  * Everything here is platform neutral: no Node or DOM APIs.
  */
 
+import type { KeyStorageView } from './key-storage.ts';
+
 // ---- formats --------------------------------------------------------------------------------------------------------
 
 /** What a type's `export` action can write for a target. */
@@ -499,6 +501,8 @@ export const SEND_LIBRARY_ROUTES = Object.freeze({
 export interface SendListResponse {
   targets: SendTargetView[];
   providers: readonly SendProviderInfo[];
+  /** Where this computer keeps the targets' keys. */
+  keys?: KeyStorageView;
 }
 
 /** Adds a target or changes one. A secret left out is kept, unless a setting that `binds` it (or `command`) changed. */

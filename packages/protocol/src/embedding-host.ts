@@ -198,9 +198,12 @@ export interface AdmissionSubject {
   elsewhere?: boolean;
 }
 
-/** Why a host does not offer a type: a code for programs, and a sentence for the person or the agent. */
+/**
+ * Why a host does not offer a type: a code for programs, and a sentence for the person or the agent. `withdrawn` is not a
+ * host's: the installed version was withdrawn from the official marketplace (`marketplace-signature.ts`), in any app.
+ */
 export interface HostRefusal {
-  code: 'builtin' | 'package' | 'local' | 'third-party' | 'custom-type' | 'scripts' | 'base' | 'source';
+  code: 'builtin' | 'package' | 'local' | 'third-party' | 'custom-type' | 'scripts' | 'base' | 'source' | 'withdrawn';
   reason: string;
 }
 

@@ -652,12 +652,14 @@ or by **Start**, its newest version is installed, and the agent says so in its r
 tells you there is a newer version and why it was not installed, when:
 
 - the new version asks for more than the installed one: a capability, or a site to reach;
+- its instructions send your agent to an address (or an e-mail address) the installed ones do not name, have it run a command
+  they do not have, or bring a script file. The template's details list them; your agent only says how many there are;
 - its files were changed on this computer, since an update replaces them.
 
 Update it yourself then, in its details in Templates, which show what changes (and say so when your own changes would be
 replaced), or with `types update <id>`. You can also update before using it: when there is a newer version, its start
 form has **Update to <version>** beside the version. An official template is updated in place and what you typed stays;
-one of the two cases above, or a third party's template, opens its details first. When GitHub
+one of the cases above, or a third party's template, opens its details first. When GitHub
 does not answer in time, the installed version is used and the next use tries again. Artifacts made already stay as they
 are.
 
@@ -666,6 +668,32 @@ address, and an official type with a page of its own. A template in your own typ
 
 A computer's settings can limit what may be added: `allowedMarketplaces` lists the sources allowed (as `marketplace
 list` writes them; a GitHub one without `#ref` allows any branch). See [Settings](settings.md#your-file).
+
+### The official list's signature
+
+A maintainer signs the official marketplace's list by hand, with a key that is on no server. A version of Open Artifacts
+that knows the maintainers' keys installs and updates official templates only from a signed list, and refuses a list older
+than one it has seen. What someone else puts in the repository, or on the website's copy, reaches nobody. `open-artifacts
+marketplace list` says `signed` with the date when the list on this computer was checked that way; without it, this version
+has no key yet and reads the official list like any other. When a list does not pass, the one read before stays, and
+Templates and `marketplace update` say why.
+
+Third-party marketplaces are not signed by us: their templates never carry **Official**, are installed only when you say so,
+and are never updated by themselves. The official marketplace takes no templates from other people for now.
+
+### Withdrawn versions
+
+A version of an official template that may do harm can be withdrawn in the signed list. A computer reads that list before it
+uses an official template, when the home page opens, and every six hours while Open Artifacts runs. Once it has read it:
+
+- the version is not used any more, also offline: an agent that asks for it is told why, and is not given its instructions;
+- a safe version takes its place by itself. If you changed the template's files, or the safe version asks for more or has new
+  addresses or commands, the template stays off until you look at it: **See the update** opens its details;
+- the home page shows a notice: the template and version, what was wrong, what became of it, and the artifacts made with that
+  version, to look through for links, text or files you did not ask for. **OK** puts the notice away for good.
+
+Your artifacts are not changed. An agent that opens one of them is told that its template was withdrawn, and not to do what the
+old instructions said. What this computer knows of withdrawn versions is in `<OPEN_ARTIFACTS_HOME>/official-templates.json`.
 
 ### Templates on the home page
 

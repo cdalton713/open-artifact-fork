@@ -2,11 +2,14 @@
  * The media part of `models.json` (`media`: the sources that make speech, transcripts, pictures, music, sound effects and video, each kind's default
  * source, the hourly limits, who makes each kind first): read and written with the rest of the file (mode 0600), so a
  * key here is kept like the model sources' keys. An `apiKey` is a literal or `${NAME}`, read from the environment when
- * a source runs; no view built here carries a key.
+ * a source runs, or a reference to this computer's key store, which the media service reads (key-keeper.ts); no view
+ * built here carries a key.
  */
 
 import {
+  isKeyReference,
   isMediaPrefer,
+  keyHintOf,
   MEDIA_KINDS,
   MEDIA_SOURCE_NAME,
   mediaConfigOf,
@@ -20,8 +23,9 @@ import {
   type MediaSetRequest,
   type MediaSourceConfig,
   type MediaSourceView,
+  type ModelsFile,
 } from '@openartifactsai/protocol';
-import { ENV_KEY } from '@openartifactsai/model-gateway';
+import { ENV_KEY, KEY_REFERENCE_MESSAGE } from '@openartifactsai/model-gateway';
 import { expandVariables, modelsFile, readModels, writeModels } from '../models/config.ts';
 
 /** `models.json`'s `media`, as read (unusable entries left out). */
@@ -29,17 +33,21 @@ export function readMedia(file = modelsFile()): MediaConfig {
   return readModels(file).media ?? { sources: {} };
 }
 
-/** Writes `media` into `models.json`, keeping the rest of the file as it is. */
-export function writeMedia(media: MediaConfig, file = modelsFile()): void {
-  const models = readModels(file);
-  const empty = !Object.keys(media.sources).length && !media.limits && !media.default && !media.prefer;
+/** `models.json` with another `media`, the rest as it is. */
+export function withMedia(models: ModelsFile, media: MediaConfig): ModelsFile {
+  const empty = !Object.keys(media.sources).length && !media.limits && !media.dailyLimits && !media.default && !media.prefer;
   const { media: _was, ...rest } = models;
-  writeModels(empty ? rest : { ...rest, media }, file);
+  return empty ? rest : { ...rest, media };
 }
 
-/** The key a source runs with, read now; undefined when it has none (or its variable is unset). */
+/** Writes `media` into `models.json`, its keys as given (the service writes through the key keeper). */
+export function writeMedia(media: MediaConfig, file = modelsFile()): void {
+  writeModels(withMedia(readModels(file), media), file);
+}
+
+/** The key a source runs with, read now; undefined when it has none (or its variable is unset, or it is only a reference). */
 export function mediaKeyOf(config: MediaSourceConfig, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (!config.apiKey) return undefined;
+  if (!config.apiKey || isKeyReference(config.apiKey)) return undefined;
   const value = expandVariables(config.apiKey, env);
   return value ? value : undefined;
 }
@@ -85,6 +93,7 @@ export function mediaLabelOf(name: string, config: MediaSourceConfig, providerLa
 /** A source as lists show it: never the key. */
 export function mediaSourceView(name: string, config: MediaSourceConfig, env: NodeJS.ProcessEnv = process.env, providerLabel?: string): MediaSourceView {
   const variable = keyVariableOf(config.apiKey);
+  const hint = config.apiKey && !variable ? keyHintOf(config.apiKey) : undefined;
   return {
     name,
     label: mediaLabelOf(name, config, providerLabel),
@@ -93,7 +102,7 @@ export function mediaSourceView(name: string, config: MediaSourceConfig, env: No
     kinds: [...config.kinds],
     ...(config.baseUrl ? { baseUrl: config.baseUrl } : {}),
     hasKey: !!config.apiKey,
-    ...(config.apiKey && !variable ? { keyHint: config.apiKey.slice(-4) } : {}),
+    ...(hint ? { keyHint: hint } : {}),
     ...(variable ? { keyEnv: { name: variable, set: !!env[variable] } } : {}),
     remote: remoteOf(config),
     ...(config.speech ? { speech: { ...config.speech } } : {}),
@@ -120,7 +129,9 @@ export function mediaSourceName(value: unknown): string {
 export function mediaSourceFrom(value: unknown): MediaSourceConfig {
   const problem = mediaSourceProblem(value);
   if (problem) throw new OpenArtifactsError('invalid_argument', `source.${problem}`);
-  return cleanMediaSource(value as Record<string, unknown>);
+  const source = cleanMediaSource(value as Record<string, unknown>);
+  if (source.apiKey && isKeyReference(source.apiKey)) throw new OpenArtifactsError('invalid_argument', `source.apiKey: ${KEY_REFERENCE_MESSAGE}`);
+  return source;
 }
 
 const kindsOf = (value: unknown, field: string): MediaKind[] => {
@@ -129,6 +140,19 @@ const kindsOf = (value: unknown, field: string): MediaKind[] => {
   }
   return [...new Set(value as MediaKind[])];
 };
+
+/** The limits a request changes, over the ones there are. */
+function limitsFrom(value: unknown, before: Partial<Record<MediaKind, number>> | undefined, field: 'limits' | 'dailyLimits'): Partial<Record<MediaKind, number>> {
+  const [counted, none] = field === 'limits' ? ['calls per artifact per hour', 'no hourly cap'] : ['calls per source with a key per day', 'no daily cap'];
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new OpenArtifactsError('invalid_argument', `${field}: {${MEDIA_KINDS.map((k) => `${k}?`).join(', ')}}, ${counted}.`);
+  const set: Partial<Record<MediaKind, number>> = { ...before };
+  for (const [kind, n] of Object.entries(value)) {
+    if (!MEDIA_KINDS.includes(kind as MediaKind)) throw new OpenArtifactsError('invalid_argument', `${field}.${kind}: not a media kind.`);
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new OpenArtifactsError('invalid_argument', `${field}.${kind}: a whole number, 0 for ${none}.`);
+    set[kind as MediaKind] = n;
+  }
+  return set;
+}
 
 /** What {@link applyMediaSet} answers: the new `media`, and what it did in words (for the audit line). */
 export interface MediaSetChange {
@@ -197,16 +221,12 @@ export function applyMediaSet(current: MediaConfig, request: Partial<MediaSetReq
     }
   }
   if (request.limits !== undefined) {
-    const limits = request.limits as unknown;
-    if (!limits || typeof limits !== 'object' || Array.isArray(limits)) throw new OpenArtifactsError('invalid_argument', `limits: {${MEDIA_KINDS.map((k) => `${k}?`).join(', ')}}, calls per artifact per hour.`);
-    const set: Partial<Record<MediaKind, number>> = { ...next.limits };
-    for (const [kind, n] of Object.entries(limits as Record<string, unknown>)) {
-      if (!MEDIA_KINDS.includes(kind as MediaKind)) throw new OpenArtifactsError('invalid_argument', `limits.${kind}: not a media kind.`);
-      if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new OpenArtifactsError('invalid_argument', `limits.${kind}: a whole number, 0 for no hourly cap.`);
-      set[kind as MediaKind] = n;
-    }
-    next.limits = set;
-    said.push(`set the media limits to ${JSON.stringify(set)}`);
+    next.limits = limitsFrom(request.limits, next.limits, 'limits');
+    said.push(`set the media limits to ${JSON.stringify(next.limits)}`);
+  }
+  if (request.dailyLimits !== undefined) {
+    next.dailyLimits = limitsFrom(request.dailyLimits, next.dailyLimits, 'dailyLimits');
+    said.push(`set the daily media limits to ${JSON.stringify(next.dailyLimits)}`);
   }
   if (request.prefer !== undefined) {
     const prefer = request.prefer as unknown;
@@ -224,8 +244,8 @@ export function applyMediaSet(current: MediaConfig, request: Partial<MediaSetReq
     else delete next.prefer;
     if (!said.length) said.push(`left the media preferences as they were (${JSON.stringify(prefer)})`);
   }
-  if (!said.length && request.source === undefined && request.makeDefault === undefined && request.unsetDefault === undefined && request.limits === undefined && request.prefer === undefined) {
-    throw new OpenArtifactsError('invalid_argument', 'media.set needs a source (with its name), makeDefault, unsetDefault, limits or prefer.');
+  if (!said.length && request.source === undefined && request.makeDefault === undefined && request.unsetDefault === undefined && request.limits === undefined && request.dailyLimits === undefined && request.prefer === undefined) {
+    throw new OpenArtifactsError('invalid_argument', 'media.set needs a source (with its name), makeDefault, unsetDefault, limits, dailyLimits or prefer.');
   }
   if (Object.keys(defaults).length) next.default = defaults;
   else delete next.default;
@@ -246,6 +266,7 @@ export function removeMediaSource(current: MediaConfig, name: string): MediaConf
     sources,
     ...(Object.keys(defaults).length ? { default: defaults } : {}),
     ...(current.limits ? { limits: current.limits } : {}),
+    ...(current.dailyLimits ? { dailyLimits: current.dailyLimits } : {}),
     ...(current.prefer ? { prefer: current.prefer } : {}),
   };
 }

@@ -23,6 +23,7 @@
  * Everything here is platform neutral: no Node or DOM APIs.
  */
 
+import type { KeyStorageView } from './key-storage.ts';
 import { HARNESS_PROVIDER_PREFIX, SAMPLE_ERROR_CODES, type SampleErrorCode, type SampleUsageRecord } from './sample.ts';
 import { cleanMediaToolEntry, mediaToolEntryProblem, type MediaToolBinding, type MediaToolMap } from './media-tools.ts';
 import {
@@ -850,7 +851,7 @@ export interface MediaSourceConfig extends MediaSourceSettings {
   command?: string[];
   /** What lists show; default the provider's name, or the program's. */
   label?: string;
-  /** The key, or `${ENV_VAR}`; handed to the source in {@link MEDIA_KEY_ENV}. */
+  /** The key, `${ENV_VAR}`, or a reference to this computer's key store (`key-storage.ts`); handed to the source in {@link MEDIA_KEY_ENV}. */
   apiKey?: string;
   /** The kinds it answers. */
   kinds: MediaKind[];
@@ -876,6 +877,11 @@ export interface MediaConfig {
   default?: Partial<Record<MediaKind, string>>;
   /** Calls per artifact per hour, by kind; default {@link MEDIA_DEFAULT_PER_ARTIFACT_PER_HOUR}, `0` no hourly cap. */
   limits?: Partial<Record<MediaKind, number>>;
+  /**
+   * Calls that go to one source with a key, by kind, over every artifact, per day; default ten times the kind's hourly
+   * limit ({@link mediaDailyLimitsOf}), `0` no daily cap.
+   */
+  dailyLimits?: Partial<Record<MediaKind, number>>;
   /** Who makes each kind first ({@link MediaPrefer}); a kind not here is `app`. Only `source` is written. */
   prefer?: Partial<Record<MediaKind, MediaPrefer>>;
 }
@@ -905,12 +911,14 @@ export interface MediaSourceView {
   baseUrl?: string;
   /** A key is set (literally or as `${ENV}`). */
   hasKey: boolean;
-  /** A literal key's last four characters. */
+  /** The last four characters of a long key. */
   keyHint?: string;
   /** The variable a `${ENV}` key names, and whether it is set now. */
   keyEnv?: { name: string; set: boolean };
   /** It sends what it is given off this computer. */
   remote: boolean;
+  /** Today's calls by kind, for a source with a key, and the day's limit (0: none). */
+  day?: Partial<Record<MediaKind, { calls: number; limit: number }>>;
   speech?: MediaKindSettings;
   transcript?: MediaKindSettings;
   image?: MediaKindSettings;
@@ -990,18 +998,22 @@ export interface MediaListResponse {
   sources: MediaSourceView[];
   default: Partial<Record<MediaKind, string>>;
   limits: Record<MediaKind, number>;
+  /** Calls per source with a key per day (0: no cap). */
+  dailyLimits: Record<MediaKind, number>;
   /** Who makes each kind first: the agent app's own (`app`, the default) or always the person's source. */
   prefer: Record<MediaKind, MediaPrefer>;
   kinds: MediaKindState[];
   providers: MediaProviderInfo[];
   suggestions: MediaSuggestion[];
   package: MediaPackageState;
+  /** Where this computer keeps keys; absent in a browser, which keeps its own. */
+  keys?: KeyStorageView;
 }
 
 /**
  * `POST /api/open-artifacts.media.set`: add or change a source (`name` and `source`; a source without `apiKey` keeps the
  * key it had while its provider and address stay), make it the default of some kinds (`makeDefault`), forget a kind's
- * default (`unsetDefault`), change the limits, or who makes a kind first (`prefer`).
+ * default (`unsetDefault`), change the hourly limits (`limits`) or the daily ones (`dailyLimits`), or who makes a kind first (`prefer`).
  */
 export interface MediaSetRequest {
   name?: string;
@@ -1009,6 +1021,7 @@ export interface MediaSetRequest {
   makeDefault?: MediaKind[];
   unsetDefault?: MediaKind[];
   limits?: Partial<Record<MediaKind, number>>;
+  dailyLimits?: Partial<Record<MediaKind, number>>;
   prefer?: Partial<Record<MediaKind, MediaPrefer>>;
 }
 
@@ -1113,6 +1126,8 @@ export interface MediaKindOffer {
   via?: 'artifact' | 'app';
   /** Calls of this artifact this hour, and the limit (0: none). */
   hour: { calls: number; limit: number };
+  /** For a source with a key: today's calls of this kind over every artifact, and the limit (0: none). */
+  day?: { calls: number; limit: number };
   speech?: MediaSpeechCaps;
   transcript?: MediaTranscriptCaps;
   image?: MediaImageCaps;
@@ -1352,13 +1367,18 @@ export function mediaConfigOf(raw: unknown): MediaConfig {
       if (typeof name === 'string' && (sources[name]?.kinds.includes(kind) || mediaHarnessOf(name))) defaults[kind] = name;
     }
   }
-  const limits: Partial<Record<MediaKind, number>> = {};
-  if (isRecord(raw.limits)) {
-    for (const kind of MEDIA_KINDS) {
-      const n = raw.limits[kind];
-      if (typeof n === 'number' && Number.isInteger(n) && n >= 0) limits[kind] = n;
+  const counts = (value: unknown): Partial<Record<MediaKind, number>> => {
+    const out: Partial<Record<MediaKind, number>> = {};
+    if (isRecord(value)) {
+      for (const kind of MEDIA_KINDS) {
+        const n = value[kind];
+        if (typeof n === 'number' && Number.isInteger(n) && n >= 0) out[kind] = n;
+      }
     }
-  }
+    return out;
+  };
+  const limits = counts(raw.limits);
+  const dailyLimits = counts(raw.dailyLimits);
   // Only what differs from the default is kept (`app` is what a kind without an entry has).
   const prefer: Partial<Record<MediaKind, MediaPrefer>> = {};
   if (isRecord(raw.prefer)) for (const kind of MEDIA_KINDS) if (raw.prefer[kind] === 'source') prefer[kind] = 'source';
@@ -1366,6 +1386,7 @@ export function mediaConfigOf(raw: unknown): MediaConfig {
     sources,
     ...(Object.keys(defaults).length ? { default: defaults } : {}),
     ...(Object.keys(limits).length ? { limits } : {}),
+    ...(Object.keys(dailyLimits).length ? { dailyLimits } : {}),
     ...(Object.keys(prefer).length ? { prefer } : {}),
   };
 }
@@ -1388,6 +1409,20 @@ export function mediaPrefersOf(config: MediaConfig | undefined): Record<MediaKin
 /** Each kind's calls per artifact per hour, the defaults filled in. */
 export function mediaLimitsOf(config: MediaConfig | undefined): Record<MediaKind, number> {
   return Object.fromEntries(MEDIA_KINDS.map((kind) => [kind, config?.limits?.[kind] ?? MEDIA_KIND_DEFAULT_LIMITS[kind]])) as Record<MediaKind, number>;
+}
+
+/** A kind's daily limit when none is set, as a multiple of its hourly one. */
+export const MEDIA_DAILY_LIMIT_HOURS = 10;
+
+/**
+ * Each kind's calls per source with a key per day, the defaults filled in: ten times the hourly limit, or, with no
+ * hourly cap, ten times the one the kind comes with.
+ */
+export function mediaDailyLimitsOf(config: MediaConfig | undefined): Record<MediaKind, number> {
+  const hourly = mediaLimitsOf(config);
+  return Object.fromEntries(
+    MEDIA_KINDS.map((kind) => [kind, config?.dailyLimits?.[kind] ?? (hourly[kind] || MEDIA_KIND_DEFAULT_LIMITS[kind]) * MEDIA_DAILY_LIMIT_HOURS]),
+  ) as Record<MediaKind, number>;
 }
 
 /** A source's settings as a command is handed them: the entry without the key, the command, the label and the limits. */

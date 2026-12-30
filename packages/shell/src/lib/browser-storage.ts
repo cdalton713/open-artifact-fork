@@ -1,5 +1,5 @@
 /** The browser's media and text gateways share storage and usage without loading each other. */
-import { callsOf, foldedRefusal } from '@openartifactsai/model-gateway';
+import { callsOf, foldedRefusal, startOfDay } from '@openartifactsai/model-gateway';
 import type { SampleUsageRecord } from '@openartifactsai/protocol';
 import type { KeyValueStorage } from './site-models.ts';
 
@@ -90,23 +90,37 @@ export class JsonStore<T> {
 /** How many usage records this browser keeps per account (the oldest go first). */
 export const USAGE_KEPT = 2000;
 
+/** How many of today's it keeps when there are more: they count toward each source's daily limit. */
+export const USAGE_TODAY_KEPT = 10_000;
+
 /** How many refusal records (a page asking without permission, or too often) it keeps besides: they never push out a real call's record. */
 export const USAGE_REFUSALS_KEPT = 200;
 
-const usageKey = (r: SampleUsageRecord): string => `${r.at}\n${r.artifactId}\n${r.provider}\n${r.code}`;
+const usageKey = (r: SampleUsageRecord): string => `${r.at}\n${r.artifactId}\n${r.provider}\n${r.code}\n${r.kind ?? ''}`;
+
+const byCall = (records: SampleUsageRecord[]): Map<string, SampleUsageRecord[]> => {
+  const out = new Map<string, SampleUsageRecord[]>();
+  for (const r of records) {
+    const same = out.get(usageKey(r));
+    if (same) same.push(r);
+    else out.set(usageKey(r), [r]);
+  }
+  return out;
+};
 
 /**
- * The records of this tab and of the stored list as one, oldest first: one per call (a refusal counted on in either
- * keeps its higher count), at most {@link USAGE_KEPT} calls and {@link USAGE_REFUSALS_KEPT} refusals.
+ * The records of this tab and of the stored list as one, oldest first: one per call (calls of the same moment are as
+ * many as the list that has more of them says; a refusal counted on in either keeps its higher count), at most
+ * {@link USAGE_KEPT} calls, or {@link USAGE_TODAY_KEPT} when they are of today, and {@link USAGE_REFUSALS_KEPT} refusals.
  */
-export function mergeUsage(stored: SampleUsageRecord[], mine: SampleUsageRecord[]): SampleUsageRecord[] {
-  const byKey = new Map<string, SampleUsageRecord>();
-  for (const r of [...stored, ...mine]) {
-    const had = byKey.get(usageKey(r));
-    if (!had || callsOf(r) > callsOf(had)) byKey.set(usageKey(r), r);
-  }
-  const all = [...byKey.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+export function mergeUsage(stored: SampleUsageRecord[], mine: SampleUsageRecord[], now = Date.now()): SampleUsageRecord[] {
+  const merged = byCall(stored);
+  const count = (records: SampleUsageRecord[]): number => records.reduce((n, r) => n + callsOf(r), 0);
+  for (const [key, records] of byCall(mine)) if (count(records) > count(merged.get(key) ?? [])) merged.set(key, records);
+  const all = [...merged.values()].flat().sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const refusals = all.filter(foldedRefusal).slice(-USAGE_REFUSALS_KEPT);
-  const calls = all.filter((r) => !foldedRefusal(r)).slice(-USAGE_KEPT);
+  const every = all.filter((r) => !foldedRefusal(r));
+  const today = every.filter((r) => Date.parse(r.at) >= startOfDay(now)).length;
+  const calls = every.slice(-Math.max(USAGE_KEPT, Math.min(today, USAGE_TODAY_KEPT)));
   return [...calls, ...refusals].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }

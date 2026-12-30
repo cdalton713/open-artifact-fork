@@ -15,7 +15,8 @@
  *                                                           default), or always the person's source
  *   media remove <name>
  *   media test <name> [--kind <kind>] [--text <words>] [--out <file>]   one short real call (it may cost a little)
- *   media limit <kind> <n>                                  calls per artifact per hour (0: no cap)
+ *   media limit <kind> <n> [--daily]                        calls per artifact per hour (0: no cap); with --daily,
+ *                                                           calls per source with a key per day
  *   media install                                           download the providers package now
  *
  * Everything but `list` is the person's to do: inside an agent's session it is refused (`agent-session.ts`), and the
@@ -68,7 +69,7 @@ open-artifacts media add <name> --server <connector> --tool <tool> [--kinds <kin
 open-artifacts media tools [<connector>] [--json]     the connectors' tools a source can bind, and the shipped mappings
 open-artifacts media use <kind> <name>|harness:<app>|none   the source of a kind (speech, transcript, image, music, sfx, video)
 open-artifacts media prefer <kind> app|source         the agent app's own tool first (the default), or always your source
-open-artifacts media remove <name> | limit <kind> <n> | install
+open-artifacts media remove <name> | limit <kind> <n> [--daily] | install
 open-artifacts media test <name> [--kind <kind>] [--text <words>] [--out <file>]   one short real call`;
 
 function take(args: string[], name: string): string | undefined {
@@ -96,11 +97,16 @@ function kindsOf(text: string | undefined, io: MediaCommandIo): MediaKind[] | un
 /** The list as lines. */
 export function mediaListText(list: MediaListResponse): string {
   const lines: string[] = [];
+  // For a source with a key: a daemon from before daily limits says none.
+  const daily = (kind: MediaKind): string => {
+    const day = list.sources.find((s) => s.name === list.default[kind])?.day?.[kind];
+    return !day ? '' : day.limit ? `, ${day.calls} of ${day.limit} today` : ', no daily cap';
+  };
   for (const state of list.kinds) {
     const who = state.source ? `${state.source}${state.available ? '' : ' (not available)'}` : 'no source';
     // The default (the agent app's own tool first) goes unsaid; a daemon from before preferences says none.
     const first = list.prefer?.[state.kind] === 'source' ? ", always this source (not the agent app's own)" : '';
-    lines.push(`${state.kind.padEnd(11)} ${who}${first}${state.limit ? `, ${state.limit} calls per artifact per hour` : ', no hourly cap'}${state.reason && state.source ? ` — ${state.reason}` : ''}`);
+    lines.push(`${state.kind.padEnd(11)} ${who}${first}${state.limit ? `, ${state.limit} calls per artifact per hour` : ', no hourly cap'}${daily(state.kind)}${state.reason && state.source ? ` — ${state.reason}` : ''}`);
   }
   lines.push('');
   if (list.sources.length) {
@@ -116,7 +122,7 @@ export function mediaListText(list: MediaListResponse): string {
         continue;
       }
       const what = s.provider ? `provider ${s.provider}` : `command ${(s.command ?? []).join(' ')}`;
-      const key = s.keyEnv ? `key from $${s.keyEnv.name}${s.keyEnv.set ? '' : ' (not set)'}` : s.hasKey ? `key …${s.keyHint ?? ''}` : 'no key';
+      const key = s.keyEnv ? `key from $${s.keyEnv.name}${s.keyEnv.set ? '' : ' (not set)'}` : s.hasKey ? (s.keyHint ? `key …${s.keyHint}` : 'with a key') : 'no key';
       lines.push(`  ${s.name}: ${s.label}, ${what}, ${s.kinds.join('/')}, ${key}${s.remote ? ', sends to a service' : ', on this computer'}`);
     }
   } else {
@@ -288,10 +294,11 @@ export async function mediaCommand(sub: string | undefined, io: MediaCommandIo):
       return;
     }
     case 'limit': {
+      const field = has(args, 'daily') ? 'dailyLimits' : 'limits';
       const kind = args.shift();
       const n = Number(args.shift());
-      if (!kind || !isMediaKind(kind) || !Number.isInteger(n) || n < 0) io.fail(`media limit <${MEDIA_KINDS.join('|')}> <calls per artifact per hour, 0 for none>`);
-      io.out(mediaListText(await io.call<MediaListResponse>(M.mediaSet, { limits: { [kind]: n } })));
+      if (!kind || !isMediaKind(kind) || !Number.isInteger(n) || n < 0) io.fail(`media limit <${MEDIA_KINDS.join('|')}> <calls per artifact per hour, 0 for none> [--daily: calls per source per day]`);
+      io.out(mediaListText(await io.call<MediaListResponse>(M.mediaSet, { [field]: { [kind]: n } })));
       return;
     }
     case 'install': {

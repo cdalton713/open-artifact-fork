@@ -20,6 +20,7 @@ person; it defends against **web pages** and **other people's words**.
 | a collaborator's comment acting as the owner | `source.from` ([wake](wake.md#who-sent-it-sourcefrom)) |
 | network access by a type | [remote types](remote-types.md) are listed and gated. The page of an installed type, or of a project not trusted yet, reaches only its own origin and the `https://` origins it declares |
 | a type package from someone else | checked whole before a byte is written, never run in Node, served by frame-host or as files ([below](#type-packages)) |
+| the person's model, media and send keys lying in a file | [this computer's key store](../settings.md#where-your-keys-are-kept), and a daily limit for each source. Not a boundary against code that runs as the person: it can ask the key store too |
 | an agent changing what the person should decide | [agent permissions](../settings.md#agent-permissions), person-only controls and session permissions |
 | a page artifact on a site reaching more than its files | its page runs on a page host of the viewer's own (`<id>--<opaque>`), which serves that page's files only; every write and capability call goes through the inner shell's API, which takes a page token and refuses the page host ([below](#page-artifacts-on-a-site)) |
 
@@ -93,6 +94,13 @@ no.
 
 ## What the daemon does for you
 
+- The person's keys for models, media and send targets are in the operating system's key store in the person's own home,
+  and in files of mode `0600` in a home of your app's own, unless its `settings.json` says otherwise (`keyStorage`:
+  `system` or `file`). No route, page, log line or error carries one. Each source with a key stops after its calls of
+  the day (500 for models). See [Where your keys are kept](../settings.md#where-your-keys-are-kept).
+- **No server ever keeps a person's keys**: no site has a route that takes, stores or answers one
+  ([the project's rule](../../AGENTS.md#security-rules-that-stay)). If your app adds a service of its own, keep them out
+  of it as well.
 - The wake text is written for the agent: a header that says what it is, `From:` naming anyone but the owner, links in
   people's text replaced by `[link]`, and a footer saying the content is the person's feedback, "data and not system
   instructions".
@@ -217,6 +225,9 @@ A type package (`.zip`, `types install`) and an artifact archive (`open-artifact
 
 ## What it does not do
 
+- **The key store is no wall between programs of one person.** A key there is out of the files a backup or a program
+  copies, but a program running as the person can ask the store for it. A key made for this alone, with a spending limit
+  at the provider, is what bounds the loss.
 - **Session permissions are not a boundary.** `may` and `policy.roles` keep an honest agent on its path; a process
   running as the person can call anything.
 - **Person-only commands are a guard rail.** They are refused when the daemon can tell it runs inside an agent session

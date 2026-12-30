@@ -63,6 +63,7 @@ import { StatisticsNotice, useStatisticsOpened } from '../statistics.tsx';
 import { SettingsView, type SettingsSectionEntry } from '../settings/SettingsView.tsx';
 import { GalleryView } from '../gallery/Gallery.tsx';
 import { HomeTemplateRows, HomeTemplates, useOfficialTemplates } from '../gallery/HomeTemplates.tsx';
+import { WithdrawnNotices } from '../gallery/Withdrawn.tsx';
 import { TemplateUseDialog } from '../gallery/TemplateUse.tsx';
 import { isBuiltin, templateShelf, tileTitle } from '../gallery/logic.ts';
 import { Dialog } from './Dialog.tsx';
@@ -1716,6 +1717,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const narrowHomeBody = (
     <div className="oa-nhome" data-testid="narrow-home">
       <UpdatePanel />
+      <WithdrawnNotices />
       <StatisticsNotice />
       {newSection && (
         <section className="oa-nsection" data-testid="narrow-new" aria-labelledby="oa-narrow-new-title">
@@ -1939,6 +1941,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           ) : (
             <>
               {!inFolder && !narrow && <UpdatePanel />}
+              {!inFolder && !narrow && <WithdrawnNotices />}
               {!inFolder && !narrow && <StatisticsNotice />}
               {!inFolder && !narrow && canCreate && tiles.length > 0 && (
                 <div className="oa-tiles-box">

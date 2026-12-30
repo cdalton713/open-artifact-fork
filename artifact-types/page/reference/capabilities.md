@@ -196,7 +196,7 @@ const data = await sample.json('Give {"title", "tags"} for this text as JSON:\n\
   `tools_unavailable`, `rate_limited`, `session_expired`, `image_rejected`, `refused`, `empty_completion`,
   `invalid_json`, `upstream_error`. Treat a code you do not know as `upstream_error`; do not retry from code.
 - An artifact runs 2 calls at once (1 with images); 4 more wait their turn, and one more rejects `rate_limited`, as
-  does a call over the hourly limit the person set. Before the page side of `sample` has loaded, 6 calls may wait;
+  does a call over the person's limits (the artifact's hour, the source's day). Before the page side of `sample` has loaded, 6 calls may wait;
   one more rejects `queue_overflow` at once.
 
 Who allows it: the first call of a page opens a dialog in the Open Artifacts window where the person picks a source
@@ -355,7 +355,7 @@ Every failure rejects with an `Error` whose `code` says why:
 | `not_granted` | The person said no, or closed the question. | Show it as an outcome; offer to try again from a button. |
 | `unsupported` | The source cannot do what the request needs (word times with `timestamps: 'require'`, a transparent background, a loop, a first frame). | Ask without it. |
 | `invalid_request` | The request is wrong (a path instead of an upload, an empty prompt). | Fix the code. |
-| `rate_limited` | Over the hourly limit the person set, or the vendor's. | Wait, then try again. |
+| `rate_limited` | Over the person's limits (this artifact's hour, the source's day), or the vendor's. | Show the message; let the person try again later. |
 | `cancelled` | The page aborted it, or left. | Nothing. |
 | `upstream_error` | The source failed or timed out. | Show it; let the person try again. |
 | `session_expired` | The service refused the source's key. | Say so: the person fixes it in Settings → Models. |

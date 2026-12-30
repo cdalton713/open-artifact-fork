@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import {
   harnessProviderRef,
+  isKeyReference,
   OpenArtifactsError,
   parseProviderRef,
   SAMPLE_STREAM_CONTENT_TYPE,
@@ -38,12 +39,14 @@ import {
   type FetchLike,
   type ResolvedSource,
 } from '@openartifactsai/model-gateway';
-import { applyModelsSet, carryKey, keySource, labelOf, limitsOf, providerFrom, providerView, readModels, sourceName, writeModels } from './config.ts';
+import { applyModelsSet, carryKey, keySource, labelOf, limitsOf, modelsFile, providerFrom, providerView, readModels, removeSource, sourceName } from './config.ts';
 import { ModelCatalog } from './cli/catalog.ts';
 import { ConsentHost, type DaemonCallContext } from './consent.ts';
 import { GrantStore } from './grants.ts';
 import { generateOf } from '../harness-profiles.ts';
 import type { HarnessSources } from './harness-sources.ts';
+import { KeyKeeper } from '../key-keeper.ts';
+import { limitsPlace } from '../person-step.ts';
 import { UsageLog } from './usage.ts';
 
 /** The artifact a call is about, as the daemon knows it. */
@@ -80,6 +83,8 @@ export interface ModelServiceOptions {
   harnesses?: HarnessSources;
   /** The lists of models the apps' command lines take (default one of its own; tests). */
   catalog?: ModelCatalog;
+  /** Keeps the sources' keys (the daemon's one); without: in the file. */
+  keys?: KeyKeeper;
 }
 
 /** A call that runs, by its id (the stream's `start`). */
@@ -104,18 +109,20 @@ export class ModelService {
   #gateway: ModelGateway;
   #maxOutputTokens: number;
   readonly #options: ModelServiceOptions;
+  readonly #keys: KeyKeeper;
   readonly #catalog: ModelCatalog;
   readonly #calls = new Map<string, RunningCall>();
   readonly #running = new Map<string, number>();
 
   constructor(options: ModelServiceOptions) {
     this.#options = options;
+    this.#keys = options.keys ?? new KeyKeeper();
     this.#catalog = options.catalog ?? new ModelCatalog({ ...(options.env ? { env: options.env } : {}), ...(options.now ? { now: options.now } : {}) });
     const now = options.now ?? Date.now;
     this.grants = new GrantStore();
     this.usage = new UsageLog({ now });
     const limits = limitsOf(readModels());
-    this.limiter = new SampleLimiter({ perHour: limits.perArtifactPerHour, counter: this.usage.counter(), now });
+    this.limiter = new SampleLimiter({ perHour: limits.perArtifactPerHour, counter: this.usage.counter(), days: this.usage.sourceCounter(), now, words: { settings: limitsPlace } });
     this.cache = new SampleCache({ now });
     this.consent = new ConsentHost({
       grants: this.grants,
@@ -141,7 +148,14 @@ export class ModelService {
   }
 
   #newGateway(now: () => number): ModelGateway {
-    return new ModelGateway({ host: this.consent, limiter: this.limiter, cache: this.cache, maxOutputTokens: this.#maxOutputTokens, now });
+    return new ModelGateway({
+      host: this.consent,
+      limiter: this.limiter,
+      cache: this.cache,
+      maxOutputTokens: this.#maxOutputTokens,
+      perSourcePerDay: () => limitsOf(readModels()).perSourcePerDay,
+      now,
+    });
   }
 
   /** The gateway, with `models.json`'s limits as they are now. */
@@ -174,7 +188,26 @@ export class ModelService {
       );
     }
     const config = readModels().providers[parsed.name];
-    return config ? keySource(parsed.name, config, this.#sourceOptions()) : null;
+    return config ? this.#keySource(parsed.name, config) : null;
+  }
+
+  /** The source of an entry; one whose key the key store has, not read yet, reads it once a call may go there. */
+  #keySource(name: string, config: ModelProviderConfig): ResolvedSource {
+    const known = this.#revealed(config);
+    const source = keySource(name, known, this.#sourceOptions());
+    if (!known.apiKey || !isKeyReference(known.apiKey)) return source;
+    return { ...source, prepare: async () => keySource(name, await this.#withKey(config), this.#sourceOptions()) };
+  }
+
+  /** An entry with its key as it is sent, as far as it was read from the key store. */
+  #revealed(config: ModelProviderConfig): ModelProviderConfig {
+    return config.apiKey ? { ...config, apiKey: this.#keys.reveal(config.apiKey) } : config;
+  }
+
+  /** The same, the key store asked first. A key it does not give stays a reference, which is never sent ({@link keySource}). */
+  async #withKey(config: ModelProviderConfig): Promise<ModelProviderConfig> {
+    await this.#keys.load([config.apiKey]);
+    return this.#revealed(config);
   }
 
   /** Looks again for the agent apps' command lines (the dialog and `models.list` then list them as they are). */
@@ -207,16 +240,19 @@ export class ModelService {
   #keyChoices(): { choices: GrantChoice[]; preselect?: ProviderRef } {
     const models = readModels();
     const env = this.#options.env ?? process.env;
+    // One the key store did not give is asked for again, for the next time the dialog opens.
+    void this.#keys.load(Object.values(models.providers).map((config) => config.apiKey));
     const choices = Object.entries(models.providers).map(([name, config]): GrantChoice => {
       const view = providerView(name, config, env);
       const unset = view.keyEnv && !view.keyEnv.set ? view.keyEnv.name : null;
+      const lost = this.#keys.failed(config.apiKey);
       return {
         provider: name,
         kind: config.kind,
         label: view.label,
         host: view.host,
-        available: !unset,
-        ...(unset ? { reason: `${unset} is not set` } : {}),
+        available: !unset && !lost,
+        ...(unset ? { reason: `${unset} is not set` } : lost ? { reason: 'its key could not be read from the key store' } : {}),
       };
     });
     return models.default ? { choices, preselect: models.default } : { choices };
@@ -354,20 +390,26 @@ export class ModelService {
   list(): ModelsListResponse {
     const models = readModels();
     const env = this.#options.env ?? process.env;
+    const limits = limitsOf(models);
     return {
       default: models.default ?? null,
-      providers: Object.entries(models.providers).map(([name, config]) => providerView(name, config, env)),
+      providers: Object.entries(models.providers).map(([name, config]) => ({
+        ...providerView(name, config, env),
+        ...(config.apiKey ? { day: { calls: this.limiter.dayCalls(name), limit: limits.perSourcePerDay } } : {}),
+      })),
       harnesses: this.#options.harnesses?.views() ?? [],
-      limits: limitsOf(models),
+      limits,
+      keys: this.#keys.view({ path: modelsFile(), kind: 'models' }),
     };
   }
 
   /** `models.set`; answers what was done, in words for the audit line (never a key). */
-  set(body: unknown): string[] {
+  set(body: unknown): Promise<string[]> {
     const harnesses = this.#options.harnesses;
-    const change = applyModelsSet(readModels(), (body ?? {}) as Record<string, unknown>, harnesses ? (name, choice) => harnesses.checkChoice(name, choice) : undefined);
-    writeModels(change.models);
-    return change.said;
+    return this.#keys.change({ path: modelsFile(), kind: 'models' }, () => {
+      const change = applyModelsSet(readModels(), (body ?? {}) as Record<string, unknown>, harnesses ? (name, choice) => harnesses.checkChoice(name, choice) : undefined);
+      return { value: change.models, answer: change.said };
+    });
   }
 
   /**
@@ -387,15 +429,14 @@ export class ModelService {
   }
 
   /** `models.remove`: forgets a key source (and stops it being the default). Permissions naming it ask again. */
-  remove(body: { name?: unknown }): boolean {
+  async remove(body: { name?: unknown }): Promise<boolean> {
     const name = sourceName(body.name);
-    const models = readModels();
-    if (!models.providers[name]) return false;
-    const providers = { ...models.providers };
-    delete providers[name];
-    const { default: was, ...rest } = models;
-    writeModels({ ...rest, providers, ...(was && was !== name ? { default: was } : {}) });
-    return true;
+    if (!readModels().providers[name]) return false;
+    return this.#keys.change({ path: modelsFile(), kind: 'models' }, () => {
+      const models = readModels();
+      const next = removeSource(models, name);
+      return { value: next ?? models, answer: next !== null };
+    });
   }
 
   /**
@@ -416,6 +457,7 @@ export class ModelService {
       if (!found) throw new OpenArtifactsError('not_found', `No model source ${name}.`);
       config = found;
     }
+    config = await this.#withKey(config);
     const signal = AbortSignal.timeout(TEST_MS);
     const doFetch: FetchLike = this.#options.fetch ?? ((input, init) => fetch(input, init));
     const listed = await listModels(config, doFetch, signal, this.#options.env ?? process.env);
@@ -426,6 +468,7 @@ export class ModelService {
       return { ok: false, message: listed.message, ...(listed.status ? { status: listed.status } : {}) };
     }
     const source = keySource(name ?? 'test', config, this.#sourceOptions());
+    if (source.problem) return { ok: false, message: source.problem.message };
     try {
       const round = await source.provider.round(
         { system: 'This is a connection test. Answer with the single word OK.', turns: [{ role: 'user', content: 'OK?' }], model: config.models.default, maxOutputTokens: 16 },

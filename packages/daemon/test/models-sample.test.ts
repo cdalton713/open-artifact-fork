@@ -449,7 +449,7 @@ test('the person\'s routes: refused from another origin and inside an agent sess
   const list = (await library('models.list')).json as ModelsListResponse;
   assert.equal(list.providers.find((p) => p.name === 'oa')!.keyHint, KEY.slice(-4));
   assert.equal(list.default, 'oa');
-  assert.deepEqual(list.limits, { perArtifactPerHour: 60, maxOutputTokens: 16000 });
+  assert.deepEqual(list.limits, { perArtifactPerHour: 60, maxOutputTokens: 16000, perSourcePerDay: 500 });
 });
 
 test("grants.devices: the person's decisions about one artifact's devices, kept beside its other permissions", async () => {

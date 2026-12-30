@@ -23,6 +23,7 @@ import {
   hostServerName,
   isMediaErrorCode,
   mediaHarnessOf,
+  isKeyReference,
   mediaHarnessRef,
   type AdapterMediaCaps,
   type HarnessMediaCreateParams,
@@ -44,6 +45,7 @@ import {
   mediaContentType,
   mediaExtension,
   mediaFirstOf,
+  mediaDailyLimitsOf,
   mediaLimitsOf,
   mediaPrefersOf,
   mediaProvenanceFor,
@@ -98,13 +100,15 @@ import {
   type TranscriptResult,
   type TypeApiTask,
 } from '@openartifactsai/protocol';
-import { SampleFailure, SampleLimiter, scrubKey } from '@openartifactsai/model-gateway';
+import { KEY_STORE_MESSAGE, SampleFailure, SampleLimiter, scrubKey } from '@openartifactsai/model-gateway';
 import type { UsageLog } from '../models/usage.ts';
 import { MediaFailure, programOf, runMediaCommand, type MediaProgram } from './command.ts';
-import { applyMediaSet, mediaKeyOf, mediaLabelOf, mediaSourceFrom, mediaSourceName, mediaSourceView, readMedia, remoteOf, removeMediaSource, writeMedia } from './config.ts';
+import { applyMediaSet, mediaKeyOf, mediaLabelOf, mediaSourceFrom, mediaSourceName, mediaSourceView, readMedia, remoteOf, removeMediaSource, withMedia } from './config.ts';
 import { findProviders, installProviders, providersState, type ProvidersFound } from './package.ts';
 import { removeRunFolder } from '../models/cli/process.ts';
-import { personStep } from '../person-step.ts';
+import { KeyKeeper, type KeyFile } from '../key-keeper.ts';
+import { modelsFile, readModels } from '../models/config.ts';
+import { limitsPlace, personStep } from '../person-step.ts';
 import type { MediaLinks } from './links.ts';
 import { describeToolSource, runToolSource, toolSourceProblem, type MediaToolHost } from './tool-source.ts';
 import type { MediaFetchOptions } from './tool-fetch.ts';
@@ -224,6 +228,8 @@ export interface MediaServiceOptions {
   tools?: MediaToolHost;
   /** How a tool source's files at `https` addresses are fetched (tests point a name at this computer). */
   toolFetch?: MediaFetchOptions;
+  /** Keeps the sources' keys (the daemon's one); without: in the file. */
+  keys?: KeyKeeper;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -306,6 +312,7 @@ export function silentWav(seconds = 1, rate = 16_000): Buffer {
 
 export class MediaService {
   readonly #o: MediaServiceOptions;
+  readonly #keys: KeyKeeper;
   readonly #limiters = new Map<MediaKind, SampleLimiter>();
   readonly #described = new Map<string, { at: number; description: MediaSourceDescription }>();
   /** Apps seen with `caps.media`, by harness: listed (unavailable) once they went. */
@@ -316,6 +323,7 @@ export class MediaService {
 
   constructor(options: MediaServiceOptions) {
     this.#o = options;
+    this.#keys = options.keys ?? new KeyKeeper();
   }
 
   /** The daemon stops: a tool source's calls in progress, and their waiting for long jobs, stop now. */
@@ -335,6 +343,26 @@ export class MediaService {
     return this.#o.modelsFile ? readMedia(this.#o.modelsFile) : readMedia();
   }
 
+  #file(): KeyFile {
+    return { path: this.#o.modelsFile ?? modelsFile(), kind: 'models' };
+  }
+
+  /** The key a source runs with, the key store asked for it when it is kept there; undefined when it has none. */
+  async #keyOf(name: string, source: MediaSourceConfig): Promise<string | undefined> {
+    if (!source.apiKey) return undefined;
+    await this.#keys.load([source.apiKey]);
+    const apiKey = this.#keys.reveal(source.apiKey);
+    if (isKeyReference(apiKey)) throw new MediaFailure('session_expired', `${mediaLabelOf(name, source)}: ${KEY_STORE_MESSAGE}`);
+    return mediaKeyOf({ ...source, apiKey }, this.#env);
+  }
+
+  /** Why a source has no key to run with, as far as is known without asking the key store; null when it may have one. */
+  #keyProblem(label: string, source: MediaSourceConfig, where = ''): string | null {
+    if (!source.apiKey) return null;
+    if (isKeyReference(source.apiKey)) return this.#keys.failed(source.apiKey) ? `${label}: ${KEY_STORE_MESSAGE}` : null;
+    return mediaKeyOf(source, this.#env) ? null : `${label}'s key comes from a variable that is not set${where}.`;
+  }
+
   #limiter(kind: MediaKind, perHour: number): SampleLimiter {
     let limiter = this.#limiters.get(kind);
     if (!limiter) {
@@ -344,8 +372,9 @@ export class MediaService {
         maxWaiting: MEDIA_MAX_WAITING,
         perHour,
         counter: this.#o.usage.counter(kind),
+        days: this.#o.usage.sourceCounter(kind),
         ...(this.#o.now ? { now: this.#o.now } : {}),
-        words: { calls: KIND_CALLS[kind], caller: 'artifact' },
+        words: { calls: KIND_CALLS[kind], caller: 'artifact', settings: limitsPlace },
       });
       this.#limiters.set(kind, limiter);
     }
@@ -485,7 +514,7 @@ export class MediaService {
       if (!cached) this.#described.set(cacheKey, { at: this.#now(), description: described });
       return described;
     }
-    const key = mediaKeyOf(config, this.#env);
+    const key = await this.#keyOf(name, config);
     const program = await this.#program(config, options.install ?? true);
     const label = mediaLabelOf(name, config);
     const description = await runMediaCommand<MediaSourceDescription>({
@@ -542,9 +571,8 @@ export class MediaService {
         const problem = toolSourceProblem(source, this.#o.tools, 'status');
         return problem ? { kind, source: name, available: false, reason: problem, limit: limits[kind] } : { kind, source: name, available: true, limit: limits[kind] };
       }
-      if (source.apiKey && !mediaKeyOf(source, this.#env)) {
-        return { kind, source: name, available: false, reason: `${name}'s key comes from a variable that is not set.`, limit: limits[kind] };
-      }
+      const keyProblem = this.#keyProblem(name, source);
+      if (keyProblem) return { kind, source: name, available: false, reason: keyProblem, limit: limits[kind] };
       if (source.provider && !pkg.available) {
         return { kind, source: name, available: true, reason: pkg.reason ?? '', limit: limits[kind] };
       }
@@ -564,6 +592,7 @@ export class MediaService {
   async offers(artifactId: string | null, options: { waitMs?: number; install?: boolean; agent?: MediaOwnApp | null } = {}): Promise<MediaOffers> {
     const config = this.#config();
     const limits = mediaLimitsOf(config);
+    const daily = mediaDailyLimitsOf(config);
     const prefer = mediaPrefersOf(config);
     const out = { setup: mediaSetup(), prefer } as MediaOffers;
     if (options.agent !== undefined) {
@@ -585,7 +614,8 @@ export class MediaService {
       const name = choice.name;
       const hour = { calls: artifactId ? this.#limiter(kind, limits[kind]).hourCalls(artifactId) : 0, limit: limits[kind] };
       const remote = choice.config ? remoteOf(choice.config) : choice.adapter ? choice.adapter.caps.remote !== false : true;
-      const named = { source: this.#labelOf(choice), name, remote, hour, ...(choice.via !== 'default' ? { via: choice.via } : {}) };
+      const day = choice.config?.apiKey ? { day: { calls: this.#limiter(kind, limits[kind]).dayCalls(name), limit: daily[kind] } } : {};
+      const named = { source: this.#labelOf(choice), name, remote, hour, ...day, ...(choice.via !== 'default' ? { via: choice.via } : {}) };
       if (choice.missing) return { ...named, available: false, reason: choice.missing };
       if (choice.adapter) {
         const caps = adapterDescription(choice.adapter)[kind];
@@ -595,9 +625,8 @@ export class MediaService {
       // A tool whose connector is missing or turned off, or that no connected app lends: said without starting anything.
       const toolProblem = source.tool ? toolSourceProblem(source, this.#o.tools) : null;
       if (toolProblem) return { ...named, available: false, reason: toolProblem };
-      if (source.apiKey && !mediaKeyOf(source, this.#env)) {
-        return { ...named, available: false, reason: `${named.source}'s key comes from a variable that is not set where Open Artifacts runs.` };
-      }
+      const keyProblem = this.#keyProblem(named.source, source, ' where Open Artifacts runs');
+      if (keyProblem) return { ...named, available: false, reason: keyProblem };
       if (source.provider && options.install === false && !findProviders(this.#env)) {
         return { ...named, available: true, reason: 'The providers package is downloaded at the first call.' };
       }
@@ -715,6 +744,10 @@ export class MediaService {
     const name = choice.name;
     const label = this.#labelOf(choice);
     const limits = mediaLimitsOf(config);
+    // Only a source with a key of the person's own can be drained: the others are not counted by the day.
+    const day = choice.config?.apiKey ? { source: name, limit: mediaDailyLimitsOf(config)[kind] } : undefined;
+    // Set once the call has its turn: from there it goes to the source.
+    let sent = false;
     const record = (code: SampleUsageRecord['code'], extra: { model?: string; units?: MediaUnits; detail?: string } = {}): void => {
       this.#o.usage.append({
         at: new Date(started).toISOString(),
@@ -724,6 +757,7 @@ export class MediaService {
         ms: Math.max(0, this.#now() - started),
         code,
         rounds: 0,
+        sent,
         kind,
         source: label,
         ...(choice.adapter ? { way: 'adapter' as const } : {}),
@@ -733,9 +767,11 @@ export class MediaService {
       });
     };
     let description: MediaSourceDescription;
+    let key: string | undefined;
     if (choice.adapter) description = adapterDescription(choice.adapter);
     else {
       try {
+        key = await this.#keyOf(name, choice.config!);
         description = await this.describe(name, choice.config!);
       } catch (error) {
         const failure = error instanceof MediaFailure ? error : new MediaFailure('upstream_error', String((error as Error)?.message ?? error));
@@ -766,15 +802,16 @@ export class MediaService {
       release = await this.#limiter(kind, limits[kind]).acquire(context.artifactId, {
         ...(context.signal ? { signal: context.signal } : {}),
         onWait: () => { waited = true; },
+        ...(day ? { day } : {}),
       });
+      sent = true;
     } catch (error) {
       const failure = error as SampleFailure;
       const code = failure.code === 'cancelled' ? 'cancelled' : 'rate_limited';
       record(code);
-      throw new MediaFailure(code, failure.message, code === 'rate_limited' ? { fix: `The person sets the hourly limit in Settings → Models (now ${limits[kind] || 'none'}).` } : {});
+      throw new MediaFailure(code, failure.message, code === 'rate_limited' ? { fix: `The person sets the limits in ${limitsPlace()} (now ${limits[kind] || 'no cap'} per artifact per hour${day ? `, ${day.limit || 'no cap'} per source per day` : ''}).` } : {});
     }
     const source = choice.config;
-    const key = source ? mediaKeyOf(source, this.#env) : undefined;
     const progress = (raw: unknown): void => {
       if (!context.onProgress || !isRecord(raw)) return;
       const done = Number(raw.done);
@@ -1090,6 +1127,10 @@ export class MediaService {
   /** `media.list`. */
   async list(): Promise<MediaListResponse> {
     const config = this.#config();
+    const limits = mediaLimitsOf(config);
+    const daily = mediaDailyLimitsOf(config);
+    const dayOf = (name: string, source: MediaSourceConfig): Pick<MediaSourceView, 'day'> =>
+      source.apiKey ? { day: Object.fromEntries(source.kinds.map((kind) => [kind, { calls: this.#limiter(kind, limits[kind]).dayCalls(name), limit: daily[kind] }])) } : {};
     const providers = await this.providers();
     const labels = new Map(providers.map((p) => [p.provider, p.label]));
     const kinds = this.kindStates(config);
@@ -1119,14 +1160,16 @@ export class MediaService {
       };
     });
     return {
-      sources: [...Object.entries(config.sources).map(([name, source]) => this.#withToolState(mediaSourceView(name, source, this.#env, source.provider ? labels.get(source.provider) : undefined), source)), ...apps],
+      sources: [...Object.entries(config.sources).map(([name, source]) => ({ ...this.#withToolState(mediaSourceView(name, source, this.#env, source.provider ? labels.get(source.provider) : undefined), source), ...dayOf(name, source) })), ...apps],
       default: { ...config.default },
-      limits: mediaLimitsOf(config),
+      limits,
+      dailyLimits: daily,
       prefer: mediaPrefersOf(config),
       kinds,
       providers,
       suggestions,
       package: providersState(this.#env),
+      keys: this.#keys.view(this.#file()),
     };
   }
 
@@ -1202,25 +1245,34 @@ export class MediaService {
     }
   }
 
-  #write(media: MediaConfig): void {
-    if (this.#o.modelsFile) writeMedia(media, this.#o.modelsFile);
-    else writeMedia(media);
+  /** Writes what `next` makes of the media part of the file. */
+  async #write<T>(next: (media: MediaConfig) => { media: MediaConfig; answer: T }): Promise<T> {
+    const file = this.#file();
+    const answer = await this.#keys.change(file, () => {
+      const made = next(this.#config());
+      return { value: withMedia(readModels(file.path), made.media), answer: made.answer };
+    });
     this.#described.clear();
+    return answer;
   }
 
   /** `media.set`: answers the list as it is after, and what was done in words (for the audit line). */
   async set(request: Partial<MediaSetRequest>): Promise<{ list: MediaListResponse; said: string[] }> {
-    const change = applyMediaSet(this.#config(), request, (harness) => this.harnessKinds(harness));
-    this.#write(change.media);
-    return { list: await this.list(), said: change.said };
+    const said = await this.#write((media) => {
+      const change = applyMediaSet(media, request, (harness) => this.harnessKinds(harness));
+      return { media: change.media, answer: change.said };
+    });
+    return { list: await this.list(), said };
   }
 
   /** `media.remove`. */
   async remove(request: Partial<MediaRemoveRequest>): Promise<{ list: MediaListResponse; said: string[] }> {
     const name = mediaSourceName(request.name);
-    const next = removeMediaSource(this.#config(), name);
-    if (!next) throw new OpenArtifactsError('not_found', `No media source ${name}.`);
-    this.#write(next);
+    await this.#write((media) => {
+      const next = removeMediaSource(media, name);
+      if (!next) throw new OpenArtifactsError('not_found', `No media source ${name}.`);
+      return { media: next, answer: null };
+    });
     return { list: await this.list(), said: [`removed the media source ${name}`] };
   }
 
@@ -1257,8 +1309,9 @@ export class MediaService {
     if (!kind || !MEDIA_KINDS.includes(kind)) throw new OpenArtifactsError('invalid_argument', `kind: one of ${MEDIA_KINDS.join(', ')}.`);
     const { name, source } = this.#sourceFor(request);
     if (!source.kinds.includes(kind)) return { ok: false, message: `${name} is not set to answer ${kind}.` };
-    const key = mediaKeyOf(source, this.#env);
+    let key: string | undefined;
     try {
+      key = await this.#keyOf(name, source);
       const description = await this.describe(name, source, { fresh: true });
       // A test clip of video would take minutes and cost more than the rest: the source is asked what it can do, no more.
       if (kind === 'video') return { ok: true, message: `${description.label} answers video. No test clip is made (one takes minutes and costs money); the first call is the test.` };

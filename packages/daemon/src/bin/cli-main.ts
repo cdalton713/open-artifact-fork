@@ -13,7 +13,7 @@ import { resolve as resolvePath, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { LIBRARY_ROUTES, MCP_PROTOCOL_VERSIONS, OFFICIAL_MARKETPLACE, currentArtifactsUrl, parseEntryKey, parseGithubTypeSource, modernRequestHeaders, readSse, requestEra, withLegacyHeaderNames, type McpMessage, type ConfigScope, type ConfigSetRequest, type ConfigSetResponse, type DaemonState, type SessionRef, type StatisticsView, type ToolCallResult, type TypesFromResponse, type TypesNewResponse, type TypePackagePreview, type TypesSettingResponse, type TypesPublishResponse, type TypesUnpublishResponse } from '@openartifactsai/protocol';
 import type { OwnerStatus } from '../owner-access.ts';
-import { agentSessionOf, dataChoice, dataLeftOut, DATA_QUESTION, personOnlyRefusal, saidYes, type AgentSession, type PersonAct, type PluginAct } from '../agent-session.ts';
+import { agentSessionOf, configAct, dataChoice, dataLeftOut, DATA_QUESTION, personOnlyRefusal, saidYes, type AgentSession, type PersonAct, type PluginAct } from '../agent-session.ts';
 import { api, ensureDaemon, readDaemon, restartDaemon } from '../client.ts';
 import { MEDIA_USAGE, mediaCommand } from '../cli-media.ts';
 import { pullCommand, SYNC_USAGE, syncCommand } from '../cli-sync.ts';
@@ -1336,6 +1336,8 @@ async function types(sub: string | undefined): Promise<void> {
           ...(t.base.length ? { base: t.base } : {}),
           runnable: t.runnable,
           enabled: t.enabled,
+          // Why it is off, when it is not the person's setting: the app they are in, or it was withdrawn.
+          ...(t.blocked ? { blocked: t.blocked.reason } : {}),
           shadowedBy: t.shadowedBy,
           ...(t.scope === 'project' ? { trusted: t.trusted } : {}),
           dir: t.dir,
@@ -1578,7 +1580,7 @@ async function config(sub: string | undefined): Promise<void> {
       const [key, value] = argv;
       if (!key || (sub === 'set' && value === undefined)) die(sub === 'set' ? 'config set <key> <value> [--project | --local]' : 'config unset <key> [--project | --local]');
       const scope: ConfigScope = project ? 'project' : local ? 'local' : 'user';
-      personOnly(key.trim() === 'agentAccess' ? 'agent-access' : 'config-set', `open-artifacts config ${sub} ${key}${sub === 'set' ? ` ${value}` : ''}${project ? ' --project' : local ? ' --local' : ''}`);
+      personOnly(configAct(key), `open-artifacts config ${sub} ${key}${sub === 'set' ? ` ${value}` : ''}${project ? ' --project' : local ? ' --local' : ''}`);
       const request: ConfigSetRequest = { key, value: sub === 'set' ? value! : null, scope, workspace };
       const done = await daemonCall<ConfigSetResponse>(LIBRARY_ROUTES.configSet, request);
       const where = done.scope === 'project' ? `this project's settings (${done.file})` : done.scope === 'local' ? `your settings for the project ${done.project} (${done.file})` : `your settings (${done.file})`;

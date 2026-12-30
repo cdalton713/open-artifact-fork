@@ -45,7 +45,7 @@ import { fileSizeText } from '../start-form.ts';
 import { InstallCounted, useInstallCounted } from '../statistics.tsx';
 import { usePage } from '../store.ts';
 import { DetailAsks, DetailFacts, DetailStarts } from './DetailFacts.tsx';
-import { askedOf, cardOffer, cardStartView, isInstalledCard, previewBody, removalOf, startsOf, templateFlow, wholeDescription, type GalleryCard } from './logic.ts';
+import { askedOf, cardOffer, cardStartView, isInstalledCard, newStepsOf, previewBody, removalOf, startsOf, templateFlow, wholeDescription, type GalleryCard } from './logic.ts';
 import { Pictures } from './Pictures.tsx';
 import { agentCanUse, cardPromptUrl } from './template-prompt.ts';
 import { CardArt, filesText, InstallCount, OfficialMark, standingText, TypeChips, versionText } from './TemplateCard.tsx';
@@ -375,6 +375,7 @@ export function GalleryDetail({
   // Why it did not update by itself is said beside the button that updates it, not only among the changes further down.
   const changes = updating?.changes;
   const asksMore = changes ? [...changes.capabilities.added, ...changes.network.added] : [];
+  const steps = newStepsOf(changes);
   // Its size: as its marketplace lists it, else as read now; never "0 files".
   const files = card.files ?? (preview && preview.files > 0 ? { count: preview.files, bytes: preview.bytes } : null);
   const quiet = !network.length && !capabilities.length;
@@ -531,6 +532,11 @@ export function GalleryDetail({
               {asksMore.length > 0 && (
                 <SettingsNote tone="warning" data-testid="gallery-update-asks">
                   {t('gallery.updateAsks', { list: asksMore.join(', ') })}
+                </SettingsNote>
+              )}
+              {steps.length > 0 && (
+                <SettingsNote tone="warning" data-testid="gallery-update-steps">
+                  {t('gallery.updateSteps', { list: steps.join(' · ') })}
                 </SettingsNote>
               )}
             </div>

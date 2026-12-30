@@ -47,6 +47,8 @@ export interface OfficialList {
   commit: string;
   index: MarketplaceIndex;
   lock: MarketplaceLock;
+  /** `marketplace.signed.json` (`marketplace-signature.ts`): the commit is then the one it names. Absent in older copies. */
+  signed?: unknown;
 }
 
 /** Limits on what a marketplace sends: its index and lock, its entries, their words. */
@@ -278,9 +280,10 @@ export function parseMarketplaceInstallSource(source: string): { marketplace: st
 /**
  * Why a marketplace's entries could not be read, as a stable code beside the plain words: it could not be reached
  * (`unreachable`, `timeout`), its index is not there (`not_found`), it is not a marketplace index or breaks the rules
- * (`invalid`), its name is another marketplace's (`conflict`), or anything else (`error`).
+ * (`invalid`), its name is another marketplace's (`conflict`), the official list is not one our key signed
+ * (`signature`, `marketplace-signature.ts`), or anything else (`error`).
  */
-export type MarketplaceErrorCode = 'unreachable' | 'timeout' | 'not_found' | 'invalid' | 'conflict' | 'error';
+export type MarketplaceErrorCode = 'unreachable' | 'timeout' | 'not_found' | 'invalid' | 'conflict' | 'signature' | 'error';
 
 /**
  * What a `not_found` from reading a marketplace's source was, where the code alone does not say: the error body's
@@ -311,6 +314,8 @@ export interface MarketplaceView {
   readAt: string | null;
   /** How many entries it listed when last read. */
   entries: number | null;
+  /** The official marketplace, once its list must be signed: when the list in use was signed, and its number. */
+  signed?: { at: string; sequence: number };
   error: string | null;
   code: MarketplaceErrorCode | null;
   /** It comes with the app that carries Open Artifacts here (`embedding-host.ts`): the person does not remove it. */

@@ -180,14 +180,15 @@ export function mediaDefaultLabel(view: Pick<MediaSourceView, 'name' | 'provider
 /** How a saved source's key reads in its row: the variable it comes from (and whether it is set), its last four characters, or none. */
 export function mediaKeyWords(view: Pick<MediaSourceView, 'hasKey' | 'keyHint' | 'keyEnv'>): { key: SettingsKey; params?: Record<string, string>; warning?: boolean } {
   if (view.keyEnv) return { key: view.keyEnv.set ? 'mediaKeyFromEnv' : 'mediaKeyFromEnvUnset', params: { name: view.keyEnv.name }, ...(view.keyEnv.set ? {} : { warning: true }) };
-  if (view.hasKey) return { key: 'mediaKeyEnding', params: { last: (view.keyHint ?? '').slice(-4) } };
+  // A short key's last characters are not shown.
+  if (view.hasKey) return view.keyHint ? { key: 'mediaKeyEnding', params: { last: view.keyHint.slice(-4) } } : { key: 'sendSecretSaved' };
   return { key: 'modelsNoKey' };
 }
 
 /** A saved key as the steps show it while it is kept: `${NAME}` or `…abcd`; '' when there is none. */
 export function mediaSavedKeyText(view: Pick<MediaSourceView, 'hasKey' | 'keyHint' | 'keyEnv'>): string {
   if (view.keyEnv) return `\${${view.keyEnv.name}}`;
-  if (view.hasKey) return `…${(view.keyHint ?? '').slice(-4)}`;
+  if (view.hasKey) return view.keyHint ? `…${view.keyHint.slice(-4)}` : '••••';
   return '';
 }
 

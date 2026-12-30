@@ -10,6 +10,7 @@ import { existsSync, rmSync, rmdirSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import {
   AGENT_ACCESS,
+  KEY_STORAGES,
   DEFAULT_SHARE_ENDPOINT,
   LOCAL_SITE,
   OFFICIAL_SITE,
@@ -32,6 +33,7 @@ import {
   type ConfigSetRequest,
   type ConfigSetResponse,
 } from '@openartifactsai/protocol';
+import { defaultKeyStorage } from './key-keeper.ts';
 import { files, readJson, samePath, writeJson } from './paths.ts';
 import { projectMatcher, projectOf, projectPath } from './project.ts';
 import { artifactsLocationOf, artifactsPlacement, loadSettings, projectArtifactsDirOf, savedSettings } from './settings.ts';
@@ -71,6 +73,11 @@ const KEYS: Record<string, { project: boolean; parse(value: string, scope: Confi
   agentAccess: {
     project: false,
     parse: (value) => AGENT_ACCESS.find((level) => level === value) ?? fail('agentAccess is protected, sharing or full.'),
+  },
+  // Where the keys of model and media sources and send targets are kept (key-keeper.ts): the person's own only.
+  keyStorage: {
+    project: false,
+    parse: (value) => KEY_STORAGES.find((storage) => storage === value.trim()) ?? fail("keyStorage is system (this computer's own key store) or file."),
   },
   // Anonymous statistics (statistics.ts): the person's own only, so no repository turns them on or off for them.
   statistics: {
@@ -333,6 +340,7 @@ export function configList(workspace: string | null, harness: string | null, har
       source: typeof saved.homeWorkspace === 'string' ? 'user' : process.env.OPEN_ARTIFACTS_HOME_WORKSPACE ? 'environment' : 'default',
     },
     agentAccess: { value: settings.agentAccess, source: from('agentAccess') },
+    keyStorage: { value: settings.keyStorage ?? defaultKeyStorage(), source: settings.keyStorage ? 'user' : 'default' },
     language: { value: settings.language ?? 'browser', source: from('language') },
     // What the person chose. Whether anything is sent also needs the notice, and the environment can say no:
     // `open-artifacts statistics` tells.

@@ -33,22 +33,25 @@ on:
         type: boolean
         default: false
 
-permissions:
-  actions: read # same-commit CI and Desktop candidate status
-  contents: write # the GitHub release
-  id-token: write
+permissions: {}
 
 concurrency:
   group: publish-npm
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.candidate.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check the changelog
         if: github.ref_type == 'tag'
@@ -57,13 +60,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
-          cache: npm
+          package-manager-cache: false
 
-      # Trusted publishing needs npm 11.5.1 or later.
-      - run: npm install -g npm@11
+      # No dependency needs its install script to build, so none runs.
+      - run: npm ci --ignore-scripts
 
-      - run: npm ci
+      # A version that knows a signing key takes no official list without its signature: the one that is published has to
+      # hold before this version is.
+      - name: Check the official templates' signed list
+        run: node scripts/sign-templates.mjs check --published
 
       - name: Build
         run: |
@@ -72,10 +77,57 @@ jobs:
           node scripts/build-npm.mjs
 
       - name: Package prebuilt plugins
-        if: github.ref_type == 'tag' || inputs.dry-run
         run: |
           node scripts/build-plugins.mjs --no-skill
-          bash scripts/package-plugins.sh dist/plugins "$RUNNER_TEMP/plugin-zips"
+          bash scripts/package-plugins.sh dist/plugins dist/plugin-zips
+
+      # A tar keeps the files' modes, which an artifact's own archive does not. Every plugin carries the same runtime:
+      # the long window packs it once.
+      - name: Pack the release candidate
+        id: candidate
+        run: |
+          tar -cf - dist/npm dist/plugins dist/plugin-zips skills/open-artifacts | zstd -T0 -6 --long=31 -o "$RUNNER_TEMP/release-candidate.tar.zst"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/release-candidate.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the release candidate
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: npm-release
+    permissions:
+      actions: read # this run's candidate, same-commit CI and Desktop candidate status
+      contents: write # the GitHub release
+      id-token: write # npm's trusted publishing
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Take the release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name release-candidate --dir "$RUNNER_TEMP/candidate"
+          echo "$SHA256  $RUNNER_TEMP/candidate/release-candidate.tar.zst" | sha256sum --check --strict
+          zstd -dc --long=31 "$RUNNER_TEMP/candidate/release-candidate.tar.zst" | tar -xf -
+          mv dist/plugin-zips "$RUNNER_TEMP/plugin-zips"
 
       - name: Require both CI runs and the Desktop candidate
         if: ${{ !inputs.dry-run }}

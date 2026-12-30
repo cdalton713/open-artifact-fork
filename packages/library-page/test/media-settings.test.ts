@@ -24,6 +24,9 @@ import {
   mediaKeyStays,
   mediaKeyWords,
   mediaKindRows,
+  mediaLimitRows,
+  mediaLimitsDraftOf,
+  mediaLimitsRequestOf,
   mediaSaveRequest,
   mediaShown,
   mediaSourceOf,
@@ -82,6 +85,7 @@ const LIST: MediaListResponse = {
   sources: [VOICES, LOCAL],
   default: { speech: 'voices', transcript: 'my-transcript' },
   limits: { speech: 30, transcript: 30, image: 30, music: 10, sfx: 30, video: 4 },
+  dailyLimits: { speech: 300, transcript: 300, image: 300, music: 100, sfx: 300, video: 40 },
   prefer: { speech: 'app', transcript: 'app', image: 'app', music: 'app', sfx: 'app', video: 'app' },
   kinds: [
     { kind: 'speech', source: 'voices', available: true, limit: 30 },
@@ -114,6 +118,28 @@ function fakeApi(answers: Record<string, unknown> = {}, browserKeys?: SettingsAp
   } as unknown as SettingsApi;
   return { api, calls };
 }
+
+describe('the media limits in Settings', () => {
+  const list: MediaListResponse = { ...LIST, sources: [{ ...VOICES, day: { speech: { calls: 270, limit: 300 } } }, LOCAL] };
+
+  it('has the kinds a source of the person’s makes, with today’s count of the ones with a key', () => {
+    const rows = mediaLimitRows(list);
+    assert.deepEqual(rows, [
+      { kind: 'speech', hour: 30, day: 300, days: [{ name: 'voices', label: 'Acme Voice', calls: 270, limit: 300 }] },
+      { kind: 'transcript', hour: 30, day: 300, days: [] },
+    ]);
+    assert.deepEqual(mediaLimitRows({ ...list, sources: [{ ...VOICES, harness: 'my-app' }] }), [], 'an agent app’s own are not limited here');
+  });
+
+  it('sends the ones that changed, and names the one that is wrong', () => {
+    const rows = mediaLimitRows(list);
+    const draft = mediaLimitsDraftOf(rows);
+    assert.deepEqual(mediaLimitsRequestOf(draft, rows), { request: null });
+    assert.deepEqual(mediaLimitsRequestOf({ ...draft, speech: { hour: '5', day: ' 0 ' } }, rows), { request: { limits: { speech: 5 }, dailyLimits: { speech: 0 } } });
+    assert.deepEqual(mediaLimitsRequestOf({ ...draft, transcript: { hour: '30', day: '40' } }, rows), { request: { dailyLimits: { transcript: 40 } } });
+    assert.deepEqual(mediaLimitsRequestOf({ ...draft, speech: { hour: '30', day: '1.5' } }, rows), { problem: { kind: 'speech', field: 'day' } });
+  });
+});
 
 describe('the media routes', () => {
   it('are all in the settings table: the list a read, the rest writes', () => {

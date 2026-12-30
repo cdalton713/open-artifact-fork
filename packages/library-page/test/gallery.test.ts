@@ -44,7 +44,9 @@ import {
   officialCards,
   pageUnder,
   plainBlock,
+  newStepsOf,
   plainUpdate,
+  withdrawnOf,
   plainText,
   previewBody,
   recentTemplates,
@@ -795,6 +797,10 @@ describe('templates: the card, the home page’s shelf, Use', () => {
     assert.equal(plainUpdate({ ...same, capabilities: { added: ['db'], removed: [] } }), false);
     assert.equal(plainUpdate({ ...same, edited: true }), false);
     assert.equal(plainUpdate(undefined), false, 'not known what it changes');
+    const steps = { addresses: ['https://new.lookup-service.dev'], commands: ['npx thing\u202e'], scripts: [] };
+    assert.equal(plainUpdate({ ...same, steps }), false, 'its instructions send an agent somewhere new');
+    assert.deepEqual(newStepsOf({ ...same, steps }).length, 2);
+    assert.deepEqual(newStepsOf(same), []);
   });
 
   it('the official list is read again an hour after it was read, or after a read that failed; no other marketplace', () => {
@@ -1144,10 +1150,22 @@ describe('templates: Use in the store', () => {
 describe('gallery routes, words and CSS', () => {
   it('every marketplace route is in the settings routes, so each host forwards it', () => {
     const market = Object.values(LIBRARY_ROUTES).filter((route) => route.startsWith('marketplaces'));
-    assert.equal(market.length, 7);
+    assert.equal(market.length, 9);
     for (const route of market) assert.ok(route in SETTINGS_ROUTES, route);
     assert.equal(SETTINGS_ROUTES['marketplaces.image'], 'GET');
     assert.equal(SETTINGS_ROUTES['marketplaces.add'], 'POST');
+  });
+
+  it('reads the notices of withdrawn versions, and leaves out what is not one', () => {
+    const notice = { id: 'brief', uid: 'u', slug: 'brief', name: 'Brief', version: '1.3.0', digest: 'd', at: '2027-01-01', foundAt: '2027-01-02', reason: 'Bad\nwords.', reasons: { 'zh-CN': '坏了。', de: 7 }, state: 'replaced', to: '1.3.1', url: 'javascript:alert(1)', artifacts: [{ id: 'a', title: 'Plan', updatedAt: '' }, { id: 7 }], count: 60 };
+    const [read, ...more] = withdrawnOf({ withdrawn: [notice, { ...notice, reason: '' }, null, 'x', { ...notice, digest: 7 }] });
+    assert.equal(more.length, 0);
+    assert.equal(read!.reason, 'Bad words.');
+    assert.deepEqual(read!.reasons, { 'zh-CN': '坏了。' });
+    assert.equal('url' in read!, false, 'only an https page');
+    assert.deepEqual([read!.state, read!.to, read!.artifacts.length, read!.count], ['replaced', '1.3.1', 1, 60]);
+    assert.equal(withdrawnOf({ withdrawn: [{ ...notice, state: 'other' }] })[0]!.state, 'off', 'what is not known is not called safe');
+    for (const value of [null, {}, { withdrawn: 7 }]) assert.deepEqual(withdrawnOf(value), []);
   });
 
   it('turns to the page under the pointer: each has an equal part of the picture', () => {

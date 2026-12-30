@@ -1209,6 +1209,12 @@ export const LIBRARY_ROUTES = {
   marketplacesRemove: 'marketplaces.remove',
   marketplacesUpdate: 'marketplaces.update',
   /**
+   * Withdrawn versions of official templates that are, or were, here (`marketplace-signature.ts`). `GET`: the ones the
+   * person did not put away ({@link WithdrawnResponse}); `POST { digest }`: they put one away. The person's, as above.
+   */
+  marketplacesWithdrawn: 'marketplaces.withdrawn',
+  marketplacesWithdrawnDismiss: 'marketplaces.withdrawn.dismiss',
+  /**
    * `POST` a zip (`Content-Type: application/zip`, `?folder=` optional): an artifact archive made into a local artifact,
    * opened only by a type of the uid its `.artifact.json` names (`type_missing` otherwise), or a Motion film's source
    * ZIP made into a `motion` artifact (the answer's `notes` name the files of it a film does not keep). Or JSON

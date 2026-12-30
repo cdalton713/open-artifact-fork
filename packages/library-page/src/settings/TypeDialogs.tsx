@@ -48,6 +48,11 @@ export function Changes({ changes, editedSaid, t }: { changes: TypeUpdateChanges
     ['gallery.changesNetAdded', changes.network.added],
     ['gallery.changesNetRemoved', changes.network.removed],
   ];
+  const steps: Array<[Key, string[]]> = [
+    ['gallery.changesStepAddresses', changes.steps?.addresses ?? []],
+    ['gallery.changesStepCommands', changes.steps?.commands ?? []],
+    ['gallery.changesStepScripts', changes.steps?.scripts ?? []],
+  ];
   const moved = lists.filter(([, list]) => list.length > 0);
   return (
     <div data-testid="type-preview-changes" className="oa-set-changes">
@@ -65,6 +70,14 @@ export function Changes({ changes, editedSaid, t }: { changes: TypeUpdateChanges
         ))
       ) : (
         <p className="oa-set-hint">{t('gallery.changesNone')}</p>
+      )}
+      {steps.map(
+        ([key, list]) =>
+          list.length > 0 && (
+            <SettingsNote key={key} tone="warning" data-change={key.slice('gallery.changes'.length)}>
+              {t(key, { list: list.join(' · ') })}
+            </SettingsNote>
+          ),
       )}
       {changes.base && (
         <SettingsNote tone="warning" data-change="Base">

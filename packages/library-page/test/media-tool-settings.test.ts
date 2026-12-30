@@ -57,6 +57,7 @@ const LIST: MediaListResponse = {
   sources: [ELEVEN],
   default: { speech: 'eleven' },
   limits: { speech: 30, transcript: 30, image: 30, music: 10, sfx: 30, video: 4 },
+  dailyLimits: { speech: 300, transcript: 300, image: 300, music: 100, sfx: 300, video: 40 },
   prefer: { speech: 'app', transcript: 'app', image: 'app', music: 'app', sfx: 'app', video: 'app' },
   kinds: [
     { kind: 'speech', source: 'eleven', available: false, reason: ELEVEN.reason!, limit: 30 },

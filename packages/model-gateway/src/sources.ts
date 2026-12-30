@@ -3,18 +3,22 @@
  * one, the limits), without the file: checking an entry, the view lists show (never a key), `models.set` applied, the
  * source an entry stands for, and the connection test. The daemon reads and writes the file around these; a browser
  * keeps the same object in its own storage. An `apiKey` is a literal or `${NAME}` (`${NAME:-default}`), read from the
- * environment handed in (a browser hands in none).
+ * environment handed in (a browser hands in none). On a computer it may also name a key in the key store
+ * (`isKeyReference`): the daemon puts the key in its place first, and one that is still a reference here is never sent.
  */
 
 import {
   DEFAULT_MODEL_BASE_URLS,
   HARNESS_NAME,
+  isKeyReference,
+  keyHintOf,
   mediaConfigOf,
   MODEL_EFFORTS,
   MODEL_PROVIDER_KINDS,
   OpenArtifactsError,
   SAMPLE_DEFAULT_MAX_OUTPUT_TOKENS,
   SAMPLE_DEFAULT_PER_ARTIFACT_PER_HOUR,
+  SAMPLE_DEFAULT_PER_SOURCE_PER_DAY,
   SAMPLE_EFFORTS,
   type HarnessModelChoice,
   type ModelEffort,
@@ -27,7 +31,7 @@ import {
   type ModelsTestResult,
   type TierModels,
 } from '@openartifactsai/protocol';
-import { errorMessageOf, failureFromStatus, isRedirect, NO_REDIRECT, REDIRECT_MESSAGE, scrubFailure, scrubKey, toSampleFailure } from './failure.ts';
+import { errorMessageOf, failureFromStatus, isRedirect, KEY_STORE_MESSAGE, NO_REDIRECT, REDIRECT_MESSAGE, SampleFailure, scrubFailure, scrubKey, toSampleFailure } from './failure.ts';
 import type { ResolvedSource } from './gateway.ts';
 import { AnthropicProvider } from './providers/anthropic.ts';
 import { GeminiProvider } from './providers/gemini.ts';
@@ -141,6 +145,7 @@ function cleanLimits(value: unknown): ModelLimitsConfig | undefined {
   const count = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
   if (count(value.perArtifactPerHour)) out.perArtifactPerHour = value.perArtifactPerHour;
   if (count(value.maxOutputTokens) && value.maxOutputTokens > 0) out.maxOutputTokens = value.maxOutputTokens;
+  if (count(value.perSourcePerDay)) out.perSourcePerDay = value.perSourcePerDay;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -169,7 +174,7 @@ export function modelsFileOf(raw: unknown): ModelsFile {
     providers,
     ...(limits ? { limits } : {}),
     ...(Object.keys(harness).length ? { harness } : {}),
-    ...(media && (Object.keys(media.sources).length || media.limits || media.default || media.prefer) ? { media } : {}),
+    ...(media && (Object.keys(media.sources).length || media.limits || media.dailyLimits || media.default || media.prefer) ? { media } : {}),
   };
 }
 
@@ -178,6 +183,7 @@ export function limitsOf(models: ModelsFile): Required<ModelLimitsConfig> {
   return {
     perArtifactPerHour: models.limits?.perArtifactPerHour ?? SAMPLE_DEFAULT_PER_ARTIFACT_PER_HOUR,
     maxOutputTokens: models.limits?.maxOutputTokens ?? SAMPLE_DEFAULT_MAX_OUTPUT_TOKENS,
+    perSourcePerDay: models.limits?.perSourcePerDay ?? SAMPLE_DEFAULT_PER_SOURCE_PER_DAY,
   };
 }
 
@@ -199,9 +205,9 @@ export const hostOfUrl = (url: string): string => {
   }
 };
 
-/** The key a source sends, read now (`${NAME}` from the environment); undefined when there is none. */
+/** The key a source sends, read now (`${NAME}` from the environment); undefined when there is none, or only a reference to the key store. */
 export function keyOf(config: ModelProviderConfig, env: SourceEnv = {}): string | undefined {
-  if (!config.apiKey) return undefined;
+  if (!config.apiKey || isKeyReference(config.apiKey)) return undefined;
   const key = expandVariables(config.apiKey, env).trim();
   return key || undefined;
 }
@@ -223,8 +229,10 @@ export function providerView(name: string, config: ModelProviderConfig, env: Sou
   if (config.apiKey) {
     const variable = ENV_KEY.exec(config.apiKey);
     if (variable) view.keyEnv = { name: variable[1]!, set: !!env[variable[1]!] };
-    // Only a key long enough that four characters leave most of it unsaid.
-    else if (config.apiKey.length >= 12) view.keyHint = config.apiKey.slice(-4);
+    else {
+      const hint = keyHintOf(config.apiKey);
+      if (hint) view.keyHint = hint;
+    }
   }
   return view;
 }
@@ -250,6 +258,9 @@ function keyScrubbed(provider: ModelProvider, key: string | undefined): ModelPro
   };
 }
 
+/** Why a source whose key is still a reference cannot answer: the key store gave no key, and the reference is never sent. */
+const keyStoreFailure = (config: ModelProviderConfig): SampleFailure => new SampleFailure('session_expired', `${labelOf(config)}: ${KEY_STORE_MESSAGE}`);
+
 /** The source a `models.json` entry stands for, ready for the gateway. */
 export function keySource(name: string, config: ModelProviderConfig, options: { fetch?: FetchLike; env?: SourceEnv } = {}): ResolvedSource {
   const apiKey = keyOf(config, options.env);
@@ -264,6 +275,9 @@ export function keySource(name: string, config: ModelProviderConfig, options: { 
     ref: name,
     provider,
     models: config.models,
+    // Only a source with a key of the person's own can be drained: one without is not counted by the day.
+    ...(config.apiKey ? { keyed: true } : {}),
+    ...(config.apiKey && isKeyReference(config.apiKey) ? { problem: keyStoreFailure(config) } : {}),
     ...(config.allowModels?.length ? { allowModels: config.allowModels } : {}),
     ...(config.effort ? { effort: config.effort } : {}),
   };
@@ -273,7 +287,9 @@ export function keySource(name: string, config: ModelProviderConfig, options: { 
 export function providerFrom(value: unknown, options: { modelsOptional?: boolean } = {}): ModelProviderConfig {
   const problem = providerProblem(value, options.modelsOptional);
   if (problem) throw new OpenArtifactsError('invalid_argument', `provider.${problem}`);
-  return cleanProvider(value as Record<string, unknown>);
+  const config = cleanProvider(value as Record<string, unknown>);
+  if (config.apiKey && isKeyReference(config.apiKey)) throw new OpenArtifactsError('invalid_argument', `provider.apiKey: ${KEY_REFERENCE_MESSAGE}`);
+  return config;
 }
 
 /** Checks a source name; throws `invalid_argument`. */
@@ -292,6 +308,12 @@ const originOfUrl = (url: string): string => {
     return '';
   }
 };
+
+/**
+ * What a request is told whose key is a reference to the key store: only the file has those. Taken from a request, one
+ * would point a new address at the key of another source.
+ */
+export const KEY_REFERENCE_MESSAGE = 'this names a key in the key store. Enter the key itself.';
 
 /** What a request that carries no key is told when its saved key may not follow it. */
 export const KEY_REENTER_MESSAGE = 'apiKey: the kind or the address of this source changed, so its saved key is not sent there. Enter the key again.';
@@ -349,15 +371,23 @@ export function applyModelsSet(current: ModelsFile, request: Partial<ModelsSetRe
     said.push(`made ${name} the default model source`);
   }
   if (request.limits !== undefined) {
-    if (!isRecord(request.limits)) throw new OpenArtifactsError('invalid_argument', 'limits: {perArtifactPerHour?, maxOutputTokens?}.');
-    const { perArtifactPerHour, maxOutputTokens } = request.limits;
+    if (!isRecord(request.limits)) throw new OpenArtifactsError('invalid_argument', 'limits: {perArtifactPerHour?, maxOutputTokens?, perSourcePerDay?}.');
+    const { perArtifactPerHour, maxOutputTokens, perSourcePerDay } = request.limits;
     if (perArtifactPerHour !== undefined && (typeof perArtifactPerHour !== 'number' || !Number.isInteger(perArtifactPerHour) || perArtifactPerHour < 0)) {
       throw new OpenArtifactsError('invalid_argument', 'limits.perArtifactPerHour: a whole number, 0 for no hourly cap.');
     }
     if (maxOutputTokens !== undefined && (typeof maxOutputTokens !== 'number' || !Number.isInteger(maxOutputTokens) || maxOutputTokens <= 0)) {
       throw new OpenArtifactsError('invalid_argument', 'limits.maxOutputTokens: a whole number above 0.');
     }
-    const limits = { ...current.limits, ...(perArtifactPerHour !== undefined ? { perArtifactPerHour } : {}), ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}) };
+    if (perSourcePerDay !== undefined && (typeof perSourcePerDay !== 'number' || !Number.isInteger(perSourcePerDay) || perSourcePerDay < 0)) {
+      throw new OpenArtifactsError('invalid_argument', 'limits.perSourcePerDay: a whole number, 0 for no daily cap.');
+    }
+    const limits = {
+      ...current.limits,
+      ...(perArtifactPerHour !== undefined ? { perArtifactPerHour } : {}),
+      ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(perSourcePerDay !== undefined ? { perSourcePerDay } : {}),
+    };
     next.limits = limits;
     said.push(`set the model limits to ${JSON.stringify(limitsOf(next))}`);
   }
@@ -414,6 +444,7 @@ export async function listModels(
   env?: SourceEnv,
   reach?: ReachProblem,
 ): Promise<{ models: string[] } | { message: string; status?: number }> {
+  if (config.apiKey && isKeyReference(config.apiKey)) return { message: keyStoreFailure(config).message };
   const base = baseUrlOf(config).replace(/\/+$/, '');
   const key = keyOf(config, env);
   const label = labelOf(config);
@@ -481,6 +512,7 @@ export async function testSource(
   // A list that could not even be fetched (refused, unreachable): the request fails the same way, and says less.
   if (!('models' in listed) && listed.status === undefined && options.reach) return { ok: false, message: listed.message };
   const source = keySource(options.name ?? 'test', config, { fetch: options.fetch, ...(options.env ? { env: options.env } : {}) });
+  if (source.problem) return { ok: false, message: source.problem.message };
   try {
     const round = await source.provider.round(
       { system: 'This is a connection test. Answer with the single word OK.', turns: [{ role: 'user', content: 'OK?' }], model: config.models.default, maxOutputTokens: 16 },

@@ -453,11 +453,11 @@ describe('Settings → Models', () => {
   });
 
   it('checks the limits', () => {
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '0', maxOutputTokens: '8000' }), { request: { limits: { perArtifactPerHour: 0, maxOutputTokens: 8000 } } });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '-1', maxOutputTokens: '8000' }), { problem: 'perArtifactPerHour' });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '1.5', maxOutputTokens: '8000' }), { problem: 'perArtifactPerHour' });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '60', maxOutputTokens: '0' }), { problem: 'maxOutputTokens' });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '', maxOutputTokens: '1' }), { problem: 'perArtifactPerHour' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '0', maxOutputTokens: '8000', perSourcePerDay: '500' }), { request: { limits: { perArtifactPerHour: 0, maxOutputTokens: 8000, perSourcePerDay: 500 } } });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '-1', maxOutputTokens: '8000', perSourcePerDay: '500' }), { problem: 'perArtifactPerHour' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '1.5', maxOutputTokens: '8000', perSourcePerDay: '500' }), { problem: 'perArtifactPerHour' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '60', maxOutputTokens: '0', perSourcePerDay: '500' }), { problem: 'maxOutputTokens' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '', maxOutputTokens: '1', perSourcePerDay: '500' }), { problem: 'perArtifactPerHour' });
   });
 
   it("the AI models panel's /#models lands on Settings → Models, on this computer's library page and on a site's", () => {

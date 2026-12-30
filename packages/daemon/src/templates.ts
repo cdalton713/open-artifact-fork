@@ -44,6 +44,7 @@ import { loadSettings } from './settings.ts';
 import { FILE_STARTER_BASES, starterFiles } from './template-files.ts';
 import { startFilesOf, type StartedRequest } from './start-request.ts';
 import { installedEntry, markerSourceOf } from './type-packages.ts';
+import { madeWithWithdrawn, madeWithWithdrawnLine, withdrawnTemplateLine } from './withdrawn-templates.ts';
 import { hereFirst, isTemplateType, skillBody, type ListedType, type TypeInfo, type TypeRegistry } from './types.ts';
 
 export { FILE_STARTER_BASES, STARTER_BASES, starterFiles } from './template-files.ts';
@@ -375,13 +376,22 @@ export function templateOf(types: Pick<TypeRegistry, 'list'>, ref: ArtifactTempl
 
 /**
  * What an agent is told about an artifact's template once it is made (adopt, read, a comment's wake): its section
- * when the template is here, one line when it is not, nothing for an artifact made with none.
+ * when the template is here, one line when it is not, nothing for an artifact made with none. One that is here as a
+ * withdrawn version gives no instructions, only why ({@link templateUsable}); one made with a version withdrawn since is
+ * told so before the section of the version that is here now.
  */
 export function laterTemplateText(types: Pick<TypeRegistry, 'list'>, record: Pick<ArtifactRecord, 'type' | 'template'>, workspace?: string | null): string | null {
   if (!record.template) return null;
   const template = templateOf(types, record.template, workspace);
-  return template ? templateSection(template, record.type) : missingTemplateLine(record.template);
+  const withdrawn = madeWithWithdrawn(record.template);
+  if (template && !templateUsable(template)) return withdrawn ? withdrawnTemplateLine(record.template.slug, withdrawn) : template.blocked!.reason;
+  if (!template) return withdrawn ? withdrawnTemplateLine(record.template.slug, withdrawn) : missingTemplateLine(record.template);
+  const section = templateSection(template, record.type);
+  return withdrawn ? `${madeWithWithdrawnLine(record.template.slug, withdrawn)}\n\n${section}` : section;
 }
+
+/** Whether the instructions of a template that is here may be given to an agent: not those of a withdrawn version. */
+export const templateUsable = (template: Pick<ListedType, 'blocked'>): boolean => template.blocked?.code !== 'withdrawn';
 
 /**
  * What the lists show of an artifact made with a template ({@link ArtifactView}'s `template` and `restricted`): the

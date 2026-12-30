@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Dialog } from '../components/Dialog.tsx';
 import { Icon, ICON } from '../look.tsx';
 import { joinCommandLine } from './logic/media-sources.ts';
+import { keyKeptWords, sentences } from './logic/key-storage.ts';
 import {
   newSendDraft,
   PROGRAM_SECRET,
@@ -442,7 +443,7 @@ export function SendTargetForm({ list, editing, service, onDone }: SendTargetFor
     const said = stay && saved ? sendSecretWords(saved) : null;
     // Its last characters, or its variable; or only that there is one. Entered again: once, when that is the problem.
     const keep = said ? (said.key ? t('sendSecretKeepPlain') : t('sendSecretKeep', { secret: said.text })) : saved && problem?.at !== at ? t('sendSecretAgain') : '';
-    return field(at, label, [more, keep, t('sendSecretHint', { example: '${NAME}' })].filter(Boolean).join(' '), (attributes) => (
+    return field(at, label, sentences(more, keep, t(keyKeptWords(list.keys)), t('sendSecretHint', { example: '${NAME}' })), (attributes) => (
       <input
         {...attributes}
         {...text}

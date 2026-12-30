@@ -9,7 +9,7 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { api, daemonHealth } from '@openartifactsai/harness-kit';
-import { HARNESS_NAME, harnessProviderRef, MEDIA_KINDS, mediaHarnessOf, mediaHarnessRef, type DaemonHealth, type HarnessesResponse, type MediaListResponse, type ModelsListResponse, type ToolDefinition } from '@openartifactsai/protocol';
+import { HARNESS_NAME, harnessProviderRef, MEDIA_KINDS, mediaHarnessOf, mediaHarnessRef, type DaemonHealth, type HarnessesResponse, type KeyStorageView, type MediaListResponse, type ModelsListResponse, type SendListResponse, type ToolDefinition } from '@openartifactsai/protocol';
 import { AGENT_PLUGIN_CHECKS } from './agent-apps/doctor.ts';
 import type { DoctorCheck } from './doctor.ts';
 import { CONFORMANCE_CHECKS } from './doctor-conformance.ts';
@@ -18,6 +18,7 @@ import { REMOTE_CHECKS } from './doctor-remote.ts';
 import { SYNC_CHECKS } from './doctor-sync.ts';
 import { ownRuntime } from './client.ts';
 import { generateOf, harnessProfile } from './harness-profiles.ts';
+import { KEY_STORE_WORDS, keyFiles, KeyKeeper, typedKeys } from './key-keeper.ts';
 import { cliAvailable } from './models/cli/provider.ts';
 import { keyVariableOf, readMedia } from './media/config.ts';
 import { providersState } from './media/package.ts';
@@ -308,5 +309,37 @@ const media: DoctorCheck = {
   },
 };
 
+/**
+ * Where the keys of model and media sources and send targets are kept: as the running daemon says (whether the key store
+ * takes and gives them), else what the setting asks for. The key store itself is not opened here.
+ */
+const keys: DoctorCheck = {
+  id: 'keys',
+  title: 'Keys',
+  run: async ({ daemon }) => {
+    const state = await daemon();
+    const [models, send] = state
+      ? await Promise.all([api<ModelsListResponse>(state, 'models.list').catch(() => null), api<SendListResponse>(state, 'send.list').catch(() => null)])
+      : [null, null];
+    const own = KeyKeeper.ofHome();
+    return keyFiles().map((file) => {
+      const view: KeyStorageView = (file.kind === 'models' ? models?.keys : send?.keys) ?? own.view(file);
+      const inFile = typedKeys(file);
+      const name = file.kind === 'models' ? 'Keys of model and media sources' : 'Keys of send targets';
+      const many = `${inFile} ${inFile === 1 ? 'key is' : 'keys are'} in ${file.path}, which only you can read`;
+      if (view.problem && (inFile || view.storage === 'file' || view.store)) {
+        return {
+          status: 'warn' as const,
+          message: `${name}: this computer's key store could not be used for all of them (${view.problem})${inFile ? `: ${many}` : ''}`,
+          fix: 'Unlock or set up the key store, then restart the daemon (open-artifacts daemon restart), or enter the key again in Settings; open-artifacts config set keyStorage file keeps keys in the file.',
+        };
+      }
+      if (view.storage === 'file') return { status: 'ok' as const, message: `${name}: kept in the file${inFile ? `: ${many}` : ''}` };
+      if (view.problem) return { status: 'ok' as const, message: `${name}: none; a new one would go into the file (${view.problem})` };
+      return { status: 'ok' as const, message: `${name}: kept in ${view.store ? KEY_STORE_WORDS[view.store] : "this computer's key store"}${inFile ? `; ${many} until the daemon starts` : ''}` };
+    });
+  },
+};
+
 /** Every check, in the order they run. Append another module's checks here. */
-export const DOCTOR_CHECKS: readonly DoctorCheck[] = [node, home, settings, daemon, nodeChildren, runtime, types, harnessProfileCheck, harnessAdapter, harnessGenerate, harnessMedia, ...AGENT_PLUGIN_CHECKS, tools, media, ...LOCATION_CHECKS, ...SYNC_CHECKS, ...REMOTE_CHECKS, ...CONFORMANCE_CHECKS];
+export const DOCTOR_CHECKS: readonly DoctorCheck[] = [node, home, settings, daemon, nodeChildren, runtime, types, harnessProfileCheck, harnessAdapter, harnessGenerate, harnessMedia, ...AGENT_PLUGIN_CHECKS, tools, media, keys, ...LOCATION_CHECKS, ...SYNC_CHECKS, ...REMOTE_CHECKS, ...CONFORMANCE_CHECKS];

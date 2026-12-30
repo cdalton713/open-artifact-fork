@@ -109,8 +109,8 @@ so a line recorded again sounds the same. A line under `failed` was not recorded
 words. To record line 3 again, call with that line alone, with the same `voice` and `instructions`.
 
 A refusal is `{error: {code, message, fix?}}`. `no_source`: step 3 or 4. `unsupported`: what you required can't be
-had; go on without it. `session_expired` (the source refused its key) and `rate_limited` (the film's calls this hour
-are used up): the person fixes these in Settings → Models; say so, with the `fix`. Anything else: why, in a few plain
+had; go on without it. `session_expired` (the source refused its key) and `rate_limited` (the film's calls this hour,
+or the source's today, are used up): the person fixes these in Settings → Models; say so, with the `fix`. Anything else: why, in a few plain
 words from its `message`. A slow call answers `{task, pending: true}`: its result arrives later in a message that
 starts with "[Artifact task finished]"; don't call again meanwhile.
 

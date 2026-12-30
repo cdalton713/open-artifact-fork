@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  isKeyReference,
   OpenArtifactsError,
   SEND_ERROR_CODES,
   SEND_LIBRARY_ROUTES,
@@ -47,7 +48,9 @@ import {
   type SendTestResult,
   type TypeApiTask,
 } from '@openartifactsai/protocol';
-import { applySendSet, readSend, sendBindingOf, sendPlaceOf, sendSecretsOf, sendSettingsOf, sendTargetFrom, sendTargetName, sendTargetOf, sendTargetView, withKeptSecrets, writeSendTarget } from './config.ts';
+import { applySendSet, readSend, sendBindingOf, sendPlaceOf, sendSecretsOf, sendSettingsOf, sendTargetFrom, sendTargetName, sendTargetOf, sendTargetView, withKeptSecrets, withSendTarget } from './config.ts';
+import { KeyKeeper, type KeyFile } from '../key-keeper.ts';
+import { files } from '../paths.ts';
 import { oursOnly, placeName } from '../person-step.ts';
 import { describeSendProgram, programInfo, SEND_LIMIT_MS, sendProgram, webAddress, type ProgramSendContext } from './command.ts';
 import { exportedArticle, exportedFile, fieldPicture, FORMAT_FILES, pictureTypeOf, sendNotesOf, sendNoteText, SendUploads } from './files.ts';
@@ -110,6 +113,8 @@ export interface SendServiceOptions {
   /** The end of an agent's send that answered `{task, pending: true}`. */
   taskEnded?(typeId: string, body: TypeApiTask): void;
   env?: NodeJS.ProcessEnv;
+  /** Keeps the targets' secrets (the daemon's one); without: in the file. */
+  keys?: KeyKeeper;
   /** Only tests change what follows. */
   tmpRoot?: string;
   files?: { targets?: string; tokens?: string; records?: string };
@@ -173,6 +178,7 @@ const sendSettings = (): string => placeName('settings', 'Settings → Send targ
 
 export class SendService {
   readonly #o: SendServiceOptions;
+  readonly #keys: KeyKeeper;
   readonly #limits: typeof LIMITS;
   readonly #env: NodeJS.ProcessEnv;
   readonly #scrub = new SendScrubber();
@@ -189,6 +195,7 @@ export class SendService {
 
   constructor(options: SendServiceOptions) {
     this.#o = options;
+    this.#keys = options.keys ?? new KeyKeeper();
     this.#limits = { ...LIMITS, ...options.limits };
     this.#env = options.env ?? process.env;
     this.#tokens = new SendTokenStore({ ...(options.files?.tokens ? { file: options.files.tokens } : {}), secret: (token) => this.#scrub.learn(token) });
@@ -199,12 +206,34 @@ export class SendService {
     this.#sweeper.unref?.();
   }
 
+  // ---- the targets' secrets -----------------------------------------------------------------------------------------
+
+  #file(): KeyFile {
+    return { path: this.#o.files?.targets ?? files.send(), kind: 'send' };
+  }
+
+  /** Asks the key store for a target's secrets, once. */
+  #load(...targets: (SendTargetConfig | undefined)[]): Promise<void> {
+    return this.#keys.load(targets.flatMap((target) => Object.values(target?.secrets ?? {})));
+  }
+
+  /** A target with its secrets themselves, as far as they were read from the key store. Never written down. */
+  #revealed(target: SendTargetConfig): SendTargetConfig {
+    return target.secrets ? { ...target, secrets: Object.fromEntries(Object.entries(target.secrets).map(([name, kept]) => [name, this.#keys.reveal(kept)])) } : target;
+  }
+
+  #bindingOf(target: SendTargetConfig): string {
+    return sendBindingOf(this.#revealed(target));
+  }
+
   // ---- the targets --------------------------------------------------------------------------------------------------
 
   async list(): Promise<SendListResponse> {
     const config = readSend(this.#o.files?.targets);
+    await this.#loadSoon(config.targets);
     await this.#describeAll(config.targets);
     return {
+      keys: this.#keys.view(this.#file()),
       targets: Object.entries(config.targets).map(([name, target]) => this.#look(name, target).view),
       providers: SEND_PROVIDERS.filter((info) => this.#o.providers.some((provider) => provider.info.id === info.id)),
     };
@@ -212,11 +241,22 @@ export class SendService {
 
   /** Adds a target or changes one. */
   async set(request: Partial<SendSetRequest>): Promise<{ list: SendListResponse; said: string }> {
-    const { name, target, before, said } = applySendSet(readSend(this.#o.files?.targets), request);
-    this.#provider(name, target, null)?.checkSettings?.(sendSettingsOf(target));
-    // First what the old entry's sign-in needs to be ended with, then the new entry.
-    const signedOut = before && sendBindingOf(before) !== sendBindingOf(target) ? this.#dropSignIn(name, before) : undefined;
-    writeSendTarget(name, target, this.#o.files?.targets);
+    const { path } = this.#file();
+    await this.#load(sendTargetOf(readSend(path), sendTargetName(request.name)));
+    let signedOut: boolean | undefined;
+    const { name, target, before, said } = await this.#keys.change(this.#file(), () => {
+      const change = applySendSet(readSend(path), request);
+      const { name, target, before } = change;
+      this.#provider(name, target, null)?.checkSettings?.(sendSettingsOf(target));
+      return {
+        value: withSendTarget(name, target, path),
+        answer: change,
+        // First what the old entry's sign-in needs to be ended with, then the new entry.
+        first: () => {
+          if (before && this.#bindingOf(before) !== this.#bindingOf(target)) signedOut = this.#dropSignIn(name, before);
+        },
+      };
+    });
     if (before && sendPlaceOf(before) !== sendPlaceOf(target)) this.#forgetTarget(name);
     this.#described.delete(name);
     this.#changed();
@@ -226,9 +266,15 @@ export class SendService {
   /** Takes a target out with its keys, its sign-in and what is known of the sends to it. */
   async remove(request: Partial<SendTargetRequest>): Promise<{ list: SendListResponse; said: string }> {
     const { name, target } = this.#existing(request.name);
-    for (const live of this.#runs.values()) if (live.run.to === name) this.#stop(live, 'cancelled');
-    this.#dropSignIn(name, target);
-    writeSendTarget(name, null, this.#o.files?.targets);
+    await this.#load(target);
+    await this.#keys.change(this.#file(), () => ({
+      value: withSendTarget(name, null, this.#file().path),
+      answer: null,
+      first: () => {
+        for (const live of this.#runs.values()) if (live.run.to === name) this.#stop(live, 'cancelled');
+        this.#dropSignIn(name, target);
+      },
+    }));
     this.#forgetTarget(name);
     this.#described.delete(name);
     this.#changed();
@@ -237,10 +283,12 @@ export class SendService {
 
   /** Lets agents send to a target when the person asks them to, or takes that back. A send that runs goes on. */
   async allowAgent(request: Partial<SendAgentRequest>): Promise<{ list: SendListResponse; said: string }> {
-    const { name, target } = this.#existing(request.name);
+    const { name } = this.#existing(request.name);
     if (typeof request.allowed !== 'boolean') throw invalid('allowed: true or false.');
-    const { agentMaySend: _, ...rest } = target;
-    writeSendTarget(name, { ...rest, ...(request.allowed ? { agentMaySend: true } : {}) }, this.#o.files?.targets);
+    await this.#keys.change(this.#file(), () => {
+      const { agentMaySend: _, ...rest } = this.#existing(name).target;
+      return { value: withSendTarget(name, { ...rest, ...(request.allowed ? { agentMaySend: true } : {}) }, this.#file().path), answer: null };
+    });
     this.#changed();
     return { list: await this.list(), said: `agents ${request.allowed ? 'may' : 'may not'} send to the send target ${name}` };
   }
@@ -251,8 +299,9 @@ export class SendService {
     if (request.target === undefined && !saved) this.#existing(request.name);
     const target = request.target === undefined ? saved! : withKeptSecrets(sendTargetFrom(request.target), saved);
     const name = request.name ?? 'target';
+    await this.#load(saved, target);
     // A sign-in belongs to the settings it was made with: a form that changed them has none.
-    const signedIn = !!saved && sendBindingOf(saved) === sendBindingOf(target);
+    const signedIn = !!saved && this.#bindingOf(saved) === this.#bindingOf(target);
     const signal = AbortSignal.timeout(this.#limits.testMs);
     try {
       const { secrets, missing } = this.#secretsOf(target);
@@ -286,8 +335,9 @@ export class SendService {
   // ---- signing in ---------------------------------------------------------------------------------------------------
 
   /** Begins a sign-in: the address to open in a browser on this computer. */
-  signIn(request: Partial<SendTargetRequest>): SendSignInResponse {
+  async signIn(request: Partial<SendTargetRequest>): Promise<SendSignInResponse> {
     const { name, target } = this.#existing(request.name);
+    await this.#load(target);
     const provider = this.#provider(name, target, null);
     if (!provider?.signIn) throw new SendFailure('unsupported', `${name} has no sign-in.`);
     const { missing } = this.#secretsOf(target);
@@ -295,7 +345,7 @@ export class SendService {
     const settings = sendSettingsOf(target);
     provider.checkSettings?.(settings);
     const redirectUri = this.#callback(provider);
-    const { state, challenge } = this.#signIns.start(name, redirectUri, { binding: sendBindingOf(target), label: target.label ?? provider.info.label });
+    const { state, challenge } = this.#signIns.start(name, redirectUri, { binding: this.#bindingOf(target), label: target.label ?? provider.info.label });
     const url = webAddress(provider.signIn.authorizeUrl({ settings, redirectUri, state, challenge }));
     if (!url) throw new SendFailure('upstream_error', `${provider.info.label} has no address to sign in at.`);
     return { url };
@@ -307,7 +357,8 @@ export class SendService {
     if (!pending) return { page: 'stale' };
     const { target: name, context, verifier, redirectUri } = pending;
     const target = sendTargetOf(readSend(this.#o.files?.targets), name);
-    const provider = target && sendBindingOf(target) === context.binding ? this.#provider(name, target, null) : null;
+    await this.#load(target);
+    const provider = target && this.#bindingOf(target) === context.binding ? this.#provider(name, target, null) : null;
     if (!target || !provider?.signIn) return { page: 'stale' };
     const code = query.get('code');
     if (!code || code.length > 8192) {
@@ -322,7 +373,7 @@ export class SendService {
       const tokens = await provider.signIn.exchange({ settings: sendSettingsOf(target), secrets, redirectUri, code, verifier, signal: AbortSignal.timeout(TOKEN_MS) });
       // Changed or removed while the service was asked: these tokens belong to nothing here.
       const now = sendTargetOf(readSend(this.#o.files?.targets), name);
-      if (this.#closed || !now || sendBindingOf(now) !== context.binding) return { page: 'stale' };
+      if (this.#closed || !now || this.#bindingOf(now) !== context.binding) return { page: 'stale' };
       this.#tokens.set(name, tokens);
       this.#changed();
       return { page: 'done', said: `signed in to the send target ${name}` };
@@ -334,6 +385,7 @@ export class SendService {
 
   async signOut(request: Partial<SendTargetRequest>): Promise<{ list: SendListResponse; said: string }> {
     const { name, target } = this.#existing(request.name);
+    await this.#load(target);
     this.#dropSignIn(name, target);
     this.#changed();
     return { list: await this.list(), said: `signed out of the send target ${name}` };
@@ -366,6 +418,7 @@ export class SendService {
     const source = await this.#source(artifact);
     const { facts, part } = await this.#factsOf(source, tab);
     const config = readSend(this.#o.files?.targets);
+    await this.#loadSoon(config.targets);
     await this.#describeAll(config.targets);
     const targets = this.targetsFor(source.formats, config.targets);
     const last: SendFactsResponse['last'] = {};
@@ -571,6 +624,7 @@ export class SendService {
       return work;
     };
     try {
+      await within(this.#load(config));
       if (config.command) {
         await within(this.#describe(name, config));
         const described = this.#described.get(name);
@@ -718,7 +772,7 @@ export class SendService {
   }
 
   #secretsOf(target: SendTargetConfig): ReturnType<typeof sendSecretsOf> {
-    const read = sendSecretsOf(target, this.#env);
+    const read = sendSecretsOf(this.#revealed(target), this.#env);
     for (const secret of Object.values(read.secrets)) this.#scrub.learn(secret);
     return read;
   }
@@ -730,7 +784,9 @@ export class SendService {
     const provider = this.#provider(name, config, description);
     const info = config.command ? programInfo(name, config, description) : (provider?.info ?? sendProviderOf(config.provider)!);
     const { secrets, missing } = this.#secretsOf(config);
-    let problem = missing;
+    // A secret the key store was not asked for yet is not missing.
+    const unread = Object.values(config.secrets ?? {}).some((kept) => isKeyReference(this.#keys.reveal(kept)) && !this.#keys.failed(kept));
+    let problem = unread ? undefined : missing;
     if (!provider) problem ??= `This Open Artifacts cannot send to ${info.label}.`;
     try {
       provider?.checkSettings?.(sendSettingsOf(config));
@@ -747,6 +803,16 @@ export class SendService {
   /** What a program's description depends on; a change of it asks again. Never shown. */
   #printOf(target: SendTargetConfig): string {
     return JSON.stringify([target.command, target.settings ?? {}, target.secrets ?? {}]);
+  }
+
+  /** Asks the key store for the targets' secrets, and waits a little: a slow one is heard of later. */
+  async #loadSoon(targets: Record<string, SendTargetConfig>): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = new Promise<void>((done) => {
+      timer = setTimeout(done, this.#limits.describeWaitMs);
+    });
+    await Promise.race([this.#load(...Object.values(targets)), wait]);
+    clearTimeout(timer);
   }
 
   /** Asks each program among the targets what it takes, and waits a little: a slow one is heard of later. */
@@ -782,11 +848,15 @@ export class SendService {
     if (known?.of === of && known.asking) return known.asking;
     if (known?.of === of && Date.now() - known.at < (known.problem ? this.#limits.undescribedMs : this.#limits.describedMs)) return Promise.resolve();
     const entry: Described = { of, at: Date.now(), ...(known?.of === of && known.description ? { description: known.description } : {}) };
-    const { secrets, missing } = this.#secretsOf(target);
-    entry.asking = (missing
-      ? Promise.reject(new SendFailure('bad_credentials', missing))
-      : describeSendProgram(target, { settings: sendSettingsOf(target), secrets, signal: new AbortController().signal, log: (line) => this.#log(line) }, this.#programOptions())
-    ).then(
+    let missing: string | undefined;
+    const ask = async (): Promise<SendCommandDescription> => {
+      await this.#load(target);
+      const read = this.#secretsOf(target);
+      missing = read.missing;
+      if (missing) throw new SendFailure('bad_credentials', missing);
+      return describeSendProgram(target, { settings: sendSettingsOf(target), secrets: read.secrets, signal: new AbortController().signal, log: (line) => this.#log(line) }, this.#programOptions());
+    };
+    entry.asking = ask().then(
       (description) => {
         entry.description = this.#scrub.value(description);
       },

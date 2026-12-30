@@ -126,6 +126,8 @@ export const files = {
   servers: (): string => join(openArtifactsHome(), 'servers'),
   /** This home's own secret, what names that last across restarts are made with (mode 0600; `home-key.ts`). */
   homeKey: (): string => join(openArtifactsHome(), 'home-key.json'),
+  /** Which keys in the system's key store are this home's, by id (`key-keeper.ts`): never a key. */
+  keyStore: (): string => join(openArtifactsHome(), 'key-store.json'),
   /** Cloud remotes and their tokens (`remotes.json`, mode 0600). */
   remotes: (): string => join(openArtifactsHome(), 'remotes.json'),
   /** The share service's device tokens, by endpoint (mode 0600; `web-share.ts`). */
@@ -158,6 +160,8 @@ export const files = {
   typesStaging: (): string => join(openArtifactsHome(), 'types-staging'),
   /** What each marketplace was last read as, a folder per name: its entries, its state and its pictures (`marketplaces.ts`). */
   marketplaces: (): string => join(openArtifactsHome(), 'marketplaces'),
+  /** What the newest signed list of the official marketplace said: its number, the withdrawn versions (`official-list.ts`). */
+  officialTemplates: (): string => join(openArtifactsHome(), 'official-templates.json'),
   /** Anonymous statistics (`statistics.ts`): when the person was told and the last day reported. */
   statisticsState: (): string => join(openArtifactsHome(), 'statistics', 'state.json'),
   /** What was counted and not sent yet, by UTC day; gone once statistics are off. */

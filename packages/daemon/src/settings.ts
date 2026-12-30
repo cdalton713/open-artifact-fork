@@ -10,11 +10,13 @@ import {
   ARTIFACTS_LOCATIONS,
   uiLanguageOf,
   DEFAULT_SETTINGS,
+  KEY_STORAGES,
   ORCA_WAKE_MODES,
   PROJECT_SETTINGS_FILE,
   PROJECT_SETTINGS_KEYS,
   type ArtifactsLocation,
   type CloudSettings,
+  type KeyStorage,
   type OpenArtifactsSettings,
   type OrcaSettings,
   type OrcaWakeMode,
@@ -46,6 +48,8 @@ export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArt
     agentAccess: agentAccessOf(saved.agentAccess),
     // Written on the pages the daemon serves: a value nothing knows is as if unset.
     language: uiLanguageOf(saved.language),
+    // Nothing else than the two: a slip never leaves keys in a place nobody chose.
+    keyStorage: KEY_STORAGES.includes(saved.keyStorage as KeyStorage) ? saved.keyStorage : undefined,
     statistics: statisticsOf(saved.statistics),
     templateAttribution: templateAttributionOf(saved.templateAttribution),
     typeRoots: { ...DEFAULT_SETTINGS.typeRoots, ...(saved.typeRoots ?? {}) },

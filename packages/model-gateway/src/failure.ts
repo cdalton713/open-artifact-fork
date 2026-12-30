@@ -82,6 +82,9 @@ export function scrubFailure(failure: SampleFailure, key: string | undefined): S
 /** What a page and the settings are told when the endpoint refuses the key: fixed words, never the endpoint's own. */
 export const KEY_REFUSED_MESSAGE = 'refused the key. Check the key in the model settings.';
 
+/** What they are told when this computer's key store does not give the key: nothing is sent in its place. */
+export const KEY_STORE_MESSAGE = "this computer's key store did not give the key. Enter it again in the model settings.";
+
 /** What they are told when the endpoint answers with a redirect, which is never followed (the key would go along). */
 export const REDIRECT_MESSAGE = 'answered with a redirect, which Open Artifacts does not follow. Enter the final address of the endpoint in the model settings.';
 
