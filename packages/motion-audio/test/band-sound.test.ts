@@ -213,3 +213,24 @@ describe('the band’s cache', () => {
     assert.equal(cache.samples, 0);
   });
 });
+
+it('synthesizes a reproducible stereo take with the right tail and separates its cache entries', () => {
+  const tails = {
+    bell: 4, glass: 2, chime: 2.6, shimmer: 2.4, ping: 1.5, boom: 2, impact: 2, thump: 0.4, step: 0.6,
+    click: 0.3, wind: 0.2, rain: 0.3, thunder: 1.5, portal: 0.46, bird: 1.05, buzz: 0.5, cloth: 0.2, puff: 0.4,
+  };
+  for (const [name, tail] of Object.entries(tails)) {
+    const normal = resolveBandPatch('fx', name, 0.75)!;
+    const patch: BandPatch = { ...normal, effectMix: 'studio' };
+    const render = bandRender(patch, sound(), RATE);
+    assert.equal(renderSeconds(render), tail + render.dur, name);
+    assert.notEqual(renderKey(render), renderKey(bandRender(normal, sound(), RATE)), name);
+    assert.equal(bandGain(patch, 127), name === 'click' ? 4 : 2);
+    const [left, right] = synthesize(render);
+    assert.equal(left!.length, Math.round((tail + render.dur) * RATE), name);
+    assert.ok(left!.some((sample) => Math.abs(sample) > 0.05), name);
+    assert.ok(right!.every(Number.isFinite), name);
+    assert.notDeepEqual(left, right, name);
+    assert.deepEqual(synthesize(render), [left, right], name);
+  }
+});

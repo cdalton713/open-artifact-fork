@@ -10,16 +10,20 @@ import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { snapHandle, snapRect, type Rect as SnapRect } from '../snap/geometry.ts';
 import { hideGuides, pictureGuides, showGuides, snapOff } from '../snap/guides.ts';
 import { showLockedToast } from '../objects/locked.ts';
-import { heldWithin, pressLost } from '../objects/press.ts';
+import { guardPress, heldWithin, type PressGuard } from '../objects/press.ts';
 import { PictureSwatches, useRetouchState } from './AppearanceGroup.tsx';
 import { useLayers } from './store.ts';
 import { stretchTakesRetouch } from './stretch.ts';
 import { useFilm } from '../stores/film.ts';
 import { takesEntries } from './entry.ts';
-import { isLocked, placeChanges, placeReader, writePlace } from './place-edit.ts';
+import { isLocked, measuredLine, placeChanges, placeReader, ratioLocked, writePlace } from './place-edit.ts';
 import {
   CORNERS,
-  SIDES,
+  dragKeepsRatio,
+  holdOpposite,
+  measuredBox,
+  sidesOf,
+  wrapGrowth,
   alongLayer,
   boxAt,
   cornerScale,
@@ -43,7 +47,7 @@ import {
   writeMove,
 } from './place.ts';
 import { copiedRow, dropDuplicate, duplicateLayer } from './copies.ts';
-import { cancelLive, commitLive, showLayerDrag } from './retouch.ts';
+import { cancelLive, commitLive, setLayerProperty, showLayerDrag } from './retouch.ts';
 import { resizeCursor, turnCursor } from './cursors.ts';
 import * as words from './words.ts';
 
@@ -69,12 +73,17 @@ function arrowStep(event: { key: string; shiftKey: boolean }, step: number, big:
 }
 
 interface Drag {
+  guard: PressGuard;
   id: number;
   x: number;
   y: number;
   grip: Grip;
   slop: number;
   from: Stand;
+  last?: PointerEvent;
+  alt: boolean;
+  lockedRatio: boolean;
+  uniform: boolean;
   to: Stand | null;
   /** Option (Alt) is held on a move: the drag lays out a duplicate, the layer itself stays. */
   copies: boolean;
@@ -90,7 +99,11 @@ function dragTo(row: LayerRow, placed: Placed, drag: Drag & { from: Stand }, eve
   const { from, grip } = drag;
   const box = boxAt(placed, from);
   const middle = middleAt(placed, from);
-  const along = alongLayer(placed, from, dx, dy);
+  const centered = drag.alt && placed.moves && grip !== 'move' && grip !== 'turn' && !(isSide(grip) && wrapGrowth(placed) === 2);
+  const multiplier = centered ? 2 : 1;
+  const along = alongLayer(placed, from, dx * multiplier, dy * multiplier);
+  const center = (value: Stand): Stand => centered ? holdOpposite(placed, from, value, '', film) : value;
+  drag.uniform = !placed.wrap && dragKeepsRatio(drag.lockedRatio, event);
   const angle = (x: number, y: number): number => (Math.atan2((y - frame.top) * k - middle.y, (x - frame.left) * k - middle.x) * 180) / Math.PI;
   const lengthOf = (side: Handle): number => (side === 'n' || side === 's' ? box.h : box.w);
   let next: Stand;
@@ -98,12 +111,12 @@ function dragTo(row: LayerRow, placed: Placed, drag: Drag & { from: Stand }, eve
   else if (grip === 'turn') {
     const turn = shownTurn(placed, from.turn) + angle(event.clientX, event.clientY) - angle(drag.x, drag.y);
     next = turnTo(placed, from, event.shiftKey ? snapTurn(turn, true) : turn);
-  } else if (isSide(grip)) next = stretchTo(placed, from, grip, lengthOf(grip) + outward(grip, along.x, along.y), film);
+  } else if (isSide(grip)) next = stretchTo(placed, from, grip, lengthOf(grip) + wrapGrowth(placed) * outward(grip, along.x, along.y), film, false, drag.uniform);
   else next = scaleTo(placed, from, grip, cornerScale(placed, from, grip, along.x, along.y), film);
 
   if (snapOff(event) || grip === 'turn' || (grip !== 'move' && (from.turn !== 0 || !placed.moves))) {
     hideGuides();
-    return next;
+    return center(next);
   }
   const guides = pictureGuides({ layer: row.id }, frame.width, frame.height, film.width);
   if (grip === 'move') {
@@ -113,11 +126,12 @@ function dragTo(row: LayerRow, placed: Placed, drag: Drag & { from: Stand }, eve
     return next;
   }
   const pull = { x: grip.includes('w') ? -1 : grip.includes('e') ? 1 : 0, y: grip.includes('n') ? -1 : grip.includes('s') ? 1 : 0 } as const;
-  const caught = snapHandle(toScreen(turnedBounds(placed, from), k), pull, dx / k, dy / k, guides, undefined, !isSide(grip));
+  const caught = snapHandle(toScreen(turnedBounds(placed, from), k), pull, dx / k, dy / k, guides, undefined, drag.uniform || !isSide(grip));
   if (caught.hits.length > 0)
     next = isSide(grip)
-      ? stretchTo(placed, from, grip, lengthOf(grip) + outward(grip, caught.dx * k, caught.dy * k), film, true)
-      : scaleTo(placed, from, grip, from.size * (1 + outward(grip, caught.dx * k, 0) / box.w), film, true);
+      ? stretchTo(placed, from, grip, lengthOf(grip) + multiplier * wrapGrowth(placed) * outward(grip, caught.dx * k, caught.dy * k), film, true, drag.uniform)
+      : scaleTo(placed, from, grip, from.size * (1 + multiplier * outward(grip, caught.dx * k, 0) / box.w), film, true);
+  next = center(next);
   showGuides(caught.hits, toScreen(turnedBounds(placed, next), k), frame.width, frame.height);
   return next;
 }
@@ -162,15 +176,17 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
     const end = (keep: boolean): void => {
       const was = drag;
       drag = null;
-      if (was === null || was.to === null) return;
+      if (was === null) return;
+      was.guard.stop();
+      if (area.hasPointerCapture(was.id)) area.releasePointerCapture(was.id);
+      if (was.to === null) return;
       self.current?.removeAttribute('data-live');
       setTurning(false);
       area.style.cursor = '';
       hideGuides();
-      if (area.hasPointerCapture(was.id)) area.releasePointerCapture(was.id);
       const { row: now, placed: at, film: size } = latest.current;
       if (keep && was.copies) duplicateLayer(now, size, writeMove(was.to.by));
-      else if (keep) writePlace(now, at, was.grip, was.to);
+      else if (keep) writePlace(now, at, was.grip, was.to, was.uniform);
       else if (was.copies) dropDuplicate();
       else cancelLive();
     };
@@ -183,28 +199,33 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
       const { row: now, placed: at } = latest.current;
       if (!takesEntries(now, now.look)) return;
       commitLive();
+      const from = standOf(now, at, placeReader(now));
       drag = {
+        guard: guardPress(event, () => end(false)),
         id: event.pointerId,
         x: event.clientX,
         y: event.clientY,
         grip,
         slop: grip !== 'move' ? 0 : event.pointerType === 'touch' ? SLOP_PX.touch : SLOP_PX.other,
-        from: standOf(now, at, placeReader(now)),
+        from,
+        lockedRatio: ratioLocked(now, at, from),
+        alt: event.altKey,
+        uniform: false,
         to: null,
         copies: false,
       };
       // A handle or a turn zone can stand past the picture's edge: the moves that follow are kept here wherever they go.
       if (grip !== 'move') area.setPointerCapture(event.pointerId);
     };
-    const move = (event: PointerEvent): void => {
+    const move = (event: PointerEvent, alt = event.altKey): void => {
       const { row: now, placed: at, film: size } = latest.current;
       area.toggleAttribute('data-layer-grab', drag !== null ? drag.grip === 'move' : gripAt(event) === 'move' && takesEntries(now, now.look) && !isLocked(now));
       if (drag === null || drag.id !== event.pointerId) return;
-      if (pressLost(event)) return end(false);
+      if (event.type === 'pointermove' && !drag.guard.accepts(event)) return;
       const starting = drag.to === null;
       if (starting && heldWithin(event, drag, drag.slop)) return;
       if (starting && isLocked(now)) {
-        drag = null;
+        end(false);
         dragged = true;
         showLockedToast();
         return;
@@ -216,12 +237,15 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
       }
       event.stopPropagation();
       dragged = true;
-      const copies = event.altKey && drag.grip === 'move';
+      drag.last = event;
+      drag.alt = alt;
+      const copies = alt && drag.grip === 'move';
       if (copies && copiedRow(now).look?.copy !== 0) {
         end(false);
         toast.add({ title: words.CANT_DUPLICATE });
         return;
       }
+      const uniform = drag.uniform;
       drag.to = dragTo(now, at, drag, event, area.getBoundingClientRect(), size);
       area.style.cursor = copies ? 'copy' : '';
       if (copies) {
@@ -229,13 +253,15 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
         duplicateLayer(now, size, writeMove(drag.to.by), true);
       } else {
         if (drag.copies) dropDuplicate();
-        showLayerDrag(placeChanges(now, at, drag.grip, drag.to));
+        if (uniform !== drag.uniform && isSide(drag.grip)) cancelLive();
+        showLayerDrag(placeChanges(now, at, drag.grip, drag.to, drag.uniform));
       }
       drag.copies = copies;
     };
     const up = (event: PointerEvent): void => {
       if (drag?.id !== event.pointerId) return;
-      if (drag.to !== null) event.stopPropagation();
+      if (drag.guard.useEnd(event)) move(event);
+      if (drag?.to != null) event.stopPropagation();
       end(true);
     };
     const cancel = (event: PointerEvent): void => {
@@ -249,7 +275,8 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
       dragged = false;
     };
     const key = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || drag?.to == null) return;
+      if (event.key === 'Alt' && drag?.last && event.altKey !== drag.alt) move(drag.last, event.altKey);
+      if (event.type !== 'keydown' || event.key !== 'Escape' || drag?.to == null) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       end(false);
@@ -260,6 +287,7 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
     area.addEventListener('pointercancel', cancel, true);
     area.addEventListener('click', click, true);
     window.addEventListener('keydown', key, true);
+    window.addEventListener('keyup', key, true);
     return () => {
       area.removeEventListener('pointerdown', down, true);
       area.removeEventListener('pointermove', move, true);
@@ -267,13 +295,15 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
       area.removeEventListener('pointercancel', cancel, true);
       area.removeEventListener('click', click, true);
       window.removeEventListener('keydown', key, true);
+      window.removeEventListener('keyup', key, true);
       area.removeAttribute('data-layer-grab');
       end(false);
     };
   }, [area]);
 
   const stand = standOf(row, placed, placeReader(row));
-  const box = boxAt(placed, stand);
+  const measured = useLayers((s) => measuredLine(s, row));
+  const box = measuredBox(placed, stand, measured);
   const middle = middleAt(placed, stand);
   const turn = shownTurn(placed, stand.turn);
   const refused = !takesEntries(row, row.look);
@@ -295,15 +325,16 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
     event.stopPropagation();
     if (refused) return;
     const [sx, sy] = step;
+    const uniform = ratioLocked(row, placed, stand);
     const next =
       grip === 'move'
         ? moveTo(placed, stand, box.x + sx * film.width, box.y + sy * film.height, film)
         : grip === 'turn'
           ? turnTo(placed, stand, turn + sx + sy)
           : isSide(grip)
-            ? stretchTo(placed, stand, grip, (grip === 'n' || grip === 's' ? box.h : box.w) + outward(grip, sx * film.width, sy * film.height), film)
+            ? stretchTo(placed, stand, grip, (grip === 'n' || grip === 's' ? box.h : box.w) + wrapGrowth(placed) * outward(grip, sx * film.width, sy * film.height), film, false, uniform)
             : scaleTo(placed, stand, grip, stand.size + outward(grip, sx, sy), film);
-    writePlace(row, placed, grip, next);
+    writePlace(row, placed, grip, next, uniform);
   };
 
   const handle = (grip: Handle | 'turn', label: string): ReactElement => (
@@ -322,6 +353,9 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
       )}
       style={{ ...handleSpot(grip, knob), ...(grip !== 'turn' && !refused ? { cursor: resizeCursor(grip, turn) } : null), touchAction: 'none' }}
       onClick={(event) => event.stopPropagation()}
+      onDoubleClick={() => {
+        if (isSide(grip) && placed.wrap && !refused && row.look) setLayerProperty({ row, look: row.look, property: 'wide', v: null }, words.UNDO_RESET);
+      }}
       onKeyDown={(event) => onKey(event, grip)}
       onBlur={commitLive}
     >
@@ -335,6 +369,7 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
       role="application"
       aria-label={words.FRAME_LABEL}
       data-layer-box=""
+      data-wraps={placed.wrap && ''}
       data-locked={refused ? '' : undefined}
       className="pointer-events-none absolute z-[7] rounded border-[1.5px] border-chrome-accent shadow-[0_0_0_1px_#ffffff8c,0_0_0_2px_#00000040] data-[live]:bg-chrome-accent/15"
       style={{
@@ -368,9 +403,9 @@ export function LayerFrame({ row, placed, scale, film, area }: { row: LayerRow; 
         />
       ))}
       {(placed.scales && !locked ? CORNERS : []).filter((corner) => !short || corner === 'se' || corner === focused).map((corner) => handle(corner, words.CORNER_LABELS[corner]))}
-      {(placed.stretches && !locked ? SIDES : [])
-        .filter((side) => side === focused || (!short && (side === 'n' || side === 's' ? box.w : box.h) * scale >= SIDE_HANDLE_FROM))
-        .map((side) => handle(side, words.STRETCH_LABELS[side]))}
+      {(!locked ? sidesOf(placed) : [])
+        .filter((side) => side === focused || placed.wrap || (!short && (side === 'n' || side === 's' ? box.w : box.h) * scale >= SIDE_HANDLE_FROM))
+        .map((side) => handle(side, placed.wrap && (side === 'e' || side === 'w') ? words.LINE_LABELS[side] : words.STRETCH_LABELS[side]))}
       {placed.turns && !locked ? handle('turn', words.FRAME_ROTATE) : null}
       {swatchesShow ? (
         <div className="absolute left-1/2" style={{ bottom: 'calc(100% + 14px)', translate: '-50% 0', rotate: `${-turn}deg` }} onClick={(event) => event.stopPropagation()}>

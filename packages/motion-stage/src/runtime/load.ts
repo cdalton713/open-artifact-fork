@@ -41,8 +41,8 @@ import { makeKit } from './kit/index.ts';
 import type { Kit } from './kit/index.ts';
 import { addModules, findModule, injectScript, setScriptKit, tryScript } from './modules.ts';
 import { say } from './port.ts';
-import { scoreCues, scoreFiles, shapeScore } from './score-edits.ts';
-import { filmParts, playedScore, plainClock, sceneClock } from './recut.ts';
+import { mixEffects, scoreCues, scoreFiles, shapeScore } from './score-edits.ts';
+import { filmParts, plainClock, sceneClock, speechTiming } from './recut.ts';
 import type { SceneClock } from './recut.ts';
 import { forgetReading } from './layers/scan.ts';
 import { installPlanRunner } from './plan.ts';
@@ -62,6 +62,7 @@ import { stageSize } from './stage-size.ts';
 import { tellTexts } from './texts.ts';
 import { installAnimationPlayer } from './anim/index.ts';
 import { namesAnimFile } from './anim/names.ts';
+import { noteClipRoot } from './clip-primer.ts';
 import { forgetMotifs, installMotifs } from './kit/motif-host.ts';
 import { namesMotifs } from './kit/motif-names.ts';
 
@@ -76,6 +77,7 @@ let begun = false;
  */
 export function sceneBox(node: HTMLElement): void {
   try {
+    noteClipRoot(node);
     noteBox(node);
   } catch {
     unretouched();
@@ -185,16 +187,12 @@ function narrationOf(cut: Cut, given: StageFilm, clock: SceneClock): FilmNarrati
     const clips = new Set(given.assets.filter((asset) => asset.mime.startsWith('video/')).map((asset) => asset.name));
     const read = readNarration(cut.narration, cut.duration, limits, clips);
     if (!read) return null;
-    // A line starts on the action it speaks of, so its start moves with the picture; its length is the take's own.
     const lines: PlayedNarrationLine[] = read.lines
       .filter((line) => !clock.hides(line.at))
-      .map((line) => ({
-        at: clock.back(line.at),
-        dur: line.dur,
-        text: line.text,
-        audio: line.audio,
-        ...(line.from !== undefined ? { from: line.from } : {}),
-      }))
+      .map((line) => {
+        const at = clock.back(line.at);
+        return { ...line, at, ...speechTiming(clock.parts, at, line.dur) };
+      })
       .sort((a, b) => a.at - b.at);
     const unvoiced = read.unvoiced.filter((line) => !clock.hides(line.at)).map((line) => ({ at: clock.back(line.at), dur: line.dur, text: line.text }));
     const captions: CaptionLine[] = [...lines, ...unvoiced].sort((a, b) => a.at - b.at);
@@ -361,8 +359,10 @@ export async function loadFilm(given: StageFilm, hold: HoldFirstDraw): Promise<v
     const laidRecord = handLaid();
     film.laid = makeLaidLayer(laidRecord, clock.parts);
     addClipCaptions(cut, said?.captions ?? [], clock, laidCaptions(laidRecord, film.laid.plan, laidParts(clock.parts)));
+    film.captions?.setHome(laidRecord?.captionsAt);
     if (film.captions?.cues.length) meta.captionCues = film.captions.cues;
     if (laidRecord?.captions?.off) meta.captionsOff = true;
+    if (film.captions && laidRecord?.captionsAt) meta.captionsMoved = true;
     const hush = narration === null || laidRecord === null ? null : narrationHush(laidRecord, laidParts(clock.parts));
     setErrorPhase('render');
     const sampled = renderState.gavePromise;
@@ -378,13 +378,13 @@ export async function loadFilm(given: StageFilm, hold: HoldFirstDraw): Promise<v
     const heard = handScore(score, taken, laidRecord);
     const played = heard
       ? shapeScore(
-          playedScore(scoreCues(heard, filmParts(cut.duration, chapters, states?.map((s) => s.id) ?? null)), clock),
+          scoreCues(heard, filmParts(cut.duration, chapters, states?.map((s) => s.id) ?? null)),
           laidRecord,
-          meta.duration,
+          clock,
           new Map(given.assets.map((a) => [a.name, a.dur ?? 0])),
         )
       : null;
-    const soundFiles = scoreFiles(played, new Set(given.assets.map((asset) => asset.name)), meta.duration);
+    const soundFiles = scoreFiles(played, new Set(given.assets.map((asset) => asset.name)), meta.duration, (message) => console.warn(message));
     const silent = new Set(given.silentMedia);
     const copies = new Map(given.assets.map((a) => [a.name, a.preview]));
     const allClips = [...clips, ...soundFiles].flatMap((use) => {
@@ -398,7 +398,7 @@ export async function loadFilm(given: StageFilm, hold: HoldFirstDraw): Promise<v
     say({
       type: 'ready',
       meta,
-      score: played,
+      score: given.enhancedEffects && played ? mixEffects(played) : played,
       narration: hush === null || narration === null ? narration : { ...narration, hush },
       loadMs: Math.round(realNow() - began),
       ...(allClips.length > 0 ? { clips: allClips } : {}),

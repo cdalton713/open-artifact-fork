@@ -4,6 +4,15 @@ import { onPlaybackMoved, pause, play, seekTo, setLoopSpan } from '../engine/act
 import { useLoopSpan } from '../review/loop-span.ts';
 import { usePlayback } from '../stores/playback.ts';
 
+import { onTouchTrack } from './MotionSlider.tsx';
+
+const awaitingGrab = new WeakMap<Element, () => void>();
+
+export function previewSlider(slider: Element): void {
+  const control = slider.closest('[data-preview-track]');
+  if (control) awaitingGrab.get(control)?.();
+}
+
 function spanOf(part: ClockPart): { from: number; to: number } {
   return { from: part.playStart, to: part.playStart + part.playDur };
 }
@@ -109,7 +118,10 @@ export function useScenePlayback(part: ClockPart): HTMLAttributes<HTMLDivElement
       root.current = e.currentTarget;
       held.current = e.pointerId;
       const track = e.target.closest('[data-preview-track]');
-      if (track || e.pointerType !== 'mouse') hold(!!track);
+      if (track && onTouchTrack(e.nativeEvent)) {
+        hold();
+        awaitingGrab.set(track, () => hold(true));
+      } else if (track || e.pointerType !== 'mouse') hold(!!track);
     },
     onKeyDownCapture(e) {
       if (e.key === 'Escape') release();

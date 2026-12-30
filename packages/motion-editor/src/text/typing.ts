@@ -10,6 +10,7 @@ import type { FilmRect, StageToHost, Typed, TypingAsk } from '@openartifactsai/m
 import { filmEngine } from '../engine/engine-context.ts';
 import { useFilm } from '../stores/film.ts';
 import { setTitle } from '../titles/actions.ts';
+import type { TextSelection } from './restart-model.ts';
 import { setWords } from './edit.ts';
 
 /** How long typed words stay laid after the film loads with them, so the picture does not blink back to the old ones. */
@@ -31,8 +32,8 @@ export interface TypingSession {
   /** It shows in more than one place. */
   all: boolean;
   max: number;
-  /** Where the caret starts: at the end, at a point (film pixels), or (none) with all of it selected. */
-  from?: 'end' | { x: number; y: number };
+  /** Start at a measured point, the last caret, a restored range or, by default, select everything. */
+  from?: 'end' | { x: number; y: number } | TextSelection;
 }
 
 export type TypingEnd = 'key' | 'away';
@@ -77,12 +78,13 @@ export function startTyping(word: EditableWord, box: TextBox, from?: TypingSessi
   clearTimeout(dropTimer);
   const here = typedHere.get(word.id);
   const copy = parseCopyLineWordId(word.id);
+  const restored = typeof from === 'object' && 'value' in from ? from.value : word.text;
   const session: TypingSession = {
     key: ++keys,
     word: word.id,
     ...(copy !== null ? { copy } : {}),
     text: here?.text ?? word.text,
-    was: [...(here?.was ?? []), word.text],
+    was: [...(here?.was ?? []), word.text, ...(restored === word.text ? [] : [restored])],
     box: { x: box.x, y: box.y, w: box.w, h: box.h },
     all: word.boxes.length > 1,
     max: word.max,

@@ -309,7 +309,12 @@ export function recordScore(write: (builder: ScoreBuilder) => void): ScoreData {
     fx(name, time, options = {}) {
       if (skip(arguments.length > 1 && !Number.isFinite(time))) return builder;
       const pitch = options['pitch'];
-      push('fx', name, (pitch !== undefined && midiOf(pitch)) || 0, num(time, 0), Math.max(0.01, num(options['dur'], 0.25)), num(options['vel'], 64), merged(null, options, FX_KEYS));
+      const file = String(name).startsWith('@');
+      const velocity = num(options['vel'], file ? 127 : 64);
+      const length = num(options['dur'], 0);
+      const voice = merged(null, options, FX_KEYS);
+      const params = file && length > 0 ? { ...voice, fileLength: length } : voice;
+      push('fx', name, (pitch !== undefined && midiOf(pitch)) || 0, num(time, 0), Math.max(0.01, num(options['dur'], 0.25)), velocity, params);
       return builder;
     },
     // One tick per time: typing.

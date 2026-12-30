@@ -17,6 +17,7 @@ export interface LengthPart {
   own: string;
   filmDur: number;
   playDur: number;
+  span?: readonly [number, number];
 }
 
 export interface LengthBounds {
@@ -39,8 +40,9 @@ export function sceneLengthBounds(parts: readonly LengthPart[], index: number): 
   const others = parts.reduce((sum, other, at) => (at === index ? sum : sum + other.playDur), 0);
   // A step snapped toward the inside can still fall a hair outside the rule; one more step brings it in.
   const accepted = (value: number, nudge: number): number => (isAllowedRecutDuration(filmDur, value) ? value : roundMs(value + nudge));
-  const shortest = Math.max(filmDur * MIN_SCENE_DURATION_SCALE, Math.min(MIN_SHORT_SCENE_SECONDS, filmDur));
-  const longest = Math.min(filmDur * MAX_SCENE_DURATION_SCALE, MAX_FILM_SECONDS - others);
+  const [minScale, maxScale] = part.span ?? [MIN_SCENE_DURATION_SCALE, MAX_SCENE_DURATION_SCALE];
+  const shortest = Math.max(filmDur * minScale, Math.min(MIN_SHORT_SCENE_SECONDS, filmDur));
+  const longest = Math.min(filmDur * maxScale, MAX_FILM_SECONDS - others);
   return {
     filmDur,
     min: Math.min(filmDur, accepted(snapSceneDuration(shortest - 1e-6, Math.ceil), SCENE_DURATION_STEP)),

@@ -3,6 +3,7 @@ import { FrameRenderError, exportAbortError, isAborted } from './errors.ts';
 import type { ExportFrame, ExportProgress, FramePlan, HeldFrames } from './types.ts';
 import { STALLS_IN_VIEW, retryBackgroundFrame, watchDocumentHidden } from './visibility.ts';
 import { words } from './words.ts';
+import { betweenFrames, requestsInSequence } from './read-ahead.ts';
 
 /** A held frame that took longer than this, and much longer than good ones, counts toward giving up. */
 export const HELD_FRAME_SLOW_MS = 250;
@@ -49,6 +50,8 @@ export interface RenderFramesOptions {
   scale: number;
   /** With `scale` over 1: a frame slow to draw while the page stays in view sends the frames after it to 1× for a while. */
   slowFrames?: boolean;
+  /** For whole videos, ask for extra frames only while this returns true. */
+  readAhead?: false | (() => boolean);
   signal?: AbortSignal;
   page?: Document;
   stalls?: number;
@@ -153,6 +156,7 @@ export const FRAMES_AHEAD = 2;
 interface Asked {
   bitmap: Promise<ImageBitmap>;
   clock: { at: number };
+  ahead: boolean;
 }
 
 const closeLater = (pending: Promise<ImageBitmap>): void => {
@@ -199,11 +203,11 @@ export async function renderExportFrames(options: RenderFramesOptions): Promise<
   const held: HeldFrames = { count: 0, total: plan.frames };
   const sizes = frameSizes(options.scale, options.slowFrames === true);
   const frame = retryBackgroundFrame(
-    (clock: { at: number }, t: number) => {
+    (clock: { at: number }, t: number, ahead: boolean) => {
       clock.at = performance.now();
       const scale = sizes.scale();
       const hidden = watchDocumentHidden(page);
-      return options.frame(playSeconds(t), plan.width * scale, plan.height * scale).finally(() => {
+      return options.frame(playSeconds(t), plan.width * scale, plan.height * scale, ahead).finally(() => {
         hidden.stop();
         if (sizes.took(performance.now() - clock.at, hidden.seen())) console.info('video export: a frame was slow to draw; the frames after it are drawn at 1× until they are quick again');
       });
@@ -237,22 +241,44 @@ export async function renderExportFrames(options: RenderFramesOptions): Promise<
   // In index order: the first is the frame drawn next.
   const asked: Asked[] = [];
   let nextIndex = 0;
-  const askAhead = (upTo: number): void => {
+  const adaptive = options.readAhead !== undefined;
+  const consecutive = options.readAhead && requestsInSequence(page.defaultView ?? page, controller.signal, options.readAhead);
+  const yieldFrame = consecutive && betweenFrames(controller.signal);
+  let sequential = false;
+  const askAhead = (upTo: number, ahead = false): void => {
     for (; nextIndex < plan.frames && nextIndex < upTo; nextIndex++) {
       const clock = { at: performance.now() };
-      const bitmap = frame(clock, nextIndex / plan.fps);
+      const bitmap = frame(clock, nextIndex / plan.fps, ahead);
       bitmap.catch(() => undefined);
-      asked.push({ bitmap, clock });
+      asked.push({ bitmap, clock, ahead });
     }
   };
   try {
-    askAhead(FRAMES_AHEAD);
+    if (!adaptive) askAhead(FRAMES_AHEAD);
     for (let index = 0; index < plan.frames; index++) {
       if (isAborted(signal)) throw exportAbortError();
+      if (adaptive) {
+        askAhead(index + 1);
+        if (!sequential && consecutive && consecutive()) askAhead(index + 1 + FRAMES_AHEAD, true);
+      }
       const current = asked[0];
       if (current === undefined) throw new Error('frame ' + index + ' was not asked for');
+      if (adaptive && !sequential) {
+        current.bitmap = current.bitmap.catch(async (error: unknown) => {
+          if (controller.signal.aborted || (error instanceof FrameRenderError && !error.hold)) throw error;
+          sequential = true;
+          // Let every queued draw finish before seeking the stage back to the missing frame.
+          const discarded = asked.splice(1);
+          await Promise.allSettled(discarded.map(({ bitmap }) => bitmap.then((image) => image.close())));
+          if (controller.signal.aborted) throw exportAbortError();
+          nextIndex = index + 1;
+          if (!current.ahead || (error instanceof Error && error.message === words.filmNotLoaded)) throw error;
+          return frame(current.clock, index / plan.fps, false);
+        });
+      }
       const bitmap = await Promise.race([awaitExportFrame(current.bitmap, held, timing, current.clock), aborted, failed]);
       asked.shift();
+      if (current.ahead && yieldFrame) await yieldFrame();
       // The export waits for the next frame from now on, not from when it was asked behind this one.
       const next = asked[0];
       if (next !== undefined) next.clock.at = Math.max(next.clock.at, performance.now());
@@ -260,7 +286,7 @@ export async function renderExportFrames(options: RenderFramesOptions): Promise<
         bitmap?.close();
         throw exportAbortError();
       }
-      askAhead(index + 1 + FRAMES_AHEAD);
+      if (!adaptive) askAhead(index + 1 + FRAMES_AHEAD);
       try {
         options.draw(bitmap, index);
       } finally {

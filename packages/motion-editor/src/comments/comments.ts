@@ -9,6 +9,7 @@
  */
 
 import { create } from 'zustand';
+import { draftFocus } from './return-to-text.ts';
 import { toast } from '@openartifactsai/ui';
 import { canSendComment, createComments, openMessageCount, type AnnotateTool, type CommentsController } from '@openartifactsai/editor-kit';
 import {
@@ -125,7 +126,7 @@ export const filmComments: CommentsController<VideoAnchor> = createComments<Vide
   onModeChange: (on) => {
     if (on) pause();
   },
-  noun: 'animation',
+  noun: 'video',
   maxThreads: MAX_THREADS,
   // The whole animation: no pin, no moment; written from the "All comments" panel.
   wholeArtifact: () => FILM_ANCHOR,
@@ -242,9 +243,12 @@ export function startComments(): () => void {
   const capability = maybeSession()?.comments ?? null;
   const open = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('comment');
   void filmComments.start(capability, open);
-  const stops: (() => void)[] = [() => filmComments.stop(), startFrameTargets()];
+  const focus = draftFocus();
+  const stops: (() => void)[] = [() => filmComments.stop(), startFrameTargets(), focus.stop];
   stops.push(
     useComments.subscribe((state, previous) => {
+      if (previous.draft === null && state.draft !== null) focus.begin();
+      if (previous.draft !== null && state.draft === null) focus.end(previous.threads !== state.threads);
       // A comment begun on the picture names what is there: the frame's things are read while it is written.
       if (state.draft !== previous.draft && state.draft !== null && state.draft.kind === 'point') readFrameTargets();
       if (state.on !== previous.on) {

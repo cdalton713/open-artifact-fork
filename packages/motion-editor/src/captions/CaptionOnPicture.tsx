@@ -4,13 +4,15 @@
  * back to Play. Where the caption is drawn comes from the stage's text report.
  */
 
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import { create } from 'zustand';
 import type { StageCaption, StageToHost } from '@openartifactsai/motion-stage';
-import { cn, isComposingKey } from '@openartifactsai/ui';
-import { activeCaptionLine, clearOfSpans, heardTakeAt, takeCaptionsKey, takeHushSpans, visibleCaptionIndices } from '@openartifactsai/motion-core';
+import { isComposingKey } from '@openartifactsai/ui';
+import { MAX_CAPTION_FIELD_LENGTH, activeCaptionLine, captionInset, movedCaption, placedCaption, clearOfSpans, heardTakeAt, rowCaptionsKey, takeCaptionsKey, takeHushSpans, visibleCaptionIndices } from '@openartifactsai/motion-core';
 import { useLaidParts, useLaidRecord, useLaidSaid } from '../laid/state.ts';
 import { useVoiceover } from '../voiceover/store.ts';
+import { undo, redo } from '../engine/undo.ts';
+import { historyKey } from './position.ts';
 import { filmEngine } from '../engine/engine-context.ts';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { useFilm } from '../stores/film.ts';
@@ -19,7 +21,9 @@ import { editingShown, useWorking } from '../stores/working.ts';
 import { useComments } from '../comments/comments.ts';
 import { useFilmDocuments } from '../clips/scene-clip.ts';
 import { keepCaptionWords } from './CaptionsSection.tsx';
-import { sceneCaptions, takeCaptionList } from './scene-captions.ts';
+import { CaptionPosition } from './CaptionPosition.tsx';
+import { useKeepOnLeave } from '../clips/keep-on-leave.ts';
+import { rowCaptionList, sceneCaptions, takeCaptionList } from './scene-captions.ts';
 import { captionWords, inSource, onTimeline } from './timing.ts';
 import * as words from './words.ts';
 import { playButton } from '../transport/focus-play.ts';
@@ -61,7 +65,8 @@ export function CaptionOnPicture({ filmWidth, filmHeight, scale }: StageOverlayC
   const parts = useFilm((s) => s.clock?.parts ?? null);
   const partAt = useFilm((s) => s.clock?.partAtPlay(time) ?? -1);
   const documents = useFilmDocuments();
-  const writable = useWorking((s) => editingShown(s) && s.activity !== 'working');
+  const writable = useWorking(editingShown);
+  const busy = useWorking((s) => s.activity === 'working');
   const commenting = useComments((s) => s.on);
   const [editing, setEditing] = useState<{ sceneId: string; index: number } | null>(null);
   const record = useLaidRecord();
@@ -72,41 +77,73 @@ export function CaptionOnPicture({ filmWidth, filmHeight, scale }: StageOverlayC
   const covers = (line: { at: number; dur: number }): boolean => line.at <= time && time < line.at + line.dur;
   // A take's line, when one shows, is drawn over the scene's: then it is the take's words that are edited here.
   const take = laidSaid.some((line) => line.take === true && covers(line)) ? heardTakeAt(record, laidParts, time) : null;
-  const scene = take !== null ? takeCaptionList(takeCaptionsKey(take.item.id), record, laidParts) : sceneCaptions(part?.key ?? null, part, documents);
-  const sceneNow = scene === null ? -1 : activeCaptionLine(scene.lines, inSource(scene.clock, time));
+  let scene = take !== null ? takeCaptionList(takeCaptionsKey(take.item.id), record, laidParts) : sceneCaptions(part?.key ?? null, part, documents);
+  let sceneNow = scene === null ? -1 : activeCaptionLine(scene.lines, inSource(scene.clock, time));
   const sceneLine = scene?.lines[sceneNow];
-  const laidOver = laidSaid.some((line) => line.laid === true && covers(line) && (sceneLine === undefined || scene === null || line.at >= onTimeline(scene.clock, sceneLine.at)));
+  const first = sceneLine && scene ? onTimeline(scene.clock, sceneLine.at) : -Infinity;
+  const overlay = laidSaid.filter((line) => line.laid && covers(line) && line.at >= first).sort((a, b) => b.at - a.at)[0];
   const agentOver = clearOfSpans(voiced ?? [], takeHushSpans(record, laidParts)).some(covers);
-  // A laid video's line or the agent's narration drawn there is not the scene's own: nothing to change on the picture.
-  const now = take === null && (laidOver || agentOver) ? -1 : sceneNow;
+  if (!take && overlay) {
+    scene = null;
+    for (const item of record.items) {
+      if (item.kind !== 'video' || item.hidden || !item.said) continue;
+      const row = rowCaptionList(rowCaptionsKey(item.id), record, laidParts);
+      if (!row) continue;
+      const index = activeCaptionLine(row.lines, inSource(row.clock, time));
+      const cue = row.lines[index];
+      if (cue?.text !== overlay.text || Math.abs(onTimeline(row.clock, cue.at) - overlay.at) > 0.001) continue;
+      scene = row;
+      sceneNow = index;
+      break;
+    }
+  }
+  const now = take === null && agentOver ? -1 : sceneNow;
   useEffect(() => {
     if (playing || !writable || commenting) setEditing(null);
   }, [playing, writable, commenting]);
-  if (box === null || scene === null || !(filmWidth > 0) || !(filmHeight > 0) || playing || !writable || commenting) return null;
-  const open = editing !== null && editing.sceneId === scene.sceneId ? editing.index : now;
+  if (box === null || !(filmWidth > 0) || !(filmHeight > 0) || playing || !writable || commenting) return null;
+  const editable = scene?.lines[now];
+  if (editing === null || !scene || editing.sceneId !== scene.sceneId) {
+    if (busy) return null;
+    const sceneId = scene?.sceneId;
+    return (
+      <CaptionPosition
+        box={box}
+        text={editable?.text ?? box.text}
+        width={filmWidth}
+        height={filmHeight}
+        edit={sceneId && editable ? () => setEditing({ sceneId, index: now }) : undefined}
+      />
+    );
+  }
+  const open = editing.index;
   const line = scene.lines[open];
   if (line === undefined) return null;
   const number = visibleCaptionIndices(scene.lines, scene.clock.span).indexOf(open) + 1;
-  const place = { left: percent(box.x / filmWidth), top: percent(box.y / filmHeight), width: percent(box.w / filmWidth), height: percent(box.h / filmHeight) };
-  if (editing === null)
-    return (
-      <button
-        type="button"
-        tabIndex={-1}
-        data-caption-spot=""
-        aria-label={words.editCaption(line.text)}
-        className="absolute cursor-text rounded-[4px] outline-offset-2 hover:outline-2 hover:outline-chrome-accent/70"
-        style={place}
-        onClick={() => setEditing({ sceneId: scene.sceneId, index: now })}
-      />
-    );
+  const picture = { width: filmWidth, height: filmHeight };
+  const placed = record.captionsAt ? placedCaption(record.captionsAt, box, picture) : box;
+  const { x, y } = movedCaption(placed, picture);
+  const edge = captionInset(picture);
+  const width = percent(placed.w / (filmWidth - 2 * edge));
+  const frame: CSSProperties = {
+    insetInline: percent(edge / filmWidth),
+    ...(y < 0.5 ? { top: percent(placed.y / filmHeight) } : { bottom: percent(1 - (placed.y + placed.h) / filmHeight) }),
+    maxHeight: percent(Math.min(0.8, Math.max(filmHeight - placed.y, placed.y + placed.h) / filmHeight)),
+  };
+  const field: CSSProperties = {
+    left: percent(x),
+    translate: percent(-x),
+    minHeight: placed.h * scale,
+    ...(record.captionsAt?.wide ? { width } : { minWidth: width }),
+    fontSize: Math.max(14, 0.042 * Math.min(filmWidth, filmHeight) * scale * (record.captionsAt?.size ?? 1)),
+  };
   return (
     <PictureField
       key={`${scene.sceneId}:${open}`}
       text={line.text}
       label={words.captionOnPicture(Math.max(1, number))}
-      place={place}
-      fontPx={Math.max(12, Math.round(box.h * scale * 0.5))}
+      frame={frame}
+      style={field}
       onKeep={(text) => keepCaptionWords(scene.sceneId, line, Math.max(1, number), text)}
       onDone={() => setEditing(null)}
     />
@@ -116,49 +153,67 @@ export function CaptionOnPicture({ filmWidth, filmHeight, scale }: StageOverlayC
 interface FieldProps {
   text: string;
   label: string;
-  place: { left: string; top: string; width: string; height: string };
-  fontPx: number;
+  frame: CSSProperties;
+  style: CSSProperties;
   onKeep: (text: string) => boolean;
   onDone: () => void;
 }
 
-function PictureField({ text, label, place, fontPx, onKeep, onDone }: FieldProps): ReactElement {
+function PictureField({ text, label, frame, style, onKeep, onDone }: FieldProps): ReactElement {
   const [draft, setDraft] = useState(text);
   const field = useRef<HTMLTextAreaElement | null>(null);
   const closed = useRef(false);
-  useEffect(() => {
+  const busy = useWorking((s) => s.activity === 'working' || !editingShown(s));
+  const changed = captionWords(draft) !== captionWords(text);
+  const { handled } = useKeepOnLeave(() => {
+    if (!closed.current && onKeep(draft)) {
+      handled();
+      onDone();
+    }
+  }, busy, changed);
+  useLayoutEffect(() => {
     const element = field.current;
     if (element === null) return;
     element.focus({ preventScroll: true });
     element.setSelectionRange(element.value.length, element.value.length);
   }, []);
-  const close = (keep: boolean): void => {
+  const close = (keep: boolean, back = true): void => {
     if (closed.current) return;
-    if (keep && captionWords(draft) !== captionWords(text) && !onKeep(draft)) return;
+    if (keep && changed && !onKeep(draft)) return;
+    handled();
     closed.current = true;
     onDone();
-    focusPlay();
+    if (back) focusPlay();
   };
   return (
-    <div className="pointer-events-none absolute flex items-center justify-center" style={place}>
+    <div className="pointer-events-none absolute z-[7] flex" style={frame}>
       <textarea
         ref={field}
         aria-label={label}
         dir="auto"
         rows={1}
         value={draft}
-        className={cn(
-          'pointer-events-auto min-h-full min-w-full resize-none rounded-[0.3em] bg-black px-[0.4em] py-[0.15em] text-center leading-snug text-white outline-2 outline-chrome-accent [field-sizing:content]',
-        )}
-        style={{ fontSize: fontPx }}
+        cols={1}
+        data-caption-on-picture=""
+        className="pointer-events-auto relative max-w-full resize-none content-center rounded-[0.3em] bg-[#141413] px-[0.6em] py-[0.2em] text-center leading-snug text-white outline-2 outline-chrome-accent [field-sizing:content] read-only:text-neutral-400"
+        style={style}
+        maxLength={Math.max(MAX_CAPTION_FIELD_LENGTH, text.length)}
+        readOnly={busy}
+        aria-disabled={busy || undefined}
+        title={busy ? words.BUSY : undefined}
         onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => close(true)}
+        onBlur={() => close(true, false)}
+        onPointerMove={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
-          if (isComposingKey(event.nativeEvent)) return;
-          if (event.key === 'Enter' && !event.shiftKey) {
+          if (isComposingKey(event.nativeEvent)) return event.stopPropagation();
+          if (!changed && historyKey(event.nativeEvent)) {
             event.preventDefault();
-            close(true);
-          } else if (event.key === 'Escape') {
+            event.stopPropagation();
+            if (!event.repeat) (event.shiftKey || event.key.toLowerCase() === 'y' ? redo : undo)();
+          } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            if (!event.repeat) close(true);
+          } else if (event.key === 'Escape' && !document.fullscreenElement) {
             event.preventDefault();
             event.stopPropagation();
             close(false);

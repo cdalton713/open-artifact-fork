@@ -25,7 +25,7 @@ export const PROPERTIES = uiText('Properties');
 export const DELETE = uiText('Delete');
 export const AT_FRONT = uiText('Already at the front');
 export const AT_BACK = uiText('Already at the back');
-export const WAIT_FOR_AGENT = uiText('You can change the animation once the agent has finished.');
+export const WAIT_FOR_AGENT = uiText('You can change the edit once the agent has finished.');
 export const hiddenName = (name: string): string => uiText('{0}, hidden', name);
 export const lockedName = (name: string): string => uiText('{0}, locked', name);
 export const mutedName = (name: string): string => uiText('{0}, muted', name);

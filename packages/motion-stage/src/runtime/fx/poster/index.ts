@@ -4,7 +4,7 @@ import { seamOf } from '../../scenes/seams.ts';
 import { makeLayer } from '../paint.ts';
 import { rng } from '../numbers.ts';
 import { INK_VARIABLES, contrast, redAlone } from './inks.ts';
-import { sheetJoins, type SheetJoin } from './joins.ts';
+import { changedSheet, sheetJoins, type SheetJoin } from './joins.ts';
 import { Press, type Box, type Ctx } from './press.ts';
 import { along, beatCount, keyed, overshoot, popAt, quartIn, quartInOut, quartOut } from './timing.ts';
 import { POSTER_CSS, UPPER_CLASS, WORDS_CLASS, WORLD_CLASS, fitLine, lineSpan, placeLine, printLine, type Face, type PosterLine } from './words.ts';
@@ -533,7 +533,7 @@ export function makePoster(filmKit: Kit, fx: PosterFx): Record<string, unknown> 
       state['$'] = (q: string) => holder.querySelector(q);
       const read = kit.json('retouched.json');
       const layers = isObject(read) && Array.isArray(read['layers']) ? read['layers'].filter(isObject) : [];
-      const byHand = layers.filter((layer) => typeof layer['id'] === 'string' && layer['id'].startsWith(sceneId + ':'));
+      const byHand = layers.filter((layer) => changedSheet(sceneId, layer));
       // A copy printed on the canvas can't follow what a person changed by hand.
       front = byHand.some((layer) => String(layer['cls']).includes('film-thing')) ? null : sheet.front;
       const join: SheetJoin | undefined = sheet.join && byHand.length === 0 ? joins[sheet.join.kind] : undefined;

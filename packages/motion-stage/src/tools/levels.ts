@@ -1,6 +1,6 @@
 import { identityTimeline, measureSoundLevels, playScore } from '@openartifactsai/motion-audio';
 import { filmSeconds } from '@openartifactsai/motion-core';
-import { mixFindings, scoreFindings } from './listen.ts';
+import { mixFindings, scoreFindings, type ClipWindow } from './listen.ts';
 import type { ScoreData } from '@openartifactsai/motion-core';
 import type { PlayedScore, StageMeta } from '../protocol.ts';
 import type { SceneLevels } from './types.ts';
@@ -13,7 +13,7 @@ import type { SceneLevels } from './types.ts';
 export async function sceneLevels(
   meta: Pick<StageMeta, 'duration' | 'parts'>,
   score: PlayedScore | null,
-  inspect?: { clips: readonly { at: number; dur: number }[]; notes: string[] },
+  inspect?: { clips: readonly ClipWindow[]; notes: string[] },
 ): Promise<SceneLevels[] | null> {
   if (score === null || meta.parts.length === 0) return null;
   const data: ScoreData = { ...score, events: score.events.map((event) => ({ ...event, t: filmSeconds(event.t) })) };
@@ -37,7 +37,7 @@ export async function sceneLevels(
   }
 }
 
-export async function sceneSound(meta: StageMeta, score: PlayedScore | null, clips: readonly { at: number; dur: number }[] = []) {
+export async function sceneSound(meta: StageMeta, score: PlayedScore | null, clips: readonly ClipWindow[] = []) {
   const notes = score ? scoreFindings(meta, score) : [];
   const levels = meta.duration <= 300 ? await sceneLevels(meta, score, { clips, notes }) : null;
   return { levels, faults: notes.slice(0, 5) };

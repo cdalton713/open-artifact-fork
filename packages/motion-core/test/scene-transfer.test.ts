@@ -239,3 +239,20 @@ test('pasting into a rearranged split uses the selected piece, then removal comp
     assert.deepEqual(parseRecutRecord(filmModule(restored, 'recut.json')?.text), parseRecutRecord(base));
   }
 });
+
+test('copy and paste of scene descriptions use only edits that can still be applied', async () => {
+  const docs = sample("kit.scene('sky',{render(){ const a='West'; const b='North'; W.paint('tile.png'); return a+b; }});");
+  const put = (key: string, data: object): void => {
+    docs.set('modules/' + key + '.json', { kind: 'json', text: JSON.stringify({ v: 1, ...data }) });
+  };
+  put('scenes', { stage: 'final', prompt: '2', width: 800, height: 600, scenes: [{ id: 'sky', name: 'Sky', dur: 6, desc: 'West or East' }] });
+  put('retyped', { lines: [{ was: 'West', v: 'North' }, { was: 'North', v: 'South' }, { was: 'East', v: 'South' }] });
+  const film = decodeFilm(docs);
+  const packet = await packScene(film, part, read);
+  assert.ok(typeof packet !== 'string');
+  assert.equal(packet.entry.desc, 'North or East');
+  const plan = await prepareTransfer(film, packet, async () => true, () => 0);
+  const next = paste(docs, pasteTransfer(film, packet, plan, 'sky', new Map(), ''));
+  const list = JSON.parse(filmModule(next, 'scenes.json')?.text ?? '{}');
+  assert.equal(list.scenes[1].desc, 'West or East');
+});

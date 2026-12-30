@@ -108,3 +108,50 @@ describe('moves, turns, stretches and duplicates set by hand', () => {
     assert.equal(retouchedWithPaletteLinks(plain, [], new Set(palette)), plain);
   });
 });
+
+describe('a text layer\u2019s line measure', () => {
+  const read = (was: string, v: string) =>
+    parseRetouchedRecord({ v: 1, layers: [{ ...at, id: 'note:1/p', wide: { was, v } }] });
+  it('keeps the original CSS width and the chosen size and alignment in the record', () => {
+    for (const was of ['auto', 'fit-content', 'max-content', 'min-content', '1.5rem', '20em', '68%', '120px', '44ch', '7vw', '9cqw']) {
+      for (const v of ['1 left', '384 center', '9999 right']) {
+        const record = read(was, v);
+        assert.deepEqual(record.layers[0]?.wide, { was, v });
+        assert.deepEqual(parseRetouchedRecord(serializeRetouchedRecord(record)), record);
+      }
+    }
+  });
+
+  it('rejects invalid or out of range widths without dropping other changes', () => {
+    for (const v of ['0 center', '7 px', '50% left', '01 left', '22.5 right', '10000 center', '100 justify']) {
+      assert.deepEqual(read('auto', v).layers, []);
+    }
+    for (const was of ['var(--column)', '24px!important', '22', '-12px', 'inherit', '']) {
+      assert.deepEqual(read(was, '1 left').layers, []);
+    }
+    const input = { ...at, id: 'words:1.0/div', wide: { was: '12px', v: '1 top' }, lock: { was: 0, v: 1 } };
+    const [layer] = parseRetouchedRecord({ v: 1, layers: [input] }).layers;
+    assert.deepEqual(layer?.lock, input.lock);
+    assert.equal(layer?.wide, undefined);
+  });
+});
+
+describe('shared lines and aspect ratio preferences', () => {
+  it('keeps explicit locks and unlocks while confining shared edits to originals', () => {
+    for (const v of [-1, 1]) {
+      const own = { ...at, id: 'intro:1/div', each: 1, ratio: { was: 0, v } };
+      const copy = { ...own, id: 'intro:2/div' };
+      const record = parseRetouchedRecord({ v: 1, layers: [own], copies: [copy] });
+      assert.deepEqual(record.layers[0], own);
+      assert.equal(record.layers[1]?.each, undefined);
+      assert.deepEqual(record.layers[1]?.ratio, own.ratio);
+      assert.deepEqual(parseRetouchedRecord(serializeRetouchedRecord(record)), record);
+    }
+  });
+
+  it('ignores group flags on their own and malformed preferences', () => {
+    for (const ratio of [undefined, -1, { was: 1, v: 1 }, { was: 0, v: 0 }, { was: 0, v: true }]) {
+      assert.deepEqual(parseRetouchedRecord({ v: 1, layers: [{ ...at, id: 'intro:1/div', each: 1, ratio }] }).layers, []);
+    }
+  });
+});

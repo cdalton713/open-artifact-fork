@@ -42,7 +42,7 @@ export function useToastPlacement(doc: Document = document): void {
     let release: ReturnType<typeof setTimeout> | null = null;
     let current = TOAST_GAP_PX;
     const root = doc.documentElement;
-    const viewport = (): HTMLElement | null => doc.querySelector<HTMLElement>('[aria-label="Notifications"]');
+    const viewport = (): HTMLElement | null => doc.querySelector<HTMLElement>('[data-toast-viewport]');
     const place = (): void => {
       const notes = viewport();
       if (hold !== null && Date.now() > holdUntil) hold = null;

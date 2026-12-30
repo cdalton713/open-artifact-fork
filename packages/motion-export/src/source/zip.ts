@@ -44,7 +44,10 @@ async function readAssets(input: SourceZipInput, maxBytes: number): Promise<Sour
     const bytes = await input.readAsset(asset);
     if (bytes === null) throw new SourceExportError(words.assetUnreadable(asset.name), 'unreadable');
     total += bytes.byteLength;
-    if (total > assetLimit) throw new SourceExportError(words.sourceTooLarge(wholeMegabytes(assetLimit)), 'too_large');
+    if (total > assetLimit) {
+      const mb = wholeMegabytes(assetLimit);
+      throw new SourceExportError(words.sourceTooLarge(mb), 'too_large', { part: 'media', mb });
+    }
     const copy = sharedCopy(asset);
     assets.push({ name: asset.name, mime: asset.mime, bytes, ...(copy ? { preview: { at: copy.at, dur: copy.dur } } : {}) });
   }
@@ -81,7 +84,10 @@ export async function buildSourceZip(input: SourceZipInput): Promise<SourceZip> 
     { ...(input.date !== undefined ? { date: input.date } : {}), ...(input.onProgress !== undefined ? { onProgress: input.onProgress } : {}) },
   );
   if (isAborted(input.signal)) throw exportAbortError();
-  if (bytes.byteLength > maxBytes) throw new SourceExportError(words.sourceTooLarge(wholeMegabytes(maxBytes)), 'too_large');
+  if (bytes.byteLength > maxBytes) {
+    const mb = wholeMegabytes(maxBytes);
+    throw new SourceExportError(words.fileTooLarge(mb), 'too_large', { part: 'file', mb });
+  }
   return {
     blob: new Blob([bytes.slice()], { type: 'application/zip' }),
     filename: exportFilename(input.title, 'zip'),

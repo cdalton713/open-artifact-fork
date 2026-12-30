@@ -1,7 +1,10 @@
 import { drawnValue, isArtWords, pictured, styleOf } from '../layers/parts.ts';
+import { peersInLine, visibleLines } from '../layers/turns.ts';
+import { printOf } from './seat.ts';
+import { measureLine } from './wrap.ts';
 import { middleOf } from './place.ts';
 import type { Entry, Verdict } from './entry.ts';
-import { CORNERS, KEYS, propsOf, same, seenLook, trial } from './look.ts';
+import { CORNERS, KEYS, hues, propsOf, same, seenLook, trial } from './look.ts';
 import type { Key, Seen, Value } from './look.ts';
 import { STACK_NAMES } from '../fonts.ts';
 import { withNamedStack } from './named-stack.ts';
@@ -203,6 +206,10 @@ function handed(stage: HTMLElement, el: Element, key: Key, v: Value, texts: read
  * at the entry's own moment; at others an element that is not displayed is passed over.
  */
 export function judge(stage: HTMLElement, el: Element, e: Entry, so: Verdict | null, must: boolean): Verdict | null {
+  const group = e.each ? peersInLine(el, e.cls) : [];
+  const drawn = visibleLines(group, stage);
+  const guessed = !!e.each && (!e.print || printOf(stage, el, {}) !== e.print);
+  el = drawn[0]?.el ?? el;
   const cs = getComputedStyle(el);
   if (!must && cs.display === 'none') return so;
   const now = seenLook(cs, el);
@@ -239,15 +246,44 @@ export function judge(stage: HTMLElement, el: Element, e: Entry, so: Verdict | n
     return same(key, b.values[key], v) || handed(stage, el, key, v, ownRules(), true);
   };
   const verdict: Verdict = so ?? { round: now.round, art: isArtWords(el), own: {}, holds: {}, free: { move: now.values.move, tall: now.values.tall }, mid: middleOf(el) };
+  if (!verdict.fit && (e.pairs.wide || e.each) && now.values.wide && el instanceof HTMLElement) {
+    const fit = measureLine(el);
+    if (fit) verdict.fit = fit;
+  }
   if (now.values.move === null) verdict.free.move = null;
   if (now.values.tall === null) verdict.free.tall = null;
+  if (e.each) {
+    const overlap = guessed && drawn.filter(({ opacity }) => opacity > 0.5).length > 1;
+    const samples = (verdict.samples ??= new Map());
+    for (const line of drawn.length ? drawn : [{ el, css: cs }]) {
+      const values = line.el === el ? now.values : seenLook(line.css, line.el).values;
+      if (named && line.el !== el) withNamedStack(line.el, values);
+      const raw = hues(line.css, line.el);
+      const index = group.indexOf(line.el);
+      const before = samples.get(index);
+      if (!before) samples.set(index, { values, raw });
+      for (const key of KEYS) {
+        if (!e.pairs[key]) continue;
+        const was = before?.values[key];
+        const stable = was == null ? !before || (values[key] === was && before.raw[key] === raw[key]) : same(key, values[key], was);
+        if (overlap || !stable) verdict.holds[key] = false;
+      }
+    }
+    if (so) return verdict;
+  }
   for (const key of KEYS) {
     const pair = e.pairs[key];
     if (!pair || verdict.holds[key] === false) continue;
     const value = now.values[key];
-    if (!so) verdict.own[key] = !same(key, value, pair.was) && value !== null && shared(key, value) ? value : pair.was;
+    if (!so) verdict.own[key] = !same(key, value, pair.was) && value !== null && key !== 'wide' && shared(key, value) ? value : pair.was;
     // A stretch would change a face or a body in a photo or a video: it never holds there.
-    verdict.holds[key] = same(key, value, verdict.own[key] ?? pair.was) && !(key === 'tall' && pictured(el, new Map()));
+    const matches = same(key, value, verdict.own[key] ?? pair.was) || group.some((peer) => {
+      if (peer === el) return false;
+      const style = seenLook(getComputedStyle(peer), peer).values;
+      if (key === 'face') withNamedStack(peer, style);
+      return same(key, style[key], pair.was);
+    });
+    verdict.holds[key] = matches && !((key === 'tall' || key === 'wide') && pictured(el, new Map()));
   }
   return verdict;
 }

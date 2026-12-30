@@ -20,7 +20,7 @@ export function gainKey(score: PlayedScore, rate: number, preview = false): stri
       }
       const { dur, midi, vel, settings } = note.sound;
       const track = note.patch.kind === 'band' ? note.patch.track : note.patch.kind;
-      cues.push(JSON.stringify([note.cueId, track, dur, midi, vel, settings]));
+      cues.push(JSON.stringify([note.cueId, track, dur, midi, vel, settings, note.patch.kind === 'band' ? note.patch.effectMix : null]));
     }
     const key = JSON.stringify([rate, base.duration, base.master, base.band, fixed, cues.sort()]);
     return key.length <= MAX_KEY ? key : undefined;

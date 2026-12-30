@@ -55,7 +55,7 @@ function copyEntry(row: LayerRow, id: string, move: string): RetouchLayer | null
   const look = row.look;
   if (!takesEntries(row, look)) return null;
   const own = rowEntry(row, look);
-  const { hidden: _hidden, move: _move, lock: _lock, copy: _copy, says: _says, parts: _parts, ...kept } = own ?? ({} as Partial<RetouchLayer>);
+  const { hidden: _hidden, move: _move, lock: _lock, each: _each, copy: _copy, says: _says, parts: _parts, ...kept } = own ?? ({} as Partial<RetouchLayer>);
   return {
     ...kept,
     id,

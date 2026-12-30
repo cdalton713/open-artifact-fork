@@ -1,6 +1,10 @@
 import {
   BAND_EFFECTS,
+  bandInstrument,
   FX_NAMES,
+  MAX_FILE_CUES,
+  MAX_SOUND_LENGTH,
+  recordedEffectName,
   assignEffects,
   parseSoundCue,
   playSeconds,
@@ -10,11 +14,13 @@ import {
   type LaidBand,
   type LaidRecord,
   type ScoreData,
+  type ScoreEvent,
   type SoundCue,
   type SoundEdit,
 } from '@openartifactsai/motion-core';
 import type { PlayedScore, PlayedScoreEvent } from '../protocol.ts';
-import type { NaturalPart } from './recut.ts';
+import { hash } from './fx/numbers.ts';
+import { playedScore, type NaturalPart, type SceneClock } from './recut.ts';
 
 const gesture = /^(?:stop|filter)$/i;
 
@@ -41,6 +47,25 @@ export function scoreCues(score: ScoreData, parts: readonly NaturalPart[]): Scor
   return { ...score, events };
 }
 
+// Resolve the clip before cutting. The original cue identifies the edit even if its first frame disappears.
+function sourceEffect(event: ScoreEvent, edit: SoundEdit | undefined, lengths: ReadonlyMap<string, number>): ScoreEvent {
+  if (event.kind !== 'fx') return event;
+  const patch = edit?.as ?? event.patch;
+  const source = { ...event, patch };
+  if (edit?.as) {
+    if (BAND_EFFECTS.some((name) => name === patch) && !FX_NAMES.some((name) => name === patch)) source.track = 'fx';
+    else delete source.track;
+    if (edit.sound.startsWith('@') && !patch.startsWith('@')) source.vel *= 64 / 127;
+  }
+  const file = recordedEffectName(patch);
+  const length = file && !source.track ? lengths.get(file) : undefined;
+  if (length && length > 0) {
+    const atPitch = Math.max(0.25, length / semitoneRate(edit?.pitch));
+    source.dur = Math.min(atPitch, source.params?.fileLength ?? Infinity);
+  }
+  return source;
+}
+
 function adjust(event: PlayedScoreEvent, changes: Map<string, SoundEdit>, end: number): PlayedScoreEvent {
   const edit = event.cue ? changes.get(soundCueId(event.cue)) : undefined;
   if (!edit) return event;
@@ -52,12 +77,6 @@ function adjust(event: PlayedScoreEvent, changes: Map<string, SoundEdit>, end: n
   if (edit.pitch !== undefined) next.shift = edit.pitch;
   if (edit.off) next.off = true;
   if (start !== event.t) next.by = start - event.t;
-  if (edit.as) {
-    next.patch = edit.as;
-    // A recorded file, a short standalone patch or an instrument from the band.
-    if (BAND_EFFECTS.some((name) => name === edit.as) && !FX_NAMES.some((name) => name === edit.as)) next.track = 'fx';
-    else delete next.track;
-  }
   return next;
 }
 
@@ -74,10 +93,12 @@ function clipEvent(event: PlayedScoreEvent, band: LaidBand): PlayedScoreEvent | 
   const dur = Math.min(hit + event.dur, to) - start;
   if (dur <= 1e-6) return null;
   const delta = start - hit;
-  if (delta > 1e-6 && !gesture.test(event.patch) && (event.kind === 'drum' || dur < 0.05 || (event.kind === 'fx' && event.dur < 1))) return null;
+  const file = event.kind === 'fx' && !event.track && event.patch.startsWith('@');
+  if (!file && delta > 1e-6 && !gesture.test(event.patch) && (event.kind === 'drum' || dur < 0.05 || (event.kind === 'fx' && event.dur < 1))) return null;
   return {
     ...event,
     t: playSeconds(start + offset),
+    ...(file ? { params: { ...event.params, fileOffset: (event.params?.fileOffset ?? 0) + delta, fileLength: dur } } : {}),
     dur,
     ...(event.cue && delta > 0 ? { by: (event.by ?? 0) + delta } : {}),
     ...(event.cue && dur < event.dur - 1e-6 ? { whole: event.dur } : {}),
@@ -121,28 +142,23 @@ function filterSection(events: PlayedScoreEvent[], band: LaidBand): PlayedScoreE
 }
 
 export function shapeScore(
-  score: PlayedScore,
+  score: ScoreData,
   record: LaidRecord | null,
-  duration: number,
-  fileDurations?: ReadonlyMap<string, number>,
+  clock: SceneClock,
+  fileDurations: ReadonlyMap<string, number> = new Map(),
 ): PlayedScore {
-  if (record === null) return score;
+  if (record === null && !score.events.some((e) => e.patch.startsWith('@'))) return playedScore(score, clock);
   const changes = assignEffects(
     score.events.flatMap((e) => (e.cue ? [e.cue] : [])),
-    record.fx ?? [],
+    record?.fx ?? [],
   );
-  const placed = score.events
-    .map((e) => {
-      const next = adjust(e, changes, duration);
-      const seconds = next.patch.startsWith('@') ? fileDurations?.get(next.patch.slice(1) + '.sound.mp4') : undefined;
-      if (!seconds) return next;
-      return { ...next, dur: Math.max(0, Math.min(duration - next.t, seconds / semitoneRate(next.shift))) };
-    })
-    .sort((a, b) => a.t - b.t);
+  const sources = score.events.map((e) => sourceEffect(e, e.cue && changes.get(soundCueId(e.cue)), fileDurations));
+  const heard = playedScore({ ...score, events: sources }, clock);
+  const placed = heard.events.map((e) => adjust(e, changes, clock.duration)).sort((a, b) => a.t - b.t);
   const events: PlayedScoreEvent[] = [];
   const sweeps = new Map<string, { events: PlayedScoreEvent[]; band: LaidBand }>();
   for (const e of placed) {
-    const band = e.kind === 'fx' ? record.effects : record.music;
+    const band = e.kind === 'fx' ? record?.effects : record?.music;
     if (!band || (!band.from && !band.to && !band.at)) {
       events.push(e);
       continue;
@@ -157,27 +173,80 @@ export function shapeScore(
     if (kept) events.push(kept);
   }
   for (const sweep of sweeps.values()) events.push(...filterSection(sweep.events, sweep.band));
-  return { ...score, events: events.sort((a, b) => a.t - b.t) };
+  return { ...heard, events: events.sort((a, b) => a.t - b.t) };
 }
 
 /** File sounds use the same decoder as uploaded clips. Generated sounds use the synth. */
-export function scoreFiles(score: PlayedScore | null, assets: ReadonlySet<string>, duration: number): ClipSoundUse[] {
+export function scoreFiles(
+  score: PlayedScore | null,
+  assets: ReadonlySet<string>,
+  duration: number,
+  warn?: (message: string) => void,
+): ClipSoundUse[] {
+  if (!score) return [];
+  const missing = new Set<string>();
   const uses: ClipSoundUse[] = [];
-  for (const e of score?.events ?? []) {
-    if (e.kind !== 'fx' || !e.patch.startsWith('@') || e.off || e.t >= duration) continue;
-    const name = e.patch.slice(1) + '.sound.mp4';
-    const level = (e.level ?? 1) * (score?.mix?.effects ?? 1);
-    if (!assets.has(name) || level <= 0) continue;
-    uses.push({
-      name,
-      level,
-      at: e.t,
-      second: 0,
-      loop: false,
-      rate: semitoneRate(e.shift),
-      pitch: e.shift ?? 0,
-      dur: Math.min(duration - e.t, e.dur),
-    });
+  const gain = score.mix?.effects ?? 1;
+  for (const e of score.events) {
+    if (e.kind !== 'fx' || !e.patch.startsWith('@')) continue;
+    const name = recordedEffectName(e.patch);
+    if (e.track || !name || !assets.has(name)) {
+      if (missing.size < 20) missing.add(e.patch.slice(0, 32));
+      continue;
+    }
+    if (e.off || uses.length === MAX_FILE_CUES) continue;
+    const level = fileLevel(e, gain);
+    const start = Math.max(0, e.t);
+    const dur = Math.min(duration - start, e.dur - (start - e.t));
+    if (level <= 0 || dur < 0.02) continue;
+    const pitch = e.shift ?? 0;
+    const rate = semitoneRate(pitch);
+    const offset = Math.min(2 * MAX_SOUND_LENGTH, Math.max(0, e.params?.fileOffset ?? 0));
+    uses.push({ name, fromScore: true, level, pitch, rate, loop: false, at: playSeconds(start), second: (offset + (start - e.t)) * rate, dur });
   }
+  if (uses.length === MAX_FILE_CUES) warn?.(`Up to ${MAX_FILE_CUES} file effects can play. Later cues are silent.`);
+  if (missing.size) warn?.(`The score cannot play ${[...missing].join(', ')}. Add <slug>.sound.mp4 and play it with S.fx('@<slug>', t) outside a scene track.`);
   return uses;
+}
+
+function fileLevel(event: PlayedScoreEvent, gain: number): number {
+  const level = event.level ?? 1;
+  const volume = level >= 0 && level <= 1 ? level : 1;
+  const replaced = event.cue && !event.cue.sound.startsWith('@');
+  return Math.min(1, gain * volume * (replaced ? 1 : event.vel / 127));
+}
+
+/** Keep alternating sounds tied to the order they were written in even after a move. */
+export function mixEffects(score: PlayedScore): PlayedScore {
+  const takes = new Map<PlayedScoreEvent, number>();
+  const counts = new Map<string, number>();
+  let strongBeat = false;
+  const onset = (e: PlayedScoreEvent): number => e.t - (e.by ?? 0);
+  for (const e of score.events.filter((v) => v.track).sort((a, b) => onset(a) - onset(b))) {
+    if (e.track === 'drums' && ['punch', 'smack'].includes(bandInstrument('drums', e.patch)?.name ?? '')) strongBeat = true;
+    if (e.track !== 'fx') continue;
+    const key = e.cue?.sound ?? e.patch;
+    const number = counts.get(key) ?? 0;
+    takes.set(e, number);
+    counts.set(key, number + 1);
+  }
+  const events = score.events.map((e): PlayedScoreEvent => {
+    const patch = e.track && bandInstrument(e.track, e.patch);
+    if (patch?.sort !== 'effect') return e;
+    let accent = false;
+    switch (patch.name) {
+      case 'impact':
+        accent = strongBeat;
+        break;
+      case 'thump':
+        accent = e.vel < 42;
+        break;
+      case 'bird':
+      case 'thunder':
+        accent = (takes.get(e) ?? 0) % 2 === Math.round(hash(e.params?.deal ?? 0));
+        break;
+    }
+    return { ...e, effectMix: accent ? 'accent' : 'studio' };
+  });
+  return { ...score, events };
 }

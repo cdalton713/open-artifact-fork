@@ -6,6 +6,11 @@ import { commentHere, commenting, filmComments, placing, setCommentMode, toggleR
 import { keptFromTools } from './marking.ts';
 import * as words from './words.ts';
 
+function penOwnsSelect(): boolean {
+  const active = filmComments.annotate?.store.getState();
+  return active?.tool === 'pen' && !active.gesture;
+}
+
 export const COMMENT_SHORTCUTS: readonly Shortcut[] = [
   {
     id: 'comments.mode',
@@ -13,6 +18,13 @@ export const COMMENT_SHORTCUTS: readonly Shortcut[] = [
     label: words.TOGGLE_COMMENT_MODE,
     when: () => useComments.getState().available && filmComments.canComment() && useComments.getState().draft === null,
     run: () => setCommentMode(!commenting(), true),
+  },
+  {
+    id: 'comments.select',
+    keys: [{ key: 'v' }],
+    label: words.LEAVE_COMMENT_MODE,
+    when: () => commenting() && useComments.getState().draft === null && !penOwnsSelect(),
+    run: () => setCommentMode(false),
   },
   { id: 'comments.leave', keys: [{ key: 'Escape' }], label: words.LEAVE_COMMENT_MODE, when: placing, run: () => setCommentMode(false) },
   { id: 'comments.mark', keys: [{ key: 'r' }, { key: 'Enter', shift: true }], label: words.MARK_STRETCH, when: placing, run: toggleRangeMark },
@@ -35,6 +47,7 @@ function toolKey(event: KeyboardEvent): void {
   if (!tools || event.defaultPrevented || !useComments.getState().on || isComposingKey(event)) return;
   const target = event.composedPath()[0] ?? event.target;
   if (isTextField(target) || (target instanceof Element && target.closest('[role="dialog"],[role="menu"],[role="alertdialog"]'))) return;
+  if (event.key.toLowerCase() === 'v' && !penOwnsSelect() && useComments.getState().draft === null) return;
   const apple = isApplePlatform();
   const meta = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (!meta && !event.altKey && keptFromTools(event.key, target instanceof Element && target.matches('[data-comment-surface]:focus-visible'))) return;

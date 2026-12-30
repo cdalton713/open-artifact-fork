@@ -4,9 +4,8 @@
  */
 
 import { useEffect, useState } from 'react';
-import { TIMELINE_SETTINGS } from '@openartifactsai/motion-core';
 import { create } from 'zustand';
-import { useStripForm } from './strip-fit.ts';
+import { hasThumbnailCards, useStripForm } from './strip-fit.ts';
 
 const STORAGE_KEY = 'open-artifacts.motion.strip-height';
 /** The pictures' height when the person has not chosen one. */
@@ -96,7 +95,7 @@ export function useWindowHeight(): number {
 /** The low strip: small cards, or a player too short for the full strip. */
 export function useLowStrip(): boolean {
   const form = useStripForm((s) => s.form);
-  return TIMELINE_SETTINGS.cards === 'beside' || form === 'low';
+  return !hasThumbnailCards() || form === 'low';
 }
 
 /** The pictures' height on the cards in film mode, as the handle sets it and the window allows. */
@@ -108,7 +107,7 @@ export function useShownStripHeight(): number {
 /** How much taller than its default the person made the strip. */
 export function useStripGrowth(): number {
   const growth = useShownStripHeight() - stripDefault(useLowStrip());
-  return TIMELINE_SETTINGS.cards === 'beside' ? 0 : Math.max(0, growth);
+  return hasThumbnailCards() ? Math.max(0, growth) : 0;
 }
 
 /**

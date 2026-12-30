@@ -8,6 +8,7 @@ import type { DocumentValue } from '@openartifactsai/live-store';
 import { toast } from '@openartifactsai/ui';
 import {
   FILM_SCRIPT_PATH,
+  LAID_MODULE,
   SCENES_MODULE,
   assetDocumentPath,
   filmFrame,
@@ -18,6 +19,7 @@ import {
   removeRecordingScene,
   restoreRecordingBlock,
   restoreRecordingScene,
+  restoredSceneSound,
   sceneModuleName,
   setRecordingFace,
   setRecordingFaceShape,
@@ -45,7 +47,9 @@ function takeOut(sceneId: string): { changes: Map<string, DocumentValue | null>;
   const documents = filmSource.documents();
   const result = removeRecordingScene(videoSceneFilm(documents), sceneId);
   if (result === null) return null;
-  const changes = moduleDocuments(new Map([[SCENES_MODULE, result.scenes], [sceneModuleName(sceneId), null]]), documents);
+  const texts = new Map<string, string | null>([[SCENES_MODULE, result.scenes], [sceneModuleName(sceneId), null]]);
+  if (result.removed.detached) texts.set(LAID_MODULE, result.removed.detached.after);
+  const changes = moduleDocuments(texts, documents);
   if (result.removed.only) changes.set(FILM_SCRIPT_PATH, null);
   for (const name of result.removed.files) changes.set(assetDocumentPath(name), null);
   return { changes, removed: result.removed };
@@ -63,7 +67,10 @@ function putBack(removed: RemovedRecording, before: ReadonlyMap<string, Document
   else {
     const scenes = restoreRecordingScene(film, removed);
     if (scenes === null) return { said: words.NO_ROOM_TO_RESTORE, keep: true };
-    for (const [path, value] of moduleDocuments(new Map([[SCENES_MODULE, scenes], [sceneModuleName(removed.sceneId), removed.module]]), documents)) changes.set(path, value);
+    const texts = new Map<string, string | null>([[SCENES_MODULE, scenes], [sceneModuleName(removed.sceneId), removed.module]]);
+    const sound = restoredSceneSound(film.modules, removed.detached);
+    if (sound !== undefined) texts.set(LAID_MODULE, sound);
+    for (const [path, value] of moduleDocuments(texts, documents)) changes.set(path, value);
     for (const name of removed.files) {
       const path = assetDocumentPath(name);
       if (!documents.has(path)) changes.set(path, before.get(path) ?? null);

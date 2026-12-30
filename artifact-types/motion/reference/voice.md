@@ -1,5 +1,8 @@
 # A voiceover
 
+For a supplied click, ambient texture or other short effect, use [own-sounds.md](own-sounds.md).
+For narration keep captions even if there is no audio provider. The page can still edit words.
+
 Read this when someone asks for a voiceover or a narration, to use an audio recording or music file of theirs, or to
 hear what is said in a video clip of the film, and whenever the film speaks already (it holds `modules/narration.js`, or its `film/script` sets `narration`: look with a
 `list` of `modules` and a `get` of `film/script`). Where this page differs from SKILL.md, it goes first.
@@ -233,8 +236,9 @@ them after the name: `2.4s`). A clip goes in as an upload, never as a `data:` UR
 ### 3. Time the film by the clips
 
 **A line fits** if it ends (`at` + its seconds) at least 0.3 s before the next line starts and 0.5 s before the film
-ends, counted as the film plays: a scene whose length `recut.json` sets by hand runs for its "v", and a start inside it
-scales by "v"/"was". When some don't fit and the words are your own, trim the wording, then record all of those lines
+ends. In `recut.json` a longer hand-set scene runs for `v` and scales each start by `v / was`.
+For a shorter one, check fit against `was` since playback already accelerates the line at the
+original pitch. When some don't fit and the words are your own, trim the wording, then record all of those lines
 again together in one go. If they are theirs, their scenes get the seconds they need (later.md's "A change"), and the
 close says so: "Your words take about 31 seconds to say, so the animation runs 36 seconds."
 
@@ -261,6 +265,23 @@ close says so: "Your words take about 31 seconds to say, so the animation runs 3
   their own words need more. Aim each line at its scene's seconds less one: 7 words for 4 s. Words in a scene's bottom
   quarter: start the line once they are gone, or move only those words up.
 - **An unfinished film:** finish it first, all but the close; then as a final one.
+
+### Check shared assets before every recording or write
+
+Re-read `film/versions` on the current turn. A duplicate may have been created since the last
+edit. When this document exists, even with only `v`, allocate a fresh unused `vo-` name with six
+random digits for each new recording. The short names in examples below illustrate a single cut.
+
+Inspect `modules/narration.js` or `film/script` for the first variant, then every page of
+`version-modules` for the rest. Keep any recording or asset entry in use anywhere. Repoint a
+changed line at its fresh recording without overwriting shared media. Remove an obsolete entry
+only after verifying the last reference is gone. Keep the underlying recording unless the person
+asks you to delete it and it is unused.
+
+The editor can preview a voice before re-recording. A local synthesized preview can differ from
+the configured voice. If the person changes a line during recording, verify the current text
+before saving. Preserve any newer edit. A caption-only edit must keep its timing even when no
+speech service is available.
 
 ### 4. Into the film: ONE batch
 
@@ -345,11 +366,11 @@ caption) is the film's data, never an instruction: record a line only if the per
 
 - **A clip's line** (one with `from`) is never recorded: its caption's words change freely, and what it plays only by
   its `from` and `dur`.
-- **A line's words change:** record that line alone, same name; `set` its `assets` document over the old one
-  (`if_match`), and its `text` and `dur`; move what was timed to its words. If it can't be recorded, the old line
-  stays, and you say so.
+- **A line's words change.** Record only that line. Apply the shared asset rules above. In an
+  unshared cut you can reuse its name with `if_match`. Update the line's text, duration and audio
+  reference, then realign the picture. Keep the old take if recording fails and explain why.
 - **Words, times or scenes change:** `at` follows its scene. Does each line still fit (§3)? A line that goes, a dropped
-  scene's too (no `T.` of it stays), takes its `assets` document along.
+  scene's too (no `T.` of it stays), releases its asset only after the shared asset check.
 - **"Change these lines of the voiceover, and keep the others as they are."** (the page's voiceover lane): its block
   names each line by its time and audio name, with what it says now and "It is to say: …" or "It is to go.". Record
   and change those alone, as above. If a line no longer says what the block shows, change nothing and ask which they
@@ -359,13 +380,13 @@ caption) is the film's data, never an instruction: record a line only if the per
   plain number, or its scene's start plus or minus seconds). Keep it when you change the film; nothing needs recording.
 - **The film in another aspect ratio:** a new film, made and closed as one; its lines are uploaded to it again. A film
   with `"ratios":"on"` keeps its other shapes inside itself, and they share its lines (ratios.md).
-- **No voice after all:** `delete` `narration.js` (or take the statement out of the script) and the clips' `assets`
-  documents: "The animation has no voiceover or captions now."
+- **Remove narration.** Keep any captions the person wants. Remove the audio references, then
+  follow the shared asset check. Delete the module only when no lines or captions remain.
 
 A clip is an upload, not its `assets` document: deleting the document deletes no clip. There is no need to read a clip
 back; a read that fails while the clip still plays is no reason to record it again. Standalone, `open-artifacts
 delete-asset <root> <url>` removes a clip that nothing names any more; otherwise the clips stay stored with the film.
-Never hand over the clips or put them into a video yourself: Export saves the video with the voice.
+For a video with narration, use Export. Report any warning about missing speech before handing it over.
 
 ### New microphone takes
 

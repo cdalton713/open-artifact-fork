@@ -53,20 +53,21 @@ or four short ideas drawn from the conversation, work first (a launch, a team mo
 private, plus room to type their own. If they name their own app, shop, team or event, that is enough of a subject, even when you
 know little about it. Without the tool, ask for a subject in one plain line and end the turn.
 
-Several versions or takes of a film that exists ask nothing: its answers stand (`reference/versions.md`). A brand-new
+Several variants or takes of a film that exists ask nothing: its answers stand (`reference/versions.md`). A brand-new
 film wanted in several takes gets a single form, whose answer applies to all the takes.
 
 ## The form
 
 Keep the introduction short. If a page exists, run `open-artifacts asking <root>`. Use one form with at most
-five questions. Omit rows the brief already answers. Give priority to the source and attachment choices in
+eight questions, fewer on a smaller card. Ask for essential scenes as part of that form when applicable.
+Omit rows the brief already answers. Give priority to the source and attachment choices in
 `reference/their-work.md`. Usually the next question should be the one only this person can answer that most
 affects the cut. For instance, which shift will watch the training? Follow with **Style**, **Colors** and
 **Length** where needed. Drop a discretionary question or take care of the length yourself if space runs out.
 Where the view context says `"looks":"on"` and the look is still open, the Style row becomes "Want to see some looks
 first?": read [Looks first](looks-first.md).
 
-Use brief headers and two to four choices per row. Put your pick first (the option to let you decide for Style,
+Use brief headers and two to four choices per row by default. For scene choices see `their-work.md`. Put your pick first (the option to let you decide for Style,
 their own colors for Colors). Allow typed answers when possible. Leave built-in skip and custom options to the form. After
 Length comes at most one more question, as "One more question" below says. Where the
 tool shows a preview beside an option, a look's preview is its drawing and a palette's is a bar of its four colors

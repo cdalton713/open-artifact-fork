@@ -2,7 +2,7 @@
 
 import { partSceneId, type ClockPart, type SceneEntry } from '@openartifactsai/motion-core';
 import { partIndexAt } from '../layers/stretch.ts';
-import { plainWords } from './film-text.ts';
+import { alreadyDescribed, plainWords } from './film-text.ts';
 
 /** A voice as the choice reads it. */
 export interface VoiceLike {
@@ -40,6 +40,6 @@ export function sceneReached(parts: readonly ClockPart[], from: number, to: numb
 export function sceneWords(parts: readonly ClockPart[], scenes: readonly SceneEntry[] | null, index: number): string {
   const part = parts[index];
   const key = part === undefined ? null : partSceneId(part);
-  if (key === null) return '';
+  if (key === null || alreadyDescribed(parts, index)) return '';
   return plainWords(scenes?.find((scene) => scene.id === key)?.desc ?? '');
 }

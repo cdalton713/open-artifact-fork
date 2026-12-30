@@ -52,6 +52,8 @@ export const colorN = (n: number): string => uiText('Color {0}', n);
 export const SCALE = uiText('Scale');
 export const POSITION = uiText('Position');
 export const ROTATION = uiText('Rotation');
+export const LOCK_RATIO = uiText('Lock ratio');
+export const LINE_LABELS = { w: uiText('Resize from the left'), e: uiText('Resize from the right') };
 export const PROPORTIONS = uiText('Proportions');
 export const POINTS = uiText('Points');
 export const EDIT_POINTS = uiText('Edit points');
@@ -87,7 +89,7 @@ export const STRETCH_LABELS = {
 export const RADIUS = uiText('Radius');
 export const RESET = uiText('Reset');
 export const resetWhat = (what: string): string => uiText('Reset {0}', what.toLowerCase());
-export const IN_THIS_ANIMATION = uiText('In this animation');
+export const IN_THIS_ANIMATION = uiText('In this video');
 export const MIXED = uiText('Mixed');
 
 // Text styles
@@ -105,7 +107,7 @@ export const TEXT_COLOR = uiText('Text color');
 export const ALIGNMENT = uiText('Alignment');
 export const AUTO = uiText('Auto');
 export const ALIGN_LABELS = { left: uiText('Left'), center: uiText('Center'), right: uiText('Right'), justify: uiText('Justify') } as const;
-export const RESET_TEXT_STYLES = uiText('Reset these words to the animation\u2019s own styles');
+export const RESET_TEXT_STYLES = uiText('Reset these words to the video\u2019s own styles');
 export const NOTHING_TO_RESET = uiText('Nothing to reset');
 export const READING_STYLES = uiText('Reading the styles\u2026');
 export const COULD_NOT_READ_STYLES = uiText('Couldn\u2019t read these words\u2019 styles.');
@@ -121,8 +123,8 @@ export const COMMON_SIZES = uiText('Common sizes');
 export const SIZE_STYLE_NAMES = { small: uiText('Small'), body: uiText('Body'), large: uiText('Large'), extra: uiText('Extra large'), huge: uiText('Huge') } as const;
 export const CLOSE = uiText('Close');
 export const WEIGHT_FIXED = uiText('The weight of these words can\u2019t be changed here');
-export const ONE_WEIGHT = uiText('Only one weight of this font is available in this animation');
-export const NO_BOLD_WEIGHT = uiText('No bold weight of this font is available in this animation');
+export const ONE_WEIGHT = uiText('Only one weight of this font is available in this video');
+export const NO_BOLD_WEIGHT = uiText('No bold weight of this font is available in this video');
 export const ITALIC_FIXED = uiText('The italics of these words can\u2019t be changed here');
 export const alignedTo = (side: string): string => uiText('Alignment: {0}', side);
 export const italicName = (weight: string): string => uiText('{0} Italic', weight);
@@ -141,34 +143,48 @@ export const weightName = (weight: number): string => WEIGHT_NAMES[weight] ?? St
 
 // Problems writing by hand
 export const RECORD_FULL =
-  uiText('This animation holds as many changes made by hand as it can. To make room, reset one where it was made, or use \u201cReset all changes\u201d in Properties.');
-export const CHANGE_STALE = uiText('That change couldn\u2019t be saved because the animation changed meanwhile. Make it again.');
-export const CANNOT_WRITE = uiText('This animation can\u2019t be changed here.');
+  uiText('This video holds as many changes made by hand as it can. To make room, reset one where it was made, or use \u201cReset all changes\u201d in Properties.');
+export const lineFontLimit = (limit: number): string =>
+  uiText('This video already has as many fonts picked for single lines of text as it allows ({0}). To use this one, set every line in one of those fonts back to Original, or use \u201cReset all changes\u201d in Properties.', limit.toLocaleString());
+export const TEXT_FULL =
+  uiText('This video holds as many text style changes as it can. To make room, reset a text style where it was changed, or use \u201cReset all changes\u201d in Properties.');
+export const CHANGE_STALE = uiText('That change couldn\u2019t be saved because the video changed meanwhile. Make it again.');
+export const CANNOT_WRITE = uiText('This video can\u2019t be changed here.');
 export const ONLY_FINAL = uiText('Changes by hand apply to finished scenes only.');
 export const hiddenMayShow = (count: number): string =>
   count === 1
-    ? uiText('A layer that was hidden may be showing again, since the animation has changed. Hide it again if you want it hidden.')
-    : uiText('{0} layers that were hidden may be showing again, since the animation has changed. Hide them again if you want them hidden.', count);
+    ? uiText('A layer that was hidden may be showing again, since the video has changed. Hide it again if you want it hidden.')
+    : uiText('{0} layers that were hidden may be showing again, since the video has changed. Hide them again if you want them hidden.', count);
 
 export const appearanceChangesLapsed = (count: number): string =>
   count === 1
-    ? uiText('A change you made in Appearance may no longer be shown, since the animation has changed. Make it again if you still want it.')
-    : uiText('{0} changes you made in Appearance may no longer be shown, since the animation has changed. Make them again if you still want them.', count);
+    ? uiText('A change you made in Appearance may no longer be shown, since the video has changed. Make it again if you still want it.')
+    : uiText('{0} changes you made in Appearance may no longer be shown, since the video has changed. Make them again if you still want them.', count);
 
 export const textChangesLapsed = (count: number): string =>
   count === 1
-    ? uiText('A change you made to how some text looks may no longer be shown, since the animation has changed. Make it again if you still want it.')
-    : uiText('{0} changes you made to how text looks may no longer be shown, since the animation has changed. Make them again if you still want them.', count);
+    ? uiText('A change you made to how some text looks may no longer be shown, since the video has changed. Make it again if you still want it.')
+    : uiText('{0} changes you made to how text looks may no longer be shown, since the video has changed. Make them again if you still want them.', count);
 
-const LAPSED_WHAT: Readonly<Record<string, string>> = { fill: uiText('fill'), svgfill: uiText('fill'), ink: uiText('color'), size: uiText('scale'), radius: uiText('radius') };
+const LAPSED_WHAT: Readonly<Record<string, string>> = {
+  fill: uiText('fill'),
+  svgfill: uiText('fill'),
+  ink: uiText('color'),
+  size: uiText('scale'),
+  radius: uiText('radius'),
+  weight: uiText('weight'),
+  italic: uiText('italic style'),
+  px: uiText('font size'),
+  leading: uiText('line height'),
+  tracking: uiText('letter spacing'),
+  align: uiText('alignment'),
+  face: uiText('font'),
+};
 
-/**
- * One change by hand on `name` that the film no longer shows; without a name, on a layer or on some text. A change
- * with no word of its own is called a stroke.
- */
+/** Identify the displaced style even if the text no longer names the line. */
 export const changeLapsed = (key: string, name: string, layer: boolean): string =>
-  uiText('The {0} you set on {1} isn\u2019t shown any more, since the animation has changed there. Set it again if you still want it.',
-    LAPSED_WHAT[key] ?? uiText('stroke'), name !== '' ? `\u201c${name}\u201d` : layer ? uiText('a layer') : uiText('some text'));
+  uiText('The {0} you set on {1} isn\u2019t shown any more, since the video has changed there. Set it again if you still want it.',
+    LAPSED_WHAT[key] ?? uiText('border'), name !== '' ? `\u201c${name}\u201d` : layer ? uiText('a layer') : uiText('some text'));
 
 // Undo labels
 export const undoLabel = (what: string): string => uiText('Change {0}', what.toLowerCase());
@@ -196,7 +212,7 @@ export const PACE_LABELS = { slower: uiText('Slower'), faster: uiText('Faster') 
 /** The first item of a picker's menu: leave this as the animation has it. */
 export const NO_CHANGE = uiText('No change');
 export const ASK_THE_AGENT = uiText('Ask the agent');
-export const STILL_UPDATING = uiText('The animation is still updating. Try again in a moment.');
+export const STILL_UPDATING = uiText('The video is still updating. Try again in a moment.');
 export const WHAT_THE_AGENT_READS = uiText('What the agent will read');
 export const CLEAR_CHOICE = uiText('Clear');
 export const NOT_ON_PICTURE = uiText('This layer isn\u2019t on the picture now. Go to it so the agent can tell which one you mean.');

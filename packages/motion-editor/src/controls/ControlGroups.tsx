@@ -41,7 +41,7 @@ function Group({ board, scope, part, name, fields, section }: GroupProps): React
   const edited = board.tuning.some((row) => row.scene === scope && fields.some(({ id }) => id === row.id));
   const entire = scope === WHOLE_FILM;
   const reset = entire
-    ? uiText('Reset {0} for the whole animation', name)
+    ? uiText('Reset {0} for the whole video', name)
     : section === 'local'
       ? uiText('Reset this scene\u2019s controls')
       : uiText('Reset {0}', name.toLowerCase());
@@ -203,12 +203,12 @@ export function ControlGroups({ part, index }: { part: ClockPart; index: number 
           key={group ?? ''}
           scope={WHOLE_FILM}
           fields={common.filter((item) => item.group === group)}
-          name={group ?? (groups.size ? uiText('Other controls') : uiText('Whole animation'))}
+          name={group ?? (groups.size ? uiText('Other controls') : uiText('Whole video'))}
         />
       ))}
       {common.length && board.tuning.some((r) => r.scene === WHOLE_FILM) ? (
         <div className="px-3 py-2">
-          <ChromeButton onClick={() => resetFields(board, WHOLE_FILM, common)}>{uiText('Reset controls for the whole animation')}</ChromeButton>
+          <ChromeButton onClick={() => resetFields(board, WHOLE_FILM, common)}>{uiText('Reset controls for the whole video')}</ChromeButton>
         </div>
       ) : null}
     </>

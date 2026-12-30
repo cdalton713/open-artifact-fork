@@ -9,7 +9,8 @@ import { firstRaised, moveForBuilds, nextBehind, reachedStop, runStart, stopFor,
 import { onceEvery, toastFoot, TOAST_GAP_PX } from '../src/player/toast-place.ts';
 import { CUT_GRACE_S, cutAfter, cutBefore, cutTimes } from '../src/timeline/cuts.ts';
 import { hoverPlace, hoverStillTime, lengthSuffix, makingSceneIndex, nameRoom, NAME_MIN_PX, plateLeft, sceneCardLabel, sceneStatusText, showsSceneName } from '../src/timeline/scene-names.ts';
-import { stripFormFor, stripLeavesRoom, wantedForm } from '../src/timeline/strip-fit.ts';
+import { sliderText, touchDevice } from '../src/timeline/slider-words.ts';
+import { stripFormFor, stripLeavesRoom, wantedForm, rowsRoom } from '../src/timeline/strip-fit.ts';
 import { HEIGHT_PAGE_STEP, STRIP_MIN_PX, heightAfterClick, stripDefault } from '../src/timeline/strip-height.ts';
 import { boxNeedsReveal, edgeScrollStep, EDGE_ZONE_PX } from '../src/timeline/view.ts';
 import { HEIGHT_HANDLE_TIP, sceneName, scenesHigh } from '../src/timeline/words.ts';
@@ -56,6 +57,23 @@ describe('strip form', () => {
     assert.equal(stripLeavesRoom({ player: 600, strip, plain, rem, was: false }), false);
     assert.equal(stripLeavesRoom({ player: 600, strip: undefined, plain, rem, was: false }), true);
   });
+  it('budgets room for pins with strict four-rem and 90px cutoffs', () => {
+    const full = { top: 50, bar: 200, under: 280, extra: 15, pad: 65 };
+    const available = (pad: number, extra: number) => wantedForm({ player: 700, rem: 16, shown: 'full', known: { full: { ...full, pad, extra } } });
+    assert.equal(available(65, 15), 'full');
+    assert.equal(available(65, 16), 'plain');
+    assert.equal(available(64, 17), 'full');
+    assert.equal(rowsRoom({ player: 700, strip: full, plain: { top: 50, bar: 100 }, rem: 16, sound: 80 }), 30);
+  });
+
+  it('puts the slider note in the spoken value for touch devices', () => {
+    assert.equal(touchDevice({ userAgent: 'Macintosh', maxTouchPoints: 5 }), true);
+    assert.equal(touchDevice({ userAgent: 'X11; Linux', maxTouchPoints: 1 }), false);
+    assert.equal(touchDevice({ userAgent: 'Android', maxTouchPoints: 0 }), true);
+    assert.equal(sliderText(true, '3.1s', 'Part hidden'), '3.1s, Part hidden');
+    assert.equal(sliderText(false, '3.1s', 'Part hidden'), '3.1s');
+  });
+
   it('gives way to the plain timeline when the strip crowds the stage', () => {
     const known = { full: { top: 0, bar: 600 }, plain: { top: 0, bar: 100 } };
     assert.equal(wantedForm({ player: 700, rem, known, shown: 'full' }), 'plain');

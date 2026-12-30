@@ -14,6 +14,7 @@ import { UndoMenu } from './UndoMenu.tsx';
 import { useKeyFocus } from './key-focus.ts';
 import { SHEET_OPENS_AT, clearedSheetHeight, sheetHeight, useKeyboardCover, useNarrowWindow } from './sheet.ts';
 import { TWEAKS_PANEL } from '../tweaks/panel-id.ts';
+import { captureDrag } from '../objects/press.ts';
 import { CLOSE_PANEL, RESIZE_SHEET } from './words.ts';
 
 /** Width of the compact inspector side panel, in pixels. */
@@ -45,16 +46,7 @@ function SheetGrab({ height, onHeight }: { height: number; onHeight: (height: nu
     const from = event.clientY;
     const was = height;
     const target = event.currentTarget;
-    target.setPointerCapture(event.pointerId);
-    const move = (moved: PointerEvent): void => onHeight(was + from - moved.clientY);
-    const end = (): void => {
-      target.removeEventListener('pointermove', move);
-      target.removeEventListener('pointerup', end);
-      target.removeEventListener('pointercancel', end);
-    };
-    target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', end);
-    target.addEventListener('pointercancel', end);
+    captureDrag(target, event.nativeEvent, (moved) => onHeight(was + from - moved.clientY), () => {}, true);
   };
   return (
     <div

@@ -6,6 +6,7 @@ import { wakePainted } from './fx/painted.ts';
 import { forgetReading, scanLayers } from './layers/scan.ts';
 import { say } from './port.ts';
 import { afterSample, drawOwn, holdStage, onShow, releaseStage, renderAt, renderState, rendersSettle, setShown, syncClips, takeTurn, unretouched } from './render.ts';
+import { wrappedBoxes } from './retouch/wrap.ts';
 import { ask, lookOn } from './retouch/ask.ts';
 import { kinFor, lostIn, partsFor, setRecord, stageOf, underHideIn } from './retouch/retouch.ts';
 import { laidOut, whenLaidOut } from './stage.ts';
@@ -56,6 +57,7 @@ export function tryLook(record: RetouchedRecord | null): void {
     // A sample this draw began: the moment on show is drawn again after it, unless a live frame is on its way.
     const again = afterSample(sampled, onShow);
     if (again) quiet((await again).q);
+    if (record?.layers.some((entry) => entry.wide)) say({ type: 'wrapped', boxes: wrappedBoxes() });
   });
 }
 

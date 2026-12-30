@@ -17,6 +17,10 @@ describe('the text bar’s size and alignment keys', () => {
   });
 
   it('steps through the common sizes, and by a quarter past them', () => {
+    assert.equal(nextSizeStep(4.25, 1, 4, 600), 5);
+    assert.equal(nextSizeStep(4, 1, 4, 600), 5);
+    assert.equal(nextSizeStep(7, -1, 8, 600), 7);
+    assert.equal(nextSizeStep(72, 1, 4, 70), 72);
     assert.equal(nextSizeStep(30, 1, 4, 600), 32);
     assert.equal(nextSizeStep(30, -1, 4, 600), 28);
     assert.equal(nextSizeStep(200, 1, 4, 600), 250);

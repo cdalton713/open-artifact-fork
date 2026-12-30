@@ -1,3 +1,4 @@
+import { afterViewFocus } from './view-notices.ts';
 import { uiText } from '../i18n/labels.ts';
 import { announce, writeClipboard } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
@@ -19,7 +20,7 @@ import { storedFilmDocuments, writeStoredFilmDocuments } from '../host/live-film
 import { maybeSession } from '../host/session.ts';
 import { isRunning, useExport } from '../export/store.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
-import { pushUndo } from '../engine/undo.ts';
+import { offerUndo, pushUndo } from '../engine/undo.ts';
 import { pause } from '../engine/actions.ts';
 import { labelOf, moveBlocked } from './actions.ts';
 import { showView } from './lens.ts';
@@ -55,7 +56,7 @@ function apply(writes: Change, label: string, next?: FilmView, withUndo = false)
   const write = (target: Change, expected: Change, view?: FilmView) => {
     const now = storedFilmDocuments();
     if ([...expected].some(([key, value]) => JSON.stringify(now.get(key) ?? null) !== JSON.stringify(value))) {
-      tell(uiText('The versions have changed. Your edits are still here.'));
+      tell(uiText('The variants have changed. Your edits are still here.'));
       return false;
     }
     const leaving = useVersions.getState().view;
@@ -73,17 +74,17 @@ function apply(writes: Change, label: string, next?: FilmView, withUndo = false)
   };
   if (!write(writes, before, next)) return false;
   if (withUndo) {
-    const id = toast.add({
-      title: label,
-      actionProps: {
-        children: words.UNDO,
-        onClick: () => {
-          toast.close(id);
-          write(before, writes, next ? original : undefined);
-        },
-      },
+    offerUndo(label, words.UNDO, () => {
+      if (write(before, writes, next ? original : undefined) && next) {
+        const page = filmPages(readFilmVersions(storedFilmDocuments())).find((p) => p.versions.includes(original.version));
+        if (page?.name) afterViewFocus(() => announce(words.isBack(page.name)));
+      }
     });
-    announce(label);
+    if (next) {
+      const opened = filmPages(readFilmVersions(storedFilmDocuments())).find((p) => p.versions.includes(next.version));
+      if (opened?.name) afterViewFocus(() => announce(uiText('Page \u201c{0}\u201d', opened.name)));
+    }
+    afterViewFocus(() => announce(label));
   } else {
     if (!next) pushUndo({ label, undo: () => void write(before, writes), redo: () => void write(writes, before) });
     tell(label);

@@ -7,7 +7,8 @@
  * `useCameUp` says which try is on show.
  */
 
-import { FilmSoundPlayer, takeKey, type FilmSoundInput } from '@openartifactsai/motion-audio';
+import { FilmSoundPlayer, speechTimingNotes, spokenBuffer, type FilmSoundInput } from '@openartifactsai/motion-audio';
+import { recordingSettings } from '../host/recording-settings.ts';
 import {
   HAND_TITLES_MODULE,
   TUNED_MODULE,
@@ -53,12 +54,14 @@ export interface FilmEngineOptions {
 }
 
 export function clockFromMeta(meta: StageMeta, records: FilmRecords): ReturnType<typeof buildClock> {
+  const { sceneSpan } = recordingSettings();
   return buildClock(
     meta.parts.map((part) => ({
       key: part.key,
       name: part.own,
       dur: filmSeconds(part.nat),
       start: part.a0,
+      ...(sceneSpan ? { span: sceneSpan } : {}),
       ...(part.trim !== undefined ? { whole: filmSeconds(part.trim.was), trimFrom: filmSeconds(part.trim.from) } : {}),
       ...(part.split !== undefined ? { piece: { of: part.split.of, from: filmSeconds(part.split.from), was: filmSeconds(part.split.was) } } : {}),
     })),
@@ -137,6 +140,7 @@ export class FilmEngine {
       title: STAGE_TITLE,
       events: {
         ready: (message) => this.#ready(message),
+        restoring: () => this.playback.waitForStage(),
         presented: (seq) => this.playback.presented(seq),
         error: (phase, message, stack) => {
           const at = phase === 'render' ? this.playback.time : null;
@@ -392,9 +396,14 @@ export class FilmEngine {
     const token = this.#loadToken;
     const film = this.#film;
     let voicesReady = message.narration === null || message.narration.lines.length === 0 || message.narration.hush === 'all';
+    let checked: FilmSoundInput['narration'] = null;
     const give = (input: FilmSoundInput): void => {
       const narration = input.narration;
-      if (narration && !voicesReady) voicesReady = narration.plan.lines.every((line) => narration.takes.has(takeKey(line)));
+      if (narration && checked !== narration) {
+        checked = narration;
+        if (!voicesReady) voicesReady = narration.plan.lines.every((line) => spokenBuffer(narration, line) !== undefined);
+        for (const text of speechTimingNotes(narration, meta.duration)) addConsoleLine({ level: 'warn', text });
+      }
       this.sound.load(input);
       tell(this.#soundListeners, input);
     };

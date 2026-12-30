@@ -3,7 +3,9 @@
  * picked shows its frame, its corner handles and sides (a line or an arrow: its two ends) and its card.
  */
 
+import { captureDrag } from '../objects/press.ts';
 import { uiText } from '../i18n/labels.ts';
+import { useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement } from 'react';
 import { cn } from '@openartifactsai/ui';
 import {
@@ -30,7 +32,8 @@ import type { StageOverlayContext } from '../player/overlays.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
 import { useComments } from '../comments/comments.ts';
-import { CORNERS, EDGES, moveBox, resizeFrom, type Handle } from './model.ts';
+import { dragKeepsRatio } from '../layers/place.ts';
+import { CORNERS, EDGES, moveBox, resizeExact, resizeFrom, setShapeBox, shapeBox, shapeLocked, startBox, type Handle } from './model.ts';
 import { guidesOf, inPixels, snapHandle, snapPoint, snapRect } from '../snap/geometry.ts';
 import { hideGuides, pictureGuides, showGuides, snapOff } from '../snap/guides.ts';
 import { changeItem, changeLaid, laidEndNow, laidItem, laidName, laidNow, shownLaid, previewItem, previewLaid, selectLaid, useLaidParts, useLaidRecord, useLaidUi } from './state.ts';
@@ -71,18 +74,13 @@ function snappedMove(id: string, box: LaidBox, dx: number, dy: number, picture: 
   return next;
 }
 
-/**
- * How a resize keeps the box's shape: a photo or video keeps it unless Cmd or Ctrl is held (with a mouse or pen), a
- * shape only with Shift.
- */
-function keptShape(item: LaidItem, keys: Keys, touch: boolean): boolean | 'picture' {
-  if (item.kind === 'photo' || item.kind === 'video') return !touch && (keys.shiftKey || !(keys.metaKey || keys.ctrlKey)) ? 'picture' : keys.shiftKey;
-  return keys.shiftKey;
+function keptShape(locked: boolean, keys: Keys): boolean | 'picture' {
+  return dragKeepsRatio(locked, keys) && (locked ? 'picture' : true);
 }
 
 /** `box` resized from `handle`, the corner or side caught by lines ahead of it. */
 function snappedResize(id: string, box: LaidBox, handle: Handle, dx: number, dy: number, picture: Picture, keys: Keys, keep: boolean | 'picture'): LaidBox {
-  const plain = resizeFrom(box, handle, dx, dy, keep);
+  const plain = resizeFrom(box, handle, dx, dy, keep, keys.altKey);
   if (snapOff(keys)) {
     hideGuides();
     return plain;
@@ -90,7 +88,7 @@ function snappedResize(id: string, box: LaidBox, handle: Handle, dx: number, dy:
   const pull = { x: handle.includes('w') ? -1 : handle.includes('e') ? 1 : 0, y: handle.includes('n') ? -1 : handle.includes('s') ? 1 : 0 } as const;
   const guides = pictureGuides({ laid: id }, picture.width, picture.height, picture.film);
   const caught = snapHandle(inPixels(box, picture.width, picture.height), pull, dx * picture.width, dy * picture.height, guides, undefined, keep !== false);
-  const next = caught.hits.length === 0 ? plain : resizeFrom(box, handle, caught.dx / picture.width, caught.dy / picture.height, keep);
+  const next = caught.hits.length === 0 ? plain : resizeFrom(box, handle, caught.dx / picture.width, caught.dy / picture.height, keep, keys.altKey);
   showGuides(caught.hits, inPixels(next, picture.width, picture.height), picture.width, picture.height);
   return next;
 }
@@ -120,7 +118,6 @@ function track(
   event.preventDefault();
   event.stopPropagation();
   const target = event.currentTarget;
-  target.setPointerCapture(event.pointerId);
   const x0 = event.clientX;
   const y0 = event.clientY;
   let last = { dx: 0, dy: 0 };
@@ -138,24 +135,16 @@ function track(
     keys = { ...keys, altKey: e.altKey };
     if (moved) move(last.dx, last.dy, keys);
   };
-  const stop = (e: PointerEvent): void => {
+  const stop = (e: PointerEvent | null): void => {
     hideGuides();
-    target.removeEventListener('pointermove', onMove);
-    target.removeEventListener('pointerup', stop);
-    target.removeEventListener('pointercancel', cancel);
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('keyup', onKey, true);
-    if (e.type === 'pointerup') end(last.dx, last.dy, moved, { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey });
+    if (e === null) previewLaid(null);
+    else end(last.dx, last.dy, moved, keys);
   };
-  const cancel = (e: PointerEvent): void => {
-    stop(e);
-    previewLaid(null);
-  };
-  target.addEventListener('pointermove', onMove);
-  target.addEventListener('pointerup', stop);
-  target.addEventListener('pointercancel', cancel);
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKey, true);
+  captureDrag(target, event.nativeEvent, onMove, stop);
 }
 
 function targetOf(item: LaidItem, size: Picture) {
@@ -174,7 +163,10 @@ function SelectedFrame({ item, size }: { item: LaidItem; size: Picture }): React
   const name = nameOf(item);
   const stroke = item.kind === 'shape' && isStrokeShape(item.shape);
 
-  const onKey = (event: ReactKeyboardEvent): void => {
+  const aspect = size.width / size.height;
+  const locked = shapeLocked(item, aspect);
+  const steps = useRef<{ id: string; handle: Handle; exact: LaidBox } | null>(null);
+  const onKey = (event: ReactKeyboardEvent, handle?: Handle): void => {
     if (item.locked === true && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', uiText('Delete'), 'Backspace'].includes(event.key)) {
       event.preventDefault();
       refuseIfLocked(item);
@@ -185,6 +177,15 @@ function SelectedFrame({ item, size }: { item: LaidItem; size: Picture }): React
     const move = event.altKey || event.ctrlKey || event.metaKey ? undefined : moves[event.key];
     if (move !== undefined) {
       event.preventDefault();
+      event.stopPropagation();
+      if (handle) {
+        const held = steps.current;
+        const base = held && held.id === item.id && held.handle === handle && event.repeat ? held.exact : startBox(item, aspect);
+        const exact = resizeExact(base, handle, move[0], move[1], locked && 'picture');
+        steps.current = { id: item.id, handle, exact };
+        changeItem(item.id, words.RESIZE_LAID, (now) => setShapeBox(now, exact, aspect), words.resizedTo(exact.w, exact.h));
+        return;
+      }
       const next = moveBox(box, move[0], move[1]);
       changeItem(item.id, words.MOVE_LAID, (now) => ({ ...now, box: next }), words.movedTo(next.x, next.y));
       return;
@@ -232,12 +233,14 @@ function SelectedFrame({ item, size }: { item: LaidItem; size: Picture }): React
 
   const startResize = (event: ReactPointerEvent<HTMLElement>, handle: Handle): void => {
     let next = box;
-    const touch = event.pointerType === 'touch';
+    const initial = startBox(item, aspect);
+    const preserve = locked || (item.kind !== 'shape' && event.pointerType !== 'touch');
     track(
       event,
       size,
       (dx, dy, keys) => {
-        next = snappedResize(item.id, box, handle, dx, dy, size, keys, keptShape(item, keys, touch));
+        next = snappedResize(item.id, initial, handle, dx, dy, size, keys, keptShape(preserve, keys));
+        if (item.kind === 'shape') next = shapeBox(next);
         previewItem(item.id, (now) => ({ ...now, box: next }));
       },
       (_dx, _dy, moved) => {
@@ -286,7 +289,7 @@ function SelectedFrame({ item, size }: { item: LaidItem; size: Picture }): React
           item.locked === true ? 'cursor-default' : 'cursor-move',
         )}
         style={{ left, top, width, height, ...targetOf(item, size), pointerEvents: 'auto', touchAction: 'none' }}
-        onKeyDown={onKey}
+        onKeyDown={(event) => onKey(event)}
         onPointerDown={startMove}
       />
       {handle && curve && !item.locked && (
@@ -382,6 +385,7 @@ function SelectedFrame({ item, size }: { item: LaidItem; size: Picture }): React
                 touchAction: 'none',
               }}
               onPointerDown={(event) => startResize(event, corner)}
+              onKeyDown={(event) => onKey(event, corner)}
             />
           ))
         : ends.map((end, index) => (

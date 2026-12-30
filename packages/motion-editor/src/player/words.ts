@@ -1,20 +1,20 @@
 import { uiText } from '../i18n/labels.ts';
-export const NO_ANIMATION = uiText('No animation yet');
-export const PLAYS_HERE_YOURS = uiText('Your animation plays here when it\u2019s ready.');
+export const NO_ANIMATION = uiText('No video yet');
+export const PLAYS_HERE_YOURS = uiText('Your video plays here when it\u2019s ready.');
 export const PLAYS_HERE = uiText('It plays here when it\u2019s ready.');
-export const NOTHING_TO_PLAY = uiText('Nothing to play yet. Your animation will show up here.');
-export const LOADING = uiText('Loading the animation\u2026');
-export const STOPPED_WITH_ERROR = uiText('The animation stopped with an error');
+export const NOTHING_TO_PLAY = uiText('Nothing to play yet. Your video will show up here.');
+export const LOADING = uiText('Loading the video\u2026');
+export const STOPPED_WITH_ERROR = uiText('The video stopped with an error');
 export const IN_LOADING = uiText('It happened while loading the code.');
 export const IN_RENDERING = uiText('It happened while rendering a frame.');
-export const failedAt = (time: string): string => uiText('The animation\u2019s code failed at {0}:', time);
+export const failedAt = (time: string): string => uiText('The video\u2019s code failed at {0}:', time);
 export const askToFix = (agent: string): string => uiText('Ask {0} to fix it', agent);
-export const STOPPED_ASK = (agent: string): string => uiText('The animation has stopped with an error. Ask {0} to fix it.', agent);
+export const STOPPED_ASK = (agent: string): string => uiText('The video has stopped with an error. Ask {0} to fix it.', agent);
 export const COMING_UP = uiText('Coming up');
 export const NOT_MADE_YET = uiText('Not made yet');
 export const gettingStarted = (agent: string): string => uiText('{0} is getting started', agent);
-export const makingYourAnimation = (agent: string): string => uiText('{0} is making your animation', agent);
-export const makingIt = (agent: string): string => uiText('{0} is making your animation', agent);
+export const makingYourAnimation = (agent: string): string => uiText('{0} is making your video', agent);
+export const makingIt = (agent: string): string => uiText('{0} is making your video', agent);
 export const seemsStopped = (agent: string): string => uiText('{0} seems to have stopped', agent);
 export const LIVE_SYNC_UNAVAILABLE = uiText('Live sync is unavailable here. Reload to retry.');
 export const RELOAD = uiText('Reload');
@@ -40,6 +40,6 @@ export const SHAPE_NAMES: Readonly<Record<'wide' | 'vertical' | 'square' | 'port
   square: uiText('Square'),
   portrait: uiText('Portrait'),
 };
-export const ANIMATION_READY = uiText('The animation is ready');
-export const ANIMATION_UPDATED = uiText('Animation updated');
+export const ANIMATION_READY = uiText('The video is ready');
+export const ANIMATION_UPDATED = uiText('Video updated');
 export const DISMISS = uiText('Dismiss');

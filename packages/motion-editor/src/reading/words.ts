@@ -3,7 +3,7 @@ import { formatPlaybackTime } from '../transport/time-format.ts';
 
 export const READ_AS_TEXT = uiText('Read as text');
 export const DESCRIBE_SCENES_ALOUD = uiText('Describe scenes aloud');
-export const WHAT_IT_SHOWS = uiText('What this animation shows');
+export const WHAT_IT_SHOWS = uiText('What this video shows');
 export const ON_SCREEN = uiText('On screen');
 export const SPOKEN = uiText('Spoken');
 export const SOUND = uiText('Sound');
@@ -108,5 +108,5 @@ export const UNTITLED = uiText('Untitled');
 export const savedFile = (name: string): string => uiText('Saved {0}', name);
 export const SAVE_FAILED = uiText('The file wasn\u2019t saved. Try again.');
 export const SAVE_WHEN_DONE = uiText('The text can be saved once every scene is read.');
-export const NOTHING_TO_READ = uiText('No animation to read yet.');
-export const TEXT_NOT_SAVED_BUSY = uiText('The text wasn\u2019t saved, because the animation was still loading or a video of it was still being made. Try again.');
+export const NOTHING_TO_READ = uiText('No video to read yet.');
+export const TEXT_NOT_SAVED_BUSY = uiText('The text wasn\u2019t saved, because the video was still loading, exporting, or being sent. Try again.');

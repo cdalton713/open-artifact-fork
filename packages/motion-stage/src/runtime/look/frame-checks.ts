@@ -22,7 +22,7 @@ export interface LookOptions {
   toDraw: readonly number[];
 }
 
-const MOST = { overlaps: 4, edges: 3, stacks: 2, holes: 6 } as const;
+const MOST = { overlaps: 4, edges: 3, stacks: 2, holes: 6, captions: 3, layout: 5 } as const;
 type Kind = keyof typeof MOST;
 
 /** What one load has said, so that each fault is said once and each kind only a few times. */
@@ -63,7 +63,7 @@ const boxOf = (rect: DOMRect): Box => ({ x: rect.left, y: rect.top, w: rect.widt
 const where = (place: LookPlace): string => place.t.toFixed(2) + ' s' + (place.scene ? ', scene ' + place.scene : '');
 
 /** How strongly an element shows: the opacities from it up to the stage multiplied, 0 where any is hidden. */
-function visibility(stage: Element): (element: Element) => number {
+export function visibility(stage: Element): (element: Element) => number {
   const known = new Map<Element, number>();
   return (element) => {
     const kept = known.get(element);
@@ -90,7 +90,7 @@ function textNodes(stage: Element, most: number): Text[] {
 const tidy = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** The element a line of words belongs to: up from its text through inline elements laid in flow. */
-function lineOwner(element: Element, stage: Element): Element {
+export function lineOwner(element: Element, stage: Element): Element {
   let at = element;
   while (at.parentElement && at.parentElement !== stage) {
     const css = style(at);
@@ -340,7 +340,7 @@ const PROBE = 'data-look-probe';
 let probeStyle: HTMLStyleElement | null = null;
 
 /** Lets hit tests reach the film's elements, which the stage may leave to pointer events of their own. */
-function probing<T>(stage: HTMLElement, read: () => T): T {
+export function probing<T>(stage: HTMLElement, read: () => T): T {
   if (!probeStyle) {
     probeStyle = document.createElement('style');
     probeStyle.textContent = '[' + PROBE + '],[' + PROBE + '] *{pointer-events:auto!important}';
@@ -355,7 +355,7 @@ function probing<T>(stage: HTMLElement, read: () => T): T {
 }
 
 /** The element shows at the point: nothing solid lies over it there, but what it holds and `beside`. */
-function showsAt(element: Element, x: number, y: number, beside: Element, frame: DOMRect): boolean {
+export function showsAt(element: Element, x: number, y: number, beside: Element, frame: DOMRect): boolean {
   const whole = 0.9 * frame.width * frame.height;
   for (const hit of document.elementsFromPoint(x, y)) {
     if (hit === element || element.contains(hit)) return true;

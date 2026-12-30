@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type DragEvent, type KeyboardEvent,
 import { CurrentStorage, KeepFiles, StorageChoice } from '../footage/Storage.tsx';
 import { ArrowUp, Film, ImageIcon, LoaderCircle, Pause, Play, Upload, X } from 'lucide-react';
 import { announce } from '@openartifactsai/editor-kit';
-import { Button, Dialog, ScrubNumberField, cn, minusIgnoredMessage } from '@openartifactsai/ui';
+import { Button, Dialog, ScrubNumberField, cn, minusIgnoredMessage, toast } from '@openartifactsai/ui';
 import { MIN_CLIP_SCENE_SECONDS, PHOTO_DESC_MAX, partTimedCaptions } from '@openartifactsai/motion-core';
 import { readCaptionFile } from '../captions/caption-file.ts';
 import { useWorking } from '../stores/working.ts';
@@ -10,6 +10,7 @@ import { addBatch, addPhoto, askFitAdded, editBatchFile, endBatchEdit, moveBatch
 import { addedSummary, isReady, rowAside, rowLine } from './batch-list.ts';
 import { ADD_PHOTOS, MEDIA_FILE_ACCEPT, PHOTO_FILE_ACCEPT, VIDEO_FILE_ACCEPT, addVideoPart, closeAddVideo, onRowBlock, rowsShown, setVideoCues, setVideoPart, setVideoSaid, useAddVideo } from './add-video.ts';
 import { edgeName, refusedNote, steppedNote, typedNote, type PartEdge, type PartNote, type PartSpan } from './part-note.ts';
+import { droppedMedia } from './drop-files.ts';
 import { sliderKey } from './slider-keys.ts';
 import * as words from './words.ts';
 import * as laidWords from '../laid/words.ts';
@@ -190,7 +191,7 @@ function PickView(): ReactElement {
     // Handled here, so the page's own guard against stray drops lets it through.
     event.preventDefault();
     setOver(false);
-    const files = [...event.dataTransfer.files];
+    const files = droppedMedia(event.dataTransfer, (title) => toast.add({ title, type: 'warning' }));
     if (files.length > 0) void pickFiles(files);
   };
   return (
@@ -377,7 +378,7 @@ function SaidArea({ off }: { off: boolean }): ReactElement | null {
   const cues = useAddVideo((s) => s.cues);
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  if (facts === null || !facts.hasSound) return null;
+  if (facts === null || !(facts.soundTrack ?? facts.hasSound)) return null;
   if (cues !== null) return <CaptionFileStatus />;
   return (
     <div ref={box} className="flex flex-col gap-1">

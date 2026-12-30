@@ -1,5 +1,29 @@
 # Sound: a score generated from the cut
 
+For supplied effects use [own-sounds.md](own-sounds.md) before writing cues. Preserve the
+person's existing `S.fx('@…')` calls through music changes.
+
+## Decide whether there should be drums
+
+Listen to the picture before choosing a groove. Bold, dense and high-energy cuts usually want
+a pulse. Delicate illustrations and spacious layouts can stay drumless, even over narration or
+a playful explanation. In that case write a separate piece. Keep the key, voicing and speech
+balance rules below. Skip the band arrangement.
+
+Try a single repeating figure at about 0.5 with a low felt-piano root at about 0.2. Change the
+touch as scenes turn. Keep common tones through slow chord changes, bring in a sixth or ninth
+and return home. Leave space for speech. Avoid adding a lead or counterline.
+
+| Band draw | Figure for a quiet picture |
+| --- | --- |
+| 0, 4 | Roll the notes of a felt-piano chord and let them decay. |
+| 1, 5 | Trace the chord evenly on felt piano. |
+| 2, 6 | Pulse felt-piano chords gently. |
+| 3 | Strum an electric guitar slowly, below MIDI note 70. |
+| 7 | Pulse the guitar chords in that same range. |
+
+For a music variant keep this restraint and change both the chords and the figure.
+
 The score is data. `S` only records notes and effects against the same timeline the picture uses, the player synthesizes it
 in sync, and Export renders the same events into the file.
 

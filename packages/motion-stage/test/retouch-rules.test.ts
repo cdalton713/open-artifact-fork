@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseRetouchedRecord } from '@openartifactsai/motion-core';
+import { sampleLayers } from '../src/runtime/retouch/samples.ts';
 import { entriesOf, rulesText } from '../src/runtime/retouch/state.ts';
 
 const record = parseRetouchedRecord({
@@ -56,5 +57,59 @@ describe('inline words', () => {
     assert.match(rules, /fill:inherit/);
     assert.doesNotMatch(rules, /font-weight:inherit/);
     assert.match(rules, /code.*font-family:inherit/);
+  });
+});
+
+describe('resized text', () => {
+  it('applies a validated width to real lines and lets descendant words wrap', () => {
+    const layer = { id: 'outro:1/p', cls: 'note', kin: '1/3', each: 1 as const, at: 2 };
+    const entries = entriesOf({ layers: [{ ...layer, wide: { was: 'auto', v: '532 center' } }] });
+    assert.equal(entries[0]?.each, true);
+    const sheet = rulesText(entries);
+    assert.match(sheet, /;width:532px!important;/);
+    assert.match(sheet, /\*\{text-wrap:wrap!important/);
+    assert.match(sheet, /min-width:min-content!important/);
+    assert.equal(entriesOf({ layers: [{ ...layer, wide: { was: 'auto', v: '3 left; color:red' } }] }).length, 0);
+  });
+});
+
+describe('sampling edits to alternating text', () => {
+  it('protects a brief ink change between ordinary samples on the lines sharing an edit', () => {
+    const visited = [0, 0, 0];
+    const kept = [true, true, true];
+    const rowSeen = new Set<number>();
+    sampleLayers(0, 9, [0, 1, 2], (row) => row !== 1 && rowSeen.has(row), (time, rows) => {
+      for (const row of rows) {
+        visited[row] = visited[row]! + 1;
+        if (row !== 2 && time > 4) rowSeen.add(row);
+        const ink = Math.abs(time - 1.08) < 0.01 ? 'red' : 'blue';
+        if (ink !== 'blue') kept[row] = false;
+      }
+      return true;
+    });
+    assert.deepEqual(visited, [30, 10, 10]);
+    assert.deepEqual(kept, [false, true, true]);
+  });
+
+  it('stays in a short stretch and checks both edges even when another stretch supplied the edit', () => {
+    const frames: number[] = [];
+    sampleLayers(12, 12.05, [3], () => true, (time, rows) => {
+      assert.deepEqual(rows, [3]);
+      frames.push(time);
+      return true;
+    });
+    assert.equal(frames[0], 12);
+    assert.equal(frames[9], 12.05);
+    assert.deepEqual(frames.slice(10, 20), Array(10).fill(12));
+    assert.deepEqual(frames.slice(20), Array(10).fill(12.05));
+  });
+
+  it('ends an asynchronous render immediately and skips extra draws when no line has a verdict', () => {
+    let count = 0;
+    sampleLayers(0, 1, [0], () => false, () => ++count > 0);
+    assert.equal(count, 10);
+    count = 0;
+    sampleLayers(0, 1, [0], () => true, () => ++count < 12);
+    assert.equal(count, 12);
   });
 });

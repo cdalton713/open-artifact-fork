@@ -1,3 +1,4 @@
+import type { LineFit } from './wrap.ts';
 import type { Corner, Key, Value } from './look.ts';
 
 export interface Pair {
@@ -9,6 +10,8 @@ export interface Pair {
 /** What judging an entry's thing found: whether each of its pairs holds, and the film's own value each is held to. */
 export interface Verdict {
   round: Corner[];
+  fit?: LineFit;
+  samples?: Map<number, { values: Record<Key, Value | null>; raw: Partial<Record<Key, string>> }>;
   /** The thing is an svg text, whose ink is laid as its fill. */
   art: boolean;
   own: Partial<Record<Key, Value>>;
@@ -69,6 +72,7 @@ export interface Entry {
   parts: string[] | null;
   pairs: Partial<Record<Key, Pair>>;
   /** A duplicate made by hand: its pairs go on the duplicate alone. */
+  each?: boolean;
   copy: boolean;
   /** Words typed into the duplicate, by line key. */
   says: ReadonlyMap<string, string>;

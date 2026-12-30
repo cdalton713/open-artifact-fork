@@ -49,11 +49,12 @@ export function SaidSection({ sceneId, off }: { sceneId: string; off: boolean })
       (lines) => spliceClipCaptions(lines, span, text === '' ? [] : timeSaidLines(splitSaidText(text), span.from, span.to)),
       text === '' ? words.CAPTIONS_REMOVED : words.CAPTIONS_SAVED,
     );
-    if (result === 'done') setDraft(null);
+    if (result === 'done') {
+      handled();
+      setDraft(null);
+    }
   };
-  useKeepOnLeave(() => {
-    if (!off) keep();
-  });
+  const { handled, blur } = useKeepOnLeave(keep, off || waiting, draft !== null && cleanSaidText(draft) !== cleanSaidText(kept));
   if (scene === null || scene.take === true || sceneClip(sceneId, documents) === null) return null;
   return (
     <FoldSection fold="said" title={words.WHATS_SAID}>
@@ -73,7 +74,7 @@ export function SaidSection({ sceneId, off }: { sceneId: string; off: boolean })
           className="field-sizing-content max-h-32 min-h-12 w-full min-w-0 resize-none rounded-md border border-chrome-line bg-transparent px-2 py-1.5 text-xs text-chrome-fg outline-none placeholder:text-chrome-muted focus-visible:ring-2 focus-visible:ring-chrome-focus aria-disabled:opacity-40 aria-disabled:focus-visible:opacity-100"
           onFocus={() => pause()}
           onChange={(event) => setDraft(event.target.value)}
-          onBlur={keep}
+          onBlur={blur}
           onKeyDown={(event) => {
             if (isComposingKey(event.nativeEvent)) return;
             if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
@@ -82,6 +83,7 @@ export function SaidSection({ sceneId, off }: { sceneId: string; off: boolean })
             } else if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
+              handled();
               setDraft(null);
               document.querySelector<HTMLElement>('[data-video-tweaks] [data-fold="said"] [data-ui-section-head] > button')?.focus();
             }

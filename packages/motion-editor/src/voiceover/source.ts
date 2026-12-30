@@ -6,18 +6,23 @@
 
 import { voiceoverLines, type FilmSoundInput } from '@openartifactsai/motion-audio';
 import { useFilm } from '../stores/film.ts';
+import { timingLines } from '../recut/voice-fit.ts';
 import { hasNarrationCode } from './narration-code.ts';
 import { useVoiceover } from './store.ts';
 
 /** What the lines become after the sound player took `input`. */
 export function takeSoundInput(input: FilmSoundInput): void {
-  const { setLines, lines } = useVoiceover.getState();
+  const { setLines, lines, timing } = useVoiceover.getState();
   if (input.narration !== null) {
     const heard = voiceoverLines(input.narration, input.timeline);
-    setLines(heard.length > 0 ? heard : null, true);
+    const planned = input.narration.plan.lines.flatMap((line) => {
+      const at = input.timeline.toPlay(line.at);
+      return at === null ? [] : [{ at, dur: line.dur }];
+    });
+    setLines(heard.length > 0 ? heard : null, true, timingLines(planned, heard, input.hush));
     return;
   }
   const film = useFilm.getState().film;
   if (film === null || !hasNarrationCode(film)) setLines(null, false);
-  else setLines(lines, false);
+  else setLines(lines, false, timing);
 }

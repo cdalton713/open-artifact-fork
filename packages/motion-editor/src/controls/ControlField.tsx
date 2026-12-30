@@ -1,7 +1,9 @@
+import { MotionSlider, onTouchTrack } from './MotionSlider.tsx';
+import { previewSlider } from './useScenePlayback.ts';
 import { useMemo, useRef, type ReactElement } from 'react';
 import { Diamond, RotateCcw } from 'lucide-react';
 import { ToolButton } from '@openartifactsai/editor-kit/react';
-import { ScrubNumberField, Segmented, SelectInput, SliderInput, SwitchInput, Tooltip } from '@openartifactsai/ui';
+import { ScrubNumberField, Segmented, SelectInput, SwitchInput, Tooltip } from '@openartifactsai/ui';
 import {
   WHOLE_FILM,
   controlCurve,
@@ -91,7 +93,10 @@ export function ControlField({ board, scope, part, field }: RowProps): ReactElem
       data-animated={keys.length > 0 || undefined}
       className="flex flex-col gap-1"
       onFocus={pick}
-      onPointerDownCapture={pick}
+      onPointerDownCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest('[data-motion-slider]') && onTouchTrack(event.nativeEvent)) return;
+        pick();
+      }}
     >
       <div className="flex min-h-5 items-center gap-0.5 text-xs">
         <span className="mr-auto truncate" title={field.on}>
@@ -149,7 +154,8 @@ export function ControlField({ board, scope, part, field }: RowProps): ReactElem
         }}
       >
         {slider.max > slider.min ? (
-          <SliderInput
+          <MotionSlider
+            onGrab={previewSlider}
             value={slider.value}
             min={slider.min}
             max={slider.max}

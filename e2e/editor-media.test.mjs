@@ -532,8 +532,21 @@ kit.scene('talk', {
       { op: 'set', path: 'modules/narration.js', data: { kind: 'js', text: narration } },
       { op: 'set', path: 'film/script', data: { code: 'window.CUT = kit.scenes();' } },
     ] }, filmer);
-    const asset = () => JSON.parse(fs.readFileSync(path.join(root, 'db', 'assets', 'vo-1.json'), 'utf8'));
     const narrationText = () => JSON.parse(fs.readFileSync(path.join(root, 'db', 'modules', 'narration.js.json'), 'utf8')).text;
+    // A new recording gets its own name. Follow the line while its old clip is being removed.
+    const audioName = () => /\baudio:\s*['"](vo-[a-f0-9]+)['"]/.exec(narrationText())?.[1];
+    const assetPath = name => path.join(root, 'db', 'assets', name + '.json');
+    const asset = () => {
+      const name = audioName();
+      if (!name) return null;
+      try {
+        return JSON.parse(fs.readFileSync(assetPath(name), 'utf8'));
+      } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      }
+    };
+    assert.equal(asset()?.ref, first.ref);
 
     const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${id}`, { ready: 'true', ignore: [/favicon\.ico/] });
     await enableMotionTools(page, { voiceover: true });
@@ -551,11 +564,16 @@ kit.scene('talk', {
       assert.ok(await waitFilm(`${RERECORD} && !${RERECORD}.disabled`, 30000), 'Record this line, once the agent is done');
       await inFilm(`${RERECORD}.click()`);
       await allowAsk(page, 'speech');
-      const now = await until(() => (asset().ref !== first.ref ? asset().ref : null), 30000, 'the line’s new clip').catch(async error => {
+      const now = await until(() => {
+        const ref = asset()?.ref;
+        return ref && ref !== first.ref && !fs.existsSync(assetPath('vo-1')) ? ref : null;
+      }, 30000, 'the line to link its new clip and release the old one').catch(async error => {
         const seen = await inFilm(`[...document.querySelectorAll('[data-toast], [role=status], [role=alert], [aria-live]')].map(n => n.textContent.trim()).filter(Boolean).join(' | ')`);
         const assets = fs.readdirSync(path.join(root, 'db', 'assets'));
-        throw new Error(`no new clip: said ${JSON.stringify(seen)}; assets ${assets.join(', ')}; vo-1 ${JSON.stringify(asset())}; records ${provenanceRefs(root).length}; logs ${ctx.logs.slice(-6).join(' / ')}`, { cause: error });
+        throw new Error(`no new clip: said ${JSON.stringify(seen)}; assets ${assets.join(', ')}; ${audioName()} ${JSON.stringify(asset())}; records ${provenanceRefs(root).length}; logs ${ctx.logs.slice(-6).join(' / ')}`, { cause: error });
       });
+      assert.match(now, /^\/_blob\/[0-9a-f]{32}$/);
+      assert.equal(audioName(), 'vo-' + now.slice(-8));
       const record = provenanceIn(root, now);
       assert.deepEqual([record?.by, record?.maker, record?.name, record?.request?.voice], ['editor', 'source', 'fixture', 'v2'], JSON.stringify(record));
       assert.ok(JSON.stringify(record.request).includes('The furnace is lit at dawn.'), JSON.stringify(record.request));
@@ -570,11 +588,12 @@ kit.scene('talk', {
       await inFilm(`${RERECORD}.click()`);
       const sent = await until(() => ctx.daemon.inbox.all().find(m => m.artifactId === id && JSON.stringify(m).includes('The furnace is lit by six.')), 20000, 'the change for the agent').catch(async error => {
         const seen = await inFilm(`[...document.querySelectorAll('[data-toast], [role=status], [role=alert], [aria-live]')].map(n => n.textContent.trim()).filter(Boolean).join(' | ')`);
-        throw new Error(`no request: said ${JSON.stringify(seen)}; the film's inbox ${JSON.stringify(ctx.daemon.inbox.all().filter(m => m.artifactId === id)).slice(0, 1500)}; vo-1 ${JSON.stringify(asset())}`, { cause: error });
+        throw new Error(`no request: said ${JSON.stringify(seen)}; the film's inbox ${JSON.stringify(ctx.daemon.inbox.all().filter(m => m.artifactId === id)).slice(0, 1500)}; ${audioName()} ${JSON.stringify(asset())}`, { cause: error });
       });
       assert.match(JSON.stringify(sent), /Change the voiceover/);
       await sleep(1500);
-      assert.equal(asset().ref, now, 'nothing recorded');
+      assert.equal(asset()?.ref, now, 'nothing recorded');
+      assert.equal(audioName(), 'vo-' + now.slice(-8));
       assert.equal(await page.evaluate(`!!document.querySelector('[data-grant-media]')`), false, 'nothing asked');
       assert.deepEqual(ctx.asks.filter(a => a.artifactId === id).map(a => a.kind), ['speech'], 'asked once, for the source that recorded it');
     } finally {

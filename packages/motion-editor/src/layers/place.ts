@@ -4,8 +4,8 @@
  * `per` turns into film pixels.
  */
 
-import { MAX_RETOUCH_MOVE, TALL_BOUNDS, type RetouchProperty } from '@openartifactsai/motion-core';
-import type { LayerPlace, LayerPoint, LayerRow } from '@openartifactsai/motion-stage/protocol';
+import { MAX_RETOUCH_MOVE, TALL_BOUNDS, TEXT_ALIGNS, type RetouchProperty } from '@openartifactsai/motion-core';
+import type { LayerPlace, LayerPoint, LayerRow, LayerWrap } from '@openartifactsai/motion-stage/protocol';
 
 export interface FilmSize {
   width: number;
@@ -21,6 +21,7 @@ export interface Rect {
 
 /** What a person can set of where a layer stands. */
 export interface Stand {
+  wide?: number;
   by: LayerPoint;
   size: number;
   tall: number;
@@ -30,6 +31,8 @@ export interface Stand {
 /** A layer's place as the frame draws it, and which of its handles work. */
 export interface Placed extends Omit<LayerPlace, 'whole'> {
   box: Rect;
+  wrap?: LayerWrap & { whole: Rect };
+  wide?: number;
   moves: boolean;
   scales: boolean;
   stretches: boolean;
@@ -101,18 +104,38 @@ export function placedOf(row: LayerRow, film: FilmSize): Placed | null {
   const scales = look.size !== null;
   if (!moves && !scales) return null;
   const [x, y, w, h] = seen;
-  return {
+  const wrap = look.wrap;
+  let edges = whole;
+  let pivot = rest.pivot;
+  if (wrap) {
+    const unit = whole.w / wrap.own;
+    const [left, right] = wrap.inset;
+    edges = { ...whole, x: whole.x + unit * left, w: whole.w - unit * (left + right) };
+    if (look.each) pivot = { x: whole.x + wrap.side * whole.w, y: rest.pivot.y };
+  }
+  const placed: Placed = {
     ...rest,
-    box: rest.turn !== 0 ? whole : reachEdges({ x, y, w, h }, whole, film),
+    pivot,
+    box: rest.turn !== 0 ? whole : reachEdges({ x, y, w, h }, edges, film),
     moves,
     scales,
     stretches: (look.tall ?? null) !== null,
     turns: (look.turn ?? null) !== null,
   };
+  if (wrap) {
+    const change = (pivot.x - rest.pivot.x) / rest.per.x * ((look.size ?? rest.size) / rest.size);
+    placed.wrap = {
+      ...wrap, whole,
+      origin: wrap.origin + change / wrap.own,
+      inset: rest.turn ? [0, 0] : wrap.inset,
+    };
+    if (wrap.px !== undefined) placed.wide = wrap.px;
+  }
+  return placed;
 }
 
 /** What a property is now: being dragged, else set by hand, else null. */
-export type ReadValue = (property: 'move' | 'size' | 'tall' | 'turn') => string | number | null;
+export type ReadValue = (property: 'wide' | 'move' | 'size' | 'tall' | 'turn') => string | number | null;
 
 /** Where a row stands now, from what is dragged or set by hand, else as the film draws it. */
 export function standOf(row: LayerRow, placed: Placed, read: ReadValue): Stand {
@@ -121,7 +144,9 @@ export function standOf(row: LayerRow, placed: Placed, read: ReadValue): Stand {
     return typeof value === 'number' ? value : fallback;
   };
   const move = read('move');
+  const width = placed.wrap ? read('wide') : null;
   return {
+    ...(typeof width === 'string' && width.includes(' ') && { wide: parseInt(width, 10) }),
     by: placed.moves ? readMove(typeof move === 'string' ? move : '0 0') : placed.by,
     size: placed.scales ? num('size', row.look?.size ?? placed.size) : placed.size,
     tall: placed.stretches ? num('tall', 1) : placed.tall,
@@ -143,14 +168,47 @@ export function carried(placed: Placed, stand: Stand, point: LayerPoint): LayerP
   return { x: along('x'), y: along('y') };
 }
 
+// Change the frame before applying the hand scale. The pivot travels with the text's CSS transform origin.
+function lineAt(placed: Placed, { wide }: Stand): Placed {
+  const wrap = placed.wrap;
+  if (!wrap || wide === undefined || wide === placed.wide) return placed;
+  const { whole, own, inset } = wrap;
+  const unit = whole.w / own;
+  const x = placed.pivot.x + (wide - own) * (wrap.origin - wrap.side) * placed.per.x;
+  const left = x + (whole.x - placed.pivot.x) * (wide / own);
+  return {
+    ...placed,
+    box: { ...placed.box, x: left + inset[0] * unit, w: unit * (wide - inset[0] - inset[1]) },
+    pivot: { ...placed.pivot, x },
+    about: { ...placed.about, x: left + unit * wide / 2 },
+  };
+}
+
+export const keepRatio = (explicit: boolean | undefined, round: boolean, width: number, height: number): boolean =>
+  explicit ?? (round && Math.abs(height - width) < 0.5);
+
+/** Shift constrains an edge. With a lock, Command or Control releases it for this drag. */
+export const dragKeepsRatio = (locked: boolean, event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>): boolean =>
+  event.shiftKey || (locked && !event.metaKey && !event.ctrlKey);
+
+export function sidesOf(placed: Placed): readonly Side[] {
+  if (!placed.wrap) return placed.stretches ? SIDES : [];
+  if (placed.moves || placed.wrap.side === 0.5) return ['e', 'w'];
+  return [placed.wrap.side === 0 ? 'e' : 'w'];
+}
+
 /** The layer's box, not turned, at `stand`. */
-export function boxAt(placed: Placed, stand: Stand): Rect {
+export function boxAt(placement: Placed, stand: Stand): Rect {
+  const placed = lineAt(placement, stand);
   const grown = grownBy(placed, stand);
   return { ...carried(placed, stand, placed.box), w: placed.box.w * grown.x, h: placed.box.h * grown.y };
 }
 
 /** The point it turns about, at `stand`. */
-export const middleAt = (placed: Placed, stand: Stand): LayerPoint => carried(placed, stand, placed.about);
+export function middleAt(placement: Placed, stand: Stand): LayerPoint {
+  const placed = lineAt(placement, stand);
+  return carried(placed, stand, placed.about);
+}
 
 /** A turn as it shows on the picture: a layer mirrored on one axis turns the other way. */
 export const shownTurn = (placed: Placed, turn: number): number => (placed.per.x * placed.per.y < 0 ? -turn : turn) || 0;
@@ -215,7 +273,7 @@ export function moveTo(placed: Placed, stand: Stand, x: number, y: number, film:
 }
 
 /** `next`, moved so the side or corner across from the handle stays where it was at `from`. */
-function holdOpposite(placed: Placed, from: Stand, next: Stand, handle: Handle, film: FilmSize): Stand {
+export function holdOpposite(placed: Placed, from: Stand, next: Stand, handle: Handle | '', film: FilmSize): Stand {
   const across = handle.includes('w') ? 1 : handle.includes('e') ? 0 : 0.5;
   const down = handle.includes('n') ? 1 : handle.includes('s') ? 0 : 0.5;
   const was = pointOnBox(placed, from, across, down);
@@ -225,9 +283,18 @@ function holdOpposite(placed: Placed, from: Stand, next: Stand, handle: Handle, 
 }
 
 /** The stand with a side pulled out to `length` (the box's width or height) from a side handle. */
-export function stretchTo(placed: Placed, stand: Stand, side: Side, length: number, film: FilmSize, fine = false): Stand {
+export function stretchTo(placed: Placed, stand: Stand, side: Side, length: number, film: FilmSize, fine = false, uniform = false): Stand {
+  if (placed.wrap) {
+    const { whole, own, inset, least, side: anchor } = placed.wrap;
+    const unit = whole.w / own * (stand.size / placed.size);
+    // Round up to keep a word that exactly fits, allowing for a fractional CSS pixel.
+    const width = Math.ceil(Math.min(2 * film.width, length) / unit + inset[0] + inset[1] - 0.01);
+    const wide = keepBetween(Math.max(least, width), 1, 9999);
+    return holdOpposite(placed, stand, { ...stand, wide }, anchor === 0.5 ? '' : side, film);
+  }
   if (!placed.stretches) return stand;
   const box = boxAt(placed, stand);
+  if (uniform) return scaleTo(placed, stand, side, stand.size * length / (side === 'n' || side === 's' ? box.h : box.w), film, fine);
   if (side === 'n' || side === 's') {
     const down = keepScale({ ...stand, size: stand.size * stand.tall }, (stand.size * stand.tall * length) / box.h, fine);
     return holdOpposite(placed, stand, { ...stand, tall: keepTall(down / stand.size) }, side, film);
@@ -269,20 +336,41 @@ export function snapTurn(degrees: number, coarse: boolean): number {
   return snapped > 180 ? snapped - 360 : snapped;
 }
 
+export const wrapGrowth = (placed: Placed): number => placed.wrap?.side === 0.5 ? 2 : 1;
+
+export function measuredBox(placed: Placed, stand: Stand, measured: Rect | undefined): Rect {
+  const box = boxAt(placed, stand);
+  if (stand.turn || placed.turn || !measured || stand.wide === undefined || stand.wide === placed.wide) return box;
+  return { ...box, y: measured.y, h: measured.h };
+}
+
+/** A measured box is useful only where at least two pixels of the line show on each axis. */
+export function visibleBox(rect: Rect, film: FilmSize): Rect | null {
+  const x = Math.max(rect.x, 0);
+  const y = Math.max(rect.y, 0);
+  const w = Math.min(rect.w + rect.x, film.width) - x;
+  const h = Math.min(rect.h + rect.y, film.height) - y;
+  return w >= 2 && h >= 2 ? { x, y, w, h } : null;
+}
+
 export type PlaceChange = [RetouchProperty, string | number | null];
 
 /** What a drag of `what` writes: a turn alone, or the scale (and stretch) with the move that keeps the far side. */
 export function changesOf(placed: Placed, what: 'move' | 'size' | 'tall' | 'turn', stand: Stand): PlaceChange[] {
   if (what === 'turn') return [['turn', stand.turn]];
   const out: PlaceChange[] = [];
-  if (what === 'tall') out.push(['tall', stand.tall]);
-  if (what !== 'move') out.push(['size', stand.size]);
+  if (what === 'tall' && placed.wrap) {
+    if (stand.wide !== undefined) out.push(['wide', stand.wide + ' ' + TEXT_ALIGNS[2 * placed.wrap.side]]);
+  } else {
+    if (what === 'tall') out.push(['tall', stand.tall]);
+    if (what !== 'move') out.push(['size', stand.size]);
+  }
   if (placed.moves) out.push(['move', writeMove(stand.by)]);
   return out;
 }
 
 /** The property a grip writes. */
-export const gripWrites = (grip: Grip): 'move' | 'size' | 'tall' | 'turn' => (grip === 'move' || grip === 'turn' ? grip : isSide(grip) ? 'tall' : 'size');
+export const gripWrites = (grip: Grip, uniform = false): 'move' | 'size' | 'tall' | 'turn' => (grip === 'move' || grip === 'turn' ? grip : isSide(grip) && !uniform ? 'tall' : 'size');
 
 /** How far a drag goes out from the box at a handle (out is positive). */
 export function outward(handle: Handle, dx: number, dy: number): number {

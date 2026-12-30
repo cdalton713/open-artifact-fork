@@ -4,12 +4,14 @@
  * converting, saving) they wait in a {@link FileQueue} and go once it is free.
  */
 
+import { toast } from '@openartifactsai/ui';
 import { importSounds, isSoundFile } from '../media/sound-files.ts';
 import { carriesFiles } from '@openartifactsai/editor-kit';
 import { maybeSession } from '../host/session.ts';
 import { useWorking } from '../stores/working.ts';
 import { pickFiles } from './add-media.ts';
 import { ADD_PHOTOS, addVideoAvailable, isVideoFileLike, openAddVideo, useAddVideo, type AddVideoState } from './add-video.ts';
+import { droppedMedia } from './drop-files.ts';
 import { FileQueue } from './file-queue.ts';
 import { isPhotoFileLike } from './media-kinds.ts';
 
@@ -54,7 +56,8 @@ function onDragOver(event: DragEvent): void {
 
 function onDrop(event: DragEvent): void {
   if (event.defaultPrevented || !carriesFiles(event) || !canDrop()) return;
-  const files = [...(event.dataTransfer?.files ?? [])];
+  if (!event.dataTransfer) return;
+  const files = droppedMedia(event.dataTransfer, (title) => toast.add({ title, type: 'warning' }));
   const sounds = files.filter(isSoundFile);
   if (sounds.length) {
     event.preventDefault();

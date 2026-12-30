@@ -1,6 +1,6 @@
 /**
  * "Record changes": the lines whose words a person changed (to record again) or emptied (to take out) go to the agent
- * as one request. The page never records a take itself; the lines sent stay marked until the agent's turn is done.
+ * as one request. The lines sent stay marked until the agent's turn is done.
  */
 
 import type { VoiceoverLine } from '@openartifactsai/motion-audio';
@@ -35,11 +35,12 @@ export function voiceRequestFor(lines: readonly VoiceoverLine[] | null, typed: T
 }
 
 /** Sends the changes that fit one request; a request that could only be copied leaves the lines open to edit. */
-export async function recordVoiceChanges(): Promise<void> {
+export async function recordVoiceChanges(only?: string): Promise<void> {
   const state = useVoiceover.getState();
   const working = useWorking.getState();
-  if (state.asked || working.activity === 'working' || working.readOnlyReason !== null) return;
-  const pending = voiceRequestFor(state.lines, state.typed, useFilm.getState().clock);
+  if (!working.canAsk || state.asked || working.activity === 'working' || working.readOnlyReason !== null) return;
+  const typed = only === undefined ? state.typed : { [only]: state.typed[only]! };
+  const pending = voiceRequestFor(state.lines, typed, useFilm.getState().clock);
   if (pending === null) return;
   state.sent(pending.keys);
   const outcome = await sendAgentRequest(pending.request);

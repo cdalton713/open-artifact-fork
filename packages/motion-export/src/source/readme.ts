@@ -40,9 +40,9 @@ export function sourceReadme(facts: ReadmeFacts): string {
       ]),
   );
   const records: Record<string, string> = {
-    'laid.json': 'Layer positions, clip timing, audio levels, narration and caption visibility.',
+    'laid.json': 'Layer positions, clip timing, audio levels, narration, and caption position, size, width and visibility.',
     'recut.json':
-      'Scene order, split points, trims, names, transitions and play lengths. A skipped portion of a scene may still exist in the code or in a media file.',
+      'Scene order, split points, trims, names, transitions and play lengths. A skipped portion of a scene may still exist in the code or in a media file. Captions and titles placed by hand are omitted when they fall entirely outside the parts that play.',
     'hand-titles.json': 'Titles placed on the canvas and their timing.',
     'retouched.json': 'Element positioning, styles, visibility and motion.',
     'tuned.json': 'The values selected for the controls in each scene.',

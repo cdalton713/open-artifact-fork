@@ -173,9 +173,44 @@ export function nextSizeStep(size: number, step: 1 | -1, min: number, max: numbe
   const top = COMMON_FONT_SIZES[COMMON_FONT_SIZES.length - 1]!;
   const next =
     step > 0
-      ? (COMMON_FONT_SIZES.find((common) => common > size) ?? Math.round(size * 1.25))
+      ? size < COMMON_FONT_SIZES[0]!
+        ? Math.floor(size) + 1
+        : (COMMON_FONT_SIZES.find((common) => common > size) ?? Math.round(size * 1.25))
       : size > top
         ? Math.max(top, Math.round(size / 1.25))
         : ([...COMMON_FONT_SIZES].reverse().find((common) => common < size) ?? Math.ceil(size) - 1);
-  return Math.min(max, Math.max(min, next));
+  const bounded = Math.min(max, Math.max(min, next));
+  return step > 0 ? Math.max(size, bounded) : Math.min(size, bounded);
+}
+
+function mostlyHidden(menu: Edges, area: Edges, dx: number): boolean {
+  const height = Math.min(area.bottom, menu.bottom) - Math.max(area.top, menu.top);
+  const width = Math.min(area.right, menu.right + dx) - Math.max(area.left, menu.left + dx);
+  const size = (area.right - area.left) * (area.bottom - area.top);
+  return width > 0 && height > 0 && 2 * width * height > size;
+}
+
+export interface MenuSubject {
+  box: Edges;
+  words?: Edges | null;
+}
+
+/** Keep a popup next to its anchor without hiding the words being changed. */
+export function textMenuOffset(menu: Edges, subject: MenuSubject, anchor: Edges, viewport: number): number {
+  const { box, words } = subject;
+  const reading = words ?? box;
+  const hidden = mostlyHidden(menu, reading, 0) ? reading : box;
+  if (!mostlyHidden(menu, hidden, 0)) return 0;
+  const spaceLeft = Math.max(0, Math.min(menu.left - 8, menu.right - anchor.left - 12));
+  const spaceRight = Math.max(0, Math.min(viewport - menu.right - 8, anchor.right - menu.left - 12));
+  const possible = (dx: number) => dx >= -spaceLeft && dx <= spaceRight && !mostlyHidden(menu, hidden, dx) && !mostlyHidden(menu, reading, dx);
+  for (const area of [box, hidden]) {
+    const before = area.left - menu.right - 8;
+    const after = area.right - menu.left + 8;
+    const sides = Math.abs(before) < Math.abs(after) ? [before, after] : [after, before];
+    for (const dx of sides) if (possible(dx)) return dx;
+  }
+  if (words && possible(spaceRight)) return spaceRight;
+  if (words && possible(-spaceLeft)) return -spaceLeft;
+  return 0;
 }

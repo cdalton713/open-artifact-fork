@@ -8,8 +8,41 @@ import { analyse, overlapAdd, voiceRate } from '../src/clip/voice-fft.ts';
 import { processTake, type FilterJob, type WorkerReply } from '../src/clip/voice-filter.ts';
 import { canFilterVoice, filterTake, voiceRanges, waveFromVoice } from '../src/clip/voice-cleanup.ts';
 import { recordingWave, sampleRange } from '../src/clip/voice-media.ts';
+import { levelVoices, speechMask } from '../src/clip/voice-envelope.ts';
+import { quietClicks } from '../src/clip/voice-clicks.ts';
 
 const tone = (length: number) => Float32Array.from({ length }, (_, n) => Math.sin(n * 2 * Math.PI * 440 / voiceRate) * 11_000 / 32767);
+
+test('voice polish is optional and travels to the spectral and final passes', async () => {
+  assert.equal(readVideoFlags({}).voicePolish, false);
+  assert.equal(readVideoFlags({ recording: { polish: 'on' } }).voicePolish, true);
+  assert.equal(readVideoFlags({ recording: { polish: 'off' }, voicePolish: true }).voicePolish, false);
+  const calls: string[] = [];
+  const signal = tone(9600);
+  const take = await filterTake(signal, [async (job) => {
+    if (job.task !== 'level' && job.polish) calls.push(job.task);
+    return processTake(job);
+  }], () => undefined, true);
+  assert.deepEqual(calls, ['filter', 'limit']);
+  assert.ok(take.length === signal.length && take.every(Number.isFinite));
+});
+
+test('polishing needs two distinct clicks and protects steady speech', () => {
+  const clicks = new Float32Array(voiceRate);
+  clicks[6000] = 0.5;
+  assert.equal(quietClicks(clicks), clicks);
+  clicks[32000] = 0.6;
+  const muted = quietClicks(clicks);
+  assert.ok(Math.abs(muted[6000]!) < 0.1 && Math.abs(muted[32000]!) < 0.1);
+  const sustained = tone(voiceRate);
+  assert.ok(speechMask(sustained).every((active) => active === 1));
+  assert.equal(quietClicks(sustained), sustained);
+  const voice = tone(voiceRate * 4).map((sample, index) => index < voiceRate * 2 ? sample * 0.2 : sample);
+  const soft = voice[100]!;
+  const loud = voice[voiceRate * 4 - 100]!;
+  levelVoices(voice);
+  assert.ok(voice[100]! / soft > 1 && voice[voiceRate * 4 - 100]! / loud < 1);
+});
 
 test('a WAV can supply a microphone selection with no video track, on exact sample boundaries', async () => {
   const progress: number[] = [];

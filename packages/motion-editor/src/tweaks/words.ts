@@ -29,10 +29,12 @@ export const SET_LENGTH = uiText('Set length');
 export const CANCEL = uiText('Cancel');
 
 export const RESET_ALL = uiText('Reset all changes');
-export const resetAllTip = (agent: string): string => uiText('Takes back every change people made to this animation, so it is as {0} last made it', agent);
+export const resetAllTip = (agent: string): string => uiText('Takes back every change people made to this video, so it is as {0} last made it', agent);
 export const ALL_RESET = uiText('All changes reset');
 export const ALL_BROUGHT_BACK = uiText('All changes brought back');
+export const UNDO_WHEN_READY = uiText('The video is still loading. Try Undo again in a moment.');
+export const UNDO_AFTER_ERROR = uiText('The video has stopped with an error. Undo works again once it plays.');
 export const UNDO_CANT_RUN = uiText('Undo can\u2019t run right now. Try again in a moment.');
 
 export const SAVE_REFUSED = uiText('Your change could not be saved. Try again in a moment.');
-export const LATER_RECORD = uiText('This animation was changed by a newer version of the page, so this page leaves those changes as they are.');
+export const LATER_RECORD = uiText('This video was changed by a newer version of the page, so this page leaves those changes as they are.');

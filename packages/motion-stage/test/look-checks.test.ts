@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { colorAlpha, emptyStretch, grazedEdge, insideFrame, lettersOf, overlapOfSmaller } from '../src/runtime/look/boxes.ts';
+import { captionFloor, captionMargins, coveredWords, stillThere, colorAlpha, emptyStretch, grazedEdge, insideFrame, lettersOf, overlapOfSmaller } from '../src/runtime/look/boxes.ts';
 import { clip, stackedRows, type WordRow } from '../src/runtime/look/rows.ts';
 
 test('two boxes overlap by the share of the smaller one they have in common', () => {
@@ -77,4 +77,24 @@ test('Chinese or Japanese rows never read as a word each', () => {
 test('clips long words with an ellipsis', () => {
   assert.equal(clip('short', 10), 'short');
   assert.equal(clip('a longer line of words', 10), 'a longer …');
+});
+
+test('manual captions near the top leave the lower part of the frame available', () => {
+  assert.equal(captionFloor(0.7, false, false), 0.7);
+  assert.equal(captionFloor(0.6, false, false), 1);
+  assert.equal(captionFloor(null, false, false), 1);
+  assert.equal(captionFloor(null, true, true), 1);
+  assert.equal(captionFloor(null, true, false), 0.86);
+  const card = { x: 0.2, y: 0.23, w: 0.6, h: 0.4 };
+  assert.equal(captionMargins([card], 0.86, true), null);
+  assert.ok(captionMargins([card], 1, true));
+  assert.ok(stillThere(card, { ...card, y: 0.235 }));
+  assert.ok(!stillThere(card, { ...card, x: 0.21 }));
+});
+
+test('only a meaningful overlap with a caption row obscures the letters', () => {
+  const row = { x: 80, y: 10, w: 120, h: 20 };
+  assert.deepEqual(coveredWords(row, { x: 130, y: 15, w: 90, h: 12 }), { x: 165, y: 20 });
+  assert.equal(coveredWords(row, { x: 180, y: 15, w: 90, h: 12 }), null);
+  assert.equal(coveredWords(row, { x: 90, y: 26, w: 90, h: 12 }), null);
 });

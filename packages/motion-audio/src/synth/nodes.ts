@@ -19,7 +19,7 @@ export interface VoiceBus {
 
 /** Where a band note goes: the input of its track's chain, or null when the session has no such track. */
 export interface BandInputs {
-  input(track: BandTrack): AudioNode | null;
+  input(track: BandTrack, close?: boolean): AudioNode | null;
 }
 
 /** A sound's own input (its level and pan already set) and the context time it starts at. */

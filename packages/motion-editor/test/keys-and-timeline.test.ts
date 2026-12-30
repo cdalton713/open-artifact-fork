@@ -112,7 +112,7 @@ test('a film without a list of scenes says scene null and its number; picks give
   assert.deepEqual(context['selected'], ['picture', 't1']);
   assert.deepEqual(context['box'], { x: 10, y: 21, w: 300, h: 40 });
   const [first] = context['selection'] as { label: string }[];
-  assert.ok((first?.label.length ?? 0) <= 60 && first?.label.includes(' … '));
+  assert.equal(first?.label, 'Eleven hundred degrees, four minutes, and then the long wai\u2026');
   assert.deepEqual(validateVideoViewContext(context), context);
 });
 

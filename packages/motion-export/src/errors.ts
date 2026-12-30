@@ -115,9 +115,11 @@ export type SourceRefusalCode = 'too_large' | 'unreadable';
 export class SourceExportError extends Error {
   override name = 'SourceExportError';
   readonly code: SourceRefusalCode;
-  constructor(message: string, code: SourceRefusalCode) {
+  readonly limit?: { part: 'media' | 'file'; mb: number };
+  constructor(message: string, code: SourceRefusalCode, limit?: { part: 'media' | 'file'; mb: number }) {
     super(message);
     this.code = code;
+    if (limit) this.limit = limit;
   }
 }
 

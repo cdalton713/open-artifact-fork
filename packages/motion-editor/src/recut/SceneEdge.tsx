@@ -1,6 +1,7 @@
+import { sliderText, useSpokenTips } from '../timeline/slider-words.ts';
 import type { KeyboardEvent, PointerEvent, ReactElement } from 'react';
 import { create } from 'zustand';
-import { SCENE_DURATION_STEP, SCENE_SETTINGS, sceneStickPx } from '@openartifactsai/motion-core';
+import { snapSceneDuration, SCENE_DURATION_STEP, SCENE_SETTINGS, sceneStickPx } from '@openartifactsai/motion-core';
 import { cn } from '@openartifactsai/ui';
 import { usePlayback } from '../stores/playback.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
@@ -9,6 +10,9 @@ import type { PartSpan } from '../timeline/timeline-math.ts';
 import { clockParts, setSceneLength } from './actions.ts';
 import { STOP_HOME_REACH, clampSceneLength, roundTenths, sceneLengthBounds, snapToSpeedStop, speedAtLength, speedStops, type LengthBounds } from './bounds.ts';
 import { useFilm } from '../stores/film.ts';
+import { voiceFloor } from './voice-fit.ts';
+import { useVoiceover } from '../voiceover/store.ts';
+import { knownSceneLimit } from '../flash/index.ts';
 import * as words from './words.ts';
 
 interface Drag {
@@ -78,12 +82,21 @@ function step(event: KeyboardEvent<HTMLDivElement>, span: PartSpan): void {
 
 /** The handle in the gap after a scene's card: drag it, or use the arrow keys, to make the scene play longer or shorter. */
 export function SceneEdge({ span, context }: { span: PartSpan; context: LaneContext }): ReactElement | null {
+  const touch = useSpokenTips();
   const playing = usePlayback((s) => s.playing);
   const readOnly = useWorking((s) => !editingShown(s));
   const drag = useDrag((s) => (s.drag?.index === span.index ? s.drag : null));
   const filmDur = useFilm((s) => s.clock?.parts[span.index]?.filmDur ?? null);
+  const lines = useVoiceover((s) => s.timing);
   if (readOnly || span.width < 12) return null;
-  const bounds = drag?.bounds ?? null;
+  const parts = clockParts();
+  const bounds = drag?.bounds ?? sceneLengthBounds(parts, span.index);
+  const voice = snapSceneDuration(voiceFloor(lines, parts, span.index) - 1e-7, Math.ceil);
+  const flash = knownSceneLimit(span.index);
+  const floor = Math.max(bounds?.min ?? 0, voice, flash?.minimum ?? 0);
+  const hold = !bounds || floor <= bounds.min || floor < span.dur - 1e-6
+    ? undefined
+    : voice >= floor ? words.VOICE_SHORTER : flash?.kind === 'unchecked' ? words.UNCHECKED_NOW : words.FLASH_SHORTER;
   const shownLength = drag?.length ?? span.dur;
   const speed = filmDur === null ? null : speedAtLength(filmDur, shownLength);
   return (
@@ -100,10 +113,10 @@ export function SceneEdge({ span, context }: { span: PartSpan; context: LaneCont
         role="slider"
         tabIndex={playing ? -1 : 0}
         aria-label={words.sceneLength(span.index + 1)}
-        aria-description={words.DRAG_LENGTH}
+        aria-description={touch ? undefined : hold ?? words.DRAG_LENGTH}
         aria-valuenow={roundTenths(drag?.length ?? span.dur)}
-        aria-valuetext={words.lengthAtSpeed(words.sceneLengthHint(shownLength), speed)}
-        {...(bounds !== null ? { 'aria-valuemin': bounds.min, 'aria-valuemax': bounds.max } : {})}
+        aria-valuetext={sliderText(touch, words.lengthAtSpeed(words.sceneLengthHint(shownLength), speed), hold)}
+        {...(bounds !== null ? { 'aria-valuemin': Math.min(span.dur, floor), 'aria-valuemax': bounds.max } : {})}
         aria-disabled={playing || undefined}
         title={words.DRAG_LENGTH}
         className={cn(

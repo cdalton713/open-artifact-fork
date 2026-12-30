@@ -35,6 +35,8 @@ export interface ClipSoundUse {
   rate: number;
   /** A voice the person recorded on the page: it plays on its own and the rest dips where it speaks. */
   take?: true;
+  /** A score cue is independent of the picture and cannot cover a gap in the music. */
+  fromScore?: true;
   /** File sounds follow pitch, unlike time-stretched footage. */
   pitch?: number;
 }

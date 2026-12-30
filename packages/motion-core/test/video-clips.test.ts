@@ -13,6 +13,8 @@ import {
   checkFilm,
   isAddedVideoModule,
   removeVideoScene,
+  restoredSceneSound,
+  parseLaidRecord,
   restoreVideoBlock,
   restoreVideoScene,
   clipSceneForm,
@@ -25,6 +27,7 @@ import {
   splitClipScene,
   trimClipScene,
   videoEncodePlan,
+  retryTextVideo,
   videoFilmSize,
   videoSceneModule,
   withClipFrom,
@@ -333,6 +336,28 @@ describe('video clips: adding a video', () => {
     assert.deepEqual([small.width, small.height, small.fps], [320, 240, 25], 'never made larger');
     assert.equal(videoEncodePlan({ width: 320, height: 240, fps: 25 }, 5, 3), null);
   });
+
+  it('chooses an integer output cadence for irregular, slow and broadcast video', () => {
+    const cadence = (fps: number, uneven = false) => videoEncodePlan({ width: 800, height: 600, fps, uneven }, 3, 0)?.fps;
+    assert.deepEqual([11.4, 11.5, 11.6, 23.976, 29.97, 60].map((fps) => cadence(fps)), [30, 12, 12, 24, 30, 30]);
+    assert.equal(cadence(25, true), 30);
+  });
+
+  it('keeps text at the highest affordable size, then retries once at a lower bitrate', () => {
+    const source = { width: 2560, height: 1440, fps: 23.976, hasSound: true };
+    assert.equal(videoEncodePlan(source, 300, 0), null);
+    const first = videoEncodePlan(source, 300, 0, true)!;
+    assert.deepEqual([first.width, first.height, first.fps, first.bitrate], [1280, 720, 24, 691202]);
+    const retry = retryTextVideo(source, first, MAX_PAGE_VIDEO_BYTES + 1)!;
+    assert.equal(retry.height, first.height);
+    assert.ok(retry.bitrate < first.bitrate);
+    const last = retryTextVideo(source, retry, 2 * MAX_PAGE_VIDEO_BYTES)!;
+    assert.deepEqual([last.height, last.bitrate], [480, 368000]);
+    const silent = retryTextVideo(source, last, 2 * MAX_PAGE_VIDEO_BYTES)!;
+    assert.equal(silent.audioBitrate, 0);
+    assert.equal(retryTextVideo(source, silent, 2 * MAX_PAGE_VIDEO_BYTES), null);
+    assert.equal(videoEncodePlan({ ...source, encodeShort: 720 }, 15, 0, true)?.height, 720);
+  });
 });
 
 describe('video clips: taking an added video back out', () => {
@@ -344,6 +369,33 @@ describe('video clips: taking an added video back out', () => {
   });
   const three = [{ id: 'a', name: 'A', dur: 2 }, { id: 'video-aaaaaa', name: 'Video', dur: 3 }, { id: 'b', name: 'B', dur: 2 }];
   const ids = (text: string): string[] => JSON.parse(text).scenes.map((scene: { id: string }) => scene.id);
+
+  it('restores only the deleted scene\u2019s own detached sound, once, alongside later changes', () => {
+    const id = 'video-aaaaaa';
+    const clip = { id: 'one', scene: id, of: id, kind: 'sound', asset: id + '.mp4', at: 0, dur: 2 };
+    const away = { ...clip, id: 'two', scene: 'a' };
+    const row = (items: unknown[]) => JSON.stringify({ v: 1, items, mutes: [{ scene: id, asset: clip.asset }] });
+    const cut = (items: unknown[]) => removeVideoScene(film(three, { 'laid.json': row(items) }), id)!.removed;
+    const one = cut([clip]);
+    assert.equal(one.assetGone, true);
+    assert.deepEqual(parseLaidRecord(one.detached!.after).items, []);
+    assert.deepEqual(parseLaidRecord(one.detached!.after).mutes, [{ scene: id, asset: clip.asset }]);
+    const both = cut([clip, away]);
+    assert.equal(both.assetGone, false);
+    assert.deepEqual(parseLaidRecord(both.detached!.after).items.map((part) => part.id), ['two']);
+    const modules = new Map([['laid.json', both.detached!.after!]]);
+    assert.equal(restoredSceneSound(modules, both.detached), row([clip, away]));
+    modules.set('laid.json', row([away, { ...away, id: 'three' }]));
+    const merged = restoredSceneSound(modules, both.detached)!;
+    assert.deepEqual(parseLaidRecord(merged).items.map((part) => part.id), ['two', 'three', 'one']);
+    modules.set('laid.json', merged);
+    assert.equal(restoredSceneSound(modules, both.detached), undefined);
+  });
+
+  it('does not remove the last visible scene when all others are hidden', () => {
+    const recut = { v: 1, scenes: [{ id: 'a', gone: { was: 2 } }, { id: 'b', gone: { was: 2 } }] };
+    assert.equal(removeVideoScene(film(three, { 'recut.json': JSON.stringify(recut) }), 'video-aaaaaa'), null);
+  });
 
   it('knows a module as the page wrote it, after a trim too, and nothing else', () => {
     assert.equal(isAddedVideoModule('video-aaaaaa', added), true);
@@ -361,6 +413,12 @@ describe('video clips: taking an added video back out', () => {
     assert.equal(removeVideoScene(film(three), 'a'), null, 'a scene made by hand stays');
     const shared = removeVideoScene(film(three, { 'scene-b.js': "kit.video('video-aaaaaa.mp4')" }), 'video-aaaaaa')!;
     assert.equal(shared.removed.assetGone, false, 'another scene still plays the file');
+    const byStem = film(three, { 'scene-b.js': "kit.video('video-aaaaaa')" });
+    assert.equal(removeVideoScene(byStem, 'video-aaaaaa')!.removed.assetGone, false);
+    const script = { ...film(three), script: SCENES_CUT + "\nkit.assets.bytes('video-aaaaaa')" };
+    assert.equal(removeVideoScene(script, 'video-aaaaaa')!.removed.assetGone, false);
+    const stale = JSON.stringify({ v: 1, items: [], mutes: [{ scene: 'gone', asset: 'video-aaaaaa.mp4' }] });
+    assert.equal(removeVideoScene(film(three, { 'laid.json': stale }), 'video-aaaaaa')!.removed.assetGone, true);
   });
 
   it('puts it back after the scene it followed, else where it was', () => {

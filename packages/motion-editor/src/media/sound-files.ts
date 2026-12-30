@@ -6,6 +6,7 @@ import {
   MAX_ASSETS,
   soundFilename,
   soundStem,
+  scoreUsesSound,
   type LaidItem,
   type FilmAsset,
   type LaidRecord,
@@ -42,7 +43,11 @@ export function placeFile(file: FilmAsset, duration: number): void {
   if (duration >= 0.1 && duration <= 181) layOver((_, id) => itemFor(file.name, duration, id), { label: uiText('Add sound') });
 }
 export function soundInUse(asset: string, record: LaidRecord): boolean {
-  return record.items.some((i) => i.asset === asset) || record.fx?.some((e) => e.as === '@' + soundStem(asset)) === true;
+  const film = useFilm.getState().film;
+  const patch = '@' + soundStem(asset);
+  if (record.items.some((item) => item.asset === asset) || record.fx?.some((edit) => edit.as === patch || edit.sound === patch)) return true;
+  if (!film) return false;
+  return scoreUsesSound(film.script, asset) || film.modules.some((m) => m.name === 'score.js' && scoreUsesSound(m.text, asset));
 }
 export function forgetSound(file: FilmAsset): void {
   if (laidBlock() || soundInUse(file.name, laidNow()) || useFilm.getState().film?.assets.find((a) => a.name === file.name)?.ref !== file.ref)
@@ -125,7 +130,7 @@ export async function importSounds(files: File[], atPlayhead = true): Promise<vo
     }
     if (done.length) {
       if (session !== maybeSession() || JSON.stringify(useVersions.getState().view) !== version || laidBlock())
-        throw new Error(uiText('The film changed. Return to the original version and add the sounds again.'));
+        throw new Error(uiText('The film changed. Return to the original variant and add the sounds again.'));
       if (saveBatch(done, at)) toast.add({ title: done.length === 1 ? uiText('Sound added') : uiText('{0} sounds added', done.length) });
     }
     if (failed.length) toast.add({ title: failed.slice(0, 3).join(' \u00b7 ') });

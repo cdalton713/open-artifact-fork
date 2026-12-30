@@ -30,12 +30,12 @@ export interface CheckStage {
   ready: ReadyMessage;
   revision: string;
   tune(text: string | null): void;
-  draw(time: number, edge: number, remaining?: number[]): Promise<ImageBitmap>;
+  draw(time: number, edge: number, remaining?: number[], captions?: boolean): Promise<ImageBitmap>;
 }
 
 export async function inspectFilm(db: DbCapability, ask: Inspection): Promise<Film> {
   const stored = await readSnapshot(db, ask.version);
-  if (!stored) throw new Error(uiText('No such film version.'));
+  if (!stored) throw new Error(uiText('No such film variant.'));
   const ratio = ask.ratio === null ? null : shapeOfRatio(ask.ratio);
   const shape = ratio ? filmExtraRatios(stored).find((other) => sameShape(other, ratio)) : undefined;
   if (ask.ratio !== null && !shape) throw new Error(uiText('There is no layout for this aspect ratio.'));
@@ -118,13 +118,14 @@ export async function withStage<T>(
       revision,
       ready,
       tune: (text) => stage.tune(text),
-      async draw(time, edge, remaining) {
+      async draw(time, edge, remaining, captions) {
         signal.throwIfAborted();
         const frame = await stage.pullFrame({
           t: playSeconds(Math.min(duration, Math.max(0, time))),
           scale: Math.min(1, edge / Math.max(width, height)),
           smallMedia: false,
           readFx: true,
+          ...(captions === undefined ? {} : { captions }),
           ...(remaining ? { check: true, toDraw: remaining.map(playSeconds) } : {}),
         });
         signal.throwIfAborted();

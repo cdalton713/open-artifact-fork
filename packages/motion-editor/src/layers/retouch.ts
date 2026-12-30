@@ -7,6 +7,7 @@ import { announce } from '@openartifactsai/editor-kit';
 import { errorToast, toast } from '@openartifactsai/ui';
 import {
   PALETTE_RETOUCH_PROPERTIES,
+  TEXT_RETOUCH_PROPERTIES,
   RETOUCHED_MODULE,
   paletteLink,
   readSays,
@@ -28,7 +29,8 @@ import { useFilm } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';
 import { appliesAcrossWords, applyChange, entryOf, entryTarget, knownEntryId, pairChange, takesEntries, touchKey, type EntryLook, type SeenTarget } from './entry.ts';
 import { liveKey, useLayers } from './store.ts';
-import { CANNOT_WRITE, CHANGE_STALE, RECORD_FULL } from './words.ts';
+import { includesAppearance } from './lapsed-hides.ts';
+import { CANNOT_WRITE, CHANGE_STALE, RECORD_FULL, TEXT_FULL } from './words.ts';
 import { TEXT_CHANGE_REDONE, TEXT_CHANGE_UNDONE, TEXT_CHANGED, TEXT_RESET, WORDS_STEP } from '../text/words.ts';
 
 export const RETOUCHED_PATH = `modules/${RETOUCHED_MODULE}`;
@@ -147,7 +149,8 @@ export function setLayerProperties(changes: readonly LayerChange[], label: strin
     const before = (entryOf(record, target.id)?.[change.property] ?? null) as RetouchChange['value'];
     const result = applyChange(record, target, pair);
     if (!result.took) {
-      toast.add({ title: RECORD_FULL });
+      const textOnly = TEXT_RETOUCH_PROPERTIES.some((key) => key === change.property) && !record?.layers.some(includesAppearance);
+      toast.add({ title: textOnly ? TEXT_FULL : RECORD_FULL });
       return false;
     }
     record = result.record;
@@ -248,22 +251,24 @@ function dropLive(changes: readonly LayerChange[]): void {
   const next = new Map(live);
   for (const change of changes) next.delete(liveKey(change.row.id, change.property));
   if (changes.length === 0) next.clear();
-  useLayers.setState({ live: next });
+  useLayers.setState({ live: next, ...(next.size === 0 && { previews: [] }) });
 }
 
 /** Puts `changes` on the stage as they would stand once written, writing nothing. */
 function showLive(changes: readonly LayerChange[]): void {
   const state = useLayers.getState();
   const live = new Map(state.live);
+  const previews: SeenTarget[] = [];
   let record = currentRecord() ?? { layers: [] };
   for (const change of changes) {
     if (!takesEntries(change.row, change.look)) continue;
     live.set(liveKey(change.row.id, change.property), change.v ?? '');
-    const target = entryTarget(change.row, change.look, record, state.seen, state.report?.lost ?? [], () => 0, change.property);
+    const target = entryTarget(change.row, change.look, record, [...state.seen, ...previews], state.report?.lost ?? [], () => 0, change.property);
+    previews.push({ thing: change.row.id, cls: change.look.cls, kin: change.look.kin, entry: target.id });
     const pair = pairChange(change.property, change.look[change.property] as Value | undefined, change.v, appliesAcrossWords(change.look, change.property, entryOf(record, target.id)));
     if (pair !== null) record = applyChange(record, target, pair).record;
   }
-  useLayers.setState({ live });
+  useLayers.setState({ live, previews });
   filmEngine()?.send({ type: 'retouch', record });
 }
 

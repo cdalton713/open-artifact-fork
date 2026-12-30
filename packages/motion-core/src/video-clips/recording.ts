@@ -1,6 +1,7 @@
 import { FILM_SCHEMA_VERSION, MAX_ASSETS, MAX_MODULES, MAX_SCENES } from '../limits.ts';
 import { isPlainObject, parseJsonRecord } from '../json.ts';
-import { isSceneId } from '../names.ts';
+import { LAID_MODULE, isSceneId } from '../names.ts';
+import { mediaAfterRemoval, type RemovedSceneSound } from './scene-sound.ts';
 import { FILM_PROMPT } from '../scenes-file.ts';
 import { SCENES_CUT, VIDEO_FILM_BACKGROUND, VIDEO_FILM_FPS, type AddVideoFilm } from './add.ts';
 import { readRawScenes, writeRawScenes } from './film.ts';
@@ -25,24 +26,28 @@ export interface RecordingSettings {
   screenPx: number;
   screenFps: number;
   screenKbps: number;
+  screenMb: number;
   facePx: number;
   faceKbps: number;
   cameraPx: number;
   cameraKbps: number;
   voiceKbps: number;
   clean: boolean;
+  polish: boolean;
 }
 
 export const RECORDING_SETTINGS: RecordingSettings = {
-  screenPx: 1080,
-  screenFps: 15,
-  screenKbps: 1200,
+  screenPx: 2304,
+  screenFps: 60,
+  screenKbps: 8000,
+  screenMb: 96,
   facePx: 360,
   faceKbps: 300,
   cameraPx: 720,
   cameraKbps: 1500,
   voiceKbps: 96,
   clean: false,
+  polish: false,
 };
 
 const RECORDING_ID_TAIL = 6;
@@ -52,6 +57,19 @@ export const isRecordingSceneId = (id: string): boolean =>
   id.length === RECORDING_SCENE_PREFIX.length + RECORDING_ID_TAIL && id.startsWith(RECORDING_SCENE_PREFIX) && [...id.slice(RECORDING_SCENE_PREFIX.length)].every(isIdChar);
 export const recordingPartAsset = (id: string, number: number): string => `${id}-${number}.mp4`;
 export const recordingFaceAsset = (id: string): string => `${id}-face.mp4`;
+
+const segmentName = /^(rec-[a-z0-9]{6})-([1-9][0-9]?)\.mp4$/;
+
+/** A split screen recording has consecutively numbered video files. */
+export function previousRecordingPart(name: string): string | null {
+  const part = segmentName.exec(name);
+  return part && Number(part[2]) > 1 ? recordingPartAsset(part[1]!, Number(part[2]) - 1) : null;
+}
+
+/** Larger than a 720p frame, in either orientation. Ignore camera bubbles. */
+export function hasLargeRecording(film: { assets: readonly { name: string; w?: number; h?: number }[] }): boolean {
+  return film.assets.some(({ name, w = 0, h = 0 }) => w * h > 1280 * 720 && segmentName.test(name));
+}
 
 /** Where the face circle sits: its middle and its width, as fractions of the frame. */
 export interface FacePlace {
@@ -80,6 +98,8 @@ export interface RecordingTake {
   said?: SaidLine[];
   /** The face shows in a rounded square, not a circle. */
   faceShape?: 'square';
+  /** The camera preview was recorded with horizontal mirroring. */
+  mirrored?: true;
 }
 
 const round3 = (value: number): number => Math.round(value * 1000) / 1000;
@@ -97,18 +117,23 @@ function takeJson(take: RecordingTake): string {
 }
 
 /** The line that puts the face circle on: while a module has it as written, its face can be moved, hidden and shown. */
-const faceLine = (said: boolean, square = false): string =>
-  `      const circle = kit.video(face.src, { sound: talks, ${said ? 'captions: talks ? SAID : null, ' : ''}from: TAKE.from, style: 'position:absolute;aspect-ratio:1;translate:-50% -50%;border-radius:${square ? '12%' : '50%'};object-fit:cover;' + spot });`;
+const faceLine = (said: boolean, square = false, mirror = false): string =>
+  `      const circle = kit.video(face.src, { sound: talks, ${said ? 'captions: talks ? SAID : null, ' : ''}from: TAKE.from, style: 'position:absolute;aspect-ratio:1;translate:-50% -50%;border-radius:${square ? '12%' : '50%'};object-fit:cover;${mirror ? 'transform:scaleX(-1);' : ''}' + spot });`;
 
-const headOf = (square: boolean): string =>
-  `/* Recorded on the page. TAKE: from, the take's second at the scene's start; parts, the screen's files in turn [file, start, seconds]; face, ${square ? 'a rounded square' : 'a circle'}; voice, the file heard throughout.`;
+const headOf = (square: boolean, mirror = false): string =>
+  `/* Recorded on the page. TAKE: from, the take's second at the scene's start; parts, the screen's files in turn [file, start, seconds]; face, ${mirror ? 'a mirrored circle' : square ? 'a rounded square' : 'a circle'}; voice, the file heard throughout.`;
+
+const soundInScreen = '      const voiced = lone && file === TAKE.voice;';
+const soundInCamera = '      const talks = face.src === TAKE.voice;';
+const separateSound = (said: boolean) =>
+  `    if (TAKE.voice !== null && !heard.has(TAKE.voice)) kit.video(TAKE.voice, { sound: true, from: TAKE.from${said ? ', captions: SAID' : ''} });`;
 
 /** A recorded scene's module: a comment, the TAKE line (and a SAID line), and the scene that plays them. */
 export function recordingSceneModule(take: RecordingTake): string {
   const said = (take.said ?? []).length > 0;
   const captioned = (when: string): string => (said ? `captions: ${when} ? SAID : null, ` : '');
   const square = take.faceShape === 'square';
-  const head = [`${headOf(square)}${said ? " SAID: the voice's captions, typed on the page, in the take's seconds." : ''} */`, `const TAKE = ${takeJson(take)};`];
+  const head = [`${headOf(square, take.mirrored)}${said ? " SAID: the voice's captions, typed on the page, in the take's seconds." : ''} */`, `const TAKE = ${takeJson(take)};`];
   if (said) head.push(saidLineCode(take.said ?? []).trimEnd());
   const setUp = [
     "    const cover = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain';",
@@ -118,7 +143,7 @@ export function recordingSceneModule(take: RecordingTake): string {
     '    kit.stage.append(this.holder);',
     '    this.clips = [];',
     '    for (const [file, begins, length] of TAKE.parts) {',
-    '      const voiced = lone && file === TAKE.voice;',
+    soundInScreen,
     `      const clip = kit.video(file, { sound: voiced, ${captioned('voiced')}start: begins - TAKE.from, dur: length, style: cover });`,
     '      /* the name the Layers list shows */',
     "      clip.setAttribute('data-label', label);",
@@ -128,13 +153,13 @@ export function recordingSceneModule(take: RecordingTake): string {
     '    if (face) {',
     "      const at = (side, share) => side + ':' + share * 100 + '%;';",
     "      const spot = at('left', face.x) + at('top', face.y) + at('width', face.w);",
-    '      const talks = face.src === TAKE.voice;',
-    faceLine(said, square),
+    soundInCamera,
+    faceLine(said, square, take.mirrored),
     "      circle.setAttribute('data-label', 'Face');",
     '      kit.stage.append(circle);',
     '    }',
     '    const heard = new Set([face === null ? null : face.src, lone ? TAKE.parts[0][0] : null]);',
-    `    if (TAKE.voice !== null && !heard.has(TAKE.voice)) kit.video(TAKE.voice, { sound: true, from: TAKE.from${said ? ', captions: SAID' : ''} });`,
+    separateSound(said),
   ];
   const showing = [
     '    let current = 0;',
@@ -156,6 +181,27 @@ const TAKE_START = 'const TAKE = ';
 const SAID_START = 'const SAID = ';
 const OPENER_START = 'kit.scene("';
 const OPENER_END = '", {';
+
+const voiceLines = new Set([soundInScreen, soundInCamera, separateSound(true), separateSound(false)].map((line) => line.trim()));
+
+/** A removed camera may still occupy the voice slot. Leave any additional playback code in control of its sound. */
+export function unusedRecordingCamera(text: string): { file: string; text: string } | null {
+  if (!text.includes(TAKE_START)) return null;
+  const lines = text.split('\n');
+  const index = lines.findIndex((line) => line.startsWith(TAKE_START) && line.endsWith(';'));
+  if (index < 0 || lines.some((line) => line.includes('TAKE.voice') && !voiceLines.has(line.trim()))) return null;
+  const record = parseJsonRecord(lines[index]!.slice(TAKE_START.length, -1));
+  if (!record || record.face !== null || !Array.isArray(record.parts)) return null;
+  const first: unknown = record.parts[0];
+  if (!Array.isArray(first) || typeof first[0] !== 'string') return null;
+  const part = segmentName.exec(first[0]);
+  if (!part) return null;
+  const file = recordingFaceAsset(part[1]!);
+  if (record.voice !== file) return { file, text };
+  const voice = first[0].slice(0, -4);
+  lines[index] = TAKE_START + JSON.stringify({ ...record, voice }) + ';';
+  return { file, text: lines.join('\n') };
+}
 
 /** A recorded module's first lines: the TAKE value as written, the SAID line (with its line end, or ''), and the id. */
 function moduleHead(text: string): { take: string; said: string; id: string } | null {
@@ -196,6 +242,8 @@ export function parseRecordingModule(text: string): RecordingTake | null {
   }
   const face = record.face;
   if (face !== null && !(isPlainObject(face) && typeof face.src === 'string' && finite(face.x) && finite(face.y) && finite(face.w))) return null;
+  const mirror = text.startsWith(headOf(false, true));
+  const square = mirror ? text.includes(faceLine(said.length > 0, true, true)) : text.startsWith(headOf(true));
   const take: RecordingTake = {
     id: head.id,
     from: record.from,
@@ -204,7 +252,8 @@ export function parseRecordingModule(text: string): RecordingTake | null {
     face: face === null ? null : { src: face.src as string, x: face.x as number, y: face.y as number, w: face.w as number },
     voice: record.voice as string | null,
     ...(said.length > 0 ? { said } : {}),
-    ...(text.startsWith(headOf(true)) ? { faceShape: 'square' as const } : {}),
+    ...(square ? { faceShape: 'square' as const } : {}),
+    ...(mirror ? { mirrored: true } : {}),
   };
   if (takeJson(take) !== head.take || !takeIsSound(take) || (said.length > 0 && take.voice === null)) return null;
   return take;
@@ -225,7 +274,8 @@ export function readRecordingModule(text: string): RecordingTake | null {
 
 /** Whether a module still has its face line, so its face can be moved, hidden or shown. */
 export function hasFaceLine(text: string): boolean {
-  return [false, true].some((said) => text.includes(faceLine(said)) || text.includes(faceLine(said, true)));
+  const mirror = text.startsWith(headOf(false, true));
+  return [false, true].some((said) => text.includes(faceLine(said, false, mirror)) || text.includes(faceLine(said, true, mirror)));
 }
 
 /** The shape a recorded scene's face shows in. */
@@ -237,8 +287,8 @@ export function setRecordingFaceShape(text: string, shape: 'circle' | 'square'):
   if (take === null || take.face === null || !hasFaceLine(text)) return null;
   if (recordingFaceShape(take) === shape) return text;
   const square = shape === 'square';
-  let written = text.replace(headOf(!square), headOf(square));
-  for (const said of [false, true]) written = written.replace(faceLine(said, !square), faceLine(said, square));
+  let written = text.replace(headOf(!square, take.mirrored), headOf(square, take.mirrored));
+  for (const said of [false, true]) written = written.replace(faceLine(said, !square, take.mirrored), faceLine(said, square, take.mirrored));
   return parseRecordingModule(written)?.faceShape === (square ? 'square' : undefined) ? written : null;
 }
 
@@ -257,6 +307,7 @@ function takeIsSound(take: RecordingTake): boolean {
     if (Math.min(face.x, face.y) < 0 || Math.max(face.x, face.y) > 1 || face.w < 0.1 || face.w > 0.75) return false;
   }
   if (take.voice === null || take.voice === recordingFaceAsset(filesId)) return true;
+  if (face === null && take.parts[0]![0] === take.voice + '.mp4') return true;
   return take.parts.some(([file]) => file === take.voice);
 }
 
@@ -421,7 +472,7 @@ export function addRecordingScene(film: AddVideoFilm, scene: RecordedScene): Add
   const entry = { id: scene.id, name: scene.name.trim().slice(0, 48) || RECORDING_SCENE_NAME, dur: seconds };
   const module = recordingSceneModule(take);
   if (raw === null) {
-    const record = { v: FILM_SCHEMA_VERSION, stage: 'final', prompt: FILM_PROMPT, ...frame, fps: VIDEO_FILM_FPS, background: VIDEO_FILM_BACKGROUND, scenes: [entry] };
+    const record = { v: FILM_SCHEMA_VERSION, stage: 'final', prompt: FILM_PROMPT, ...frame, fps: scene.shows === 'screen' ? 60 : VIDEO_FILM_FPS, background: VIDEO_FILM_BACKGROUND, scenes: [entry] };
     return { script: SCENES_CUT, scenes: `${JSON.stringify(record, null, 2)}\n`, module, index: 0, assets };
   }
   const ids = raw.scenes.map((item) => item.id);
@@ -449,7 +500,7 @@ export function recordingSceneFiles(text: string, assetNames: ReadonlySet<string
   if (take === null || filesId === null) return [];
   const files = new Set(take.parts.map(([file]) => file));
   if (take.face !== null) files.add(take.face.src);
-  if (take.voice !== null) files.add(take.voice);
+  if (take.voice?.endsWith('.mp4')) files.add(take.voice);
   const faceFile = recordingFaceAsset(filesId);
   if (take.face === null && assetNames.has(faceFile)) files.add(faceFile);
   return [...files];
@@ -480,6 +531,7 @@ export interface RemovedRecording {
   module: string;
   /** Its files that go with it: no other scene plays them. */
   files: string[];
+  detached?: RemovedSceneSound;
   /** It was the film's only scene: the film went back to blank (its `scenes.json` and cut went too). */
   only: boolean;
 }
@@ -517,13 +569,14 @@ export function removeRecordingScene(film: VideoSceneFilmLike, sceneId: string):
   if (entry === undefined) return null;
   const filesId = takeFilesId(take);
   const shared = filesId === null ? [] : scenesOfFiles(film, filesId).filter((other) => other !== sceneId);
-  const files = shared.length > 0 ? [] : recordingSceneFiles(module, film.assets).filter((name) => film.assets.has(name));
+  const kept = mediaAfterRemoval(film.modules, raw, sceneId, film.script);
+  const files = shared.length > 0 ? [] : recordingSceneFiles(module, film.assets).filter((name) => film.assets.has(name) && !kept.uses(name));
   const only = raw.scenes.length === 1 && film.modules.size === 2 && film.script.trim() === SCENES_CUT;
-  if (raw.scenes.length === 1 && !only) return null;
+  if (!only && !kept.remains) return null;
   const before = raw.scenes[index - 1]?.id;
   return {
     scenes: only ? null : writeRawScenes(raw, raw.scenes.filter((scene) => scene !== entry)),
-    removed: { sceneId, entry, after: typeof before === 'string' ? before : null, index, module, files, only },
+    removed: { sceneId, entry, after: typeof before === 'string' ? before : null, index, module, files, only, ...(kept.detached && { detached: kept.detached }) },
   };
 }
 
@@ -537,7 +590,8 @@ export function restoreRecordingBlock(film: VideoSceneFilmLike, removed: Removed
   if (raw.scenes.length + 1 > MAX_SCENES) return 'scenes';
   if (sumOf(raw.scenes.map(durOf)) + durOf(removed.entry) > MAX_RECORDING_FILM_SECONDS + 1e-9) return 'length';
   const back = removed.files.filter((name) => !film.assets.has(name)).length;
-  if (film.modules.size + 1 > MAX_MODULES || film.assets.size + back > MAX_ASSETS) return 'files';
+  const soundBack = removed.detached && !film.modules.has(LAID_MODULE) ? 1 : 0;
+  if (film.modules.size + 1 + soundBack > MAX_MODULES || film.assets.size + back > MAX_ASSETS) return 'files';
   return null;
 }
 

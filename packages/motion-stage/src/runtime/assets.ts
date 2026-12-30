@@ -37,6 +37,8 @@ export function addAssets(list: readonly StageAsset[], missing: readonly string[
   }
 }
 
+export const hasVideoAsset = (): boolean => [...assets.values()].some((item) => item.mime.startsWith('video/'));
+
 export const mediaOffset = (name: string): number => assets.get(name)?.offset ?? 0;
 
 export const assetUrl = (name: string): string | null => assets.get(name)?.url ?? null;

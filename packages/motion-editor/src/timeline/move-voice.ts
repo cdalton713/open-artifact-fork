@@ -4,6 +4,7 @@
  * line apart from the pictures it plays over is refused.
  */
 
+import { playbackTime, speechTime } from '../voiceover/speech-clock.ts';
 import { sceneAtParts, shiftNarrationAt, type NarrationAt, type NarrationAtChange } from '../voiceover/narration-code.ts';
 
 /** A scene as the film plays it, in the film's own seconds. */
@@ -106,7 +107,8 @@ export function canPlaceWithVoice(
     const owner = parts.find((part) => position >= part.filmStart - NEAR && position < part.filmStart + part.filmDur - 1e-9);
     if (!owner) continue;
     const t = owner.playStart + ((position - owner.filmStart) * owner.playDur) / owner.filmDur;
-    const coverage = parts.filter((part) => Math.min(t + line.dur, part.playStart + part.playDur) - Math.max(t, part.playStart) > NEAR);
+    const end = playbackTime(parts, speechTime(parts, t) + line.dur);
+    const coverage = parts.filter((part) => Math.min(end, part.playStart + part.playDur) - Math.max(t, part.playStart) > NEAR);
     const indices = coverage.map((part) => next.indexOf(part.key ?? ''));
     if (indices.some((value, i) => value < 0 || (i > 0 && value !== indices[i - 1]! + 1))) return 'voice';
   }

@@ -16,8 +16,10 @@ import { disposeSnapshotPixels } from '../engine/snapshot-pixels.ts';
 import { registerUndoShortcuts } from '../engine/undo.ts';
 import { assetBytes, assetUrl } from '../host/assets.ts';
 import { pageFontsIo } from '../host/fonts.ts';
+import { followEmbed } from '../host/embedded.ts';
 import { startVideoPage } from '../host/boot.ts';
 import { filmSource } from '../host/live-film.ts';
+import { observeInputs } from '../engine/edit-origin.ts';
 import { installShortcuts } from '../keyboard/install.ts';
 import { registerLetterKeysRow } from '../keyboard/LetterKeysRow.tsx';
 import { installShortcutHelp } from '../keyboard/ShortcutHelp.tsx';
@@ -82,6 +84,7 @@ export async function startVideoApp(): Promise<() => void> {
       engine.dispose();
       disposeSnapshotPixels();
     },
+    observeInputs(window),
     installShortcuts(window),
     guardFileDrops(window),
     watchStaleBuild(window),
@@ -123,7 +126,8 @@ export async function startVideoApp(): Promise<() => void> {
     watchScenePick(),
   ];
   if (page.session !== null) {
-    stops.push(installVersions(), answerRenames(), startFilmHistory(), resumeOnReload(engine));
+    stops.push(installVersions(), answerRenames(), startFilmHistory());
+    stops.push(page.session.inline ? followEmbed(page.session.shell) : resumeOnReload(engine));
     engine.start();
     stops.push(answerInspections(page.session), startViewContext(), startEditActivity(), startRetypedUpkeep(), startSpeed());
   }

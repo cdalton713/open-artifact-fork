@@ -3,13 +3,40 @@ import { test } from 'node:test';
 import { Mp4OutputFormat } from 'mediabunny';
 import { MAX_PAGE_VIDEO_BYTES } from '@openartifactsai/motion-core';
 import { EncoderSilent } from '@openartifactsai/editor-kit/video-codecs';
-import { encodePart, prepareConversion, type PartEncoding } from '../src/clip/codec-fallback.ts';
+import { encodePart, encodeRecording, prepareConversion, probeClipEncoder, type PartEncoding } from '../src/clip/codec-fallback.ts';
 import { VideoPartError, type VideoFileFacts, type VideoPart } from '../src/clip/problem.ts';
+import { convertVideoPart } from '../src/clip/part.ts';
 
 const clip: VideoFileFacts = { width: 3840, height: 2160, duration: 5, fps: 60, hasSound: true };
 const part = ({ width, height }: PartEncoding, length = 128): VideoPart =>
   ({ width, height, sound: true, bytes: new Uint8Array(length) });
 const describe = ({ width, height, codec }: PartEncoding): string => [codec, width, height].join('/');
+
+test('a shared preview declines a VP9-only encoder before reading media', async () => {
+  await assert.rejects(
+    convertVideoPart(new Blob(), { start: 0, end: 1, facts: { ...clip, encoder: 'vp9' }, avcOnly: true }),
+    (error) => error instanceof VideoPartError && error.problem === 'no-encoder',
+  );
+});
+
+test('the probe caps recording sizes only if the first size fails, trying smaller AVC pictures before VP9', async () => {
+  const tried: string[] = [];
+  const found = await probeClipEncoder(clip, async (size) => {
+    assert.equal(size.bitrate, 4_000_000);
+    tried.push(describe(size));
+    return size.height === 720 || size.codec === 'vp9';
+  });
+  assert.deepEqual(found, { encoder: 'avc', encodeShort: 720 });
+  assert.deepEqual(tried, ['avc/1920/1080', 'avc/1280/720']);
+  tried.length = 0;
+  const small = await probeClipEncoder({ width: 320, height: 241 }, async (size) => {
+    tried.push(describe(size));
+    return size.codec === 'vp9';
+  });
+  assert.deepEqual(tried, ['avc/320/242', 'vp9/320/242']);
+  assert.deepEqual(small, { encoder: 'vp9' });
+  assert.deepEqual(await probeClipEncoder(clip, async () => false), { encoder: null });
+});
 
 test('a stall during setup releases the caller and disposes of a late conversion', async () => {
   let cancelled = 0;
@@ -24,6 +51,31 @@ test('a stall during setup releases the caller and disposes of a late conversion
   const ready = await prepareConversion(Promise.resolve(conversion), new Promise<never>(() => {}));
   assert.equal(ready, conversion);
   assert.equal(cancelled, 1);
+});
+
+test('a screen retries the actual bitrate while keeping native cadence, pixel size and microphone', async () => {
+  const settings = { width: 2880, height: 1800, fps: 60, bitrate: 8_000_000, audioBitrate: 96_000, keyFrameSeconds: 2, singleCodec: true };
+  const writes: PartEncoding[] = [];
+  const result = await encodeRecording(settings, {
+    supports: async () => true,
+    async encode(plan) {
+      writes.push(plan);
+      return part(plan, writes.length === 1 ? MAX_PAGE_VIDEO_BYTES + 1 : 48);
+    },
+  });
+  assert.equal(result.bytes.byteLength, 48);
+  assert.equal(writes.length, 2);
+  assert.ok(writes[1]!.bitrate < settings.bitrate);
+  assert.deepEqual(writes[1], { ...settings, codec: 'avc', bitrate: writes[1]!.bitrate });
+  const tried: string[] = [];
+  await assert.rejects(encodeRecording(settings, {
+    supports: async () => true,
+    async encode(plan) {
+      tried.push(plan.codec);
+      throw new Error('codec stopped');
+    },
+  }), VideoPartError);
+  assert.deepEqual(tried, ['avc']);
 });
 
 test('a smaller H.264 encoder is preferred over switching codecs, including portrait clips', async () => {

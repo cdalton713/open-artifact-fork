@@ -285,7 +285,7 @@ describe('aspect ratios', () => {
   it('asks for more ratios in the agent’s words', () => {
     assert.equal(
       addRatiosRequest([{ ratio: '9:16', width: 1080, height: 1920 }]).text,
-      'Add another aspect ratio to this animation: 9:16, 1080 by 1920 pixels. Read it as it is now first, and keep what was changed by hand.',
+      'Add another aspect ratio to this video: 9:16, 1080 by 1920 pixels. Read it as it is now first, and keep what was changed by hand.',
     );
     const three = addRatiosRequest([
       { ratio: '9:16', width: 1080, height: 1920 },
@@ -293,6 +293,6 @@ describe('aspect ratios', () => {
       { ratio: '4:5', width: 1080, height: 1350 },
     ]);
     assert.equal(three.title, 'Add the 9:16, 1:1, and 4:5 aspect ratios to this');
-    assert.match(three.text, /^Add other aspect ratios to this animation: 9:16 \(1080 by 1920 pixels\), 1:1 \(1080 by 1080 pixels\), and 4:5/);
+    assert.match(three.text, /^Add other aspect ratios to this video: 9:16 \(1080 by 1920 pixels\), 1:1 \(1080 by 1080 pixels\), and 4:5/);
   });
 });

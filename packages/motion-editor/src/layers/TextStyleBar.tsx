@@ -20,11 +20,13 @@ import { useUi } from '../stores/ui.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
 import { useEditableWords } from '../text/text-store.ts';
 import { TWEAKS_PANEL } from '../tweaks/panel-id.ts';
+import { measuredLine } from './place-edit.ts';
 import { pickLayer } from './reader.ts';
 import { useLayers } from './store.ts';
 import { stretchTakesRetouch } from './stretch.ts';
 import { closeTextBar, useTextBar } from './text-bar.ts';
 import { alignKey, boldItalicKey, commonSizes, nextSizeStep, placeTextBar, sizeStepKey, styleChipLabel, textBarApplies, textRowForWord, wordEdges, type Edges, type TextBarPlace } from './text-bar-place.ts';
+import { placeTextMenus } from './text-menu.ts';
 import { LineFontMenu } from './LineFontMenu.tsx';
 import { loadBuiltinPreview, previewFontFamily, useFontPreviews } from '../style/font-previews.ts';
 import { sizeRowPreviewPx } from './text-size-styles.ts';
@@ -69,7 +71,8 @@ export function TextStyleBarOverlay({ box, scale }: StageOverlayContext): ReactE
     if (pickedId !== row.id) pickLayer(row, 'keep');
   }, [row, pickedId]);
 
-  const edges = useMemo(() => wordEdges(boxes, scale), [boxes, scale]);
+  const measured = useLayers((s) => measuredLine(s, row));
+  const edges = useMemo(() => wordEdges(measured ? [measured] : boxes, scale), [boxes, measured, scale]);
   if (row === null || edges === null || pickedId !== row.id || stretch === null || !stretchTakesRetouch(stretch, scenes)) return null;
   return <TextStyleBar key={row.id} row={row} edges={edges} view={box} />;
 }
@@ -82,6 +85,8 @@ function TextStyleBar({ row, edges, view }: { row: LayerRow; edges: Edges; view:
   const [band, setBand] = useState<FoldBand | undefined>(undefined);
   const latest = useRef(model);
   latest.current = model;
+
+  useLayoutEffect(() => bar.current === null ? undefined : placeTextMenus(bar.current, edges), [model !== null, edges]);
 
   // Placed once its size is known, and again as it or the picture changes size.
   useLayoutEffect(() => {

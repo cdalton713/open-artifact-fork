@@ -1,7 +1,10 @@
+import { HOME_CAPTION, placeCaptions, type CaptionPlace } from './caption-place.ts';
 import { mergeEffects, semitoneRate } from './sound-edits.ts';
 import type { ClipSoundUse } from '../clip-sound.ts';
 import type { PlaySeconds } from '../units.ts';
 import {
+  attachLevel,
+  soundFromVideo,
   LAID_BANDS,
   LAID_VOICES,
   MAX_LAID_ITEMS,
@@ -36,6 +39,15 @@ export interface LaidPart {
   dur: number;
   /** The scene's name as shown. */
   label?: string;
+  /** A cut keeps its own timeline key. Items saved against the original scene follow the right cut. */
+  split?: {
+    of: string;
+    from: number;
+    was: number;
+    /** Seconds of source media shown after trimming. */
+    length: number;
+    trim?: { from: number; was: number };
+  };
 }
 
 export interface LaidSpan {
@@ -60,8 +72,19 @@ export const MAX_LAID_VIDEOS_AT_ONCE = 2;
 export const roundLaid = (value: number): number => Math.round(value * 1000) / 1000;
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
-export function laidPartIndex(parts: readonly LaidPart[], key: string): number {
-  return parts.findIndex((part) => part.key === key);
+const HALF_MS = 0.0005;
+
+function cutEnd(cut: NonNullable<LaidPart['split']>): number {
+  const end = cut.from + (cut.trim?.was ?? cut.length);
+  return end < cut.was - HALF_MS ? end : Infinity;
+}
+
+export function laidPartIndex(parts: readonly LaidPart[], key: string, at?: number): number {
+  return parts.findIndex((part) => {
+    const cut = part.split;
+    if (!cut || cut.of !== key) return part.key === key;
+    return at === undefined || (cut.from <= at + HALF_MS && at + HALF_MS < cutEnd(cut));
+  });
 }
 
 /** Where the scenes end. */
@@ -75,11 +98,17 @@ export const laidPartsEnd = (parts: readonly LaidPart[]): number => {
  * back into it, except on the last scene: there a video, or anything starting before the film's `end`, keeps its time.
  */
 export function laidStart(item: Pick<LaidItem, 'scene' | 'at' | 'kind'>, parts: readonly LaidPart[], end: number = laidPartsEnd(parts)): number | null {
-  const index = laidPartIndex(parts, item.scene);
+  const index = laidPartIndex(parts, item.scene, item.at);
   const part = parts[index];
   if (part === undefined) return null;
-  const runsOn = index === parts.length - 1 && (item.kind === 'video' || part.start + item.at + LAID_END_SLACK <= end);
-  return part.start + (item.at < part.dur || runsOn ? item.at : Math.max(0, part.dur - LAID_END_BACKOFF));
+  let at = item.at;
+  const cut = part.split;
+  if (cut?.of === item.scene && cut.length > 0) {
+    const offset = cut.from + (cut.trim?.from ?? 0);
+    at = Math.max(0, (at - offset) * (part.dur / cut.length));
+  }
+  const runsOn = index === parts.length - 1 && (item.kind === 'video' || part.start + at + LAID_END_SLACK <= end);
+  return part.start + (at < part.dur || runsOn ? at : Math.max(0, part.dur - LAID_END_BACKOFF));
 }
 
 /**
@@ -90,7 +119,7 @@ export function laidSpan(item: Pick<LaidItem, 'scene' | 'at' | 'dur' | 'kind'>, 
   const start = laidStart(item, parts, end);
   if (start === null) return null;
   const stop = Math.min(end, start + item.dur);
-  return stop - start < MIN_LAID_SHOWN ? null : { start, end: stop, part: laidPartIndex(parts, item.scene) };
+  return stop - start < MIN_LAID_SHOWN ? null : { start, end: stop, part: laidPartIndex(parts, item.scene, item.at) };
 }
 
 /**
@@ -129,13 +158,19 @@ export function placeLaidAt<T extends LaidItem>(item: T, parts: readonly LaidPar
 }
 
 /** The scene and its own second at a time of the timeline; on the last scene the time may run on past its end. */
-function laidAnchorAt(parts: readonly LaidPart[], time: number): { scene: string; at: number } | null {
+export function laidAnchorAt(parts: readonly LaidPart[], time: number): { scene: string; at: number } | null {
   if (parts.length === 0) return null;
   let index = parts.findIndex((part) => time < part.start + part.dur - 0.0005);
   if (index < 0) index = parts.length - 1;
   const part = parts[index]!;
-  const runsOn = index === parts.length - 1;
-  return { scene: part.key, at: roundLaid(clamp(time - part.start, 0, Math.min(MAX_LAID_SECONDS, runsOn ? MAX_LAID_SECONDS : part.dur))) };
+  const cut = part.split;
+  const runsOn = index === parts.length - 1 && (!cut || cutEnd(cut) === Infinity);
+  const at = clamp(time - part.start, 0, runsOn ? MAX_LAID_SECONDS : part.dur);
+  if (!cut) return { scene: part.key, at: roundLaid(Math.min(at, MAX_LAID_SECONDS)) };
+  const offset = cut.from + (cut.trim?.from ?? 0);
+  const local = part.dur > 0 ? cut.length * (at / part.dur) : 0;
+  const limit = runsOn ? MAX_LAID_SECONDS : cut.length - 0.002;
+  return { scene: cut.of, at: roundLaid(Math.min(MAX_LAID_SECONDS, offset + Math.min(local, limit))) };
 }
 
 /** The longest the item may last: what is left of its file after where it starts in it, else 300 s. */
@@ -176,7 +211,10 @@ export function setLaidFrom<T extends LaidItem>(item: T, from: number, fileLengt
 }
 
 export function setLaidLevel<T extends LaidItem>(item: T, level: number): T {
-  return { ...item, level: Math.round(clamp(level, 0, 1) * 100) / 100 };
+  const next = { ...item, level: Math.round(clamp(level, 0, 1) * 100) / 100 };
+  if (next.level > 0) delete next.loud;
+  else if ((item.level ?? 1) >= 0.01) next.loud = item.level ?? 1;
+  return next;
 }
 
 /** The box kept to its allowed sizes, with at least a tenth of it on the picture each way. */
@@ -317,7 +355,7 @@ export function reorderLaidBy(record: LaidRecord, parts: readonly LaidPart[], id
 
 /** The pictures and shapes whose scene is no longer on the timeline (cut, or hidden). */
 export const laidItemsOffTimeline = (record: LaidRecord, parts: readonly LaidPart[]): LaidItem[] =>
-  record.items.filter((item) => item.kind !== 'sound' && laidPartIndex(parts, item.scene) < 0);
+  record.items.filter((item) => item.kind !== 'sound' && laidPartIndex(parts, item.scene, item.at) < 0);
 
 /** Why a laid video does not play: past the most in all (`most`), or one too many at once (`atOnce`). */
 export type LaidVideoOutWhy = 'most' | 'atOnce';
@@ -438,7 +476,17 @@ export function mergeLaid(base: LaidRecord, mine: LaidRecord, theirs: LaidRecord
     delete merged[band];
     if (kept !== undefined) merged[band] = kept;
   }
-  return merged;
+  // Undo each property only if it still has the value our edit left there.
+  const previous = base.captionsAt ?? HOME_CAPTION;
+  const current = theirs.captionsAt ?? HOME_CAPTION;
+  const next = mine.captionsAt ?? HOME_CAPTION;
+  const take = <K extends keyof CaptionPlace>(key: K): CaptionPlace[K] => current[key] === previous[key] ? next[key] : current[key];
+  const place: CaptionPlace = { x: take('x'), y: take('y') };
+  const size = take('size');
+  const wide = take('wide');
+  if (size !== undefined) place.size = size;
+  if (wide !== undefined) place.wide = wide;
+  return placeCaptions(merged, place);
 }
 
 /** The assets any item or mute still uses. */
@@ -462,42 +510,73 @@ export interface ClipSoundSource {
   /** Where in the file it starts. */
   from: number;
   level: number;
+  /** Further cuts of the same scene must separate and rejoin with this one. */
+  others?: readonly Pick<ClipSoundSource, 'at' | 'dur' | 'from' | 'level'>[];
+  blocked?: 'speed' | 'loop';
 }
 
-export type DetachBlocker = 'speed' | 'loop' | 'room' | 'detached';
+export type DetachBlocker = 'speed' | 'loop' | 'room' | 'detached' | 'offset';
 
 /** Why the clip's sound cannot be split off, or `null` when it can. */
 export function detachSoundBlocker(record: LaidRecord, source: ClipSoundSource, clip: { rate: number; loop: boolean }): DetachBlocker | null {
   if (record.mutes.some((mute) => mute.scene === source.scene && mute.asset === source.asset)) return 'detached';
   if (Math.abs(clip.rate - 1) > 1e-6) return 'speed';
+  if (source.blocked) return source.blocked;
   if (clip.loop) return 'loop';
-  if (record.items.length >= MAX_LAID_ITEMS || record.mutes.length >= MAX_LAID_MUTES) return 'room';
+  const more = source.others ?? [];
+  if (source.from > MAX_LAID_SECONDS || more.some((piece) => piece.from > MAX_LAID_SECONDS)) return 'offset';
+  if (record.items.length + more.length >= MAX_LAID_ITEMS || record.mutes.length >= MAX_LAID_MUTES) return 'room';
   return null;
+}
+
+export function separateVideoAudio(record: LaidRecord, videoId: string, random?: () => number): LaidRecord {
+  const video = record.items.find((entry) => entry.id === videoId);
+  if (!video || video.kind !== 'video' || !video.asset || video.locked || (video.level === 0 && !video.loud)) return record;
+  if (record.items.length >= MAX_LAID_ITEMS || record.mutes.length >= MAX_LAID_MUTES || record.items.some((entry) => soundFromVideo(entry, video))) return record;
+  const track: LaidItem = {
+    kind: 'sound',
+    of: `laid-row-${video.id}`,
+    id: newLaidId(record.items.map((item) => item.id), random),
+    asset: video.asset,
+    at: video.at,
+    dur: video.dur,
+    scene: video.scene,
+  };
+  if (video.name !== undefined) track.name = video.name;
+  if (video.from !== undefined) track.from = video.from;
+  if (video.loud !== undefined) track.loud = video.loud;
+  if (video.level !== undefined) track.level = video.level;
+  const picture = { ...video, level: 0 };
+  delete picture.loud;
+  return { ...record, items: [track, ...record.items.map((item) => item === video ? picture : item)] };
 }
 
 /** The clip's sound moved to its own row: a sound item where it played, and the clip silenced in its scene. */
 export function detachClipSound(record: LaidRecord, source: ClipSoundSource, random?: () => number): { record: LaidRecord; id: string } {
-  const id = newLaidId(
-    record.items.map((item) => item.id),
-    random,
-  );
   const name = cleanLaidName(source.label);
-  const item: LaidItem = {
-    id,
-    kind: 'sound',
-    asset: source.asset,
-    ...(name !== undefined ? { name } : {}),
-    scene: source.scene,
-    at: roundLaid(clamp(source.at, 0, MAX_LAID_SECONDS)),
-    dur: roundLaid(clamp(source.dur, MIN_LAID_SECONDS, MAX_LAID_SECONDS)),
-    from: roundLaid(Math.max(0, source.from)),
-    level: Math.round(clamp(source.level, 0, 1) * 100) / 100,
-    of: source.scene,
-  };
+  const items = [...record.items];
+  const taken = record.items.map((item) => item.id);
+  for (const piece of [source, ...(source.others ?? [])]) {
+    const id = newLaidId(taken, random);
+    taken.push(id);
+    items.push({
+      id,
+      kind: 'sound',
+      asset: source.asset,
+      ...(name !== undefined ? { name } : {}),
+      scene: source.scene,
+      at: roundLaid(clamp(piece.at, 0, MAX_LAID_SECONDS)),
+      dur: roundLaid(clamp(piece.dur, MIN_LAID_SECONDS, MAX_LAID_SECONDS)),
+      from: roundLaid(Math.max(0, piece.from)),
+      level: Math.round(clamp(piece.level, 0, 1) * 100) / 100,
+      of: source.scene,
+    });
+  }
+  const id = items[record.items.length]!.id;
   const mutes = record.mutes.some((mute) => mute.scene === source.scene && mute.asset === source.asset)
     ? record.mutes
     : [...record.mutes, { scene: source.scene, asset: source.asset }];
-  return { record: { ...record, items: [...record.items, item], mutes }, id };
+  return { record: { ...record, items, mutes }, id };
 }
 
 /**
@@ -508,8 +587,15 @@ export function restoreDetachedSound(record: LaidRecord, id: string, parts: read
   const item = record.items.find((entry) => entry.id === id);
   if (item === undefined || item.kind !== 'sound' || item.of === undefined) return record;
   const scene = item.of;
-  const items = record.items.filter((entry) => entry.id !== id);
+  const returning = record.items.filter((part) => part.kind === 'sound' && part.of === scene && part.asset === item.asset);
+  if (returning.some((part) => part.locked)) return record;
+  const items = record.items.filter((part) => !returning.includes(part));
   const mutes = record.mutes.filter((mute) => !(mute.scene === scene && mute.asset === item.asset));
+  const source = items.findIndex((entry) => soundFromVideo(item, entry));
+  if (source >= 0) {
+    items[source] = attachLevel(items[source]!, item, false);
+    return { ...record, items, mutes };
+  }
   if (laidPartIndex(parts, scene) >= 0) return { ...record, items, mutes };
   const span = laidSpan(item, parts);
   const at = span?.start ?? 0;
@@ -517,10 +603,9 @@ export function restoreDetachedSound(record: LaidRecord, id: string, parts: read
     .filter((entry) => entry.kind === 'video' && entry.asset === item.asset && (entry.level ?? 1) === 0)
     .map((entry) => ({ entry, span: laidSpan(entry, parts) }))
     .sort((a, b) => Math.abs((a.span?.start ?? Infinity) - at) - Math.abs((b.span?.start ?? Infinity) - at))[0];
-  const level = item.level ?? 1;
   return {
     ...record,
-    items: silent === undefined ? items : items.map((entry) => (entry === silent.entry ? { ...entry, level } : entry)),
+    items: silent === undefined ? items : items.map((entry) => entry === silent.entry ? attachLevel(entry, item, false) : entry),
     mutes,
   };
 }
@@ -601,7 +686,7 @@ export function planLaid(record: LaidRecord, parts: readonly LaidPart[], assetKi
 export function soundWithLaid(clips: readonly ClipSoundUse[], record: LaidRecord, parts: readonly LaidPart[], laid: readonly ClipSoundUse[]): ClipSoundUse[] {
   const muted = (use: ClipSoundUse): boolean => {
     const part = parts[laidPartAt(parts, use.at + 1e-6)];
-    return part !== undefined && record.mutes.some((mute) => mute.scene === part.key && mute.asset === use.name);
+    return part !== undefined && record.mutes.some((mute) => mute.asset === use.name && (mute.scene === part.key || mute.scene === part.split?.of));
   };
   const out = clips.filter((use) => !muted(use));
   for (const use of laid) {

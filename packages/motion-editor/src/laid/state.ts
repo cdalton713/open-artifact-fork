@@ -64,7 +64,16 @@ export const laidNow = (): LaidRecord => readRecord(LAID_MODULE, parseLaidRecord
 
 /** The scenes as laid items see them, from the timeline's parts. */
 export function laidPartsOf(parts: readonly ClockPart[]): LaidPart[] {
-  return parts.map((part, index) => ({ key: laidSceneKey(part.key, index), start: part.playStart, dur: part.playDur, label: part.label }));
+  return parts.map((part, index) => {
+    const trim = part.whole === undefined ? undefined : { from: part.trimFrom ?? 0, was: part.whole };
+    return {
+      key: laidSceneKey(part.key, index),
+      start: part.playStart,
+      dur: part.playDur,
+      label: part.label,
+      ...(part.piece && { split: { ...part.piece, length: part.filmDur, ...(trim && { trim }) } }),
+    };
+  });
 }
 
 export const laidParts = (): LaidPart[] => laidPartsOf(useFilm.getState().clock?.parts ?? []);

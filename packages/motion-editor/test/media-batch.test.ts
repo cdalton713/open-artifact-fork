@@ -82,22 +82,22 @@ test('what an add of several came to, read out', () => {
 });
 
 test('what is asked of the agent after an add names what was added, around it or into the film', () => {
-  assert.equal(addedMediaWords('videos', true), 'Make an animation around the videos I added');
-  assert.equal(addedMediaWords('photo', false), 'Fit the photo I added into the animation');
+  assert.equal(addedMediaWords('videos', true), 'Make an edit around the videos I added');
+  assert.equal(addedMediaWords('photo', false), 'Fit the photo I added into the video');
   assert.deepEqual(addedMediaRequest('both', 2, 4, false), {
     title: 'Added photos and videos',
-    text: 'Fit the photos and videos I added into the animation. They are scenes 2 to 4.',
+    text: 'Fit the photos and videos I added into the edit. They are scenes 2 to 4.',
     context: { scene: 2, last: 4 },
   });
-  assert.equal(addedMediaRequest('video', 3, 3, true).text, 'Make an animation around the video I added.');
+  assert.equal(addedMediaRequest('video', 3, 3, true).text, 'Make an edit around the video I added.');
 });
 
 test('a removed video or photo that cannot go back says what ran out, and what to ask for', () => {
   assert.equal(words.noRoomToPutBack('photo', 'scenes', 'the agent'), 'There’s no room to put the photo back. Ask the agent to remove a scene, then undo again.');
-  assert.equal(words.noRoomToPutBack('video', 'length', 'Ada'), 'There’s no room to put the video back. Ask Ada to shorten the animation, then undo again.');
+  assert.equal(words.noRoomToPutBack('video', 'length', 'Ada'), 'There\u2019s no room to put the video back. Ask Ada to shorten the video, then undo again.');
   assert.equal(words.noRoomToPutBack('video', 'files', 'Ada'), 'There’s no room to put the video back. Ask Ada to remove files it no longer uses, then undo again.');
   assert.equal(words.putBackGone('photo'), 'Couldn’t put the photo back. You can add it again.');
-  assert.match(words.putBackGone('video'), /^The animation has changed since/);
+  assert.match(words.putBackGone('video'), /^The edit has changed since/);
 });
 
 test('undoing and redoing a caption change is read out, and the words say why they are off', () => {

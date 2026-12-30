@@ -74,7 +74,12 @@ export function CopyControls({ close }: { close: () => void }): ReactElement | n
           {uiText('Preparing')} {active} {'\u00b7'} {Math.round(progress * 100)}%
         </div>
       ) : count > 0 ? (
-        <span role="status">{count === 1 ? uiText('1 smaller copy shared') : uiText('{0} smaller copies shared', count)}</span>
+        <span role="status" className="flex flex-col gap-1">
+          {count === 1 ? uiText('1 smaller copy shared') : uiText('{0} smaller copies shared', count)}
+          <span className="text-fg-muted">
+            {count === 1 ? uiText('Everyone who can open this page can see the copy.') : uiText('Anyone who can open this edit can watch the copies')}
+          </span>
+        </span>
       ) : null}
       {failed.length > 0 && <span role="alert">{uiText('Some copies could not be shared. Reconnect the originals and try again.')}</span>}
       <div className="flex flex-wrap gap-2">

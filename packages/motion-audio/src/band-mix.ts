@@ -141,7 +141,10 @@ export function createBandMix(context: BaseAudioContext, destination: AudioNode,
   };
   const lift = masterGain(options.master.gain) * Math.pow(10, BAND_LIFT_DB / 20);
   const inputs = new Map<BandTrack, AudioNode>();
-  for (const track of plan.tracks) {
+  let close: AudioNode | undefined;
+  const routes = plan.tracks.map((track) => ({ track, near: false }));
+  if (plan.tracks.includes('fx')) routes.push({ track: 'fx', near: true });
+  for (const { track, near } of routes) {
     const chain = TRACK_CHAINS[track];
     const input = context.createGain();
     const high = context.createBiquadFilter();
@@ -190,7 +193,7 @@ export function createBandMix(context: BaseAudioContext, destination: AudioNode,
         holdLevel(send.gain, chain.room.send * chain.level * lift, options, now);
         input.connect(send);
       } else {
-        send.gain.value = chain.room.send;
+        send.gain.value = near ? 0.06 : chain.room.send;
         level.connect(send);
       }
       send.connect(room(chain.room.name));
@@ -221,10 +224,11 @@ export function createBandMix(context: BaseAudioContext, destination: AudioNode,
       merger.connect(out);
       nodes.push(delay, colour, feedback, merger, left, right);
     }
-    inputs.set(track, input);
+    if (near) close = input;
+    else inputs.set(track, input);
   }
   return {
-    inputs: { input: (track) => inputs.get(track) ?? null },
+    inputs: { input: (track, near) => (near && close ? close : inputs.get(track) ?? null) },
     stop() {
       const at = context.currentTime;
       try {

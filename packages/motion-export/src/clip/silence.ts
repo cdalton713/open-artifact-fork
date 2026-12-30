@@ -3,6 +3,7 @@
 import { ALL_FORMATS, AudioSample, BlobSource, Conversion, Input } from 'mediabunny';
 import { createMp4Output, withoutResizableArrayBuffers } from '../video/output.ts';
 import { VideoPartError } from './problem.ts';
+import { seekableMovie } from './fragment-reader.ts';
 
 const SILENCED_AUDIO_BITRATE = 128_000;
 
@@ -31,7 +32,7 @@ function hushed(sample: AudioSample, spans: readonly (readonly [number, number])
 
 /** `file` with its sound silent in each of `spans` (seconds of the file). Throws a {@link VideoPartError}. */
 export async function silenceVideoSpans(file: Blob, spans: readonly (readonly [number, number])[]): Promise<Uint8Array<ArrayBuffer>> {
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const input = new Input({ source: new BlobSource(await seekableMovie(file)), formats: ALL_FORMATS });
   const mp4 = createMp4Output();
   try {
     const conversion = await withoutResizableArrayBuffers(() =>

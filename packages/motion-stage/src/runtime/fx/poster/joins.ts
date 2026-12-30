@@ -2,6 +2,13 @@ import { rng } from '../numbers.ts';
 import { wobble } from './inks.ts';
 import { quartInOut } from './timing.ts';
 
+/** A lock or resize preference alone leaves the printed picture intact. */
+export function changedSheet(scene: string, entry: Record<string, unknown>): boolean {
+  if (typeof entry['id'] !== 'string' || !entry['id'].startsWith(scene + ':')) return false;
+  return Object.entries(entry).some(([name, change]) =>
+    name !== 'ratio' && name !== 'lock' && typeof change === 'object' && change !== null && Reflect.get(change, 'v') !== undefined);
+}
+
 /** How the next sheet comes over this one: `k` from 0 to 1, `art` draws it whole. */
 export type JoinDraw = (c: CanvasRenderingContext2D, w: number, h: number, k: number, art: () => void, how: JoinHow) => void;
 export interface JoinHow {

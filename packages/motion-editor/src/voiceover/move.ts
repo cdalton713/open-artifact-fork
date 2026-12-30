@@ -9,7 +9,7 @@ import { toast } from '@openartifactsai/ui';
 import { pushUndo } from '../engine/undo.ts';
 import { filmSource, writeFilmDocument } from '../host/live-film.ts';
 import { useFilm } from '../stores/film.ts';
-import { lineMoveDeclined, movedFrom, type LastMove, type LineMoveWrite } from './lines.ts';
+import { lineMoveDeclined, movedFrom, voiceLanding, type LastMove, type LineMoveWrite } from './lines.ts';
 import { narrationAtFor, narrationAtWrite, shiftNarrationAt } from './narration-code.ts';
 import { filmTimeOf } from './record.ts';
 import { useVoiceover } from './store.ts';
@@ -35,16 +35,23 @@ export function moveVoiceLine(line: VoiceoverLine, to: number): boolean {
   const film = decodeFilm(filmSource.documents());
   const from = narrationAtFor(film, line.audio);
   if (from === null) return false;
-  const toFilm = filmTimeOf(useFilm.getState().clock);
+  const clock = useFilm.getState().clock;
+  const toFilm = filmTimeOf(clock);
+  const target = playSeconds(voiceLanding(clock?.parts ?? [], to));
+  let destination: number = toFilm(target);
+  if (clock && clock.parts.some((part, i, all) => i > 0 && part.filmStart < all[i - 1]!.filmStart)) {
+    const scene = clock.parts[clock.partAtPlay(target)]!;
+    destination = Math.min(scene.filmStart + scene.filmDur - 0.01, Math.max(scene.filmStart + 0.01, destination));
+  }
   const shown = useVoiceover.getState().lines;
   const at = movedFrom(lastMoves.get(line.audio), from, shown) ?? line.at;
-  const next = shiftNarrationAt(from, toFilm(playSeconds(to)) - toFilm(playSeconds(at)));
+  const next = shiftNarrationAt(from, destination - toFilm(playSeconds(at)));
   if (next === null || next === from) return false;
   if (writeLineAt(line.audio, from, next) !== 'done') {
     toast.add({ title: MOVE_NOT_WRITTEN });
     return false;
   }
-  lastMoves.set(line.audio, { code: next, at: to, on: shown });
+  lastMoves.set(line.audio, { code: next, at: target, on: shown });
   pushUndo({
     label: MOVE_UNDO_LABEL,
     undid: MOVE_UNDONE,

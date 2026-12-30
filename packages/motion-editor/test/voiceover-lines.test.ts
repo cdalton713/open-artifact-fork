@@ -97,3 +97,12 @@ test('undoing a line move is off while the agent works, and changes nothing once
   assert.equal(lineMoveDeclined(null, false, write('unwritten'))?.keep, true);
   assert.equal(writes, 3);
 });
+
+test('positions the start, margin and inter-line gap on the recording clock after a speed change', () => {
+  const parts = [{ playStart: 0, playDur: 2, filmDur: 4 }];
+  const lines = [line(0, 0.5, 'One', 'one'), line(1.5, 0.25, 'Two', 'two')];
+  assert.ok(Math.abs(lineBounds(lines, 0, 2, parts)[1] - 0.85) < 1e-9);
+  assert.deepEqual(lineBounds(lines, 1, 2, parts), [0.65, 1.5]);
+  assert.deepEqual(lineBounds([lines[0]!], 0, 2, parts), [0, 1.25]);
+  assert.deepEqual(lineBounds(lines, 0, 2, [{ ...parts[0]!, filmDur: 1 }]), [0, 0.7]);
+});

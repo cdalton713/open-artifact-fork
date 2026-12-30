@@ -33,6 +33,10 @@ export interface RetouchProperties {
   turn?: { was: 0; v: number };
   /** Its height shown this many times as large, on top of `size`. */
   tall?: { was: 1; v: number };
+  /** Text wrapping: a CSS width before editing, then a pixel count and edge ("280 right"). */
+  wide?: RetouchPair<string>;
+  /** Manual aspect ratio preference for dragging edges. */
+  ratio?: { was: 0; v: -1 | 1 };
   radius?: RetouchPair<number>;
   hidden?: { was: 0; v: 1 };
   weight?: RetouchLinePair<number>;
@@ -58,6 +62,8 @@ export type RetouchProperty = keyof RetouchProperties;
 
 /** One thing on the picture whose look was changed by hand, and how the player finds it again. */
 export interface RetouchLayer extends RetouchProperties {
+  /** Apply to the matching lines that take turns in the same place. */
+  each?: 1;
   /** The scene, digits that only name the entry, then the thing's tag: `yard:3.1/h1`. */
   id: string;
   cls: string;
@@ -86,6 +92,14 @@ export const MAX_RETOUCHED_LAYERS = 64;
 export const MAX_RETOUCH_CLASS_CHARS = 200;
 
 export const RETOUCH_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}:\d{1,3}(?:\.\d{1,3}){0,23}\/[a-z][a-z0-9-]{0,31}$/;
+const relativeWidth = matching(/^[.0-9]{1,12}(?:%|em|rem|ch|px|v[a-z]{1,4}|c[a-z]{1,4})$/);
+export const isLayerWidth = (value: unknown): value is string =>
+  value === 'auto' || value === 'fit-content' || value === 'max-content' || value === 'min-content' || relativeWidth(value);
+const isTextMeasure = (value: unknown): value is string => {
+  if (typeof value !== 'string') return false;
+  const [width, align, extra] = value.split(' ');
+  return extra === undefined && !!width && width[0] !== '0' && isDigits(width, 1, 4) && (align === 'left' || align === 'center' || align === 'right');
+};
 export const RETOUCH_KIN_PATTERN = /^\d{1,4}\/\d{1,4}(\/[0-9a-z]{1,7})?$/;
 export const RETOUCH_COLOR_PATTERN = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
 export const RETOUCH_PARTS_PATTERN = /^[0-9a-f]{6}(\.[0-9a-f]{6}){0,31}$/;
@@ -147,6 +161,7 @@ export const APPEARANCE_RETOUCH_PROPERTIES = [
   'move',
   'turn',
   'tall',
+  'wide',
   'radius',
   'hidden',
   'svgfill',
@@ -155,10 +170,11 @@ export const APPEARANCE_RETOUCH_PROPERTIES = [
   'copy',
   'says',
   'lock',
+  'ratio',
 ] as const satisfies readonly RetouchProperty[];
 export const TEXT_RETOUCH_PROPERTIES = ['ink', 'weight', 'italic', 'px', 'leading', 'tracking', 'align', 'face'] as const satisfies readonly RetouchProperty[];
 /** Where a thing stands and how it is drawn there: what Move, Scale, Rotation, Width or Height and Edit points set. */
-export const PLACE_RETOUCH_PROPERTIES = ['move', 'size', 'turn', 'tall', 'points'] as const satisfies readonly RetouchProperty[];
+export const PLACE_RETOUCH_PROPERTIES = ['move', 'size', 'turn', 'tall', 'wide', 'points'] as const satisfies readonly RetouchProperty[];
 /** The colours that may name palette colours. */
 export const PALETTE_RETOUCH_PROPERTIES = ['fill', 'ink', 'svgfill', 'svgstroke'] as const satisfies readonly RetouchProperty[];
 /** The text styles that may show on every word of the line. */
@@ -172,6 +188,7 @@ export const RETOUCH_PROPERTIES = [
   'move',
   'turn',
   'tall',
+  'wide',
   'radius',
   'hidden',
   'weight',
@@ -185,6 +202,7 @@ export const RETOUCH_PROPERTIES = [
   'svgstroke',
   'points',
   'lock',
+  'ratio',
 ] as const satisfies readonly RetouchProperty[];
 
 export const isRetouchColor = matching(RETOUCH_COLOR_PATTERN);
@@ -267,6 +285,10 @@ function readProperties(item: JsonObject, id: string): RetouchProperties {
     properties.move = { was: RETOUCH_MOVE_ORIGIN, v: move.v };
   const turn = item.turn;
   if (isPlainObject(turn) && turn.was === 0 && numberWithin(...TURN_BOUNDS)(turn.v)) properties.turn = { was: 0, v: turn.v };
+  const { ratio } = item;
+  if (isPlainObject(ratio) && ratio.was === 0 && (ratio.v === -1 || ratio.v === 1)) properties.ratio = { was: 0, v: ratio.v };
+  const wide = readPair(item.wide, isLayerWidth, isTextMeasure);
+  if (wide !== undefined) properties.wide = wide;
   const tall = item.tall;
   if (isPlainObject(tall) && tall.was === 1 && numberWithin(...TALL_BOUNDS)(tall.v)) properties.tall = { was: 1, v: tall.v };
   if (isMark(item.lock)) properties.lock = { was: 0, v: 1 };
@@ -352,6 +374,7 @@ export function parseRetouchLayer(value: unknown, copy = false): RetouchLayer | 
     ...(isRetouchParts(parts) ? { parts } : {}),
     ...(typeof root === 'string' && isRetouchKey(root) ? { root } : {}),
     at,
+    ...(!copy && value.each === 1 ? { each: 1 } : {}),
     ...(keepsLabel ? { label } : {}),
     ...properties,
   };
@@ -380,7 +403,7 @@ export type RetouchChange = { [K in RetouchProperty]: { property: K; value: Reto
  * Where a layer is found: what a change by hand needs besides the value. `twin`: the change is to a duplicate, which
  * takes a look only once it exists.
  */
-export type RetouchTarget = Pick<RetouchLayer, 'id' | 'cls' | 'kin' | 'at'> & { parts?: string; root?: string; label?: string; twin?: boolean };
+export type RetouchTarget = Pick<RetouchLayer, 'id' | 'cls' | 'kin' | 'at' | 'each'> & { parts?: string; root?: string; label?: string; twin?: boolean };
 
 /**
  * The record with one value set by hand on a thing, or taken back (`value: null`). A hide also takes the target's
@@ -390,7 +413,7 @@ export function setRetouchProperty(record: RetouchedRecord, target: RetouchTarge
   const index = record.layers.findIndex((layer) => layer.id === target.id);
   if (target.twin === true && change.property !== 'copy' && change.value !== null && record.layers[index]?.copy === undefined) return record;
   const root = target.root !== undefined && isRetouchKey(target.root) ? { root: target.root } : {};
-  const found = { cls: target.cls, kin: target.kin, ...(isRetouchParts(target.parts) ? { parts: target.parts } : {}), ...root, at: target.at };
+  const found = { ...(target.each === 1 ? { each: target.each } : {}), cls: target.cls, kin: target.kin, ...(isRetouchParts(target.parts) ? { parts: target.parts } : {}), ...root, at: target.at };
   const current: RetouchLayer = index >= 0 ? { ...root, ...record.layers[index]! } : { id: target.id, ...found };
   const next: RetouchLayer = { ...current };
   if (index >= 0 && change.property === 'hidden') {
@@ -404,6 +427,7 @@ export function setRetouchProperty(record: RetouchedRecord, target: RetouchTarge
     if (label === '') delete next.label;
     else next.label = label;
   }
+  if (next.copy !== undefined) delete next.each;
   if (!hasAny(next, TEXT_RETOUCH_PROPERTIES)) delete next.label;
   const keep = hasAny(next, RETOUCH_PROPERTIES);
   const layers = record.layers.slice();
@@ -427,6 +451,7 @@ function layerJson(layer: RetouchLayer): Record<string, unknown> {
   const json: Record<string, unknown> = { id: layer.id, cls: layer.cls, kin: layer.kin };
   if (layer.parts !== undefined) json.parts = layer.parts;
   if (layer.root !== undefined) json.root = layer.root;
+  if (layer.each === 1 && layer.copy === undefined) json.each = 1;
   json.at = layer.at;
   if (layer.label !== undefined) json.label = layer.label;
   for (const key of RETOUCH_PROPERTIES) if (key !== 'copy' && key !== 'says' && layer[key] !== undefined) json[key] = layer[key];

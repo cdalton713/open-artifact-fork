@@ -14,6 +14,8 @@ import { ownStyles, emptyVariants, variantKeys, sampleWords, omitVariant } from 
 import { TYPE_KEYS, familyHead, offerType, typeSeen } from './type-style.ts';
 import { copiable, originalOf } from './copies.ts';
 import { middleOf, type LaidPlace } from './place.ts';
+import type { StageRect } from '../kit/geometry.ts';
+import { lineFamily, peersInLine, sharedNames, takeTurns, visibleLines } from '../layers/turns.ts';
 import { namedStack } from './named-stack.ts';
 
 const LOOKS = 10;
@@ -92,10 +94,16 @@ export function ask(scene: string, id: string, lo: number, hi: number, at: numbe
   }
   const candidates = variantKeys(variants);
   const initial = inOwnColors(() => sampleWords(el, candidates));
+  const near = read.worded && !twin && (!mine || mine.each) ? peersInLine(el, []) : [];
+  const observations: Array<Array<{ el: Element; style: ReturnType<typeof hues>; rect: StageRect }>> = [];
   for (let i = 0; i < LOOKS; i++) {
     const s = draw(lo + ((hi - lo) * i) / (LOOKS - 1));
     if (s === null) return null;
     const x = s !== false ? here() : null;
+    if (x && near.length > 1) observations.push(inOwnColors(() =>
+      visibleLines(near, stage).filter(({ opacity }) => opacity > 0.5)
+        .map(({ el: node, css, rect }) => ({ el: node, style: hues(css, node), rect })),
+    ));
     if (x && x !== el && el.isConnected) return null;
     const xs = x ? getComputedStyle(x) : null;
     if (!x || !xs || xs.display === 'none') continue;
@@ -107,6 +115,22 @@ export function ask(scene: string, id: string, lo: number, hi: number, at: numbe
     });
     cls = cls.filter((name) => x.classList.contains(name));
     for (const key of KEYS) if (h[key] !== read.first[key]) changed.add(key);
+  }
+  const names = near.length ? sharedNames(el, cls) : [];
+  const others = near.length ? peersInLine(el, names) : [];
+  const samples = observations.map((sample) => sample.filter((line) => others.includes(line.el)));
+  const each = !!mine?.each || (!mine && samples.some((frame) => frame.some((line) => line.el !== el)) &&
+    takeTurns(samples.map((frame) => frame.map((line) => line.rect))) &&
+    lineFamily(others, Math.min(stage.offsetWidth, stage.offsetHeight)));
+  if (each) {
+    cls = names;
+    const first = new Map<Element, ReturnType<typeof hues>>();
+    for (const line of samples.flat()) {
+      const start = first.get(line.el);
+      if (start) {
+        for (const key of KEYS) if (line.style[key] !== start[key]) changed.add(key);
+      } else first.set(line.el, line.style);
+    }
   }
   if (!boxed) for (const key of OF_BOX) changed.add(key);
   for (const key of changed) now[key] = null;
@@ -129,6 +153,7 @@ export function ask(scene: string, id: string, lo: number, hi: number, at: numbe
     lapsed,
     family,
     ...(twin ? { twin: true as const } : {}),
+    ...(each && { each: 1 as const }),
     ...(own.length > 0 ? { own } : {}),
     ...(variantKeys(variants).length ? { variants } : {}),
     ...(linePx !== null ? { linePx } : {}),
@@ -174,6 +199,8 @@ export function lookOn(el: Element, lo: number, hi: number, scene: string | null
     move: colour(now.move),
     turn: number(now.turn),
     tall: number(now.tall),
+    ...(typeof now.wide === 'string' && { wide: now.wide }),
+    ...(e?.each && { each: 1 as const }),
     ...(copiable(el) ? { copy: 0 as const } : {}),
     ...(e?.copy ? { twin: true as const } : {}),
     hidden: now.hidden === 0 ? 0 : null,

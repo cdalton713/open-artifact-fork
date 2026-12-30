@@ -13,6 +13,7 @@ import { EFFECT_NOTES, PITCHED_EFFECTS, VARIED_EFFECTS, effectDelay, effectGain,
 import { bendsPitch, pitchedGain, pitchedSeconds, renderPitched } from './band-pitched.ts';
 import { drumSeconds } from './band-drums.ts';
 import { AIR_LOOP_SECONDS } from './band-air.ts';
+import { effectTail, renderStereoEffect } from './stereo-effects.ts';
 import { fitPeak, hashText } from './dsp.ts';
 import { seededRandom } from './noise.ts';
 import type { PatchPreset } from './presets.ts';
@@ -21,6 +22,7 @@ import type { Sound } from './voice.ts';
 /** A band note's voice: the instrument its track plays it on, and which take of a drum or effect. */
 export interface BandPatch {
   readonly kind: 'band';
+  readonly effectMix?: 'studio' | 'accent';
   readonly track: BandTrack;
   readonly instrument: BandInstrument;
   /** The instrument's name, as the other voices have one. */
@@ -49,6 +51,7 @@ export const MAX_BEND_CENTS = 2400;
 
 /** What a band note is synthesized from, all of it in the cache's key. */
 export interface BandRender {
+  readonly studio?: true;
   readonly instrument: BandInstrument;
   /** The pitch it plays at. */
   readonly midi: number;
@@ -91,7 +94,8 @@ const round = (value: number, step: number): number => Math.round(value / step) 
 
 /** What `patch` and `sound` are synthesized from at sample rate `rate`, with only what changes the samples kept. */
 export function bandRender(patch: BandPatch, sound: Sound, rate: number): BandRender {
-  const instrument = pitchedEffect(patch.instrument) ?? patch.instrument;
+  const studio = patch.effectMix === 'studio' && patch.instrument.sort === 'effect' && effectTail(patch.instrument.name) !== undefined;
+  const instrument = studio ? patch.instrument : pitchedEffect(patch.instrument) ?? patch.instrument;
   const midi = pitchOf(patch.instrument, sound.midi);
   const vel = sound.vel / 127;
   const dur = round(sound.dur, 0.01);
@@ -104,6 +108,20 @@ export function bandRender(patch: BandPatch, sound: Sound, rate: number): BandRe
     case 'drum':
       return { ...base, midi: 0, layer: round(vel, 1 / 4), dur: 0, bend: 0, variant: patch.variant };
     case 'effect': {
+      if (studio) {
+        const varies = ['step', 'click', 'puff', 'cloth', 'thump'].includes(instrument.name);
+        const low = instrument.name === 'impact' || instrument.name === 'boom';
+        const key = low && sound.midi === 0 ? 30 : midi;
+        return {
+          ...base,
+          studio: true,
+          midi: low ? key > 38 ? 27 + ((key - 27) % 12) : Math.max(22, key) : midi,
+          layer: 1,
+          bend: 0,
+          dur: isTimedEffect(instrument.name) ? dur : 0,
+          variant: varies ? patch.variant : 0,
+        };
+      }
       const take = VARIED_EFFECTS.has(instrument.name) ? patch.variant : 0;
       const family = isInterfaceSound(instrument.name) ? Math.round(sound.settings.deal ?? 0) % 5 : 0;
       return {
@@ -125,7 +143,7 @@ export function bandRender(patch: BandPatch, sound: Sound, rate: number): BandRe
 }
 
 export const renderKey = (r: BandRender): string =>
-  [r.instrument.sort, r.instrument.name, r.midi, r.layer, r.dur, r.bend, r.variant, r.rate, r.cut === null ? '' : `${r.cut.after}/${r.cut.length}`].join('|');
+  [r.studio ? 'stereo' : r.instrument.sort, r.instrument.name, r.midi, r.layer, r.dur, r.bend, r.variant, r.rate, r.cut === null ? '' : `${r.cut.after}/${r.cut.length}`].join('|');
 
 /** Seconds the samples of a render last, before any tape stop. */
 export function renderSeconds(r: BandRender): number {
@@ -135,7 +153,7 @@ export function renderSeconds(r: BandRender): number {
     case 'drum':
       return drumSeconds(r.instrument.name);
     case 'effect':
-      return effectSeconds(r.instrument.name, r.dur);
+      return r.studio ? r.dur + (effectTail(r.instrument.name) ?? 0) : effectSeconds(r.instrument.name, r.dur);
     case 'air':
       return AIR_LOOP_SECONDS;
     default: {
@@ -157,7 +175,9 @@ export function synthesize(r: BandRender): Float32Array[] {
       channels = renderDrum(r.instrument.name, r.variant, { rate: r.rate, vel: r.layer, random });
       break;
     case 'effect':
-      channels = renderEffect(r.instrument.name, { rate: r.rate, vel: r.layer, dur: r.dur, midi: r.midi, variant: r.variant, random });
+      channels = r.studio
+        ? renderStereoEffect(r.instrument.name, r, random)
+        : renderEffect(r.instrument.name, { rate: r.rate, vel: r.layer, dur: r.dur, midi: r.midi, variant: r.variant, random });
       break;
     case 'air':
       channels = renderAir(r.instrument.name, { rate: r.rate, midi: r.midi, random });
@@ -271,6 +291,7 @@ export const renderRateFor = (sampleRate: number): number => Math.min(sampleRate
 /** The level a band note is played at. */
 export function bandGain(patch: BandPatch, vel: number): number {
   const loud = vel / 127;
+  if (patch.effectMix && patch.instrument.sort === 'effect') return loud * (patch.name === 'click' ? 4 : 2);
   const instrument = pitchedEffect(patch.instrument) ?? patch.instrument;
   switch (instrument.sort) {
     case 'pitched':

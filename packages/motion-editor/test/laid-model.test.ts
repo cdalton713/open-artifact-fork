@@ -21,6 +21,10 @@ import {
   moveBox,
   laidDisplayName,
   resizeFrom,
+  resizeExact,
+  shapeLocked,
+  setDimension,
+  startBox,
   rowTracks,
   newShapeInk,
   shapeItem,
@@ -322,4 +326,41 @@ test('several files are laid one after another from the playhead; photos alone e
   assert.equal(layInTurn([{ seconds: 15, photo: true }, { seconds: 15, photo: true }], 5, 20), null);
   assert.equal(layInTurn([{ seconds: 5, photo: false }, { seconds: 5, photo: true }], 15, 20), null);
   assert.deepEqual(layInTurn([{ seconds: 8, photo: false }], 15, 20), { starts: [15], seconds: [8] });
+});
+
+describe('placed shapes with a fixed aspect ratio', () => {
+  const aspect = 16 / 9;
+  const circle: LaidItem = {
+    id: 'o', kind: 'shape', shape: 'oval', ink: '#ff55ee', scene: 'intro', at: 0, dur: 1,
+    box: { x: 0.1, y: 0.1, w: 0.1875, h: 0.333 },
+  };
+
+  it('uses an exact circle as the start of every sequence of steps', () => {
+    assert.equal(shapeLocked(circle, aspect), true);
+    assert.equal(shapeLocked({ ...circle, keepRatio: false }, aspect), false);
+    assert.equal(shapeLocked({ ...circle, shape: 'rect' }, aspect), false);
+    assert.equal(shapeLocked({ ...circle, shape: 'line', keepRatio: true }, aspect), false);
+    let box = startBox(circle, aspect);
+    for (let i = 0; i < 25; i++) box = resizeExact(box, 'se', 0.01, 0, 'picture');
+    assert.ok(Math.abs(box.w * aspect - box.h) < 1e-12);
+    assert.equal(setDimension(circle, 'w', 0.45, aspect).box?.h, 0.8);
+    assert.equal(setDimension(circle, 'w', 0.2, aspect).box?.h, 0.356);
+    assert.equal(setDimension(circle, 'h', 0.4, aspect).box?.w, 0.225);
+    assert.equal(setDimension(circle, 'w', 2, aspect).box?.h, 2);
+  });
+
+  it('never silently locks a free ellipse after an edit makes it circular', () => {
+    const ellipse = { ...circle, box: { x: 0.1, y: 0.1, w: 0.3, h: 0.4 } };
+    assert.equal(shapeLocked(ellipse, aspect), false);
+    assert.equal(setDimension(ellipse, 'w', 0.225, aspect).keepRatio, false);
+    const changed = setDimension({ ...ellipse, keepRatio: true }, 'h', 0.5, aspect);
+    assert.equal(changed.box?.w, 0.375);
+    assert.equal(changed.keepRatio, true);
+  });
+
+  it('resizes about the center while the option key is down', () => {
+    const box = { x: 0.2, y: 0.3, w: 0.4, h: 0.2 };
+    assert.deepEqual(resizeFrom(box, 'w', -0.1, 0, false, true), { x: 0.1, y: 0.3, w: 0.6, h: 0.2 });
+    assert.deepEqual(resizeFrom(box, 's', 0, 0.05, 'picture', true), { x: 0.1, y: 0.25, w: 0.6, h: 0.3 });
+  });
 });

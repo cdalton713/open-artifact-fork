@@ -1,4 +1,4 @@
-import type { PlaySeconds } from '@openartifactsai/motion-core';
+import type { NarrationLine, PlaySeconds } from '@openartifactsai/motion-core';
 import type { FilmTimeline } from '../timeline.ts';
 import { duckEnvelope } from './duck.ts';
 import type { DuckPoint } from './duck.ts';
@@ -18,12 +18,38 @@ export type TakeIssue = 'big' | 'total' | 'undecodable' | 'long' | 'past' | 'cli
  */
 export interface DecodedNarration {
   readonly plan: NarrationPlan;
+  readonly accelerated?: ReadonlyMap<NarrationLine, AudioBuffer>;
   readonly takes: ReadonlyMap<string, AudioBuffer>;
   readonly found: ReadonlyMap<string, TakeIssue | number>;
   /** Each decoded take's waveform for the voiceover lane. */
   readonly peaks: ReadonlyMap<string, readonly number[]>;
   /** The gain that brings the takes to the narration's loudness target. */
   readonly gain: number;
+}
+
+export function spokenBuffer(narration: DecodedNarration, line: NarrationLine): AudioBuffer | undefined {
+  return line.rate === undefined ? narration.takes.get(takeKey(line)) : narration.accelerated?.get(line);
+}
+
+/** Check stated take lengths before stretching and cue overlaps on the play clock. */
+export function speechTimingNotes({ plan, found }: Pick<DecodedNarration, 'plan' | 'found'>, duration: number): string[] {
+  const notes: string[] = [];
+  for (const [index, line] of plan.lines.entries()) {
+    const label = 'Narration ' + line.audio + ' at ' + line.at.toFixed(2) + 's';
+    const speed = line.rate ?? 1;
+    const declared = line.dur * speed;
+    const source = found.get(takeKey(line));
+    const seconds = typeof source === 'number' ? source : declared;
+    if (Math.abs(seconds - declared) > 0.25)
+      notes.push(label + ' declares ' + declared.toFixed(2) + 's but the take lasts ' + seconds.toFixed(2) + 's.');
+    const end = line.at + seconds / speed;
+    const next = plan.lines[index + 1]?.at;
+    if (next !== undefined && end > next + 0.01)
+      notes.push(label + ' overlaps the next line at ' + next.toFixed(2) + 's.');
+    if (end > duration + 0.01)
+      notes.push(label + ' ends at ' + end.toFixed(2) + 's, past the end of the film at ' + duration.toFixed(2) + 's.');
+  }
+  return notes;
 }
 
 export interface SpeechClip {
@@ -46,7 +72,7 @@ export function placeSpeech(narration: DecodedNarration | null, timeline: FilmTi
   if (narration === null || hush === 'all') return null;
   const clips: SpeechClip[] = [];
   for (const line of narration.plan.lines) {
-    const buffer = narration.takes.get(takeKey(line));
+    const buffer = spokenBuffer(narration, line);
     const at = timeline.toPlay(line.at);
     if (buffer === undefined || at === null) continue;
     clips.push({ at, buffer });

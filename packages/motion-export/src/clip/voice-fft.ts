@@ -8,37 +8,43 @@ export const binOf = (hz: number): number => Math.round(hz * frameSize / voiceRa
 export const hzOf = (bin: number): number => bin * voiceRate / frameSize;
 export type Spectra = Float32Array[];
 
-const reverse = Uint16Array.from({ length: frameSize }, (_, i) => {
-  let result = 0;
-  for (let mask = frameSize >>> 1; mask; mask >>>= 1, i >>>= 1) if (i & 1) result |= mask;
-  return result;
-});
-const taper = Float64Array.from(reverse, (_, n) => Math.sqrt((1 - Math.cos(n * 2 * Math.PI / frameSize)) / 2));
-const rotations = Float64Array.from(reverse, (_, n) => {
-  const phase = (n & ~1) * Math.PI / frameSize;
-  return n % 2 ? -Math.sin(phase) : Math.cos(phase);
-});
+/** Both voice filters use interleaved complex samples, with different window sizes. */
+export function analyser(length: number) {
+  const reverse = Uint16Array.from({ length }, (_, i) => {
+    let result = 0;
+    for (let mask = length >>> 1; mask; mask >>>= 1, i >>>= 1) if (i & 1) result |= mask;
+    return result;
+  });
+  const rotations = Float64Array.from(reverse, (_, n) => {
+    const phase = (n & ~1) * Math.PI / length;
+    return n % 2 ? -Math.sin(phase) : Math.cos(phase);
+  });
 
-/** Input is filled in bit-reversed order. The inverse is the forward
- * transform of the conjugate, scaled when the real parts are summed. */
-function transform(z: Float64Array): void {
-  for (let stride = 2; stride <= frameSize; stride <<= 1) {
-    const phaseStep = 2 * frameSize / stride;
-    for (let pos = 0; pos < stride; pos += 2) {
-      const p = pos / 2 * phaseStep;
-      const c = rotations[p]!, s = rotations[p + 1]!;
-      for (let a = pos; a < z.length; a += stride * 2) {
-        const b = a + stride;
-        const x = z[b]! * c - z[b + 1]! * s;
-        const y = z[b]! * s + z[b + 1]! * c;
-        z[b] = z[a]! - x;
-        z[b + 1] = z[a + 1]! - y;
-        z[a] = z[a]! + x;
-        z[a + 1] = z[a + 1]! + y;
+  /** Input is filled in bit-reversed order. The inverse is the forward
+   * transform of the conjugate, scaled when the real parts are summed. */
+  function transform(z: Float64Array): void {
+    for (let stride = 2; stride <= length; stride <<= 1) {
+      const phaseStep = 2 * length / stride;
+      for (let pos = 0; pos < stride; pos += 2) {
+        const p = pos / 2 * phaseStep;
+        const c = rotations[p]!, s = rotations[p + 1]!;
+        for (let a = pos; a < z.length; a += stride * 2) {
+          const b = a + stride;
+          const x = z[b]! * c - z[b + 1]! * s;
+          const y = z[b]! * s + z[b + 1]! * c;
+          z[b] = z[a]! - x;
+          z[b + 1] = z[a + 1]! - y;
+          z[a] = z[a]! + x;
+          z[a + 1] = z[a + 1]! + y;
+        }
       }
     }
   }
+  return { reverse, transform };
 }
+
+const { reverse, transform } = analyser(frameSize);
+const taper = Float64Array.from(reverse, (_, n) => Math.sqrt((1 - Math.cos(n * 2 * Math.PI / frameSize)) / 2));
 
 export function analyse(input: Float32Array): Spectra {
   const z = new Float64Array(2 * frameSize);

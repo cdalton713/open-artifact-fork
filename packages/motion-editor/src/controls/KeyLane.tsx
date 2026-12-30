@@ -216,7 +216,7 @@ export function KeyLane({
       ref={container}
       role="toolbar"
       data-timeline-lane="keyframes"
-      aria-label={uiText('Keyframes, {0}', uiText('Whole animation'))}
+      aria-label={uiText('Keyframes, {0}', uiText('Whole video'))}
       className="relative max-h-24 overflow-x-clip overflow-y-auto"
     >
       {rows.map((row, i) => (

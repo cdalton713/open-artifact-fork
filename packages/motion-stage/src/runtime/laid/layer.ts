@@ -43,7 +43,13 @@ export interface LaidLayer {
 }
 
 export const laidParts = (parts: readonly FilmPart[]): LaidPart[] =>
-  parts.map((part, index) => ({ key: laidSceneKey(part.key, index), start: part.p0, dur: part.dur, label: part.label }));
+  parts.map((part, index) => ({
+    key: laidSceneKey(part.key, index),
+    start: part.p0,
+    dur: part.dur,
+    label: part.label,
+    ...(part.split && { split: { ...part.split, length: part.nat, ...(part.trim && { trim: part.trim }) } }),
+  }));
 
 const IMPORTANT = (style: CSSStyleDeclaration, name: string, value: string): void => style.setProperty(name, value, 'important');
 

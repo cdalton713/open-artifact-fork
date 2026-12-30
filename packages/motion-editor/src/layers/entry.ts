@@ -28,6 +28,7 @@ export interface EntryLook {
   lapsed: readonly RetouchProperty[];
   /** A duplicate made by hand: its entry is its own, never another thing's. */
   twin?: true;
+  each?: 1;
 }
 
 /** A layer as far as entries go. */
@@ -103,13 +104,14 @@ export function entryTarget(
     )?.id ??
     freshEntryId(thing.id, new Set(layers.map((layer) => layer.id)), digits());
   const existing = layers.find((layer) => layer.id === id);
-  const { cls, kin, parts, at } = property === 'hidden' && look.loose === true ? look : (existing ?? look);
+  const { cls, kin, parts, at, each } = property === 'hidden' && look.loose === true ? look : (existing ?? look);
   return {
     id,
     cls,
     kin: kin ?? look.kin,
     ...(parts !== undefined ? { parts } : {}),
     at,
+    ...(each === 1 ? { each } : {}),
     ...(thing.texts[0] !== undefined ? { label: thing.texts[0] } : {}),
   };
 }
@@ -166,6 +168,7 @@ export function appliesAcrossWords(look: EntryLook, property: RetouchProperty, l
 }
 
 export function pairChange(property: RetouchProperty, was: Value | undefined, v: Value, all = false): RetouchChange | null {
+  if (property === 'ratio') return { property, value: v === 1 || v === -1 ? { was: 0, v } : null };
   if (property === 'hidden') return { property, value: v === 1 ? { was: 0, v: 1 } : null };
   if (v === null || was === undefined || was === null) return v === null ? ({ property, value: null } as RetouchChange) : null;
   if (all) return { property, value: { was, v, all: 1 } } as RetouchChange;

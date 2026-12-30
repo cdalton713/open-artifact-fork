@@ -3,6 +3,9 @@
  * version's documents as the film's, the film at another aspect ratio, and the page's writes sent where they belong.
  */
 
+import { afterViewFocus, expectViewFocus, stopViewNotices } from './view-notices.ts';
+import { useFilm } from '../stores/film.ts';
+import { commitFields } from '../engine/field-edits.ts';
 import { announce } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import {
@@ -27,6 +30,7 @@ import {
   type FilmVersions,
 } from '@openartifactsai/motion-core';
 import type { DocumentValue } from '@openartifactsai/live-store';
+import { isRunning, useExport } from '../export/store.ts';
 import { clearUndo } from '../engine/undo.ts';
 import { videoFlags } from '../host/flags.ts';
 import { filmSource, setFilmLens, storedFilmDocuments, writeStoredFilmDocuments, type FilmDocuments, type FilmLens } from '../host/live-film.ts';
@@ -62,6 +66,10 @@ function lensFor(view: FilmView): FilmLens {
 export function showView(view: FilmView): void {
   const current = useVersions.getState().view;
   if (sameFilmView(current, view)) return;
+  if (typeof document !== 'undefined' && document.hasFocus() && document.activeElement !== document.body) {
+    expectViewFocus(() => useFilm.getState().stage !== 'loading');
+  }
+  commitFields();
   useVersions.setState({ view });
   if (current.version !== view.version) clearUndo();
   setFilmLens(sameFilmView(view, MAIN_FILM_VIEW) ? null : lensFor(view));
@@ -74,7 +82,14 @@ export function showView(view: FilmView): void {
 export function pickView(view: FilmView): void {
   const current = useVersions.getState().view;
   if (sameFilmView(current, view)) return;
+  if (isRunning(useExport.getState())) {
+    announce(words.EXPORTING);
+    return;
+  }
   const kind = current.version !== view.version ? (canSwapViews() ? 'page' : null) : /^Apple/.test(navigator.vendor ?? '') ? null : swapKind();
+  if (typeof document !== 'undefined') {
+    expectViewFocus(() => sameFilmView(useVersions.getState().view, view) && useFilm.getState().stage !== 'loading');
+  }
   swapView(kind, () => showView(view));
 }
 
@@ -123,7 +138,7 @@ export function startVersions(): () => void {
     const ratios = new Set(shapes.map((shape) => shape.ratio));
     const came = shapes.filter((shape) => !listed.has(shape.ratio) && state.waiting.some((one) => sameShape(one, shape)));
     listed = ratios;
-    if (came.length > 0) announce(words.ready(came.map(sizeLabel)));
+    if (came.length > 0) afterViewFocus(() => announce(words.ready(came.map(sizeLabel))));
     useVersions.setState({
       versions,
       waiting: state.waiting.filter((one) => !shapes.some((shape) => sameShape(shape, one))),
@@ -143,7 +158,7 @@ export function startVersions(): () => void {
   const changed = () => route(location.hash);
   window.addEventListener('hashchange',changed);
   const stopReport = startPartReport({
-    shell: session().shell,
+    shell: session().inline ? null : session().shell,
     present: (hash) => (FILM_PART.test(hash) && filmSource.loaded()
       ? pageLinkTarget(flags.versions ? readFilmVersions(storedFilmDocuments()) : readFilmVersions(new Map()), hash) !== undefined
       : null),
@@ -151,6 +166,7 @@ export function startVersions(): () => void {
     arrive: route,
   });
   return () => {
+    stopViewNotices();
     stopReport();
     stop();
     window.removeEventListener('hashchange',changed);

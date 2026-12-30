@@ -74,7 +74,6 @@ export class Drawing extends Shape {
   private time = 0;
   private shadow?: SVGEllipseElement;
   private contours = new Map<SVGPathElement, { line: number; source: string }>();
-  private start?: [number, number];
   camera?: Bearing;
   plane_?: SVGGElement;
   get tall() {
@@ -311,8 +310,11 @@ export class Drawing extends Shape {
     else this.plan = new PlacementTrack(place);
     if (this.measured > 0 && this.kind !== 'weighed') place.floor.fit?.(this.height, this.measured);
     this.rev++;
-    if (this.camera && this.start) return this.stand(...this.start);
     return this.play(this.time);
+  }
+  /** Viewing a drawing from above uses the same projected surface. */
+  above(_options?: Values) {
+    return this;
   }
   heading(angle: number) {
     if (this.camera && this.camera.heading !== angle) {
@@ -322,7 +324,6 @@ export class Drawing extends Shape {
     return this;
   }
   stand(x: number, z = 0) {
-    this.start = [x, z];
     if (this.camera) {
       Object.assign(this.camera, { x, z });
       x *= units;

@@ -1,5 +1,21 @@
 # Looking at your film
 
+Check the entire cut as well as individual scenes. When either inspection or offline stills
+report `too fast to read`, follow [timing.md](timing.md) before trying to repair the warning.
+With a connected editor, use its completed reply. Give an offline analysis time to finish its
+reading pass, which can take another 2.5 seconds. Offline stills keep drawing when
+extra checks would crowd out the flash scan. If a slow run produces no warnings
+for the last few scenes, check those moments in a shorter batch.
+
+Compare the visible artwork to each intended source. Restore a missing logo, an obscured control
+or an accidental crop. Respect redactions and deliberate omissions. In a product demo, a short
+chip can occupy clear space inside the window as described in [product.md](product.md).
+
+Check that natural surfaces keep their own colors when brand colors are present. Correct
+unintended tints unless the brief, a flat or high-energy treatment, a house style or a design
+system specifically calls for them. Source and color corrections can cover every affected scene,
+independently of the three-scene review limit.
+
 Use the stills command or a host snapshot by default. The owner page can answer sheet requests only when enabled. If the page returns `off`, continue with stills.
 
 You arrive here from finalize.md §5 once the last batch of a film made this turn has gone out, or from [Rebuild](rebuild.md), [Controls](controls.md) or [Aspect ratios](ratios.md). You look at the whole

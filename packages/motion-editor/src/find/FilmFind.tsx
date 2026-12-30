@@ -5,7 +5,7 @@
  */
 
 import { uiText } from '../i18n/labels.ts';
-import { createElement, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
+import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
 import { ArrowDown, ArrowUp, CaseSensitive, ChevronRight, ChevronDown, X } from 'lucide-react';
 import { create } from 'zustand';
 import { ToolButton } from '@openartifactsai/editor-kit/react';
@@ -25,7 +25,8 @@ import { readForFind, useFilmText } from '../reading/reader.ts';
 import { useSpokenLines } from '../reading/use-scene-texts.ts';
 import { selectDuration, selectParts, selectSceneReports, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
-import { useAllTitles, useTitlesOffered } from '../titles/store.ts';
+import { titleRect } from '../titles/title-rect.ts';
+import { useAllTitles, useTitles, useTitlesOffered } from '../titles/store.ts';
 import { MORE_GROUP, registerMoreItem } from '../transport/more.ts';
 import {
   MAX_QUERY_CHARS,
@@ -34,6 +35,8 @@ import {
   filmMatches,
   firstMatchFrom,
   matchTime,
+  visibleHit,
+  searchAtStart,
   oneLine,
   type FilmMatch,
   type FilmWords,
@@ -87,7 +90,11 @@ export function openFilmFind(replace = false): void {
 
 export function closeFilmFind(): void {
   useFilmFind.setState({ open: false, seed: null, query: '', matches: [], index: -1 });
-  requestAnimationFrame(() => document.querySelector<HTMLElement>('button[data-video-play]')?.focus());
+  requestAnimationFrame(() => {
+    if (document.hasFocus() && !useFilmFind.getState().open && document.activeElement === document.body) {
+      document.querySelector<HTMLElement>('button[data-video-play]')?.focus({ preventScroll: true });
+    }
+  });
 }
 
 /** The film's words as find reads them: titles, what the scenes were read to show, and what is said. */
@@ -99,6 +106,7 @@ function useFilmWords(): { words: FilmWords[]; pending: boolean } {
   const load = useFilmText((s) => s.load);
   const read = useFilmText((s) => s.read);
   const titles = useAllTitles();
+  const boxes = useTitles((s) => s.boxes);
   const editableTitles = useTitlesOffered();
   const spoken = useSpokenLines();
   return useMemo(() => {
@@ -113,9 +121,12 @@ function useFilmWords(): { words: FilmWords[]; pending: boolean } {
         .filter((title) => title.scene === part.titleKey && !title.hidden)
         .map((title) => {
           const rate = part.span > 0 ? (part.to - part.from) / part.span : 1;
-          const width = meta ? Math.min(meta.width, title.size * meta.height * title.text.length * 0.6) : 0;
-          const height = meta ? title.size * meta.height * 1.25 : 0;
-          const box = meta ? ([title.x * meta.width - width / 2, title.y * meta.height - height / 2, width, height] as const) : null;
+          const size = meta ? title.size * Math.min(meta.width, meta.height) : 0;
+          const measured = boxes.get(title.id);
+          const rect = meta && measured ? titleRect(title, measured, meta) : null;
+          const width = meta ? Math.min(meta.width, size * title.text.length * 0.6) : 0;
+          const box = rect ? [rect.x, rect.y, rect.w, rect.h] as const :
+            meta ? [title.x * meta.width - width / 2, title.y * meta.height - size * 0.625, width, size * 1.25] as const : null;
           return {
             title: title.id,
             locked: !editableTitles || !!title.locked,
@@ -145,7 +156,7 @@ function useFilmWords(): { words: FilmWords[]; pending: boolean } {
       words: [...shown, ...said].filter((words) => words.text.trim() !== ''),
       pending: load !== meta || nextUnread(stretches, reports, read) !== -1,
     };
-  }, [parts, duration, reports, meta, load, read, titles, spoken, editableTitles]);
+  }, [parts, duration, reports, meta, load, read, titles, boxes, spoken, editableTitles]);
 }
 
 /** Where a time falls, for the count read out: the scene's name, when the film has more than one. */
@@ -180,13 +191,13 @@ function FindBar(): ReactElement {
   const search = (text: string): void => {
     setMessage('');
     nextQuery.current = null;
-    const found = filmMatches(wordsNow.current, text, matchCase);
+    const found = filmMatches(wordsNow.current, text, matchCase, replacing);
     const at = found.length === 0 ? -1 : firstMatchFrom(found, usePlayback.getState().time);
     useFilmFind.setState({ query: text, matches: found, index: at });
     show(found[at]);
   };
   const step = (delta: 1 | -1): void => {
-    const found = filmMatches(wordsNow.current, useFilmFind.getState().query, matchCase);
+    const found = filmMatches(wordsNow.current, useFilmFind.getState().query, matchCase, replacing);
     if (found.length === 0) return useFilmFind.setState({ matches: found, index: -1 });
     const was = Math.min(useFilmFind.getState().index, found.length - 1);
     const next = was < 0 ? (delta > 0 ? 0 : found.length - 1) : (was + delta + found.length) % found.length;
@@ -209,8 +220,10 @@ function FindBar(): ReactElement {
   // Words read later (scenes read in the background) join the matches without moving the one shown.
   useEffect(() => {
     if (query.trim() === '') return;
-    const found = filmMatches(words, query, matchCase);
-    const current = matches[index];
+    const found = filmMatches(words, query, matchCase, replacing);
+    const current = replacing && matches[index]?.alike
+      ? [...matches.slice(index), ...matches.slice(0, index)].find((candidate) => !candidate.alike)
+      : matches[index];
     const keep = current === undefined ? -1 : found.findIndex((match) => match.key === current.key);
     const focus = nextQuery.current;
     const next =
@@ -227,14 +240,33 @@ function FindBar(): ReactElement {
     if (!pending && focus !== null) {
       nextQuery.current = null;
       show(found[next]);
-    } else if (!current && next >= 0) show(found[next]);
+    } else if ((!current || (replacing && matches[index]?.alike)) && next >= 0) show(found[next]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [words, matchCase, pending]);
+  }, [words, matchCase, pending, replacing]);
 
   const total = matches.length;
+  const bar = useRef<HTMLDivElement>(null);
   const blank = query.trim() === '';
   const offTip = blank ? TYPE_TO_SEARCH : total === 0 ? NO_MATCHES : null;
   const current = matches[index];
+  const playing = usePlayback((s) => s.playing);
+  useLayoutEffect(() => {
+    const panel = bar.current;
+    const player = panel?.parentElement;
+    if (!panel || !player) return;
+    const place = () => {
+      const ring = player.querySelector('[data-find-ring]');
+      const start = !!ring && searchAtStart(ring.getBoundingClientRect(), player.getBoundingClientRect(),
+        panel.getBoundingClientRect(), getComputedStyle(panel).direction === 'rtl');
+      panel.style.insetInlineStart = start ? '0.5rem' : '';
+      panel.style.insetInlineEnd = start ? 'auto' : '';
+    };
+    place();
+    const size = new ResizeObserver(place);
+    size.observe(player);
+    size.observe(panel);
+    return () => size.disconnect();
+  }, [current, replacing, playing]);
   const change = (all: boolean): void => {
     if (pending || !editable || !current) return;
     const targets = all ? matches : [current];
@@ -295,9 +327,10 @@ function FindBar(): ReactElement {
   };
   return (
     <div
+      ref={bar}
       role="search"
       aria-label={FIND_IN_PAGE}
-      className="absolute top-3 right-2 z-40 flex w-96 max-w-[calc(100%-1rem)] flex-col gap-1 rounded-xl border border-line bg-chrome p-1 shadow-chrome"
+      className="absolute top-3 end-2 z-40 flex w-96 max-w-[calc(100%-1rem)] flex-col gap-1 rounded-xl border border-line bg-chrome p-1 shadow-chrome"
       data-film-find=""
       onCut={(event) => event.stopPropagation()}
       onCopy={(event) => event.stopPropagation()}
@@ -417,25 +450,17 @@ export function FilmFind(): ReactElement | null {
 function FindRing({ scale }: StageOverlayContext): ReactElement | null {
   const open = useFilmFind((s) => s.open);
   const match = useFilmFind((s) => s.matches[s.index]);
-  const matches = useFilmFind((s) => s.matches);
   const time = usePlayback((s) => s.time);
-  if (!open || match === undefined) return null;
+  const playing = usePlayback((s) => s.playing);
+  const box = visibleHit(match, time, playing);
+  if (!open || !box) return null;
   return (
-    <>
-      {Array.from(new Set(matches.map((m) => m.words))).map((words, i) => {
-        const box = words.box;
-        if (!box || time < words.from - 0.05 || time > words.to + 0.05 || words.heard) return null;
-        return (
-          <div
-            key={i}
-            aria-hidden="true"
-            data-find-ring={words === match.words ? 'current' : 'also'}
-            className="pointer-events-none absolute rounded-[2px] border border-amber-400/60 bg-amber-300/20 data-[find-ring=current]:outline-2 data-[find-ring=current]:outline-offset-2 data-[find-ring=current]:outline-orange-400"
-            style={{ left: box[0] * scale, top: box[1] * scale, width: box[2] * scale, height: box[3] * scale }}
-          />
-        );
-      })}
-    </>
+    <div
+      aria-hidden="true"
+      data-find-ring="current"
+      className="pointer-events-none absolute z-[5] rounded-[2px] outline-2 outline-offset-4 outline-[#ff9632]"
+      style={{ left: box[0] * scale, top: box[1] * scale, width: box[2] * scale, height: box[3] * scale }}
+    />
   );
 }
 

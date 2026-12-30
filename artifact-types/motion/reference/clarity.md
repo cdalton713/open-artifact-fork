@@ -30,6 +30,13 @@ moves or effects.
 
 ## Parts
 
+Review the sequence as thumbnails with headings hidden. Each chapter should be recognizable by
+a new location, time of day, lighting or background composition. Change the scenery and retain
+the real colors, visual detail and drawing style. Let a returning overview take on the next
+chapter's light as it leads into that chapter. Name the setting and palette for each chapter
+in the look description. Honor narrower constraints when matching a deck, a flat design or
+specific brand rules.
+
 Only when the film walks through several steps, features, topics or results. People lose the thread when one point
 slides into the next and every cut feels the same; a fresh heading, or an `enter` laid over yet another picture of the
 same sort, does not fix that.

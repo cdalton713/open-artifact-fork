@@ -1,6 +1,6 @@
 # Looks first
 
-This page applies only while the view context carries `"looks":"on"`: the page can then lay sketched looks over an
+This page applies only while the host instructions or the view context carry `"looks":"on"`: the page can then lay sketched looks over an
 empty film. Otherwise ignore it and never bring it up.
 
 With looks first, the person is shown several possible directions on the film's empty stage and chooses one; only then
@@ -69,7 +69,7 @@ sentence describing the action.
 
 ## Files
 
-Make the film first if it doesn't exist yet. The look files go under `modules/` no matter which version is showing.
+Make the film first if it doesn't exist yet. The look files go under `modules/` no matter which variant is showing.
 Don't write `film/script` or `modules/scenes.json` before the pick: either one turns the stage into a film and the looks
 vanish.
 

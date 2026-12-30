@@ -31,10 +31,10 @@ export const layFrame: LayFrame = (under, over, pw, ph) => {
  * FrameStallError.
  */
 export function stageExportFrame(source: FrameSource, raster: RasterHost, lay: LayFrame = layFrame): ExportFrame {
-  return async (t, width, height) => {
+  return async (t, width, height, readAhead) => {
     const facts = source.facts();
     if (facts === null) throw new FrameStallError(words.filmNotLoaded);
-    const answer = await source.frame(t, { scale: width / facts.width, smallMedia: false, readFx: SNAPSHOT_SETTINGS.fx === 'read', smooth: false, lift: true });
+    const answer = await source.frame(t, { scale: width / facts.width, smallMedia: false, readFx: SNAPSHOT_SETTINGS.fx === 'read', smooth: false, lift: true, ...(readAhead ? { readAhead } : {}) });
     switch (answer.kind) {
       case 'unloaded':
         throw new FrameStallError(words.filmNotLoaded);

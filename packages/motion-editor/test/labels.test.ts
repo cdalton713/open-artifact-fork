@@ -69,3 +69,13 @@ test('the address can name the editor’s language, over the browser’s', () =>
   assert.equal(editorLanguage('?lang=xx', ['zh-CN']), 'en');
   assert.equal(editorLanguage('', ['zh-CN']), 'zh-Hans');
 });
+
+test('the notification region and the centre caption guide have spoken labels', async () => {
+  const chinese = (await packages['zh-Hans']()).default;
+  assert.equal(chinese.Notifications, '\u901a\u77e5');
+  for (const load of Object.values(packages)) {
+    const labels = (await load()).default;
+    assert.ok(labels.Notifications.length > 0);
+    assert.ok(labels.Middle.length > 0);
+  }
+});

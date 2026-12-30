@@ -46,6 +46,11 @@ function heard(score: HeardScore): Heard[] {
   for (const event of score.events) {
     const silentMove = (event.track !== undefined && event.kind === 'note' && event.midi === 0) || event.patch === 'stop' || event.patch === 'filter';
     if (silentMove) continue;
+    if (!event.track && event.kind === 'fx' && event.patch.startsWith('@')) {
+      if (!event.off && event.level !== 0 && event.vel > 0 && score.mix?.effects !== 0)
+        out.push({ from: event.t, to: event.t + event.dur, music: false, name: '@' });
+      continue;
+    }
     const patch = patchOf(event);
     if (patch === null) continue;
     const effect = isEffectsEvent(event) || patch.kind === 'fx';

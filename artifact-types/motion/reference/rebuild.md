@@ -1,5 +1,7 @@
 # Rebuilding a screen recording as layers
 
+Apply the file and container checks in [footage.md](footage.md) before any probe or frame extraction.
+
 Read this only when the person asks, in their own words, for a screen recording to be redrawn so that its text and
 boxes become layers they can edit. Trimming it, zooming into it or putting captions over it is not that request: the
 video stays a clip (footage.md). Never suggest a rebuild yourself. For the stretch you rebuild, this page takes the

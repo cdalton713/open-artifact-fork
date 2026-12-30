@@ -1,5 +1,5 @@
 import { uiText } from '../i18n/labels.ts';
-export const WHOLE_ANIMATION = uiText('The whole animation');
+export const WHOLE_ANIMATION = uiText('Whole video');
 export const YOU = uiText('You');
 export const COMMENTS_HINT = uiText('Click the picture to comment on that moment. R marks a stretch, Enter comments on it.');
 export const RANGE_TOO_SHORT = uiText('That stretch is too short to comment on, so the comment is on this moment.');

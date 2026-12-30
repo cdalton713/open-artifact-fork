@@ -8,6 +8,9 @@ import {
   MIN_BAND_SECONDS,
   adjustmentFor,
   soundCueId,
+  soundStem,
+  cueFitsFile,
+  cuePitchLimit,
   type LaidBandName,
   type LaidRecord,
 } from '@openartifactsai/motion-core';
@@ -233,13 +236,17 @@ export function EffectFields({ card, blocked }: { card: BandCard; blocked: boole
   }
   const { cue, event } = item;
   const adjusted = adjustmentFor(record, cue);
-  const sounds = new Set([
-    cue.sound,
-    ...FX_NAMES,
-    ...BAND_EFFECTS,
-    ...(files ?? []).filter((a) => a.name.endsWith('.sound.mp4')).map((a) => '@' + a.name.slice(0, -10)),
-  ]);
+  const lengths = new Map<string, number | undefined>();
+  for (const file of files ?? []) {
+    const stem = soundStem(file.name);
+    if (stem) lengths.set('@' + stem, file.dur);
+  }
   const name = adjusted?.as ?? cue.sound;
+  const sounds = new Set([cue.sound, ...FX_NAMES, ...BAND_EFFECTS, ...lengths.keys(), name]);
+  const pitch = event.shift ?? 0;
+  const offset = event.params?.fileOffset ?? 0;
+  const highest = cuePitchLimit(offset, lengths.get(name), pitch);
+  const available = [...sounds].filter((key) => key === name || cueFitsFile(offset, lengths.get(key), pitch));
   return (
     <div data-effect-fields="" className="flex min-w-0 flex-col gap-2 px-4 py-2">
       <div className="flex items-center justify-between">
@@ -252,7 +259,7 @@ export function EffectFields({ card, blocked }: { card: BandCard; blocked: boole
         <SelectInput
           aria-label={uiText('Sound')}
           value={name}
-          options={[...sounds].map((value) => ({ value, label: value, disabled: blocked }))}
+          options={available.map((value) => ({ value, label: value, disabled: blocked }))}
           onChange={(as) => adjustSound(cue, { as }, uiText('Swap sound effect'))}
         />
       </Row>
@@ -279,11 +286,11 @@ export function EffectFields({ card, blocked }: { card: BandCard; blocked: boole
         label={uiText('Pitch')}
         unit=" st"
         step={1}
-        value={event.shift ?? 0}
+        value={pitch}
         min={-12}
-        max={12}
+        max={highest}
         disabled={blocked}
-        commit={(n) => adjustSound(cue, { pitch: n }, uiText('Sound effect pitch'))}
+        commit={(n) => adjustSound(cue, { pitch: Math.min(n, highest) }, uiText('Sound effect pitch'))}
       />
       <div className="flex items-center justify-between">
         <Button

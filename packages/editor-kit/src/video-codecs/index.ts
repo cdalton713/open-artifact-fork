@@ -8,6 +8,7 @@ import { findMissedKeyPackets } from './packets.ts';
 import { steadyWebKitDecoder } from './webkit-decoder.ts';
 
 export { aacBroken, firstAudioCodec, type AacAsk } from './aac.ts';
+export { boxesIn, readMoov, typeAt, type Box } from './boxes.ts';
 export { fixDecoderConfig, readSpsColour, undoubleAvcHeaders, withColourDescription, escapeNal, unescapeNal } from './avc-config.ts';
 export { fileParts, framePlace, movieParts, partsLength, placeFrame, placeSound, playedCut, playedSpans, type PlayedCut, type PlayedPart } from './edit-list.ts';
 export { firefoxI420Frames, watchEncoders, type EncoderWatch } from './encoders.ts';

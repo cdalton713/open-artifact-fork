@@ -19,7 +19,7 @@ export type EstimateState =
 
 /** What the export is doing now: the phase the progress names, and how far it is. */
 export interface Progress {
-  phase: 'probe' | 'audio' | 'frames' | 'mux' | 'files' | 'save' | null;
+  phase: 'loading' | 'probe' | 'audio' | 'frames' | 'mux' | 'files' | 'save' | null;
   done: number;
   total: number;
   /** Frames a second over the last moments, while the frames are drawn; null until it can be told. */
@@ -44,7 +44,7 @@ export interface MadeFile {
   leftOut: { fonts: readonly string[]; files: readonly string[] };
   /** The sound of an added video was not in time (or could not be read), so the file goes without it. */
   clipsSilent?: boolean;
-  voiceLost?:boolean;
+  voiceLost?: boolean;
   flashAt?:number;
 }
 
@@ -65,6 +65,8 @@ export type ExportStep =
   | { kind: 'unsaved'; format: ExportFormatId; made: MadeFile; saving: boolean }
   | {
       kind: 'failed';
+      /** The owner has disabled downloads. This file cannot be offered again. */
+      denied?: boolean;
       format: ExportFormatId;
       title: string;
       message: string;
@@ -77,8 +79,12 @@ export type ExportStep =
 
 export interface ExportState extends MovieSelection {
   open: boolean;
+  /** A private renderer is drawing a snapshot. Its dialog can be hidden without cancelling the job. */
+  background: boolean;
+  collapsed: boolean;
   format: ExportFormatId;
   video: VideoOptions;
+  videoPicked: boolean;
   gif: GifPresetName;
   shape: ShapeChoice;
   step: ExportStep;
@@ -95,10 +101,13 @@ export const OPTIONS_STEP: ExportStep = { kind: 'options' };
 
 export const useExport = create<ExportState>()(() => ({
   open: false,
+  background: false,
+  collapsed: false,
   captions: 'picture',
   scene: null,
   format: 'video',
   video: defaultVideoOptions(30),
+  videoPicked: false,
   gif: 'standard',
   shape: OWN_SHAPE,
   step: OPTIONS_STEP,
@@ -115,3 +124,7 @@ export const shownVideoOptions = (state: Pick<ExportState, 'video' | 'videoOnly7
 
 /** The dialog is busy with an export and may not be closed by a click outside it. */
 export const isRunning = (state: Pick<ExportState, 'step'>): boolean => state.step.kind === 'running';
+
+export function exportDialogVisible(state: Pick<ExportState, 'open' | 'collapsed'> = useExport.getState()): boolean {
+  return state.open && !state.collapsed;
+}

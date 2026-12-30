@@ -15,6 +15,8 @@ export type EditKind =
   | 'duplicate'
   | 'add'
   | 'change'
+  | 'move'
+  | 'resize'
   | 'agent-done'
   | 'export-open'
   | 'undo'
@@ -23,6 +25,7 @@ export type EditKind =
   | 'replay';
 export interface EditSummary {
   kind: EditKind;
+  details?: { place: 'timeline' };
   scene?: string;
   t?: number;
   what?: string;
@@ -58,6 +61,7 @@ const categories: ReadonlyArray<[string, string, EditKind, string]> = [
   ['tuned', 'values', 'change', 'control'],
   ['hand-titles', 'titles', 'retype', 'title'],
   ['laid', 'items', 'change', 'object'],
+  ['laid', 'captionsAt', 'move', uiText('Captions')],
   ['laid', 'mutes', 'change', 'audio'],
   ['laid', 'music', 'change', 'music'],
   ['laid', 'effects', 'change', uiText('sound effect')],
@@ -75,6 +79,31 @@ const labels: Record<string, EditKind> = {
   gone: 'delete',
   text: 'retype',
 };
+function geometryChange(field: string, before: Row | undefined, after: Row | undefined): EditKind | undefined {
+  if (field !== 'layers' && field !== 'titles' && field !== 'items') return;
+  const changes = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].filter(
+    (key) => JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key]),
+  );
+  if (field === 'layers') {
+    const properties = changes.filter((key) => !['id', 'scene', 'label', 'kind', 'path'].includes(key));
+    const resize = new Set(['wide', 'tall', 'size']);
+    if (properties.some((k) => resize.has(k)) && properties.every((k) => k === 'move' || resize.has(k))) return 'resize';
+    if (properties.length === 1 && properties[0] === 'move') return 'move';
+    return;
+  }
+  if (!before || !after) return;
+  if (field === 'titles') {
+    if (changes.length && changes.every((k) => ['x', 'y'].includes(k))) return 'move';
+    if (changes.length === 1 && changes[0] === 'size') return 'resize';
+    if (changes.includes('wide') && changes.every((k) => ['wide', 'x'].includes(k))) return 'resize';
+  }
+  if (field === 'items' && changes.includes('box') && changes.every((k) => ['box', 'keepRatio'].includes(k))) {
+    const a = object(before.box) ? before.box : { w: 1, h: 1 };
+    const b = object(after.box) ? after.box : { w: 1, h: 1 };
+    return a.w !== b.w || a.h !== b.h ? 'resize' : 'move';
+  }
+}
+
 function rowKey(row: Row, i: number) {
   return text(row.scene) + '/' + (text(row.id) || text(row.was) || text(row.slot) || text(row.key) || String(i));
 }
@@ -107,7 +136,12 @@ export function summarizeEdits(before: FilmDocuments, after: FilmDocuments): Edi
       const label = shortText(text(row.label) || text(row.kind) || text(row.slot) || what);
       const property = Object.keys(row).find((k) => Object.hasOwn(labels, k) && JSON.stringify(a?.[k]) !== JSON.stringify(b?.[k]));
       const edit: EditSummary = { kind, what: label, ...(scene ? { scene: shortText(scene) } : {}) };
-      if ((name === 'scenes' || name === 'laid' || name === 'hand-titles') && (!a || !b)) {
+      const geometry = geometryChange(field, a, b);
+      if (geometry) {
+        edit.kind = geometry;
+      } else if (field === 'captionsAt') {
+        edit.kind = a?.size !== b?.size || a?.wide !== b?.wide ? 'resize' : 'move';
+      } else if ((name === 'scenes' || name === 'laid' || name === 'hand-titles') && (!a || !b)) {
         edit.kind = !b ? 'delete' : /-c[a-z0-9]{3}$/.test(text(b.id)) ? 'duplicate' : 'add';
       } else if (property) {
         edit.kind = labels[property] ?? kind;

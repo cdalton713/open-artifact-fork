@@ -49,3 +49,10 @@ test('sound lines are said in words', () => {
   assert.equal(effectName('bedrain'), 'Rain');
   assert.equal(effectName('made-up'), 'Sound effect');
 });
+
+test('the transcript groups file effects by kind without reading out filenames', () => {
+  const events = [fx(0, '@tide'), fx(1, '@chime'), { ...fx(8, '@rain'), off: true as const }];
+  assert.deepEqual(sceneSounds({ events }, scenes, 12).map((s) => s.effects), [['@'], [], []]);
+  const mix = { effects: 0, music: 1 };
+  assert.deepEqual(sceneSounds({ events, mix }, scenes, 12)[0]!.effects, []);
+});

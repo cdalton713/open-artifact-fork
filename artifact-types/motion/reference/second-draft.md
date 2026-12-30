@@ -36,7 +36,7 @@ a handoff the maker can actually show).
 If they skip, keep the existing choices or don't reply, leave the film alone. Once the link is delivered, a brief
 acknowledgement is enough. Treat a correction to a name, quantity or address as a small edit. For a real change
 in direction, reread the modules, including edits made during the screening. Follow `reference/later.md` and
-`reference/versions.md`. Keep the first cut and make a second version named “Draft 2” in their language unless
+`reference/versions.md`. Keep the first cut and make a second variant named “Draft 2” in their language unless
 they asked to revise in place. Refer them to it above the player.
 
 Replan from the answer. Let the opening or the strongest shot show the difference even with the sound down.

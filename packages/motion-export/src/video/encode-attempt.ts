@@ -52,6 +52,7 @@ export interface VideoEncodeOptions {
   holdHidden?: boolean;
   /** A supersampled frame slow to draw sends the frames after it to 1× for a while. */
   slowFrames?: boolean;
+  readAhead?: false | (() => boolean);
   /** A last try in software that works (or is cancelled, or hidden) is where the next video starts. */
   keepSoftware?: boolean;
   onTry?: EncodeTryListener;
@@ -286,6 +287,7 @@ export async function encodeVideoAttempt(options: VideoEncodeOptions, context: A
       frame: options.frame,
       scale: options.supersample === true ? SUPERSAMPLE_SCALE : 1,
       ...(options.slowFrames === true ? { slowFrames: true } : {}),
+      ...(options.readAhead === undefined ? {} : { readAhead: options.readAhead }),
       ...(signal !== undefined ? { signal } : {}),
       ...(options.page !== undefined ? { page: options.page } : {}),
       ...(options.stalls !== undefined ? { stalls: options.stalls } : {}),

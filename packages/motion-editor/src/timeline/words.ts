@@ -5,7 +5,7 @@ export const SCENE_OPTIONS = uiText('Scene options');
 export const sceneOptions = (name: string, number: number): string => uiText('{0}, scene {1}, scene options', name, number);
 export const DELETE_SCENE = uiText('Delete scene\u2026');
 export const deleteSceneTitle = (name: string): string => uiText('Delete \u201c{0}\u201d?', name);
-export const deleteSceneDescription = (agent: string): string => uiText('{0} is asked to take this scene out of the animation and fit the rest to the shorter length.', agent);
+export const deleteSceneDescription = (agent: string): string => uiText('{0} is asked to take this scene out of the edit and fit the rest to the shorter length.', agent);
 export const DELETE = uiText('Delete');
 export const ASK_FOR_CHANGE = uiText('Ask for a change\u2026');
 export const NOT_MADE_YET = uiText('Not made yet');
@@ -21,7 +21,7 @@ export const pageKeysHint = (by: 'scene' | 'chapter'): string => by === 'scene' 
 export const ZOOM = uiText('Zoom');
 export const ZOOM_IN = uiText('Zoom in');
 export const ZOOM_OUT = uiText('Zoom out');
-export const WHOLE_IN_VIEW = uiText('Whole animation in view');
+export const WHOLE_IN_VIEW = uiText('Whole edit in view');
 const spokenSeconds = (value: number): string => {
   const rounded = Math.round(value * 10) / 10;
   return rounded === 1 ? uiText('1 second') : uiText('{0} seconds', rounded);
@@ -49,7 +49,7 @@ export const MOVE_MUSIC = uiText('The music is timed to scenes this move would s
 export const moveWhileWorking = (agent: string): string => uiText('Moving scenes is off while {0} is working.', agent);
 export const SCENE_CANT_MOVE = uiText('This scene can\u2019t be moved.');
 export const PART_IN_VIEW = uiText('Part in view');
-export const OVERVIEW = uiText('Whole animation');
+export const OVERVIEW = uiText('Whole video');
 export const seenRange = (from: number, to: number): string => uiText('{0} to {1}', spokenSeconds(from), spokenSeconds(to));
 
 export const MOVE_TO_OWN_ROW = uiText('Move to its own row');

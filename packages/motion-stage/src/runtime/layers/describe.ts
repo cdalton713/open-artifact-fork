@@ -6,6 +6,7 @@ import type { ReadMemo } from '../retouch/entry.ts';
 import { DRAWN, FULL, MOST, tidy, union } from './item.ts';
 import type { Item, Layer } from './item.ts';
 import { PAINT_KEYS, laidOn, pictured } from './parts.ts';
+import { wrapFor } from '../retouch/wrap.ts';
 import { placeOf, type LaidPlace } from '../retouch/place.ts';
 import { isPaintedThing } from '../fx/painted.ts';
 import { outlineKeyOf } from '../retouch/bend.ts';
@@ -360,6 +361,11 @@ export function lookOf(l: Layer, sys: LookSys, memo: ReadMemo, used: ReadonlySet
     if (!firm || it.vary.points) keepOnlyLaid(k, el, ['points']);
   }
   placeLook(k, it, memo, laid);
+  const wrap = k.place && k.wide && it.words && !it.vary.wide && !pictured(el, (memo.pictured ??= new Map()))
+    ? wrapFor(el, l.kind === 'text') : undefined;
+  if (l.turns && !k.entry) k.each = 1;
+  if (wrap) k.wrap = wrap;
+  else delete k.wide;
   // A loose entry's hide would be saved with this kin; with no print in it, it would count by its turn from then on.
   if (k.loose && !printed) k.hidden = null;
   // A hide on a g is also saved with its parts, where the g has a class and no other g has its classes (kin 0/1/…).

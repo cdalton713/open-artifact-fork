@@ -1,5 +1,7 @@
 # A hype video
 
+Use the entrance rules in [rough-cut.md](rough-cut.md) when joining scenes. When real software appears, read [product-ui.md](product-ui.md) before planning the first press.
+
 Plan 15 to 45 seconds for a hype video or sizzle reel. Establish its energy in the first shot,
 cut it to an original score and keep one story clear enough to tell after a single viewing.
 The five cards give different ways to stage it.

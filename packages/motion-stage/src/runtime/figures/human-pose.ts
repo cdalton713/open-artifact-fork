@@ -178,7 +178,15 @@ export function poseAt(actor: CastInfo, owner: object, track: Track, troupe: Tro
     const high = m.changes.has('toe' + side) || m.changes.has('toe' + (same ? 'Near' : 'Far'));
     const ankle = high ? goal : move(goal, 0, -0.027 * size);
     const legSolve = hinge(hip, ankle, leg * 0.515, leg * 0.471, yaw(v(s * 0.075, -0.12, 1), facing));
-    const knee = approaching(m, 'knee', side, legSolve.joint);
+    const targetKnee = approaching(m, 'knee', side, legSolve.joint);
+    // In a rear view a high foot can make a projected knee target impossible. Keep the leg bent at its hinge.
+    const miss = (a: V, b: V) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const hasFoot = m.changes.has('foot' + side) || m.changes.has('foot' + (same ? 'Near' : 'Far'));
+    const raised = hasFoot && goal[1] < floor - size * 0.1 && goal[1] < hips[1] - size * 0.04;
+    const behind = Math.cos(facing * rad) < -0.5 && !m.opts.hold && !m.post('kneel');
+    const knee = behind && raised && miss(targetKnee, legSolve.joint) > size * 0.06 &&
+      miss(legSolve.tip, ankle) + miss(hips, m.target('hips', hips)) + miss(chest, m.target('chest', chest)) > size * 0.045
+      ? legSolve.joint : targetKnee;
     const toe = approaching(m, 'toe', side, orient(goal, facing, 0, 0, size * 0.087 * num(body.feet, 1)));
     p['hip' + side] = hip;
     p['knee' + side] = knee;

@@ -1,5 +1,7 @@
 # Finding a direction
 
+Start by listing every scene the person selected or wrote. Include all of them in each direction, even when the order of questions or the style changes.
+
 Use this page for a new film whose look is up to you (no Style named, or "Let the agent decide" picked) and which
 explains, teaches or reports, shows data or a product, or launches or promotes something, for work or school. Skip it for a
 film they told you, in their words, to keep on brand, for an overlay, for grave news (a death, layoffs, illness, harm),

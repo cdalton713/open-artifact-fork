@@ -1,5 +1,7 @@
 # One film in other aspect ratios
 
+Give each aspect ratio of a variant a distinct export name. Check that hand-positioned captions fit each frame.
+
 One film can play at more than one shape: the size its `scenes.json` gives (`width`, `height`) and every shape named in
 that file's `"ratios"`. Nothing is split between them. Scenes, timing, words, palette, music, voice, clips and the edits
 people made by hand are one set for all shapes; the shapes differ only in where things are placed, and that difference

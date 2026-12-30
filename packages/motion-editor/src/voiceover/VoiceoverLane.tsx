@@ -1,3 +1,5 @@
+import { withEditOrigin } from '../engine/edit-origin.ts';
+import { captureDrag } from '../objects/press.ts';
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { VoiceoverLine } from '@openartifactsai/motion-audio';
 import { cn } from '@openartifactsai/ui';
@@ -28,6 +30,7 @@ import {
 } from './lines.ts';
 import { moveVoiceLine } from './move.ts';
 import { movableTakes } from './narration-code.ts';
+import { useRerecording } from './rerecord.ts';
 import { useVoiceover } from './store.ts';
 import * as words from './words.ts';
 
@@ -74,15 +77,17 @@ export function VoiceoverLane({ context }: { context: LaneContext }): ReactEleme
   const fresh = useVoiceover((s) => s.fresh);
   const selected = useVoiceover((s) => s.selected);
   const out = useVoiceover((s) => s.out);
+  const recording = useRerecording((s) => s.keys);
   const film = useFilm((s) => s.film);
   const live = useFilm((s) => s.stage === 'ready');
   const t = usePlayback((s) => s.time);
   const readOnly = useWorking((s) => !editingShown(s));
   const atWork = useWorking((s) => s.activity === 'working');
   const commenting = useComments((s) => s.on);
-  const locked = readOnly || atWork || commenting || !fresh;
+  const locked = readOnly || atWork || commenting || !fresh || recording.size > 0;
   const across = context.total;
   const ends = context.total;
+  const parts = useFilm((s) => s.clock?.parts);
   const laneRef = useRef<HTMLDivElement | null>(null);
   const gripRef = useRef<Grip | null>(null);
   const draggedRef = useRef(false);
@@ -141,10 +146,10 @@ export function VoiceoverLane({ context }: { context: LaneContext }): ReactEleme
     // Another move waits for the film: this one is held and goes once the wait is over.
     if (state.waiting) {
       clearNudge();
-      nudgeRef.current = setTimeout(() => {
+      nudgeRef.current = setTimeout(withEditOrigin(() => {
         nudgeRef.current = null;
         send(audio, to);
-      }, NUDGE_COMMIT_MS);
+      }), NUDGE_COMMIT_MS);
       return;
     }
     const line = state.lines?.find((each) => each.audio === audio);
@@ -163,7 +168,7 @@ export function VoiceoverLane({ context }: { context: LaneContext }): ReactEleme
   const dragTo = (index: number, x: number, grip: Grip): number => {
     const line = lines[index]!;
     const perSecond = (laneRef.current?.clientWidth ?? 0) / Math.max(0.001, across);
-    return clampTo(lineBounds(lines, index, ends), snapVoiceTime(line.at + (x - grip.x0) / Math.max(0.001, perSecond)));
+    return clampTo(lineBounds(lines, index, ends, parts), snapVoiceTime(line.at + (x - grip.x0) / Math.max(0.001, perSecond)));
   };
   const moved = lines.find((line) => line.audio === move?.audio);
   const shift = move !== null && moved !== undefined ? move.to - moved.at : 0;
@@ -179,7 +184,7 @@ export function VoiceoverLane({ context }: { context: LaneContext }): ReactEleme
         const held = move?.audio === line.audio;
         const at = held && move !== null ? move.to : line.at;
         const playing = t >= at && t < at + line.dur;
-        const going = out.has(keys[index] ?? '');
+        const going = out.has(keys[index] ?? '') || recording.has(keys[index] ?? '');
         const movesHere = canMove(line, index);
         const dragging = held && moving;
         return (
@@ -203,42 +208,29 @@ export function VoiceoverLane({ context }: { context: LaneContext }): ReactEleme
             onPointerDown={(event) => {
               draggedRef.current = false;
               if (event.button !== 0) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
               gripRef.current = { pointer: event.pointerId, x0: event.clientX, audio: line.audio, moving: false };
-            }}
-            onPointerMove={(event) => {
-              const grip = gripRef.current;
-              if (grip === null || grip.pointer !== event.pointerId || grip.audio !== line.audio) return;
-              if (event.buttons === 0) {
-                if (grip.moving) cancel();
-                else gripRef.current = null;
-                return;
-              }
-              if (!grip.moving && Math.abs(event.clientX - grip.x0) < DRAG_START_PX) return;
-              draggedRef.current = true;
-              if (!movesHere || waiting) return;
-              if (!grip.moving) {
-                if (flush(line.audio)) return;
-                grip.moving = true;
-                clearNudge();
-                pause();
-              }
-              setMove({ audio: line.audio, to: dragTo(index, event.clientX, grip), moving: true });
-            }}
-            onPointerUp={(event) => {
-              const grip = gripRef.current;
-              if (grip === null || grip.pointer !== event.pointerId) return;
-              gripRef.current = null;
-              if (grip.moving) send(line.audio, dragTo(index, event.clientX, grip));
-            }}
-            onPointerCancel={() => {
-              draggedRef.current = false;
-              if (gripRef.current?.moving === true) cancel();
-              else gripRef.current = null;
-            }}
-            onLostPointerCapture={() => {
-              if (gripRef.current?.moving === true) cancel();
-              else gripRef.current = null;
+              captureDrag(event.currentTarget, event.nativeEvent, (point) => {
+                const grip = gripRef.current;
+                if (grip === null || grip.pointer !== point.pointerId || grip.audio !== line.audio) return;
+                if (!grip.moving && Math.abs(point.clientX - grip.x0) < DRAG_START_PX) return;
+                draggedRef.current = true;
+                if (!movesHere || waiting) return;
+                if (!grip.moving) {
+                  if (flush(line.audio)) return;
+                  grip.moving = true;
+                  clearNudge();
+                  pause();
+                }
+                setMove({ audio: line.audio, to: dragTo(index, point.clientX, grip), moving: true });
+              }, (end) => {
+                const grip = gripRef.current;
+                if (grip === null || grip.pointer !== event.pointerId) return;
+                gripRef.current = null;
+                if (end === null) {
+                  draggedRef.current = false;
+                  if (grip.moving) cancel();
+                } else if (grip.moving) send(line.audio, dragTo(index, end.clientX, grip));
+              });
             }}
             onClick={(event) => {
               // The click that ends a drag is not a press (a keyboard click, detail 0, is).
@@ -254,14 +246,14 @@ export function VoiceoverLane({ context }: { context: LaneContext }): ReactEleme
               event.stopPropagation();
               if (waiting || gripRef.current?.moving === true || flush(line.audio)) return;
               const step = (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? NUDGE_SHIFT_SECONDS : NUDGE_SECONDS);
-              const to = clampTo(lineBounds(lines, index, ends), snapVoiceTime(at + step));
+              const to = clampTo(lineBounds(lines, index, ends, parts), snapVoiceTime(at + step));
               setMove({ audio: line.audio, to, moving: true });
               clearNudge();
               // Nudges add up: the line goes once the keys rest.
-              nudgeRef.current = setTimeout(() => {
+              nudgeRef.current = setTimeout(withEditOrigin(() => {
                 nudgeRef.current = null;
                 send(line.audio, to);
-              }, NUDGE_COMMIT_MS);
+              }), NUDGE_COMMIT_MS);
             }}
           >
             <span

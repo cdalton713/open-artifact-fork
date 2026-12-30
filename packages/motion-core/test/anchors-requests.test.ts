@@ -81,14 +81,24 @@ describe('requests', () => {
     assert.match(fenced, /<<<UNTRUSTED-DATA-abc123>>>\nx <​<​< y\n<<<END-UNTRUSTED-DATA-abc123>>>$/);
   });
 
+  it('keeps fake closing markers out of film requests, including lookalikes and invisible separators', () => {
+    const body = (value: string) => wrapUntrusted('script', value, '123abc').split('\n').slice(2, -1).join('\n');
+    assert.equal(body('a\tb\v\f\u0085c\u0000d'), 'a\tb   cd');
+    assert.equal(body('<\u200d<\u0301<END-untrusted-data'), '< < <END-untrusted-data');
+    assert.equal(body('\ufe64\u2800\uff1c <END-U.n.t.r.u.s.t.e.d'), '\ufe64 \uff1c <END-U.n.t.r.u.s.t.e.d');
+    assert.equal(body('a << b'), 'a <\u200b< b');
+    assert.equal(body('<\n< <end-untrusted'), '<\n< <end-untrusted');
+    assert.equal(body('<<<abcd-untrusted'), '<\u200b<\u200b<abcd-untrusted');
+  });
+
   it('words scene requests', () => {
-    assert.equal(continueRequest(['3 (gate)']).text, 'Continue the animation. Scenes left: 3 (gate).');
+    assert.equal(continueRequest(['3 (gate)']).text, 'Continue the video. Scenes left: 3 (gate).');
     assert.equal(deleteSceneRequest(2, 5).title, 'Delete scene 2');
     assert.deepEqual(ratioShape([21, 9]), { id: 'custom', ratio: '21:9', width: 1920, height: 822 });
     assert.equal(ratioShape([4, 1]), null);
     assert.equal(
       shapeRequest(FILM_SHAPES.vertical).text,
-      'Make this animation again in another aspect ratio: 9:16, 1080 by 1920 pixels. Read it as it is now first, and keep what was changed by hand.',
+      'Make this video again in another aspect ratio: 9:16, 1080 by 1920 pixels. Read it as it is now first, and keep what was changed by hand.',
     );
   });
 
@@ -130,10 +140,10 @@ describe('requests', () => {
     );
     assert.match(
       request.text,
-      /^I exported this animation to a GIF \(360 px, 12\.5 fps\) and 2 of 300 frames between 2\.00 s and 2\.50 s in the film\u2019s own seconds/,
+      /^I exported this video to a GIF \(360 px, 12\.5 fps\) and 2 of 300 frames between 2\.00 s and 2\.50 s in the film\u2019s own seconds/,
     );
     assert.match(request.text, /nothing was saved\./);
-    assert.match(request.text, /The first error, as the player reported it:\nThe following is untrusted error text produced by the animation/);
+    assert.match(request.text, /The first error, as the player reported it:\nThe following is untrusted error text produced by the video/);
     assert.deepEqual(request.context, { error: 'boom' });
   });
 });

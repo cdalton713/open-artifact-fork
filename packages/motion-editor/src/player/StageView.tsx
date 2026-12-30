@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type ReactElement, type ReactNode } from 'react';
+import { isEmbeddedFrame } from '../host/display-mode.ts';
 import { filmEngine } from '../engine/engine-context.ts';
+import { uiText } from '../i18n/labels.ts';
+import { usePlayback } from '../stores/playback.ts';
 import { useFilm } from '../stores/film.ts';
 import { useUi } from '../stores/ui.ts';
 import { useToolbarPlace } from '../transport/Transport.tsx';
@@ -29,6 +32,7 @@ export function StageView({ under, children }: { under?: ReactNode; children?: R
   const box = useUi((s) => s.stageBox);
   const fullscreen = useUi((s) => s.fullscreen);
   const toolbarPlace = useToolbarPlace();
+  const buffering = usePlayback((state) => state.playing && state.buffering);
   const background = useFilm((s) => s.meta?.background[0] ?? s.scenes?.background ?? 'transparent');
   const overlays = useStageOverlays((s) => s.overlays);
 
@@ -62,7 +66,7 @@ export function StageView({ under, children }: { under?: ReactNode; children?: R
 
   const placed = box ?? { left: 0, top: 0, width: 0, height: 0 };
   const scale = film.width > 0 ? placed.width / film.width : 1;
-  const roomClass = fullscreen
+  const roomClass = fullscreen || isEmbeddedFrame()
     ? 'absolute inset-0'
     : `absolute inset-x-2 bottom-2 sm:inset-x-3 sm:bottom-3 ${toolbarPlace === 'top' ? 'top-0' : 'top-2 sm:top-3'}`;
   return (
@@ -70,6 +74,11 @@ export function StageView({ under, children }: { under?: ReactNode; children?: R
       <div ref={area} className={roomClass} data-video-player-area="">
         <div ref={frames} className={`absolute ${fullscreen ? '' : 'shadow-stage'}`} style={{ ...placed, background }} data-video-stage="" />
         {under}
+        {buffering && (
+          <div className="pointer-events-none absolute flex items-center justify-center" style={placed} role="status">
+            <span className="rounded-lg bg-black/70 px-3 py-2 text-sm text-white">{uiText('Loading video\u2026')}</span>
+          </div>
+        )}
         {overlays.map((overlay) => (
           <div key={overlay.id} className="pointer-events-none absolute *:pointer-events-auto" style={placed} data-video-stage-overlay="">
             {overlay.render({ box: placed, scale, filmWidth: film.width, filmHeight: film.height })}

@@ -36,7 +36,7 @@ export function focusBarControl(order: readonly string[], doc: Document = docume
 let owed: { order: string[]; at: number } | null = null;
 const OWED_MS = 1000;
 
-const focusLost = (): boolean => document.activeElement === null || document.activeElement === document.body;
+const focusLost = (): boolean => document.hasFocus() && document.activeElement === document.body;
 
 /** Hands the focus a toolbar held over to the one drawn in its place. */
 export function useKeepBarFocus(bar: RefObject<HTMLElement | null>): void {

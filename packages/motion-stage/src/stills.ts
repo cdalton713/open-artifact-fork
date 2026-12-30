@@ -28,6 +28,7 @@ import {
 } from '@openartifactsai/motion-core';
 import type { RenderMode } from './protocol.ts';
 import type { SceneLevels, ScoreReport, ToolsFiles, ToolsLoad, ToolsLogLine } from './tools/types.ts';
+import { StillChecks } from './tools/still-checks.ts';
 import { flashFoundLine, LOOK_FLASH_SECONDS, type FlashScan } from './tools/flash-spans.ts';
 
 /** A stills request that cannot be met: printed as it is, without a stack. */
@@ -404,6 +405,8 @@ export async function drawStills(request: StillsRequest, toolsPage: string, say:
   const line = (text: string): void => {
     if (!json) say(text);
   };
+  const checks = new StillChecks(request.times.length > 1);
+  const started = performance.now();
   let child: ChildProcess | null = null;
   let url: string | null = null;
   let browser: Browser | null = null;
@@ -422,9 +425,10 @@ export async function drawStills(request: StillsRequest, toolsPage: string, say:
     report.film = { width, height, fps, duration, scenes };
     line(JSON.stringify(report.film));
     for (const [index, t] of request.times.entries()) {
+      const now = performance.now();
       try {
-        // Each frame is checked as a look checks it; what it finds comes back in the film's log.
-        const ask = { scale: request.scale, check: true, toDraw: request.times.slice(index + 1) };
+        const check = checks.include(now - started, request.times.length - index);
+        const ask = { scale: request.scale, check, toDraw: check ? request.times.slice(index + 1) : [] };
         const png = await browser.evaluate<string>('window.filmTools.frame(' + String(t) + ', ' + JSON.stringify(ask) + ')');
         const file = join(out, stillFileName(t));
         writeFileSync(file, Buffer.from(png.slice(png.indexOf(',') + 1), 'base64'));
@@ -433,6 +437,8 @@ export async function drawStills(request: StillsRequest, toolsPage: string, say:
       } catch (error) {
         report.stills.push({ t, error: messageOf(error) });
         line('frame ' + String(t) + ' failed: ' + messageOf(error));
+      } finally {
+        checks.record(performance.now() - now);
       }
     }
     report.score = await browser.evaluate<ScoreReport | null>('window.filmTools.scoreReport()');

@@ -416,7 +416,8 @@ export async function addVideoPart(askedOnRow = false): Promise<void> {
     return;
   }
   const seconds = state.end - state.start;
-  const typed = state.facts.hasSound && state.cues === null ? cleanSaidText(state.said) : '';
+  const hasTrack = state.facts.soundTrack ?? state.facts.hasSound;
+  const typed = hasTrack && state.cues === null ? cleanSaidText(state.said) : '';
   if (typed !== '' && !saidLinesFit(typed)) {
     useAddVideo.setState({ error: words.SAID_TOO_LONG });
     return;
@@ -456,7 +457,7 @@ export async function addVideoPart(askedOnRow = false): Promise<void> {
   if (running !== controller) return;
   useAddVideo.setState({ phase: 'saving' });
   if (over !== null) {
-    const silent = state.facts.hasSound && !part.sound;
+    const silent = hasTrack && !part.sound;
     const problem = await swapLaidVideo(
       over,
       part.file,
@@ -493,7 +494,7 @@ export async function addVideoPart(askedOnRow = false): Promise<void> {
     }
     if (running !== controller) return;
     running = null;
-    if (state.facts.hasSound && !part.sound) toast.add({ title: words.SOUND_NOT_KEPT });
+    if (hasTrack && !part.sound) toast.add({ title: words.SOUND_NOT_KEPT });
     useAddVideo.setState({ phase: 'added', progress: 1, added: { scene: 0, blank: false, row: true } });
     return;
   }
@@ -551,7 +552,7 @@ export async function addVideoPart(askedOnRow = false): Promise<void> {
   const scene = placeOf(filmSource.documents(), id);
   const blank = film.script.trim() === '' && film.scenes === null;
   announce(words.videoAddedAs(scene));
-  if (state.facts.hasSound && !part.sound) toast.add({ title: words.SOUND_NOT_KEPT });
+  if (hasTrack && !part.sound) toast.add({ title: words.SOUND_NOT_KEPT });
   useAddVideo.setState({ phase: 'added', progress: 1, added: { scene, blank, sceneId: id } });
 }
 

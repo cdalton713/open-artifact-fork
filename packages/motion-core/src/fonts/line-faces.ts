@@ -138,7 +138,7 @@ export interface LineFontOption {
   name: string;
   face: BuiltinFont | null;
   google: boolean;
-  /** "In this animation": the film's own typefaces. */
+  /** "In this video": the film's own typefaces. */
   group?: string;
   /** Said beside the name: "Original", or the typeface a slot shows. */
   hint?: string;
@@ -170,7 +170,7 @@ export interface LineFontChoices {
 }
 
 /** What a line's Font offers and shows. */
-export function lineFontChoices(ground: LineFontGround, line: LineFontLine): LineFontChoices {
+export function lineFontChoices(ground: LineFontGround, line: LineFontLine, pickLimit = LINE_FONT_WORDS.pickLimit): LineFontChoices {
   const ownSlot = asSlot(line.was);
   const own = ownSlot === undefined ? null : ground.fills[ownSlot];
   // Slots that show one typeface are offered once.
@@ -190,7 +190,7 @@ export function lineFontChoices(ground: LineFontGround, line: LineFontLine): Lin
     if (typeof typeface === 'string' && families.length >= MAX_STORED_FONT_FAMILIES && !families.some((request) => request.family === typeface))
       return { off: LINE_FONT_WORDS.familiesFull(MAX_STORED_FONT_FAMILIES) };
     const alreadyPicked = picked.some((request) => resolveRequestedFont(request.id) === typeface);
-    return picked.length < line.most || alreadyPicked ? {} : { off: LINE_FONT_WORDS.pickLimit(line.most) };
+    return picked.length < line.most || alreadyPicked ? {} : { off: pickLimit(line.most) };
   };
   const ownName = own !== null ? typefaceName(own) : ownSlot === undefined ? hideGenericFontFamily(line.was) : '';
   const options: LineFontOption[] = [
@@ -216,7 +216,7 @@ export function lineFontChoices(ground: LineFontGround, line: LineFontLine): Lin
   return { value, options: [...options, extra] };
 }
 
-/** A line's Font menu: the line's own typeface and the film's under "In this animation", the choice on show again there, then every other typeface by name under "All fonts". */
+/** A line's Font menu: the line's own typeface and the film's under "In this video", the choice on show again there, then every other typeface by name under "All fonts". */
 export interface LineFontMenuItem extends LineFontOption {
   /** The name shown; a slot's row shows the typeface it shows, with the slot's name as its hint. */
   label: string;

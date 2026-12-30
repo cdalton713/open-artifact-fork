@@ -89,14 +89,17 @@ is not one). Where two scenes in a row show it, the second **begins with it exac
 (place, pose, speed), framed the same or seen closer or wider at that same instant; its keys in the plan pick up where
 the previous scene's keys stopped.
 
-**How a scene comes on.** Most scenes just cut in. Give a scene an `enter` when the entire picture changes and a hard
-cut would jar: `"push"` for the next step in a series, `"wipe"` for a before and after, `"fade"` when time passes or the
-place changes, `"iris"` to reveal something in the middle of the frame. It uses the first 0.6 s of the scene, or the
-seconds you give: `"enter":{"kind":"fade","dur":1}`, up to 1.5. Meanwhile the previous scene stands frozen, so its
-motion should settle before it ends, and this scene's words should arrive once the transition is over. If the outgoing
-and incoming scenes share a set, a screen or a moving thing, use a cut, since a transition would show it twice. Cuts
-that land on an action or a beat are never turned into transitions. Use few of them: the player gets 1.5 s at load to
-prepare them all, and one it hasn't prepared plays as a cut.
+**How a scene comes on.** Match the cut to a continuous gesture, a common surface or a musical
+beat. Keep an object that crosses the cut in the same place. For a jarring change choose one or
+two entrance styles for the video. Set `enter` on the incoming scene. A `fade` can mark a time
+jump, a `push` can carry the viewer to another place, a `wipe` can compare states, and an `iris`
+can reveal a central detail. With the same ground, even in a different color, use a cut or fade.
+Keep footage and short reels mostly on cuts. Omit `enter` on an overlay.
+
+A transition freezes the outgoing frame and uses the start of the new scene. Allow motion to
+settle before it and bring text in afterward. The default duration is 0.6 seconds with a maximum
+of 1.5, for example `"enter":{"kind":"fade","dur":0.8}`. If preparation exceeds the 1.5-second
+load budget the player can fall back to a cut.
 
 **Other fields.**
 
@@ -237,7 +240,7 @@ kit.scene('pour', {
 - A scene's `kit` is its own: `kit.stage` fills the stage and has no ground of its own, and what `kit.css` and `kit.svgLayer`
   make stays in the scene. `kit.dur` is the scene's seconds, `kit.start` where it begins; `kit.video`'s `start` and `kit.typist`'s
   `t0` count from the scene's beginning. `kit.fx` is one canvas shared by all scenes: set its state in `render`, never in `init`.
-- Scenes cut from one to the next. Open what moves about as it was left; else build each to stand alone, holding its
+- Open what moves about as it was left; else build each to stand alone, holding its
   first and last picture for a `t` below 0 or past `kit.dur` (`seg` does). The first scene at `t` 0 is the poster and
   thumbnail: never blank.
 - A scene's class names and ids begin with its id (`pour-ladle`). `scenes.json`, `base.css`, `shared.js`, `score.js` and names

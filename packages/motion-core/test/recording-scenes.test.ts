@@ -48,6 +48,10 @@ describe('recorded scenes', () => {
     assert.ok(added);
     assert.equal(added.script, 'window.CUT = kit.scenes();');
     const scenes = JSON.parse(added.scenes);
+    assert.equal(scenes.fps, 60);
+    const camera = addRecordingScene(blank, recorded({ shows: 'camera', face: null, voice: 'part' }));
+    assert.ok(camera);
+    assert.equal(JSON.parse(camera.scenes).fps, 30);
     assert.deepEqual([scenes.width, scenes.height, scenes.stage, scenes.scenes[0].dur], [1920, 1200, 'final', 12.345]);
     assert.deepEqual(added.assets.map((asset) => asset.name), ['rec-abc123-1.mp4', 'rec-abc123-face.mp4']);
     const take = readRecordingModule(added.module);
@@ -149,6 +153,21 @@ describe('taking a recording out', () => {
     const film = filmOf(addRecordingScene(withScenes([3]), recorded({ after: 's0' })));
     film.modules.set('scene-rec-abc123.js', film.modules.get('scene-rec-abc123.js')!.replace('object-fit:contain', 'object-fit:cover'));
     assert.equal(removeRecordingScene(film, 'rec-abc123'), null);
+  });
+
+  it('drops a detached microphone with its scene, leaving other uses of the picture intact', () => {
+    const start = withScenes([3]);
+    const part = 'rec-abc123-1.mp4';
+    const face = 'rec-abc123-face.mp4';
+    const id = 'rec-abc123';
+    const items = [{ id: 'voice', asset: face, scene: id, of: id, kind: 'sound', at: 0, dur: 1 }];
+    const film = filmOf(addRecordingScene(start, recorded()), {
+      'scene-s0.js': 'kit.video(' + JSON.stringify(part) + ')',
+      'laid.json': JSON.stringify({ v: 1, items }),
+    });
+    const removal = removeRecordingScene(film, id)!.removed;
+    assert.equal(removal.detached?.after, null);
+    assert.deepEqual(removal.files, [face]);
   });
 });
 

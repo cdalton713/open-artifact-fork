@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { contrast, dotRadius, hueOf, redAlone, wobble } from '../src/runtime/fx/poster/inks.ts';
 import { along, beatCount, keyed, overshoot, popAt, quartInOut, quartOut } from '../src/runtime/fx/poster/timing.ts';
+import { changedSheet } from '../src/runtime/fx/poster/joins.ts';
 import { lineSpan } from '../src/runtime/fx/poster/words.ts';
 
 const near = (a: number, b: number, d = 1e-9): void => assert.ok(Math.abs(a - b) <= d, `${a} is not ${b}`);
@@ -67,4 +68,12 @@ test('a line shows from its in, or a beat, until its out or a dive', () => {
   assert.deepEqual(lineSpan({ at: 0, out: 6, world: false }, 0.5, 4, false, false), [0, 3]);
   assert.deepEqual(lineSpan({ at: 0, out: null, world: false }, 0.5, 4, true, true), [0.5, 3.25]);
   assert.deepEqual(lineSpan({ at: 0, out: null, world: true }, 0.5, 4, true, true), [0, Infinity]);
+});
+
+test('only visible edits disturb a poster join', () => {
+  const prefs = { id: 'rain:2', cls: 'film-thing', lock: { v: 1 }, ratio: { was: 0, v: -1 } };
+  assert.equal(changedSheet('rain', prefs), false);
+  assert.equal(changedSheet('rain', { ...prefs, alpha: { v: 0 } }), true);
+  assert.equal(changedSheet('rain', { ...prefs, wide: { v: '212 left' } }), true);
+  assert.equal(changedSheet('snow', { ...prefs, size: { v: 2 } }), false);
 });

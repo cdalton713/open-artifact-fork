@@ -23,6 +23,8 @@ interface NarrationCodeLine {
   /** null: a line with no recording, whose words show as a caption only. */
   audio: string | null;
   text: CodeSpan;
+  take?: CodeSpan;
+  element: CodeSpan;
   at: CodeSpan | undefined;
   /** The take's length in the film's seconds. */
   dur: number;
@@ -39,8 +41,8 @@ interface NarrationCode {
 const NUMBER_PATTERN = /^\d+(\.\d+)?$/;
 const AUDIO_PATTERN = /^(['"])[A-Za-z0-9_.-]{1,64}\1$/;
 const SCENES_ONLY_SCRIPT = /^\s*window\.CUT\s*=\s*kit\.scenes\(\)\s*;?\s*$/;
-const KIT_LINES_PATTERN = /kit\.narration\(\s*(?:\(?\s*\w+\s*\)?\s*=>\s*\(\{|function\s*\(\s*\w+\s*\)\s*\{\s*return\s*\{)\s*lines\s*:\s*\[/g;
-const CUT_LINES_PATTERN = /window\.CUT\.narration\s*=\s*\{\s*lines\s*:\s*\[/g;
+const KIT_LINES_PATTERN = /kit\.narration\(\s*(?:\(?\s*\w+\s*\)?\s*=>\s*\(\{|function\s*\(\s*\w+\s*\)\s*\{\s*return\s*\{)/g;
+const CUT_LINES_PATTERN = /window\.CUT\.narration\s*=\s*\{/g;
 /** `T.name` or `T["name"]`, plus or minus a number. */
 const SCENE_AT_PATTERN = /^(T(?:\.[A-Za-z_$][\w$]*|\[(?:'[^'\\\n]*'|"[^"\\\n]*")\]))(?:\s*([+-])\s*(\d+(?:\.\d+)?))?$/;
 const QUOTES = '\'"`';
@@ -101,6 +103,7 @@ function scanLines(source: string, index: number): NarrationCodeLine[] | null {
       continue;
     }
     if (source[at] !== '{') return null;
+    const startOfLine = at;
     const properties = new Map<string, CodeSpan>();
     at = skipSpaces(source, at + 1);
     while (source[at] !== '}') {
@@ -121,7 +124,9 @@ function scanLines(source: string, index: number): NarrationCodeLine[] | null {
     const durCode = source.slice(dur.start, dur.end);
     const quotedText = QUOTES.includes(source[text.start] ?? ' ') && skipQuoted(source, text.start) === text.end;
     if (!quotedText || (audioCode !== null && !AUDIO_PATTERN.test(audioCode)) || !NUMBER_PATTERN.test(durCode)) return null;
-    lines.push({ audio: audioCode === null ? null : audioCode.slice(1, -1), text, at: properties.get('at'), dur: Number(durCode), durSpan: dur });
+    const comma = skipSpaces(source, at);
+    const element = { start: startOfLine, end: source[comma] === ',' ? comma + 1 : at };
+    lines.push({ audio: audioCode === null ? null : audioCode.slice(1, -1), text, take: audio, element, at: properties.get('at'), dur: Number(durCode), durSpan: dur });
   }
 }
 
@@ -136,7 +141,18 @@ export function findNarrationCode(film: NarrationFilm): NarrationCode | null {
   const found = [...source.matchAll(inScript ? CUT_LINES_PATTERN : KIT_LINES_PATTERN)];
   if (found.length !== 1 || source.split(inScript ? 'CUT.narration' : 'kit.narration').length !== 2) return null;
   const match = found[0]!;
-  const lines = scanLines(source, match.index + match[0].length);
+  // The voice and style may come before the lines.
+  let first = skipSpaces(source, match.index + match[0].length);
+  while (!source.startsWith('lines', first)) {
+    const option = /^[a-zA-Z_$][\w$]*\s*:/.exec(source.slice(first, first + 100));
+    if (!option) return null;
+    const separator = propertyEnd(source, first + option[0].length);
+    if (separator === -1 || source[separator] !== ',') return null;
+    first = skipSpaces(source, separator + 1);
+  }
+  const list = /^lines\s*:\s*\[/.exec(source.slice(first, first + 100));
+  if (!list) return null;
+  const lines = scanLines(source, first + list[0].length);
   const strings = scanStringLiterals(source);
   if (lines === null || strings === null) return null;
   // Every line's words must be a string the code really has, not text inside a comment.
@@ -252,6 +268,10 @@ export function narrationAtsWrite(film: NarrationFilm, changes: readonly Narrati
       : { ...current, modules: current.modules.map((module) => (module.name === NARRATION_MODULE ? { ...module, text: next.source } : module)) };
   }
   if (moved === null) return null;
+  return narrationWrite(film, moved);
+}
+
+function narrationWrite(film: NarrationFilm, moved: Pick<NarrationCode, 'source' | 'inScript'>): NarrationWrite | null {
   if (moved.inScript) {
     const data = { code: moved.source };
     return storeBytes(data) <= MAX_DOC_BYTES ? { path: FILM_SCRIPT_PATH, data } : null;
@@ -278,23 +298,46 @@ export function withoutNarrationAts<Film extends NarrationFilm>(film: Film): Fil
  * here, the take is not said by exactly one line, or the document would not fit (the agent does it then).
  */
 export function narrationLineWrite(film: NarrationFilm, audio: string, text: string, dur: number): NarrationWrite | null {
+  return recordedLines(film, new Map([[audio, { audio, text, dur }]]));
+}
+
+export interface LineRecording {
+  audio: string;
+  text: string;
+  dur: number;
+}
+
+export function checkedLine(film: NarrationFilm, audio: string): string | null {
   const code = findNarrationCode(film);
-  const lines = code?.lines.filter((line) => line.audio === audio) ?? [];
-  const line = lines[0];
-  if (code === null || lines.length !== 1 || line === undefined || !(dur > 0)) return null;
-  const quoted = JSON.stringify(text).replace(/[\u2028\u2029]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16)}`);
-  const spans = [
-    { span: line.text, value: quoted },
-    { span: line.durSpan, value: String(roundSeconds(dur)) },
-  ].sort((a, b) => b.span.start - a.span.start);
-  const source = spans.reduce((made, { span, value }) => made.slice(0, span.start) + value + made.slice(span.end), code.source);
-  if (code.inScript) {
-    const data = { code: source };
-    return storeBytes(data) <= MAX_DOC_BYTES ? { path: FILM_SCRIPT_PATH, data } : null;
+  if (!code) return null;
+  const matches = code.lines.filter((line) => line.audio === audio);
+  if (matches.length !== 1) return null;
+  const span = matches[0]!.text;
+  return code.source.slice(span.start, span.end);
+}
+
+/** Patch only literal fields in plain narration, retaining comments and unrelated code. */
+export function recordedLines(film: NarrationFilm, updates: ReadonlyMap<string, LineRecording | null>): NarrationWrite | null {
+  const code = findNarrationCode(film);
+  if (!code || updates.size === 0) return null;
+  const patches = new Map<CodeSpan, string>();
+  for (const [audio, next] of updates) {
+    const found = code.lines.filter((line) => line.audio === audio);
+    const one = found[0];
+    if (!one?.take || found.length !== 1) return null;
+    if (!next) {
+      patches.set(one.element, '');
+      continue;
+    }
+    if (!Number.isFinite(next.dur) || roundSeconds(next.dur) <= 0) return null;
+    const quoted = JSON.stringify(next.text).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
+    patches.set(one.text, quoted);
+    patches.set(one.durSpan, String(roundSeconds(next.dur)));
+    if (audio !== next.audio) patches.set(one.take, JSON.stringify(next.audio));
   }
-  const module = narrationModule(film);
-  if (module === undefined || (module.parts ?? 0) > 0 || module.kind !== 'js') return null;
-  const parts = splitModule(NARRATION_MODULE, 'js', source);
-  if (parts === null || parts.length !== 1) return null;
-  return { path: `${MODULES_COLLECTION}/${NARRATION_MODULE}`, data: { kind: 'js', text: source } };
+  let source = code.source;
+  for (const [span, value] of [...patches].sort(([a], [b]) => b.start - a.start)) {
+    source = source.slice(0, span.start) + value + source.slice(span.end);
+  }
+  return narrationWrite(film, { inScript: code.inScript, source });
 }

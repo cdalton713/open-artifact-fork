@@ -1,5 +1,7 @@
 # A sections reel
 
+For a release video built around a real product, keep the response to each gesture legible. Apply [product-ui.md](product-ui.md) inside the software window.
+
 Read this for a hype video or sizzle reel that is built from the player's sections (`hype.md`, card 0), whether they
 asked for it or picked it on the form; use their word for it. Such a reel lasts 15 to 45 seconds and is about something
 real of theirs (a moment inside their product, an event, the year they had). It wears their brand, hits hard from the

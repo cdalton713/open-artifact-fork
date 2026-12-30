@@ -6,6 +6,10 @@
  * Presses close together are one undo step.
  */
 
+import { videoFlags } from '../host/flags.ts';
+import { soundOnTimeline } from './scene-sound.ts';
+import { withEditOrigin } from '../engine/edit-origin.ts';
+import { captureDrag } from '../objects/press.ts';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react';
 import { AudioLines, EyeOff, Lock, Undo2, Volume2, VolumeX } from 'lucide-react';
 import { create } from 'zustand';
@@ -95,6 +99,27 @@ const focusBar = (id: string): void => {
   requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-laid-id="${id}"]`)?.focus({ preventScroll: true }));
 };
 
+/** Save the order before removing a row. When it moves to a different layer, follow the same item first. */
+function followRow(id: string, audio = false): void {
+  const selector = audio ? '[data-laid-row="sound"] [data-laid-id]' : '[data-laid-rows] [data-laid-id], [data-laid-waiting]';
+  const ids = Array.from(document.querySelectorAll<HTMLElement>(selector), (node) => node.dataset.laidId ?? node.dataset.laidWaiting);
+  const index = ids.indexOf(id);
+  if (index < 0) return;
+  const order = [...ids.slice(index), ...ids.slice(0, index).reverse()];
+  requestAnimationFrame(() => {
+    if (!document.hasFocus() || document.activeElement !== document.body) return;
+    for (const key of order) {
+      if (!key) continue;
+      const safe = CSS.escape(key);
+      const button = document.querySelector<HTMLElement>(`[data-laid-id="${safe}"], [data-laid-waiting="${safe}"] button:enabled`);
+      if (!button) continue;
+      button.focus({ preventScroll: true });
+      if (button.matches(':focus')) return;
+    }
+    document.querySelector<HTMLElement>('[data-comment-scenes] > [role="slider"]')?.focus({ preventScroll: true });
+  });
+}
+
 /** Whether the press now on a bar dragged it (no card then), and whether its card was open when it began. */
 let barDragged = false;
 let pressedOpen = false;
@@ -121,7 +146,6 @@ function pressBar(event: ReactPointerEvent<HTMLElement>, item: LaidItem, parts: 
   const rect = target.getBoundingClientRect();
   const fromLeft = event.clientX - rect.left;
   const grip: Grip = rect.width > EDGE_PX * 3 && fromLeft < EDGE_PX ? 'start' : rect.width > EDGE_PX * 3 && rect.right - event.clientX < EDGE_PX ? 'end' : 'move';
-  target.setPointerCapture(event.pointerId);
   const x0 = event.clientX;
   const y0 = event.clientY;
   const perSecond = Math.max(0.001, context.pxPerSecond);
@@ -145,14 +169,11 @@ function pressBar(event: ReactPointerEvent<HTMLElement>, item: LaidItem, parts: 
     previewItem(item.id, (now) => draggedItem(now, parts, grip, seconds, end, latest, length));
     carry?.move(e.clientY, laidSpan(draggedItem(item, parts, grip, seconds, end, latest, length), parts, end));
   };
-  const stop = (e: PointerEvent): void => {
-    target.removeEventListener('pointermove', onMove);
-    target.removeEventListener('pointerup', stop);
-    target.removeEventListener('pointercancel', stop);
+  const stop = (e: PointerEvent | null): void => {
     const spot = carry?.end() ?? null;
     useBarTip.setState({ id: null, what: null });
     if (!moved) return;
-    if (e.type !== 'pointerup') return previewLaid(null);
+    if (e === null) return previewLaid(null);
     const seconds = at(e);
     if (carry !== null && spot !== null) {
       const make = (record: LaidRecord): LaidRecord =>
@@ -177,9 +198,7 @@ function pressBar(event: ReactPointerEvent<HTMLElement>, item: LaidItem, parts: 
     );
   };
   if (carry !== null) carry.onScroll(() => last !== null && onMove(last));
-  target.addEventListener('pointermove', onMove);
-  target.addEventListener('pointerup', stop);
-  target.addEventListener('pointercancel', stop);
+  captureDrag(target, event.nativeEvent, onMove, stop);
 }
 
 /** The bar being dragged and by what: its start (the bar's place) or its end (its length), shown on it as it moves. */
@@ -346,7 +365,7 @@ function barKeys(event: ReactKeyboardEvent<HTMLElement>, item: LaidItem, parts: 
     next = { id: item.id, what: base !== null && base.what !== key.what ? 'move' : key.what, item: changed, by: 0 };
     previewItem(item.id, () => changed);
   }
-  held = { ...next, timer: setTimeout(commitHeld, LAID_KEY_COMMIT_MS) };
+  held = { ...next, timer: setTimeout(withEditOrigin(commitHeld), LAID_KEY_COMMIT_MS) };
 }
 
 /** Writes a run of arrow presses still on show, before something else changes the record. */
@@ -516,6 +535,10 @@ function Bar({
   const tip = useBarTip((s) => (s.id === item.id ? s.what : null));
   const time = usePlayback((s) => s.time);
   const clockParts = useFilm((s) => s.clock?.parts ?? null);
+  useLayoutEffect(() => () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.dataset.laidId === item.id) followRow(item.id, item.kind === 'sound');
+  }, [item.id, item.kind]);
   const driftId = useId();
   const drift = clockParts !== null && soundOutOfStep(item, clockParts);
   const end = useLaidEnd();
@@ -718,10 +741,8 @@ export function LostRows(): ReactElement | null {
     }
   };
   const remove = (item: LaidItem): void => {
-    const index = lost.indexOf(item);
-    if (changeLaid(words.REMOVE, (now) => removeLaidItem(now, item.id), words.REMOVED) === null) return;
-    const next = lost[index + 1] ?? lost[index - 1];
-    if (next !== undefined) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-laid-waiting="${next.id}"] button`)?.focus({ preventScroll: true }));
+    followRow(item.id);
+    changeLaid(words.REMOVE, (now) => removeLaidItem(now, item.id), words.REMOVED);
   };
   return (
     <div data-laid-row="lost" className="flex h-full flex-col">
@@ -745,7 +766,7 @@ export function SoundRow({ context }: { context: LaneContext }): ReactElement | 
   const record = useLaidRecord();
   const parts = useLaidParts();
   const locked = useLocked();
-  const items = record.items.filter((item) => item.kind === 'sound');
+  const items = record.items.filter((item) => soundOnTimeline(item, videoFlags().timelineRows));
   const end = useLaidEnd();
   const { track, count } = rowTracks(items.map((item) => laidSpan(item, parts, end)));
   if (items.length === 0 || !(context.total > 0)) return null;
@@ -786,7 +807,6 @@ function pressClipSound(event: ReactPointerEvent<HTMLElement>, row: ClipSoundRow
   if (event.target instanceof Element && event.target.closest('button') !== null) return;
   event.stopPropagation();
   const target = event.currentTarget;
-  target.setPointerCapture(event.pointerId);
   const x0 = event.clientX;
   let moved = false;
   const onMove = (e: PointerEvent): void => {
@@ -795,17 +815,12 @@ function pressClipSound(event: ReactPointerEvent<HTMLElement>, row: ClipSoundRow
     moved = true;
     shift(e.clientX - x0);
   };
-  const stop = (e: PointerEvent): void => {
-    target.removeEventListener('pointermove', onMove);
-    target.removeEventListener('pointerup', stop);
-    target.removeEventListener('pointercancel', stop);
+  const stop = (e: PointerEvent | null): void => {
     shift(0);
-    if (!moved || e.type !== 'pointerup') return;
+    if (!moved || e === null) return;
     detachDragged(row, (e.clientX - x0) / Math.max(0.001, context.pxPerSecond));
   };
-  target.addEventListener('pointermove', onMove);
-  target.addEventListener('pointerup', stop);
-  target.addEventListener('pointercancel', stop);
+  captureDrag(target, event.nativeEvent, onMove, stop);
 }
 
 function ClipSoundBar({ row, context, locked }: { row: ClipSoundRowItem; context: LaneContext; locked: boolean }): ReactElement {

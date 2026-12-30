@@ -1,6 +1,8 @@
 import { analyse, overlapAdd, voiceRate } from './voice-fft.ts';
 import { attenuate } from './voice-mask.ts';
 import { reduceRoom } from './voice-room.ts';
+import { quietClicks } from './voice-clicks.ts';
+import { levelVoices } from './voice-envelope.ts';
 
 type Section = readonly [b0: number, b1: number, b2: number, a1: number, a2: number];
 
@@ -105,8 +107,9 @@ function limit(pcm: Float32Array, gain: number): Float32Array<ArrayBuffer> {
 }
 
 export type FilterJob =
-  | { task: 'level' | 'filter'; pcm: Float32Array<ArrayBuffer> }
-  | { task: 'limit'; pcm: Float32Array<ArrayBuffer>; gain: number };
+  | { task: 'level'; pcm: Float32Array<ArrayBuffer> }
+  | { task: 'filter'; pcm: Float32Array<ArrayBuffer>; polish?: boolean }
+  | { task: 'limit'; pcm: Float32Array<ArrayBuffer>; gain: number; polish?: boolean };
 
 export interface FilterReply {
   pcm: Float32Array<ArrayBuffer>;
@@ -119,17 +122,19 @@ export function processTake(job: FilterJob, progress: (value: number) => void = 
   const { pcm } = job;
   if (job.task === 'level') return startTake(pcm);
   if (job.task === 'limit') {
+    if (job.polish) levelVoices(pcm);
     const level = loudness(pcm);
     // Restore quiet material to its input level. Above the gate, aim for
     // −18 LUFS with a maximum total increase of 10 dB.
-    const gain = level > -32 ? Math.min(gainFor(-18 - level), gainFor(10) / job.gain) : 1 / job.gain;
+    const gain = level > (job.polish ? -40 : -32) ? Math.min(gainFor(-18 - level), gainFor(10) / job.gain) : 1 / job.gain;
     return { pcm: limit(pcm, gain) };
   }
   if (!pcm.length) return { pcm };
   const frames = analyse(pcm);
   const echoes = reduceRoom(frames, progress);
   attenuate(frames, echoes);
-  const signal = overlapAdd(frames, pcm.length);
+  const dry = overlapAdd(frames, pcm.length);
+  const signal = job.polish ? quietClicks(dry) : dry;
   for (const eq of tone) {
     const apply = section(eq);
     for (let n = 0; n < signal.length; n++) signal[n] = apply(signal[n]!);

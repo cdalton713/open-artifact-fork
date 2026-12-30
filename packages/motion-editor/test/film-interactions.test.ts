@@ -61,3 +61,20 @@ test('three similar replays produce one event and stale trips are ignored', () =
   assert.ok(add(158000));
   assert.ok(!add(160000));
 });
+
+test('layout summaries group dependent placement changes with the resize that caused them', () => {
+  const kind = (module: string, field: string, before: object, after: object) => {
+    const docs = (item: object) => new Map([['modules/' + module + '.json', { kind: 'json', text: JSON.stringify({ v: 1, [field]: [{ id: 'label', ...item }] }) }]]);
+    return summarizeEdits(docs(before), docs(after))[0]?.kind;
+  };
+  assert.equal(kind('hand-titles', 'titles', { x: 0.1 }, { x: 0.2, wide: 0.3 }), 'resize');
+  assert.equal(kind('hand-titles', 'titles', { x: 0.1 }, { x: 0.2, y: 0.1 }), 'move');
+  assert.equal(kind('hand-titles', 'titles', { text: 'Move' }, { text: 'East', x: 0.3 }), 'retype');
+  const move = { was: '0 0', v: '12 0' };
+  const wide = { was: '310', v: '340' };
+  assert.equal(kind('retouched', 'layers', { move }, { move, wide }), 'resize');
+  assert.equal(kind('retouched', 'layers', { wide }, { move }), 'resize');
+  assert.equal(kind('retouched', 'layers', {}, { move }), 'move');
+  assert.equal(kind('laid', 'items', {}, { box: { x: 0, y: 0, w: 0.5, h: 1 }, keepRatio: false }), 'resize');
+  assert.equal(kind('laid', 'items', {}, { box: { x: 0.1, y: 0, w: 1, h: 1 } }), 'move');
+});

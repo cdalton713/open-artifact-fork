@@ -141,7 +141,7 @@ describe('version order', () => {
   });
 
   it('asks to finish or vary a version by its place, the original counted as 1', () => {
-    assert.deepEqual(finishVersionRequest(3, 4), { title: 'Finish version 3', text: 'Finish version 3 of 4 of this animation, counting the original as 1.' });
-    assert.deepEqual(varyVersionRequest(2, 5), { title: 'Make variations of version 2', text: 'Make variations of version 2 of 5 of this animation, counting the original as 1.' });
+    assert.deepEqual(finishVersionRequest(3, 4), { title: 'Finish variant 3', text: 'Finish variant 3 of 4 of this video, counting the original as 1.' });
+    assert.deepEqual(varyVersionRequest(2, 5), { title: 'Make variations of variant 2', text: 'Make variations of variant 2 of 5 of this video, counting the original as 1.' });
   });
 });

@@ -351,6 +351,22 @@ export function playedPieces(scenes: ReadonlyArray<{ id: string; dur: number }>,
   });
 }
 
+/** Speech follows faster pictures, but a longer shot never draws out the voice. */
+export function speechTiming(parts: readonly Pick<FilmPart, 'nat' | 'dur' | 'p0'>[], at: PlaySeconds, seconds: number): { dur: number; rate?: number } {
+  let length = seconds;
+  for (const { nat, dur, p0 } of parts) {
+    const end = at + length;
+    if (p0 >= end) break;
+    if (dur >= nat || p0 + dur <= at) continue;
+    const first = Math.max(at, p0);
+    const speed = nat / dur;
+    const source = Math.min(end - first, (p0 + dur - first) * speed);
+    length -= source * (1 - 1 / speed);
+  }
+  const rate = Math.round((seconds / length) * 1000) / 1000;
+  return rate > 1 ? { dur: seconds / rate, rate } : { dur: seconds };
+}
+
 /** The clock of a film nobody retimed. */
 export function plainClock(duration: number): SceneClock {
   return sceneClock(filmParts(duration, [], null), null);
@@ -373,10 +389,25 @@ export function playedScore(score: ScoreData, clock: SceneClock): PlayedScore {
   return {
     ...score,
     events: score.events
-      .filter((event) => !clock.hides(event.t))
-      .map((event) => {
-        const t = clock.back(event.t);
-        return { ...event, t, dur: Math.max(0.01, playedSpan(clock, event.t, event.dur)) };
+      .flatMap((event) => {
+        const recorded = event.kind === 'fx' && !event.track && event.patch.startsWith('@');
+        let from = event.t;
+        if (clock.hides(from)) {
+          if (!recorded) return [];
+          const resume = clock.parts.filter((part) => part.a0 > from).sort((a, b) => a.a0 - b.a0)[0];
+          if (!resume || event.t + event.dur - resume.a0 < 1) return [];
+          from = resume.a0;
+        }
+        const t = clock.back(from);
+        const skipped = from - event.t;
+        const span = event.dur - skipped;
+        const limited = event.params?.fileLength !== undefined && event.params.fileLength <= event.dur;
+        const dur = Math.max(0.01, recorded && !limited ? span : playedSpan(clock, from, span));
+        if (!recorded) return [{ ...event, t, dur }];
+        const params = { ...event.params };
+        if (skipped > 0) params.fileOffset = skipped;
+        if (limited) params.fileLength = dur;
+        return [{ ...event, t, dur, params }];
       })
       .sort((a, b) => a.t - b.t),
   };

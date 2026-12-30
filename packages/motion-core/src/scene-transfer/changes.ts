@@ -1,4 +1,5 @@
 import type { Film, FilmModule } from '../index.ts';
+import { descriptionForPaste } from '../retype/since.ts';
 import { splitModule } from '../film/split.ts';
 import { isPlainObject, parseJsonRecord, type JsonObject } from '../json.ts';
 import { MAX_ASSETS, MAX_FILM_SECONDS, MAX_MODULES, MAX_SCENES } from '../limits.ts';
@@ -25,6 +26,7 @@ import { newLaidId } from '../records/laid.ts';
 import { FILM_PROMPT } from '../scenes-file.ts';
 import {
   asList,
+  currentDescriptions,
   digest,
   groupOf,
   mapFonts,
@@ -248,7 +250,9 @@ export function pasteTransfer(
   if ((after !== null && !selected) || before.some((p) => p.id === id)) return 'changed';
   const anchor = list.scenes.findIndex((s) => s.id === (selected?.piece?.of ?? after));
   const scenes = list.scenes.slice();
-  scenes.splice(anchor < 0 ? scenes.length : anchor + 1, 0, { ...packet.entry, id });
+  const entry: JsonObject = { ...packet.entry, id };
+  if (typeof entry.desc === 'string') entry.desc = descriptionForPaste(entry.desc, currentDescriptions(film));
+  scenes.splice(anchor < 0 ? scenes.length : anchor + 1, 0, entry);
   change(edits, SCENES_MODULE, { ...list, scenes });
   const primary = same ? (moduleText(film, sceneModuleName(packet.key)) ?? packet.code) : packet.code;
   const code = same && sceneOrigin(primary) ? primary : `kit.from('${group}', '${packet.id}');\n${primary}`;

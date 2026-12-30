@@ -15,7 +15,7 @@ export const intoVideo = (second: number): string => uiText('{0} seconds into th
 export const tipSeconds = (second: number): string => uiText('{0} s', seconds(second));
 export const DRAG_TO_TRIM = uiText('Drag, or press the arrow keys, to trim the scene');
 export const TRIMMED_STAYS = uiText('Trimmed parts stay in the video file.');
-export const TRIM_NOTE = uiText('Trimmed parts stay in the video file. Anyone who can open this animation, or a copy of it, can download that file.');
+export const TRIM_NOTE = uiText('Trimmed parts stay in the video file. Anyone who can open this page, or a copy of it, can download that file.');
 export const trimStartField = uiText('Start in the video');
 export const trimEndField = uiText('End in the video');
 export const sceneTrimmed = (number: number): string => uiText('Scene {0} trimmed', number);
@@ -23,7 +23,7 @@ export const TRIM_STALE = uiText('This scene was edited after that trim, so noth
 export const SPLIT_STALE = uiText('This scene was edited after that split, so nothing changed.');
 export const UNDO_WHILE_WORKING = (agent: string): string => uiText('Undo is off while {0} is working.', agent);
 export const REDO_WHILE_WORKING = (agent: string): string => uiText('Redo is off while {0} is working.', agent);
-export const TRIM_TOO_LONG = uiText('That would take the animation past its longest length.');
+export const TRIM_TOO_LONG = uiText('That would take the edit past its longest length.');
 export const TRIM_PAST_END = uiText('The video ends before that.');
 export const NOT_WRITTEN = uiText('Couldn\u2019t save that change. Try again.');
 export const SPLIT_AT_PLAYHEAD = uiText('Split at playhead');
@@ -55,21 +55,21 @@ export const partNote = (part: number, total: number, longest: number): string =
   uiText('This part is {0} s of the video\u2019s {1} s. You can use up to {2} s.', seconds(part), seconds(total), seconds(longest));
 export const RIGHTS_NOTE = uiText('Only add video you have the rights to.');
 export const addedAs = (scene: number): string => uiText('Added as scene {0}.', scene);
-export const addedToBlank = (agent: string): string => uiText('Your video is in. Ask {0} to make an animation around it, or add more.', agent);
+export const addedToBlank = (agent: string): string => uiText('Your video is in. Ask {0} to make an edit around it, or add more.', agent);
 export const videoAddedAs = (scene: number): string => uiText('Video added as scene {0}', scene);
 export const askFit = (agent: string): string => uiText('Ask {0} to fit it in', agent);
-export const ADD_VIDEO_STALE = uiText('The animation changed after that video was added, so nothing changed.');
+export const ADD_VIDEO_STALE = uiText('The edit changed after that video was added, so nothing changed.');
 export const NOT_A_VIDEO = uiText('That file isn\u2019t a video this page can read. Try an MP4 or a MOV.');
 export const CANT_READ = uiText('This browser can\u2019t read that video. You can convert it to MP4 or try another browser.');
-export const CANT_PREPARE = uiText('This browser can\u2019t prepare videos for an animation. Try another browser.');
+export const CANT_PREPARE = uiText('This browser can\u2019t prepare videos for editing. Try another browser.');
 export const TOO_LONG_TO_STORE = uiText('That part is too long to store. Pick a shorter part.');
 export const COULDNT_ADD = uiText('Couldn\u2019t add the video. Try again.');
 export const AGENT_WORKING = (agent: string): string => uiText('You can add a video once {0} has finished.', agent);
-export const NO_ROOM_FILES = uiText('This animation has as many files as it can hold, so no video can be added.');
-export const NO_ROOM_SCENES = uiText('This animation has as many scenes as it can hold, so no video can be added.');
-export const NO_ROOM_LENGTH = uiText('This animation is as long as it can be, so no video can be added.');
-export const NO_ROOM_VIDEOS = uiText('This animation has as many added videos as it can hold.');
-export const NOT_SCENES = uiText('Videos can be added only to an animation made of scenes.');
+export const NO_ROOM_FILES = uiText('This edit has as many files as it can hold. Remove a scene to make room.');
+export const NO_ROOM_SCENES = uiText('This edit has as many scenes as it can hold. Remove one to add another.');
+export const NO_ROOM_LENGTH = uiText('This edit is as long as it can be, so no video can be added.');
+export const NO_ROOM_VIDEOS = uiText('This edit has as many added videos as it can hold. Remove one to add another.');
+export const NOT_SCENES = uiText('Videos can be added only to an edit made of scenes.');
 
 // Taking an added video back out.
 export const REMOVE_VIDEO = uiText('Remove video');
@@ -120,8 +120,8 @@ export const FILES_TO_ADD = uiText('Files to add');
 export const READING_FILE = uiText('Reading the file\u2026');
 export const AGENT_WORKING_MEDIA = (agent: string): string => uiText('You can add photos and videos once {0} has finished.', agent);
 export const photoAddedAs = (scene: number): string => uiText('Photo added as scene {0}', scene);
-export const addedPhotoToBlank = (agent: string): string => uiText('Your photo is in. Ask {0} to make an animation around it, or add more.', agent);
-export const addedFilesToBlank = (agent: string): string => uiText('Your files are in. Ask {0} to make an animation around them, or add more.', agent);
+export const addedPhotoToBlank = (agent: string): string => uiText('Your photo is in. Ask {0} to make a video around it, or add more.', agent);
+export const addedFilesToBlank = (agent: string): string => uiText('Your files are in. Ask {0} to make a video around them, or add more.', agent);
 export const addedScenes = (first: number, last: number): string => uiText('Added as scenes {0} to {1}.', first, last);
 const mediaCount = (count: number, kind: 'scene' | 'video' | 'file'): string => {
   switch (kind) {
@@ -190,7 +190,7 @@ export const SAY_ADDED_FILES = 'Fit in the photos and videos I added';
 
 // Videos kept on another computer.
 export const localVideosTitle = (count: number): string =>
-  count === 1 ? uiText('A video in this animation is kept on another computer') : uiText('{0} videos in this animation are kept on another computer', count);
+  count === 1 ? uiText('A video in this edit is kept on another computer') : uiText('{0} videos in this edit are kept on another computer', count);
 export const localVideosDetail = (names: readonly string[]): string =>
   names.length === 1
     ? uiText('{0} can\u2019t play here, so its scene shows nothing in its place. Add it again from a file to see it here.', names[0]!)
@@ -201,7 +201,7 @@ export const SAID_TOO_LONG = uiText('Your words are too long for this scene\u201
 export const REPLACED_SILENT = uiText('Video replaced. Its sound couldn\u2019t be kept, so it\u2019s silent.');
 export const REPLACE = uiText('Replace');
 export const SOUND_NOT_KEPT = uiText('This browser couldn\u2019t keep the video\u2019s sound, so the scene is silent.');
-export const addedVideosToBlank = (agent: string): string => uiText('Your videos are in. Ask {0} to make an animation around them, or add more.', agent);
+export const addedVideosToBlank = (agent: string): string => uiText('Your videos are in. Ask {0} to make an edit around them, or add more.', agent);
 export const USE_CAPTION_FILE = uiText('Use SRT or VTT');
 export const REMOVE = uiText('Remove');
 export const REMOVE_CAPTION_FILE = uiText('Remove caption file');
@@ -214,10 +214,10 @@ export const lastDidNotFit = (count: number): string => (count === 1 ? uiText('T
 export const noRoomToPutBack = (kind: 'video' | 'photo', block: 'scenes' | 'length' | 'files', agent: string): string =>
   uiText('There\u2019s no room to put the {0} back. Ask {1} to {2}, then undo again.',
     kind === 'photo' ? uiText('photo') : uiText('video'), agent,
-    block === 'scenes' ? uiText('remove a scene') : block === 'length' ? uiText('shorten the animation') : uiText('remove files it no longer uses'));
+    block === 'scenes' ? uiText('remove a scene') : block === 'length' ? uiText('shorten the video') : uiText('remove files it no longer uses'));
 /** A removed video or photo whose place has gone. */
 export const putBackGone = (kind: 'video' | 'photo'): string =>
-  kind === 'photo' ? uiText('Couldn\u2019t put the photo back. You can add it again.') : uiText('The animation has changed since, so the video can\u2019t be put back. You can add it again.');
+  kind === 'photo' ? uiText('Couldn\u2019t put the photo back. You can add it again.') : uiText('The edit has changed since, so the video can\u2019t be put back. You can add it again.');
 export const MEDIA_MENU = uiText('Media');
 export const IMAGE = uiText('Image');
 export const VIDEO = uiText('Video');

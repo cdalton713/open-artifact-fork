@@ -1,4 +1,5 @@
 import { DEFAULT_NARRATION_LIMITS } from '@openartifactsai/motion-audio';
+import { videoFlags } from '../host/flags.ts';
 import { previewFor } from '../footage/files.ts';
 import {
   CLIP_MUSIC_MODULE,
@@ -144,6 +145,7 @@ export async function buildStageFilm(
     stageFilm: {
       ...(unlinked.length ? { unlinked } : {}),
       ...(silentMedia.length ? { silentMedia } : {}),
+      ...(videoFlags().enhancedEffects ? { enhancedEffects: true } : {}),
       script: code.script,
       modules: stageModules(code),
       assets,

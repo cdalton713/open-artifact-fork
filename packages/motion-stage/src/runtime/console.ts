@@ -1,5 +1,6 @@
 import type { ConsoleLevel, ErrorPhase } from '../protocol.ts';
 import { say } from './port.ts';
+import { ScanLog } from './scan-log.ts';
 
 const LONGEST_LINE = 2000;
 const LONGEST_MESSAGE = 600;
@@ -70,6 +71,19 @@ function shown(part: unknown): string {
   }
 }
 
+const scanLog = new ScanLog();
+let scanning = false;
+
+export function sampleForCheck<T>(draw: () => T): T {
+  const was = scanning;
+  scanning = true;
+  try {
+    return draw();
+  } finally {
+    scanning = was;
+  }
+}
+
 /** Console lines go to the host as well, which shows them; the film's errors fail a check. */
 export function captureConsole(): void {
   const levels: ConsoleLevel[] = ['log', 'info', 'warn', 'error'];
@@ -77,7 +91,8 @@ export function captureConsole(): void {
     const original = console[level].bind(console);
     console[level] = (...parts: unknown[]): void => {
       original(...parts);
-      say({ type: 'console', level, text: parts.map(shown).join(' ').slice(0, LONGEST_LINE) });
+      const text = parts.map(shown).join(' ').slice(0, LONGEST_LINE);
+      if (!scanning || scanLog.allows(level, text)) say({ type: 'console', level, text });
     };
   }
 }

@@ -1,6 +1,7 @@
+import { MotionSlider } from '../controls/MotionSlider.tsx';
 import type { ReactElement } from 'react';
 import { Volume2, VolumeOff } from 'lucide-react';
-import { SliderInput, type SliderLook } from '@openartifactsai/ui';
+import { type SliderLook } from '@openartifactsai/ui';
 import { ToolButton } from '@openartifactsai/editor-kit/react';
 import { setVolume, toggleMuted } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -31,7 +32,7 @@ export function VolumeControl(): ReactElement {
         className="w-0 overflow-hidden opacity-0 transition-[width,opacity] duration-150 ease-out group-focus-within:w-20 group-focus-within:opacity-100 group-hover:w-20 group-hover:opacity-100"
       >
         <div className="w-20 px-2 py-0.5">
-          <SliderInput
+          <MotionSlider
             value={silent ? 0 : Math.round(volume * 100)}
             min={0}
             max={100}

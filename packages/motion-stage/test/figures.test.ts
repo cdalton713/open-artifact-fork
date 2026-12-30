@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sectionPerformances } from '../src/motifs/section/cast.ts';
+import { poseAt } from '../src/runtime/figures/human-pose.ts';
+import { drapes, fabricColor, garment } from '../src/runtime/figures/garments.ts';
 import { action } from '../src/runtime/figures/timing.ts';
 import { hinge, len, sub, v } from '../src/runtime/figures/space.ts';
 import { perform } from '../src/runtime/figures/blocking.ts';
@@ -137,4 +139,43 @@ test('a section shares a floor and a physical scale while preserving a prepared 
   ]);
   assert.equal(parts.length, 3);
   assert.equal(parts[2], ready);
+});
+
+test('explicit garments fit like an ordinary top or pair of trousers', () => {
+  for (const legs of [false, true]) {
+    const outfit = { color: '#2a4485', legs };
+    const styled = garment({ ...outfit, is: 'garment' }, true);
+    assert.deepEqual(styled, garment(outfit, true));
+    assert.equal(styled.to, legs ? 9 : 4.5);
+    assert.equal(styled.sleeve, legs ? 0.96 : 0.3);
+    assert.equal(styled.fit, legs ? 0.35 : 0.65);
+  }
+  assert.equal(garment({ is: 'garment', sleeve: { to: 0.54 } }, false).sleeve, 0.54);
+});
+
+test('cloth draped over the body uses the wearer\u2019s coloring and the knot tail must exceed 14', () => {
+  const skin = '#b57244';
+  assert.equal(garment({ is: 'hood' }, true).up, true);
+  assert.equal(garment({ is: 'hood', up: 0 }, false).up, false);
+  const headwear = [{ is: 'hood' }, { is: 'wrap', down: true }, { is: 'wrap', knot: true, tail: 15 }];
+  for (const piece of headwear) assert.ok(drapes(piece));
+  for (const piece of [...headwear, { is: 'scarf' }, { is: 'tie' }]) {
+    assert.notEqual(fabricColor({ ...piece, color: skin }, skin, true), skin);
+    assert.equal(fabricColor({ ...piece, color: skin }, skin, false), skin);
+    assert.equal(fabricColor({ ...piece, color: '#c03' }, skin, true), '#c03');
+  }
+  assert.equal(fabricColor({ is: 'wrap', knot: true, tail: 14, color: skin }, skin, true), skin);
+  assert.equal(fabricColor({ is: 'wrap', tail: 15, color: skin }, skin, true), skin);
+  assert.equal(fabricColor({ is: 'hood', color: '#ffd6d6' }, '#ffe1dc', true), '#c8608f');
+});
+
+test('a high unreachable foot releases a conflicting rear knee without changing front poses', () => {
+  const knee = [450, 400];
+  const sample = (facing: number, requested: boolean) => {
+    const pose = { footR: [275, -250], ...(requested && { kneeR: knee }) };
+    const track = action([{ t: 0, x: 200, y: 500, tall: 450, facing, pose }], 1.8);
+    return poseAt({ years: 30, height: 1.8, spec: {} }, {}, track, { performers: new Map() }, 0, () => {}).p.kneeR;
+  };
+  assert.deepEqual(sample(180, true), sample(180, false));
+  assert.deepEqual(sample(0, true)?.slice(0, 2), knee);
 });

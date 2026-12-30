@@ -29,6 +29,7 @@ const meta = {
 } as StageMeta;
 
 test('the connect message carries the version', () => {
+  assert.equal(STAGE_PROTOCOL_VERSION, 4);
   assert.ok(isStageConnect({ type: STAGE_CONNECT, version: STAGE_PROTOCOL_VERSION }));
   assert.ok(!isStageConnect({ type: 'connect', version: 1 }));
   assert.ok(!isStageConnect({ type: STAGE_CONNECT }));
@@ -141,6 +142,7 @@ test('every stage message is accepted in its own shape', () => {
   const good: unknown[] = [
     { type: 'hello', version: STAGE_PROTOCOL_VERSION },
     { type: 'ready', meta, score: null, narration: null, loadMs: 12 },
+    { type: 'ready', meta: { ...meta, captionsMoved: true }, score: null, narration: null, loadMs: 12 },
     {
       type: 'ready',
       meta,
@@ -169,6 +171,7 @@ test('a stage message with a wrong field is refused', () => {
   const bad: unknown[] = [
     { type: 'hello' },
     { type: 'ready', meta: { ...meta, fps: 25 }, score: null, narration: null, loadMs: 1 },
+    { type: 'ready', meta: { ...meta, captionsMoved: 1 }, score: null, narration: null, loadMs: 1 },
     { type: 'ready', meta, score: null, narration: { lines: [{ at: 1, dur: 2, text: 'Hi', audio: 'c-tao', from: '18' }], duck: null }, loadMs: 1 },
     { type: 'console', level: 'debug', text: 'x' },
     { type: 'error', phase: 'init', message: 'x', stack: '' },
@@ -180,4 +183,19 @@ test('a stage message with a wrong field is refused', () => {
     { type: 'load', film },
   ];
   for (const message of bad) assert.ok(!isStageToHost(message), JSON.stringify(message));
+});
+
+test('measurements after wrapping are finite and only name recorded layers', () => {
+  const box = { id: 'line:3/p', x: 4, y: 15, w: 208, h: 36 };
+  assert.equal(isStageToHost({ type: 'wrapped', boxes: [box] }), true);
+  assert.equal(isStageToHost({ type: 'wrapped', boxes: [] }), true);
+  for (const change of [{ id: '4' }, { w: Infinity }, { y: null }, { h: '22' }]) {
+    assert.equal(isStageToHost({ type: 'wrapped', boxes: [{ ...box, ...change }] }), false);
+  }
+});
+
+test('an export frame can request clip priming', () => {
+  const ask = { type: 'frame', seq: 3, t: 1, scale: 1, smallMedia: false, readFx: true, smooth: true };
+  assert.ok(isHostToStage({ ...ask, prime: true }));
+  assert.ok(!isHostToStage({ ...ask, prime: 'on' }));
 });

@@ -9,6 +9,14 @@ export interface StageRect {
   h: number;
 }
 
+export function union(a: StageRect | null, b: StageRect | null): StageRect | null {
+  if (!a) return b;
+  if (!b) return a;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+}
+
 const stageBox = (): DOMRect => stageElement()?.getBoundingClientRect() ?? new DOMRect();
 
 /** A box the browser reports, in stage px as seen: the frame's fit undone, a camera's zoom kept. */

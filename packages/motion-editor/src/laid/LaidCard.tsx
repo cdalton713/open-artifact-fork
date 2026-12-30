@@ -8,7 +8,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, t
 import { createPortal } from 'react-dom';
 import { bendLine } from '@openartifactsai/motion-core';
 import { Film, Trash2, X } from 'lucide-react';
-import { Button, ColorPicker, IconButton, ScrubNumberField, Segmented, Tooltip, cn, type ColorSwatch } from '@openartifactsai/ui';
+import { Button, ColorPicker, IconButton, ScrubNumberField, Segmented, SwitchInput, Tooltip, cn, type ColorSwatch } from '@openartifactsai/ui';
 import {
   laidVideosLeftOutWhy,
   pitchFile,
@@ -41,7 +41,7 @@ import {
   type LaidLayer,
 } from '@openartifactsai/motion-core';
 import { useFilm } from '../stores/film.ts';
-import { canRestore, restoreSound } from './sound.ts';
+import { audioAction } from './sound.ts';
 import { fitBox, laidDisplayName, laidInkValue, soundOutOfStep } from './model.ts';
 import { VIDEO_FILE_ACCEPT, openReplaceVideo } from '../clips/add-video.ts';
 import { replaceBlock, replaceMediaFile } from './add.ts';
@@ -51,6 +51,8 @@ import { editOnPicture, stateLabel, stateOn, toggleState, type ObjectState } fro
 import { useFilmSize } from '../player/StageView.tsx';
 import { lookSwatchNames } from '../colors/looks.ts';
 import * as titleWords from '../titles/words.ts';
+import { LOCK_RATIO } from '../layers/words.ts';
+import { shapeLocked, setDimension } from './model.ts';
 import * as words from './words.ts';
 import { flushLaidKeys } from './LaidRows.tsx';
 import { LaidCaptionRows, LaidDescRow, laidCaptionsAction } from '../captions/LaidCaptions.tsx';
@@ -278,7 +280,9 @@ function ShapeLook({ item, stroke }: { item: LaidItem; stroke: boolean }): React
 }
 
 /** How loud a video or sound plays, in percent. */
-function VolumeRow({ item }: { item: LaidItem }): ReactElement {
+function VolumeRow({ item }: { item: LaidItem }): ReactElement | null {
+  const record = useLaidRecord();
+  if (item.kind === 'video' && audioAction(record, item)?.restore) return null;
   return (
     <Row label={words.VOLUME}>
       <ScrubNumberField
@@ -311,6 +315,8 @@ export type LaidShow = 'fields' | 'actions' | 'all';
  * and row, Edit in panel, captions, Edit on picture, states, Delete); `show` picks which.
  */
 export function LaidFields({ item, show = 'all', onClose }: { item: LaidItem; show?: LaidShow; onClose?: () => void }): ReactElement {
+  const film = useFilmSize();
+  const aspect = film.width / film.height;
   const parts = laidParts();
   const end = useLaidEnd();
   const span = laidSpan(item, parts, end);
@@ -405,12 +411,28 @@ export function LaidFields({ item, show = 'all', onClose }: { item: LaidItem; sh
                 step={1}
                 {...frameLimits(key, box)}
                 onCommit={(value) => {
+                  if (item.kind === 'shape' && (key === 'w' || key === 'h')) {
+                    const next = setDimension(item, key, value / 100, aspect);
+                    changeItem(item.id, words.RESIZE_LAID, (now) => setDimension(now, key, value / 100, aspect),
+                      words.resizedTo(next.box?.w ?? 1, next.box?.h ?? 1));
+                    return;
+                  }
                   const next = { ...box, [key]: value / 100 };
                   setBox(next, key === 'x' || key === 'y' ? words.movedTo(next.x, next.y) : words.resizedTo(next.w, next.h));
                 }}
               />
             </Row>
           ))}
+          {item.kind === 'shape' ? (
+            <Row label={LOCK_RATIO}>
+              <SwitchInput
+                aria-label={LOCK_RATIO}
+                disabled={item.locked}
+                checked={shapeLocked(item, aspect)}
+                onChange={(keepRatio) => void changeItem(item.id, LOCK_RATIO, (now) => ({ ...now, keepRatio }))}
+              />
+            </Row>
+          ) : null}
           {item.kind === 'video' || item.kind === 'photo' ? (
             <WideRow label={words.SIZING}>
               <Segmented
@@ -481,6 +503,7 @@ function LaidActions({ item, onClose }: { item: LaidItem; onClose?: () => void }
   const record = useLaidRecord();
   const inPanel = useLaidInPanel();
   const captions = inPanel ? laidCaptionsAction(item) : null;
+  const sound = audioAction(record, item);
   const off = item.locked === true;
   const close = (): void => (onClose ?? (() => showLaidCard(false)))();
   return (
@@ -502,11 +525,19 @@ function LaidActions({ item, onClose }: { item: LaidItem; onClose?: () => void }
         </Button>
       ) : null}
       <StateButtons key={item.id} item={item} />
-      {canRestore(item) ? (
-        <Button size="sm" variant="secondary" data-laid-restore="" onClick={() => restoreSound(item.id)}>
-          {words.RESTORE_AUDIO}
+      {sound && (
+        <Button
+          size="sm"
+          variant="secondary"
+          data-laid-restore={sound.restore ? '' : undefined}
+          data-laid-detach={!sound.restore ? '' : undefined}
+          disabled={!!sound.disabled}
+          aria-description={sound.disabled ?? undefined}
+          onClick={sound.run}
+        >
+          {sound.label}
         </Button>
-      ) : null}
+      )}
       <Button
         size="sm"
         variant="secondary"

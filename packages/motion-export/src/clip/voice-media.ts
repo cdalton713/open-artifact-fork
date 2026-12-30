@@ -110,7 +110,7 @@ export async function recordingWave(file: Blob, start: number, end: number, upda
 
 /** Keep the converted picture byte-for-byte. Only the microphone track
  * needs an encoder. Let the caller retry the original sound on failure. */
-export async function replaceVoice(video: Uint8Array<ArrayBuffer>, sound: Blob): Promise<Uint8Array<ArrayBuffer>> {
+export async function replaceVoice(video: Uint8Array<ArrayBuffer>, sound: Blob, bitrate = 96_000, checkLimit = true): Promise<Uint8Array<ArrayBuffer>> {
   const movie = open(new Blob([video], { type: 'video/mp4' }));
   const voice = open(sound);
   try {
@@ -118,7 +118,6 @@ export async function replaceVoice(video: Uint8Array<ArrayBuffer>, sound: Blob):
     const source = await voice.getPrimaryAudioTrack();
     const config = await picture?.getDecoderConfig();
     if (!picture?.codec || !source || !config) throw new VideoPartError('unreadable');
-    const bitrate = 96_000;
     const codec = await firstAudioCodec(picture.codec === 'avc' ? ['aac', 'opus'] : ['opus'], {
       bitrate, sampleRate: source.sampleRate, numberOfChannels: source.numberOfChannels,
     }, 'settle');
@@ -160,7 +159,7 @@ export async function replaceVoice(video: Uint8Array<ArrayBuffer>, sound: Blob):
       throw error;
     }
     const result = target.file();
-    if (!result?.length || result.byteLength > MAX_PAGE_VIDEO_BYTES) throw new VideoPartError('too-large');
+    if (!result?.length || (checkLimit && result.byteLength > MAX_PAGE_VIDEO_BYTES)) throw new VideoPartError('too-large');
     return result;
   } finally {
     voice.dispose();

@@ -39,13 +39,29 @@ export function retypedSince(before: readonly RetypedLine[] | null, after: reado
 /** A line read: as now shown when the whole of it was retyped since. */
 export const lineAsRetyped = (line: string, changes: ReadonlyMap<string, string>): string => changes.get(spaced(line)) ?? line;
 
+const decimal = /^\p{Nd}$/u;
+const numericSeparator = /^[.,:]$/;
+function characters(text: string, offset: number): string {
+  if (offset < 0 || offset >= text.length) return '';
+  const unit = text.charCodeAt(offset);
+  const first = offset > 0 && unit >= 0xdc00 && unit < 0xe000 ? offset - 1 : offset;
+  return String.fromCodePoint(text.codePointAt(first)!);
+}
+
+function wordEdge(text: string, index: number, direction: 1 | -1): boolean {
+  const outside = characters(text, index);
+  if (inWord(outside)) return false;
+  if (!numericSeparator.test(outside)) return true;
+  return !decimal.test(characters(text, index - direction)) || !decimal.test(characters(text, index + direction));
+}
+
 const standsAlone = (text: string, from: number, to: number): boolean =>
-  !inWord(text.charAt(from - 1)) && !inWord(text.charAt(to));
+  wordEdge(text, from - 1, -1) && wordEdge(text, to, 1);
 
 /** `text` with each retyped line's words put as now shown where they stand whole, the longest first. */
 export function wordsAsRetyped(text: string, changes: ReadonlyMap<string, string>): string {
   if (changes.size === 0 || text === '') return text;
-  const longestFirst = [...changes.keys()].sort((a, b) => b.length - a.length);
+  const longestFirst = [...changes.keys()].filter(Boolean).sort((a, b) => b.length - a.length);
   const pieces: string[] = [];
   let at = 0;
   let kept = 0;
@@ -61,4 +77,13 @@ export function wordsAsRetyped(text: string, changes: ReadonlyMap<string, string
   }
   pieces.push(text.slice(kept));
   return pieces.join('');
+}
+
+/** Resolve a pasted line to the words the receiving film needs to keep in its scene list. */
+export function descriptionForPaste(text: string, changes: ReadonlyMap<string, string>): string {
+  if (wordsAsRetyped(text, changes) === text) return text;
+  const reverse = new Map<string, string>();
+  for (const [before, after] of changes) reverse.set(after, before);
+  const candidate = wordsAsRetyped(text, reverse);
+  return wordsAsRetyped(candidate, changes) === text ? candidate : text;
 }

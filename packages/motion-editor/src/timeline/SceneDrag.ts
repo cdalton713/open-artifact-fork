@@ -5,6 +5,7 @@
  * playhead there; Escape, or losing the pointer, puts the card back.
  */
 
+import { captureDrag } from '../objects/press.ts';
 import { videoFlags } from '../host/flags.ts';
 import type { PointerEvent } from 'react';
 import { create } from 'zustand';
@@ -68,32 +69,30 @@ export function sceneDragHandlers(span: PartSpan, context: LaneContext) {
   return {
     onPointerDown(event: PointerEvent<HTMLDivElement>): void {
       if (event.button !== 0 || span.key === null || !pressedOnSurface(event)) return;
-      event.currentTarget.setPointerCapture(event.pointerId);
+      const card = event.currentTarget;
       const bottom = mayMoveToOwnRow(span.index) ? event.currentTarget.getBoundingClientRect().bottom : null;
       useSceneDrag.setState({ drag: { from: span.index, key: span.key, pointer: event.pointerId, x0: event.clientX, dx: 0, to: span.index, moving: false, bottom, ownRow: false } });
+      captureDrag(card, event.nativeEvent, (point) => {
+        const drag = useSceneDrag.getState().drag;
+        if (drag === null || drag.pointer !== point.pointerId || !(context.pxPerSecond > 0)) return;
+        const dx = point.clientX - drag.x0;
+        const ownRow = drag.bottom !== null && pastStripBottom(point.clientY, drag.bottom);
+        const moving = drag.moving || ownRow || Math.abs(dx) >= DRAG_FROM_PX;
+        const to = moving && !ownRow ? dropPlace(context.spans, span.index, span.start + span.dur / 2 + dx / context.pxPerSecond) : span.index;
+        useSceneDrag.setState({ drag: { ...drag, dx, moving, to, ownRow } });
+      }, (end) => {
+        if (end === null) return cancelSceneDrag();
+        const drag = useSceneDrag.getState().drag;
+        if (drag === null || drag.pointer !== end.pointerId) return;
+        cancelSceneDrag();
+        if (drag.key !== span.key) return;
+        if (!drag.moving) {
+          seekAndPick(span, end.clientX, card);
+          return;
+        }
+        if (drag.ownRow) moveToOwnRow(drag.from);
+        else if (drag.to !== drag.from) moveSceneToPlace(drag.from, drag.to);
+      });
     },
-    onPointerMove(event: PointerEvent<HTMLDivElement>): void {
-      const drag = useSceneDrag.getState().drag;
-      if (drag === null || drag.pointer !== event.pointerId || !(context.pxPerSecond > 0)) return;
-      const dx = event.clientX - drag.x0;
-      const ownRow = drag.bottom !== null && pastStripBottom(event.clientY, drag.bottom);
-      const moving = drag.moving || ownRow || Math.abs(dx) >= DRAG_FROM_PX;
-      const to = moving && !ownRow ? dropPlace(context.spans, span.index, span.start + span.dur / 2 + dx / context.pxPerSecond) : span.index;
-      useSceneDrag.setState({ drag: { ...drag, dx, moving, to, ownRow } });
-    },
-    onPointerUp(event: PointerEvent<HTMLDivElement>): void {
-      const drag = useSceneDrag.getState().drag;
-      if (drag === null || drag.pointer !== event.pointerId) return;
-      cancelSceneDrag();
-      if (drag.key !== span.key) return;
-      if (!drag.moving) {
-        seekAndPick(span, event.clientX, event.currentTarget);
-        return;
-      }
-      if (drag.ownRow) moveToOwnRow(drag.from);
-      else if (drag.to !== drag.from) moveSceneToPlace(drag.from, drag.to);
-    },
-    onPointerCancel: cancelSceneDrag,
-    onLostPointerCapture: cancelSceneDrag,
   };
 }

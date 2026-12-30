@@ -5,7 +5,7 @@ export const colorChanged = (name: string): string => uiText('{0} color changed'
 export const colorReset = (name: string): string => uiText('{0} color reset', name);
 export const colorUndone = (name: string): string => uiText('{0} color change undone', name);
 export const colorRedone = (name: string): string => uiText('{0} color change redone', name);
-export const COLOR_UNDONE = uiText('The animation couldn\u2019t play with that color, so the change was undone.');
-export const CHANGED_COLORS_CANNOT_PLAY = uiText('The animation can\u2019t play with the changed colors. Pick the first palette to clear them.');
+export const COLOR_UNDONE = uiText('The video couldn\u2019t play with that color, so the change was undone.');
+export const CHANGED_COLORS_CANNOT_PLAY = uiText('The video can\u2019t play with the changed colors. Pick the first palette to clear them.');
 export const TOO_MANY_COLOR_CHANGES = uiText('Too many color changes to save another. Pick the first palette to clear them.');
-export const changedWordsBlockColor = (tab: string): string => uiText('Changed words stop the animation from playing. Reset them in {0}, then pick a color.', tab);
+export const changedWordsBlockColor = (tab: string): string => uiText('Changed words stop the video from playing. Reset them in {0}, then pick a color.', tab);

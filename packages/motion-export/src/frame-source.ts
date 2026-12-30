@@ -9,6 +9,7 @@ export interface FrameRequest {
   smooth: boolean;
   /** An export's frame: the stage may take a painted backdrop out of the snapshot and give it as `under`. */
   lift?: boolean;
+  readAhead?: boolean;
 }
 
 /**
@@ -41,6 +42,8 @@ export interface FilmFacts {
  * `{kind: 'failed', env: true, hold: true}`.
  */
 export interface FrameSource {
+  /** False while the editor needs the stage for playback or recording. */
+  canReadAhead?(): boolean;
   /** Scene boundaries in the original play clock, before the file's speed adjustment. */
   excerpt?: { from:number; to:number };
   /** Null while no film is loaded. */

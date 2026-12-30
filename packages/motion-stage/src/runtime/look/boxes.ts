@@ -82,3 +82,54 @@ export function emptyStretch(empty: readonly number[], filled: readonly number[]
   const last = Math.max(...unbroken);
   return last - first >= 0.5 - 1e-6 ? [first, last] : null;
 }
+
+/** Space available above a visible caption. Only automatic captions reserve space between cues. */
+export function captionFloor(top: number | null, automatic: boolean, lastScene: boolean): number {
+  if (top !== null && top > 0.6) return top;
+  return automatic && !lastScene ? 0.86 : 1;
+}
+
+/** A point at which to test whether a caption covers more than a sliver of a line. */
+export function coveredWords(letters: Box, background: Box): { x: number; y: number } | null {
+  if (common(letters.y, letters.h, background.y, background.h) <= letters.h * 0.2) return null;
+  const overlap = common(letters.x, letters.w, background.x, background.w);
+  if (overlap <= letters.h) return null;
+  return { x: Math.max(letters.x, background.x) + overlap / 2, y: letters.y + letters.h / 2 };
+}
+
+/** Compare the edges of two boxes measured in fractions of the frame. */
+export const stillThere = (a: Box, b: Box): boolean =>
+  Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.x + a.w - b.x - b.w), Math.abs(a.y + a.h - b.y - b.h)) < 0.006;
+
+export function spanOfBoxes(boxes: readonly Box[]): Box | null {
+  if (!boxes.length) return null;
+  const x = Math.min(...boxes.map((b) => b.x));
+  const y = Math.min(...boxes.map((b) => b.y));
+  return { x, y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y };
+}
+
+/** Margins around a stationary group on a plain background, allowing centre alignment with or without the captions. */
+export function captionMargins(boxes: readonly Box[], floor: number, solid: boolean) {
+  if (boxes.some((b) => b.x < 0.01 || b.y < 0.005 || b.x + b.w > 0.99 || b.y + b.h > 0.995)) return null;
+  const main = boxes.filter((box) => areaOf(box) >= 0.012);
+  const span = spanOfBoxes(main.length && boxes.length - main.length <= 2 ? main : boxes);
+  if (!span) return null;
+  const { x: left, y: top } = span;
+  const right = 1 - left - span.w;
+  const bottom = top + span.h;
+  const below = Math.max(0, floor - bottom);
+  const offCenter = Math.abs(left - right) > 0.05 || Math.min(Math.abs(top - below), Math.abs(top + bottom - 1)) > 0.12;
+  let count = 0;
+  if (solid) {
+    // Sampling the union also accounts for overlapping cards.
+    for (let row = 0; row < 24; row++) {
+      const y = floor * (row + 0.5) / 24;
+      for (let col = 0; col < 24; col++) {
+        const x = (col + 0.5) / 24;
+        if (boxes.some((b) => x >= b.x && y >= b.y && x <= b.x + b.w && y <= b.y + b.h)) count++;
+      }
+    }
+  }
+  const fill = solid && count / 576 < 0.2 ? count / 576 : null;
+  return offCenter || fill !== null ? { left, right, top, below, fill } : null;
+}

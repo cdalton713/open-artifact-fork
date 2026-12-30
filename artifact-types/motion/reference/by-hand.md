@@ -83,8 +83,9 @@ name its files in your code: a family goes in `fonts` by name.
 
 **An entry.** "id": the scene's id. Where there are no scenes, "part": its place among the film's parts, from 0, as the side panel counts them ("part" 0 is what people call scene 1); such an entry's "name" always holds the chapter's label as "was", which it needs to count: with no "v" it changes nothing. "dur" counts only while the film still gives the scene "was" seconds (its dur in `scenes.json`): the player then shows it over "v" seconds, the same motion and sound slower or faster, so "v" is its length now. A "v" under half of "was" or over three times it counts for nothing: the scene plays "was" seconds. "name": on the page the scene is called "v", a label.
 
-A stretched or squeezed scene carries its voiceover lines to their new start, but each line still plays at its own
-speed. An entry may also hold "enter", the scene's way in: as long as `scenes.json` still has the scene coming on by
+A hand-set duration moves narration starts with their scene. When that edit shortens a scene,
+speech speeds up and retains its pitch. Lengthening the scene leaves the voice at its normal speed.
+If the person wants a tighter cut than the recorded line allows, show them **Length**. An entry may also hold "enter", the scene's way in: as long as `scenes.json` still has the scene coming on by
 "was" ("cut" stands for no transition), the player uses "v" instead, except on the scene that plays first. Only cut, fade, push, wipe and iris mean
 anything there; any other value is ignored. To get the film's own transition back, nothing needs writing: in the side
 panel's Transition, next to Length, they pick the option the film itself set, or press "Reset all changes". For some
@@ -194,6 +195,12 @@ generated lines can still play in the gaps. With no audible takes, that setting 
 With `own` off, the person's takes are muted. `captions.off` hides the caption display. Preserve it when
 editing words and point out the CC control to show them again.
 
+`captionsAt` in `laid.json` sets the placement of all captions. The center uses frame fractions
+`x` and `y` between 0 and 1. Optional `size` scales the font from 0.5 to 3. Optional `wide` spans
+0.15 to 1 of the frame width. Leave room there in every scene. The person can pause, move the
+caption with a drag or arrow keys, resize it at a corner or use the context menu. Bottom and Center
+restore its position. Preserve the record when changing narration or footage.
+
 `fx` refers to individual effects by scene, authored scene time `t`, sound and optional note. A `by` offset
 moves the cue in seconds. `level` ranges from 0 to 1, `pitch` counts semitones, `as` replaces a sound and
 `off` removes it. A name beginning with `@` can refer to an imported sound. Keep the original cue recognizable
@@ -218,6 +225,8 @@ A mute can affect playback, previews and downloads. Never claim rights, undo a m
 record. Direct the editor to the clip's music review. A machine suggestion alone cannot establish ownership.
 
 ## `modules/hand-titles.json`
+
+A hand title's optional `wide` is a line width in em (1–200). Resetting Width removes it.
 
 Titles typed onto the picture by hand. The player draws each entry's "text" on top of its "scene" ("_0" means
 chapter 1), centred at "x", "y" on a 0 to 1 scale, and exports include it; a title whose scene is gone isn't drawn.
@@ -245,6 +254,15 @@ A color pair can also carry "from" or "to", naming a color of your code: its "wa
 **Rewriting such a thing, or the things like it, for another reason.** Keep its scene's id, its tag and classes, and keep it on the picture at "at". Adding, removing or reordering elements that have its tag and all its classes is safe only if "kin" holds a hash, the words it is of stay as they are, and none of those elements gets the same words. Otherwise write every "v" into your code, on that thing, and tell the user that what was changed by hand may now show on another such element or on none, and where to take it back.
 
 **Taking a hand-set look back.** Whatever the ask, if what is asked for is "was" itself, your code gives it already and the hand-set value still covers it, so only the user can take it back: offer no edit for that. For a line's color and type, point the user to the Properties tab in the side panel, the film paused: the Reset of the line's text style controls, or "Reset all changes" at its foot for every change made by hand. What a Reset takes back shows as your code now gives it (say what, if you offer one); it does not bring back a hand-set value that yours replaced: going back to "was" does.
+
+### Text width and repeated lines
+
+A `wide` edit wraps text at the stored width. For instance, `"v":"512 right"` keeps the right
+edge in place and gives the words 512 px. `was` contains the prior inline width or `auto`. While
+it matches, the edit controls wrapping, including white space. Set a new inline width in the
+scene for an intentional change in wrapping. To go back to the authored width, reset Width in
+the editor. With `"each":1` the edit applies to siblings sharing the tag and classes. Change
+the source style on the whole matching group to supersede a repeated value.
 
 ### Entries that hold "fill", "size" or "radius"
 

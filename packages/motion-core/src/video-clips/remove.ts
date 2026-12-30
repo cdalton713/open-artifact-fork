@@ -5,7 +5,8 @@
 
 import type { JsonObject } from '../json.ts';
 import { MAX_ASSETS, MAX_FILM_SECONDS, MAX_MODULES, MAX_SCENES } from '../limits.ts';
-import { RECUT_MODULE, SCENES_MODULE, sceneModuleName } from '../names.ts';
+import { LAID_MODULE, RECUT_MODULE, SCENES_MODULE, sceneModuleName } from '../names.ts';
+import { mediaAfterRemoval, type RemovedSceneSound } from './scene-sound.ts';
 import { sceneRecutEntries, withRecutEntriesText, type RecutEntry } from '../records/recut.ts';
 import { isVideoSceneId, videoSceneAsset, videoSceneModule } from './add.ts';
 import { readRawScenes, writeRawScenes, type RawScenes } from './film.ts';
@@ -56,6 +57,7 @@ export interface RemovedVideoScene {
   asset?: string;
   /** What the hand set on it in `recut.json` (trim, split, entrance, length, name), to put back with it. */
   recut?: RecutEntry[];
+  detached?: RemovedSceneSound;
 }
 
 const scenesOf = (film: VideoSceneFilm): RawScenes | null => {
@@ -76,7 +78,9 @@ export function removeVideoScene(film: VideoSceneFilm, sceneId: string, shows?: 
   const index = raw.scenes.findIndex((scene) => scene.id === sceneId);
   const entry = raw.scenes[index];
   if (entry === undefined || raw.scenes.length === 1) return null;
-  const namedElsewhere = film.script.includes(asset) || [...film.modules].some(([name, text]) => name !== moduleName && text.includes(asset));
+  const keptMedia = mediaAfterRemoval(film.modules, raw, sceneId, film.script);
+  if (!keptMedia.remains) return null;
+  const namedElsewhere = keptMedia.uses(asset);
   const before = raw.scenes[index - 1]?.id;
   const kept = sceneRecutEntries(film.modules.get(RECUT_MODULE) ?? null, sceneId);
   return {
@@ -90,6 +94,7 @@ export function removeVideoScene(film: VideoSceneFilm, sceneId: string, shows?: 
       assetGone: film.assets.has(asset) && !namedElsewhere,
       ...(asset === videoSceneAsset(sceneId) ? {} : { asset }),
       ...(kept.length > 0 ? { recut: kept } : {}),
+      ...(keptMedia.detached && { detached: keptMedia.detached }),
     },
   };
 }
@@ -110,7 +115,8 @@ export function restoreVideoBlock(film: VideoSceneFilm, removed: RemovedVideoSce
   if (seconds > MAX_FILM_SECONDS + 1e-9) return 'length';
   const assetBack = !film.assets.has(removed.asset ?? videoSceneAsset(removed.sceneId));
   const recutBack = !film.modules.has(RECUT_MODULE) && withRecutEntriesText(null, removed.recut ?? []) !== undefined ? 1 : 0;
-  if (film.modules.size + 1 + recutBack > MAX_MODULES || (assetBack && film.assets.size + 1 > MAX_ASSETS)) return 'files';
+  const soundBack = removed.detached && !film.modules.has(LAID_MODULE) ? 1 : 0;
+  if (film.modules.size + 1 + recutBack + soundBack > MAX_MODULES || (assetBack && film.assets.size + 1 > MAX_ASSETS)) return 'files';
   return null;
 }
 

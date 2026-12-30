@@ -5,6 +5,7 @@
  * that made something ends, a player that still follows plays the film from the start.
  */
 
+import { isInlineDisplay } from '../host/display-mode.ts';
 import { useEffect } from 'react';
 import { commenting, useComments } from '../comments/comments.ts';
 import { onPlaybackMoved } from '../engine/actions.ts';
@@ -32,6 +33,7 @@ const followingAllowed = (): boolean => useWorking.getState().available && !comm
 
 export function useAutoplay(): void {
   useEffect(() => {
+    if (isInlineDisplay()) return;
     let following = true;
     let playingOwn = false;
     let stop: number | null = null;

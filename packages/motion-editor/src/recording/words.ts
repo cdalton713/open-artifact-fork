@@ -47,7 +47,7 @@ export const addedAsScene = (number: number): string => uiText('Added as scene {
 export const recordingAdded = (number: number): string => uiText('Recording added as scene {0}', number);
 export const SILENT = uiText('Sound is off for videos here, so it was added without sound.');
 export const VOICE_LOST = uiText('It was added without sound, because this browser or app can\u2019t prepare it.');
-export const askMakeAround = (agent: string): string => uiText('Ask {0} to make an animation', agent);
+export const askMakeAround = (agent: string): string => uiText('Ask {0} to make a video', agent);
 export const askFitIn = (agent: string): string => uiText('Ask {0} to fit it in', agent);
 export const MOVE_FACE = uiText('Move face');
 export const HIDE_FACE = uiText('Hide face');

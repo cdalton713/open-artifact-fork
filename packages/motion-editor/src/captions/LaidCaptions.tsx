@@ -80,7 +80,7 @@ export function LaidDescRow({ item }: { item: LaidItem }): ReactElement | null {
   const keep = (): void => {
     const cleaned = cleanPhotoDesc(draft, most);
     if (cleaned === stored) return;
-    void changeItem(
+    const saved = changeItem(
       item.id,
       clipWords.DESCRIPTION,
       (now) => {
@@ -91,8 +91,9 @@ export function LaidDescRow({ item }: { item: LaidItem }): ReactElement | null {
       },
       clipWords.DESCRIPTION_SAVED,
     );
+    if (saved) handled();
   };
-  useKeepOnLeave(keep);
+  const { handled, blur } = useKeepOnLeave(keep, false, cleanPhotoDesc(draft, most) !== stored);
   if (item.kind !== 'video' && item.kind !== 'photo') return null;
   return (
     <label className="flex flex-col gap-1" data-laid-desc="">
@@ -120,10 +121,11 @@ export function LaidDescRow({ item }: { item: LaidItem }): ReactElement | null {
           } else if (event.key === 'Escape' && draft !== stored) {
             event.preventDefault();
             event.stopPropagation();
+            handled();
             setDraft(stored);
           }
         }}
-        onBlur={keep}
+        onBlur={blur}
       />
     </label>
   );

@@ -23,6 +23,7 @@ export function narrationOnPlayClock(report: NarrationReport | null): NarrationD
       dur: line.dur,
       text: line.text,
       audio: line.audio,
+      ...(line.rate !== undefined ? { rate: line.rate } : {}),
       ...(line.from !== undefined ? { from: line.from } : {}),
     })),
     ...(report.duck !== null ? { duck: report.duck } : {}),
@@ -47,7 +48,7 @@ export async function loadFilmSound(give: (input: FilmSoundInput) => void, ready
   const hush = ready.narration?.hush ?? null;
   give({ score, narration: null, timeline, hush });
   const narration = narrationOnPlayClock(ready.narration);
-  const plan = narration === null ? null : planNarration(narration, duration);
+  const plan = narration === null ? null : planNarration(narration, duration, undefined, ready.meta.speed);
   if (plan === null) return;
   const takes = new Map<string, ArrayBuffer>();
   const names = new Set(plan.lines.map((line) => line.audio));

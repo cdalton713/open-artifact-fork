@@ -1,3 +1,5 @@
+import { announce } from '@openartifactsai/editor-kit';
+import { uiText } from '../i18n/labels.ts';
 import { keepViewRatio, sameFilmView, versionFilmDocuments } from '@openartifactsai/motion-core';
 import { play, seekTo, setMuted } from '../engine/actions.ts';
 import type { FilmEngine } from '../engine/film-engine.ts';
@@ -11,10 +13,15 @@ import { showView } from '../versions/lens.ts';
 import { useVersions } from '../versions/store.ts';
 import { filmLaidOut } from '../versions/use-strip.ts';
 import { videoFlags } from '../host/flags.ts';
+import { useComments } from '../comments/comments.ts';
+import { editingShown, useWorking } from '../stores/working.ts';
+import { focusedText, restoreProperties } from '../text/restart-fields.ts';
+import { EDIT_LIFETIME } from '../text/restart-model.ts';
+import { restorePicture } from '../text/restart-picture.ts';
 import { resumePlace, type ResumePlace } from './resume-model.ts';
 
 // A record is consumed by one immediate refresh of this tab and this exact film.
-// No input text, credentials, film source or blobs are kept.
+// Only the active Motion text edit may carry a short draft. Other fields do not participate.
 const key = () => `motion.resume/${location.pathname}${location.hash}`;
 function take(): ResumePlace | null {
   try {
@@ -27,7 +34,7 @@ function take(): ResumePlace | null {
     return null;
   }
 }
-function remember(): void {
+function position(): ResumePlace | undefined {
   if (useFilm.getState().stage !== 'ready') return;
   const { view, grid } = useVersions.getState();
   const { time, playing, muted } = usePlayback.getState();
@@ -35,7 +42,8 @@ function remember(): void {
   const { panel } = useUi.getState();
   const el = document.activeElement;
   const focus = el instanceof HTMLButtonElement && !el.closest('[role=dialog],[role=menu],[data-toast]') ? el.getAttribute('aria-label') : null;
-  const snapshot: ResumePlace = {
+  const edit = !playing && !grid && focus === null ? focusedText() : undefined;
+  return {
     ...view,
     grid,
     time,
@@ -46,8 +54,12 @@ function remember(): void {
     panel,
     focus: focus?.slice(0, 160) ?? null,
     at: Date.now(),
+    ...(edit && { edit }),
   };
+}
+function remember(snapshot: ResumePlace | undefined): void {
   try {
+    if (!snapshot) return sessionStorage.removeItem(key());
     sessionStorage.setItem(key(), JSON.stringify(snapshot));
   } catch {
     /* Private windows can have storage disabled. */
@@ -57,10 +69,33 @@ function remember(): void {
 export function resumeOnReload(engine: FilmEngine): () => void {
   if (!videoFlags().smoothRestart || location.hash.startsWith('#render') || location.hash.startsWith('#inline')) return () => {};
   let saved = take();
+  let frame = 0;
+  let before: ResumePlace | undefined;
+  // A tab can lose focus between beforeunload and pagehide. Only persist when it really leaves.
+  const leaving = () => { before = position(); };
+  const hide = () => {
+    remember(before ?? position());
+    before = undefined;
+  };
   const drop = () => {
     saved = null;
+    before = undefined;
+    cancelAnimationFrame(frame);
   };
-  let frame = 0;
+  const resumeText = (previous: ResumePlace) => {
+    const edit = previous.edit;
+    if (!edit) return;
+    const attempt = () => {
+      if (Date.now() - previous.at > EDIT_LIFETIME || !sameFilmView(useVersions.getState().view, previous)) return;
+      if (usePlayback.getState().playing || useComments.getState().on || !editingShown(useWorking.getState())) return;
+      if (document.activeElement !== document.body) return;
+      if (edit.inactive || document.hasFocus()) {
+        if (edit.picture ? restorePicture(edit) : restoreProperties(edit)) return;
+      }
+      frame = requestAnimationFrame(attempt);
+    };
+    frame = requestAnimationFrame(attempt);
+  };
   const apply = () => {
     if (!saved || !filmSource.loaded()) return;
     const { version, ratio } = saved;
@@ -88,7 +123,10 @@ export function resumeOnReload(engine: FilmEngine): () => void {
     if (previous.panel && usePanels.getState().panels.some((p) => p.id === previous.panel && (!p.when || p.when(film))))
       useUi.getState().openPanel(previous.panel);
     if (previous.playing && previous.time < total) play();
-    if (previous.focus)
+    if (document.hasFocus() && (previous.focus || (previous.edit && !previous.edit.inactive)))
+      announce(uiText('The video player reloaded.'));
+    if (previous.edit) resumeText(previous);
+    else if (previous.focus)
       frame = requestAnimationFrame(() => {
         if (document.activeElement !== document.body || !document.hasFocus()) return;
         const candidates = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label]')).filter(
@@ -97,14 +135,16 @@ export function resumeOnReload(engine: FilmEngine): () => void {
         if (candidates.length === 1) candidates[0]?.focus({ preventScroll: true });
       });
   });
-  window.addEventListener('pagehide', remember);
+  window.addEventListener('beforeunload', leaving, true);
+  window.addEventListener('pagehide', hide);
   window.addEventListener('keydown', drop, true);
   window.addEventListener('pointerdown', drop, true);
   return () => {
     unsubscribe();
     stop();
     cancelAnimationFrame(frame);
-    window.removeEventListener('pagehide', remember);
+    window.removeEventListener('beforeunload', leaving, true);
+    window.removeEventListener('pagehide', hide);
     window.removeEventListener('keydown', drop, true);
     window.removeEventListener('pointerdown', drop, true);
   };

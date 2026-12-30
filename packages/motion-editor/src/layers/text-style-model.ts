@@ -194,7 +194,7 @@ export function useTextStyles(row: LayerRow): TextStyles {
           others: lineFonts.layers.filter((layer) => layer.id !== (entry?.id ?? look.entry)),
           most: lineFonts.most,
           families: lineFonts.families,
-        });
+        }, words.lineFontLimit);
   const font: LineFontControl | null =
     choices === null
       ? null

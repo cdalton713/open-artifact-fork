@@ -1,7 +1,8 @@
 import { MISC_SETTINGS, playSeconds } from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
+import { editWasGesture } from '../engine/edit-origin.ts';
 import { topUndo, nextRedo, useUndo } from '../engine/undo.ts';
-import { useExport } from '../export/store.ts';
+import { exportDialogVisible, useExport } from '../export/store.ts';
 import { filmPending, filmSource, storedFilmDocuments, type FilmDocuments } from '../host/live-film.ts';
 import { maybeSession } from '../host/session.ts';
 import { useFilm } from '../stores/film.ts';
@@ -55,6 +56,16 @@ export function startEditActivity(): () => void {
   let until = 0;
   let remote = false;
   let recentUndo: EditSummary | null = null;
+  // A following gesture can finish before history's save settles. Keep the two reports distinct.
+  const pending: EditSummary[] = [];
+  const closeGroup = (): void => {
+    if (!base) return;
+    const timeline = editWasGesture(base);
+    const changes = recentUndo ? [recentUndo] : summarizeEdits(base, previous);
+    for (const change of changes) pending.push(timeline ? { ...change, details: { place: 'timeline' } } : change);
+    recentUndo = null;
+    base = null;
+  };
   let undo = topUndo(),
     redo = nextRedo();
   const stopUndo = useUndo.subscribe(() => {
@@ -70,12 +81,15 @@ export function startEditActivity(): () => void {
       nextView = useVersions.getState().view;
     if (view !== nextView) {
       base = null;
+      recentUndo = null;
+      pending.length = 0;
       view = nextView;
       history.length = 0;
     } else if (stored !== current) {
       if (external) {
         if (useWorking.getState().activity === 'working') remote = true;
       } else {
+        if (base && (recentUndo || editWasGesture(base) !== editWasGesture(previous))) closeGroup();
         base ??= previous;
         until = Date.now() + 500;
       }
@@ -97,7 +111,7 @@ export function startEditActivity(): () => void {
     }
   });
   const stopExport = useExport.subscribe((now, was) => {
-    if (now.open && !was.open) emit({ kind: 'export-open' });
+    if (exportDialogVisible(now) && !exportDialogVisible(was)) emit({ kind: 'export-open' });
   });
   function settle() {
     const working = useWorking.getState(),
@@ -110,10 +124,8 @@ export function startEditActivity(): () => void {
       opened = true;
     }
     if (saved && base && Date.now() >= until) {
-      const changes = recentUndo ? [recentUndo] : summarizeEdits(base, previous);
-      base = null;
-      recentUndo = null;
-      changes.forEach(emit);
+      closeGroup();
+      pending.splice(0).forEach(emit);
     }
     const quiet =
       humans === 1 &&
@@ -121,7 +133,7 @@ export function startEditActivity(): () => void {
       !base &&
       !document.hidden &&
       editingShown(working) &&
-      !useExport.getState().open &&
+      !exportDialogVisible() &&
       !usePlayback.getState().playing &&
       !comments.on &&
       !comments.draft &&

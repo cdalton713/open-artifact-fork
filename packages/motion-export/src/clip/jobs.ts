@@ -1,12 +1,13 @@
 /** The messages between the page and the video worker: one job per worker, answered by progress and then one outcome. */
 
 import type { VideoFileFacts, VideoPartProblem } from './problem.ts';
+import type { RecordingEncoding } from '@openartifactsai/motion-core';
 
 export type VideoJob =
   /** `longest`: the size is the one the clip shows longest (recordings can change size partway). */
   | { job: 'read'; file: Blob; longest?: boolean }
   | { job: 'voice'; file: Blob; start: number; end: number }
-  | { job: 'convert'; file: Blob; start: number; end: number; facts: VideoFileFacts; replacement?: Blob };
+  | { job: 'convert'; file: Blob; start: number; end: number; facts: VideoFileFacts; replacement?: Blob; recording?: RecordingEncoding; forText?: boolean; avcOnly?: boolean };
 
 export type VideoJobAnswer =
   | { kind: 'progress'; value: number }

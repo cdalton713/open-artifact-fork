@@ -29,6 +29,8 @@ export interface HandTitle {
   x: number;
   y: number;
   size: number;
+  /** Wrap the title to this many em before fitting its height. */
+  wide?: number;
   /** A palette color by name, or `#rrggbb`. */
   ink: string;
   /** Drawn on a plate of the film's ground (or whichever of black and white reads). */
@@ -126,7 +128,7 @@ const between = (value: unknown, low: number, high: number): value is number => 
 /** One entry as the page keeps it, or `null`: anything out of bounds drops the title whole, nothing is clamped. */
 function readTitle(value: unknown): HandTitle | null {
   if (!isPlainObject(value)) return null;
-  const { id, scene, text, x, y, size, ink, label, from, to, hidden, locked } = value;
+  const { id, scene, text, x, y, size, wide, ink, label, from, to, hidden, locked } = value;
   if (typeof id !== 'string' || !ID_PATTERN.test(id)) return null;
   if (typeof scene !== 'string' || !SCENE_PATTERN.test(scene) || typeof text !== 'string') return null;
   if (!between(x, 0, 1) || !between(y, 0, 1) || !between(size, MIN_HAND_TITLE_SIZE, MAX_HAND_TITLE_SIZE)) return null;
@@ -136,6 +138,10 @@ function readTitle(value: unknown): HandTitle | null {
   const words = cleanHandTitleText(text);
   if (words === '') return null;
   const title: HandTitle = { id, scene, text: words, x, y, size, ink };
+  if (wide !== undefined) {
+    if (!between(wide, 1, 200)) return null;
+    title.wide = wide;
+  }
   if (label === true) title.label = true;
   if (from !== undefined) title.from = from;
   if (to !== undefined) title.to = to;
@@ -169,6 +175,7 @@ export function serializeHandTitles(titles: readonly HandTitle[]): string | null
       x: title.x,
       y: title.y,
       size: title.size,
+      wide: title.wide,
       ink: title.ink,
       label: title.label,
       from: title.from,

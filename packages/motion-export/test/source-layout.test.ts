@@ -120,4 +120,11 @@ test('the entrances picked by hand go into modules/ with the rest of the recut',
   const recut = JSON.stringify({ v: 1, scenes: [{ id: 'b-2', split: { of: 'b', was: 4, at: 2 }, enter: { was: 'cut', v: 'fade' } }] });
   const folder = sourceFolder(input({ modules: [{ name: 'scene-a.js', kind: 'js', text: 'a' }, { name: RECUT_MODULE, kind: 'json', text: recut }] }));
   assert.equal(folder.entries.find((entry) => entry.name === 'launch-day/modules/recut.json')?.data, recut);
+  assert.match(String(folder.entries.find((entry) => entry.name === 'launch-day/README.txt')?.data), /Captions and titles placed by hand are omitted/);
+});
+
+test('the source guide describes the caption settings stored with the layers', () => {
+  const folder = sourceFolder(input({ modules: [{ name: 'laid.json', kind: 'json', text: '{"v":1,"items":[]}' }] }));
+  const guide = folder.entries.find((entry) => entry.name === 'launch-day/README.txt');
+  assert.match(String(guide?.data), /caption position, size, width and visibility/);
 });

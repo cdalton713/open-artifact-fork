@@ -110,9 +110,36 @@ describe('placing footage', () => {
     assert.equal(piece?.at, 1);
     assert.equal(piece?.gain, 1);
     assert.ok(Math.abs((piece?.buffer.duration ?? 0) - 2) < 1e-3);
-    const low = Math.pow(10, FOOTAGE_DUCK_DB / 20);
+    const low = Math.pow(10, (FOOTAGE_DUCK_DB * 0.5) / 20);
     assert.ok(Math.abs(sampleEnvelope(footage.duck, 2) - low) < 1e-9);
     assert.equal(sampleEnvelope(footage.duck, 10), 1);
+  });
+
+  it('keeps the written level of file effects and leaves the score up underneath', () => {
+    const name = 'tock.sound.mp4';
+    const clip = fakeBuffer([tone(2, 440, 0.02)]);
+    const footage = placeFootage([use({ name, level: 0.3 })], new Map([[name, clip]]), { make, gains: new Map([[name, 3]]) });
+    assert.equal(footage?.pieces[0]?.gain, 0.3);
+    assert.deepEqual(footage?.duck, []);
+  });
+
+  it('uses each movie\u2019s level and only dips under audible pieces overlaid on file effects', () => {
+    const movie = fakeBuffer([tone(9, 440)]);
+    const sounds = new Map([['hiss.sound.mp4', movie], ['clip.mp4', movie]]);
+    const footage = placeFootage(
+      [
+        use({ name: 'hiss.sound.mp4', dur: 9 }),
+        use({ at: playSeconds(1), level: 0.25 }),
+        use({ at: playSeconds(2), level: 0.75 }),
+        use({ at: playSeconds(6), level: 0 }),
+      ],
+      sounds,
+      { make },
+    );
+    assert.ok(footage);
+    assert.equal(sampleEnvelope(footage.duck, 1.5), 10 ** ((FOOTAGE_DUCK_DB * 0.25) / 20));
+    assert.equal(sampleEnvelope(footage.duck, 2.5), 10 ** ((FOOTAGE_DUCK_DB * 0.75) / 20));
+    assert.equal(sampleEnvelope(footage.duck, 6.5), 1);
   });
 
   it('plays a recorded take on its own and dips the rest only where the take speaks', () => {
@@ -220,9 +247,48 @@ describe('loading footage', () => {
     assert.deepEqual(unread, ['gone.mp4', 'broken.mp4']);
   });
 
-  it('raises a quiet clip by 10 dB at most', () => {
-    assert.ok(Math.abs(footageGain(fakeBuffer([tone(2, 1000, 0.001)])) - Math.pow(10, 10 / 20)) < 1e-6);
-    assert.equal(footageGain(fakeBuffer([new Float32Array(RATE)])), 1);
+  it('uses the first audible minute, caps the boost, and treats room tone below \u221255 LUFS as silence', () => {
+    const soft = tone(9, 1000, 0.01);
+    const quiet = fakeBuffer([soft]);
+    const gain = 10 ** (10 / 20);
+    assert.ok(Math.abs(footageGain(quiet) - gain) < 1e-6);
+    assert.equal(footageGain(fakeBuffer([new Float32Array(RATE)])), 0);
+    assert.equal(footageGain(fakeBuffer([tone(2, 1000, 0.0001)])), 0);
+    const samples = new Float32Array(130 * RATE);
+    samples.set(soft, 121 * RATE);
+    assert.ok(Math.abs(footageGain(fakeBuffer([samples])) - gain) < 1e-6);
+    samples.set(tone(4, 1000, 0.9), 61 * RATE);
+    assert.ok(footageGain(fakeBuffer([samples])) < 1);
+    const edge = new Float32Array(61 * RATE);
+    edge.set(tone(1, 1000), 60 * RATE);
+    assert.equal(footageGain(fakeBuffer([edge])), 0);
+  });
+
+  it('marks quiet files and excerpts as silent without reporting a read failure or dipping the score', async () => {
+    const empty = fakeBuffer([new Float32Array(2 * RATE)]);
+    const silent: string[] = [];
+    const decoder = { decodeAudioData: async () => empty };
+    const result = await loadFootage([use({ name: 'silent.mp4' }), use({ name: 'empty.mp4' })], async () => new ArrayBuffer(23), {
+      decoder, make,
+      readPart: (name) => name === 'empty.mp4' ? Promise.resolve(empty) : undefined,
+      onSilent: (name) => void silent.push(name),
+      onUnread: () => assert.fail('both sources decoded'),
+      onDecoded: () => assert.fail('a silent clip has no waveform to use'),
+    });
+    assert.deepEqual(silent.sort(), ['empty.mp4', 'silent.mp4']);
+    assert.equal(result, null);
+  });
+
+  it('keeps the original name for effect detection when two excerpts use separate buffers', async () => {
+    const name = 'pulse.sound.mp4';
+    const clip = fakeBuffer([tone(2, 220, 0.01)]);
+    const decoder = { decodeAudioData: async () => clip };
+    const result = await loadFootage([use({ name, level: 0.75 }), use({ name, second: 5, at: playSeconds(6) })], async () => null, {
+      decoder, make,
+      readPart: async () => clip,
+    });
+    assert.deepEqual(result?.pieces.map((piece) => piece.gain), [0.75, 1]);
+    assert.deepEqual(result?.duck, []);
   });
 });
 

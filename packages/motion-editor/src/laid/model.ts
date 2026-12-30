@@ -7,7 +7,11 @@ import {
   clampLaidBox,
   detachClipSound,
   isLaidMuted,
+  isStrokeShape,
+  LAID_MIN_VISIBLE,
+  MAX_LAID_BOX_SIDE,
   laidPictureOrder,
+  laidAnchorAt,
   laidPartAt,
   laidSceneKey,
   laidSpan,
@@ -28,6 +32,7 @@ import {
   type LaidShape,
   type TitleInk,
 } from '@openartifactsai/motion-core';
+import { keepRatio } from '../layers/place.ts';
 import * as words from './words.ts';
 
 /** How long a new item lasts, as far as its scene allows. */
@@ -72,14 +77,73 @@ export type Edge = (typeof EDGES)[number];
 export type Handle = Corner | Edge;
 
 /** The smallest side of a box, as a share of the picture. */
-const LEAST_SIDE = 0.02;
+const LEAST_SIDE = MIN_LAID_BOX_SIDE;
+const FULL = { x: 0, y: 0, w: 1, h: 1 };
+
+/** Near-circles in the preview count as circles even after rounding a box to fractions of the frame. */
+function isRound(item: LaidItem, aspect: number): boolean {
+  const box = item.box ?? FULL;
+  const unit = 500 / Math.max(1, aspect);
+  return item.shape === 'oval' && keepRatio(undefined, true, box.w * aspect * unit, box.h * unit);
+}
+
+export function shapeLocked(item: LaidItem, aspect: number): boolean {
+  return item.kind === 'shape' && !isStrokeShape(item.shape) && (item.keepRatio ?? isRound(item, aspect));
+}
+
+export function startBox(item: LaidItem, aspect: number): LaidBox {
+  const box = item.box ?? FULL;
+  return item.keepRatio !== false && isRound(item, aspect) ? { ...box, h: box.w * aspect } : box;
+}
+
+/** Shape controls report tenths of a percent. Keep a visible edge even for very thin shapes. */
+export function shapeBox(box: LaidBox): LaidBox {
+  const dimension = (value: number): number => Math.max(LEAST_SIDE, Math.min(MAX_LAID_BOX_SIDE, value));
+  const position = (start: number, length: number): number => {
+    const visible = Math.max(LEAST_SIDE, length * LAID_MIN_VISIBLE);
+    return roundLaid(Math.min(1 - visible, Math.max(-1, visible - length, start)));
+  };
+  const w = dimension(box.w);
+  const h = dimension(box.h);
+  return { x: position(box.x, w), y: position(box.y, h), w: roundLaid(w), h: roundLaid(h) };
+}
+
+/** An unlocked ellipse can be made circular without locking the next change. */
+export function setShapeBox(item: LaidItem, box: LaidBox, aspect: number): LaidItem {
+  const result = { ...item, box: item.kind === 'shape' ? shapeBox(box) : fitBox(box) };
+  if (item.keepRatio === undefined && !shapeLocked(item, aspect) && shapeLocked(result, aspect)) result.keepRatio = false;
+  return result;
+}
+
+export function setDimension(item: LaidItem, axis: 'w' | 'h', value: number, aspect: number): LaidItem {
+  const original = item.box ?? FULL;
+  if (!shapeLocked(item, aspect)) return setShapeBox(item, { ...original, [axis]: value }, aspect);
+  const base = startBox(item, aspect);
+  const other = axis === 'w' ? 'h' : 'w';
+  const ratio = base[other] / base[axis];
+  const primary = Math.max(value, LEAST_SIDE / ratio);
+  const secondary = Math.min(MAX_LAID_BOX_SIDE, primary * ratio);
+  const next = { ...original };
+  next[axis] = secondary === MAX_LAID_BOX_SIDE ? round4(secondary / ratio) : primary;
+  next[other] = round4(secondary);
+  return { ...item, box: shapeBox(next) };
+}
 
 /**
  * A box resized from `handle` by `dx`, `dy` (fractions of the picture): the opposite corner or side stays put, and a
  * side moves along its own axis only. `keep` keeps the box's shape: `true` (Shift) follows a corner's wider pull,
  * `'picture'` (a photo or video) follows whichever side moved more and grows to twice the picture at most.
  */
-export function resizeFrom(box: LaidBox, handle: Handle, dx: number, dy: number, keep: boolean | 'picture' = false): LaidBox {
+export function resizeFrom(box: LaidBox, handle: Handle, dx: number, dy: number, keep: boolean | 'picture' = false, centered = false): LaidBox {
+  return fitBox(resizeExact(box, handle, dx, dy, keep, centered));
+}
+
+/** Keep unrounded dimensions between keyboard steps so an oval does not drift. */
+export function resizeExact(box: LaidBox, handle: Handle, dx: number, dy: number, keep: boolean | 'picture', centered = false): LaidBox {
+  if (centered) {
+    const next = resizeExact(box, handle, 2 * dx, 2 * dy, keep);
+    return { ...next, x: box.x + (box.w - next.w) / 2, y: box.y + (box.h - next.h) / 2 };
+  }
   const west = handle.includes('w');
   const north = handle.includes('n');
   const alongX = west || handle.includes('e');
@@ -107,7 +171,7 @@ export function resizeFrom(box: LaidBox, handle: Handle, dx: number, dy: number,
   }
   w = Math.max(LEAST_SIDE, w);
   h = Math.max(LEAST_SIDE, h);
-  return fitBox({ x: box.x + (box.w - w) * leftShare, y: box.y + (box.h - h) * topShare, w, h });
+  return { x: box.x + (box.w - w) * leftShare, y: box.y + (box.h - h) * topShare, w, h };
 }
 
 /**
@@ -244,6 +308,7 @@ export function shapeItem(shape: LaidShape, record: LaidRecord, id: string, pict
 }
 
 export interface ClipSoundRowItem {
+  part: number;
   source: ClipSoundSource;
   use: ClipSoundUse;
   /** Seconds on the play clock. */
@@ -259,17 +324,31 @@ export function clipSoundRow(own: readonly ClipSoundUse[], parts: readonly LaidP
   for (const use of own) {
     const index = laidPartAt(parts, use.at);
     const part = parts[index];
-    if (part === undefined) continue;
+    const anchor = laidAnchorAt(parts, use.at);
+    if (!part || !anchor) continue;
     const source: ClipSoundSource = {
-      scene: part.key,
+      ...anchor,
       asset: use.name,
       label: part.label ?? part.key,
-      at: roundLaid(use.at - part.start),
       dur: roundLaid(use.dur),
       from: roundLaid(use.second),
       level: use.level,
     };
-    rows.push({ source, use, start: use.at, end: use.at + use.dur, off: isLaidMuted(record, part.key, use.name) });
+    const off = isLaidMuted(record, source.scene, use.name) || isLaidMuted(record, part.key, use.name);
+    rows.push({ source, use, part: index, start: use.at, end: use.at + use.dur, off });
+  }
+  // A mute belongs to the whole scene. Leave one independently movable sound at each cut's source position.
+  for (const row of rows) {
+    const { source } = row;
+    if (!parts[row.part]?.split) continue;
+    const tied = rows.filter((other) => other.source.scene === source.scene && other.source.asset === source.asset);
+    if (tied.some(({ use }) => Math.abs(use.rate - 1) > 1e-6)) {
+      source.blocked = 'speed';
+    } else if (tied.some(({ use }) => use.loop) || new Set(tied.map((other) => other.part)).size < tied.length) {
+      source.blocked = 'loop';
+    } else if (tied.length > 1) {
+      source.others = tied.filter((other) => other !== row).map(({ source: { at, dur, from, level } }) => ({ at, dur, from, level }));
+    }
   }
   return rows;
 }
@@ -405,9 +484,9 @@ const SAME_SPEED = 0.001;
  * A sound split off a scene's clip that no longer keeps time with it: that scene now plays faster or slower than its
  * own length, and the sound does not.
  */
-export function soundOutOfStep(item: LaidItem, parts: readonly Pick<ClockPart, 'key' | 'filmDur' | 'playDur'>[]): boolean {
+export function soundOutOfStep(item: LaidItem, parts: readonly Pick<ClockPart, 'key' | 'piece' | 'filmDur' | 'playDur'>[]): boolean {
   if (item.kind !== 'sound' || item.of === undefined) return false;
-  return parts.some((part, index) => laidSceneKey(part.key, index) === item.of && part.filmDur > 0 && Math.abs(part.playDur / part.filmDur - 1) >= SAME_SPEED);
+  return parts.some((part, index) => laidSceneKey(part.piece?.of ?? part.key, index) === item.of && part.filmDur > 0 && Math.abs(part.playDur / part.filmDur - 1) >= SAME_SPEED);
 }
 
 /** One of several files to lay one after another: its seconds, and whether it is a photo. */

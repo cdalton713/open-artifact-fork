@@ -80,7 +80,10 @@ async function mount(kit: Kit, id: string, sheet: MoveScene, history: Map<string
   }
   const layers = stageFor(kit, sheet, warn);
   const { scope, field, stage } = layers;
-  const images = [...stage.querySelectorAll('img')].filter((el) => !el.complete);
+  const images = [...stage.querySelectorAll('img')].filter((el) => {
+    if (el.loading === 'lazy') el.loading = 'eager';
+    return !el.complete;
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     Promise.all([document.fonts.ready, ...images.map((el) => el.decode().catch(() => undefined))]),

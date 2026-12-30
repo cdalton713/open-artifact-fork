@@ -14,6 +14,7 @@ import type { Sound } from './voice.ts';
 export const LATE_FADE_SECONDS = 0.008;
 /** Points a second on an air bed's level curve. */
 const AIR_CURVE_RATE = 100;
+const closeSounds = new Set(['bird', 'buzz', 'click', 'cloth', 'ping', 'puff', 'rain', 'thump', 'wind']);
 
 /** Buffers made from cached samples, for as long as the cache keeps those samples. */
 const buffers = new WeakMap<Float32Array[], AudioBuffer>();
@@ -33,7 +34,8 @@ export function bufferOf(context: BaseAudioContext, channels: Float32Array[], ra
 
 /** Hands a band note to its track at context time `at`. False when the bus has no band or `at` is not a time. */
 export function scheduleBand(bus: VoiceBus, patch: BandPatch, sound: Sound, at: number): boolean {
-  const into = bus.band?.input(patch.track) ?? null;
+  const close = patch.track === 'fx' && patch.effectMix === 'studio' && closeSounds.has(patch.name);
+  const into = bus.band?.input(patch.track, close) ?? null;
   if (into === null || !Number.isFinite(at)) return false;
   const { context } = bus;
   const air = patch.instrument.sort === 'air';

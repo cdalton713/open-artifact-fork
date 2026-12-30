@@ -125,3 +125,16 @@ describe('view context', () => {
     assert.equal(validateVideoViewContext({ big: 'x'.repeat(40_000) }), null);
   });
 });
+
+it('warns about unplayable file effects even without a file service', () => {
+  const doc = { ref: '/_blob/0123456789abcdef0123456789abcdef', mime: 'video/mp4' };
+  const assets = new Map([
+    ['assets/key.sound.mp4', JSON.stringify(doc)],
+    ['assets/Big.sound.mp4', JSON.stringify({ ...doc, dur: 2 })],
+    ['assets/whistle.sound.mp4', JSON.stringify({ ...doc, dur: 301 })],
+    ['assets/traffic.sound.mp4', JSON.stringify({ ...doc, dur: 180 })],
+  ]);
+  const issues = checkFilm(assets).filter((f) => f.file.startsWith('db/assets/') && f.level === 'warning');
+  assert.equal(issues.length, 3);
+  assert.match(issues.map((f) => f.message).join(' '), /S\.fx/);
+});

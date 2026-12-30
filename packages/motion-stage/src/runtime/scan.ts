@@ -17,6 +17,7 @@ export function scanStage(): void {
   if (!parts) return;
   const { stage, fontStyle } = parts;
   for (const image of stage.querySelectorAll('img')) {
+    if (image.loading === 'lazy') image.loading = 'eager';
     const source = image.getAttribute('src') ?? '';
     if (source && !source.startsWith('data:'))
       once('img:' + source.slice(0, 40), '<img src> must be a data: URL (kit.assets.url): "' + source.slice(0, 60) + '" will not appear in exported frames');

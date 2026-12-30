@@ -1,5 +1,12 @@
 import { uiText } from '../i18n/labels.ts';
 export const CAPTIONS = uiText('Captions');
+export const MOVE_CAPTIONS = uiText('Move captions');
+export const MOVE_HINT = uiText('Use the arrow keys to move all captions.');
+export const RESIZE_CAPTIONS = uiText('Resize captions');
+export const RESIZED = uiText('Captions resized');
+export const positionMessage = (x: number, y: number): string =>
+  uiText('Captions at {0}% across, {1}% down', Math.round(100 * x), Math.round(100 * y));
+export const moveLabel = (text: string): string => uiText('{0}, move captions', text);
 export const EDIT_CAPTIONS = uiText('Edit captions');
 export const ADD_CAPTIONS = uiText('Add captions');
 export const WHATS_SAID = uiText('What\u2019s said');

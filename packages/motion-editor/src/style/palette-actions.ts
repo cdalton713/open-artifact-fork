@@ -3,6 +3,7 @@
  * and a palette the film cannot play in is taken back by itself.
  */
 
+import { builtInName } from '../i18n/labels.ts';
 import { toast } from '@openartifactsai/ui';
 import { PALETTE_WORDS, RECOLORED_MODULE, paletteFallReply, recordForChoice, recordVersion, serializeRecoloredRecord, type PaletteChoice } from '@openartifactsai/motion-core';
 import { useCameUp, type CameUp } from '../engine/came-up.ts';
@@ -30,7 +31,7 @@ export function pickPalette(choice: Pick<PaletteChoice, 'pairs'>): boolean {
   if (!canWrite()) return false;
   // The film shows as written: no palette shows until the text it could not play with is reset.
   if (useCameUp.getState().original) {
-    toast.add({ title: PALETTE_WORDS.textChangedFirst });
+    toast.add({ title: builtInName(PALETTE_WORDS.textChangedFirst) });
     return false;
   }
   const from = recordText(RECOLORED_MODULE);
@@ -42,7 +43,7 @@ export function pickPalette(choice: Pick<PaletteChoice, 'pairs'>): boolean {
   if (text === from) return false;
   if (text !== null && !roomForRecord(RECOLORED_MODULE)) return false;
   if (!writeRecord(RECOLORED_MODULE, text)) return false;
-  awaited = { from: awaited?.from ?? from, text, revision: useFilm.getState().revision, said: PALETTE_WORDS.couldNotPlayUndone };
+  awaited = { from: awaited?.from ?? from, text, revision: useFilm.getState().revision, said: builtInName(PALETTE_WORDS.couldNotPlayUndone) };
   pushUndo({
     label: PALETTE_UNDO_LABEL,
     undo: () => void swapRecord(RECOLORED_MODULE, text, from, CANNOT_UNDO),
@@ -78,7 +79,7 @@ export function watchPalettePicks(): () => void {
       clearUndo();
       toast.add({ title: pick.said });
     } else if (reply === 'tell') {
-      toast.add({ title: useFilm.getState().scenes?.stage === 'rough' ? PALETTE_WORDS.cannotPlay : PALETTE_WORDS.cannotPlayPickAnother });
+      toast.add({ title: builtInName(useFilm.getState().scenes?.stage === 'rough' ? PALETTE_WORDS.cannotPlay : PALETTE_WORDS.cannotPlayPickAnother) });
     }
   };
   const stop = useCameUp.subscribe(look);

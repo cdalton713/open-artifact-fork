@@ -12,7 +12,7 @@ import { layerAt, layersActive } from '../layers/reader.ts';
 import { useLayers } from '../layers/store.ts';
 import { OPEN_POPUP } from '../layers/press-away.ts';
 import { snapHandle, snapRect } from '../snap/geometry.ts';
-import { heldWithin, pressLost } from '../objects/press.ts';
+import { guardPress, heldWithin, type PressGuard } from '../objects/press.ts';
 import { hideGuides, pictureGuides, showGuides, snapOff } from '../snap/guides.ts';
 import { useComments } from '../comments/comments.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -62,6 +62,7 @@ import * as words from './words.ts';
 type How = 'sweep' | 'move' | 'tap' | GroupCorner;
 
 interface Press {
+  guard: PressGuard;
   id: number;
   x: number;
   y: number;
@@ -138,7 +139,7 @@ const groupAllowed = (): boolean =>
   layersActive() && !usePlayback.getState().playing && useTyping.getState().session === null && !useComments.getState().on && document.querySelector(OPEN_POPUP) === null;
 
 function startPress(event: PointerEvent, how: How, of: readonly Pick[], mine: boolean, click: (() => void) | null = null): boolean {
-  press = { id: event.pointerId, x: event.clientX, y: event.clientY, how, of, before: currentPicks(), mine, begun: false, click, holder: event.target instanceof Element ? event.target : null, base: [] };
+  press = { guard: guardPress(event, () => endPress(null)), id: event.pointerId, x: event.clientX, y: event.clientY, how, of, before: currentPicks(), mine, begun: false, click, holder: event.target instanceof Element ? event.target : null, base: [] };
   if (mine) {
     event.preventDefault();
     event.stopPropagation();
@@ -150,6 +151,7 @@ function endPress(up: PointerEvent | null): void {
   const was = press;
   press = null;
   if (was === null) return;
+  was.guard.stop();
   if (was.holder?.isConnected === true && was.holder.hasPointerCapture(was.id)) was.holder.releasePointerCapture(was.id);
   swallowClick = was.mine || was.begun || was.click !== null;
   if (!was.begun) {
@@ -265,11 +267,16 @@ function dragView(how: How, base: readonly Member[], dx: number, dy: number, key
 function onPointerMove(event: PointerEvent): void {
   const now = press?.id === event.pointerId ? press : null;
   if (now === null) return;
-  if (pressLost(event)) return endPress(null);
+  if (!now.guard.accepts(event)) return;
+  placePress(event, now);
+}
+
+function placePress(event: PointerEvent, now: Press): void {
   // A press on a pick ('in', 'on') moves at once; a sweep waits for the pointer to travel a little.
   const slop = now.how.length === 2 ? 0 : SWEEP_SLOP_PX;
   if (!now.begun && heldWithin(event, now, slop)) return;
   if (now.how === 'tap') {
+    now.guard.stop();
     press = null;
     return;
   }
@@ -321,6 +328,8 @@ function onPointerMove(event: PointerEvent): void {
 
 function onPointerUp(event: PointerEvent): void {
   if (press?.id !== event.pointerId) return;
+  if (event.type === 'pointerup' && press.guard.useEnd(event)) placePress(event, press);
+  if (press === null) return;
   const mine = press.mine || press.begun;
   endPress(event.type === 'pointerup' ? event : null);
   if (mine) event.stopPropagation();

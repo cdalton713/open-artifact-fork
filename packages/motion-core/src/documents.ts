@@ -157,7 +157,7 @@ export function parseFilmAsset(name: string, value: unknown): FilmAsset | null {
   const h = clampSide(value.h);
   if (w !== undefined) asset.w = w;
   if (h !== undefined) asset.h = h;
-  if (isFiniteNumber(value.dur) && value.dur > 0 && value.dur <= 36000) asset.dur = value.dur;
+  if (isFiniteNumber(value.dur) && value.dur > 0 && value.dur <= 36000) asset.dur = name.endsWith('.sound.mp4') ? Math.min(300, value.dur) : value.dur;
   const note = clipCharacters(value.note, MAX_ASSET_NOTE_CHARS);
   if (note !== '') asset.note = note;
   return asset;

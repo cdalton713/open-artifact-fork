@@ -100,10 +100,10 @@ async function pictures(stage: CheckStage, ask: Inspection, report: (error: stri
         const notes = await narrationHolds(
           meta,
           stage.ready.narration,
-          async (time, w, h) => {
+          async (time, w, h, captions) => {
             canvas.width = w;
             canvas.height = h;
-            const frame = await stage.draw(time, 192);
+            const frame = await stage.draw(time, 192, undefined, captions);
             try {
               ctx.drawImage(frame, 0, 0, w, h);
             } finally {

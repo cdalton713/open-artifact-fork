@@ -6,5 +6,5 @@ export const USE_ORIGINAL = uiText('Use original');
 export const SET_THUMBNAIL = uiText('Set thumbnail');
 export const BACK_TO_ORIGINAL = uiText('Back to the original thumbnail');
 export const SCENE_NOT_MADE = uiText('This scene isn\u2019t made yet.');
-export const OPEN_FIRST_VERSION = uiText('Open the first version to choose its thumbnail.');
+export const OPEN_FIRST_VERSION = uiText('Open the first variant to choose its thumbnail.');
 export const frameChosen = (time: string): string => uiText('The frame at {0} is now the thumbnail', time);

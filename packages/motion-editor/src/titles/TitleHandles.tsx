@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { cn } from '@openartifactsai/ui';
-import { MAX_HAND_TITLE_SIZE, MIN_HAND_TITLE_SIZE, keepTitleInFrame, type HandTitle } from '@openartifactsai/motion-core';
+import { MAX_HAND_TITLE_SIZE, MIN_HAND_TITLE_SIZE, keepTitleInFrame, titleEdge, type HandTitle } from '@openartifactsai/motion-core';
 import type { TitleBox } from '@openartifactsai/motion-stage';
 import { useComments } from '../comments/comments.ts';
 import type { StageOverlayContext } from '../player/overlays.ts';
@@ -8,7 +8,7 @@ import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
 import { TWEAKS_PANEL } from '../tweaks/panel-id.ts';
 import { copyTitle, pickTitle, previewTitle, removeTitle, setTitle, settleTitle } from './actions.ts';
-import { guidesOf, snapPoint, snapRect, type Rect } from '../snap/geometry.ts';
+import { guidesOf, resizeCentered, snapPoint, snapRect, type Rect } from '../snap/geometry.ts';
 import { hideGuides, pictureGuides, showGuides, snapOff } from '../snap/guides.ts';
 import { useSceneTitles, useTitles } from './store.ts';
 import { focusAddTitle } from './TitlesSection.tsx';
@@ -17,7 +17,7 @@ import { holdLocked, nameWithStates, refuseIfLocked } from '../objects/actions.t
 import { directEditing } from '../layers/reader.ts';
 import { useWorking } from '../stores/working.ts';
 import { startTitleTyping, useTyping } from '../text/typing.ts';
-import { titleRect } from './title-rect.ts';
+import { titleRect, titleWidthInEms } from './title-rect.ts';
 
 
 /** A press moves a title once the pointer went this far (CSS pixels): a mouse, then a finger or pen. */
@@ -111,7 +111,7 @@ function TitleHandle({ title, box, frame, moves, hint }: { title: HandTitle; box
   };
 
   /** A corner dragged: the title grows or shrinks about its middle as the corner goes from or towards it. */
-  const resize = (event: PointerEvent<HTMLSpanElement>, corner: TitleCorner): void => {
+  const resize = (event: PointerEvent<HTMLSpanElement>, corner: TitleCorner | 'w' | 'e'): void => {
     event.stopPropagation();
     const handle = button.current;
     const area = handle?.parentElement?.getBoundingClientRect();
@@ -125,7 +125,10 @@ function TitleHandle({ title, box, frame, moves, hint }: { title: HandTitle; box
     const centre = { x: middle.x - area.left, y: middle.y - area.top };
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
-    let size = title.size;
+    let change: { size: number } | { x: number; wide: number } | null = null;
+    const start = titleRect(title, box, frame);
+    const zoom = area.width / frame.width;
+    const original = { x: zoom * start.x, y: zoom * start.y, w: zoom * start.w, h: zoom * start.h };
     const stop = new AbortController();
     const end = (keep: boolean): void => {
       stop.abort();
@@ -133,13 +136,28 @@ function TitleHandle({ title, box, frame, moves, hint }: { title: HandTitle; box
       hideGuides();
       handle.removeAttribute('data-live');
       draggedAt.current = Date.now();
-      if (keep && size !== title.size) setTitle(title.id, { size }, words.TITLE_CHANGED);
+      if (keep && change !== null) setTitle(title.id, change, words.TITLE_CHANGED);
       else previewTitle(title.id, null);
     };
     endDrag.current = () => end(false);
     target.addEventListener(
       'pointermove',
       (move: globalThis.PointerEvent) => {
+        if (corner === 'w' || corner === 'e') {
+          const distance = move.clientX - event.clientX;
+          if (change === null && Math.abs(distance) < DRAG_SLOP.mouse) return;
+          const guides = snapOff(move) ? [] : pictureGuides({ title: title.id }, area.width, area.height, frame.width);
+          const { rect, hits } = resizeCentered(original, corner, distance, guides, {
+            picture: area.width,
+            margin: titleEdge(frame.width, frame.height) * zoom,
+            least: title.size * Math.min(frame.width, frame.height) * zoom,
+          });
+          showGuides(hits, rect, area.width, area.height);
+          change = { x: (rect.x + rect.w / 2) / area.width, wide: titleWidthInEms(rect.w / zoom, title, frame) };
+          handle.setAttribute('data-live', '');
+          previewTitle(title.id, change);
+          return;
+        }
         const scale = reach(move.clientX, move.clientY) / first;
         let next = titleSize(title.size * scale);
         if (snapOff(move)) hideGuides();
@@ -151,9 +169,9 @@ function TitleHandle({ title, box, frame, moves, hint }: { title: HandTitle; box
           const rect = { x: centre.x - Math.abs(half.x) * grown, y: centre.y - Math.abs(half.y) * grown, w: Math.abs(half.x) * 2 * grown, h: Math.abs(half.y) * 2 * grown };
           showGuides(caught.hits, rect, area.width, area.height);
         }
-        size = next;
+        change = { size: next };
         handle.setAttribute('data-live', '');
-        previewTitle(title.id, { size });
+        previewTitle(title.id, change);
       },
       { signal: stop.signal },
     );
@@ -234,6 +252,23 @@ function TitleHandle({ title, box, frame, moves, hint }: { title: HandTitle; box
         pickTitle(title.id, true);
       }}
     >
+      {moves && picked && directEditing() && title.locked !== true
+        ? (['w', 'e'] as const).map((side) => (
+            <span
+              key={side}
+              aria-hidden="true"
+              data-title-side={side}
+              className="pointer-events-auto absolute top-1/2 z-10 h-4 w-1.5 -translate-y-1/2 cursor-ew-resize rounded-sm border border-chrome-accent bg-white"
+              style={side === 'w' ? { left: -6 } : { right: -6 }}
+              onPointerDown={(event) => resize(event, side)}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => {
+                event.stopPropagation();
+                if (title.wide !== undefined) setTitle(title.id, { wide: null }, words.TITLE_CHANGED);
+              }}
+            />
+          ))
+        : null}
       {moves && picked && directEditing() && title.locked !== true
         ? TITLE_CORNERS.map((corner) => (
             <span

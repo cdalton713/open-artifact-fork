@@ -5,6 +5,7 @@ import type { Entry, Told } from './entry.ts';
 import { CORNERS, KEYS } from './look.ts';
 import type { Key } from './look.ts';
 import { TYPE_KEYS, typeRule } from './type-style.ts';
+import { widthRule } from './wrap.ts';
 import { unbend } from './bend.ts';
 import { INK_BOUNDARY, hasInkBoundary, inlineStyleRule } from './own-styles.ts';
 import { liftCopies } from './copies.ts';
@@ -30,6 +31,8 @@ export const state = {
   list: [] as Entry[],
   /** The elements this stage marked at its last pass: a mark a film's copy of a node brings along does not count. */
   marked: [] as Element[],
+  rules: '',
+  offsets: '',
   sheet: null as HTMLStyleElement | null,
 };
 
@@ -57,6 +60,7 @@ export function entriesOf(record: RetouchedRecord): Entry[] {
       print: kin[3] ?? null,
       parts: layer.parts ? layer.parts.split('.') : null,
       pairs: {},
+      each: layer.each === 1 && !ART.test(tag),
       copy: layer.copy !== undefined,
       says: readSays(layer),
       // A shape's outline, or a painted thing's (tag i), whose outlines are each held to their own data.
@@ -90,6 +94,7 @@ export function rulesText(list: readonly Entry[]): string {
       const size = e.pairs.size ? Number(e.pairs.size.v) : 1;
       if (e.pairs.size) out += at('size') + '{scale:' + size + '!important}';
       if (e.pairs.tall) out += at('tall') + '{scale:' + size + ' ' + Math.round(size * Number(e.pairs.tall.v) * 1e4) / 1e4 + '!important}';
+      if (e.pairs.wide) out += twice(widthRule(at('wide'), parseInt(String(e.pairs.wide.v), 10)));
       if (e.pairs.move) {
         const [x = 0, y = 0] = String(e.pairs.move.v).split(' ').map(Number);
         out += at('move') + '{translate:' + x + 'px ' + y + 'px!important}';
@@ -171,22 +176,24 @@ export function takes(e: Entry, w: Entry, lo: number): boolean {
 /** Of entries seated on one node one is laid; the others, which apply passes over and lost names. */
 export function beaten(scene: string, lo: number): Entry[] {
   const by = new Map<Element, Entry>();
+  const groups = new Map<Element, Entry>();
   const out: Entry[] = [];
   for (const e of state.list) {
     const told = e.scene === scene && !e.copy ? toldAt(e, lo) : null;
     if (!told) continue;
-    const w = by.get(told.seat.el);
+    const active = e.each ? groups : by;
+    const w = active.get(told.seat.el);
     if (w && !takes(e, w, lo)) {
       out.push(e);
       continue;
     }
     if (w) out.push(w);
-    by.set(told.seat.el, e);
+    active.set(told.seat.el, e);
   }
   return out;
 }
 
 /** All of an entry that a verdict on it rests on: not `v`. */
 export function basis(e: Entry): string {
-  return JSON.stringify([e.id, e.cls, e.kin, e.parts, e.at, e.copy, e.points?.was ?? null, ...KEYS.map((key) => e.pairs[key]?.was ?? null)]);
+  return JSON.stringify([e.id, e.cls, e.kin, e.parts, e.at, e.each, e.copy, e.points?.was ?? null, ...KEYS.map((key) => e.pairs[key]?.was ?? null)]);
 }

@@ -1,5 +1,9 @@
 # Film API: the stage and the kit
 
+For a screen demonstration see [product-blocks.md](product-blocks.md). Keep the player’s entry points intact.
+`W.space` defines the viewport. `W.h` provides drawing helpers. Leave `W.layer`, `W.take` and
+`W.run` to the player. Share the image set, screen states and camera plan across cuts.
+
 Everything on screen is a pure function of `t` (seconds). The player calls `render(t)` for any t, in any order (scrubbing,
 stepping back, exporting frame by frame) and expects the identical picture each time. That's what makes seeking, comments
 pinned to a moment and fast export free.

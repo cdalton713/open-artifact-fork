@@ -79,6 +79,10 @@ export function titleLayer(text: string | null): TitleLayer {
         `line-height:1.15;text-wrap:balance;text-align:center;overflow-wrap:anywhere;font-kerning:normal;text-autospace:normal;font-size:${px}px`,
     );
     const ink = colorOn(node, inkOf(title)) ?? '#ffffff';
+    if (title.wide !== undefined) {
+      node.style.setProperty('width', (title.wide * px) + 'px', 'important');
+      node.style.setProperty('text-wrap', 'wrap', 'important');
+    }
     if (title.label === true) {
       const ground = colorOn(node, 'var(--ground, transparent)');
       node.style.setProperty('color', ink, 'important');
@@ -86,7 +90,7 @@ export function titleLayer(text: string | null): TitleLayer {
       node.style.setProperty('padding', '0.2em 0.45em', 'important');
       node.style.setProperty('border-radius', '0.2em', 'important');
     }
-    const key = `${title.text}\n${px}\n${title.label === true}`;
+    const key = `${title.text}\n${px}\n${title.wide}\n${title.label === true}`;
     let size = fitted.get(key);
     if (size === undefined) {
       size = fittedSize(px, (each) => {

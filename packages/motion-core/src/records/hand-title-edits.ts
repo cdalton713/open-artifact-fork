@@ -12,6 +12,7 @@ export interface TitleChange {
   x?: number;
   y?: number;
   size?: number;
+  wide?: number | null;
   ink?: string;
   label?: boolean;
   from?: number | null;
@@ -34,7 +35,7 @@ export const sameTitle = (a: HandTitle | undefined, b: HandTitle | undefined): b
  * left keeps the old ones). A change that would not read leaves the title as it was.
  */
 export function changedTitle(title: HandTitle, change: TitleChange): HandTitle {
-  const time = (next: number | null | undefined, was: number | undefined): number | undefined =>
+  const optional = (next: number | null | undefined, was: number | undefined): number | undefined =>
     next === undefined ? was : next === null ? undefined : round(next, 1000);
   const next: HandTitle = {
     id: title.id,
@@ -45,10 +46,12 @@ export function changedTitle(title: HandTitle, change: TitleChange): HandTitle {
     size: round(change.size ?? title.size, 10000),
     ink: change.ink ?? title.ink,
   };
+  const width = optional(change.wide, title.wide);
+  if (width !== undefined) next.wide = width;
   const label = change.label ?? title.label === true;
   if (label) next.label = true;
-  const from = time(change.from, title.from);
-  const to = time(change.to, title.to);
+  const from = optional(change.from, title.from);
+  const to = optional(change.to, title.to);
   if (from !== undefined) next.from = from;
   if (to !== undefined) next.to = to;
   if (change.hidden ?? title.hidden === true) next.hidden = true;

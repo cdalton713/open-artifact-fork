@@ -9,9 +9,9 @@ export const ADD_SHAPE = uiText('Add shape');
 export const ADD_PHOTO = uiText('Photo\u2026');
 export const ADD_VIDEO_OVER = uiText('Video over the picture\u2026');
 export const SHAPE_NAMES: Record<LaidShape, string> = { rect: uiText('Rectangle'), oval: uiText('Ellipse'), line: uiText('Line'), arrow: uiText('Arrow') };
-export const NO_SCENES = uiText('You can add shapes once the animation has scenes on the timeline.');
-export const whileWorking = (agent: string): string => uiText('You can change the animation once {0} has finished.', agent);
-export const WHILE_COMMENTING = uiText('You can change the animation once you leave comment mode.');
+export const NO_SCENES = uiText('You can add shapes once the edit has scenes on the timeline.');
+export const whileWorking = (agent: string): string => uiText('You can change the edit once {0} has finished.', agent);
+export const WHILE_COMMENTING = uiText('You can change the edit once you leave comment mode.');
 export const NO_ROOM = uiText('No room for more. Delete a shape, video, or photo first.');
 export const NOT_A_PICTURE = uiText('That file is not a picture this page can show.');
 export const NOT_A_VIDEO = uiText('That file is not a video this page can play (MP4 or WebM, at most 32 MB).');
@@ -22,7 +22,7 @@ export const redoWhileWorking = (agent: string): string => uiText('Redo is off w
 
 export const KIND_NAMES: Record<LaidItem['kind'], string> = { video: uiText('Video'), photo: uiText('Photo'), sound: uiText('Sound'), shape: uiText('Shape') };
 export const deleteName = (name: string): string => uiText('Delete {0}', name);
-export const deleted = (item: LaidItem): string => uiText('{0} deleted', item.kind === 'shape' ? uiText('Shape') : KIND_NAMES[item.kind]);
+export const deleted = (item: LaidItem): string => item.kind === 'sound' ? uiText('Sound deleted') : uiText('{0} deleted', item.kind === 'shape' ? uiText('Shape') : KIND_NAMES[item.kind]);
 /** What an undo of its deletion says. */
 export const restored = (item: LaidItem): string =>
   item.kind === 'shape'
@@ -41,7 +41,7 @@ export const MOVE_LAID = uiText('Move');
 export const RESIZE_LAID = uiText('Resize');
 export const DELETE_LAID = uiText('Delete');
 export const RETIME_LAID = uiText('Retime');
-export const DETACH = uiText('Detach from video');
+export const DETACH = uiText('Detach audio');
 export const RESTORE_AUDIO = uiText('Restore audio');
 export const SOUND_DETACHED = uiText('Sound detached');
 export const soundDetachedAt = (time: number): string => uiText('Sound detached, starts at {0}', secs(time));
@@ -135,14 +135,16 @@ export const clipSoundSays = (scene: string, from: number, to: number, off: bool
   off ? uiText('Sound of {0}, off', scene) : uiText('Sound of {0}, {1} to {2}', scene, secs(from), secs(to));
 /** Why a laid video does not play. */
 export const TOO_MANY_AT_ONCE = uiText('Too many videos play at the same time here. Move this video, or delete one of the others.');
-export const TOO_MANY_VIDEOS = uiText('This animation already plays as many videos as it can. Delete another video to play this one.');
+export const TOO_MANY_VIDEOS = uiText('This edit already plays as many videos as it can. Delete another video to play this one.');
 /** Why a clip's sound cannot be muted where it plays. */
 export const MUTE_REPEATS = uiText('This sound repeats or runs across scenes, so it stays with its clip. Ask the agent to play the clip once, in one scene.');
-export const MUTE_NO_ROOM = uiText('The timeline has no room for another separate sound. Delete a video, photo, or sound laid on it first.');
+export const MUTE_NO_ROOM = uiText('The timeline has no room for another separate sound. Delete something you added to it first.');
 export const DETACH_BLOCKERS = {
   speed: uiText('Set this scene to 1\u00d7 to detach its sound.'),
-  loop: uiText('A looping clip\u2019s sound cannot be detached.'),
-  room: uiText('No room for more. Delete a sound, video, or photo first.'),
+  offset: uiText('This clip starts more than 5 minutes into its file, so its sound stays with it. Add it again from a shorter file.'),
+  pitch: uiText('This clip plays at another speed, so its sound stays with it. Ask the agent to play it at normal speed.'),
+  loop: MUTE_REPEATS,
+  room: MUTE_NO_ROOM,
   detached: uiText('This sound is detached already.'),
 } as const;
 

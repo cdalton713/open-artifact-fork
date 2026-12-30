@@ -10,6 +10,7 @@ import type { HeldNeed, SceneEntrances } from './scenes/install.ts';
 import { rasterXml } from './snapshot/plate.ts';
 import { serializeForRaster } from './snapshot/serialize.ts';
 import { builtStage } from './stage.ts';
+import { inWebKit } from './browser.ts';
 import { warnOnce } from './video-sync.ts';
 
 /** Time the load gives every picture of a scene's end together. */
@@ -76,14 +77,13 @@ function plainStage<T>(take: (stage: HTMLElement) => T): T {
 }
 
 /** The picture laid over the stage: as large as the stage, whatever size it was drawn at. */
-function heldImage(src: string): HTMLImageElement {
+function heldImage(): HTMLImageElement {
   const image = new Image();
   image.setAttribute('data-film-held', '');
   image.setAttribute('aria-hidden', 'true');
   image.alt = '';
   image.style.cssText =
     'position:absolute !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;margin:0 !important;padding:0 !important;border:0 !important;max-width:none !important;transform:none !important;filter:none !important;pointer-events:none !important;z-index:2147483647 !important;object-fit:fill !important';
-  image.src = src;
   return image;
 }
 
@@ -129,8 +129,18 @@ async function pictureAt(need: HeldNeed, scale: number, look: HeldLook, gone: ()
   const canvas = await rasterXml(xml, width, height, scale);
   if (gone()) return null;
   if (!coversStage(canvas)) throw new Error('the scene does not cover the whole stage');
-  const image = heldImage(canvas.toDataURL('image/jpeg', JPEG_QUALITY));
-  await image.decode();
+  const image = heldImage();
+  const loaded = new Promise<void>((done) => {
+    const finish = () => document.hidden ? done() : setTimeout(done, 100);
+    image.addEventListener('load', finish, { once: true });
+    image.addEventListener('error', finish, { once: true });
+  });
+  image.src = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+  if (document.hidden) await loaded;
+  else {
+    const decoded = image.decode().catch(() => undefined);
+    await (inWebKit() ? decoded : Promise.race([decoded, loaded]));
+  }
   return gone() ? null : image;
 }
 

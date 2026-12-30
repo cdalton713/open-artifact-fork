@@ -61,6 +61,8 @@ export interface TextPart {
   span: number;
   /** Cut from a scene the agent made: split, or trimmed in one of its pieces. */
   cut?: true;
+  /** An earlier piece already carried the scene description. */
+  continuation?: true;
 }
 
 /** What the scene list needs of a line said: when it starts, its words, and their language. */
@@ -74,6 +76,14 @@ export function plainWords(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** Use playback order, even when the end of a cut scene was moved ahead of its start. */
+export function alreadyDescribed(parts: readonly ClockPart[], index: number): boolean {
+  const piece = parts[index]?.piece;
+  if (!piece) return false;
+  for (let i = 0; i < index; i++) if (partSceneId(parts[i]!) === piece.of) return true;
+  return false;
+}
+
 export function textParts(parts: readonly ClockPart[], duration: number): TextPart[] {
   if (parts.length === 0) return [{ key: null, label: '', from: 0, to: Math.max(0, duration), titleKey: sceneKeyOrIndex(null, 0), span: Math.max(0, duration) }];
   // A part cut from a scene by hand reads as that scene; its titles are its own.
@@ -85,6 +95,7 @@ export function textParts(parts: readonly ClockPart[], duration: number): TextPa
     titleKey: sceneKeyOrIndex(part.key, index),
     span: part.filmDur,
     ...(wasCut(parts, part) ? { cut: true } : {}),
+    ...(alreadyDescribed(parts, index) ? { continuation: true } : {}),
   }));
 }
 
@@ -196,7 +207,7 @@ export function sceneTexts(input: SceneTextInput): SceneText[] {
     const read = state === 'todo' ? [] : state === 'failed' ? null : mine === undefined ? undefined : mine === null ? null : shownLines(mine, previous);
     const titles = state === 'todo' || state === 'failed' ? [] : titlesIn(input.titles ?? [], part);
     const shown = read === null || read === undefined ? read : [...titles, ...read.filter((line) => !titles.includes(line))];
-    const entry = part.key === null ? undefined : input.scenes?.find((scene) => scene.id === part.key);
+    const entry = part.key === null || part.continuation ? undefined : input.scenes?.find((scene) => scene.id === part.key);
     const said = saidIn(input.spoken, part.from, index === input.parts.length - 1 ? Number.POSITIVE_INFINITY : part.to);
     const note = wordsAsRetyped(plainWords(entry?.desc ?? ''), retyped);
     const also = (input.also?.[index] ?? []).map(plainWords).filter((text) => text !== '');

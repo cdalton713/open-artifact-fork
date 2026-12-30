@@ -1,9 +1,11 @@
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
+import { sampleClock, soundClock } from './sound-clock.ts';
+import { seekableMovie } from './fragment-reader.ts';
 
 /** Read the audio packets overlapping a clip. The video track and the rest of the file stay on disk. */
 export async function localAudio(file: Blob, from: number, seconds: number, current: () => boolean): Promise<AudioBuffer | null> {
   if (!Number.isFinite(from + seconds) || from < 0 || seconds <= 0 || seconds > 1200) return null;
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const input = new Input({ source: new BlobSource(await seekableMovie(file)), formats: ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
     if (!track || !current() || !(await track.canDecode())) return null;
@@ -14,10 +16,11 @@ export async function localAudio(file: Blob, from: number, seconds: number, curr
     const length = Math.ceil((end - from) * rate);
     if (length <= 0 || !current() || length * channels > 60_000_000) return null;
     const sink = new AudioBufferSink(track);
+    const position = sampleClock(await soundClock(track, from, end, current).catch(() => null));
     let selected: AudioBuffer | null = null;
     for await (const { buffer, timestamp } of sink.buffers(from, end)) {
       if (!current()) return null;
-      const at = Math.round((timestamp - from) * rate);
+      const at = Math.round((position(timestamp, buffer.duration) - from) * rate);
       if (at + buffer.length <= 0 || at >= length || buffer.sampleRate !== rate) continue;
       selected ??= new AudioBuffer({ length, numberOfChannels: channels, sampleRate: rate });
       for (let ch = 0; ch < channels; ch++) {

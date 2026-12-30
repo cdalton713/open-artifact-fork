@@ -18,6 +18,8 @@ export interface ClockPartInput {
   trimFrom?: FilmSeconds;
   /** A piece of a split scene. */
   piece?: RecutPiece;
+  /** Optional limits on the playback length, relative to the film's own seconds. */
+  span?: readonly [number, number];
 }
 
 /** A part as it plays. */
@@ -40,6 +42,8 @@ export interface ClockPart {
   trimFrom?: FilmSeconds;
   /** A piece of a split scene: the scene it is cut from, where it starts in it, and that scene's length. */
   piece?: RecutPiece;
+  /** Optional limits on the playback length, relative to the film's own seconds. */
+  span?: readonly [number, number];
 }
 
 /** The film's own seconds and the seconds as played, one from the other. */
@@ -126,6 +130,7 @@ export function buildClock(inputs: readonly ClockPartInput[], recut: RecutRecord
       playDur: playSeconds(playDur),
       retimed: playDur !== input.dur,
       ...cutOf(input),
+      ...(input.span ? { span: input.span } : {}),
     };
     filmAt += input.dur;
     playAt += playDur;

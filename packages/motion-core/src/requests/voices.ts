@@ -13,14 +13,17 @@ export interface Narrators {
 
 const valid = (name: unknown): name is string => typeof name === 'string' && /^[\p{L}\p{N}][\p{L}\p{N}._:/ -]{0,63}$/u.test(name);
 
-/** Voice names come from the speech provider. Samples must point to existing audio assets. */
+export const SAMPLE_VOICES = ['buttery', 'airy', 'glassy', 'rounded'] as const;
+
+/** A film can supply its own provider-specific voices and sample assets. */
 export function narrationChoices(narration: unknown): Narrators {
   const value = isPlainObject(narration) ? narration : {};
   const current = valid(value.voice) ? value.voice : undefined;
   const samples = isPlainObject(value.voiceSamples) ? value.voiceSamples : {};
   const names = new Set<string>();
   if (current) names.add(current);
-  const raw = Array.isArray(value.voices) ? value.voices : ['alloy', 'nova', 'onyx'];
+  const providerVoice = current && !SAMPLE_VOICES.some((id) => id === current);
+  const raw = Array.isArray(value.voices) ? value.voices : providerVoice ? ['alloy', 'nova', 'onyx'] : SAMPLE_VOICES;
   for (const entry of raw.slice(0, 64)) if (valid(entry)) names.add(entry);
   const voices = Array.from(names, (id) => {
     const sample = Object.hasOwn(samples, id) ? samples[id] : null;

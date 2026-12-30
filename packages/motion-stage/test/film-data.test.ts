@@ -158,6 +158,8 @@ test('a standalone page carries its film as script-safe JSON, bytes and all', ()
     mode: 'final',
   };
   const text = offlineDataText(film);
+  assert.equal(JSON.parse(text).edition, 7);
+  assert.equal(typeof readOfflineData(text.replace('"edition":7,', '')), 'object');
   assert.ok(!text.includes('</'));
   assert.ok(!text.includes('<!--'));
   const read = readOfflineData(text);

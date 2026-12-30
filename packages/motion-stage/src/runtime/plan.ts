@@ -1,4 +1,5 @@
 import { easeControl } from './kit/controls.ts';
+import { productTools } from './product/space.ts';
 
 /**
  * The player's runner for a painted film's plan (`W.plan`): eases, keyed values, the camera, one Layers row per
@@ -258,6 +259,7 @@ export function makePlanRunner(deps: PlanDeps, currentW: () => unknown): object 
     }
   }
   const runner = {
+    ...productTools(currentW),
     ease(name: unknown, x: number): number {
       if (reading === 'camera' || typeof name !== 'string' || !/^(?:in|out)/.test(name)) return planEase(name, x);
       deps.mark?.('_ease');
@@ -335,7 +337,7 @@ export function makePlanRunner(deps: PlanDeps, currentW: () => unknown): object 
       return g.canvas;
     },
   };
-  for (const name of PLAN_RUNNER_NAMES) Object.defineProperty(runner, name, { enumerable: false });
+  for (const name of [...PLAN_RUNNER_NAMES, 'h', 'take', 'space']) Object.defineProperty(runner, name, { enumerable: false });
   return runner;
 }
 

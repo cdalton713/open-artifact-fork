@@ -65,16 +65,16 @@ export const FONT_PANEL_WORDS = {
 export const LINE_FONT_WORDS = {
   label: 'Font',
   original: 'Original',
-  inAnimation: 'In this animation',
+  inAnimation: 'In this video',
   allFonts: 'All fonts',
   slots: { display: 'Headline', sans: 'Sans-serif', serif: 'Serif', mono: 'Monospace' } satisfies Record<FontSlot, string>,
   pickLimit: (most: number): string =>
-    `This animation already has as many fonts picked for single lines of text as it allows (${most}). To use this one, set every line in one of those fonts back to Original, or use “Reset all changes” in Properties.`,
-  familiesFull: (most: number): string => `This animation already uses ${most} Google Fonts families, the most it can load. Pick a font that isn’t greyed out.`,
+    `This video already has as many fonts picked for single lines of text as it allows (${most}). To use this one, set every line in one of those fonts back to Original, or use \u201cReset all changes\u201d in Properties.`,
+  familiesFull: (most: number): string => `This video already uses ${most} Google Fonts families, the most it can load. Pick a font that isn\u2019t greyed out.`,
   couldNotLoad: (font: string): string => `${font} (couldn’t load)`,
   refused: {
-    letters: 'This animation has letters the built-in fonts don’t include. Ask the agent to change the font.',
-    own: 'This animation uses its own font file. Ask the agent to change the font.',
+    letters: 'This video has letters the built-in fonts don\u2019t include. Ask the agent to change the font.',
+    own: 'This video uses its own font file. Ask the agent to change the font.',
   },
 } as const;
 

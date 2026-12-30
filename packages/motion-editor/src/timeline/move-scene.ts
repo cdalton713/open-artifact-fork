@@ -42,7 +42,7 @@ import { canPlaceWithVoice, voiceAlongMove, type MovedScene } from './move-voice
 import { musicHoldsMove, scoreCode } from './move-music.ts';
 import { laidNow } from '../laid/state.ts';
 import { listPlaceAfterMove } from './timeline-math.ts';
-import { focusedSceneCard } from './scene-focus.ts';
+import { focusedSceneCard, resumeCardAfterEdit } from './scene-focus.ts';
 import * as words from './words.ts';
 
 const scenesText = (): string | null => {
@@ -117,10 +117,10 @@ export function focusedScenePart(): number | null {
 
 /** Focus on the card of the part at `index`. */
 export function focusSceneCard(index: number): void {
+  if (!document.hasFocus()) return;
   document.querySelector<HTMLElement>(`[data-scene-button="${index}"]`)?.focus({ preventScroll: true });
 }
 
-const ON_STRIP = '[data-scene-button], [data-scene-menu], [data-scene-drag], [data-video-transport], [data-play-row]';
 const LAND_WAIT_MS = 15_000;
 let stopLanding: (() => void) | null = null;
 
@@ -140,8 +140,7 @@ function landOn(id: string, order: readonly string[], placed = false): void {
     const part = parts[index];
     if (part === undefined) return true;
     seekTo(part.playStart);
-    const active = document.activeElement;
-    if (active === null || active === document.body || active.closest(ON_STRIP) !== null) setTimeout(() => focusSceneCard(index), 0);
+    resumeCardAfterEdit(index);
     return true;
   };
   if (settle(useFilm.getState())) return;

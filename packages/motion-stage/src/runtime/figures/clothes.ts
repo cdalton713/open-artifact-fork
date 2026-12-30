@@ -1,3 +1,4 @@
+import { drapes, fabricColor, garment } from './garments.ts';
 import type { PersonPose } from './human-pose.ts';
 import { bone, curve, Drawing, oval, polygon, roundBox } from './paint.ts';
 import {
@@ -26,7 +27,12 @@ import {
 export function wardrobe(who: PersonPose) {
   const body = record(who.actor.spec.body);
   const skin = str(who.actor.spec.skin, '#b77255');
-  const wear = list(who.actor.spec.wear).map(record);
+  const young = who.actor.years < 19 || who.actor.height < 1.42 || num(body.heads, 8) < 6.2;
+  const wear = list(who.actor.spec.wear).map((piece) => {
+    const cut = garment(record(piece), young);
+    const color = fabricColor(cut, skin, young);
+    return color && color !== cut.color ? { ...cut, color } : cut;
+  });
   const pieces = wear.filter((piece) => !piece.is);
   const tops = pieces.filter((piece) => !piece.legs);
   const pants = pieces.filter((piece) => !!piece.legs);
@@ -208,6 +214,22 @@ export function torso(art: Drawing, who: PersonPose, outfit: Wardrobe): void {
         waistWidth,
         true,
       );
+    }
+  }
+  for (const piece of outfit.wear.filter(drapes)) {
+    const hue = str(piece.color, '#33536a');
+    const kind = str(piece.is);
+    const at = p.neck!;
+    if (kind === 'hood' && !piece.up) {
+      const back = move(at, 0, neckWidth * 0.5);
+      art.add('body', kind, hue, oval(back, neckWidth * 1.8, neckWidth), back, neckWidth * 1.8);
+    } else {
+      const side = Math.sin(m.facing * rad) > 0 ? -1 : 1;
+      const start = move(p.head!, side * 0.75 * who.headRadius, 0);
+      const drop = clamp(num(piece.tail, 24), 1, 80) * 0.01 * m.meter;
+      const end = move(at, side * 1.6 * neckWidth, drop);
+      const radius = neckWidth * (piece.down || kind === 'hood' ? 0.96 : 0.5);
+      art.add('body', kind, hue, curve(start, move(at, side * neckWidth, drop * 0.4), end, radius, radius * 0.76), at, drop, true);
     }
   }
   if (accessory('scarf')) {

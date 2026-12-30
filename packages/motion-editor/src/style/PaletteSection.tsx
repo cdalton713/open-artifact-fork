@@ -5,6 +5,7 @@ import { PALETTE_WORDS, type PaletteCard } from '@openartifactsai/motion-core';
 import type { PaletteView } from './palette-model.ts';
 import { pickPalette } from './palette-actions.ts';
 import { peekPalette } from './peek-model.ts';
+import { builtInName } from '../i18n/labels.ts';
 import { useFilm } from '../stores/film.ts';
 
 interface SwatchProps {
@@ -47,7 +48,7 @@ function PaletteSwatch({ name, card, first, disabled, onPick, onOver }: SwatchPr
         ))}
         {card.edited === true || card.role?.theirs === true ? (
           <span aria-hidden="true" className="absolute left-1 top-1/2 -translate-y-1/2 rounded-sm bg-chrome/85 px-1 text-[10px] font-medium leading-4 text-chrome-fg">
-            {card.edited === true ? PALETTE_WORDS.editedTag : PALETTE_WORDS.yours}
+            {builtInName(card.edited === true ? PALETTE_WORDS.editedTag : PALETTE_WORDS.yours)}
           </span>
         ) : null}
       </button>
@@ -88,14 +89,14 @@ export function PaletteSection({ view, canEdit }: { view: PaletteView; canEdit: 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
       <h3 id={headingId} className="text-[13px] leading-4 font-[520] text-chrome-fg">
-        {PALETTE_WORDS.section}
+        {builtInName(PALETTE_WORDS.section)}
       </h3>
       <div ref={groupRef} role="radiogroup" aria-labelledby={headingId} onKeyDown={moveAlong} className="grid grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] gap-3 py-1">
         <TipGroup>
           {view.states.map((card, index) => (
             <PaletteSwatch
               key={index}
-              name={view.names[index] ?? ''}
+              name={builtInName(view.names[index] ?? '')}
               card={card}
               first={index === 0 && on < 0}
               disabled={!canEdit}

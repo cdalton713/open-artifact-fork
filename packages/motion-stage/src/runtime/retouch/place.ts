@@ -46,7 +46,7 @@ const zoomOf = (cs: CSSStyleDeclaration): number => {
   const zoom = parseFloat((cs as CSSStyleDeclaration & { zoom?: string }).zoom ?? '');
   return zoom > 0 ? zoom : 1;
 };
-const scaleOf = (cs: CSSStyleDeclaration): number[] => (cs.scale === 'none' ? [1] : cs.scale.split(' ').map(parseFloat));
+const scaleOf = (cs: CSSStyleDeclaration): number[] => (!cs.scale || cs.scale === 'none' ? [1] : cs.scale.split(' ').map(parseFloat));
 
 /**
  * How many stage pixels one of an html element's own makes, across and down. null where what holds it is not level,

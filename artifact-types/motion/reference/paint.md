@@ -1,5 +1,10 @@
 # Painting each scene
 
+When using brand colors, list the actual materials and light of each setting in the plan.
+Give the sky, wood, masonry and metal their own colors. Keep the brand visible on graphics,
+type and the brand's objects. See [look.md](look.md) for exceptions. For a software demonstration
+follow [product-blocks.md](product-blocks.md) instead.
+
 Each scene's picture lives on one canvas placed beneath its text: the scene's backdrop, made with `FX.backdrop`. Its `paint` steps redraw the ground, the sky and the set on every frame, in film pixels, while its `thing` rows draw the plan's things, each with a row of its own in Layers. Both work with ordinary 2D canvas calls plus the `FX` helpers tabled at the end of this page. Anything a person might retype or restyle is HTML layered above the canvas — the words, screenshots and product screens, logo and icons, photos and clips — and paint never covers any of it.
 
 **Exceptions.** An overlay (transparent ground, motion.md §6) has no backdrop to paint. On brand (motion.md §2), grain, vignettes, glows and gradients appear only where the brand itself uses them. A flat look is painted as flat.md says: read that page first.

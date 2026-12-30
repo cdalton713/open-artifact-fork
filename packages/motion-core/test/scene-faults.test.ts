@@ -33,7 +33,7 @@ test('Continue names the shared file that failed first, then the scenes, alike o
       NOTE,
   );
   assert.equal(sceneFaultsText(scenes, []), '');
-  assert.equal(continueRequest(['3'], ' Scene 3 failed to load.').text, 'Continue the animation. Scenes left: 3. Scene 3 failed to load.');
+  assert.equal(continueRequest(['3'], ' Scene 3 failed to load.').text, 'Continue the video. Scenes left: 3. Scene 3 failed to load.');
 });
 
 test('scenes not played are not counted, and a fault in one of their files loses its line', () => {

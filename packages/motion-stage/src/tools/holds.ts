@@ -33,7 +33,7 @@ export function mostlyStill(left: Uint8ClampedArray, right: Uint8ClampedArray, w
   return false;
 }
 
-type Sample = (t: number, width: number, height: number) => Promise<Uint8ClampedArray>;
+type Sample = (t: number, width: number, height: number, captions?: false) => Promise<Uint8ClampedArray>;
 
 /** Skip the closing shot, which may intentionally hold a credit or a call to action. */
 export async function narrationHolds(meta: StageMeta, voice: NarrationReport | null, sample: Sample, stop: () => boolean): Promise<string[]> {
@@ -43,7 +43,7 @@ export async function narrationHolds(meta: StageMeta, voice: NarrationReport | n
   const notes: string[] = [];
   const last = meta.parts.at(-1);
   const muted = voice.hush ?? [];
-  const captions = !!meta.captionCues?.length && !meta.captionsOff;
+  const captions = !!meta.captionCues?.length && !meta.captionsOff && !meta.captionsMoved;
   const speaking = (a: number, b: number): number =>
     voice.lines.reduce((sum, line) => {
       const start = Math.max(a, line.at),
@@ -58,7 +58,7 @@ export async function narrationHolds(meta: StageMeta, voice: NarrationReport | n
     const at = (i: number) => part.p0 + 0.1 + i * 0.9;
     const frames = new Map<number, Uint8ClampedArray>();
     const get = async (i: number) => {
-      if (!frames.has(i)) frames.set(i, await sample(at(i), width, height));
+      if (!frames.has(i)) frames.set(i, await sample(at(i), width, height, meta.captionsMoved ? false : undefined));
       return frames.get(i)!;
     };
     for (let i = 0; at(i + 3) <= part.p0 + part.dur - 0.1; i++) {

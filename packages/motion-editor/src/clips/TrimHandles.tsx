@@ -1,3 +1,4 @@
+import { sliderText, useSpokenTips } from '../timeline/slider-words.ts';
 import type { KeyboardEvent, PointerEvent, ReactElement, ReactNode } from 'react';
 import { create } from 'zustand';
 import { CLIP_TRIM_STEP, clipTrimRange, snapClipSecond, type ClipTrimRange } from '@openartifactsai/motion-core';
@@ -87,6 +88,7 @@ function keepTrimFocus(sceneId: string, edge: Edge, index: number): void {
 }
 
 function TrimHandle({ edge, span, context, clip, range }: { edge: Edge; span: PartSpan; context: LaneContext; clip: SceneClip; range: ClipTrimRange }): ReactElement {
+  const touch = useSpokenTips();
   const playing = usePlayback((s) => s.playing);
   const moving = useMoving((s) => (s.moving?.sceneId === clip.form.sceneId && s.moving.edge === edge ? s.moving : null));
   const sceneId = clip.form.sceneId;
@@ -186,11 +188,11 @@ function TrimHandle({ edge, span, context, clip, range }: { edge: Edge; span: Pa
         role="slider"
         tabIndex={playing ? -1 : 0}
         aria-label={label}
-        aria-description={`${words.DRAG_TO_TRIM}. ${words.TRIMMED_STAYS}`}
+        aria-description={touch ? undefined : `${words.DRAG_TO_TRIM}. ${words.TRIMMED_STAYS}`}
         aria-valuenow={Math.round(value * 1000) / 1000}
         aria-valuemin={edge === 'start' ? range.startMin : range.endMin}
         aria-valuemax={edge === 'start' ? range.startMax : range.endMax}
-        aria-valuetext={words.intoVideo(value)}
+        aria-valuetext={sliderText(touch, words.intoVideo(value), words.TRIMMED_STAYS)}
         aria-disabled={playing || undefined}
         title={`${words.DRAG_TO_TRIM}. ${words.TRIMMED_STAYS}`}
         data-trim={edge}

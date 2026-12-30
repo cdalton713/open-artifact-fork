@@ -22,6 +22,7 @@ export interface FilmMatch {
   words: FilmWords;
   start: number;
   length: number;
+  alike?: true;
 }
 
 export const MAX_QUERY_CHARS = 200;
@@ -32,25 +33,31 @@ export const WORDS_EDGE_S = 0.15;
 const SPACES = ' \t\n\r\f\u00a0\u2007\u202f';
 const SPACE_RUN = new RegExp(`[${SPACES}]+`, 'g');
 const ALIKE: Record<string, string> = { '\u00a0': ' ', '\u2007': ' ', '\u202f': ' ', \u03c2: '\u03c3', '\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"' };
-const KATAKANA = /[ァ-ヶ]/;
+const SPACE_VARIANTS = new RegExp(`[${SPACES.slice(-3)}]`, 'g');
+const MAY_SIMPLIFY = /[\u00c0-\u024f\u0386-\u03ce\u0401\u0451\u1e00-\u1fff\uff01-\uff9d]/;
 
-/** One character as find compares it: lower case, without accents, half width, katakana as hiragana. */
-function foldChar(char: string): string {
-  const alike = ALIKE[char];
-  if (alike !== undefined) return alike;
-  if (KATAKANA.test(char)) return String.fromCharCode(char.charCodeAt(0) - 0x60);
-  const bare = char.normalize('NFKD').replace(/[̀-ͯ]/g, '');
-  const one = [...bare].length === 1 && bare !== ' ' ? bare : char;
-  const lower = one.toLowerCase();
-  return lower.length === one.length ? lower : one;
+function searchSpelling(text: string, i: number): string {
+  const unit = text[i]!;
+  const following = text.charCodeAt(i + 1);
+  if (following === 0xff9e || following === 0xff9f) return unit;
+  // Preserve the number of code units, including voiced and unvoiced kana.
+  let candidate = unit;
+  if (MAY_SIMPLIFY.test(unit)) {
+    const simplified = unit.normalize('NFKD').replace(/[\u0300-\u036f]+/g, '');
+    if (simplified.length === 1 && simplified !== ' ') candidate = simplified;
+  }
+  const kana = candidate.charCodeAt(0) - 0x30a1;
+  return kana >= 0 && kana <= 0x55 ? String.fromCharCode(0x3041 + kana) : candidate;
 }
 
-/** The text as find compares it, as long as the text so offsets carry over. */
-export function foldForFind(text: string): string {
+/** Keep UTF-16 offsets stable. In replace mode do not equate different spellings or scripts. */
+export function foldForFind(text: string, replacing = false): string {
   let out = '';
-  for (const char of text) {
-    const folded = foldChar(char);
-    out += folded.length === char.length ? folded : char;
+  for (let i = 0; i < text.length; i++) {
+    const c = replacing ? text[i]! : searchSpelling(text, i);
+    const lower = c.toLowerCase();
+    const unique = lower.length === 1 ? lower : c;
+    out += ALIKE[unique] ?? unique;
   }
   return out;
 }
@@ -59,18 +66,25 @@ export function foldForFind(text: string): string {
 export const oneLine = (text: string): string => text.replace(/\s+/g, ' ');
 
 /** Where `query` starts in `text`, compared folded, without overlaps. */
-export function findOffsets(text: string, query: string, matchCase = false): number[] {
-  const compare = matchCase ? (s: string) => s : foldForFind;
+export function findOffsets(text: string, query: string, matchCase = false, replacing = false): number[] {
+  const compare = (s: string) => matchCase ? s.replace(SPACE_VARIANTS, ' ') : foldForFind(s, replacing);
   const needle = compare(query.replace(SPACE_RUN, ' '));
   if (needle.trim() === '') return [];
   const hay = compare(text);
   const found: number[] = [];
-  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) found.push(at);
+  let cursor = 0;
+  while (cursor < hay.length) {
+    const at = hay.indexOf(needle, cursor);
+    if (at < 0) break;
+    const literal = foldForFind(text.slice(at, at + needle.length), true) === foldForFind(query, true);
+    if (literal || at >= (found.at(-1) ?? -needle.length) + needle.length) found.push(at);
+    cursor = at + (literal ? needle.length : 1);
+  }
   return found;
 }
 
 /** Every match of `query` in the film's words, in the order they come. */
-export function filmMatches(words: readonly FilmWords[], query: string, matchCase = false): FilmMatch[] {
+export function filmMatches(words: readonly FilmWords[], query: string, matchCase = false, replacing = false): FilmMatch[] {
   const asked = query.slice(0, MAX_QUERY_CHARS).replace(SPACE_RUN, ' ');
   if (asked.trim() === '') return [];
   const seen = new Map<string, number>();
@@ -79,11 +93,12 @@ export function filmMatches(words: readonly FilmWords[], query: string, matchCas
     .flatMap((words) => {
       const count = seen.get(words.text) ?? 0;
       seen.set(words.text, count + 1);
-      return findOffsets(words.text, asked, matchCase).map((start) => ({
+      return findOffsets(words.text, asked, matchCase, replacing).map((start) => ({
         key: `${count}|${start}|${words.text}`,
         words,
         start,
         length: asked.length,
+        ...(foldForFind(words.text.slice(start, start + asked.length), true) !== foldForFind(asked, true) ? { alike: true as const } : {}),
       }));
     });
 }
@@ -110,4 +125,21 @@ export function countSaid(current: number, total: number, place?: string): strin
   if (total === 0) return uiText('No matches');
   const count = `${current} of ${total}`;
   return place === undefined ? count : `${count}, ${place}`;
+}
+
+export function visibleHit(match: FilmMatch | undefined, time: number, playing: boolean): FilmWords['box'] {
+  const words = match?.words;
+  if (!words || playing || words.heard || time < words.from || time > words.to) return null;
+  return words.box ?? null;
+}
+
+type Bounds = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
+
+/** Move the search bar across only when that side is clear. */
+export function searchAtStart(hit: Bounds, player: Bounds, bar: Bounds, rtl: boolean): boolean {
+  if (hit.top >= bar.bottom + 8) return false;
+  const mirror = player.left + player.right - bar.right;
+  const normal = rtl ? Math.min(mirror, bar.left) : Math.max(mirror, bar.left);
+  const clear = (x: number) => hit.left >= x + bar.right - bar.left + 8 || hit.right <= x - 8;
+  return !clear(normal) && clear(normal === mirror ? bar.left : mirror);
 }

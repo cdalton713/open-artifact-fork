@@ -47,12 +47,19 @@ test('a MOV too big for the browser is told what is left to lower', () => {
   assert.equal(movSmallerWay({ height: 720, fps: 60 }, film), words.MOV_SMALLER_RATE);
   assert.equal(movSmallerWay({ height: 720, fps: 15 }, film), words.MOV_SMALLER_SHORT);
   assert.equal(movSmallerWay({ height: 1080, fps: 15 }, { ...film, width: 1280, height: 720 }), words.MOV_SMALLER_SHORT, 'a 720p film is no smaller at 720p');
-  assert.equal(words.MOV_SMALLER_720_OR_RATE, 'Try 720p, a lower frame rate, or a shorter animation.');
+  assert.equal(words.MOV_SMALLER_720_OR_RATE, 'Try 720p, a lower frame rate, or a shorter video.');
 });
 
 test('held frames in a MOV that start the film are clear', () => {
   assert.equal(
-    words.heldFrames(1, 10, 'at 0:00', 'video', true),
-    '1 of 10 frames (at 0:00) hit an error in the animation’s code, so the video repeats the previous frame there (transparent at the very start).',
+    words.heldFrames(1, 10, '0:00', null, 'clear'),
+    '1 of 10 frames (at 0:00) hit an error in the code, so the video repeats the previous frame there (transparent at the very start).',
   );
+});
+
+test('an exported file with frame errors keeps the count in the spoken warning even for a long name', () => {
+  assert.match(words.completedWithErrors('studio.mov', 2, 8), /studio.mov.*2 of 8/);
+  assert.equal(words.completedWithErrors('n'.repeat(120), 2, 8), 'Exported, but 2 of 8 frames hit an error in the code.');
+  assert.match(words.sourceLimit({ part: 'media', mb: 42 }), /42 MB at most/);
+  assert.match(words.sourceLimit({ part: 'file', mb: 97 }), /97 MB allowed/);
 });

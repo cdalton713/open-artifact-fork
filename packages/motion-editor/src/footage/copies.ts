@@ -215,7 +215,7 @@ async function produce(plan: CopyPlan, signal: AbortSignal): Promise<void> {
   const assets = maybeSession()?.assets;
   if (!original || !assets) return;
   const { readVideoFile, convertVideoPart } = await import('@openartifactsai/motion-export');
-  const facts = await readVideoFile(original);
+  const facts = await readVideoFile(original, { signal });
   const ratio = Math.min(1, 720 / Math.min(facts.width, facts.height));
   const from = plan.span.at;
   const to = Math.min(facts.duration, from + plan.span.dur);
@@ -225,10 +225,10 @@ async function produce(plan: CopyPlan, signal: AbortSignal): Promise<void> {
     ...facts,
     width: Math.round(facts.width * ratio),
     height: Math.round(facts.height * ratio),
-    fps: Math.min(30, facts.fps ?? 30),
     hasSound: plan.audio && facts.hasSound,
   };
   const result = await convertVideoPart(original, {
+    avcOnly: true,
     start: from,
     end: to,
     facts: options,
@@ -249,7 +249,8 @@ async function produce(plan: CopyPlan, signal: AbortSignal): Promise<void> {
   const path = assetDocumentPath(plan.name);
   const asset = storedFilmDocuments().get(path);
   if (asset && writeStoredFilmDocuments(new Map([[path, { ...asset, local: { bytes: original.size, copies: true, preview } }]]))) {
-    toast.add({ title: options.hasSound && !result.sound ? uiText('Shared a smaller copy without sound') : uiText('Smaller copy shared') });
+    const lostAudio = plan.audio && (facts.soundTrack ?? facts.hasSound) && !result.sound;
+    toast.add({ title: lostAudio ? uiText('Shared a smaller copy without sound') : uiText('Smaller copy shared') });
   }
 }
 async function processCopies(): Promise<void> {

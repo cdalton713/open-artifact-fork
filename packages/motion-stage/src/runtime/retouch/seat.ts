@@ -1,6 +1,7 @@
 import { inOwnColors } from '../snapshot/serialize.ts';
 import { ART, SKIP, UNIT, drawnAs, isArtWords, isPart, isWords, kidsOf, saidOf } from '../layers/parts.ts';
 import type { Entry, Peer, ReadMemo, Seat } from './entry.ts';
+import { SIMILAR_LINES } from '../layers/turns.ts';
 import { holds } from './parts.ts';
 
 /*
@@ -207,12 +208,15 @@ export function seat(stage: HTMLElement, e: Entry, memo: ReadMemo, own: boolean)
   const inTurn = l[e.k];
   const found = said.length === 1 ? said[0]! : !l.some(byPrintAlone(e)) && (own || !e.print) && l.length === e.n && inTurn && (!said.length || said.includes(inTurn)) ? inTurn : null;
   const held = found ? null : byParts(e, l, memo);
-  const it = found ?? held;
+  // One line may have been replaced or removed. Recover the group only when it is still under a single parent.
+  const words = e.each && own && e.cls.length ? l.filter((peer) => isWords(peer.el)) : [];
+  const siblings = words.length >= SIMILAR_LINES - 1 && words.every((peer) => peer.el.parentElement === words[0]?.el.parentElement);
+  const it = found ?? held ?? (siblings ? words[0] : undefined);
   if (!it) return null;
   const shared = like(stage, peers(stage, memo, e.tag), [], memo).some((x) => x !== it && x.print === it.print);
   return {
     el: it.el,
-    sure: said.length === 1,
+    sure: said.length === 1 || siblings,
     ...(held ? { held: true, had: it.print } : {}),
     worded: !!wordsOf(it.el, memo),
     k: l.indexOf(it),

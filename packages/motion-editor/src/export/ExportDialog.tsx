@@ -11,7 +11,7 @@ import { selectDuration, useFilm } from '../stores/film.ts';
 import { useWorking } from '../stores/working.ts';
 import { ExportOptions } from './ExportOptions.tsx';
 import { ExportStatus } from './ExportStatus.tsx';
-import { askToFix, backToOptions, cancelExport, closeExport, downloadInstead, downloadKept, saveKeptAgain, startExport, useSmallerSettings } from './run.ts';
+import { askToFix, backToOptions, cancelExport, closeExport, dismissExport, downloadInstead, downloadKept, saveKeptAgain, startExport, useSmallerSettings } from './run.ts';
 import { chosenShape, shapeIdOf } from './shapes.ts';
 import { useExport, type ExportStep } from './store.ts';
 import * as words from './words.ts';
@@ -28,7 +28,9 @@ function OptionsFooter(): ReactNode {
   const own = meta === null ? null : { width: meta.width, height: meta.height };
   const made = own === null ? null : chosenShape(shape, own);
   const sameShape = shape.kind !== 'own' && made === null;
-  const label = made !== null && made !== 'unusable' ? words.makeShapeLabel(shape.kind === 'named' ? shape.id : shapeIdOf(made), made.ratio) : words.EXPORT;
+  const label = made === 'unusable' ? words.MAKE_VIDEO
+    : made === null ? words.EXPORT
+    : words.makeShapeLabel(shape.kind === 'named' ? shape.id : shapeIdOf(made), made.ratio);
   const blocked = !ready || made === 'unusable' || sameShape || (made === null && format === 'video' && videoAvailable !== true);
   return (
     <>
@@ -92,6 +94,7 @@ function StepFooter({ step }: { step: Exclude<ExportStep, { kind: 'options' }> }
         </>
       );
     case 'failed': {
+      if (step.denied) return <Button onClick={closeExport}>{words.CLOSE}</Button>;
       const { fix, file } = step;
       return (
         <>
@@ -124,13 +127,13 @@ function StepFooter({ step }: { step: Exclude<ExportStep, { kind: 'options' }> }
 }
 
 export function ExportDialog(): ReactNode {
-  const open = useExport((state) => state.open);
+  const open = useExport((state) => state.open && !state.collapsed);
   const step = useExport((state) => state.step);
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) closeExport();
+        if (!next) dismissExport();
       }}
       title={words.EXPORT}
       className="w-[min(34rem,calc(100vw-2rem))]"

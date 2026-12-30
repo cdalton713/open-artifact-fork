@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PLAN_RUNNER_NAMES, installPlanRunner, keyedValue, planEase } from '../src/runtime/plan.ts';
 import type { PlanDeps, PlanGround, ThingPlace } from '../src/runtime/plan.ts';
+import { chapterTime, productTools } from '../src/runtime/product/space.ts';
+import { framing, recordingsAt, schedule, take } from '../src/runtime/product/timing.ts';
+import { regions } from '../src/runtime/product/pixels.ts';
 
 const near = (a: number, b: number, within = 1e-9): void => assert.ok(Math.abs(a - b) <= within, `${a} is not ${b}`);
 
@@ -68,9 +71,48 @@ test('a plain object set on W inherits the runner, unlisted, and keeps what it h
   const W = global.W as Runner;
   assert.equal(W.beat, 0.5);
   for (const name of PLAN_RUNNER_NAMES) assert.equal(typeof W[name], 'function', name);
+  assert.equal(typeof W.h, 'object');
+  assert.equal(typeof W.take, 'function');
+  assert.equal(typeof W.space, 'function');
   assert.deepEqual(Object.keys(W), ['beat']);
   global.W ||= { other: 1 };
   assert.equal(global.W, W, 'W ||= {} leaves a W that is set');
+});
+
+test('a recording cut maps holds, accelerated footage and skipped seconds onto the film clock', () => {
+  const result = take('screen', 3, [0.5, [2, 4], 1, [6, 10, 2]], { until: 10 });
+  assert.deepEqual(result.map((step) => [step.at, step.from, step.dur, step.speed]), [[3, 2, 0.5, 0], [3.5, 2, 2, 1], [5.5, 4, 1, 0], [6.5, 6, 2, 2]]);
+  assert.equal(result.end, 8.5);
+  assert.deepEqual([0, 3, 4, 5, 9, 11].map(result.when), [3.5, 4.5, 5.5, 6.5, 8, 8.5]);
+  const plan = schedule([...result, ...take('next', 9, [[0, 3]])]);
+  const state = (time: number) => [...recordingsAt(plan, time).values()];
+  assert.deepEqual(state(6), [{ visible: true, second: 4.002 }, { visible: false, second: 0.002 }]);
+  assert.deepEqual(state(9), [{ visible: false, second: 10.002 }, { visible: true, second: 0.002 }]);
+  assert.deepEqual(chapterTime('demo', [{ id: 'begin', dur: 1 }, { id: 'rec-demo', dur: 2 }, { id: 'demo', dur: 5 }], () => null), [1, 5]);
+});
+
+test('camera passes through a chosen point and product controls respond on their own timing', () => {
+  const center = framing([20, 60, 1], [[2, 2, [40, 20, 4], { via: [70, 80, 2] }]], 3);
+  assert.deepEqual(center, [70, 80, 2]);
+  const { h } = productTools(() => ({
+    film: { motion: { menu: { ms: 200, delay: 100 } }, cursor: { start: [0, 0], path: (t: number) => [10 * t, 20 * t] } },
+  }));
+  near(h.ui.p(1.2, 1, 'menu'), 0.5);
+  near(h.ui.p(2, 2, 'menu', true), 1);
+  near(h.ui.p(0.3, 0, 'pan'), 2 / 3);
+  assert.deepEqual(h.ui.pull(0.75, 0.25, 1, 'x'), [5, 0]);
+  h.ui.o = [1, 2];
+  assert.deepEqual(h.ui.at(0.5), [4, 8]);
+  assert.deepEqual(h.ui.value(0.5, [[0, [1, 2]], [0.25, [3, 6]]], { ms: 500 }), [2, 4]);
+});
+
+test('the screenshot patch finder joins close tiles, ignores speckles and pads within the image', () => {
+  const mask = new Uint8Array(128 * 64);
+  for (let row = 0; row < 8; row++) {
+    for (const x of [0, 16, 56]) mask.fill(1, row * 128 + x, row * 128 + x + 8);
+  }
+  mask[4096] = 1;
+  assert.deepEqual(regions(mask, 128, 64, 2), [[0, 0, 30, 14], [50, 0, 20, 14]]);
 });
 
 test('anything but a plain extensible object is kept as it is', () => {

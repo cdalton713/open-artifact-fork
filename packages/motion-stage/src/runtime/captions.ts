@@ -1,4 +1,7 @@
-import type { FilmSeconds, NarrationLine, PlaySeconds } from '@openartifactsai/motion-core';
+import {
+  captionInset, placedCaption, readCaptionPlace, type CaptionPlace, type FilmSeconds,
+  type LaidRecord, type NarrationLine, type PlaySeconds,
+} from '@openartifactsai/motion-core';
 import type { NarrationLimits, PlayedNarrationLine } from '../protocol.ts';
 
 /** A narration line with no recording (its `audio` is left out): its words show as a caption, and nothing is heard. */
@@ -118,7 +121,39 @@ export function captionCues(lines: readonly CaptionLine[]): CaptionCue[] {
 
 export interface CaptionLayer {
   readonly cues: CaptionCue[];
+  /** A saved placement, or a transient one while the caption is being repositioned. */
+  setHome(place?: CaptionPlace): void;
+  preview(record: LaidRecord | null): boolean;
   draw(t: PlaySeconds, stage: HTMLElement, visible?: boolean): void;
+}
+
+function positionCaption(stage: HTMLElement, box: HTMLElement, words: HTMLElement, place: CaptionPlace, fontPx: number): void {
+  const picture = { width: stage.clientWidth, height: stage.clientHeight };
+  if (!picture.width || !picture.height) return;
+  const margin = 2 * captionInset(picture);
+  const room = picture.width - margin;
+  let width = place.wide ? Math.min(room, place.wide * picture.width) : picture.width * 0.8;
+  let px = fontPx * (place.size ?? 1);
+  box.style.width = width + 'px';
+  box.style.fontSize = px + 'px';
+  box.style.right = 'auto';
+  box.style.bottom = 'auto';
+  // Wrapping a long word is preferable to clipping it at the edge of the picture.
+  const natural = words.offsetWidth;
+  if ((place.size || place.wide) && natural > width) {
+    width = Math.min(room, natural + 1);
+    box.style.width = width + 'px';
+  }
+  box.style.overflowWrap = 'anywhere';
+  const height = picture.height - margin;
+  for (let i = 0; i < 24 && words.offsetHeight > height; i++) {
+    px *= 0.92;
+    box.style.fontSize = px + 'px';
+  }
+  const w = place.wide || width > 0.8 * picture.width ? width : words.offsetWidth;
+  const pos = placedCaption({ x: place.x, y: place.y }, { w, h: words.offsetHeight }, picture);
+  box.style.left = pos.x - (width - w) / 2 + 'px';
+  box.style.top = pos.y - words.offsetTop + 'px';
 }
 
 /** `shortSide`, the stage's shorter side, sizes the type. What draw shows depends only on t. */
@@ -129,7 +164,7 @@ export function captionLayer(lines: readonly CaptionLine[], style: string | unde
   box.className = 'film-caption';
   box.dir = 'auto';
   box.style.cssText =
-    'position:absolute;left:10%;right:10%;bottom:7%;text-align:center;text-wrap:balance;font-kerning:normal;text-autospace:normal;pointer-events:none;z-index:2147483647;font:600 ' +
+    'position:absolute;left:10%;right:10%;bottom:7%;text-align:center;text-wrap:balance;overflow-wrap:normal;font-kerning:normal;text-autospace:normal;pointer-events:none;z-index:2147483647;font:600 ' +
     Math.round(shortSide * 0.042) +
     'px/1.62 ' +
     sans;
@@ -138,18 +173,37 @@ export function captionLayer(lines: readonly CaptionLine[], style: string | unde
     'padding:.2em .6em;border-radius:.3em;background:rgba(0,0,0,.7);color:#fff;-webkit-box-decoration-break:clone;box-decoration-break:clone' +
     (style ? ';' + style : '');
   box.appendChild(words);
+  const base = box.style.cssText;
+  let saved: CaptionPlace | undefined;
+  let position: CaptionPlace | undefined;
+  let positioned = false;
   return {
     cues,
+    setHome(place) {
+      saved = position = place;
+    },
+    preview(record) {
+      const next = record ? readCaptionPlace(record.captionsAt) : saved;
+      if (position === next) return false;
+      position = next;
+      return true;
+    },
     draw(t, stage, visible = true) {
       let cue: CaptionCue | null = null;
       for (const each of cues) if (t >= each.from && t < each.to) cue = each;
       // Last in the stage, so it stays above what the cut adds.
       if (stage.lastChild !== box) stage.appendChild(box);
+      if (positioned) box.style.cssText = base;
+      positioned = false;
       box.style.visibility = visible && cue ? 'visible' : 'hidden';
       if (cue && words.textContent !== cue.text) words.textContent = cue.text;
       if (cue && (words.getAttribute('lang') ?? '') !== (cue.lang ?? '')) {
         if (cue.lang === undefined) words.removeAttribute('lang');
         else words.lang = cue.lang;
+      }
+      if (cue && visible && position) {
+        positionCaption(stage, box, words, position, Math.round(shortSide * 0.042));
+        positioned = true;
       }
     },
   };

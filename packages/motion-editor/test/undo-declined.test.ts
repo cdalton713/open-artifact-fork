@@ -27,3 +27,26 @@ test('a redo that declines without keeping drops the entry', () => {
   assert.equal(stack.canRedo, false);
   assert.equal(stack.canUndo, false);
 });
+
+test('retrying a busy recording redo keeps it ahead of the next video scene', () => {
+  const stack = new UndoStack();
+  const restored: string[] = [];
+  let busy = true;
+  stack.push({
+    label: 'recording',
+    undo: () => undefined,
+    redo: () => busy ? { said: 'busy', keep: true } : void restored.push('recording'),
+  });
+  stack.push({ label: 'video', undo: () => undefined, redo: () => void restored.push('video') });
+  stack.undo();
+  stack.undo();
+  assert.equal(stack.redo()?.label, 'recording');
+  assert.equal(stack.declined?.keep, true);
+  assert.equal(stack.canUndo, false);
+  assert.equal(stack.canRedo, true);
+  busy = false;
+  assert.equal(stack.redo()?.label, 'recording');
+  assert.equal(stack.declined, null);
+  assert.equal(stack.redo()?.label, 'video');
+  assert.deepEqual(restored, ['recording', 'video']);
+});

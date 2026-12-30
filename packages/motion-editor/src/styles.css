@@ -443,3 +443,16 @@ body {
     width: auto;
   }
 }
+
+/* A number, its scrub handle and its suffix share a single field surface. */
+@media (hover: hover) {
+  :is(
+    input[data-ui-field],
+    [data-ui-field]:has(> input),
+    :is(input, textarea):is(.bg-chrome-field, .bg-surface, .bg-surface-2, .bg-chrome)
+  ):hover:not(:focus-within, :disabled, [data-disabled], [aria-disabled="true"], [data-invalid], [aria-invalid="true"], [aria-expanded="true"], .bg-transparent):not(:has(> :is(:disabled, [data-invalid], [aria-invalid="true"], [aria-expanded="true"]))) {
+    background-color: var(--vid-hover);
+    border-color: color-mix(in srgb, var(--vid-fg) 18%, transparent);
+    --tw-ring-color: color-mix(in srgb, var(--vid-fg) 18%, transparent);
+  }
+}

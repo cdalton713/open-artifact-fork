@@ -116,7 +116,7 @@ export type { NarrationPlan } from './narration/plan.ts';
 export { DUCK_ATTACK_SECONDS, DUCK_RELEASE_SECONDS, duckEnvelope, sampleEnvelope } from './narration/duck.ts';
 export type { DuckPoint } from './narration/duck.ts';
 export { voicePeaks } from './narration/peaks.ts';
-export { placeSpeech, unhushedSpans, type SpeechHush } from './narration/speech.ts';
+export { placeSpeech, speechTimingNotes, spokenBuffer, unhushedSpans, type SpeechHush } from './narration/speech.ts';
 export type { DecodedNarration, Speech, SpeechClip, TakeIssue } from './narration/speech.ts';
 export {
   CUT_FADE_SECONDS,

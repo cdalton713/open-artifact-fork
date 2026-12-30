@@ -172,12 +172,12 @@ test('time left: a usual range first, then the scenes own pace, then late', () =
   assert.equal(first.kind, 'usual');
   assert.match(timeLeftWords(first), /^usually \d+ to \d+ min$/);
   estimate = advanceEstimate(estimate, { what: 'making', toCome: 3, of: 4 }, 60_000)!;
-  assert.equal(estimate.timed, 1);
+  assert.equal(estimate.timed, 0);
   const left = timeLeft(estimate, 60_000);
   assert.equal(left.kind, 'left');
   assert.match(timeLeftWords(left), /^about \d+ min left$/);
   assert.equal(timeLeft(estimate, 60_000 + 3_600_000).kind, 'late');
   assert.equal(advanceEstimate(estimate, null, 1), null);
   assert.equal(roundEtaMinutes(30), 0);
-  assert.equal(timeLeftWords({ kind: 'left', minutes: 0 }), 'Finishing up');
+  assert.equal(timeLeftWords({ kind: 'left', minutes: 0 }), 'less than a minute left');
 });

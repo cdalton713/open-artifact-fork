@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react';
 import type { FilmRect } from '@openartifactsai/motion-stage';
 import { cn, isComposingKey } from '@openartifactsai/ui';
+import { registerFieldEdit } from '../engine/field-edits.ts';
 import { redo, undo, useUndo } from '../engine/undo.ts';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -61,9 +62,26 @@ function TypingBox({ session, filmWidth, filmHeight }: { session: TypingSession;
     const now = squeezed(latest.current.text);
     return now !== '' && now !== squeezed(latest.current.saved) ? now : null;
   };
+  const writer = useRef<(() => void) | undefined>(undefined);
+  const unlist = (): void => {
+    writer.current?.();
+    writer.current = undefined;
+  };
+  const keep = (): void => {
+    unlist();
+    const text = changed();
+    if (text === null || latest.current.ended) return;
+    latest.current.saved = text;
+    saveTyping(text);
+  };
+  const track = (): void => {
+    if (changed() === null) unlist();
+    else writer.current ??= registerFieldEdit(keep);
+  };
   const end = (refocus: boolean): void => {
     if (latest.current.ended) return;
     latest.current.ended = true;
+    unlist();
     endTyping(changed());
     if (refocus) setTimeout(focusAfter, 0);
   };
@@ -97,13 +115,19 @@ function TypingBox({ session, filmWidth, filmHeight }: { session: TypingSession;
   useLayoutEffect(() => {
     const input = field.current;
     if (input === null) return;
-    input.value = session.text;
+    const from = session.from;
+    const selection = typeof from === 'object' && 'value' in from ? from : undefined;
+    input.value = selection?.value ?? session.text;
     input.focus({ preventScroll: true });
-    if (session.from === undefined) input.select();
+    if (selection) {
+      latest.current.text = selection.value;
+      input.setSelectionRange(selection.start, selection.end, selection.backward ? 'backward' : 'forward');
+      track();
+    } else if (from === undefined) input.select();
     else input.setSelectionRange(input.value.length, input.value.length);
-    if (typeof session.from === 'object') {
+    if (typeof from === 'object' && 'x' in from) {
       asked.current = 'caret';
-      tell(session.from);
+      tell(from);
     } else tell();
     const onSelection = (): void => void (document.activeElement === input && tell());
     document.addEventListener('selectionchange', onSelection);
@@ -112,10 +136,7 @@ function TypingBox({ session, filmWidth, filmHeight }: { session: TypingSession;
     const onBlur = (event: FocusEvent): void => {
       if (event.target !== window) return;
       if (document.activeElement !== input) return endRef.current(false);
-      const text = changed();
-      if (text === null) return;
-      latest.current.saved = text;
-      saveTyping(text);
+      keep();
     };
     window.addEventListener('pointerdown', onPress, true);
     window.addEventListener('blur', onBlur);
@@ -233,6 +254,7 @@ function TypingBox({ session, filmWidth, filmHeight }: { session: TypingSession;
         onInput={(event) => {
           latest.current.text = event.currentTarget.value;
           latest.current.typed = true;
+          track();
           latest.current.undone = (event.nativeEvent as InputEvent).inputType === 'historyUndo';
           tell();
         }}

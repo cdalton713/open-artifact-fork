@@ -1,5 +1,9 @@
 /** Puts Export on the toolbar, and removes the frames of MOVs that pages now closed left on disk. */
 
+import { toast } from '@openartifactsai/ui';
+import { uiText } from '../i18n/labels.ts';
+import { useExport } from './store.ts';
+import { watchInterruptedExport } from './session.ts';
 import { createElement } from 'react';
 import { sweepDiskFrames } from '@openartifactsai/motion-export';
 import { TOOLBAR_ORDER, registerToolbarItem } from '../transport/slots.ts';
@@ -16,6 +20,9 @@ export function installExport(): () => void {
     () => clearTimeout(sweep),
     registerToolbarItem({ id: 'export', side: 'end', order: TOOLBAR_ORDER.export, render: () => createElement(ExportButton) }),
     watchScore(),
+    watchInterruptedExport(useExport.getState, () => {
+      toast.add({ title: uiText('Your last export was interrupted, so no file was saved.'), type: 'warning', timeout: 0 });
+    }),
   ];
   return () => {
     closeExport();

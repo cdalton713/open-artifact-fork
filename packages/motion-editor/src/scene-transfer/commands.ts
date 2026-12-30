@@ -1,6 +1,7 @@
+import { OPEN_OVERLAY } from '../keyboard/install.ts';
 import { uiText } from '../i18n/labels.ts';
 import { announce, canWriteClipboard, writeClipboard } from '@openartifactsai/editor-kit';
-import { toast } from '@openartifactsai/ui';
+import { isComposingKey, shortcutLetter, toast } from '@openartifactsai/ui';
 import { fromBase64, toBase64 } from '@openartifactsai/motion-stage';
 import {
   decodeFilm,
@@ -31,18 +32,18 @@ import { useWorking, editingShown } from '../stores/working.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useVersions } from '../versions/store.ts';
 import { pickScene, useScenePick } from '../timeline/scene-pick.ts';
-import { focusedSceneCard } from '../timeline/scene-focus.ts';
+import { focusedSceneCard, resumeCardAfterEdit } from '../timeline/scene-focus.ts';
 import { partAt } from '../tweaks/scene-place.ts';
 
 const errors: Record<TransferFault, string> = {
   scene: uiText('This scene isn\u2019t finished, so it can\u2019t be copied yet.'),
   video: uiText('Scenes with video can\u2019t be copied yet.'),
   big: uiText('This scene is too large to copy.'),
-  list: uiText('Scenes can\u2019t be pasted into this animation.'),
-  scenes: uiText('This animation has no room for another scene.'),
-  length: uiText('That scene would make this animation too long.'),
+  list: uiText('Scenes can\u2019t be pasted into this edit.'),
+  scenes: uiText('This edit has no room for another scene.'),
+  length: uiText('That scene would make this edit too long.'),
   files: uiText('There are too many files to add this scene.'),
-  changed: uiText('The animation changed while the scene was being added. Try again.'),
+  changed: uiText('The edit changed while the scene was being added. Try again.'),
   missing: uiText('Wait for the scene\u2019s media to load, then copy it again.'),
   paste: uiText('Couldn\u2019t paste the scene. Try again.'),
   format: uiText('This scene can\u2019t be pasted here.'),
@@ -92,6 +93,8 @@ function pickedAfterLoad(id: string) {
     if (view !== useVersions.getState().view) return;
     seekTo(part.playStart + Math.min(0.6, part.playDur * 0.5));
     pickScene(id);
+    const index = state.clock?.parts.indexOf(part);
+    if (index !== undefined && index >= 0) resumeCardAfterEdit(index);
   });
   timer = setTimeout(stop, 12000);
 }
@@ -132,7 +135,7 @@ export async function copy(part: ClockPart, event?: ClipboardEvent) {
   const scene = prepare(part);
   if (!scene) return tell(errors.scene);
   if (typeof scene.value === 'string') return tell(errors[scene.value]);
-  const done = () => tell(uiText('Scene copied. Paste it here or in another animation.'));
+  const done = () => tell(uiText('Scene copied. Paste it here or in another video.'));
   if (event?.clipboardData && scene.value) {
     event.clipboardData.setData('text/html', encode(scene.value));
     event.clipboardData.setData('text/plain', part.label);
@@ -192,7 +195,7 @@ async function insert(packet: ScenePacket, after: ClockPart | null, duplicate = 
       refs.set(name, result.url);
     }
     if (!editable() || view !== useVersions.getState().view || useWorking.getState().activity === 'working') return tell(errors.changed);
-    const next = pasteTransfer(current(), packet, plan, after?.key ?? null, refs, uiText('Untitled animation'));
+    const next = pasteTransfer(current(), packet, plan, after?.key ?? null, refs, 'Untitled video');
     if (typeof next === 'string') return tell(errors[next]);
     const label = duplicate ? uiText('Duplicate scene') : uiText('Paste scene');
     if (writeStep(next, label, stale, { undo: uiText('Removed the new scene'), redo: uiText('Restored the scene') })) {
@@ -215,7 +218,7 @@ export async function duplicate(part: ClockPart) {
 export function remove(part: ClockPart) {
   if (!editable() || !part.key || useWorking.getState().activity === 'working') return;
   const next = removeTransfer(current(), part.key);
-  if (!next) return tell(uiText('Leave at least one scene in the animation.'));
+  if (!next) return tell(uiText('Leave at least one scene in the edit.'));
   pause();
   if (writeStep(next, uiText('Remove pasted scene'), uiText('That scene was edited after you pasted it, so it stays.'))) tell(uiText('Paste undone'));
 }
@@ -232,9 +235,16 @@ export async function pasteAt(part: ClockPart) {
     tell(uiText('Click a scene and use the Paste shortcut.'));
   }
 }
+function clipboardLetter(event: KeyboardEvent): string {
+  if (!event.key || event.getModifierState('AltGraph') || /\p{sc=Latn}/u.test(event.key)) return event.key.toLowerCase();
+  if (event.keyCode >= 65 && event.keyCode <= 90) return String.fromCharCode(event.keyCode).toLowerCase();
+  if (/[^\p{Letter}\p{Mark}]/u.test(event.key)) return '';
+  return shortcutLetter({ code: event.code, key: event.key[0]! });
+}
+
 export function watchTransfers() {
-  const textField = (e: ClipboardEvent) =>
-    e.defaultPrevented ||
+  const textField = (e: ClipboardEvent | KeyboardEvent) =>
+    e.defaultPrevented || document.querySelector(OPEN_OVERLAY) !== null ||
     (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]') !== null);
   const onCopy = (e: ClipboardEvent) => {
     if (textField(e) || !editable() || document.getSelection()?.toString()) return;
@@ -252,6 +262,16 @@ export function watchTransfers() {
     if (packet) void insert(packet, selection(true));
     else tell(errors.format);
   };
+  // A hardware keyboard on a touch screen can send only a key, without a clipboard event.
+  const keyDown = (event: KeyboardEvent) => {
+    if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isComposingKey(event)) return;
+    if (!navigator.maxTouchPoints || !navigator.vendor.includes('Apple') || !editable() || textField(event)) return;
+    const key = clipboardLetter(event);
+    const copyScene = key === 'c' && !document.getSelection()?.toString() && selection();
+    if (!copyScene && key !== 'v') return;
+    event.preventDefault();
+    if (!event.repeat) document.execCommand(copyScene ? 'copy' : 'paste');
+  };
   const prime = () => {
     const part = selection();
     if (part && editable()) prepare(part);
@@ -263,9 +283,11 @@ export function watchTransfers() {
       if (s.film !== prev.film) prime();
     }),
   ];
+  document.addEventListener('keydown', keyDown);
   document.addEventListener('copy', onCopy);
   document.addEventListener('paste', onPaste);
   return () => {
+    document.removeEventListener('keydown', keyDown);
     document.removeEventListener('copy', onCopy);
     document.removeEventListener('paste', onPaste);
     for (const stop of stops) stop();

@@ -5,10 +5,16 @@
 
 import { DEFAULT_VIDEO_TITLE, EXPORT_SETTINGS, playSeconds } from '@openartifactsai/motion-core';
 import type { FilmFacts, FrameSource, StageFrame } from '@openartifactsai/motion-export';
+import { titleForView } from '../versions/page-names.ts';
+import { useVersions } from '../versions/store.ts';
 import { pause } from '../engine/actions.ts';
 import type { FilmEngine } from '../engine/film-engine.ts';
+import { STAGE_LOAD_TIMEOUT_MS, type StageController } from '../engine/stage-controller.ts';
 import { StageFrameError, StageGoneError } from '../engine/frame-errors.ts';
 import { selectDuration, useFilm } from '../stores/film.ts';
+import { usePlayback } from '../stores/playback.ts';
+import { videoFlags } from '../host/flags.ts';
+import { recordingIdle } from '../recording/state.ts';
 
 /** A failed pull as the export reads it; anything the controller did not say why of is held, and the film's. */
 export function frameFailure(error: unknown): StageFrame {
@@ -23,9 +29,10 @@ export function filmFacts(): FilmFacts | null {
   const state = useFilm.getState();
   const { meta, film, stage } = state;
   if (stage !== 'ready' || meta === null) return null;
-  const title = film?.meta?.title.trim() ?? '';
+  const title = film?.meta?.title.trim() || DEFAULT_VIDEO_TITLE;
+  const { versions, view } = useVersions.getState();
   return {
-    title: title === '' ? DEFAULT_VIDEO_TITLE : title,
+    title: titleForView(title, versions, view),
     width: meta.width,
     height: meta.height,
     fps: meta.fps,
@@ -64,12 +71,15 @@ export function selectionTitle(title: string, number?: number): string {
   return base.join('').trim() + ' ' + String(number).padStart(2, '0');
 }
 
-export function editorFrameSource(engine: FilmEngine, selection: FrameSelection = {}): FrameSource {
+export function editorFrameSource(engine: FilmEngine, selection: FrameSelection = {}, copy?: StageController): FrameSource {
+  const stage = copy ?? engine.stage;
+  const fixed = copy ? { facts: filmFacts(), sound: engine.sound.sound } : null;
   const { excerpt, captions, fps } = selection;
   return {
+    canReadAhead: () => videoFlags().readAhead && !usePlayback.getState().playing && recordingIdle(),
     ...(excerpt ? { excerpt } : {}),
     facts: () => {
-      const film = filmFacts();
+      const film = fixed ? fixed.facts : filmFacts();
       if (!film) return null;
       return {
         ...film,
@@ -78,9 +88,9 @@ export function editorFrameSource(engine: FilmEngine, selection: FrameSelection 
       };
     },
     async frame(t, request) {
-      if (!engine.stage.live) return { kind: 'unloaded' };
+      if (!stage.live) return { kind: 'unloaded' };
       try {
-        const answer = await engine.stage.pullFrame({
+        const answer = await stage.pullFrame({
           t: excerpt ? playSeconds(Math.min(excerpt.to, excerpt.from + t)) : t,
           ...request,
           ...(captions === undefined ? {} : { captions }),
@@ -98,8 +108,51 @@ export function editorFrameSource(engine: FilmEngine, selection: FrameSelection 
         return frameFailure(error);
       }
     },
-    sound: () => (useFilm.getState().meta === null ? null : engine.sound.sound),
-    borrow: () => lendStage(engine),
+    sound: () => fixed ? fixed.sound : (useFilm.getState().meta === null ? null : engine.sound.sound),
+    borrow: () => fixed ? async () => {} : lendStage(engine),
     clippedTextWaitMs: () => EXPORT_SETTINGS.clippedTextWaitMs,
   };
+}
+
+export interface Snapshot {
+  source: FrameSource;
+  release(): void;
+}
+
+/** Prepare the second stage before hiding the dialog. If it cannot load, keep the regular export available. */
+export async function snapshotSource(engine: FilmEngine, pick: FrameSelection, signal: AbortSignal): Promise<Snapshot | null> {
+  const original = filmFacts();
+  if (!original || signal.aborted) return null;
+  const container = document.createElement('div');
+  container.inert = true;
+  container.dataset.exportStage = '';
+  container.style.cssText = `position:fixed;pointer-events:none;visibility:hidden;right:100%;top:0;width:${original.width}px;height:${original.height}px`;
+  document.body.appendChild(container);
+  let stage: StageController | null = null;
+  const release = (): void => {
+    stage?.dispose();
+    stage = null;
+    container.remove();
+  };
+  let settle: (ok: boolean) => void;
+  const ready = new Promise<boolean>((resolve) => { settle = resolve; });
+  const failed = (): void => settle(false);
+  const timer = setTimeout(failed, STAGE_LOAD_TIMEOUT_MS);
+  signal.addEventListener('abort', failed, { once: true });
+  let borrowed = false;
+  try {
+    stage = engine.stage.fork(container, {
+      ready: ({ meta }) => settle(meta.width === original.width && meta.height === original.height && meta.fps === original.fps),
+      error: failed,
+    });
+    if (!stage) return null;
+    const source = editorFrameSource(engine, pick, stage);
+    if (!(await ready) || signal.aborted) return null;
+    borrowed = true;
+    return { source, release };
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', failed);
+    if (!borrowed) release();
+  }
 }

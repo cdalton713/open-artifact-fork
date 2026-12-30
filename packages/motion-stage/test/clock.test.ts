@@ -140,3 +140,17 @@ test('a moved part retains its source time, plays its own last frame, and carrie
   assert.ok(clock.at(play(9)).T < 4);
   assert.equal(clock.back(clock.at(play(9)).T), 9);
 });
+
+test('a spoken phrase speeds up only for the part covered by a faster scene', async () => {
+  const { speechTiming } = await import('../src/runtime/recut.ts');
+  const parts = [
+    { p0: play(0), dur: 3, nat: 6 },
+    { p0: play(3), dur: 8, nat: 4 },
+    { p0: play(11), dur: 2, nat: 4 },
+  ];
+  assert.deepEqual(speechTiming(parts, play(1), 6), { dur: 4, rate: 1.5 });
+  assert.deepEqual(speechTiming(parts, play(5), 4), { dur: 4 });
+  assert.deepEqual(speechTiming(parts, play(10), 3), { dur: 2, rate: 1.5 });
+  assert.deepEqual(speechTiming(parts, play(2.9), 2), { dur: 2 / 1.053, rate: 1.053 });
+  assert.equal(speechTiming([{ p0: play(11.3), dur: 6, nat: 9 }], play(11), 1.05).rate, 1.313);
+});

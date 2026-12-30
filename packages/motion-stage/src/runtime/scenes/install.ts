@@ -259,6 +259,7 @@ export function installScenes(kit: Kit, sys: SceneSystem): InstalledScenes {
     const made = cards.get(key);
     if (made) return made;
     const node = greyed ? grey(box()) : box();
+    node.setAttribute('data-film-card', '');
     node.appendChild(
       kit.el('div', {
         text: scene.name,

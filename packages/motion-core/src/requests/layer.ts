@@ -78,14 +78,14 @@ export function animateLayerRequest(layer: PickedLayer, choice: LayerMotionChoic
   const many = layer.many !== undefined && layer.many >= 2 ? formatLayerCount(layer.many) : null;
   const scene = layer.scene;
   const text =
-    `Change how one thing ${scene !== null ? `in scene ${formatLayerCount(scene.n)} of ${formatLayerCount(scene.of)}` : 'in the animation'} animates: ` +
+    `Change how one thing ${scene !== null ? `in scene ${formatLayerCount(scene.n)} of ${formatLayerCount(scene.of)}` : 'in the video'} animates: ` +
     `the ${many !== null ? `group of ${many} similar things` : LAYER_NOUNS[layer.kind]} here. Anchor detail: ${detail}. ` +
     (many !== null
       ? `Make each of them ${changes}, keeping the delays between them as they are. Keep their look, their words`
       : `Make it ${changes}. Keep its look, its words`) +
     ` and everything else ${scene !== null ? 'in the scene ' : ''}as they are. If nothing sits in or very near that box at that moment, ` +
     (scene !== null
-      ? `if you cannot tell which thing this is, or the animation no longer has ${formatLayerCount(scene.of)} scenes`
+      ? `if you cannot tell which thing this is, or the video no longer has ${formatLayerCount(scene.of)} scenes`
       : 'or you cannot tell which thing this is') +
     ', change nothing and ask me.';
   return { title: 'Animate a layer', text };

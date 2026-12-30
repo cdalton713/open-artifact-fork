@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { playSeconds } from '@openartifactsai/motion-core';
+import { playSeconds, roomyDevice } from '@openartifactsai/motion-core';
+import { requestsInSequence } from '../src/read-ahead.ts';
 import { FrameRenderError } from '../src/errors.ts';
 import { FRAMES_AHEAD, PLAIN_FRAMES_AFTER_SLOW, SLOW_FRAME_MS, afterFrames, createHeadway, frameSizes, renderExportFrames } from '../src/frames.ts';
 import { failedProblem, heldProblem } from '../src/problems.ts';
@@ -9,6 +10,35 @@ import type { ExportFrame } from '../src/types.ts';
 const page = { hidden: false, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as Document;
 const fakeBitmap = (): ImageBitmap => ({ close: () => undefined }) as unknown as ImageBitmap;
 const plan = { width: 4, height: 4, fps: 10, frames: 5 };
+
+test('extra video frames require a desktop memory budget, successive requests and quiet input', (t) => {
+  assert.equal(roomyDevice({ userAgent: 'Chrome' }), false);
+  for (const deviceMemory of [4, 8, 16, 32, 64]) {
+    assert.equal(roomyDevice({ userAgent: 'Chrome', deviceMemory }), [8,16,32].includes(deviceMemory));
+    assert.equal(roomyDevice({ userAgent: 'Chrome Mobile', deviceMemory }), false);
+  }
+  const stop = new AbortController();
+  const target = new EventTarget();
+  let time = 0;
+  t.mock.method(performance, 'now', () => time);
+  const permitted = requestsInSequence(target, stop.signal, () => true);
+  assert.equal(permitted(), false);
+  for (const type of ['keydown', 'wheel', 'pointermove', 'pointerdown']) {
+    time += 499;
+    assert.equal(permitted(), true);
+    time += 500;
+    assert.equal(permitted(), false);
+    target.dispatchEvent(new Event(type));
+    for (let i = 0; i < 5; i++) {
+      time += 400;
+      assert.equal(permitted(), false);
+    }
+    time++;
+    assert.equal(permitted(), true);
+  }
+  stop.abort();
+  assert.equal(permitted(), false);
+});
 
 test('held frames are counted, with the first and the last, and the export goes on', async () => {
   const frame: ExportFrame = (t) => (t === 0.2 || t === 0.3 ? Promise.reject(new FrameRenderError('no ' + t, t)) : Promise.resolve(fakeBitmap()));
@@ -80,6 +110,53 @@ function handFrames(): { frame: ExportFrame; asks: Ask[]; bitmap: (name: string)
 const turns = async (count = 10): Promise<void> => {
   for (let i = 0; i < count; i++) await new Promise<void>((resolve) => setImmediate(resolve));
 };
+
+test('video starts on demand and requests two extra frames only between consecutive draws', async () => {
+  const asks: number[][] = [];
+  const extra: number[] = [];
+  let drawn = 0;
+  await renderExportFrames({
+    plan,
+    scale: 1,
+    stalls: 0,
+    page,
+    readAhead: () => drawn < 2,
+    frame: async (t, _w, _h, ahead) => {
+      const index = Math.round(t * plan.fps);
+      (asks[drawn] ??= []).push(index);
+      if (ahead) extra.push(index);
+      return fakeBitmap();
+    },
+    draw: () => { drawn++; },
+    commit: () => undefined,
+  });
+  assert.deepEqual(extra, [2, 3]);
+  assert.deepEqual(Array.from({ length: plan.frames }, (_, index) => asks[index] ?? []), [[0], [1, 2, 3], [], [], [4]]);
+});
+
+test('after a failed prefetch the video draws that frame again and keeps drawing in order', async () => {
+  const asks: string[] = [];
+  let discarded = false;
+  let releasedOnRetry = false;
+  const made = await renderExportFrames({
+    plan, scale: 1, page, stalls: 0, readAhead: () => true,
+    frame: async (t, _w, _h, ahead) => {
+      asks.push(String(Math.round(t * plan.fps)) + (ahead ? '*' : ''));
+      if (t === 0.2 && ahead) throw new FrameRenderError('too soon', t);
+      if (t === 0.4 && ahead) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return Object.assign(fakeBitmap(), { close: () => { discarded = true; } });
+      }
+      if (t === 0.2) releasedOnRetry = discarded;
+      return fakeBitmap();
+    },
+    draw: () => undefined,
+    commit: () => undefined,
+  });
+  assert.equal(made.count, 0);
+  assert.deepEqual(asks, ['0', '1', '2*', '3*', '4*', '2', '3', '4']);
+  assert.equal(releasedOnRetry, true);
+});
 
 test('two frames are in flight at most, asked in order, and drawn and handed on in order', async () => {
   const { frame, asks, bitmap } = handFrames();

@@ -1475,7 +1475,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel }: CommentComposerP
     const element = field.current;
     if (!element) return;
     element.focus({ preventScroll: true });
-    element.setSelectionRange(element.value.length, element.value.length);
+    if (!element.readOnly) element.setSelectionRange(element.value.length, element.value.length);
   }, [anchor, compose]);
   const cancel = (): void => (onCancel ? onCancel() : comments.store.getState().setDraft(null));
   // On the whole artifact (the panel's composer): no line saying what it is on.

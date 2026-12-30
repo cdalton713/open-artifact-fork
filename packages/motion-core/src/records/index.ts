@@ -11,6 +11,7 @@ export * from './laid-place.ts';
 export * from './laid-stack.ts';
 export * from './laid-takes.ts';
 export * from './laid-captions.ts';
+export * from './caption-place.ts';
 export * from './scene-script.ts';
 export * from './export-cut.ts';
 export * from './export-hidden.ts';

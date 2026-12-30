@@ -1,4 +1,4 @@
-import { findSpeechSpans, playSeconds } from '@openartifactsai/motion-core';
+import { findSpeechSpans, playSeconds, soundStem } from '@openartifactsai/motion-core';
 import type { ClipSoundUse, PlaySeconds, SpeechSpan } from '@openartifactsai/motion-core';
 import { duckEnvelope, sampleEnvelope } from '../narration/duck.ts';
 import type { DuckPoint } from '../narration/duck.ts';
@@ -99,6 +99,11 @@ export const audioBufferOf: BufferMaker = (channels, sampleRate) => {
   return buffer;
 };
 
+/** Excerpts keep the asset name for mixing but may have their own decoded sound. */
+export interface FootageUse extends ClipSoundUse {
+  readonly bufferId?: string;
+}
+
 export interface PlaceOptions {
   /** Each clip's gain, by its asset's name; 1 where none is given. */
   readonly gains?: ReadonlyMap<string, number>;
@@ -141,26 +146,27 @@ export function takeSpeech(pieces: readonly { at: number; dur: number; second: n
  * The footage of `uses` from the decoded `sounds` (by asset name): each use cut to its file, sped or slowed to its play
  * stretch at the file's pitch. A use whose file is missing is silent. Null when nothing is heard.
  */
-export function placeFootage(uses: readonly ClipSoundUse[], sounds: ReadonlyMap<string, AudioBuffer>, options: PlaceOptions = {}): Footage | null {
+export function placeFootage(uses: readonly FootageUse[], sounds: ReadonlyMap<string, AudioBuffer>, options: PlaceOptions = {}): Footage | null {
   const make = options.make ?? audioBufferOf;
   const pieces: FootagePiece[] = [];
   const spoken: { at: PlaySeconds; dur: number }[] = [];
+  const levels: DuckPoint[][] = [];
   let takeLevel = 0;
   let total = 0;
   let over = false;
   for (const use of uses) {
-    const sound = sounds.get(use.name);
-    if (sound === undefined) continue;
-    const within = useWithin(use, sound.duration);
-    if (use.take === true && within.length > 0) {
-      spoken.push(...takeSpeech(within, (options.speech ?? speechOf)(sound)));
-      takeLevel = Math.max(takeLevel, use.level);
-    }
-    for (const piece of within) {
+    const key = use.bufferId ?? use.name;
+    const sound = sounds.get(key);
+    const effect = soundStem(use.name) !== null;
+    const gain = use.level * (effect ? 1 : (options.gains?.get(key) ?? 1));
+    if (!sound || gain <= 0) continue;
+    const heard: ClipSoundUse[] = [];
+    for (const piece of useWithin(use, sound.duration)) {
       if (total + piece.dur > FOOTAGE_MOST_SECONDS) {
         over = true;
         continue;
       }
+      heard.push(piece);
       const cut = samplesOf(sound, piece.second, piece.dur * piece.rate);
       const length = Math.max(1, Math.round(piece.dur * sound.sampleRate));
       const channels = use.pitch
@@ -170,19 +176,38 @@ export function placeFootage(uses: readonly ClipSoundUse[], sounds: ReadonlyMap<
         at: piece.at,
         dur: length / sound.sampleRate,
         buffer: make(channels, sound.sampleRate),
-        gain: piece.level * (options.gains?.get(use.name) ?? 1),
+        gain,
         ...(use.take === true ? { take: true as const } : {}),
       });
       total += piece.dur;
+    }
+    if (heard.length === 0) continue;
+    if (use.take) {
+      spoken.push(...takeSpeech(heard, (options.speech ?? speechOf)(sound)));
+      takeLevel = Math.max(takeLevel, use.level);
+    } else if (!effect) {
+      levels.push(duckEnvelope(heard, FOOTAGE_DUCK_DB * use.level));
     }
   }
   if (over) console.warn(`video: the clips' sound plays ${FOOTAGE_MOST_SECONDS} s in all at most, so the rest is silent`);
   if (pieces.length === 0) return null;
   pieces.sort((first, second) => first.at - second.at);
-  const others = pieces.filter((piece) => piece.take !== true);
-  const under = spoken.length === 0 ? [] : duckEnvelope(spoken, FOOTAGE_DUCK_DB * takeLevel);
-  const duck = lowerOf(duckEnvelope(others, FOOTAGE_DUCK_DB), under);
+  const under = duckEnvelope(spoken, FOOTAGE_DUCK_DB * takeLevel);
+  if (under.length) levels.push(under);
+  const duck = scoreLevels(levels);
   return under.length === 0 ? { pieces, duck } : { pieces, duck, under };
+}
+
+/** Every attack or release sets a point on the score, at the lowest level requested there. */
+function scoreLevels(levels: DuckPoint[][]): DuckPoint[] {
+  if (levels.length < 2) return levels[0] ?? [];
+  const turns = new Set<PlaySeconds>();
+  for (const line of levels) for (const point of line) turns.add(point.t);
+  return [...turns].sort((a, b) => a - b).map((t) => {
+    let v = 1;
+    for (const line of levels) v = Math.min(v, sampleEnvelope(line, t));
+    return { t, v };
+  });
 }
 
 /** The lower of two levels at every moment: the score under narration and footage at once. */

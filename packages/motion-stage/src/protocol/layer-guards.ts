@@ -1,4 +1,4 @@
-import { MAX_RETOUCHED_LAYERS, RETOUCH_PROPERTIES, TEXT_ALIGNS, isRetouchParts, parseRetouchLayer } from '@openartifactsai/motion-core';
+import { MAX_RETOUCHED_LAYERS, RETOUCH_PROPERTIES, TEXT_ALIGNS, isLayerWidth, isRetouchParts, parseRetouchLayer } from '@openartifactsai/motion-core';
 import type { RetouchedRecord } from '@openartifactsai/motion-core';
 import type { AskedLook, LayerBox, LayerLook, LayerMotion, LayerOutline, LayerOutlinePoint, LayerRow, LayersReport, OwnTextStyle } from './layers.ts';
 
@@ -54,6 +54,18 @@ function isOutline(value: unknown): value is LayerOutline {
 
 const isOutlines = (value: unknown): value is LayerOutline[] => isListOf(value, isOutline) && value.length > 0 && value.length <= MOST_OUTLINES;
 
+export function isWrapMeasure(width: unknown, wrap: unknown): boolean {
+  if (width === undefined && wrap === undefined) return true;
+  if (!isLayerWidth(width) || !isFields(wrap)) return false;
+  const { side, least, inset, own, origin, px } = wrap;
+  return (
+    (side === 0 || side === 0.5 || side === 1) &&
+    isNumberPair(inset) && inset.every((n) => n >= 0) &&
+    isNumber(least) && least >= 0 && isNumber(own) && own >= 1 && isNumber(origin) &&
+    (px === undefined || (isNumber(px) && px > 0))
+  );
+}
+
 function isLayerLook(value: unknown): value is LayerLook {
   return (
     isFields(value) &&
@@ -67,11 +79,13 @@ function isLayerLook(value: unknown): value is LayerLook {
     isNullable(value['size'], isNumber) &&
     (value['hidden'] === 0 || value['hidden'] === null) &&
     (value['filled'] === undefined || value['filled'] === true) &&
+    (value['each'] === undefined || value['each'] === 1) &&
     isNullable(value['entry'], isString) &&
     isBoolean(value['loose']) &&
     isBoolean(value['home']) &&
     isListOf(value['lapsed'], isOneOf(PROPERTIES)) &&
     (value['points'] === undefined || isNullable(value['points'], isString)) &&
+    isWrapMeasure(value['wide'], value['wrap']) &&
     (value['outlines'] === undefined || isOutlines(value['outlines']))
   );
 }
@@ -81,6 +95,7 @@ export function isLayerRow(value: unknown): value is LayerRow {
     isFields(value) &&
     isString(value['id']) &&
     isOneOf(LAYER_KINDS)(value['kind']) &&
+    (value['rank'] === undefined || (isNumber(value['rank']) && value['rank'] >= 0)) &&
     isBoolean(value['round']) &&
     isString(value['name']) &&
     (value['coded'] === undefined || isBoolean(value['coded'])) &&
@@ -136,6 +151,7 @@ export function isAskedLook(value: unknown): value is AskedLook {
     isNumber(value['most']) &&
     isNullable(value['size'], isNumber) &&
     (value['hidden'] === 0 || value['hidden'] === null) &&
+    (value['each'] === undefined || value['each'] === 1) &&
     isNullable(value['entry'], isString) &&
     isBoolean(value['home']) &&
     isListOf(value['lapsed'], isOneOf(PROPERTIES)) &&

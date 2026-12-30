@@ -1,3 +1,5 @@
+import { assignDepth } from './stacking.ts';
+import { groupLines, SIMILAR_LINES } from './turns.ts';
 import { beneath, inOrder, lead, measures, stays } from './describe.ts';
 import type { Stretch } from './describe.ts';
 import { MOST, pinned } from './item.ts';
@@ -5,13 +7,13 @@ import type { Item, Layer } from './item.ts';
 import { SHAPE, drawnAs } from './parts.ts';
 import { markOdd } from './walk.ts';
 
-const ALIKE = 4;
 const BRIEF_S = 0.15;
 const MOST_KIDS = 12;
 
 /** The rows of a reading, in the order they come on, the ground last, before the cut of what each shows. */
 export function buildRows(s: Stretch, els: Map<string, Item>): Layer[] {
   const { W, H, from, to } = s;
+  assignDepth(Array.from(els.values()).sort(inOrder));
   // Inside an svg the rows follow the drawing's own tree.
   const below = new Map<Item | null, Item[]>();
   const all = new Map<Item, Item[]>();
@@ -26,6 +28,7 @@ export function buildRows(s: Stretch, els: Map<string, Item>): Layer[] {
     return got;
   };
   const { isFull, swelled, grown, describe } = measures(s, inked);
+  const combineLines = (rows: Layer[]): Layer[] => groupLines(rows, els.values(), s.n, Math.min(W, H), describe);
   const heads = new Map<Item, Item[]>();
   const order: Item[] = [];
   for (const it of els.values()) {
@@ -73,12 +76,10 @@ export function buildRows(s: Stretch, els: Map<string, Item>): Layer[] {
             .filter((c, i) => i < MOST || pinned(c));
         return k;
       };
-      if (parts.length > 1)
-        l.kids = parts
-          .filter((p) => p !== head)
-          .map(l.full ? under : (p: Item) => describe(p, [p]))
-          .filter(lasting)
-          .filter((k, i) => i < (l.full ? MOST : MOST_KIDS) || (pinned(k) && (l.full || !(heads.get(k.it) ?? []).some((q) => q !== k.it))));
+      if (parts.length > 1) {
+        const children = parts.filter((p) => p !== head).map(l.full ? under : (p: Item) => describe(p, [p])).filter(lasting);
+        l.kids = combineLines(children).filter((k, i) => i < (l.full ? MOST : MOST_KIDS) || (pinned(k) && (l.full || !(heads.get(k.it) ?? []).some((q) => q !== k.it))));
+      }
       return l;
     })
     .filter(lasting);
@@ -106,7 +107,7 @@ export function buildRows(s: Stretch, els: Map<string, Item>): Layer[] {
     for (const l of rows) {
       const k = alike(l);
       const pack = k ? (packs.get(k) ?? [l]) : [l];
-      if (pack.length < ALIKE) {
+      if (pack.length < SIMILAR_LINES) {
         folded.push(l);
         continue;
       }
@@ -209,7 +210,7 @@ export function buildRows(s: Stretch, els: Map<string, Item>): Layer[] {
     }
     return every.concat(rows.length ? rows : l);
   }, []);
-  const folded = fold(list);
+  const folded = fold(combineLines(list));
   const lvl = new Map<Item, number>();
   // below: the level at which the box's row will stand once a change pins it under what holds it.
   for (const p of folded) {

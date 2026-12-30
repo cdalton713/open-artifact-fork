@@ -160,3 +160,19 @@ export function guidesToDraw(hits: readonly Guide[], rect: Rect, width: number, 
 
 /** A rect given as fractions of the picture, in its pixels. */
 export const inPixels = (rect: Rect, width: number, height: number): Rect => ({ x: rect.x * width, y: rect.y * height, w: rect.w * width, h: rect.h * height });
+/** Pull one side, keeping the centre fixed until the opposite edge reaches the margin. */
+export function resizeCentered(
+  rect: Rect,
+  side: 'w' | 'e',
+  dx: number,
+  guides: readonly Guide[],
+  options: { least: number; margin: number; picture: number },
+): { rect: Rect; hits: Guide[] } {
+  const movingLeft = side === 'w';
+  const snap = snapHandle(rect, { x: movingLeft ? -1 : 1, y: 0 }, dx, 0, guides);
+  const expand = movingLeft ? -snap.dx : snap.dx;
+  const shift = Math.max(expand, (options.least - rect.w) / 2);
+  const x = Math.max(options.margin, rect.x - shift);
+  const right = Math.min(options.picture - options.margin, rect.x + rect.w + shift);
+  return { rect: { ...rect, x, w: right - x }, hits: snap.hits };
+}

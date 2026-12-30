@@ -1,3 +1,4 @@
+import { MotionSlider } from '../controls/MotionSlider.tsx';
 /**
  * Appearance of the picked layer: its fill, an svg shape's fill and stroke, a drawing's colors set all at once, where
  * it stands (left, top, width, height, rotation), its scale and its corners, each with its own Reset. Shown on a film
@@ -6,14 +7,14 @@
 
 import { useMemo, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { ColorPicker, IconButton, NumberInput, Row, SliderInput, type ColorSwatch } from '@openartifactsai/ui';
+import { ColorPicker, IconButton, NumberInput, Row, SwitchInput, type ColorSwatch } from '@openartifactsai/ui';
 import { FoldSection } from '../panels/FoldSection.tsx';
 import { scanFilmColors, type RetouchLayer, type RetouchProperty } from '@openartifactsai/motion-core';
 import type { LayerLook, LayerRow } from '@openartifactsai/motion-stage/protocol';
 import { useFilm } from '../stores/film.ts';
 import { useFilmSize } from '../player/StageView.tsx';
-import { boxAt, moveRoom, moveTo, placedOf, shownTurn, standOf, stretchTo, turnTo, SCALE_RANGE, writeMove, type FilmSize } from './place.ts';
-import { placeChanges, placeReader } from './place-edit.ts';
+import { boxAt, moveRoom, moveTo, placedOf, scaleTo, shownTurn, standOf, stretchTo, turnTo, SCALE_RANGE, writeMove, type FilmSize } from './place.ts';
+import { isLocked, placeChanges, placeReader, ratioLocked } from './place-edit.ts';
 import { entryCounts, opaqueHexColor, pickedColor, type EntryLook } from './entry.ts';
 import { escapeToPickedRow } from './escape-to-row.ts';
 import { cancelLive, commitLive, previewLayerProperties, rowEntry, setLayerProperties, shownValue, type LayerChange } from './retouch.ts';
@@ -126,7 +127,7 @@ export function NumberRow({
     <Row label={shortLabel ?? label}>
       {slider ? (
         <div className="min-w-0 flex-1">
-          <SliderInput aria-label={label} value={value ?? min} min={min} max={max} step={step} onChange={onLive} onCommit={(next) => onCommit(next)} />
+          <MotionSlider aria-label={label} value={value ?? min} min={min} max={max} step={step} onChange={onLive} onCommit={(next) => onCommit(next)} />
         </div>
       ) : null}
       <NumberInput
@@ -223,12 +224,14 @@ const percent = (value: number): number => Math.round(value * 100) || 0;
 /** Left, Top, Width, Height and Rotation, in parts of the picture and degrees; shown where the layer can be moved. */
 function placeRows(target: LayerRow, look: LayerLook, film: FilmSize, entryHas: (property: RetouchProperty) => boolean): ReactNode[] {
   const placed = placedOf(target, film);
-  if (placed === null || !placed.moves) return [];
+  if (placed === null || !(placed.moves || placed.wrap)) return [];
   const stand = standOf(target, placed, placeReader(target));
   const box = boxAt(placed, stand);
+  const uniform = ratioLocked(target, placed, stand);
   const change = (property: RetouchProperty, v: string | number | null): LayerChange => ({ row: target, look, property, v });
   const edge = (axis: 'x' | 'y'): number => percent(box[axis] / (axis === 'x' ? film.width : film.height));
   const position = (axis: 'x' | 'y', label: string): ReactNode => {
+    if (!placed.moves) return null;
     const span = axis === 'x' ? film.width : film.height;
     const [low, high] = moveRoom(axis === 'x' ? box.w : box.h, span);
     const now = edge(axis);
@@ -254,7 +257,7 @@ function placeRows(target: LayerRow, look: LayerLook, film: FilmSize, entryHas: 
   };
   const extent = (axis: 'x' | 'y'): number => percent(axis === 'x' ? box.w / film.width : box.h / film.height);
   const stretch = (axis: 'x' | 'y', label: string): ReactNode => {
-    if (!placed.stretches) return null;
+    if (!placed.stretches && !(placed.wrap && axis === 'x')) return null;
     const now = extent(axis);
     return (
       <NumberRow
@@ -269,10 +272,15 @@ function placeRows(target: LayerRow, look: LayerLook, film: FilmSize, entryHas: 
         onLive={() => undefined}
         onCommit={(value) => {
           if (value === null || value === now) return;
-          const to = stretchTo(placed, stand, axis === 'x' ? 'e' : 's', (value / 100) * (axis === 'x' ? film.width : film.height), film);
-          setLayerProperties(placeChanges(target, placed, axis === 'x' ? 'e' : 's', to), words.undoLabel(words.PROPORTIONS));
+          const length = value * (axis === 'x' ? film.width : film.height) / 100;
+          const side = axis === 'x' ? 'e' : 's';
+          const to = uniform
+            ? scaleTo(placed, stand, 'se', stand.size * length / (axis === 'x' ? box.w : box.h), film)
+            : stretchTo(placed, stand, side, length, film);
+          setLayerProperties(placeChanges(target, placed, side, to, uniform), words.undoLabel(uniform ? words.SCALE : words.PROPORTIONS));
         }}
-        onReset={entryHas('tall') ? () => setLayerProperties([change('tall', null), change('size', null)], words.UNDO_RESET) : null}
+        onReset={entryHas('wide') ? () => setLayerProperties([change('wide', null)], words.UNDO_RESET)
+          : entryHas('tall') || (uniform && entryHas('size')) ? () => setLayerProperties([change('tall', null), change('size', null)], words.UNDO_RESET) : null}
       />
     );
   };
@@ -282,6 +290,19 @@ function placeRows(target: LayerRow, look: LayerLook, film: FilmSize, entryHas: 
     position('y', words.TOP),
     stretch('x', words.WIDTH),
     stretch('y', words.HEIGHT),
+    placed.stretches ? (
+      <Row label={words.LOCK_RATIO} key="ratio">
+        <SwitchInput
+          aria-label={words.LOCK_RATIO}
+          checked={uniform}
+          disabled={isLocked(target)}
+          onChange={(on) => {
+            commitLive();
+            setLayerProperties([change('ratio', on ? 1 : -1)], words.LOCK_RATIO);
+          }}
+        />
+      </Row>
+    ) : null,
     turn === null ? null : (
       <NumberRow
         key="turn"

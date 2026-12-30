@@ -1,5 +1,15 @@
 # Later turns on a film
 
+When you give directions, use the names people see. A video can have pages and several variants.
+History lists saved points in time. The player puts playback controls above the picture in a wide
+window and below it in the compact view. The ruler above the thumbnails helps locate an action.
+
+Inspect the scene calls first. If they use `W.space`, use [product.md](product.md) and
+[product-blocks.md](product-blocks.md) for the edit. Recalculate the film seconds in `W.film`
+after adding, removing, moving or retiming an authored scene. Exclude scenes inserted by the
+person on the page from this clock. For software in a trailer, consult [product-ui.md](product-ui.md)
+before changing the action. Check the view context for an active look or variant.
+
 This page covers every turn after a film is first made: a change, a question about it, the page's buttons, a film cut short, a reviewer's comment. First find which kind of film you have, then follow that part. For feedback on the first cut, start with [A second draft](second-draft.md). Every `set` or `delete` of a document that exists takes `if_match`, the sha256 from your last `list`, `get` or write of it.
 
 **A film written the older way first.** If `modules/scenes.json` has no `"prompt":"2"`, run `open-artifacts upgrade <root>` once (under a host, `Artifact {action: "call", url, name: "upgrade"}`) before any other write. It adds the mark to `scenes.json` as one write, runs `check`, and lists what of the older way the film still holds, and under a second heading what it holds that stays as it is; it changes no scene. With `--json` (and under a host) the answer is `{upgraded, already, wrote, findings, notes}`: `findings` are check's, and each note is `{code, message, kind}`. `kind: "older"` is something to change as you next work on the film: `shared-whole-w` (a `shared.js` that sets `window.W` whole), `scene-adds-to-w` (scenes that add to `W`), `no-plan`, `no-shared-parts`, `old-score` (the first form of the score). `kind: "keep"` is something to know and leave as it is: `narration`, `narration-from`, `long-film`, `page-records`, `versions`. A current film can still have `keep` notes; one with no `older` notes has nothing left to rewrite. Go by the codes and kinds; the messages are for reading. `already: true` means the mark was there; a film without the list of scenes, or one that can't be read, says so and is not marked. Then go by that list and "An older film" below, as well as the rest of this page. A film without `scenes.json` has nothing to mark: "A film with no list of scenes".

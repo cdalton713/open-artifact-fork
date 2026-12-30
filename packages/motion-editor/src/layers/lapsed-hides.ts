@@ -5,7 +5,7 @@
  * is not told. Pure but for {@link tellLapsedHides}, which reads and writes that list.
  */
 
-import { INVISIBLE_RUN_PATTERN, type RetouchLayer, type RetouchProperty } from '@openartifactsai/motion-core';
+import { INVISIBLE_RUN_PATTERN, TEXT_RETOUCH_PROPERTIES, type RetouchLayer, type RetouchProperty } from '@openartifactsai/motion-core';
 import type { LayerLook, LayerRow, LayersReport } from '@openartifactsai/motion-stage/protocol';
 import { appearanceChangesLapsed, changeLapsed, hiddenMayShow, textChangesLapsed } from './words.ts';
 
@@ -108,8 +108,13 @@ const said = new Set<string>();
 const readStretches = new Set<string>();
 
 /** What the Appearance controls set by hand, besides a hide. */
-export const APPEARANCE_CHANGE_KEYS = ['fill', 'ink', 'size', 'move', 'turn', 'tall', 'radius', 'svgfill', 'svgstroke', 'points'] as const satisfies readonly RetouchProperty[];
-type AppearanceKey = (typeof APPEARANCE_CHANGE_KEYS)[number];
+export const APPEARANCE_CHANGE_KEYS = ['fill', 'ink', 'size', 'move', 'turn', 'tall', 'wide', 'radius', 'svgfill', 'svgstroke', 'points'] as const satisfies readonly RetouchProperty[];
+const tracked = new Set([...APPEARANCE_CHANGE_KEYS, ...TEXT_RETOUCH_PROPERTIES]);
+type AppearanceKey = (typeof APPEARANCE_CHANGE_KEYS)[number] | (typeof TEXT_RETOUCH_PROPERTIES)[number];
+
+export function includesAppearance(entry: RetouchLayer): boolean {
+  return entry.copy !== undefined || APPEARANCE_CHANGE_KEYS.some((key) => key !== 'ink' && entry[key] !== undefined);
+}
 
 /** A change by hand that may no longer show; `on`: the thing it is on, null when it is not found or more than one is told. */
 export interface LapsedChange {
@@ -140,7 +145,7 @@ export function changesToTell(layers: readonly RetouchLayer[], report: Pick<Laye
   for (const entry of layers) {
     const row = rows.get(entry.id) ?? null;
     const isLost = lost.has(entry.id);
-    for (const key of APPEARANCE_CHANGE_KEYS) {
+    for (const key of tracked) {
       const pair = entry[key];
       if (pair === undefined) continue;
       const look = row?.look ?? null;
@@ -155,8 +160,7 @@ export function changesToTell(layers: readonly RetouchLayer[], report: Pick<Laye
         earlier.on = null;
         continue;
       }
-      const looks = entry.copy !== undefined || APPEARANCE_CHANGE_KEYS.some((each) => each !== 'ink' && entry[each] !== undefined);
-      const change: LapsedChange = { key, on: isLost ? null : row, layer: looks };
+      const change: LapsedChange = { key, on: isLost || key === 'wide' ? null : row, layer: includesAppearance(entry) };
       alike.set(group, change);
       told.push(change);
     }
@@ -164,7 +168,8 @@ export function changesToTell(layers: readonly RetouchLayer[], report: Pick<Laye
   return told;
 }
 
-const lookValue = (look: LayerLook, key: AppearanceKey): unknown => look[key];
+const lookValue = (look: LayerLook, key: AppearanceKey): unknown =>
+  Object.hasOwn(look, key) ? look[key as keyof LayerLook] : undefined;
 
 /** What a toast says of the changes {@link changesToTell} found; null: nothing to tell. */
 export function lapsedChangesWords(changes: readonly LapsedChange[]): string | null {

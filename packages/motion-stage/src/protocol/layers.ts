@@ -61,6 +61,15 @@ export interface LayerOutline {
   pts: LayerOutlinePoint[];
 }
 
+export interface LayerWrap {
+  side: 0 | 0.5 | 1;
+  least: number;
+  own: number;
+  inset: [number, number];
+  origin: number;
+  px?: number;
+}
+
 /**
  * How the film itself draws a layer at the moment on show, for the controls that change it by hand. A value is null
  * where nothing a person sets would show, or where the film changes it in the course of the stretch.
@@ -86,6 +95,8 @@ export interface LayerLook {
   turn?: number | null;
   /** Its height over its width's scale; absent or null: it cannot be stretched by hand. */
   tall?: number | null;
+  wide?: string;
+  wrap?: LayerWrap;
   /** Where it stands, while it can be moved or scaled. */
   place?: LayerPlace;
   /** 0: it can be duplicated. */
@@ -101,6 +112,7 @@ export interface LayerLook {
   svgstroke: string | null;
   /** A shape whose fill shows even where no colour is offered for it (a gradient): its stroke is a Stroke, not a Color. */
   filled?: true;
+  each?: 1;
   /** The id of the entry of the record that marks it. */
   entry: string | null;
   /** That entry was found by its turn, not its print, on a thing with words: it may be another thing. */
@@ -112,6 +124,8 @@ export interface LayerLook {
 }
 
 export interface LayerRow {
+  /** Smaller ranks are closer to the viewer. */
+  rank?: number;
   /** `<stretch>:<place>/<tag>`, with `+` for a node made anew at the same place and `*` for a pack of alike things. */
   id: string;
   kind: LayerKind;
@@ -192,6 +206,7 @@ export interface AskedLook extends TypeLook {
   most: number;
   size: number | null;
   hidden: 0 | null;
+  each?: 1;
   entry: string | null;
   home: boolean;
   lapsed: RetouchProperty[];

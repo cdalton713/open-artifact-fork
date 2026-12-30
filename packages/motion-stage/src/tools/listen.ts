@@ -3,6 +3,12 @@ import { LEVEL_WINDOW_SECONDS, type TrackPowers } from '@openartifactsai/motion-
 import type { PlayedScore, PlayedScoreEvent, StageMeta } from '../protocol.ts';
 import { scoreReport } from './score.ts';
 
+export interface ClipWindow {
+  at: number;
+  dur: number;
+  fromScore?: true;
+}
+
 type Cut = Pick<StageMeta, 'duration' | 'parts'>;
 const time = (t: number): string => t.toFixed(1) + 's';
 const db = (value: number, base: number): number => 10 * Math.log10(Math.max(1e-9, value / (base || 1)));
@@ -73,7 +79,7 @@ export function mixFindings(
   score: PlayedScore,
   power: TrackPowers,
   bright: TrackPowers,
-  clips: readonly { at: number; dur: number }[] = [],
+  clips: readonly ClipWindow[] = [],
 ): string[] {
   const dt = LEVEL_WINDOW_SECONDS;
   const n = power[0]?.length ?? 0;
@@ -104,9 +110,10 @@ export function mixFindings(
   const end = (music[n - 1]! + music[n - 2]!) * 0.5;
   const tail = db(end * Math.min(1, dt / Math.max(dt, score.master.fadeOut)) ** 2, avg);
   if (tail > -12) notes.push(`Music ends abruptly at ${Math.round(tail)} dB relative to its average. Listen to the last beat.`);
+  const footage = clips.filter((clip) => !clip.fromScore);
   let start = -1;
   for (let i = music.findIndex((v) => db(v, avg) >= -30); i >= 0 && i < n; i++) {
-    const quiet = db(music[i]!, avg) < -30 && !clips.some((c) => i * dt >= c.at && i * dt < c.at + c.dur);
+    const quiet = db(music[i]!, avg) < -30 && !footage.some((c) => i * dt >= c.at && i * dt <= c.at + c.dur);
     if (quiet) {
       if (start < 0) start = i;
       continue;

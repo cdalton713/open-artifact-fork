@@ -10,7 +10,7 @@ import type { LayersReport } from '@openartifactsai/motion-stage/protocol';
 import { playSeconds, type RetypedLine } from '@openartifactsai/motion-core';
 import { create } from 'zustand';
 import { filmEngine } from '../engine/engine-context.ts';
-import { useExport } from '../export/store.ts';
+import { exportDialogVisible, useExport } from '../export/store.ts';
 import { layersActive, TWEAKS_PANEL } from '../layers/reader.ts';
 import { useLayers } from '../layers/store.ts';
 import { selectDuration, selectParts, selectSceneReports, useFilm } from '../stores/film.ts';
@@ -100,7 +100,7 @@ function idle(): boolean {
     useFilm.getState().stage === 'ready' &&
     useFilm.getState().meta !== null &&
     !usePlayback.getState().playing &&
-    (quickRead.getState().writing || (!useUi.getState().fullscreen && !useExport.getState().open)) &&
+    (quickRead.getState().writing || (!useUi.getState().fullscreen && !exportDialogVisible())) &&
     !layersHeld()
   );
 }
@@ -235,7 +235,7 @@ export function startFilmTextReader(): () => void {
       if (state.panel !== before.panel || state.fullscreen !== before.fullscreen) follow();
     }),
     useExport.subscribe((state, before) => {
-      if (state.open !== before.open) follow();
+      if (exportDialogVisible(state) !== exportDialogVisible(before)) follow();
     }),
     useLayers.subscribe((state, before) => {
       if (state.state !== before.state) follow();

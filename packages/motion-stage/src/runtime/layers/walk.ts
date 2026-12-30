@@ -1,3 +1,4 @@
+import { notePosition } from './stacking.ts';
 import { srect } from '../kit/geometry.ts';
 import type { StageRect } from '../kit/geometry.ts';
 import { inOwnColors } from '../snapshot/serialize.ts';
@@ -5,7 +6,7 @@ import { ownOutlineText } from '../retouch/bend.ts';
 import { paintsOver, seenAt } from '../texts.ts';
 import { FAINT, FULL, newItem, opacityOf, wordsIn } from './item.ts';
 import type { Item, Vary } from './item.ts';
-import { COPY_ATTRIBUTE, PAINT, PAINT_KEYS, SKIP, UNIT, drawnAs, fills, hiddenByHand, inks, isHeld, isPart, isPen, isWords, kidsOf, ownText, paints, saidOf, showsPaint, styleOf } from './parts.ts';
+import { COPY_ATTRIBUTE, PAINT, PAINT_KEYS, SKIP, UNIT, drawnAs, fills, hiddenByHand, inks, isHeld, isPart, isPen, isWords, kidsOf, laidOn, ownText, paints, saidOf, showsPaint, styleOf } from './parts.ts';
 
 /*
  * One look at the stage as drawn at one moment: every thing on it, where it is, how solid, and what of it the film
@@ -119,6 +120,8 @@ function walk(r: Reading, el: Element, op: number, i: number, memo: Map<Element,
   // A style attribute that says visible, or any visibility with !important, ends a hide, so none is offered.
   if (!state.closed && style && (said === 'visible' || (said && style.getPropertyPriority('visibility')))) it.vary.hidden = true;
   if (!it.unit && !it.words && !it.art) it.words = isWords(el);
+  if (it.own && laidOn(el, 'each')) it.hiddenTogether = true;
+  if (!state.closed && !it.art) notePosition(it, cs);
   let sig = (el.getAttribute('style') ?? '') + '|' + (el.getAttribute('class') ?? '');
   if (it.words) for (let w = el.firstChild; w; w = w.nextSibling) sig += w instanceof Element ? (isPen(w) ? '' : w.outerHTML) : w instanceof Text ? w.data : '';
   if (it.sig !== null && it.sig !== sig) it.moved = true;
@@ -166,9 +169,10 @@ function walk(r: Reading, el: Element, op: number, i: number, memo: Map<Element,
       size: cs.scale,
       move: cs.translate,
       turn: cs.rotate,
+      wide: style?.width ?? '',
     };
     const was = it.hues;
-    if (was) for (const h of ['fill', 'ink', 'radius', 'size', 'move', 'turn'] as const) if (now[h] !== was[h]) setVary(it, h);
+    if (was) for (const h of ['fill', 'ink', 'radius', 'size', 'move', 'turn', 'wide'] as const) if (now[h] !== was[h]) setVary(it, h);
     it.hues = now;
   }
   const under = (it.unit && !it.easel) || it.words || away ? [] : kidsOf(el, true);

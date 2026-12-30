@@ -1,3 +1,4 @@
+import { contextLabel, excerptLabel } from './context-label.ts';
 import { isPlainObject, utf8Bytes } from './json.ts';
 import { MAX_FILM_SECONDS } from './limits.ts';
 import { isPageOnlyPath, SOURCE_SELECTION_PATH } from './names.ts';
@@ -89,7 +90,7 @@ export function buildVideoViewContext(options: VideoViewOptions): VideoViewConte
     ...(options.playing === true ? { playing: true } : {}),
     ...(options.playing !== true && options.atMs !== undefined && Number.isFinite(options.atMs) ? { atMs: Math.round(Math.min(MAX_FILM_SECONDS * 1000, Math.max(0, options.atMs))) } : {}),
     ...pickedContext(options.selection ?? [], options.box ?? null),
-    ...(options.highlight ? { words: { text: shortLabel(options.highlight.words) }, wordsAt: options.highlight.at } : {}),
+    ...(options.highlight ? { words: { text: excerptLabel(options.highlight.words, MAX_VIEW_CONTEXT_LABEL_CHARS) }, wordsAt: options.highlight.at } : {}),
     ...(options.ratios === true ? { ratios: 'on' } : {}),
     ...(options.music === true ? { music: 'on' } : {}),
     ...(options.ratio !== undefined && options.ratio !== null && readRatioName(options.ratio) !== null ? { ratio: options.ratio } : {}),
@@ -116,12 +117,8 @@ export function highlightedWords(text: string, start: number, end: number): { wo
   return { words, at: Math.max(0, start) + part.length - part.trimStart().length };
 }
 
-/** A label cut to the length a context keeps, its middle given up for an ellipsis. */
 export function shortLabel(text: string): string {
-  const chars = Array.from(text.replace(/\s+/g, ' ').trim());
-  if (chars.length <= MAX_VIEW_CONTEXT_LABEL_CHARS) return chars.join('');
-  const half = Math.floor((MAX_VIEW_CONTEXT_LABEL_CHARS - 3) / 2);
-  return chars.slice(0, half).join('').trimEnd() + ' … ' + chars.slice(-half).join('').trimStart();
+  return contextLabel(text, MAX_VIEW_CONTEXT_LABEL_CHARS);
 }
 
 /** A kind is a short lower-case name: a letter, then letters, digits or dashes, 24 characters at most. */
@@ -166,7 +163,7 @@ function sanitizeValue(value: unknown, most = MAX_VIEW_CONTEXT_ITEMS): VideoCont
   if (Array.isArray(value) && value.length > 0 && value.every(isPlainObject)) {
     const entries: unknown[] = value.slice(-MAX_VIEW_CONTEXT_ITEMS);
     const picked = entries.filter(isEntry);
-    return picked.length === entries.length ? picked.map((entry) => ({ id: entry.id, kind: entry.kind, label: entry.label })) : undefined;
+    return picked.length === entries.length ? picked.map((entry) => ({ id: entry.id, kind: entry.kind, label: shortLabel(entry.label) })) : undefined;
   }
   if (Array.isArray(value)) {
     const ids = value.slice(0, most).filter((item): item is string => typeof item === 'string' && SAFE_ID_PATTERN.test(item));
@@ -175,7 +172,7 @@ function sanitizeValue(value: unknown, most = MAX_VIEW_CONTEXT_ITEMS): VideoCont
   if (!isPlainObject(value)) return undefined;
   const keys = Object.keys(value);
   if (keys.length === 1 && typeof value.text === 'string')
-    return Array.from(value.text).length <= MAX_VIEW_CONTEXT_LABEL_CHARS ? { text: value.text } : undefined;
+    return Array.from(value.text).length <= MAX_VIEW_CONTEXT_LABEL_CHARS ? { text: shortLabel(value.text) } : undefined;
   const rect: Record<string, number> = {};
   for (const key of ['x', 'y', 'w', 'h']) {
     const item = value[key];

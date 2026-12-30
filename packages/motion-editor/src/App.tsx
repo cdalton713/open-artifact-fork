@@ -9,6 +9,7 @@ import { useAgentBadge } from './comments/CommentLayer.tsx';
 import { TimelineCard } from './comments/TimelineCard.tsx';
 import { COMMENTS_HINT } from './comments/words.ts';
 import { SidePanel } from './panels/SidePanel.tsx';
+import { editorEvents } from './engine/edit-origin.ts';
 import { EditTools } from './edit-tools/EditTools.tsx';
 import { Notices } from './player/Notices.tsx';
 import { Player } from './player/Player.tsx';
@@ -24,7 +25,8 @@ import { useWorking } from './stores/working.ts';
 import { setFullscreenTarget } from './transport/fullscreen.ts';
 import { useToolbarWidths, viewStripInset } from './transport/placement.ts';
 import { PlayRow } from './transport/PlayRow.tsx';
-import { TopBars, Transport, useToolbarPlace, useToolbarRoom } from './transport/Transport.tsx';
+import { isEmbeddedFrame } from './host/display-mode.ts';
+import { EmbedTransport, TopBars, Transport, useToolbarPlace, useToolbarRoom } from './transport/Transport.tsx';
 import { SpokenLines } from './voiceover/SpokenLines.tsx';
 import { PageDialog } from './versions/Pages.tsx';
 import { RenameDialog } from './versions/RenameDialog.tsx';
@@ -60,8 +62,17 @@ function VideoPage(): ReactElement {
     setFullscreenTarget(document.documentElement);
     return () => setFullscreenTarget(null);
   }, []);
+  if (isEmbeddedFrame()) {
+    return (
+      <main ref={root} className="flex h-dvh w-full flex-col overflow-hidden bg-chrome text-chrome-fg">
+        <Player />
+        <EmbedTransport />
+        <Announcer />
+      </main>
+    );
+  }
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-chrome text-chrome-fg">
+    <div {...editorEvents} className="flex h-dvh w-full overflow-hidden bg-chrome text-chrome-fg">
       <main ref={root} className="relative flex min-w-0 flex-1 flex-col bg-chrome">
         <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] items-center">
           <TopBars />

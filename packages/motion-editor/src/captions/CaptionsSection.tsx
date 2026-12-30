@@ -31,6 +31,7 @@ import { captionsOpen, changeCaptions, useSceneCaptions, type SceneCaptions } fr
 import { captionWords, findCaption, inSource, onTimeline, tenths } from './timing.ts';
 import { readCaptionFile } from './caption-file.ts';
 import * as words from './words.ts';
+import { useDelayedCaption } from './use-delayed-caption.ts';
 import { useKeepOnLeave } from '../clips/keep-on-leave.ts';
 
 /** The words fit as captions; says so when they do not. */
@@ -78,12 +79,11 @@ function SaidField({ sceneId, off }: { sceneId: string; off: boolean }): ReactEl
       words.CAPTIONS_SAVED,
     );
     if (result !== 'done') return;
+    handled();
     setDraft('');
     if (typed.current !== null && document.activeElement === typed.current) focusCaptionField(typed.current, (list) => list.querySelector<HTMLTextAreaElement>('[data-caption] textarea'));
   };
-  useKeepOnLeave(() => {
-    if (!off) keep();
-  });
+  const { handled, blur } = useKeepOnLeave(keep, off, draft !== '');
   return (
     <textarea
       ref={typed}
@@ -98,7 +98,7 @@ function SaidField({ sceneId, off }: { sceneId: string; off: boolean }): ReactEl
       className={fieldClass(false)}
       onFocus={() => pause()}
       onChange={(event) => setDraft(event.target.value)}
-      onBlur={keep}
+      onBlur={blur}
       onKeyDown={(event) => {
         if (isComposingKey(event.nativeEvent)) return;
         if (event.key === 'Enter' && !event.shiftKey) {
@@ -107,6 +107,7 @@ function SaidField({ sceneId, off }: { sceneId: string; off: boolean }): ReactEl
         } else if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
+          handled();
           setDraft('');
         }
       }}
@@ -191,6 +192,7 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
         words.captionAdded(number),
       );
       if (result === 'done') {
+        handled();
         moveOn();
         onDone?.();
       }
@@ -201,10 +203,12 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
         next = made;
       })
     ) {
+      handled();
       setDraft(null);
       moveOn();
     }
   };
+  const { handled, blur } = useKeepOnLeave(keep, off, draft !== null && captionWords(draft) !== captionWords(line.text));
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (isComposingKey(event.nativeEvent)) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
@@ -213,6 +217,7 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      handled();
       if (fresh) onDone?.();
       else setDraft(null);
     }
@@ -256,7 +261,7 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
         }}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
-          keep();
+          blur();
           if (fresh && captionWords(draft ?? '') === '') onDone?.();
         }}
         onKeyDown={onKeyDown}
@@ -269,7 +274,8 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
 /** A picked caption's start on the timeline: typed, stepped or scrubbed, or put at the playhead. */
 function CaptionStart({ scene, index, number, at, off }: { scene: SceneCaptions; index: number; number: number; at: number; off: boolean }): ReactElement | null {
   const bounds = captionStartBounds(scene.lines, index, scene.clock.span);
-  if (bounds === null) return null;
+  const [draft, setDraft] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
   const line = scene.lines[index]!;
   const move = (to: number): void => {
     if (!captionsOpen()) return;
@@ -290,22 +296,36 @@ function CaptionStart({ scene, index, number, at, off }: { scene: SceneCaptions;
       said,
     );
   };
+  const edit = useDelayedCaption<number>((next) => {
+    if (next !== tenths(at)) move(next);
+    setDraft(null);
+  }, off);
+  if (bounds === null) return null;
   return (
-    <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-1" data-caption-start="">
+    <div
+      className="col-start-2 flex min-w-0 flex-wrap items-center gap-1"
+      data-caption-start=""
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onPointerUp={edit.flush}
+    >
       <ScrubNumberField
-        key={at}
         aria-label={words.startOfCaption(number)}
         label={words.START}
         className="w-28"
-        value={tenths(at)}
+        value={draft ?? tenths(at)}
         unit={words.SECONDS_UNIT}
         step={0.1}
         largeStep={1}
         precision={1}
         min={Math.min(tenths(at), Math.ceil(onTimeline(scene.clock, bounds.min) * 10) / 10)}
         max={Math.max(tenths(at), Math.floor(onTimeline(scene.clock, bounds.max) * 10) / 10)}
-        disabled={off}
-        onCommit={move}
+        disabled={off && !focused}
+        onCommit={(next) => {
+          if (off) return;
+          setDraft(next);
+          edit.put(next);
+        }}
       />
       <Button
         variant="ghost"

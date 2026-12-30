@@ -17,6 +17,10 @@ export type StripForm = 'full' | 'low' | 'plain';
 export interface FormRoom {
   top: number;
   bar: number;
+  /** Pins and extra rows above and below the pictures. */
+  pad?: number;
+  under?: number;
+  extra?: number;
 }
 
 export const FULL_STRIP_FROM_REM = 40;
@@ -50,6 +54,11 @@ export function stripLeavesRoom({ player, strip, plain, rem, was }: { player: nu
 export function wantedForm(input: { player: number; rem: number; known: Partial<Record<StripForm, FormRoom>>; shown: StripForm }): StripForm {
   const form = stripFormFor(input.player, input.rem);
   if (form === 'plain') return form;
+  const room = input.known[form];
+  if (room && room.pad && room.pad > 4 * input.rem) {
+    const used = room.top + room.bar + room.pad + (room.under ?? 0) + (room.extra ?? 0);
+    if (input.player - used < 90) return 'plain';
+  }
   const fits = stripLeavesRoom({ player: input.player, strip: input.known[form], plain: input.known.plain, rem: input.rem, was: input.shown !== 'plain' });
   return fits ? form : 'plain';
 }
@@ -62,21 +71,25 @@ export function rowsRoom({ player, strip, plain, rem, sound }: { player: number;
   if (strip === undefined || player <= 0) return null;
   const stage = player - strip.top - strip.bar;
   const plainStage = Math.max(0, player - (plain?.top ?? strip.top) - (plain?.bar ?? PLAIN_BAR_REM * rem));
-  return Math.floor(stage - KEEP_SHARE * plainStage - sound);
+  return Math.floor(stage - KEEP_SHARE * plainStage - sound - (strip.pad ?? 0));
 }
 
 /** The form shown, and the room the laid rows have under it (see {@link rowsRoom}). */
 export const useStripForm = create<{ form: StripForm; rowsRoom: number | null }>()(() => ({ form: 'full', rowsRoom: null }));
 
 /** Small cards need no extra space for a filmstrip, even in a short window. */
+export function hasThumbnailCards(): boolean {
+  return videoFlags().timelineThumbs || (TIMELINE_SETTINGS.cards === 'thumbs' && videoFlags().timelineRows);
+}
+
 export function useFloatingTools(): boolean {
   const form = useStripForm((s) => s.form);
-  return TOOLBAR_SETTINGS.floating && (TIMELINE_SETTINGS.cards === 'beside' || form !== 'plain');
+  return TOOLBAR_SETTINGS.floating && (!hasThumbnailCards() || form !== 'plain');
 }
 
 /** The filmstrip is shown: tall pictures on the cards, the ruler and the height handle. */
 export function useFilmStrip(): boolean {
-  return useFloatingTools() && TIMELINE_SETTINGS.cards === 'thumbs' && videoFlags().timelineRows;
+  return useFloatingTools() && hasThumbnailCards();
 }
 
 const rootFontPx = (): number => Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -111,6 +124,7 @@ export function useStripFit(root: RefObject<HTMLElement | null>, stage: RefObjec
   const shown = useStripForm((s) => s.form);
   const [player, setPlayer] = useState(0);
   const [rem, setRem] = useState(16);
+  const [stageHeight, setStageHeight] = useState(0);
   const [, remeasured] = useState(0);
   const known = useRef<{ rem: number; rooms: Partial<Record<StripForm, FormRoom>>; under: number }>({ rem: 16, rooms: {}, under: 0 });
   useEffect(() => {
@@ -118,13 +132,15 @@ export function useStripFit(root: RefObject<HTMLElement | null>, stage: RefObjec
     if (element === null) return;
     const measure = (): void => {
       setPlayer(element.clientHeight);
+      setStageHeight(stage.current?.clientHeight ?? 0);
       setRem(rootFontPx());
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    if (stage.current) observer.observe(stage.current);
     measure();
     return () => observer.disconnect();
-  }, [root]);
+  }, [root, stage]);
   if (known.current.rem !== rem) known.current = { rem, rooms: {}, under: 0 };
   const wanted = !on || fullscreen ? shown : wantedForm({ player, rem, known: known.current.rooms, shown });
   const room = on && !fullscreen && shown !== 'plain' ? rowsRoom({ player, strip: known.current.rooms[shown], plain: known.current.rooms.plain, rem, sound: known.current.under }) : null;
@@ -153,14 +169,19 @@ export function useStripFit(root: RefObject<HTMLElement | null>, stage: RefObjec
       const top = area.offsetTop;
       const left = page.clientHeight - top - area.offsetHeight;
       const height = (selector: string): number => (shown === 'plain' ? 0 : [...page.querySelectorAll<HTMLElement>(selector)].reduce((sum, row) => sum + row.offsetHeight, 0));
-      const bar = Math.max(0, left - height(ROWS_LEFT_OUT) - (shown === 'plain' ? 0 : grown));
+      const row = page.querySelector<HTMLElement>('[data-track-above]');
+      const above = row ? parseFloat(getComputedStyle(row).paddingTop) : 0;
+      const pad = Math.max(0, (above || 0) - 1.25 * rem);
+      const extra = shown === 'plain' ? 0 : grown;
+      const bar = Math.max(0, left - height(ROWS_LEFT_OUT) - extra - pad);
       const under = height(ROWS_UNDER);
       const was = known.current.rooms[shown];
-      if (was !== undefined && Math.abs(was.top - top) < 1 && Math.abs(was.bar - bar) < 1 && Math.abs(known.current.under - under) < 1) return;
-      known.current.rooms[shown] = { top, bar };
+      if (was && Math.abs(was.top - top) < 1 && Math.abs(was.bar - bar) < 1 &&
+          was.under === under && was.pad === pad && was.extra === extra) return;
+      known.current.rooms[shown] = { top, bar, pad, under, extra };
       if (shown !== 'plain') known.current.under = under;
       remeasured((count) => count + 1);
     }, FIT_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [on, fullscreen, shown, player, rem, grown, root, stage]);
+  }, [on, fullscreen, shown, player, rem, grown, root, stage, stageHeight]);
 }

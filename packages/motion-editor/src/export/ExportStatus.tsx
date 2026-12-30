@@ -4,7 +4,7 @@ import { announce } from '@openartifactsai/editor-kit';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { formatPlaybackTime } from '../transport/time-format.ts';
 import { useWorking } from '../stores/working.ts';
-import { formatFileSize, formatFrameRate, heldWhere, progressPercent } from './options.ts';
+import { formatFileSize, formatFrameRate, frameWarning, progressPercent } from './options.ts';
 import { useExport, type ExportStep, type Progress } from './store.ts';
 import * as words from './words.ts';
 
@@ -51,15 +51,16 @@ function ProgressView({ progress }: { progress: Progress }): ReactNode {
 
 function DoneView({ step }: { step: Extract<ExportStep, { kind: 'done' }> }): ReactNode {
   const agent = useWorking((state) => state.name);
-  const kind = step.format === 'gif' ? 'gif' : 'video';
-  const clearAtStart = step.format === 'mov' && step.held?.first?.t === 0;
+  useEffect(() => {
+    if (step.held) announce(words.completedWithErrors(step.filename, step.held.count, step.held.total));
+  }, [step]);
   return (
     <div className="flex flex-col gap-2">
       <Line tone="plain">{words.exported(step.filename)}</Line>
       {step.delivery.to === 'host' ? (step.delivery.savedTo !== null ? <Line>{words.savedTo(step.delivery.savedTo)}</Line> : null) : <Line>{words.SAVED_BY_BROWSER}</Line>}
       {step.held !== null ? (
         <Line tone="warning">
-          {words.heldFrames(step.held.count, step.held.total, heldWhere(step.held), kind, clearAtStart)} {step.fix !== null ? words.askToFixThen(agent) : ''}
+          {frameWarning(step.held, step.format)} {step.fix !== null ? words.askToFixThen(agent) : ''}
         </Line>
       ) : null}
       {step.leftOut.fonts.length > 0 ? <Line tone="warning">{words.fontsLeftOut(step.leftOut.fonts)}</Line> : null}
@@ -76,6 +77,7 @@ function UnsavedView({ step }: { step: Extract<ExportStep, { kind: 'unsaved' }> 
         {step.made.file.filename} · {formatFileSize(step.made.file.blob.size)}
       </Line>
       <Line tone="warning">{words.SAVE_DIDNT_GO_THROUGH}</Line>
+      {step.made.held && <Line tone="warning">{frameWarning(step.made.held, step.format, false)}</Line>}
       <Line>{words.saveAgainHelp(step.format)}</Line>
     </div>
   );

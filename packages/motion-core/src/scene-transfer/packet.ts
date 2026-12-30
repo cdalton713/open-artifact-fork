@@ -1,3 +1,7 @@
+import { matchRetypedLines, scanTextSites } from '../retype/sites.ts';
+import { filmSources } from '../retype/sources.ts';
+import { wordsAsRetyped, retypedSince } from '../retype/since.ts';
+import { parseRetypedRecord } from '../records/retyped.ts';
 import type { ClockPart } from '../clock.ts';
 import type { FilmAsset, FilmModule } from '../documents.ts';
 import { type Film, filmModule } from '../film/index.ts';
@@ -10,6 +14,7 @@ import {
   isAssetMime,
   isUnsplitModule,
   sceneModuleName,
+  RETYPED_MODULE,
   SCENES_MODULE,
   RECUT_MODULE,
   HAND_TITLES_MODULE,
@@ -84,6 +89,13 @@ export function digest(values: Iterable<string>) {
 export function moduleText(film: Film, name: string) {
   return filmModule(film, name)?.text;
 }
+export function currentDescriptions(film: Film): ReadonlyMap<string, string> {
+  const { lines } = parseRetypedRecord(moduleText(film, RETYPED_MODULE));
+  if (!lines.length) return new Map();
+  const { sites } = scanTextSites(filmSources(film));
+  return retypedSince(null, matchRetypedLines(sites, lines));
+}
+
 export function asList(film: Film) {
   const rec = parseJsonRecord(moduleText(film, SCENES_MODULE));
   if (!rec || !Array.isArray(rec.scenes) || !rec.scenes.every(isPlainObject)) return null;
@@ -226,6 +238,7 @@ export async function packScene(film: Film, part: ClockPart, read?: SceneFileRea
     return 'big';
   const scene = { ...entry };
   delete scene.id;
+  if (typeof scene.desc === 'string') scene.desc = wordsAsRetyped(scene.desc, currentDescriptions(film));
   if (part.key !== key) delete scene.enter;
   const cut: JsonObject = {};
   if (part.filmDur < entry.dur - 1e-6) cut.trim = { was: entry.dur, from, to: from + part.filmDur };

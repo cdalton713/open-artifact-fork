@@ -43,6 +43,9 @@ export interface VoiceParameters {
   bend?: number;
   /** A stable choice of timbre for interface sounds within this score. */
   deal?: number;
+  /** Explicit play window of a recorded cue in seconds, before pitch adjustment. */
+  fileLength?: number;
+  fileOffset?: number;
 }
 
 /** One sound of the score, in film time. `patch` names the patch, drum or effect. */
@@ -50,6 +53,7 @@ export interface ScoreEvent {
   /** The source of a sound on the timeline, and any changes on the played clock. */
   cue?: import('./records/sound-edits.ts').SoundCue;
   sceneAt?: number;
+  effectMix?: 'accent' | 'studio';
   level?: number;
   off?: true;
   shift?: number;
@@ -141,6 +145,8 @@ export interface NarrationLine {
   dur: number;
   text: string;
   audio: string;
+  /** The take plays at this speed on a shortened scene. */
+  rate?: number;
   from?: number;
 }
 

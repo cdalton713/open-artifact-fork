@@ -10,6 +10,7 @@ import {
   KEY_COUNT,
   MAX_FILM_SECONDS,
   controlBoard,
+  parseScenesFile,
   filmModule,
   placeKey,
   setControl,
@@ -24,7 +25,10 @@ import {
 import { filmEngine } from '../engine/engine-context.ts';
 import { pushUndo, type UndoDeclined } from '../engine/undo.ts';
 import { KeyAxis, type KeyMark } from './key-time.ts';
-import { selectParts, useFilm } from '../stores/film.ts';
+import { voiceNeedsAt } from '../recut/words.ts';
+import { useVoiceover } from '../voiceover/store.ts';
+import { limitControlLength, minimumForControl } from './voice-limit.ts';
+import { selectDuration, selectFps, selectParts, useFilm } from '../stores/film.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
 import { recordText, refusesLaterRecord, writeRecord } from '../tweaks/record-documents.ts';
 import { pause, seekTo } from '../engine/actions.ts';
@@ -47,6 +51,7 @@ export function useBoard(): ControlBoard {
 }
 
 export function cancelTuning(): void {
+  heldNotice = false;
   if (!useControls.getState().preview) return;
   useControls.setState({ preview: null });
   filmEngine()?.stage.tune(recordText(TUNED_MODULE));
@@ -62,7 +67,7 @@ export function goToKey(time: number): void {
   seekTo(time);
 }
 
-const stale = uiText('The animation is still updating. Try again in a moment.');
+const stale = uiText('The video is still updating. Try again in a moment.');
 
 function change(text: string | null, expected: string | null): UndoDeclined | undefined {
   const working = useWorking.getState();
@@ -78,6 +83,35 @@ function notify(message: string): false {
   return false;
 }
 
+let lastVoiceNotice = -Infinity;
+let heldNotice = false;
+
+function protectVoice(scenes: string, saved: string | null, rows: Tuning[], preview: boolean): Tuning[] {
+  const { timing } = useVoiceover.getState();
+  const state = useFilm.getState();
+  if (!state.clock || !timing.length) return rows;
+  const original = parseScenesFile(scenes);
+  if (!original.ok) return rows;
+  const prior = controlBoard(scenes, saved);
+  const fps = selectFps(state);
+  let message = '';
+  for (const scene of original.file.scenes) {
+    const minimum = minimumForControl(state.clock.parts, timing, scene.id, selectDuration(state));
+    const limited = limitControlLength(prior, rows, scene.id, scene.dur, fps, minimum);
+    if (limited) {
+      rows = limited.rows;
+      message = voiceNeedsAt(scene.name || scene.id, limited.seconds);
+    }
+  }
+  if (message && !heldNotice && Date.now() - lastVoiceNotice >= 600) {
+    toast.add({ title: message });
+    lastVoiceNotice = Date.now();
+    heldNotice = preview;
+  }
+  if (!preview) heldNotice = false;
+  return rows;
+}
+
 export function saveTuning(rows: Tuning[], label: string, preview = false): boolean {
   const film = useFilm.getState().film;
   const scenes = film && filmModule(film, SCENES_MODULE)?.text;
@@ -88,7 +122,7 @@ export function saveTuning(rows: Tuning[], label: string, preview = false): bool
     return preview ? false : notify(stale);
   }
   if (refusesLaterRecord(TUNED_MODULE, 'values')) return false;
-  const text = tuningText(rows);
+  const text = tuningText(protectVoice(scenes, saved, rows, preview));
   const board = controlBoard(scenes, text);
   if (board.error) {
     cancelTuning();
@@ -96,7 +130,7 @@ export function saveTuning(rows: Tuning[], label: string, preview = false): bool
     return notify(
       board.error === 'short'
         ? uiText('A scene can\u2019t be shorter than half a second.')
-        : uiText('An animation can\u2019t be longer than {0} hours.', MAX_FILM_SECONDS / 3600),
+        : uiText('A video can\u2019t be longer than {0} hours.', MAX_FILM_SECONDS / 3600),
     );
   }
   if (preview) {

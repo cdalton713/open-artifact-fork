@@ -2,7 +2,7 @@ import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { filmSeconds, playSeconds } from '@openartifactsai/motion-core';
 import type { HostToStage, StageFilm, StageMeta, StageToHost } from '@openartifactsai/motion-stage';
-import { StageFrameError } from '../src/engine/frame-errors.ts';
+import { StageFrameError, StageGoneError } from '../src/engine/frame-errors.ts';
 import { STAGE_FRAME_TIMEOUT_MS, StageController } from '../src/engine/stage-controller.ts';
 import { STAGE_PULSE } from '../src/engine/stage-pulse.ts';
 
@@ -170,5 +170,76 @@ test('a late export frame whose stage still answers, if only after a while, gets
     mock.timers.reset();
     controller.dispose();
     Reflect.set(globalThis, 'document', before);
+  }
+});
+
+for (const origin of ['opaque', 'same'] as const) test(origin + ': after media loss the stage receives edits before retried pulls, and rejects them if its size changed', async () => {
+  const frames: FakeFrame[] = [];
+  const channels: MessageChannel[] = [];
+  const before = Reflect.get(globalThis, 'document');
+  const Native = MessageChannel;
+  class ObservedChannel extends Native {
+    constructor() {
+      super();
+      channels.push(this);
+    }
+  }
+  Reflect.set(globalThis, 'document', { createElement: () => new FakeFrame() });
+  Reflect.set(globalThis, 'MessageChannel', ObservedChannel);
+  let interruptions = 0;
+  const controller = new StageController({ runtime: '', title: 'Film', origin, events: { restoring: () => interruptions++ } });
+  const holder = { appendChild<T extends Node>(frame: T) { if (frame instanceof FakeFrame) frames.push(frame); return frame; } };
+  controller.attach(holder as HTMLElement);
+  try {
+    const media = new Blob(['video']);
+    controller.load({ ...FILM, assets: [{ name: 'sample', mime: 'video/mp4', w: 2, h: 2, media }] });
+    const play = async (frame: FakeFrame, message: StageToHost): Promise<void> => {
+      frame.load();
+      await until(() => frame.heard.some((msg) => msg.type === 'load'));
+      frame.say(message);
+      await until(() => frame.dataset.state === 'ready');
+    };
+    await play(frames[0]!, READY);
+    controller.send({ type: 'captions', show: false });
+    controller.tune('earlier');
+    controller.send({ type: 'tune', text: 'latest' });
+    for (const index of [0, 1]) {
+      const current = frames[index]!;
+      const one = watch(controller.pullFrame({ t: playSeconds(0.2), scale: 1, smallMedia: false }));
+      const two = watch(controller.pullFrame({ t: playSeconds(0.5), scale: 1, readAhead: true }));
+      await until(() => pullSeqs(current).length >= 2 + index * 2);
+      const ids = pullSeqs(current).slice(-2);
+      const recent = current.heard.filter((msg) => msg.type === 'frame').slice(-2);
+      assert.deepEqual(recent.map((msg) => msg.prime), [true, undefined]);
+      const mediaChannel = channels.at(-1)!;
+      assert.ok(mediaChannel.port1.onmessage);
+      mediaChannel.port1.onmessage = null;
+      current.say({ type: 'pong' });
+      await until(() => frames.length === index + 2);
+      assert.equal(interruptions, index + 1);
+      current.say({ type: 'frame-error', seq: ids[0]!, hold: true, env: false, message: 'late' });
+      const newer = frames[index + 1]!;
+      await play(newer, index === 0 ? READY : { ...READY, meta: { ...META, width: 1000 } });
+      if (index === 0) {
+        await until(() => pullSeqs(newer).length === 2);
+        assert.deepEqual(pullSeqs(newer), ids);
+        const messages = newer.heard.map((msg) => msg.type);
+        assert.deepEqual(newer.heard.filter((msg) => msg.type === 'tune'), [{ type: 'tune', text: 'latest' }]);
+        assert.ok(messages.indexOf('tune') < messages.indexOf('frame'));
+        assert.ok(messages.includes('captions') && messages.indexOf('captions') < messages.indexOf('frame'));
+        assert.equal(settled(one), false);
+        for (const seq of ids) newer.say({ type: 'frame', seq, t: filmSeconds(0), svg: '<svg/>', pw: 1, ph: 1, ms: 1 });
+        await until(() => settled(one) && settled(two));
+        assert.ok(one.frame && two.frame);
+      } else {
+        await until(() => settled(one) && settled(two));
+        assert.ok(one.error instanceof StageGoneError && two.error instanceof StageGoneError);
+        assert.deepEqual(pullSeqs(newer), []);
+      }
+    }
+  } finally {
+    controller.dispose();
+    Reflect.set(globalThis, 'document', before);
+    Reflect.set(globalThis, 'MessageChannel', Native);
   }
 });

@@ -56,6 +56,21 @@ export function frameRates(fps: number): FrameRates {
 
 export const defaultVideoOptions = (fps: number): VideoOptions => ({ height: 720, fps: frameRates(fps).full, quality: 'high', supersample: true });
 
+export interface RecordingExport {
+  large: boolean;
+  touch: boolean;
+  fullHD: boolean;
+  format: ExportFormatId;
+  seconds: number;
+  budget: number;
+}
+
+/** A large capture needs its native detail, not a second rendering pass at a larger size. */
+export function recordingDefaults(picks: VideoOptions, source: RecordingExport): VideoOptions {
+  const hd = source.large && !source.touch && source.fullHD && source.format === 'video' && source.seconds * 500_000 <= source.budget;
+  return { ...picks, height: hd ? 1080 : 720, supersample: !hd };
+}
+
 /** The picks kept when the film's rate changes: a rate it no longer offers goes back to the full one. */
 export function fitVideoOptions(options: VideoOptions, fps: number): VideoOptions {
   const rates = frameRates(fps);
@@ -128,13 +143,15 @@ export function unfinishedNote(scenes: readonly SceneReport[] | null): string | 
   return scenes.some((scene) => scene.state === 'rough') ? words.ROUGH_CUT : null;
 }
 
-/** Where the held frames were, as the player shows times. */
-export function heldWhere(held: HeldFrames): string {
-  if (held.first === undefined) return '';
+export function frameWarning(held: HeldFrames, format: ExportFormatId, saved = true): string {
+  if (held.count === 0) return '';
+  if (!held.first) return words.repeatedFrames(held.count, held.total);
+  const start = held.first.t === 0;
   const from = formatPlaybackTime(held.first.t);
-  if (held.count === 1 || held.last === undefined) return words.heldAt(from);
-  const to = formatPlaybackTime(held.last);
-  return from === to ? words.heldAt(from) : words.heldBetween(from, to);
+  const to = held.count > 1 && held.last !== undefined ? formatPlaybackTime(held.last) : null;
+  const style = !saved ? 'unsaved' : format === 'gif' ? (start ? 'gifBlack' : 'gif')
+    : !start ? 'video' : format === 'mov' ? 'clear' : 'videoBlack';
+  return words.heldFrames(held.count, held.total, from, to === from ? null : to, style);
 }
 
 export const progressPercent = (done: number, total: number): number => (total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0);

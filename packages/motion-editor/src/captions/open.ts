@@ -15,7 +15,7 @@ export function focusCaptions(sceneId: string, tries = 40): void {
   const field = list?.querySelector<HTMLTextAreaElement>('textarea') ?? null;
   if (field !== null) {
     field.focus({ preventScroll: true });
-    field.setSelectionRange(field.value.length, field.value.length);
+    if (!field.readOnly) field.setSelectionRange(field.value.length, field.value.length);
     field.scrollIntoView?.({ block: 'nearest' });
     return;
   }

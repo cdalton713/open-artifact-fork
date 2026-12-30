@@ -5,7 +5,11 @@
  */
 
 import { videoFlags } from '../host/flags.ts';
-import { create } from 'zustand';
+import { createElement } from 'react';
+import { ADD_CAPTIONS } from '../captions/words.ts';
+import { openTakeCaptions } from '../captions/open.ts';
+import { recordingSettings } from './settings.ts';
+import { useVoiceTake, type VoicePhase } from './state.ts';
 import { announce } from '@openartifactsai/editor-kit';
 import type { DocumentValue } from '@openartifactsai/live-store';
 import { toast } from '@openartifactsai/ui';
@@ -13,6 +17,7 @@ import {
   LAID_MODULE,
   MAX_ASSETS,
   recordVersion,
+  recordingSlices,
   TAKE_NO_VIDEO_SIZE,
   assetDocumentPath,
   hasRoomForTake,
@@ -25,6 +30,7 @@ import {
   serializeLaidRecord,
   setLaidVoice,
   takeSpan,
+  takeCaptionsKey,
   withOwed,
   withOwedSpans,
   type LaidItem,
@@ -45,19 +51,7 @@ import { useVoiceover } from '../voiceover/store.ts';
 import { recordOffer } from './record.ts';
 import * as words from './voice-words.ts';
 
-export type VoicePhase =
-  | { kind: 'idle' }
-  | { kind: 'starting' }
-  | { kind: 'recording'; span: TakeSpan; startedAt: number; face: MediaStream | null }
-  | { kind: 'making'; progress: number; waiting?: boolean; written?: boolean }
-  | { kind: 'unsaved'; said: string }
-  | { kind: 'refused'; said: string };
-
-interface VoiceState {
-  phase: VoicePhase;
-}
-
-export const useVoiceTake = create<VoiceState>()(() => ({ phase: { kind: 'idle' } }));
+export { useVoiceTake, type VoicePhase } from './state.ts';
 
 const set = (phase: VoicePhase): void => useVoiceTake.setState({ phase });
 
@@ -311,12 +305,16 @@ async function make(mine: number): Promise<void> {
     try {
       const facts = await readVideoFile(take.file, { longest: true, signal });
       const length = Math.min(take.seconds - take.late, take.span.to - take.span.from, facts.duration - take.late);
+      const config = recordingSettings();
+      const [face] = recordingSlices(facts, 'voiceover', length, config);
       const part = await convertVideoPart(take.file, {
+        ...(face && { recording: face.encoding }),
         start: take.late,
         end: take.late + length,
         facts,
         signal,
-        voiceCleanup: videoFlags().voiceCleanup,
+        voiceCleanup: config.clean,
+        voicePolish: config.polish,
         onProgress: (progress) => {
           if (mine === run) set({ kind: 'making', progress: progress * 0.8 });
         },
@@ -387,21 +385,39 @@ async function lay(mine: number, take: Recorded, file: Made): Promise<void> {
   seekTo(span.from);
   if (partsSignature(laidParts()) !== take.laidOn) toast.add({ title: words.EDIT_CHANGED_WHILE_RECORDING });
   if (take.camera && !hasVideo) toast.add({ title: words.CAMERA_VIDEO_NOT_SAVED });
-  if (!muteAgent) {
+  const added = next.items.find((item) => item.asset === file.name && isLaidTake(item));
+  const captionKey = added && videoFlags().clipCaptions ? takeCaptionsKey(added.id) : null;
+  if (!muteAgent && !captionKey) {
     announce(words.VOICEOVER_ADDED);
     return;
   }
-  // It stays until the person plays, edits, or presses Unmute.
+  // The browser recorder has no transcript ticket. Offer the saved take's captions without starting a media request.
   const laidText = recordText(LAID_MODULE);
   const stops: Array<() => void> = [];
-  const close = (): void => {
+  const release = (): void => {
     for (const stop of stops.splice(0)) stop();
+  };
+  const close = (): void => {
+    release();
     toast.close(id);
   };
+  const captions = (): void => {
+    close();
+    if (captionKey) openTakeCaptions(captionKey);
+  };
   const id = toast.add({
-    title: words.voiceoverAddedMuted(agentName()),
+    title: muteAgent ? words.voiceoverAddedMuted(agentName()) : words.VOICEOVER_ADDED,
     timeout: 0,
-    actionProps: {
+    onClose: release,
+    ...(captionKey && muteAgent && {
+      description: createElement('button', {
+        type: 'button',
+        'data-take-add-captions': '',
+        className: 'mt-1 rounded px-2 py-0.5 text-xs font-medium text-accent hover:bg-hover',
+        onClick: captions,
+      }, ADD_CAPTIONS),
+    }),
+    actionProps: !muteAgent ? { children: ADD_CAPTIONS, onClick: captions } : {
       children: words.UNMUTE,
       onClick: () => {
         close();
@@ -415,6 +431,9 @@ async function lay(mine: number, take: Recorded, file: Made): Promise<void> {
     }),
     filmSource.subscribe(() => {
       if (recordText(LAID_MODULE) !== laidText) close();
+    }),
+    useVoiceTake.subscribe(({ phase }) => {
+      if (phase.kind !== 'idle') close();
     }),
   );
 }

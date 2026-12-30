@@ -11,10 +11,10 @@ export interface NarrationPlan {
 
 /**
  * What a line plays, as its decoded take is found: the take's name, or for a cut (a line with `from`) the asset, the
- * second it starts at and its length, so two cuts of one clip are two takes.
+ * second it starts at and its length before any change of speed, so two cuts of one clip are two takes.
  */
-export function takeKey(line: Pick<NarrationLine, 'audio' | 'from' | 'dur'>): string {
-  return line.from === undefined ? line.audio : `${line.audio}@${line.from}+${line.dur}`;
+export function takeKey(line: Pick<NarrationLine, 'audio' | 'from' | 'dur' | 'rate'>): string {
+  return line.from === undefined ? line.audio : `${line.audio}@${line.from}+${line.dur * (line.rate ?? 1)}`;
 }
 
 /** A line's words, cut to the caption limit without splitting a surrogate pair. */
@@ -31,6 +31,7 @@ export function planNarration(
   narration: NarrationData,
   duration: FilmSeconds,
   limits: NarrationLimits = DEFAULT_NARRATION_LIMITS,
+  speed = 1,
 ): NarrationPlan | null {
   const lines: NarrationLine[] = [];
   for (const line of narration.lines.slice(0, limits.maxLines)) {
@@ -44,14 +45,16 @@ export function planNarration(
       audio: typeof line.audio === 'string' ? line.audio.slice(0, MAX_TAKE_NAME) : '',
       text: typeof line.text === 'string' ? clipCaption(line.text) : '',
       ...(from !== undefined ? { from } : {}),
+      ...(typeof line.rate === 'number' && line.rate > 1 ? { rate: Math.min(2, line.rate) } : {}),
     });
   }
   if (lines.length === 0) return null;
   lines.sort((first, second) => first.at - second.at);
   const duck = narration.duck;
+  const loudest = lines.some(({ rate = 1 }) => rate * speed > 1.25) ? limits.duckDb : DUCK_BOUNDS[1];
   return {
     lines,
-    duckDb: typeof duck === 'number' && Number.isFinite(duck) ? Math.max(DUCK_BOUNDS[0], Math.min(DUCK_BOUNDS[1], duck)) : limits.duckDb,
+    duckDb: typeof duck === 'number' && Number.isFinite(duck) ? Math.max(DUCK_BOUNDS[0], Math.min(loudest, duck)) : limits.duckDb,
     captions: narration.captions,
   };
 }

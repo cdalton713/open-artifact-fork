@@ -20,6 +20,7 @@ function narrationData(narration: NarrationReport): NarrationData {
       dur: line.dur,
       text: line.text,
       audio: line.audio,
+      ...(line.rate !== undefined ? { rate: line.rate } : {}),
       ...(line.from !== undefined ? { from: line.from } : {}),
     })),
     ...(narration.duck !== null ? { duck: narration.duck } : {}),

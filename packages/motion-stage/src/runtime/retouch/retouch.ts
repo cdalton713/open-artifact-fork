@@ -1,7 +1,7 @@
 import type { RetouchedRecord } from '@openartifactsai/motion-core';
 import { inOwnColors } from '../snapshot/serialize.ts';
 import { stageParts } from '../stage.ts';
-import { ART, pictured } from '../layers/parts.ts';
+import { ART, isWords, pictured } from '../layers/parts.ts';
 import type { Entry, ReadMemo, Seat, Told, Verdict } from './entry.ts';
 import { boxes, judge, marksOf } from './judge.ts';
 import { partsOf } from './parts.ts';
@@ -10,6 +10,9 @@ import type { LineMemo } from './seat.ts';
 import { markInkBoundaries, LAID, LAPSED, MARK, basis, beaten, entriesOf, home, rulesText, state, takes, toldAt, unmark } from './state.ts';
 import { wakePainted } from '../fx/painted.ts';
 import { bend, outlineKeyOf } from './bend.ts';
+import { peersInLine } from '../layers/turns.ts';
+import { sampleLayers } from './samples.ts';
+import { fitRules, groupOrigins } from './wrap.ts';
 import { drawCopy, keepCopies } from './copies.ts';
 
 /**
@@ -17,9 +20,6 @@ import { drawCopy, keepCopies } from './copies.ts';
  * be drawn this load (a render gave a promise).
  */
 export type DrawMoment = (s: number) => boolean | null;
-
-/** The moments spread evenly over a stretch at which what the film itself changes is looked for. */
-const LOOKS = 10;
 
 /** A verdict rests on the entry's basis and the film, so it is kept for the runner's life (bounded): a drag, or a record put back, is not told anew. */
 let known = new Map<string, Map<number, Told | null | false>>();
@@ -42,7 +42,9 @@ export function setRecord(record: RetouchedRecord | null): void {
     if (was) e.told = was;
   }
   state.sheet ??= document.createElement('style');
-  state.sheet.textContent = rulesText(state.list);
+  state.rules = rulesText(state.list);
+  state.offsets = '';
+  state.sheet.textContent = state.rules;
 }
 
 export const anyRetouch = (): boolean => state.list.length > 0 || state.marked.length > 0;
@@ -112,13 +114,17 @@ export function tell(scene: string, lo: number, hi: number, draw: DrawMoment, fa
     const el = find(stage, e, at, memo);
     if (el && (at.says === undefined || printOf(stage, el, memo) === at.says)) got[n] = judge(stage, el, e, so === 'unmet' ? null : so, false) ?? so;
   };
-  const looks = (some: (n: number) => boolean): void => {
-    for (let i = 0; i < LOOKS && !stop; i++) {
-      const drawn = draw(lo + ((hi - lo) * i) / (LOOKS - 1));
-      stop = drawn === null;
-      memo = {};
-      if (drawn !== false && !stop) inOwnColors(() => due.forEach((e, n) => some(n) && look(e, n)));
-    }
+  const looks = (include: (index: number) => boolean): void => {
+    if (stop) return;
+    const rows = due.map((_, index) => index).filter(include);
+    const shared = (index: number): boolean => !!due[index]?.each && typeof got[index] === 'object';
+    sampleLayers(lo, hi, rows, shared, (time, selected) => {
+      drawAt(draw, time);
+      if (up) inOwnColors(() => {
+        for (const index of selected) look(due[index]!, index);
+      });
+      return !stop;
+    });
   };
   looks(() => true);
   /*
@@ -156,6 +162,12 @@ export function apply(scene: string | null, lo: number): void {
   if (!state.list.length || scene === null || !stage || !state.sheet) return;
   if (state.sheet.parentNode !== stage) stage.appendChild(state.sheet);
   const out = beaten(scene, lo);
+  const shared: Array<{ el: Element; e: Entry; i: number; told: Told }> = [];
+  const offsets = fitRules(lo);
+  if (offsets !== state.offsets) {
+    state.offsets = offsets;
+    state.sheet.textContent = state.rules + offsets;
+  }
   const memo: ReadMemo = {};
   const on = new Map<Element, Entry>();
   const copies: Array<{ e: Entry; i: number; el: Element; laid: string; lapsed: string }> = [];
@@ -166,6 +178,10 @@ export function apply(scene: string | null, lo: number): void {
     if (!told || !el) return;
     if (e.copy) {
       copies.push({ e, i, el, laid: told.laid, lapsed: told.lapsed });
+      return;
+    }
+    if (e.each) {
+      shared.push({ el, e, i, told });
       return;
     }
     // Pulled points count while the film draws the outline as it did.
@@ -182,6 +198,26 @@ export function apply(scene: string | null, lo: number): void {
     if (!w) state.marked.push(el);
     on.set(el, e);
   });
+  // A line's own edit wins, then the edit found on the group member, then the rest of its group.
+  const lay = (entry: (typeof shared)[number], el: Element): void => {
+    const { e, i, told } = entry;
+    if (on.has(el)) return;
+    if (e.pairs.ink?.all) inOwnColors(() => markInkBoundaries(el));
+    on.set(el, e);
+    state.marked.push(el);
+    el.setAttribute(MARK, String(i));
+    el.setAttribute(LAID, (told.laid + ' each').trim());
+    if (told.lapsed) el.setAttribute(LAPSED, told.lapsed);
+  };
+  for (const part of shared) lay(part, part.el);
+  for (const part of shared) {
+    for (const sibling of peersInLine(part.el, part.e.cls)) {
+      if (on.has(sibling) || !isWords(sibling)) continue;
+      const css = getComputedStyle(sibling);
+      if (css.visibility === 'visible' && css.display !== 'none' && parseFloat(css.opacity) > 0) lay(part, sibling);
+    }
+  }
+  groupOrigins(on, lo);
   for (const { el, pulls } of bends) bend(el, pulls);
   for (const { e, i, el, laid, lapsed } of copies) {
     const copy = drawCopy(el, e.id, i, laid, lapsed, e.says);

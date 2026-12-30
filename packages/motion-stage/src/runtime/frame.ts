@@ -7,13 +7,15 @@ import { heldForPull, heldPulled } from './held.ts';
 import { say } from './port.ts';
 import { RenderStuck, afterSample, holdStage, nextTask, releaseStage, renderAt, renderState, rendersSettle, syncClips, takeTurn, unsettledNow } from './render.ts';
 import { scanStage } from './scan.ts';
-import { lookAtDrawnFrame, lookAtSpace } from './look/index.ts';
+import { nearbyCaptionFrame, checkReadingTime, lookAtDrawnFrame, lookAtSpace } from './look/index.ts';
 import { liftableBackdrop, liftedPicture } from './snapshot/lift.ts';
 import { PLAIN_INK, forcedColorsActive, inOwnColors, serializeForRaster, svgForRaster, type SerializeOptions } from './snapshot/serialize.ts';
 import { standsAt } from './retouch/seat.ts';
 import { builtStage } from './stage.ts';
 import { stageSize } from './stage-size.ts';
 import { clipsBehind, warnOnce } from './video-sync.ts';
+import { hasClips, primeClips } from './clip-primer.ts';
+import { hasVideoAsset } from './assets.ts';
 import { canvasLossWatch, makeLossProbe } from './canvas-loss.ts';
 
 type FrameAsk = Extract<HostToStage, { type: 'frame' }>;
@@ -74,7 +76,7 @@ let canvasesLost: ReturnType<typeof canvasLossWatch> | null = null;
 const lostCanvases = (how: FrameAsk['lost']): boolean => {
   canvasesLost ??= canvasLossWatch(makeLossProbe(), () => {
     const parts = builtStage();
-    return !parts.fxWatch.blank() || [...parts.stage.getElementsByTagName('canvas')].some((canvas) => canvas !== parts.fxCanvas);
+    return !parts.fxWatch.blank() || hasClips(parts.stage) || [...parts.stage.getElementsByTagName('canvas')].some((canvas) => canvas !== parts.fxCanvas);
   });
   return canvasesLost(how);
 };
@@ -93,6 +95,14 @@ export function pullFrame(ask: FrameAsk): void {
     try {
       const wait = rendersSettle();
       if (wait) await wait;
+      if (ask.prime) await primeClips(builtStage().stage, hasVideoAsset());
+      let nearby = null;
+      if (ask.check) {
+        checkReadingTime();
+        nearby = nearbyCaptionFrame(ask.t);
+        const sampled = rendersSettle();
+        if (sampled) await sampled;
+      }
       // A scene coming on here comes on over a picture of the scene before, drawn at this frame's own scale.
       if (ask.solo === undefined) await heldForPull(filmAt(ask.t).T, scale, ask);
       /*
@@ -142,7 +152,7 @@ export function pullFrame(ask: FrameAsk): void {
         late = awaited && still.some((entry) => entry.done) && 2 * realNow() - began - passBegan < REDRAW_BUDGET_MS;
         kept = late ? snapshot(ask, scale, drawnAt) : null;
       }
-      if (ask.check) lookAtDrawnFrame(drawnAt, ask.toDraw ?? []);
+      if (ask.check) lookAtDrawnFrame(drawnAt, ask.toDraw ?? [], nearby);
       if (ask.space) lookAtSpace(drawnAt, ask.space === 'end');
       const out = kept ?? snapshot(ask, scale, drawnAt);
       if (lostCanvases(ask.lost)) {

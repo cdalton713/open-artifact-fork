@@ -128,7 +128,9 @@ export function findLayerAgain(was: LayerRow, previous: readonly LayerRow[] | nu
 
 /** The rows the list shows: each whose holders are all open. */
 export function visibleLayers(rows: readonly LayerRow[] | null, open: ReadonlySet<string>): PlacedLayer[] {
-  return layerTree(rows).filter((placed) => placed.ups.every((up) => open.has(up.id)));
+  const visit = (peers: readonly LayerRow[], ups: LayerRow[]): PlacedLayer[] =>
+    byDepth(peers).flatMap((row) => [{ row, ups }, ...(open.has(row.id) ? visit(row.kids, [...ups, row]) : [])]);
+  return visit(rows ?? [], []);
 }
 
 /** The ids of the rows that hold `id`, outermost first. */
@@ -140,8 +142,10 @@ export function holdersOf(rows: readonly LayerRow[] | null, id: string | null): 
 /** The row's siblings: those its holder (or the reading's top) holds. */
 export function siblingsOf(rows: readonly LayerRow[] | null, placed: PlacedLayer): readonly LayerRow[] {
   const holder = placed.ups[placed.ups.length - 1];
-  return holder !== undefined ? holder.kids : (rows ?? []);
+  return byDepth(holder?.kids ?? rows ?? []);
 }
+
+const byDepth = (rows: readonly LayerRow[]): LayerRow[] => [...rows].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
 
 /** Whether a row reserves space for an expand/collapse caret: nested rows always do, top-level rows only when one can expand. */
 export function showsLayerCaretColumn(depth: number, siblings: readonly LayerRow[]): boolean {

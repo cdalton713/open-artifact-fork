@@ -1,5 +1,5 @@
 import { watchFrames } from './flash.ts';
-import { EXPORT_SETTINGS } from '@openartifactsai/motion-core';
+import { EXPORT_SETTINGS, roomyDevice } from '@openartifactsai/motion-core';
 import type { ExportFormat, ExportProblem } from '@openartifactsai/motion-core';
 import { playSeconds } from '@openartifactsai/motion-core';
 import { mixExcerpt, renderFilmAudio, stretchChannels } from '@openartifactsai/motion-audio';
@@ -104,7 +104,7 @@ function asPlayed(film: FilmFacts): FilmFacts {
 
 /** Frames of the file at its own times: second `t` of the file is second `t × speed` of the film. */
 function atFilmSpeed(frame: ExportFrame, speed: number, duration: number): ExportFrame {
-  return speed === 1 ? frame : (t, width, height) => frame(playSeconds(Math.min(duration, t * speed)), width, height);
+  return speed === 1 ? frame : (t, width, height, readAhead) => frame(playSeconds(Math.min(duration, t * speed)), width, height, readAhead);
 }
 
 /** The film's sound played `speed` times as fast, its pitch kept. */
@@ -256,6 +256,7 @@ export function createExportEngine(options: ExportEngineOptions): ExportEngine {
         encodeVideo({
           plan,
           frame,
+          readAhead: EXPORT_SETTINGS.readAhead && roomyDevice() && !source.excerpt && !run.destination ? () => source.canReadAhead?.() ?? true : false,
           inspect,
           ...(run.destination?{destination:run.destination}:{}),
           ...(rendering ?? { audio: null }),

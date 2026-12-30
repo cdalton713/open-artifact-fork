@@ -71,12 +71,9 @@ export function answerInspections(session: Session): () => void {
     const controller = new AbortController();
     active = controller;
     const { signal } = controller;
-    const timeout = ask.controls ? 150000 : 25000;
+    const timeout = ask.controls ? 150_000 : 27_500;
     let late = false;
-    const timer = setTimeout(() => {
-      late = true;
-      controller.abort();
-    }, timeout);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const stillAsked = async () => !stopped && (!signal.aborted || late) && (await db.get(path))?.n === ask.n;
     const errors: string[] = [];
     const report = (text: string): void => {
@@ -89,11 +86,15 @@ export function answerInspections(session: Session): () => void {
     try {
       if (!videoFlags().answerLooks || !assets) return await send('off');
       if (!count.allowed(ask.sheets)) return await send('spent');
-      if (raw.version != null && !isVersionId(raw.version)) throw new Error(uiText('Invalid version.'));
+      if (raw.version != null && !isVersionId(raw.version)) throw new Error(uiText('Invalid variant.'));
       if (raw.ratio != null && (typeof raw.ratio !== 'string' || !shapeOfRatio(raw.ratio))) throw new Error(uiText('Invalid aspect ratio.'));
       for (let i = 0; i < 6 && busy() && !signal.aborted; i++) await new Promise((resolve) => setTimeout(resolve, 1000));
       if (!(await stillAsked())) return;
       if (busy()) return await send('busy');
+      timer = setTimeout(() => {
+        late = true;
+        controller.abort();
+      }, timeout);
       await write({ n: null, state: 'drawing', asked: ask.n, picture: null, errors: [], by: session.peerId, until: Date.now() + timeout });
       const film = await inspectFilm(db, ask);
       const result = await withStage(film, signal, report, (stage) => inspect(stage, ask, report));

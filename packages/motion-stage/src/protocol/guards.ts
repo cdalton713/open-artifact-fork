@@ -1,4 +1,4 @@
-import { isBandTrack, isLaidAsset, isLaidSceneKey, parseLaidItem, type LaidRecord } from '@openartifactsai/motion-core';
+import { RETOUCH_ID_PATTERN, isBandTrack, isLaidAsset, isLaidSceneKey, parseLaidItem, type LaidRecord } from '@openartifactsai/motion-core';
 import { isClipSoundList } from './clip-guards.ts';
 import { isAskedLook, isLayersReport, isRetouchedRecord } from './layer-guards.ts';
 import { STAGE_CONNECT } from './types.ts';
@@ -97,6 +97,7 @@ function isFilm(value: unknown): value is StageFilm {
     isListOf(value['assets'], isAsset) &&
     isNullable(value['faces'], isFaces) &&
     isNullable(value['narration'], isLimits) &&
+    isOptional(value['enhancedEffects'], isBoolean) &&
     isNumber(value['clippedTextWaitMs']) &&
     isMode(value['mode']) &&
     isOptional(value['animPlayer'], isString) &&
@@ -178,6 +179,7 @@ export function isHostToStage(value: unknown): value is HostToStage {
         isNumber(message['t']) &&
         isNumber(message['scale']) &&
         isBoolean(message['smallMedia']) &&
+        isOptional(message['prime'], isBoolean) &&
         isBoolean(message['readFx']) &&
         isBoolean(message['smooth']) &&
         isOptional(message['lift'], isBoolean) &&
@@ -269,6 +271,7 @@ function isMeta(value: unknown): value is StageMeta {
     isNumber(value['filmDuration']) &&
     isListOf(value['chapters'], isChapter) &&
     isOptional(value['captionsOff'], isBoolean) &&
+    (value['captionsMoved'] === undefined || value['captionsMoved'] === true) &&
     (value['narrators'] === undefined || (isFields(value['narrators']) &&
       isOptional(value['narrators']['voice'],isString) && Array.isArray(value['narrators']['voices']) &&
       value['narrators']['voices'].length<=65 && value['narrators']['voices'].every((entry:unknown)=>isFields(entry)&&isString(entry['id'])&&isOptional(entry['sample'],isString)))) &&
@@ -293,6 +296,7 @@ function isScoreEvent(value: unknown): boolean {
     isNumber(value['dur']) &&
     isString(value['kind']) &&
     SCORE_KINDS.includes(value['kind']) &&
+    (value['effectMix'] === undefined || value['effectMix'] === 'accent' || value['effectMix'] === 'studio') &&
     isString(value['patch']) &&
     isNumber(value['midi']) &&
     isNumber(value['vel']) &&
@@ -331,6 +335,7 @@ function isNarration(value: unknown): value is NarrationReport {
       isNumber(line['dur']) &&
       isString(line['text']) &&
       isString(line['audio']) &&
+      (line['rate'] === undefined || isNumber(line['rate'])) &&
       (line['from'] === undefined || isNumber(line['from'])),
     )
   );
@@ -396,6 +401,11 @@ export function isStageToHost(value: unknown): value is StageToHost {
       return true;
     case 'texts':
       return isListOf(message['nodes'], isStageText) && (message['caption'] === undefined || message['caption'] === null || isStageCaption(message['caption']));
+    case 'wrapped': {
+      const boxes = message['boxes'];
+      return Array.isArray(boxes) && boxes.length <= 2000 && boxes.every((box: unknown) =>
+        isFields(box) && isString(box.id) && RETOUCH_ID_PATTERN.test(box.id) && isFilmRect(box));
+    }
     case 'layers':
       return isLayersReport(message['report']);
     case 'looked':

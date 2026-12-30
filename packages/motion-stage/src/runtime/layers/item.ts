@@ -1,4 +1,5 @@
 import type { LayerDrawn, LayerKind, LayerLook, LayerMotion } from '../../protocol.ts';
+import type { Stack } from './stacking.ts';
 import { RealMessageChannel } from '../determinism.ts';
 import type { StageRect } from '../kit/geometry.ts';
 import { wordsIn } from './words-in.ts';
@@ -19,6 +20,7 @@ export interface Vary {
   /** The film itself moves or turns it, by its translate or rotate. */
   move: boolean;
   turn: boolean;
+  wide: boolean;
   hidden: boolean;
   svgfill: boolean;
   svgstroke: boolean;
@@ -35,6 +37,9 @@ export interface Vary {
 /** One thing as the reading finds it, look after look. */
 export interface Item {
   key: string;
+  stack?: Stack;
+  rank?: number;
+  hiddenTogether?: boolean;
   path: number[];
   up: Item | null;
   el: Element;
@@ -120,7 +125,7 @@ export function newItem(el: Element, key: string, path: number[], up: Item | nul
     hues: null,
     stood: null,
     leans: false,
-    vary: { fill: false, ink: false, radius: false, size: false, move: false, turn: false, hidden: false, svgfill: false, svgstroke: false, drawn: false, within: false, points: false, tags: {} },
+    vary: { fill: false, ink: false, radius: false, size: false, move: false, turn: false, wide: false, hidden: false, svgfill: false, svgstroke: false, drawn: false, within: false, points: false, tags: {} },
     cand: false,
     full: 0,
     shown: 0,
@@ -152,6 +157,7 @@ export function newItem(el: Element, key: string, path: number[], up: Item | nul
 /** One row as the reading describes it, before it is told to the page. */
 export interface Layer {
   id: string;
+  turns?: Item[];
   kind: LayerKind;
   round: boolean;
   drawn: LayerDrawn;
@@ -183,13 +189,7 @@ export interface Layer {
   now: LayerLook | null;
 }
 
-export function union(a: StageRect | null, b: StageRect | null): StageRect | null {
-  if (!a) return b;
-  if (!b) return a;
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
-}
+export { union } from '../kit/geometry.ts';
 
 export const opacityOf = (cs: CSSStyleDeclaration): number => {
   const o = parseFloat(cs.opacity);

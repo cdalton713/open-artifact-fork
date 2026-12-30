@@ -12,9 +12,9 @@ export interface OfflineFilmHandle {
   pause(): void;
 }
 
-function fail(why: string): void {
+function fail(message: string): void {
   const note = document.createElement('p');
-  note.textContent = 'This film cannot play: ' + why + '.';
+  note.textContent = message;
   note.style.cssText = 'font:14px/1.4 system-ui,sans-serif;margin:24px;color:#b00020';
   document.body.appendChild(note);
 }
@@ -23,20 +23,29 @@ function start(): void {
   const dataText = document.getElementById(OFFLINE_DATA_ID)?.textContent ?? null;
   const runtime = document.getElementById(OFFLINE_RUNTIME_ID)?.textContent ?? null;
   if (dataText === null || runtime === null) {
-    fail('the page has no film');
+    fail('The video could not start.');
     return;
   }
   const film = readOfflineData(dataText);
   if (typeof film === 'string') {
-    fail(film);
+    fail('This video cannot play: ' + film + '.');
     return;
   }
   const container = document.getElementById('film') ?? document.body;
-  const player = mountPlayer({ container, film: { ...film, mode: 'final' }, runtime, audio: injectedAudio() });
+  const button = document.createElement('button');
+  const player = mountPlayer({
+    container,
+    film: { ...film, mode: 'final' },
+    runtime,
+    audio: injectedAudio(),
+    onStopped: (message) => {
+      button.disabled = true;
+      fail(message);
+    },
+  });
   const handle: OfflineFilmHandle = { data: film, ready: player.ready, seek: player.seek, play: player.play, pause: player.pause };
   Reflect.set(window, 'film', handle);
   // The frame keeps clicks on the picture to itself, so play has a button of its own beside it.
-  const button = document.createElement('button');
   button.type = 'button';
   button.style.cssText =
     'position:fixed;left:16px;bottom:16px;z-index:1;font:600 14px/1 system-ui,sans-serif;padding:10px 16px;border:0;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;cursor:pointer';

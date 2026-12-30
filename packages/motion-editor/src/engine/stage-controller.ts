@@ -13,9 +13,10 @@ import { ECHO_DOCUMENT, STAGE_PERMISSIONS, STAGE_PROTOCOL_VERSION, openStagePort
 import type { PlaySeconds, RetouchedRecord } from '@openartifactsai/motion-core';
 import type { ErrorPhase, HostToStage, LayerSolo, RenderMode, StageFilm, StageOrigin, StagePort, StageToHost, TypingAsk } from '@openartifactsai/motion-stage';
 import { mediaForSandbox } from './sandbox-media.ts';
+import { fileAtUrl } from '../footage/files.ts';
 import { videoFlags } from '../host/flags.ts';
 import { StageFrameError, StageGoneError } from './frame-errors.ts';
-import { STAGE_PULSE, StagePulse, type EchoFrame } from './stage-pulse.ts';
+import { STAGE_PULSE, STAGE_REMAKES, StagePulse, type EchoFrame } from './stage-pulse.ts';
 import { ANOTHER_FILM_LOADED, LOAD_TOO_SLOW, NO_FILM_ON_STAGE, STAGE_GONE, STAGE_NAVIGATED, STAGE_VERSION_MISMATCH, frameTimedOut } from './words.ts';
 
 export type ReadyMessage = Extract<StageToHost, { type: 'ready' }>;
@@ -27,6 +28,8 @@ export const STAGE_FRAME_TIMEOUT_MS = 15_000;
 export interface StageEvents {
   /** A film is on show (the frame that was loading replaced the one before). */
   ready(message: ReadyMessage): void;
+  /** Pause the transport while a discarded media binding is being replaced. */
+  restoring(): void;
   presented(seq: number, t: PlaySeconds, ok: boolean): void;
   error(phase: ErrorPhase, message: string, stack: string): void;
   console(level: 'log' | 'info' | 'warn' | 'error', text: string): void;
@@ -42,7 +45,7 @@ type FramePull = {
   reject(error: Error): void;
   /** Gives the pull up as not answered in time. */
   late(): void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | undefined;
   /** What was asked, to ask a stage made again. */
   ask: FrameAsk;
 };
@@ -55,11 +58,41 @@ export type LoadFailure = (phase: ErrorPhase, message: string, stack: string) =>
 
 interface StageInstance {
   fetching?: AbortController;
+  mediaGuard?: MessageChannel;
+  meta?: ReadyMessage['meta'];
+  prepared?: StageFilm;
   frame: HTMLIFrameElement;
   port: StagePort | null;
   timer: ReturnType<typeof setTimeout> | undefined;
   film: StageFilm;
   failed: LoadFailure | undefined;
+}
+
+const MEDIA_RETRY_WINDOW = 60_000;
+
+/** Keep server streams intact. Each new frame makes a fresh URL for files picked from disk. */
+function pageMedia(film: StageFilm): StageFilm {
+  if (!film.assets.some((asset) => asset.url?.startsWith('blob:'))) return film;
+  const assets = film.assets.map((asset) => {
+    if (!asset.url?.startsWith('blob:')) return asset;
+    const { url, ...info } = asset;
+    const file = fileAtUrl(url);
+    return file ? { ...info, media: file } : asset;
+  });
+  return { ...film, assets };
+}
+
+function bindingOf(stage: StageInstance, mode: RenderMode): string {
+  const film = stage.prepared ?? stage.film;
+  const meta = stage.meta;
+  return JSON.stringify({
+    frame: [meta?.width, meta?.height, meta?.fps, meta?.duration, meta?.filmDuration],
+    failed: meta?.scenes?.filter(({ state }) => state === 'failed').map(({ id }) => id),
+    slots: film.faces?.slots,
+    picks: film.faces?.picks,
+    mode,
+    assets: film.assets.map(({ name, media, url }) => [name, !!media, url !== undefined]),
+  });
 }
 
 export interface StageControllerOptions {
@@ -102,6 +135,10 @@ export class StageController {
   readonly #pulse: StagePulse | null;
   /** The stage on show is being made again: the frames asked of it are asked again of the new one. */
   #remaking = false;
+  #binding: string | null = null;
+  #mediaRetries = 0;
+  #lastRecovery = 0;
+  readonly #edits = new Map<HostToStage['type'], HostToStage>();
   /** A file export's frame lost its canvases where the stage may not be made again: later ones ask whether they are lost now. */
   #lostCanvases = false;
   #lossTimer: ReturnType<typeof setTimeout> | undefined;
@@ -135,7 +172,7 @@ export class StageController {
 
   /** A film is on show and can be sent renders. */
   get live(): boolean {
-    return this.#current?.port != null;
+    return this.#current?.port != null && this.#binding === null;
   }
 
   /** The frames live in `container`; moving a frame reloads it, so a new container loads the film again. */
@@ -175,7 +212,15 @@ export class StageController {
    * load first (see {@link LoadFailure}).
    */
   load(film: StageFilm, failed?: LoadFailure): void {
+    if (this.#binding !== null) this.#rejectPulls(new StageGoneError(STAGE_GONE));
+    this.#binding = null;
+    this.#mediaRetries = 0;
     this.#remaking = false;
+    this.#edits.clear();
+    this.#start(film, failed);
+  }
+
+  #start(film: StageFilm, failed?: LoadFailure): void {
     this.#film = film;
     this.#failed = failed;
     const container = this.#container;
@@ -201,17 +246,37 @@ export class StageController {
       if (this.#pending !== instance) return;
       instance.port = openStagePort(frame, (message) => this.#hear(instance, message), undefined, this.#origin);
       this.#arm(instance);
-      if (this.#origin === 'same') instance.port?.send({ type: 'load', film });
+      const sendFilm = (prepared: StageFilm): void => {
+        if (this.#pending !== instance) return;
+        instance.prepared = prepared;
+        if (prepared.assets.some((asset) => asset.media)) {
+          // Browsers can clear message handlers and blob bindings together while a page is inactive.
+          instance.mediaGuard = new MessageChannel();
+          instance.mediaGuard.port1.onmessage = () => {};
+        }
+        instance.port?.send({ type: 'load', film: prepared });
+      };
+      if (this.#origin === 'same') sendFilm(pageMedia(film));
       else {
         instance.fetching = new AbortController();
-        void mediaForSandbox(film, instance.fetching.signal).then((detached) => {
-          if (this.#pending === instance) instance.port?.send({type:'load',film:detached});
-        }, () => {
+        void mediaForSandbox(film, instance.fetching.signal).then(sendFilm, () => {
           if (this.#pending === instance) this.#loadFailed(instance, uiText('Cannot prepare media for this stage.'), '');
         });
       }
     });
     container.appendChild(frame);
+  }
+
+  /** Load a separate port with the same film and editing overlays. Future edits stay on this controller. */
+  fork(container: HTMLElement, events: Partial<StageEvents>): StageController | null {
+    if (!this.live || !this.#current || this.#pending || this.#typing) return null;
+    const copy = new StageController({ runtime: this.#runtime, title: this.#title, origin: this.#origin, events });
+    copy.attach(container);
+    copy.retouch(this.#retouched);
+    copy.titles(this.#titles);
+    if (this.#tuning !== undefined) copy.tune(this.#tuning);
+    copy.load(this.#current.film);
+    return copy;
   }
 
   /** Loads the film on show again in a new frame (after the stage navigated away, or by request). */
@@ -220,7 +285,11 @@ export class StageController {
   }
 
   send(message: HostToStage): void {
-    this.#current?.port?.send(message);
+    switch (message.type) {
+      case 'laid': case 'captions': case 'watch': case 'retouch': case 'titles': case 'tune': case 'mode':
+        this.#edits.set(message.type, message);
+    }
+    if (this.#binding === null) this.#current?.port?.send(message);
   }
 
   /**
@@ -285,6 +354,8 @@ export class StageController {
     solo?: LayerSolo;
     /** A frame of a file export: one whose canvases were lost makes the stage again when it may. */
     forFile?: boolean;
+    /** A prefetched frame starts its timeout only at the head of the queue. */
+    readAhead?: boolean;
     captions?: boolean;
     check?: boolean;
     toDraw?: PlaySeconds[];
@@ -302,6 +373,7 @@ export class StageController {
       t: request.t,
       scale: request.scale,
       smallMedia: request.smallMedia ?? true,
+      ...(request.smallMedia === false && videoFlags().waitForClips ? { prime: true } : {}),
       readFx: request.readFx ?? false,
       smooth: request.smooth ?? false,
       ...(request.check ? {check:true} : {}),
@@ -324,15 +396,15 @@ export class StageController {
         const checking = pulse.checking;
         pull.timer = setTimeout(giveUp, Math.max(request.moreMs ?? 0, STAGE_PULSE.answerMs + 2 * STAGE_PULSE.confirmMs));
         void pulse.askAlive().then((how) => {
-          if (this.#pulls.get(seq) !== pull) return;
+          if (this.#pulls.get(seq) !== pull || this.#remaking) return;
           clearTimeout(pull.timer);
           const busy = how === 'alive' && request.moreMs !== undefined && (checking || Date.now() - askedAt > STAGE_PULSE.answerMs);
           pull.timer = setTimeout(giveUp, busy ? STAGE_FRAME_TIMEOUT_MS : 0);
         });
       };
-      const timer = setTimeout(late, STAGE_FRAME_TIMEOUT_MS);
+      const timer = this.#remaking || (request.readAhead && this.#pulls.size > 0) ? undefined : setTimeout(late, STAGE_FRAME_TIMEOUT_MS);
       this.#pulls.set(seq, { resolve, reject, late, timer, ask });
-      port.send(ask);
+      if (!this.#remaking) port.send(ask);
     });
   }
 
@@ -355,7 +427,9 @@ export class StageController {
 
   /** A pending film failed to load: tried again as its caller says, else shown as the error. */
   #loadFailed(instance: StageInstance, message: string, stack: string): void {
+    if (this.#remaking) this.#rejectPulls(new StageGoneError(STAGE_GONE));
     this.#remaking = false;
+    this.#binding = null;
     if (instance.failed?.('load', message, stack) === true) {
       if (this.#pending === instance) this.#discard(instance);
       return;
@@ -374,7 +448,10 @@ export class StageController {
 
   #hear(instance: StageInstance, message: StageToHost): void {
     const isPending = this.#pending === instance;
-    if (!isPending && this.#current !== instance) return;
+    if (!isPending && (this.#current !== instance || this.#remaking || this.#recoverMedia(instance, message))) {
+      if (message.type === 'frame') message.under?.close();
+      return;
+    }
     if (!isPending) this.#pulse?.heard();
     switch (message.type) {
       case 'pong':
@@ -388,12 +465,23 @@ export class StageController {
         if (isPending) this.#arm(instance);
         return;
       case 'ready':
+        instance.meta = message.meta;
         if (isPending) {
+          const retry = this.#remaking;
+          const same = this.#binding === null || this.#binding === bindingOf(instance, this.#film?.mode ?? instance.film.mode);
           this.#promote(instance);
-          if (this.#retouched !== null) instance.port?.send({ type: 'retouch', record: this.#retouched });
-          if (this.#tuning !== undefined) instance.port?.send({ type: 'tune', text: this.#tuning });
-          if (this.#titles !== null) instance.port?.send({ type: 'titles', text: this.#titles });
-          if (this.#typing !== null) instance.port?.send({ type: 'typing', ask: this.#typing });
+          const edits = new Map<HostToStage['type'], HostToStage>();
+          if (this.#retouched !== null) edits.set('retouch', { type: 'retouch', record: this.#retouched });
+          if (this.#tuning !== undefined) edits.set('tune', { type: 'tune', text: this.#tuning });
+          if (this.#titles !== null) edits.set('titles', { type: 'titles', text: this.#titles });
+          if (this.#typing !== null) edits.set('typing', { type: 'typing', ask: this.#typing });
+          // The last change can be a preview over the document's saved value.
+          if (retry) for (const [type, edit] of this.#edits) edits.set(type, edit);
+          for (const edit of edits.values()) instance.port?.send(edit);
+          if (retry) {
+            if (same) this.#askAgain(instance);
+            else this.#rejectPulls(new StageGoneError(STAGE_GONE));
+          }
         }
         this.#events.ready?.(message);
         return;
@@ -447,6 +535,7 @@ export class StageController {
       case 'looked':
       case 'clip-sound':
       case 'titles':
+      case 'wrapped':
       case 'typed':
         this.#events.other?.(message);
         return;
@@ -463,7 +552,9 @@ export class StageController {
     this.#pulls.delete(seq);
     clearTimeout(pull.timer);
     // The stage draws its pulls in turn: one asked behind this one has its whole time from now.
+    const first = this.#pulls.values().next().value;
     for (const waiting of this.#pulls.values()) {
+      if (waiting.timer === undefined && waiting !== first) continue;
       clearTimeout(waiting.timer);
       waiting.timer = setTimeout(waiting.late, STAGE_FRAME_TIMEOUT_MS);
     }
@@ -474,9 +565,10 @@ export class StageController {
   #promote(instance: StageInstance): void {
     if (instance.timer !== undefined) clearTimeout(instance.timer);
     instance.timer = undefined;
-    if (this.#remaking) this.#askAgain(instance);
-    else this.#rejectPulls(new StageFrameError(ANOTHER_FILM_LOADED, { hold: true, env: true }));
+    if (this.#remaking && !instance.meta) this.#rejectPulls(new StageGoneError(STAGE_GONE));
+    else if (!this.#remaking) this.#rejectPulls(new StageFrameError(ANOTHER_FILM_LOADED, { hold: true, env: true }));
     this.#remaking = false;
+    this.#binding = null;
     this.#discard(this.#current);
     this.#current = instance;
     this.#pending = null;
@@ -485,19 +577,35 @@ export class StageController {
     this.#pulse?.start();
   }
 
+  #recoverMedia(instance: StageInstance, message: StageToHost): boolean {
+    if (this.#pending || this.#film === null || instance.mediaGuard?.port1.onmessage !== null) return false;
+    if (!['presented', 'frame', 'frame-error', 'pong'].includes(message.type)) return false;
+    if (Date.now() - this.#lastRecovery > MEDIA_RETRY_WINDOW) this.#mediaRetries = 0;
+    if (this.#mediaRetries >= STAGE_REMAKES) return false;
+    this.#lastRecovery = Date.now();
+    this.#mediaRetries++;
+    this.#binding = bindingOf(instance, this.#film.mode);
+    this.#events.restoring?.();
+    this.#remake();
+    return true;
+  }
+
   /** Loads the film on show again in a new frame, keeping the frames asked of the old one to ask of it. */
   #remake(): void {
     clearTimeout(this.#lossTimer);
     this.#lossTimer = undefined;
-    this.reload();
-    this.#remaking = this.#pending !== null;
+    if (!this.#container || !this.#film) return;
+    this.#remaking = true;
+    for (const pull of this.#pulls.values()) clearTimeout(pull.timer);
+    this.#start(this.#film, this.#failed);
   }
 
   /** Asks the frames still waiting again, of a stage made again; each has its whole time from now. */
   #askAgain(instance: StageInstance): void {
+    const head = this.#pulls.values().next().value;
     for (const pull of this.#pulls.values()) {
       clearTimeout(pull.timer);
-      pull.timer = setTimeout(pull.late, STAGE_FRAME_TIMEOUT_MS);
+      if (head === pull || pull.timer !== undefined) pull.timer = setTimeout(pull.late, STAGE_FRAME_TIMEOUT_MS);
       instance.port?.send(pull.ask);
     }
   }
@@ -534,6 +642,8 @@ export class StageController {
     if (instance === null) return;
     if (instance.timer !== undefined) clearTimeout(instance.timer);
     instance.port?.close();
+    instance.mediaGuard?.port1.close();
+    instance.mediaGuard?.port2.close();
     instance.fetching?.abort();
     instance.frame.remove();
     if (this.#pending === instance) this.#pending = null;
@@ -545,6 +655,8 @@ export class StageController {
     clearTimeout(this.#lossTimer);
     this.#lossTimer = undefined;
     this.#remaking = false;
+    this.#binding = null;
+    this.#edits.clear();
     this.#rejectPulls(new StageGoneError(STAGE_GONE));
     this.#discard(this.#pending);
     this.#discard(this.#current);

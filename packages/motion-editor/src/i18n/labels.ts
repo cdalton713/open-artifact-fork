@@ -1,3 +1,4 @@
+import { setUiLanguage } from '@openartifactsai/ui/language';
 import { setKitLanguage } from '@openartifactsai/editor-kit/language';
 import { packages, type PageLanguage } from './packs.ts';
 
@@ -45,6 +46,11 @@ async function loadMessages(): Promise<Messages> {
 }
 
 const labels = await loadMessages();
+if (language !== 'en') {
+  const oneBased = (text: string): string => text.replace(/\{(\d+)\}/g, (_, index) => `{${Number(index) + 1}}`);
+  const messages = Object.fromEntries(Object.entries(labels).map(([key, label]) => [oneBased(key), oneBased(label)]));
+  setUiLanguage({ lang: language, messages });
+}
 
 type Field = string | number | boolean;
 

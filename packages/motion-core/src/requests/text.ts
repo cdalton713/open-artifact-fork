@@ -14,8 +14,8 @@ const ENDED_TEXT_MIN_WORDS = 40;
 
 function endedTextBody(entries: readonly EndedRetype[], max: number, late: boolean, id: string): string {
   return [
-    `${late ? 'Text typed by hand in the animation no longer shows.' : 'Text typed by hand in the animation stopped showing after your last change.'} For each entry in the block below, find the text in the animation that reads as its "says now", replace its "old words" there with its "typed by hand" words, and keep the rest of that text.`,
-    `If no text in the animation reads as an entry's "says now", change nothing and ask me which text I mean.`,
+    `${late ? 'Text typed by hand in the video no longer shows.' : 'Text typed by hand in the video stopped showing after your last change.'} For each entry in the block below, find the text in the video that reads as its "says now", replace its "old words" there with its "typed by hand" words, and keep the rest of that text.`,
+    `If no text in the video reads as an entry's "says now", change nothing and ask me which text I mean.`,
     wrapUntrusted(
       'retyped text',
       entries

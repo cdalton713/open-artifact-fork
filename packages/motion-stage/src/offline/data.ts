@@ -17,6 +17,8 @@ export interface OfflineFilm extends Omit<StageFilm, 'assets'> {
 }
 export interface OfflineData {
   version: 1;
+  /** Which export fixes this page includes. Older pages may omit this. */
+  edition?: number;
   film: OfflineFilm;
 }
 
@@ -50,7 +52,7 @@ export function offlineDataText(film: StageFilm): string {
     const { bytes, ...rest } = asset;
     return bytes ? { ...rest, base64: toBase64(bytes) } : rest;
   });
-  const data: OfflineData = { version: 1, film: { ...film, assets } };
+  const data: OfflineData = { version: 1, edition: 7, film: { ...film, assets } };
   return JSON.stringify(data).replace(/<\//g, '<\\/').replace(/<!-{2}/g, '<\\u0021--');
 }
 

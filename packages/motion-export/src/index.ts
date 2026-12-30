@@ -32,10 +32,11 @@ export {
   resolveVideoSettings,
 } from './plan.ts';
 export type { GifPlan, GifPreset, GifPresetName, VideoFramePlan, VideoHeight, VideoQuality, VideoSettings } from './plan.ts';
-export { VideoPartError } from './clip/problem.ts';
+export { VideoPartError, VideoWorkerError } from './clip/problem.ts';
 export type { VideoFileFacts, VideoPart, VideoPartProblem } from './clip/problem.ts';
-export { convertVideoPart, readVideoFile } from './clip/in-worker.ts';
+export { convertVideoPart, readVideoFile, workerFactory } from './clip/in-worker.ts';
 export { localAudio } from './clip/local-audio.ts';
+export { alignClipAudio } from './clip/sound-clock.ts';
 export { opusSoundAsWebm } from './clip/opus-sound.ts';
 export { silenceVideoSpans, silentFrames } from './clip/silence.ts';
 export type { ReadVideoOptions, StartVideoWorker, VideoPartOptions } from './clip/in-worker.ts';

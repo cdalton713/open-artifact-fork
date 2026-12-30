@@ -3,6 +3,10 @@
  * something), Add shape in the editing tools or on the toolbar, and what the stage says of the clips' sound.
  */
 
+import { registerSceneMenuItem } from '../timeline/scene-menu.ts';
+import { useWorking, editingShown } from '../stores/working.ts';
+import { hasSoundRows, soundOnTimeline } from './scene-sound.ts';
+import { SceneAudioMenu } from './SceneAudioMenu.tsx';
 import { videoFlags } from '../host/flags.ts';
 import { createElement } from 'react';
 import { laidItemsOffTimeline, laidSpan, type LaidItem, type LaidShape } from '@openartifactsai/motion-core';
@@ -39,11 +43,13 @@ const SHAPE_TOOLBAR_ORDER = 91;
  * the clips' sound change.
  */
 function laneWhile(lane: Omit<TimelineLane, 'height'>, height: () => number): () => void {
-  if (!videoFlags().timelineRows) return () => {};
+  const flags = videoFlags();
+  const audio = lane.id === 'laid-sound' || lane.id === 'laid-clip-sound';
+  if (!flags.timelineRows && !(audio && flags.detachRows)) return () => {};
   let unregister: (() => void) | null = null;
   let shown = 0;
   const follow = (): void => {
-    const want = height();
+    const want = !audio || hasSoundRows(flags, editingShown(useWorking.getState())) ? height() : 0;
     if (want === shown) return;
     // Set first: registering changes the seams, which calls this again.
     shown = want;
@@ -51,7 +57,7 @@ function laneWhile(lane: Omit<TimelineLane, 'height'>, height: () => number): ()
     unregister = want > 0 ? registerTimelineLane({ ...lane, height: want }) : null;
   };
   follow();
-  const stops = [useLaidUi.subscribe(follow), useFilm.subscribe(follow), useClipSound.subscribe(follow), useTimelineSeams.subscribe(follow), filmSource.subscribe(follow), useStripForm.subscribe(follow)];
+  const stops = [useWorking.subscribe(follow), useLaidUi.subscribe(follow), useFilm.subscribe(follow), useClipSound.subscribe(follow), useTimelineSeams.subscribe(follow), filmSource.subscribe(follow), useStripForm.subscribe(follow)];
   return () => {
     for (const stop of stops) stop();
     unregister?.();
@@ -93,6 +99,7 @@ export function installLaid(): () => void {
     watchLaidEnd(),
     watchLaidScenes(),
     watchClipSound(),
+    registerSceneMenuItem({ id: 'scene-audio', order: 47, writes: true, render: (context) => createElement(SceneAudioMenu, context) }),
     registerStageOverlay({ id: 'laid', order: BOXES_OVERLAY_ORDER, render: (context) => createElement(LaidBoxes, { context }) }),
     registerStageOverlay({ id: 'laid-card', order: BOXES_OVERLAY_ORDER, render: () => createElement(LaidCardHost) }),
     ...(videoFlags().timelineRows ? [shareRows()] : []),
@@ -100,7 +107,7 @@ export function installLaid(): () => void {
     laneWhile({ id: 'laid-lost', order: LANE_ORDER.lost, render: () => createElement(LostRows) }, lostHeight),
     laneWhile(
       { id: 'laid-sound', order: LANE_ORDER.sound, render: (context) => createElement(SoundRow, { context }) },
-      () => tracksHeight((item) => item.kind === 'sound', SOUND_TRACK_HEIGHT),
+      () => tracksHeight((item) => soundOnTimeline(item, videoFlags().timelineRows), SOUND_TRACK_HEIGHT),
     ),
     laneWhile(
       { id: 'laid-clip-sound', order: LANE_ORDER.clipSound, render: (context) => createElement(ClipSoundRow, { context }) },
@@ -126,6 +133,6 @@ export function installLaid(): () => void {
     for (const stop of stops.reverse()) stop();
     previewLaid(null);
     selectLaid(null);
-    useClipSound.setState({ own: [] });
+    useClipSound.setState(useClipSound.getInitialState(), true);
   };
 }

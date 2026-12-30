@@ -412,3 +412,15 @@ describe('muting a scene’s clip sound in place', () => {
     assert.equal(withoutLaidMute(record, 's1', 'clip.mp4'), record);
   });
 });
+
+describe('shape ratio settings', () => {
+  it('stores explicit choices only on shapes, ignoring malformed hints', () => {
+    const circle = { id: 'mark', kind: 'shape', shape: 'oval', ink: '#ffa500', scene: 'intro', at: 0, dur: 2 };
+    for (const keepRatio of [true, false]) {
+      const record = parseLaidRecord({ v: 1, items: [{ ...circle, keepRatio }, photo('b', { keepRatio })] });
+      assert.deepEqual(record.items, [{ ...circle, keepRatio }, photo('b')]);
+      assert.deepEqual(parseLaidRecord(serializeLaidRecord(record)).items, record.items);
+    }
+    assert.deepEqual(parseLaidRecord({ v: 1, items: [{ ...circle, keepRatio: 'yes' }] }).items, [circle]);
+  });
+});

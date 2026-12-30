@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { recordingSceneModule, readRecordingModule, setRecordingFaceShape, withTakeSaid, type RecordingTake } from '../src/video-clips/recording.ts';
 import {
   HAND_TITLES_MODULE,
   LAID_MODULE,
@@ -44,6 +45,87 @@ const module = (modules: readonly FilmModule[], name: string): FilmModule => {
   assert.ok(found !== undefined, name);
   return found;
 };
+
+const take: RecordingTake = {
+  id: 'rec-cam123', shows: 'screen', from: 0, voice: 'rec-cam123-1.mp4', face: null,
+  parts: [['rec-cam123-1.mp4', 0, 3]],
+};
+const speech = [
+  { at: 0, dur: 0.35, text: 'Early' },
+  { at: 0.8, dur: 0.35, text: 'Boundary' },
+  { at: 1.3, dur: 0.3, text: 'Middle' },
+  { at: 2, dur: 0.4, text: 'Late' },
+  { at: 2.7, dur: 0.3, text: 'End' },
+];
+const middle = { key: 'cut', piece: { of: 'desk', from: 0.75, was: 3 }, trimFrom: 0.25, filmDur: 1, playDur: 0.5 };
+
+test('copied and retimed recordings keep the scene prefix and the words and titles that overlap the original time', () => {
+  const prefix = 'kit.from("", "rec-cam123");\n';
+  const scene = sceneCode('desk', prefix + recordingSceneModule({ ...take, said: speech }));
+  const labels = [
+    { ...title('before', 'desk'), from: 0, to: 0.6 },
+    { ...title('crossing', 'desk'), from: 0.8, to: 1.2 },
+    { ...title('after', 'desk'), from: 2, to: 2.8 },
+    { ...title('off', 'desk'), from: 1, to: 2, hidden: true as const },
+  ];
+  const film = { script: '', assets: [], modules: [scenes([{ id: 'desk', dur: 3 }]), scene, json(HAND_TITLES_MODULE, serializeHandTitles(labels))] };
+  const output = filmForExport(film, [], [middle]);
+  const copied = module(output.modules, scene.name).text;
+  assert.ok(copied.startsWith(prefix));
+  assert.deepEqual(readRecordingModule(copied.slice(prefix.length))?.said, speech.slice(1, 3));
+  assert.deepEqual(parseHandTitles(module(output.modules, HAND_TITLES_MODULE).text).map((label) => label.id), ['crossing']);
+  assert.equal(scene.text, prefix + recordingSceneModule({ ...take, said: speech }));
+});
+
+test('a mirrored camera stays mirrored through a caption edit and a shape change', () => {
+  const face = { src: 'rec-cam123-face.mp4', x: 0.7, y: 0.2, w: 0.25 };
+  const mirrored = recordingSceneModule({ ...take, face }).replace('a circle', 'a mirrored circle').replace('object-fit:cover;', 'object-fit:cover;transform:scaleX(-1);');
+  const name = sceneModuleName(take.id);
+  const changed = withTakeSaid(new Map([[name, mirrored]]), take.id, speech, sceneModuleName)?.get(name);
+  assert.ok(changed);
+  const square = setRecordingFaceShape(changed, 'square');
+  assert.ok(square);
+  const read = readRecordingModule(square);
+  assert.deepEqual(read?.said, speech);
+  assert.equal(read?.faceShape, 'square');
+  assert.match(square, /scaleX\(-1\)/);
+  assert.equal(setRecordingFaceShape(square, 'circle'), changed);
+});
+
+test('a removed camera leaves the export unless there is a custom voice reference', () => {
+  const camera = 'rec-cam123-face.mp4';
+  const script = recordingSceneModule({ ...take, voice: camera });
+  const items: LaidItem[] = [{ id: 'audio', kind: 'sound', asset: camera, scene: take.id, at: 0, dur: 3 }];
+  const exportCode = (code: string) => filmForExport({
+    modules: [sceneCode(take.id, code), json(LAID_MODULE, serializeLaidRecord({ items, mutes: [] }))],
+    assets: [mp4(camera), mp4('rec-cam123-1.mp4')], script: '',
+  }, [], [{ key: take.id, filmDur: 3 }]);
+  const clean = exportCode(script);
+  assert.ok(!clean.modules.some((m) => m.text.includes(camera)));
+  assert.deepEqual(clean.assets.map((asset) => asset.name), ['rec-cam123-1.mp4']);
+  assert.equal(readRecordingModule(clean.modules.find((entry) => entry.name === sceneModuleName(take.id))!.text)?.voice, 'rec-cam123-1');
+  assert.equal(exportCode(script + 'track(TAKE.voice);').assets.length, 2);
+  const annotated = exportCode(script + 'kit.stage.dataset.label = "Desk";');
+  assert.deepEqual(annotated.assets.map((asset) => asset.name), ['rec-cam123-1.mp4']);
+  assert.ok(annotated.modules.some((entry) => entry.text.endsWith('kit.stage.dataset.label = "Desk";')));
+  const withFace = recordingSceneModule({ ...take, voice: camera, face: { src: camera, x: 0.8, y: 0.2, w: 0.25 } });
+  assert.equal(exportCode(withFace).assets.length, 2);
+});
+
+test('a source export checks both score keys and laid file intervals', () => {
+  const items = [laid('shown', 'desk', { at: 1, from: 1, kind: 'video', asset: 'shot.mp4', said: speech, lang: 'en' }), laid('dropped', 'desk', { at: 0 })];
+  const film = {
+    modules: [json(LAID_MODULE, serializeLaidRecord({ items, mutes: [{ scene: 'desk', asset: 'shot.mp4' }] }))],
+    assets: [mp4('shot.mp4'), mp4('hit.sound.mp4'), mp4('unused.sound.mp4')],
+    script: 'S.fx("@hit");',
+  };
+  const exported = filmForExport(film, [], [middle]);
+  const record = parseLaidRecord(module(exported.modules, LAID_MODULE).text);
+  assert.deepEqual(record.items.map((item) => item.id), ['shown']);
+  assert.deepEqual(record.items[0]?.said, speech.slice(1, 3));
+  assert.equal(record.mutes.length, 1);
+  assert.deepEqual(exported.assets.map((asset) => asset.name), ['shot.mp4', 'hit.sound.mp4']);
+});
 
 test('a scene added by hand and hidden is exported as an empty scene with no name, and what was on it goes', () => {
   const film = {

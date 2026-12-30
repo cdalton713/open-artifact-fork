@@ -1,3 +1,4 @@
+import { sliderText, useSpokenTips } from '../timeline/slider-words.ts';
 import type { KeyboardEvent, PointerEvent, ReactElement } from 'react';
 import { create } from 'zustand';
 import { cn } from '@openartifactsai/ui';
@@ -60,6 +61,7 @@ function write(moving: Moving): void {
 }
 
 function TrimEnd({ edge, span, context }: { edge: Edge; span: PartSpan; context: LaneContext }): ReactElement | null {
+  const touch = useSpokenTips();
   const playing = usePlayback((s) => s.playing);
   const moving = useMoving((s) => (s.moving?.index === span.index && s.moving.edge === edge ? s.moving : null));
   const trim = partTrim(span.index);
@@ -148,11 +150,11 @@ function TrimEnd({ edge, span, context }: { edge: Edge; span: PartSpan; context:
         role="slider"
         tabIndex={playing ? -1 : 0}
         aria-label={label}
-        aria-description={words.TRIM_NOTE}
+        aria-description={touch ? undefined : words.TRIM_NOTE}
         aria-valuenow={toMs(value)}
         aria-valuemin={toMs(limits[0])}
         aria-valuemax={toMs(limits[1])}
-        aria-valuetext={words.secondsIn(value)}
+        aria-valuetext={sliderText(touch, words.secondsIn(value), words.TRIM_NOTE)}
         aria-disabled={playing || undefined}
         title={words.TRIM_NOTE_SHORT}
         data-recut-trim={edge}

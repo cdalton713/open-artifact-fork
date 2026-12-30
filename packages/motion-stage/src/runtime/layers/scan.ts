@@ -6,9 +6,10 @@ import type { StageRect } from '../kit/geometry.ts';
 import type { ReadMemo } from '../retouch/entry.ts';
 import { inOwnColors } from '../snapshot/serialize.ts';
 import { stageSize } from '../stage-size.ts';
+import { wordsBox } from './line-box.ts';
 import { lookOf } from './describe.ts';
 import type { LookSys, Stretch } from './describe.ts';
-import { MOST, breath, inTurn, pinned, union } from './item.ts';
+import { MOST, breath, inTurn, pinned, tidy, union, wordsIn } from './item.ts';
 import type { Item, Layer } from './item.ts';
 import { SHAPE, fills, showsPaint } from './parts.ts';
 import { buildRows } from './rows.ts';
@@ -57,21 +58,6 @@ export const forgetReading = (): void => {
 };
 
 const boxOf = (r: StageRect): LayerBox => [r.x, r.y, r.w, r.h];
-
-/** The box round an element's text alone: a Range over the element would also take in each child element's whole box. */
-function wordsBox(el: Element): StageRect | null {
-  const doc = el.ownerDocument;
-  const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  const span = doc.createRange();
-  let out: StageRect | null = null;
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (!(n instanceof Text) || !/\S/.test(n.data)) continue;
-    span.selectNodeContents(n);
-    const r = srect(span);
-    if (r.w > 0 && r.h > 0) out = union(out, r);
-  }
-  return out;
-}
 
 /**
  * Reads the layers of a stretch: what is on the picture, when, how it comes and goes, and how the film draws it at the
@@ -183,13 +169,24 @@ export async function scanLayers(d: LayersAsk, sys: ScanSys, gone: () => boolean
         return !!k && SHAPE.test(el.tagName) && (!fills(cs, el) || k.svgfill !== null) && (!stroked || k.svgstroke !== null);
       });
     };
-    const told = (l: Layer): LayerRow => {
+    const told = (layer: Layer): LayerRow => {
+      const active = layer.turns?.filter((item) => item.on[NOW]).sort((a, b) => (b.op[NOW] ?? 0) - (a.op[NOW] ?? 0))[0];
+      let l = layer;
+      if (active) {
+        const [start, end] = layer.spans[0] ?? [at, at];
+        l = {
+          ...layer, it: active, parts: [active], texts: [tidy(wordsIn(active.el))],
+          spans: [[Math.min(start, at), Math.max(end, at + 1 / 240)]],
+        };
+      }
+      const hidden = !l.pack && (l.it.own || (!active && !!l.turns?.some((item) => item.hiddenTogether)));
+      const rank = layer.parts.reduce((max, item) => Math.max(max, item.rank ?? 0), 0);
       let b: StageRect | null = null;
       for (const p of l.parts) if (p.on[NOW]) b = union(b, p.box[NOW] ?? null);
       l.now = b ? lookOf(l, sys, memo, used) : null;
       const only = l.parts[0];
       const words = b && l.kind === 'text' && l.parts.length === 1 && only ? wordsBox(only.el) : null;
-      let kids = (shows.get(l) ?? []).map(told);
+      let kids = (shows.get(layer) ?? []).map(told);
       let sole = l.sole && !l.it.twin ? told(l.sole) : null;
       const whole = !!l.svg && !l.it.twin && entire(l, false);
       // A lone shape the row can never stand for has a row while a person's change is laid on it, the way to take that back.
@@ -200,13 +197,14 @@ export async function scanLayers(d: LayersAsk, sys: ScanSys, gone: () => boolean
       const held: Item | false = l.it.held;
       return {
         id: l.id,
+        rank: rank + (l.kind === 'ground' ? reading.els.size : 0),
         kind: l.kind,
         round: l.round,
         name: l.name,
         ...(l.coded ? { coded: true } : {}),
-        hidden: held ? 'held' : l.it.own && !l.pack ? 'own' : false,
+        hidden: held ? 'held' : hidden ? 'own' : false,
         under: held ? stretch + ':' + held.key : null,
-        own: l.it.own && !l.pack,
+        own: hidden,
         many: l.many,
         texts: l.texts,
         spans: l.spans.slice(0, 6).map(([a, z]) => [a as PlaySeconds, z as PlaySeconds]),
@@ -219,7 +217,7 @@ export async function scanLayers(d: LayersAsk, sys: ScanSys, gone: () => boolean
         kids,
         sole,
         whole,
-        drawn: l.drawn === 'group' && (shows.get(l) ?? []).length < l.kids.length ? '' : l.drawn,
+        drawn: l.drawn === 'group' && (shows.get(layer) ?? []).length < l.kids.length ? '' : l.drawn,
         full: l.full,
       };
     };

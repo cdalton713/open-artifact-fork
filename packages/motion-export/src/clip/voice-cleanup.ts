@@ -22,7 +22,7 @@ export function voiceRanges(length: number) {
   });
 }
 
-export async function filterTake(input: Float32Array<ArrayBuffer>, pool: readonly Filter[], notify: Progress): Promise<Float32Array<ArrayBuffer>> {
+export async function filterTake(input: Float32Array<ArrayBuffer>, pool: readonly Filter[], notify: Progress, polish = false): Promise<Float32Array<ArrayBuffer>> {
   if (!pool.length) throw new Error('Missing recording processor.');
   const ranges = voiceRanges(input.length);
   const mixed = new Float32Array(input.length);
@@ -38,7 +38,7 @@ export async function filterTake(input: Float32Array<ArrayBuffer>, pool: readonl
         fractions[n] = Math.max(fractions[n]!, Math.min(value, 1));
         notify(0.95 * fractions.reduce((a, b) => a + b) / ranges.length);
       };
-      const filtered = await process({ task: 'filter', pcm: pcm.slice(from, to) }, update);
+      const filtered = await process({ task: 'filter', pcm: pcm.slice(from, to), polish }, update);
       if (filtered.pcm.length !== to - from) throw new Error('Incomplete recording section.');
       const stop = Math.min(end + crossfade, mixed.length);
       for (let i = start; i < stop; i++) {
@@ -49,7 +49,7 @@ export async function filterTake(input: Float32Array<ArrayBuffer>, pool: readonl
       update(1);
     }
   }));
-  const result = await pool[0]!({ task: 'limit', pcm: mixed, gain }, () => {});
+  const result = await pool[0]!({ task: 'limit', pcm: mixed, gain, polish }, () => {});
   if (result.pcm.length !== pcm.length || !result.pcm.every(Number.isFinite)) throw new Error('Invalid filtered samples.');
   notify(1);
   return result.pcm;
@@ -115,7 +115,7 @@ async function readMono(wave: Blob): Promise<Float32Array<ArrayBuffer>> {
 }
 
 export async function cleanRecording(
-  wave: Blob, seconds: number, onProgress: Progress, signal?: AbortSignal,
+  wave: Blob, seconds: number, onProgress: Progress, signal?: AbortSignal, polish = false,
 ): Promise<Blob | null> {
   if (!wave.size || signal?.aborted || !canFilterVoice(seconds)) return null;
   const pool: Worker[] = [];
@@ -142,7 +142,7 @@ export async function cleanRecording(
     for (let n = 0; n < count; n++) {
       pool.push(new Worker(new URL('./voice-worker.ts', import.meta.url), { type: 'module', name: 'open-artifacts-voice' }));
     }
-    return waveFromVoice(await filterTake(pcm, pool.map(service), update));
+    return waveFromVoice(await filterTake(pcm, pool.map(service), update, polish));
   }
   signal?.addEventListener('abort', giveUp, { once: true });
   try {

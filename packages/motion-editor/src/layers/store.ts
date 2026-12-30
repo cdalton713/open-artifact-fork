@@ -8,6 +8,7 @@ import { EMPTY_LAYER_MOTION_CHOICE, type LayerMotionChoice, type RetouchProperty
 import type { AskedLook, LayersReport } from '@openartifactsai/motion-stage/protocol';
 import type { SeenTarget } from './entry.ts';
 import type { LayerStretch } from './stretch.ts';
+import type { Rect } from './place.ts';
 import type { PointsAt } from './points.ts';
 
 /**
@@ -44,6 +45,9 @@ export interface LayersState {
   styles: AskedStyles | null;
   choice: LayerMotionChoice;
   /** Values being dragged, by `<row id> <property>`, laid on the stage and not yet written. */
+  /** The stage tells the new height after a live width change, by entry id. */
+  measured: ReadonlyMap<string, Rect>;
+  previews: readonly SeenTarget[];
   live: ReadonlyMap<string, string | number>;
   /** `<entry> <property>`: set by this page since the last reading. */
   touched: ReadonlySet<string>;
@@ -67,6 +71,8 @@ export const INITIAL_LAYERS: Omit<LayersState, never> = {
   open: new Set(),
   styles: null,
   choice: EMPTY_LAYER_MOTION_CHOICE,
+  measured: new Map(),
+  previews: [],
   live: new Map(),
   touched: new Set(),
   seen: [],

@@ -1,3 +1,5 @@
+import { inWebKit } from './browser.ts';
+import { clipHidden } from './clip-hidden.ts';
 import type { FilmSeconds } from '@openartifactsai/motion-core';
 import { clipClock, clipSecondAt } from './clips.ts';
 
@@ -24,22 +26,7 @@ export const FRAME_SHOWN_WAIT_MS = 1500;
 /** The event a clip gets once the frame of its last seek is shown. */
 export const FRAME_SHOWN_EVENT = 'filmframeshown';
 
-/**
- * Only WebKit says a seek is over before its frame shows; elsewhere the frame callback need not come for a seek that
- * lands on the frame shown already (Chrome), so the wait is left to WebKit. Told apart by a CSS property only it has.
- */
-let webKit: boolean | null = null;
-function inWebKit(): boolean {
-  if (webKit === null) {
-    try {
-      webKit = typeof CSS !== 'undefined' && CSS.supports('-webkit-nbsp-mode', 'space');
-    } catch {
-      webKit = false;
-    }
-  }
-  return webKit;
-}
-
+/** Other engines need not send a frame callback if the seek stays on the displayed frame. */
 function markSeek(video: HTMLVideoElement): void {
   if (typeof video.requestVideoFrameCallback !== 'function' || !inWebKit()) return;
   const n = (seekMarks.get(video)?.n ?? 0) + 1;
@@ -115,10 +102,18 @@ export function watchVideo(video: HTMLVideoElement): void {
 /** How long a small frame (a still for the timeline, a check of the picture) waits for each clip's frame. */
 export const SMALL_CLIP_WAIT_MS = 2000;
 
+/** A background tab can stall at HAVE_NOTHING. Retry once after starting a stream. */
+export function retryPendingClip(video: HTMLVideoElement): Promise<void> | null {
+  if (video.readyState || video.networkState !== 2) return null;
+  video.load();
+  slow.delete(video);
+  return settled(video, false);
+}
+
 /** Whether a clip on the page has not reached the frame it was last sought to (a frame drawn now may show it stale). */
 export function clipsBehind(): boolean {
   for (const video of document.querySelectorAll('video')) {
-    if ((!video.currentSrc && !video.src) || video.error || video.getClientRects().length === 0) continue;
+    if ((!video.currentSrc && !video.src) || video.error || clipHidden(video) || video.getClientRects().length === 0) continue;
     if (video.seeking || video.readyState < 2) return true;
   }
   return false;
@@ -230,5 +225,5 @@ function syncVideo(video: HTMLVideoElement, t: FilmSeconds, mode: VideoMode, eps
     // Marked now, not when 'seeking' arrives, so the wait below already knows of this seek.
     markSeek(video);
   }
-  return mode === 'frame' ? settled(video, quick) : null;
+  return mode === 'frame' && !clipHidden(video) ? settled(video, quick) : null;
 }

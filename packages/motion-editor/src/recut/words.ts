@@ -25,7 +25,7 @@ export const tooShortNow = (scene: string): string => uiText('{0} can\u2019t be 
 export const uncheckedAt = (scene: string, minimum: number): string =>
   uiText('{0} can\u2019t be shorter than {1} seconds, because it couldn\u2019t be checked for flashing.', scene, seconds(minimum));
 export const UNCHECKED_NOW = uiText('This scene couldn\u2019t be checked for flashing, so it can\u2019t be any shorter.');
-export const PAUSE_TO_SHORTEN = uiText('Pause the animation to make this scene shorter.');
+export const PAUSE_TO_SHORTEN = uiText('Pause the video to make this scene shorter.');
 export const lengthLapsed = (agent: string, scene: string): string =>
   uiText('{0} changed the length of {1}, so the one set by hand no longer applies.', agent, scene === '' ? uiText('a scene') : scene);
 export const overLimit = (agent: string): string =>
@@ -56,6 +56,7 @@ export const SHOW_SCENE = uiText('Show scene');
 export const sceneHidden = (name: string): string => uiText('{0} hidden', name);
 export const sceneShown = (name: string): string => uiText('{0} shown', name);
 export const UNDO = uiText('Undo');
+export const HIDDEN_NOTE = uiText('Hidden scenes are skipped, not deleted. Anyone who can open this page, or a copy of it, can still get them.');
 export const HIDDEN_SCENES = uiText('Hidden scenes');
 export const SHOW = uiText('Show');
 export const showNamed = (name: string): string => uiText('Show {0}', name);
@@ -68,8 +69,8 @@ export const TRIM_START = uiText('Start');
 export const TRIM_END = uiText('End');
 export const TRIM_RESET_START = uiText('Reset Start');
 export const TRIM_RESET_END = uiText('Reset End');
-export const TRIM_NOTE = uiText('Trimmed parts stay in the animation\u2019s files. Anyone who can open it, or a copy of it, can still get them.');
-export const TRIM_NOTE_SHORT = uiText('Trimmed parts stay in the animation\u2019s files.');
+export const TRIM_NOTE = uiText('Trimmed parts are skipped, not deleted. Anyone who can open this page, or a copy of it, can still get them.');
+export const TRIM_NOTE_SHORT = uiText('Trimmed parts are skipped, not deleted.');
 export const CANT_TRIM = uiText('This scene can\u2019t be trimmed that far.');
 export const TRIM = uiText('Trim');
 export const TRIM_UNDONE = uiText('Trim undone');

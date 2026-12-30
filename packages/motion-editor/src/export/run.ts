@@ -3,9 +3,10 @@
  * picks, an export with its progress and cancel, the file handed over, and what went wrong said in the page's words.
  */
 
+import { filmBehind } from '../edit-tools/film-behind.ts';
 import { videoFlags } from '../host/flags.ts';
 import { uiText } from '../i18n/labels.ts';
-import { FILM_SHAPES, EXPORT_SETTINGS, exportProblemRequest, type ExportFormat, type FilmShape } from '@openartifactsai/motion-core';
+import { FILM_SHAPES, EXPORT_SETTINGS, hasLargeRecording, roomyDevice, exportProblemRequest, type ExportFormat, type FilmShape } from '@openartifactsai/motion-core';
 import {
   EncoderFailure,
   EncoderSilentError,
@@ -47,12 +48,14 @@ import { useWorking, agentName } from '../stores/working.ts';
 import { formatPlaybackTime } from '../transport/time-format.ts';
 import { filmLaidOut } from '../versions/use-strip.ts';
 import { exportSourceZip, exportStandalonePage, type CodeInput } from './code-files.ts';
-import { deliverFile, downloadInBrowser, saveRefused, saveWithRetry, type Delivery } from './deliver.ts';
+import { deliverFile, downloadInBrowser, exceedsHostLimit, exportDenied, saveRefused, saveWithRetry, type Delivery } from './deliver.ts';
 import { frameSelection, selectedWords } from './selection.ts';
-import { editorFrameSource, filmFacts, selectionTitle, type FrameSelection } from './frame-source.ts';
+import { editorFrameSource, filmFacts, selectionTitle, snapshotSource, type FrameSelection } from './frame-source.ts';
 import {
   canMakeSmaller,
   fitVideoOptions,
+  formatFileSize,
+  recordingDefaults,
   frameRateMeter,
   isMeasured,
   movSmallerWay,
@@ -94,7 +97,44 @@ let saveRun: object | null = null;
 /** The made file waiting on its save, which Cancel keeps instead of throwing away. */
 let keptForSave: MadeFile | null = null;
 
-const set = (patch: Partial<ExportState>): void => useExport.setState(patch);
+let notice: ReturnType<typeof toast.add> | undefined;
+
+function hideNotice(): void {
+  if (notice !== undefined) toast.close(notice);
+  notice = undefined;
+}
+
+function set(patch: Partial<ExportState>): void {
+  useExport.setState(patch);
+  const { step, collapsed } = useExport.getState();
+  if (!collapsed || !patch.step || step.kind === 'running' || step.kind === 'options') return;
+  hideNotice();
+  if (step.kind === 'failed' && step.denied) {
+    closeExport();
+    notice = toast.add({ title: step.title, description: step.message, type: 'error' });
+    return;
+  }
+  const needsSave = step.kind === 'unsaved' || (step.kind === 'failed' && step.file !== null);
+  const title = step.kind === 'warning' ? words.flashesNear(formatPlaybackTime(step.at))
+    : step.kind === 'failed' ? step.title
+    : step.kind === 'done' ? (step.held ? words.completedWithErrors(step.filename, step.held.count, step.held.total) : words.exported(step.filename))
+    : words.SAVE_DIDNT_GO_THROUGH;
+  notice = toast.add({
+    title,
+    type: step.kind === 'failed' ? 'error' : step.kind === 'done' && !step.held ? 'success' : 'warning',
+    actionProps: { children: needsSave ? uiText('Save file') : words.EXPORT, onClick: openExport },
+    timeout: 0,
+  });
+}
+
+export function dismissExport(): void {
+  const { background, step } = useExport.getState();
+  if (background && (step.kind === 'running' || step.kind === 'warning' || step.kind === 'unsaved' || (step.kind === 'failed' && step.file))) {
+    set({ collapsed: true });
+  } else if (step.kind !== 'running') {
+    closeExport();
+  }
+}
 
 function selection(): FrameSelection {
   const film = useFilm.getState();
@@ -209,7 +249,22 @@ export function scheduleEstimate(): void {
   estimateTimer = setTimeout(() => void estimateNow(run), ESTIMATE_DELAY_MS);
 }
 
+function openingOptions(state: ExportState, format: ExportFormatId, fullHD: boolean): VideoOptions {
+  const { film } = useFilm.getState();
+  if (state.videoPicked || !film) return state.video;
+  return recordingDefaults(state.video, {
+    large: hasLargeRecording(film),
+    fullHD,
+    format,
+    seconds: filmFacts()?.duration ?? Infinity,
+    budget: EXPORT_SETTINGS.maxMb * 1024 * 1024,
+    touch: matchMedia('(pointer: coarse)').matches,
+  });
+}
+
+let dialogNumber = 0;
 async function checkVideo(): Promise<void> {
+  const number = ++dialogNumber;
   const exporter = await exportEngine();
   const { video } = useExport.getState();
   // Asked at 1080p first: a browser that only manages 720p still exports, at 720p.
@@ -220,12 +275,24 @@ async function checkVideo(): Promise<void> {
   const full = await formatAt(1080);
   const format = full ?? (await formatAt(720));
   const fourK = full !== null && canWriteVideo() && (await formatAt(2160)) !== null;
-  set({ fourK, videoAvailable: format !== null, videoOnly720: full === null && format !== null });
+  const state = useExport.getState();
+  if (!state.open || number !== dialogNumber || state.step.kind !== 'options') return;
+  set({
+    fourK,
+    videoAvailable: format !== null,
+    videoOnly720: full === null && format !== null,
+    video: openingOptions(state, state.format, full !== null),
+  });
   scheduleEstimate();
 }
 
 export function openExport(): void {
-  if (maybeSession()?.downloads?.allowed === false) return;
+  if (maybeSession()?.downloads?.allowed === false || maybeSession()?.inline) return;
+  hideNotice();
+  if (useExport.getState().open) {
+    set({ collapsed: false });
+    return;
+  }
   const facts = filmFacts();
   const { video, format } = useExport.getState();
   set({
@@ -245,6 +312,7 @@ export function openExport(): void {
 }
 
 export function closeExport(): void {
+  hideNotice();
   stopEstimate();
   exportRun?.abort();
   exportRun = null;
@@ -252,15 +320,19 @@ export function closeExport(): void {
   const current = engine;
   engine = null;
   void current?.then((exporter) => exporter?.dispose());
-  set({ open: false, step: OPTIONS_STEP });
+  set({ open: false, step: OPTIONS_STEP, collapsed: false, background: false });
 }
 
 /** Changes the picks and estimates again. */
 export function pick(patch: Partial<Pick<ExportState, 'format' | 'video' | 'gif' | 'shape' | 'scene' | 'captions' | 'disk'>>): void {
-  const { video, format } = useExport.getState();
+  const state = useExport.getState();
+  const { video, format } = state;
   const resetHeight = video.height === 2160 && (patch.disk === false || patch.captions === 'track' || (patch.format ?? format) !== 'video');
   set({
     ...patch,
+    ...(patch.video ? { videoPicked: true } : patch.format ? {
+      video: openingOptions(state, patch.format, state.videoAvailable === true && !state.videoOnly720),
+    } : {}),
     ...(patch.captions === 'track' ? { disk: false } : {}),
     ...(patch.disk ? { captions: useExport.getState().captions === 'track' ? 'picture' : useExport.getState().captions } : {}),
     ...(resetHeight ? { video: { ...video, height: 1080 } } : {}),
@@ -277,12 +349,12 @@ export function makeShape(shape: FilmShape): void {
 export function useSmallerSettings(): void {
   const facts = filmFacts();
   if (facts === null) return;
-  set({ step: OPTIONS_STEP, format: 'video', video: smallerVideoOptions(useExport.getState().video, facts.fps) });
+  set({ step: OPTIONS_STEP, format: 'video', videoPicked: true, video: smallerVideoOptions(useExport.getState().video, facts.fps) });
   scheduleEstimate();
 }
 
 export function backToOptions(): void {
-  set({ step: OPTIONS_STEP });
+  set({ step: OPTIONS_STEP, collapsed: false, background: false });
   scheduleEstimate();
 }
 
@@ -304,7 +376,7 @@ export async function askToFix(fix: FixableProblem): Promise<void> {
 
 export function downloadInstead(file: ExportedFile): void {
   const step = useExport.getState().step;
-  if (step.kind !== 'failed') return;
+  if (step.kind !== 'failed' || step.denied || step.file !== file || maybeSession()?.downloads?.allowed === false) return;
   finish(step.format, { file, held: null, fix: null, leftOut: { fonts: [], files: [] } }, downloadInBrowser(file));
 }
 
@@ -391,17 +463,19 @@ async function save(format: ExportFormatId, made: MadeFile, settled: () => void)
     if (!current()) return;
     saveRun = null;
     if (downloads?.browser || saveRefused(error)) {
-      const message = error instanceof Error && error.message !== '' ? error.message : words.EXPORT_FAILED;
-      // A host that saves in the browser refused the person (a viewer the owner does not let export): no way around it.
+      const denied = exportDenied(error);
+      const message = exceedsHostLimit(error) ? words.tooLargeHere(formatFileSize(made.file.blob.size))
+        : error instanceof Error && error.message !== '' ? error.message : denied ? '' : words.EXPORT_FAILED;
       set({
         step: {
           kind: 'failed',
           format,
-          title: words.notSaved(format),
+          denied,
+          title: denied ? words.EXPORT_DENIED : words.notSaved(format),
           message,
           fix: null,
           smaller: false,
-          file: downloads?.browser === true ? null : made.file,
+          file: denied || downloads?.browser === true ? null : made.file,
         },
       });
     } else {
@@ -427,6 +501,7 @@ function plannedFormat(format: 'video' | 'gif' | 'mov', options: VideoOptions, p
 }
 
 interface Failure {
+  denied?: boolean;
   title: string;
   message: string;
   fix: FixableProblem | null;
@@ -443,13 +518,18 @@ function failure(error: unknown, format: ExportFormatId, state: ExportState): Fa
   const fps = filmFacts()?.fps ?? state.video.fps;
   const smaller = format === 'video' && canMakeSmaller(state.video, fps);
   const title = words.notSaved(format);
+  if (exportDenied(error)) {
+    return { denied: true, title: words.EXPORT_DENIED, message: error instanceof Error ? error.message : '', fix: null, smaller: false };
+  }
   if (isStaleBuildError(error)) return { title, message: words.RELOAD_TO_EXPORT, fix: null, smaller: false };
   if (error instanceof GifTooLargeError)
     return { title, message: `${words.gifOverLimit(Math.floor(error.maxBytes / 1_048_576))} ${words.TRY_SMALL}`, fix: null, smaller: false };
   if (error instanceof MovMemoryError) return { title: error.message, message: movWayOut(state), fix: null, smaller: false };
   if (error instanceof VideoUnsupportedError) return { title, message: words.NO_VIDEO_HERE, fix: null, smaller: false };
-  if (error instanceof ExportCheckError && error.code === 'no_film') return { title, message: words.NOT_READY, fix: null, smaller: false };
-  if (error instanceof SourceExportError) return { title, message: error.message, fix: null, smaller: false };
+  if (error instanceof ExportCheckError && error.code === 'no_film') return { title, message: error.message === words.EXPORT_CHANGED ? words.EXPORT_CHANGED : words.NOT_READY, fix: null, smaller: false };
+  if (error instanceof SourceExportError)
+    return { title, message: error.limit ? words.sourceLimit(error.limit) : error.message, fix: null, smaller: false };
+  if (format === 'zip' || format === 'html') return { title, message: words.CODE_FAILED, fix: null, smaller: false };
   const problem = failedProblem(error);
   if (problem !== null && problem.kind === 'failed' && isMeasured(format)) {
     const message = `${words.frameFailedAt(formatPlaybackTime(problem.t))} ${words.askForFix(agentName())}`;
@@ -491,14 +571,13 @@ async function produce(
     case 'video':
     case 'gif':
     case 'mov': {
-      const exporter = await exportEngine();
-      if (exporter === null) throw new ExportCheckError(words.NOT_READY, 'no_film');
+      const initial = useFilm.getState().film;
       // A GIF has no sound; a video or MOV waits for the clips' sound, and goes on without it if it doesn't come.
       const stage = filmEngine();
       let clipsSilent = false;
       let voiceLost = false;
       if (format !== 'gif' && stage !== null) {
-        if (stage.footage === 'coming') report({ phase: 'probe', done: 0, total: 1 });
+        if (stage.footage === 'coming') report({ phase: 'loading', done: 0, total: 0 });
         const [footage, voice] = await Promise.all([
           stage.whenFootageSettled(FOOTAGE_EXPORT_WAIT_MS, signal),
           stage.voiceReady(signal, FOOTAGE_EXPORT_WAIT_MS),
@@ -513,12 +592,33 @@ async function produce(
           ? selectedWords(current.meta, selectDuration(current), selection())
           : [];
       const run = { onProgress, signal, ...(destination ? { destination } : {}) };
-      const result =
-        format === 'video'
-          ? await exporter.exportVideo(videoSettings(shownVideoOptions(state)), run)
-          : format === 'mov'
-            ? await exporter.exportMov(movChoices(state.video), run)
-            : await exporter.exportGif(state.gif, run);
+      if (initial !== current.film) throw new ExportCheckError(words.EXPORT_CHANGED, 'no_film');
+      const copy = stage && !maybeSession()?.inline && EXPORT_SETTINGS.background && videoFlags().backgroundExport && roomyDevice() && !filmBehind()
+        ? await snapshotSource(stage, selection(), signal)
+        : null;
+      const encode = async () => {
+        let detached: ExportEngine | undefined;
+        try {
+          signal.throwIfAborted();
+          if (copy) {
+            const raster = await import('virtual:motion-raster-frame');
+            signal.throwIfAborted();
+            detached = createExportEngine({ source: copy.source, rasterScript: raster.default, memory });
+            set({ background: true, collapsed: true });
+            announce(uiText('Keep this tab open.'));
+          }
+          const exporter = detached ?? await exportEngine();
+          if (!exporter) throw new ExportCheckError(words.NOT_READY, 'no_film');
+          signal.throwIfAborted();
+          if (format === 'gif') return await exporter.exportGif(state.gif, run);
+          if (format === 'mov') return await exporter.exportMov(movChoices(state.video), run);
+          return await exporter.exportVideo(videoSettings(shownVideoOptions(state)), run);
+        } finally {
+          detached?.dispose();
+          copy?.release();
+        }
+      };
+      const result = await encode();
       return {
         file: samples.length ? { ...result, blob: await withSubtitles(result.blob, samples) } : result,
         ...(result.flashAt === undefined ? {} : { flashAt: result.flashAt }),
@@ -531,16 +631,28 @@ async function produce(
     }
     case 'zip':
     case 'html': {
+      const revision = useFilm.getState().revision;
+      const checkSource = (): void => {
+        signal.throwIfAborted();
+        if (useFilm.getState().revision !== revision) throw new SourceExportError(words.CODE_CHANGED, 'unreadable');
+      };
       const stage = filmEngine();
+      report({ phase: 'loading', done: 0, total: 0 });
       if (stage) await Promise.all([stage.whenFootageSettled(FOOTAGE_EXPORT_WAIT_MS, signal), stage.voiceReady(signal, FOOTAGE_EXPORT_WAIT_MS)]);
       signal.throwIfAborted();
       if (transcript) await readForFile(signal);
+      checkSource();
       const input = codeInput(signal, (done, total) => report({ phase: 'files', done, total }));
       if (input && transcript) input.transcript = transcript();
       if (input === null) throw new ExportCheckError(words.NOT_READY, 'no_film');
       report({ phase: 'files', done: 0, total: 0 });
-      if (format === 'html') return { file: await exportStandalonePage(input), held: null, fix: null, leftOut: { fonts: [], files: [] } };
+      if (format === 'html') {
+        const file = await exportStandalonePage(input);
+        checkSource();
+        return { file, held: null, fix: null, leftOut: { fonts: [], files: [] } };
+      }
       const zip = await exportSourceZip(input);
+      checkSource();
       return { file: zip, held: null, fix: null, leftOut: { fonts: zip.folder.fontsLeftOut, files: zip.folder.filesLeftOut } };
     }
     default: {
@@ -553,6 +665,7 @@ async function produce(
 /** Starts the export picked. How long it may take is said under the picks, so it starts at once. */
 export async function startExport(transcript?: () => string): Promise<void> {
   const state = useExport.getState();
+  if (!state.open || exportRun || saveRun || state.step.kind === 'running') return;
   const own = filmFacts();
   if (own !== null && state.shape.kind !== 'own') {
     const shape = chosenShape(state.shape, own);
@@ -621,7 +734,8 @@ export async function startExport(transcript?: () => string): Promise<void> {
   } catch (error) {
     if (exportRun !== run) return;
     if (run.signal.aborted || isAbortError(error)) {
-      backToOptions();
+      if (useExport.getState().collapsed) closeExport();
+      else backToOptions();
       return;
     }
     if (

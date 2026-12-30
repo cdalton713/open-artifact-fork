@@ -1,5 +1,6 @@
 import { filmSeconds, playSeconds } from '@openartifactsai/motion-core';
 import type { PlaySeconds } from '@openartifactsai/motion-core';
+import { AudioIdle } from './audio-idle.ts';
 import { createAudioKeepalive } from './keepalive.ts';
 import type { AudioKeepalive } from './keepalive.ts';
 import { createMasterBus, setNormalization } from './mixer.ts';
@@ -67,6 +68,7 @@ export class FilmSoundPlayer {
   readonly #listeners = new Set<(state: SoundPlayerState) => void>();
   #context: AudioContext | null = null;
   #master: MasterBus | null = null;
+  #idle: AudioIdle | null = null;
   #keepalive: AudioKeepalive | null = null;
   #sound: FilmSound = { score: playScore(null, identityTimeline(filmSeconds(0))), speech: null };
   #pass: ScorePass | null = null;
@@ -117,7 +119,7 @@ export class FilmSoundPlayer {
     const hadContext = this.#context !== null;
     const context = this.#ensureContext();
     if (context === null) return;
-    this.#resume(context);
+    this.#idle?.activate();
     // Playing on the visible clock until now: the sound joins where the picture is.
     if (!hadContext && this.#state.playing) this.#restart(this.now());
   }
@@ -131,6 +133,7 @@ export class FilmSoundPlayer {
     this.#position = this.now();
     this.#stopPass();
     this.#update({ playing: false });
+    this.#idle?.defer();
   }
 
   seek(to: PlaySeconds): void {
@@ -166,12 +169,15 @@ export class FilmSoundPlayer {
       this.#position = at;
       this.#stopPass();
       this.#update({ playing: false, interrupted: true });
+      this.#idle?.defer();
     }
     return at;
   }
 
   dispose(): void {
     this.#stopPass();
+    this.#idle?.dispose();
+    this.#idle = null;
     this.#keepalive?.dispose();
     this.#keepalive = null;
     this.#clock.dispose();
@@ -203,19 +209,19 @@ export class FilmSoundPlayer {
     this.#master = createMasterBus(context);
     this.#master.output.gain.value = this.#state.muted ? 0 : this.#state.volume;
     this.#keepalive = createAudioKeepalive(context);
+    this.#idle = new AudioIdle(context, () => {
+      if (!this.#state.playing) return null;
+      return this.#pass?.session.contextTime(this.#sound.score.duration) ?? Infinity;
+    });
     this.#applyGain(false);
     this.#update({});
     return context;
   }
 
-  #resume(context: AudioContext): void {
-    if (context.state !== 'running' && context.state !== 'closed') context.resume().catch(() => undefined);
-  }
-
   #applyVolume(): void {
     if (this.#master === null || this.#context === null) return;
     const { muted, volume } = this.#state;
-    this.#master.output.gain.setTargetAtTime(muted ? 0 : volume, this.#context.currentTime, VOLUME_SMOOTHING_SECONDS);
+    this.#master.output.gain.setTargetAtTime(muted ? 0 : volume, this.#context.currentTime, this.#idle?.asleep ? 0 : VOLUME_SMOOTHING_SECONDS);
   }
 
   #prepareGain(score: PlayedScore): void {
@@ -246,7 +252,7 @@ export class FilmSoundPlayer {
       this.#source = wallClockSource(from, rate, this.#clock);
       return;
     }
-    this.#resume(context);
+    this.#idle?.activate();
     this.#applyGain(false);
     const pass = this.#startPass(master, from);
     this.#source = audioClockSource({
@@ -256,10 +262,13 @@ export class FilmSoundPlayer {
       rate,
       origin: () => this.#pass?.session.origin ?? pass.session.origin,
       audible: () => this.#audible(),
-      onStall: () => this.#pass?.stop(),
+      onStall: () => {
+        this.#pass?.stop();
+        this.#pass = null;
+      },
       onResume: (at) => {
-        if (this.#pass === null || this.#state.rate !== rate) return;
-        this.#pass.stop();
+        if (!this.#state.playing || this.#state.rate !== rate) return;
+        this.#pass?.stop();
         this.#pass = this.#startPass(master, at);
       },
     });

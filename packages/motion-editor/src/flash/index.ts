@@ -5,7 +5,7 @@
  */
 
 import runtime from 'virtual:motion-stage-runtime';
-import { SCENE_SETTINGS, filmSeconds, type Film, type PlaySeconds } from '@openartifactsai/motion-core';
+import { SCENE_SETTINGS, filmSeconds, playSeconds, type Film, type PlaySeconds } from '@openartifactsai/motion-core';
 import { snapshotPixels } from '../engine/snapshot-pixels.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -94,6 +94,22 @@ export async function checkShorterScene(input: { sceneIndex: number; playDur: Pl
   if (needsNoCheck(nat, playDur)) return { kind: 'safe' };
   const outcome = await checks.check(job.key, inspector(job));
   return flashVerdict({ outcome, nat, playDur, uncheckedScale: SCENE_SETTINGS.flashUncheckedPct / 100, speed: usePlayback.getState().rate });
+}
+
+export function knownSceneLimit(index: number): Extract<FlashVerdict, { minimum: number }> | undefined {
+  if (!SCENE_SETTINGS.flashCheck) return;
+  const job = sceneJob(index);
+  if (!job) return;
+  const entry = checks.peek(job.key);
+  if (!entry) return;
+  const verdict = flashVerdict({
+    outcome: entry.outcome,
+    nat: job.scene.nat,
+    playDur: playSeconds(0),
+    uncheckedScale: SCENE_SETTINGS.flashUncheckedPct / 100,
+    speed: usePlayback.getState().rate,
+  });
+  return 'minimum' in verdict ? verdict : undefined;
 }
 
 /** Checks the scene at `sceneIndex` in the background, so a later {@link checkShorterScene} answers at once. */

@@ -8,7 +8,7 @@ import { maybeSession } from '../host/session.ts';
 import { OPEN_POPUP } from '../layers/press-away.ts';
 import { pickFiles } from './add-media.ts';
 import { ADD_PHOTOS, addVideoAvailable, isVideoFileLike, openAddVideo, useAddVideo } from './add-video.ts';
-import { isPhotoFileLike, onlyPastedFiles } from './media-kinds.ts';
+import { isPhotoFileLike, onlyPastedFiles, pastedImageText } from './media-kinds.ts';
 import * as words from './words.ts';
 
 /** While the dialog is open, the steps at which it takes more files. */
@@ -34,7 +34,8 @@ function onPaste(event: ClipboardEvent): void {
     openAddVideo(null);
     if (!useAddVideo.getState().open) return;
   }
-  void pickFiles(taken);
+  const desc = data && taken.length === 1 ? pastedImageText(data.getData('text/plain'), data.getData('text/html')) : '';
+  void pickFiles(taken, desc);
 }
 
 export function watchPastedMedia(): () => void {

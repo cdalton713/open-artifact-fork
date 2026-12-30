@@ -1,3 +1,4 @@
+import { clipHidden } from '../clip-hidden.ts';
 import { clearUnder } from './lift.ts';
 import { dropSlightDisplacement, sayWholeStyle, sayWholeStyles } from './styles.ts';
 import { xmlOf } from './xml.ts';
@@ -193,7 +194,8 @@ function replaceVideos(node: HTMLElement, clone: HTMLElement, options: Serialize
     } catch {
       // Nothing to cancel.
     }
-    if (source.readyState >= 2 && source.videoWidth > 0) {
+    if (clipHidden(source)) url = CLEAR_PIXEL;
+    else if (source.readyState >= 2 && source.videoWidth > 0) {
       try {
         // WebP keeps alpha at a fraction of PNG's bytes: the raster document keeps every data: URL until recycled.
         url = copyAt(source, source.videoWidth, source.videoHeight, Math.min(1, options.mediaScale)).toDataURL('image/webp', 0.92);
@@ -253,12 +255,14 @@ export const PLAIN_INK = '#000';
 export function svgForRaster(xml: string, width: number, height: number, scale: number, ink?: string): { svg: string; pw: number; ph: number } {
   const pw = Math.max(1, Math.round(width * scale));
   const ph = Math.max(1, Math.round(height * scale));
+  // Styles inside the snapshot can also match the frame enclosing it.
+  const visible = 'forced-color-adjust:none;display:block!important;visibility:visible!important;opacity:1!important';
   return {
     pw,
     ph,
     svg:
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" data-raster-size="${pw}x${ph}"${ink === undefined ? '' : ` color="${ink}"`}>` +
-      `<foreignObject x="0" y="0" width="${width}" height="${height}" style="forced-color-adjust:none">` +
+      `<foreignObject aria-hidden="TRUE" x="0" y="0" width="${width}" height="${height}" style="${visible}">` +
       xml +
       '</foreignObject></svg>',
   };

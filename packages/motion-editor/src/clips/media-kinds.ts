@@ -1,6 +1,6 @@
 /** What kind of file was picked, by its type or else its name; and the film's videos kept on another computer. Pure. */
 
-import { ASSETS_COLLECTION, LOCAL_VIDEO_REF_PATTERN, isAssetDocument } from '@openartifactsai/motion-core';
+import { decodeHtmlEntities, ASSETS_COLLECTION, LOCAL_VIDEO_REF_PATTERN, isAssetDocument } from '@openartifactsai/motion-core';
 
 const PHOTO_EXTENSIONS = /\.(png|jpe?g|webp|gif|avif|svg|heic|heif)$/i;
 
@@ -53,4 +53,36 @@ export function onlyPastedFiles(files: readonly { name: string }[], text: string
   if (said === '' || isBareLink(said) || (html !== undefined && pictureOnlyMarkup(html))) return true;
   const names = new Set(files.map((file) => file.name));
   return said.split(/\r\n|\r|\n/).every((line) => names.has(pastedFileName(line)));
+}
+
+const fileLabels = new Set(['img', 'vid', 'pxl', 'dsc', 'dscn', 'dscf', 'photo', 'image', 'copy', 'untitled', 'at', 'am', 'pm']);
+
+export function automaticFileLabel(name: string): boolean {
+  const stem = name.toLowerCase().replace(/\.[a-z0-9]+$/, '').replaceAll('_', ' ');
+  const words = stem
+    .replace(/\bscreen(?: ?(?:shot|cast)(?: from)?| recording)\b|\bwhatsapp (?:image|video)\b/g, ' ')
+    .replace(/\b(vid|img|dsc[fn]?)(?=\d)/g, ' ')
+    .replace(/\b[a-z]+\b/g, (token) => (fileLabels.has(token) ? ' ' : token));
+  return !/[^\s\d()[\].,:\-]/u.test(words);
+}
+
+function pictureLabel(value: string): string {
+  const clean = Array.from(value.slice(0, 4000).trim().replace(/\s+/g, ' ')).slice(0, 250).join('');
+  const visible = clean.replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800]+/gu, '').trim();
+  if (!visible) return '';
+  const ext = /\.(?:png|jpe?g|jfif|pjpe?g|pjp|gif|webp|avif|apng|svg|heic|heif|bmp|ico|tiff?|jxl|mp4|m4v|webm|mov)$/i;
+  if (ext.test(clean) && (!/\s/.test(clean) || /^(?:screen ?shot |image \(\d+\)\.)/i.test(clean))) return '';
+  return clean;
+}
+
+export function pastedImageText(text: string, html: string): string {
+  if (!pictureOnlyMarkup(html)) return '';
+  const internal = /\bdata-(?:openartifacts|open-artifacts|oa)-/.test(html);
+  const label = /\s(?:alt)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html);
+  if (!internal || !text.trim()) {
+    const raw = label?.[1] ?? label?.[2] ?? label?.[3] ?? '';
+    const alt = pictureLabel(decodeHtmlEntities(raw) ?? raw);
+    if (alt && (!internal || !automaticFileLabel(alt.replace(/^(Pasted|Dropped) /, '')))) return alt;
+  }
+  return isBareLink(text.trim()) ? '' : pictureLabel(text);
 }

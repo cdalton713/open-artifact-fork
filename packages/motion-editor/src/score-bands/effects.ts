@@ -3,6 +3,7 @@ import {
   MAX_FX_EDITS,
   MAX_VISIBLE_CUES,
   adjustmentFor,
+  recordedEffectName,
   filmSeconds,
   setSoundEdit,
   soundCueId,
@@ -72,14 +73,16 @@ export async function listenToEffect(event: PlayedScoreEvent): Promise<void> {
   const { signal } = controller;
   try {
     if (event.patch.startsWith('@')) {
-      const asset = useFilm.getState().film?.assets.find((a) => a.name === event.patch.slice(1) + '.sound.mp4');
+      const name = recordedEffectName(event.patch);
+      const asset = useFilm.getState().film?.assets.find((a) => a.name === name);
       const url = asset && assetUrl(asset.ref);
       if (!url) throw new Error(uiText('Missing sound'));
       const player = new Audio(url);
       player.preservesPitch = false;
       player.playbackRate = 2 ** ((event.shift ?? 0) / 12);
-      player.volume = event.level ?? 1;
-      const timer = setTimeout(() => player.pause(), 3000);
+      player.currentTime = (event.params?.fileOffset ?? 0) * player.playbackRate;
+      player.volume = (event.level ?? 1) * (event.cue?.sound.startsWith('@') ? event.vel / 127 : 1);
+      const timer = setTimeout(() => player.pause(), 1000 * Math.min(3, event.dur));
       release = () => {
         controller.abort();
         clearTimeout(timer);

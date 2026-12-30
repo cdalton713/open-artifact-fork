@@ -1,3 +1,4 @@
+import { isLayerWidth } from '@openartifactsai/motion-core';
 import { inOwnColors } from '../snapshot/serialize.ts';
 import { PAINT, PAINT_KEYS, SHAPE, isArtWords, isPart, styleOf } from '../layers/parts.ts';
 import type { PaintKey } from '../layers/parts.ts';
@@ -8,10 +9,10 @@ import type { TypeKey } from './type-style.ts';
 const REPLACED = new Set(['img', 'svg', 'canvas', 'video']);
 
 /** What a person may set by hand that this stage lays. */
-export type Key = 'fill' | 'ink' | 'size' | 'move' | 'turn' | 'tall' | 'radius' | 'hidden' | TypeKey | PaintKey;
-export const KEYS: readonly Key[] = ['fill', 'ink', 'size', 'move', 'turn', 'tall', 'radius', 'hidden', ...TYPE_KEYS, ...PAINT_KEYS];
+export type Key = 'fill' | 'ink' | 'size' | 'move' | 'turn' | 'tall' | 'wide' | 'radius' | 'hidden' | TypeKey | PaintKey;
+export const KEYS: readonly Key[] = ['fill', 'ink', 'size', 'move', 'turn', 'tall', 'wide', 'radius', 'hidden', ...TYPE_KEYS, ...PAINT_KEYS];
 /** Where a thing stands: what a person sets by pulling it on the picture. */
-export const PLACE_KEYS: readonly Key[] = ['move', 'size', 'turn', 'tall'];
+export const PLACE_KEYS: readonly Key[] = ['move', 'size', 'turn', 'tall', 'wide'];
 /** What only a box that paints has, and what only a line of words has. */
 export const OF_BOX: readonly Key[] = ['fill', 'radius'];
 export const OF_WORDS: readonly Key[] = ['ink', ...TYPE_KEYS];
@@ -89,6 +90,15 @@ function painted(cs: CSSStyleDeclaration, el: Element, values: Values): void {
   }
 }
 
+const measurableBoxes = new Set(['block', 'inline-block', 'grid', 'inline-grid', 'flex', 'inline-flex', 'list-item', 'flow-root', 'none']);
+
+function originalWidth(el: Element, css: CSSStyleDeclaration): string | null {
+  if (!(el instanceof HTMLElement) || !measurableBoxes.has(css.display)) return null;
+  if (css.writingMode.startsWith('vertical') || css.writingMode.startsWith('sideways')) return null;
+  const width = el.style.width || 'auto';
+  return isLayerWidth(width) ? width : null;
+}
+
 /**
  * The element's look as computed now. fill: a gradient counts as its first colour; over a picture there is none.
  * size: the scale property, which does nothing to an inline box but a picture's. radius: its roundest corner, not
@@ -109,6 +119,7 @@ function readLook(cs: CSSStyleDeclaration, el: Element): Seen {
     size: inline || scale < 0.1 || scale > 4 ? null : scale,
     move: inline || !unmoved(cs) ? null : '0 0',
     turn: inline || !unturned(cs) ? null : 0,
+    wide: originalWidth(el, cs),
     tall: inline || !unscaled(cs) ? null : 1,
     radius: radii.some((value) => /%/.test(value)) ? null : Math.min(2000, Math.max(...radii.map((value) => parseFloat(value) || 0))),
     hidden: style && (style.visibility === 'visible' || style.getPropertyPriority('visibility')) ? null : 0,
@@ -138,6 +149,7 @@ export function hues(cs: CSSStyleDeclaration, el: Element): Partial<Record<Key, 
     size: cs.scale,
     move: cs.translate,
     turn: cs.rotate,
+    wide: styleOf(el)?.width ?? '',
     ...typeHues(cs),
   };
 }
@@ -160,7 +172,7 @@ export function same(key: Key, now: Value | null, was: Value): boolean {
     return Math.abs(a - c) <= 0.5 && Math.abs(b - d) <= 0.5;
   }
   if (key === 'radius') return typeof now === 'number' && typeof was === 'number' && Math.abs(now - was) <= 0.5;
-  if (key === 'hidden') return now === was;
+  if (key === 'hidden' || key === 'wide') return now === was;
   return sameType(key, now, was);
 }
 
@@ -171,6 +183,7 @@ const PROPS: Partial<Record<Key, readonly string[]>> = {
   move: ['translate'],
   turn: ['rotate'],
   tall: ['scale'],
+  wide: ['width'],
   radius: CORNERS.map((corner) => 'border-' + corner + '-radius'),
   svgfill: ['fill'],
   svgstroke: ['stroke'],

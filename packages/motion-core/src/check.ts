@@ -1,3 +1,4 @@
+import { soundFileIssue } from './records/sound-files.ts';
 import { documentProblem } from './documents.ts';
 import { joinModule } from './film/split.ts';
 import { formatKib, formatMib, isPlainObject, parseJsonRecord, storeBytes, type JsonObject } from './json.ts';
@@ -318,8 +319,10 @@ function checkAssets(docs: ReadonlyMap<string, JsonObject>, findings: FilmFindin
   const assets = [...docs].filter(([path]) => path.startsWith(prefix) && path.split('/').length === 2);
   if (assets.length > MAX_ASSETS)
     findings.push({ file: `db/${ASSETS_COLLECTION}`, level: 'error', message: `${assets.length} documents; the player reads ${MAX_ASSETS}.` });
-  if (context.blobContentType === undefined) return;
   for (const [path, data] of assets) {
+    const problem = soundFileIssue(path.slice(prefix.length), data.dur);
+    if (problem) report.warn(path, problem);
+    if (!context.blobContentType) continue;
     const blob = BLOB_URL_PATTERN.exec(typeof data.ref === 'string' ? data.ref : '');
     if (blob === null) continue;
     const stored = context.blobContentType(blob[1]!);

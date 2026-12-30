@@ -9,6 +9,8 @@ import { isInlineDisplay } from '../host/display-mode.ts';
 import { TEXT_ENTRY_SELECTOR } from '../keyboard/install.ts';
 import { shortcuts, type KeyRegistry } from '../keyboard/registry.ts';
 import { registerUndoKeys } from './undo-keys.ts';
+import { afterViewFocus } from '../versions/view-notices.ts';
+import { makeUndoOffers } from './undo-notices.ts';
 import { UndoStack, type UndoEntry } from './undo-stack.ts';
 import { NOTHING_TO_REDO, NOTHING_TO_UNDO, redid, undid } from './words.ts';
 
@@ -16,11 +18,33 @@ export type { UndoDeclined, UndoEntry } from './undo-stack.ts';
 export { UNDO_QUIET } from './undo-stack.ts';
 
 const stack = new UndoStack();
+const offers = makeUndoOffers();
+
+export function offerUndo(title: string, button: string, restore: () => void): void {
+  let done = false;
+  let close: (() => void) | undefined;
+  const run = (): void => {
+    if (done) return;
+    done = true;
+    stop();
+    close?.();
+    restore();
+  };
+  const stop = offers.add(run, stack.top);
+  afterViewFocus(() => {
+    if (done) return;
+    const id = toast.add({ title, actionProps: { children: button, onClick: run }, onRemove: stop });
+    close = () => toast.close(id);
+  });
+}
 
 /** Whether there is anything to undo or redo, for buttons. */
 export const useUndo = create<{ canUndo: boolean; canRedo: boolean }>()(() => ({ canUndo: false, canRedo: false }));
 
-const publish = (): void => useUndo.setState({ canUndo: stack.canUndo, canRedo: stack.canRedo });
+const publish = (): void => {
+  offers.step(stack.top, stack.next, (entry) => stack.holds(entry));
+  useUndo.setState({ canUndo: stack.canUndo, canRedo: stack.canRedo });
+};
 
 /** Entries pushed while {@link joinUndo} runs, gathered into one. */
 let joining: UndoEntry[] | null = null;
@@ -112,6 +136,7 @@ export function redo(): void {
 
 /** Forgets every entry (the film was replaced). */
 export function clearUndo(): void {
+  offers.clear();
   stack.clear();
   publish();
 }
@@ -121,5 +146,13 @@ const inTextField = (): boolean => typeof document !== 'undefined' && document.a
 
 /** The undo keys (`undo-keys.ts`); none when the page is shown inline. */
 export function registerUndoShortcuts(registry: KeyRegistry = shortcuts): () => void {
-  return registerUndoKeys(registry, { undo, redo, inTextField }, isInlineDisplay());
+  const onUndo = (): void => { if (!offers.take()) undo(); };
+  const stop = registerUndoKeys(registry, { undo: onUndo, redo, inTextField }, isInlineDisplay());
+  if (typeof window === 'undefined') return stop;
+  window.addEventListener('input', offers.type, true);
+  return () => {
+    window.removeEventListener('input', offers.type, true);
+    offers.clear();
+    stop();
+  };
 }

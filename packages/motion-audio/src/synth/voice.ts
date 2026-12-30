@@ -86,7 +86,7 @@ export function voiceOf(event: ScoreEvent): Voice | null {
   const longest = patch.kind === 'band' && patch.instrument.sort === 'air' ? MAX_AIR_SECONDS : MAX_SOUND_SECONDS;
   return {
     t,
-    patch,
+    patch: patch.kind === 'band' && patch.instrument.sort === 'effect' && event.effectMix ? { ...patch, effectMix: event.effectMix } : patch,
     sound: {
       dur: bounded(event.dur, 0.25, 0.01, longest),
       midi: Math.round(bounded(event.midi, 60, 0, 127)),

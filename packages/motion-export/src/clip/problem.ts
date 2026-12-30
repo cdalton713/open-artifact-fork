@@ -14,6 +14,16 @@ export class VideoPartError extends Error {
   }
 }
 
+/** Keep the job's user-facing problem and distinguish worker availability from a bad file. */
+export class VideoWorkerError extends VideoPartError {
+  readonly phase: 'startup' | 'stalled';
+  constructor(phase: VideoWorkerError['phase'], problem: VideoPartProblem, cause?: unknown) {
+    super(problem, cause);
+    this.name = 'VideoWorkerError';
+    this.phase = phase;
+  }
+}
+
 /** What reading a video file found. */
 export interface VideoFileFacts {
   duration: number;
@@ -21,6 +31,11 @@ export interface VideoFileFacts {
   height: number;
   /** Frames a second, when the file says. */
   fps: number | null;
+  uneven?: boolean;
+  /** The browser's first working encoder and, when constrained, its largest supported short side. */
+  encoder?: 'avc' | 'vp9' | null;
+  encodeShort?: number;
+  soundTrack?: boolean;
   hasSound: boolean;
   avc?: boolean;
 }

@@ -13,6 +13,7 @@ import { laidNow, useLaidUi } from '../laid/state.ts';
 import { isLaidTake, laidVoiceOn } from '@openartifactsai/motion-core';
 import { takeCaptionsAction } from '../captions/TakeCaptions.tsx';
 import { setVoiceOn } from '../recording/VoiceViews.tsx';
+import { audioAction } from '../laid/sound.ts';
 import { recordVoiceTake, voiceTakeOff, voiceTakesShown } from '../recording/voice-take.ts';
 import * as voiceWords from '../recording/voice-words.ts';
 import { useFilm } from '../stores/film.ts';
@@ -155,7 +156,8 @@ export function ObjectMenu(): ReactElement | null {
   const sound = 'kind' in entry && entry.kind === 'sound';
   const take = open.on.kind === 'laid' && 'kind' in entry && isLaidTake(entry) ? entry : null;
   const takeCaptions = take === null ? null : takeCaptionsAction(take);
-  const states = statesOf(entry).filter((state) => state !== 'lock');
+  const audio = 'kind' in entry ? audioAction(laidNow(), entry) : null;
+  const states = statesOf(entry).filter((state) => state !== 'lock' && !(state === 'mute' && !sound && audio?.restore));
   const onRow = open.on.element.matches('[data-laid-id], [data-title-chip]');
   const run = (act: () => void, keepFocus = false): void => {
     taken.current = keepFocus;
@@ -183,6 +185,11 @@ export function ObjectMenu(): ReactElement | null {
           {locked ? words.UNLOCK : words.LOCK}
         </MenuItem>
         {states.length > 0 ? <MenuSeparator /> : null}
+        {audio && (
+          <MenuItem disabled={!!(wait ?? audio.disabled)} description={wait ?? audio.disabled ?? undefined} onSelect={() => run(audio.run, true)}>
+            {audio.label}
+          </MenuItem>
+        )}
         {states.map((state) =>
           state === 'mute' && take !== null && !laidVoiceOn(laidNow(), 'own') ? (
             <MenuItem key={state} disabled={wait !== null} title={wait ?? undefined} onSelect={() => run(() => void setVoiceOn('own', true))}>

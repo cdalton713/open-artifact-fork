@@ -1,5 +1,7 @@
 // First: values kept under the names from before the rename move to their new keys before any module reads them.
 import '@openartifactsai/runtime/legacy-storage';
+import { restoreTaskProvider } from './engine/paint-tasks.ts';
+import './host/early-input.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CrashBoundary, Toaster, TooltipProvider } from '@openartifactsai/ui';
@@ -8,6 +10,7 @@ import { bootVideoApp } from './app/start.ts';
 import { CRASH_ADVICE, CRASH_TITLE } from './app/words.ts';
 import './styles.css';
 
+restoreTaskProvider();
 const root = document.getElementById('root');
 if (root === null) throw new Error('missing #root');
 

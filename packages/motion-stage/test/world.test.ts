@@ -212,12 +212,19 @@ test('motion sampling restores the drawing after the scan, even on a failed samp
   let frame = 0,
     angle = 0;
   const matrix = { a: 1, e: 0, f: 0 };
+  let samples = 0;
   const subject = {
+    view_: 'side',
+    version: () => samples,
     el: Object.assign({} as SVGGraphicsElement, { transform: { baseVal: { consolidate: () => ({ matrix }) } } }),
     sway_: undefined as { ear: number; tail: number[]; key: string } | undefined,
     reading_: 0,
     quiet_: 0,
     play(t: number) {
+      if (this.reading_) {
+        assert.equal(this.quiet_, 0);
+        samples++;
+      }
       frame = t;
       matrix.e = t * 50;
       matrix.f = 40 * Math.sin(t * 3);
@@ -229,10 +236,14 @@ test('motion sampling restores the drawing after the scan, even on a failed samp
   assert.equal(follow(subject), play);
   play.play(0.6);
   const saved = angle;
+  const firstScan = samples;
+  assert.equal(firstScan, 241);
+  subject.view_ = 'front';
   assert.notEqual(saved, 0);
   play.play(1.8);
   play.play(0.6);
   assert.equal(angle, saved);
+  assert.equal(samples, firstScan);
   assert.equal(frame, 0.6);
   assert.equal(subject.reading_, 0);
   assert.equal(subject.quiet_, 0);

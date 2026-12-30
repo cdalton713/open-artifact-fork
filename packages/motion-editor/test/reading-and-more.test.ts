@@ -297,3 +297,25 @@ test('the lines said are saved one file per language, lines with no language fir
     ],
   );
 });
+
+test('a split scene reads its description once, in playback order, even with another scene in between', () => {
+  const scenes: SceneEntry[] = [
+    { id: 'intro', dur: filmSeconds(4), name: 'Intro', desc: 'The sun rises' },
+    { id: 'next', dur: filmSeconds(2), name: 'Next', desc: 'A boat passes' },
+  ];
+  const clock = [
+    { ...part('intro-b', 'Sunrise', 0, 2), piece: { of: 'intro', from: filmSeconds(2), was: filmSeconds(4) } },
+    part('next', 'Next', 2, 2),
+    { ...part('intro', 'Reprise', 4, 2), piece: { of: 'intro', from: filmSeconds(0), was: filmSeconds(4) } },
+  ];
+  const parts = textParts(clock, 6);
+  const read = new Map([[partKey(parts[2]!, 2), [{ text: 'Morning', atStart: true }]]]);
+  const entries = sceneTexts({ parts, scenes, reports: null, read, spoken: [{ at: 4.5, text: 'Good morning' }] });
+  const descriptions = ['The sun rises', 'A boat passes', ''];
+  assert.deepEqual(entries.map((scene) => scene.note), descriptions);
+  assert.deepEqual(clock.map((_, i) => sceneWords(clock, scenes, i)), descriptions);
+  assert.equal(entries[0]?.trimmed, true);
+  assert.equal(entries[2]?.trimmed, undefined);
+  assert.deepEqual(entries[2]?.shown, ['Morning']);
+  assert.deepEqual(entries[2]?.spoken, ['Good morning']);
+});

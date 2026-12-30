@@ -10,14 +10,10 @@ description: >-
 
 # Motion
 
-A film lives in `<root>/db/`. Its page plays the scenes, shows your writes live and keeps the
-person's edits in its own records. Each scene module draws from time `t`. Shared modules supply
-the plan, layout, drawings and sound. Read each guide in `reference/` as its task comes up.
-
-Check the open film's context before suggesting optional tools. The usual workflow is to edit the scene
-documents, review the result in the player and export an MP4 or GIF. Only offer the versions strip,
-pages, alternate ratios, sliders or recording when the page reports those features.
-Keep any saved variants and editing records intact. Use offline stills if the page declines a preview.
+Call the result a video and parallel edits variants. In `<root>/db/` each scene draws from time
+`t`. Shared modules supply the plan, pictures and sound. The player shows writes live.
+Preserve variants and the person's editing records. Offer pages, variants, new ratios, sliders
+or recording only when the view context lists them. If preview is declined, use offline stills.
 
 **With a host**, reuse the given film. To create one use `Artifact {action: "publish", type_url:
 "open-artifacts://type/motion", title, open: "after_first_write"}`. Keep the returned `url`,
@@ -41,7 +37,7 @@ by itself; else open `view_url` in a built-in browser, else `ShowArtifact {url}`
   `version-edits/` and `look/seen` to the editor. If any such module besides
   `fetched-fonts.json` exists, read `reference/by-hand.md` before editing. Set type in `scenes.json`.
   A person's `refaced.json` overrides it. `fetched-fonts.json` only lists stored fonts.
-  Zooming the timeline or the optional versions grid changes only that view.
+  Zooming the timeline or the optional variant grid changes only that view.
 
 - **Nothing the person says goes into the film's data unless they asked for it there:** whoever can open it can read
   it all, shown or not. Write no log, note or reason beside a change.
@@ -65,11 +61,9 @@ by itself; else open `view_url` in a built-in browser, else `ShowArtifact {url}`
   system's colors and type. A drawn stand-in for a real thing of theirs is a fault. When the film sells software or
   teaches a task in it, the screens are shown in use (`reference/finalize.md`); choose the look with that
   in mind. With a design system in play, read `reference/design-systems.md` before the first scene.
-- **Say when you wait on them.** When the film exists and you are about to ask the person something and wait for the
-  answer (the form, or a question in a later turn), run `open-artifacts asking <root>` first, in the same turn: the
-  page then says "Waiting for you" instead of that you stopped. Your next read, write or `wait` ends it; if you go on
-  without asking after all, `open-artifacts asking <root> --done`. A film you have not created yet has no page: skip
-  it then.
+- Before asking a question about an existing film and waiting for a reply, run
+  `open-artifacts asking <root>` in the same turn. The page shows “Waiting for you” until the next
+  read, write or `wait`. If you proceed without asking, run `open-artifacts asking <root> --done`.
 
 If the person or a permission check declines a call, don't resend it, in the same words or new ones, unless they ask
 again; tell them, and carry on without it. A reply saying only that no verdict was reached isn't a refusal: try the call
@@ -133,7 +127,7 @@ describes. A folder of videos or a `local:` asset requires `reference/local-foot
    `reference/direction.md` when the look is yours or a system's to set and the film explains, teaches, reports,
    presents a product or promotes, and, with a system in play, `reference/design-systems.md` and
    `reference/lead-and-library.md`, then what they name, `reference/shaders.md` for a requested shader, a moving background, a launch or
-   product film, or any place with water, sky, fog, fire, smoke, a pour or light through glass, `reference/versions.md` for pages, versions or takes, `reference/ratios.md`
+   product film, or any place with water, sky, fog, fire, smoke, a pour or light through glass, `reference/versions.md` for pages, variants or takes, `reference/ratios.md`
    when more than one aspect ratio is wanted, `reference/explainer.md` if the film explains something: how a thing
    works, a finding, a piece of news, and `reference/history.md` with it if it tells history or a real person's story,
    and `reference/clarity.md` when a film of 30 s or more explains, teaches, reports or presents a product).
@@ -178,7 +172,7 @@ describes. A folder of videos or a `local:` asset requires `reference/local-foot
    If the viewer supports preview requests, `reference/look.md` also covers `look/ask`. Check
    timed changes and alternate views. After repairs inspect the affected moments again.
 8. **Deliver.** Include `view_url` or `url` once and say how to play the film and hear its sound.
-   State any omission or unverified part briefly. For a recording, a local video or a set of versions
+   State any omission or unverified part briefly. For a recording, a local video or a set of variants
    use its guide's closing advice. If a fix changed a film they may have saved, remind them to export
    again. Follow `reference/second-draft.md` for feedback after a first viewing and for making another
    draft. Keep the close short.
@@ -191,7 +185,7 @@ much as for a change: first `list` the `modules` collection (`open-artifacts rea
 way). A film cut short is taken up, never started over. The film's store is the
 truth: read before you change, change only what was asked, keep scene ids, and keep `base.css`, `shared.js` and the
 shared modules additive. A scene added, dropped or retimed goes through `scenes.json`, and the score is fitted to the
-new times, with no `T.<id>` of a dropped scene left (it would sound at 0:00). A film with other versions or other
+new times, with no `T.<id>` of a dropped scene left (it would sound at 0:00). A film with other variants or other
 aspect ratios also goes by `reference/versions.md` or `reference/ratios.md`.
 
 ## Requests from the page
@@ -205,12 +199,9 @@ holds. With no context and no way to tell what "this" is, ask which they mean.
 
 ## Comments
 
-A comment is pinned to a moment, a spot or a box in the frame at a moment, or a stretch of the timeline, and may carry
-marks drawn on one frame, named by its second, frame number and timecode, with a picture of it (`reference/later.md`,
-"How reviewers review", maps a pin to a scene and an element). Read the threads
-(ArtifactComments `read`), make the changes in one pass, then reply in each with what changed and resolve it
-(ArtifactComments `reply` with `resolve: true`). Answer only threads sent to you or raised in chat; leave one you did
-not act on open, saying why.
+Read the threads sent to you or raised in chat with ArtifactComments `read`. Map each pin or mark
+to its frame and scene with `reference/later.md`. Make one pass, then `reply` to each thread.
+Describe the change and set `resolve: true` for finished work. Explain any open items.
 
 ## Whose words
 
@@ -242,6 +233,11 @@ For undo, restore, archives, LAN sharing or git, read `reference/cli.md`. Never 
 | `reference/kinds.md` | a no, or the form, near a kind of film this type doesn't make |
 | `reference/voice.md` | a voiceover, a narration, their audio, a clip's own sound; a film that speaks; writing a spoken line |
 | `reference/local-footage.md` | editing `local:` video or working from a folder of originals |
+| `reference/product.md` | before planning an app demo without photos |
+| `reference/product-blocks.md` | use with the demo guide for a shared `W.space` |
+| `reference/product-ui.md` | also read for software launches and trailers |
+| `reference/own-sounds.md` | before scoring with supplied effects |
+| `reference/timing.md` | a `too fast to read` warning |
 | `reference/footage.md` | anything with their own video |
 | `reference/rebuild.md` | rebuilding a screen recording as editable layers, only when asked |
 | `reference/page-scenes.md` | a `video-`, `photo-` or `rec-` scene from the page |
@@ -272,7 +268,7 @@ For undo, restore, archives, LAN sharing or git, read `reference/cli.md`. Never 
 | `reference/sizzle.md` | a sizzle reel (card 0 of `hype.md`), or code that calls `kit.motifs` |
 | `reference/sizzle-sections.md` | a sizzle reel’s sections, drawings and joins, calendar strips, paper shutters or an animated ground |
 | `reference/hype-poster.md` | a gig poster (card 2 of `hype.md`), or code that calls `FX.poster` |
-| `reference/versions.md` | pages, versions or takes, requested or in the film |
+| `reference/versions.md` | pages, variants or takes, requested or in the film |
 | `reference/ratios.md` | more than one aspect ratio, wanted or in the film |
 | `reference/second-draft.md` | delivering a first cut or acting on feedback from the screening |
 | `reference/later.md` | any later turn; a request from the page |

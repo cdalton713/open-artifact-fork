@@ -48,25 +48,31 @@ it('Motion version history previews a saved film and restores it for both open p
     const url = daemon.viewUrl(daemon.store.create({ root, type: 'motion', title: 'Motion playback test' }).id);
     const peer = await browser.load(url, { ready: textIn('Second cut') });
     const page = await browser.load(url, { ready: textIn('Second cut') });
-    const clickInside = async (expression) => {
-      assert.ok(await page.waitFor(expression, 8000), 'missing ' + expression);
-      assert.ok((await page.evaluateAll(`(() => { const button = ${expression}; if (button) { button.scrollIntoView({ block: 'nearest' }); button.click(); return true; } })()`)).includes(true));
+    const pressInside = async (expression) => {
+      const focus = `(() => {
+        const button = ${expression};
+        if (!button || button.disabled) return false;
+        button.focus();
+        return document.activeElement === button;
+      })()`;
+      assert.ok(await page.waitFor(focus, 8000), 'cannot focus ' + expression);
+      await page.press('Enter');
     };
     await shots(page, 'motion-toolbar.png');
     await clickOn(page, buttonNamed('Version history'));
-    await clickInside('[...document.querySelectorAll(\'[role="dialog"] button[aria-expanded]\')].at(-1)');
-    await clickInside(buttonNamed('Preview'));
+    await pressInside('[...document.querySelectorAll(\'[role="dialog"] button[aria-expanded]\')].at(-1)');
+    await pressInside(buttonNamed('Preview'));
     assert.ok(await page.waitFor('document.querySelector(\'input[aria-label="Preview time"]\')', 15000));
     assert.ok(await page.waitFor(textIn('Hello motion'), 5000));
     assert.ok(await page.waitFor(textIn('Second cut'), 5000));
     assert.equal(read(), current);
     await page.evaluateAll(`${buttonNamed('Restore this version')}?.scrollIntoView({ block: 'nearest' })`);
     await shots(page, 'motion-preview.png');
-    await clickInside(buttonNamed('Play from start'));
+    await pressInside(buttonNamed('Play from start'));
     assert.ok(await page.waitFor('document.querySelector(\'[aria-label="Read-only film preview"] [data-animation-playing]\')', 5000));
-    await clickInside(buttonNamed('Restore this version'));
+    await pressInside(buttonNamed('Restore this version'));
     assert.equal(read(), current);
-    await clickInside(buttonNamed('Restore'));
+    await pressInside(buttonNamed('Restore'));
     assert.ok(await until(() => read() === original, 10000));
     assert.ok(await peer.waitFor(textIn('Hello motion'), 10000));
     assert.ok(await page.waitFor('document.querySelectorAll(\'[role="dialog"] button[aria-expanded]\').length === 3 && !document.querySelector(\'input[aria-label="Preview time"]\')', 10000));
@@ -75,6 +81,12 @@ it('Motion version history previews a saved film and restores it for both open p
     assert.equal(after[0].restoredFrom, first);
     assert.deepEqual(after.slice(1).map((version) => version.n), before);
     await shots(page, 'motion-restored.png');
+    const inHistory = `document.hasFocus() && document.activeElement?.closest('[data-modal-dialog]')?.querySelector('button[aria-expanded]')`;
+    assert.ok(await page.waitFor(inHistory, 3000), 'the history dialog should keep keyboard focus after restoring a film');
+    await page.press('Tab');
+    assert.ok(await page.waitFor(inHistory, 3000), 'Tab should stay in history');
+    await page.press('Escape');
+    assert.ok(await until(async () => !(await page.evaluateAll(`!!document.querySelector('[data-modal-dialog] button[aria-expanded]')`)).includes(true)));
     assert.deepEqual([...page.problems, ...peer.problems], []);
   } finally {
     await browser.close();

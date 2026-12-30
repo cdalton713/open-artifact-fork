@@ -5,12 +5,18 @@
  */
 
 import { ALL_FORMATS, BlobSource, Conversion, Input, type ConversionAudioOptions } from 'mediabunny';
-import { EncoderSilent, defaultTracks, firstAudioCodec, installCodecFixes, longestShownSize, releaseToneMappers, standardRangeStep, watchForSilence } from '@openartifactsai/editor-kit/video-codecs';
-import { looksLikeVideoFile, type VideoEncodePlan } from '@openartifactsai/motion-core';
+import {
+  EncoderSilent, defaultTracks, firstAudioCodec, installCodecFixes, longestShownSize,
+  placeFrame, placeSound, releaseToneMappers, standardRangeStep, watchForSilence,
+} from '@openartifactsai/editor-kit/video-codecs';
+import { VIDEO_ENCODE_AUDIO_BITRATE, looksLikeVideoFile, type RecordingEncoding, type VideoEncodePlan } from '@openartifactsai/motion-core';
 import { supportsEncoderAttempt } from '../video/attempts.ts';
-import { encodePart, prepareConversion, type PartEncoding } from './codec-fallback.ts';
+import { encodePart, encodeRecording, prepareConversion, probeClipEncoder, type PartEncoder, type PartEncoding } from './codec-fallback.ts';
+import { replaceVoice } from './voice-media.ts';
 import { createMp4Output, withoutResizableArrayBuffers } from '../video/output.ts';
 import { VideoPartError, type VideoFileFacts, type VideoPart } from './problem.ts';
+import { CADENCE_SAMPLES, copySelectedSound, movieCut, selectionWindow, unevenFrames } from './part-clock.ts';
+import { sampleClock, soundClock } from './sound-clock.ts';
 
 const HEAD_BYTES = 16;
 
@@ -29,18 +35,29 @@ export async function readVideoFile(file: Blob, longest = false): Promise<VideoF
     const video = await input.getPrimaryVideoTrack();
     if (video === null) throw new VideoPartError('not-video');
     if (!(await video.canDecode())) throw new VideoPartError('unreadable');
-    const duration = await input.computeDuration();
-    const stats = await video.computePacketStats(60).catch(() => null);
-    const audio = await input.getPrimaryAudioTrack();
+    const [cut, rawDuration, stats, audio] = await Promise.all([
+      movieCut(file, input, video),
+      input.computeDuration(),
+      video.computePacketStats(CADENCE_SAMPLES).catch(() => null),
+      input.getPrimaryAudioTrack(),
+    ]);
+    const duration = cut?.length ?? rawDuration;
     if (!(duration > 0) || !(video.displayWidth > 0 && video.displayHeight > 0)) throw new VideoPartError('unreadable');
-    const size = (longest ? await longestShownSize(video, duration) : null) ?? { width: video.displayWidth, height: video.displayHeight };
+    const size = (longest ? await longestShownSize(video, rawDuration) : null) ?? { width: video.displayWidth, height: video.displayHeight };
+    const uneven = stats && await unevenFrames(video, stats.averagePacketRate).catch(() => false);
+    installCodecFixes();
+    const capability = await probeClipEncoder(size, (plan) => canConvertVideo(plan, plan.codec));
+    const sound = capability.encoder && audio && await partSound(input, { codec: capability.encoder, audioBitrate: VIDEO_ENCODE_AUDIO_BITRATE });
     return {
+      ...capability,
       duration,
       width: size.width,
       height: size.height,
       fps: stats !== null && stats.averagePacketRate > 0 ? stats.averagePacketRate : null,
+      ...(uneven ? { uneven: true } : {}),
       avc: video.codec === 'avc',
-      hasSound: audio !== null && (await audio.canDecode()),
+      soundTrack: audio !== null,
+      hasSound: !!sound,
     };
   } catch (error) {
     throw error instanceof VideoPartError ? error : new VideoPartError('unreadable', error);
@@ -60,6 +77,10 @@ export function canConvertVideo(plan: VideoEncodePlan, codec: PartEncoding['code
 }
 
 export interface VideoPartOptions {
+  forText?: boolean;
+  avcOnly?: boolean;
+  recording?: RecordingEncoding;
+  replacement?: Blob;
   /** The part, in the file's seconds. */
   start: number;
   end: number;
@@ -78,7 +99,7 @@ interface Tries {
 }
 
 /** How the sound goes into the part: written again, copied from a compatible track, or left out. */
-async function partSound(input: Input, plan: PartEncoding): Promise<ConversionAudioOptions | null> {
+async function partSound(input: Input, plan: Pick<PartEncoding, 'audioBitrate' | 'codec'>): Promise<ConversionAudioOptions | null> {
   try {
     const track = await input.getPrimaryAudioTrack();
     if (!track) return null;
@@ -87,7 +108,7 @@ async function partSound(input: Input, plan: PartEncoding): Promise<ConversionAu
       const codec = await firstAudioCodec(plan.codec === 'avc' ? ['aac', 'opus'] : ['opus'], { numberOfChannels, sampleRate: 48_000, bitrate: plan.audioBitrate }, 'settle');
       if (codec) return { codec, numberOfChannels, sampleRate: 48_000, bitrate: plan.audioBitrate, forceTranscode: true };
     }
-    return track.codec === 'aac' || (plan.codec === 'vp9' && track.codec === 'opus') ? {} : null;
+    return track.codec === (plan.codec === 'avc' ? 'aac' : 'opus') ? {} : null;
   } catch {
     return null;
   }
@@ -104,7 +125,7 @@ async function convertOnce(file: Blob, options: VideoPartOptions, plan: PartEnco
   let conversion: Conversion | undefined;
   let active = true;
   try {
-    const sound = withSound && options.facts.hasSound ? await partSound(input, plan) : null;
+    const sound = withSound && plan.audioBitrate > 0 && options.facts.hasSound ? await partSound(input, plan) : null;
     tries.writingSound = sound?.codec !== undefined;
     const video = await input.getPrimaryVideoTrack();
     const matrix = video ? (await video.getColorSpace().catch(() => null))?.matrix : null;
@@ -112,24 +133,51 @@ async function convertOnce(file: Blob, options: VideoPartOptions, plan: PartEnco
     const toStandard = video ? await standardRangeStep(video, file, plan.width, plan.height) : null;
     const sameSize = video !== null && video.displayWidth === plan.width && video.displayHeight === plan.height;
     defaultTracks(mp4.output);
+    const cut = video && await movieCut(file, input, video);
+    const window = cut && selectionWindow(cut, options.start, options.end, tries.writingSound);
+    const move = window && placeFrame(window.picture, plan.fps, () => encoders.rewind());
+    const copy = !!(window && sound && !sound.codec && window.sound.length > 0);
+    const trim = window?.trim ?? { start: options.start, end: options.end };
+    const audio: ConversionAudioOptions = !sound || copy || window?.sound.length === 0 ? { discard: true } : sound;
+    if (audio.codec) {
+      const track = await input.getPrimaryAudioTrack();
+      const limit = performance.now() + 5000;
+      const clock = track && await soundClock(track, trim.start, trim.end, () => performance.now() < limit).catch(() => null);
+      const at = sampleClock(clock, trim.start);
+      const slice = window && placeSound(window.sound);
+      if (clock?.rests.length || slice) audio.process = (sample) => {
+        sample.setTimestamp(at(sample.timestamp, sample.duration));
+        return slice ? slice(sample) : sample;
+      };
+    }
     const preparing = withoutResizableArrayBuffers(() =>
       Conversion.init({
         input,
         output: mp4.output,
         tracks: 'primary',
-        trim: { start: options.start, end: options.end },
+        trim,
+        composable: !!copy,
         video: {
           codec: plan.codec,
           width: plan.width,
           height: plan.height,
           fit: 'contain',
+          allowRotationMetadata: false,
           bitrate: plan.bitrate,
-          frameRate: plan.fps,
+          ...(plan.keyFrameSeconds ? { keyFrameInterval: plan.keyFrameSeconds } : { frameRate: plan.fps }),
           forceTranscode: true,
           ...(baseline && sameSize ? { crop: { left: 0, top: 0, width: plan.width, height: plan.height } } : {}),
-          ...(toStandard ? { process: toStandard } : {}),
+          process(frame) {
+            if (plan.keyFrameSeconds && frame.duration === 0) frame.setDuration(1 / 30);
+            if (move && move(frame) === null) return null;
+            if (frame.timestamp >= options.end - options.start) {
+              encoders.rewind();
+              return null;
+            }
+            return toStandard ? toStandard(frame) : frame;
+          },
         },
-        audio: sound ?? { discard: true },
+        audio,
         showWarnings: false,
       }),
     );
@@ -144,14 +192,21 @@ async function convertOnce(file: Blob, options: VideoPartOptions, plan: PartEnco
     const abort = (): void => void made.cancel();
     options.signal?.addEventListener('abort', abort, { once: true });
     try {
-      await Promise.race([made.execute(), silent]);
+      const write = async (): Promise<void> => {
+        if (!copy || !window) return made.execute();
+        const copyPackets = await copySelectedSound(input, mp4.output, window.sound);
+        await mp4.output.start();
+        await Promise.all([made.execute(), copyPackets()]);
+        await mp4.output.finalize();
+      };
+      await Promise.race([write(), silent]);
     } finally {
       options.signal?.removeEventListener('abort', abort);
     }
     options.signal?.throwIfAborted();
     const bytes = mp4.file();
     if (bytes === null) throw new VideoPartError('failed');
-    return { bytes, width: plan.width, height: plan.height, sound: sound !== null && made.utilizedTracks.some((track) => track.isAudioTrack()) };
+    return { bytes, width: plan.width, height: plan.height, sound: !!copy || (sound !== null && made.utilizedTracks.some((track) => track.isAudioTrack())) };
   } catch (error) {
     encoders.closeAll();
     void conversion?.cancel().catch(() => undefined);
@@ -192,13 +247,24 @@ async function convertTry(file: Blob, options: VideoPartOptions, plan: PartEncod
  */
 export async function convertVideoPart(file: Blob, options: VideoPartOptions): Promise<VideoPart> {
   options.signal?.throwIfAborted();
+  if (options.facts.encoder === null || (options.avcOnly && options.facts.encoder === 'vp9')) throw new VideoPartError('no-encoder');
   // The support query must also see the wrapper that recognises Baseline-only H.264 encoders.
   installCodecFixes();
   const tries: Tries = { baseline: false, writingSound: false };
-  return encodePart(options.facts, options.end - options.start, {
-    supports: (plan) => canConvertVideo(plan, plan.codec, options.signal),
-    encode: (plan, report) => convertTry(file, options, plan, tries, report),
+  const encoder: PartEncoder = {
+    async supports(plan) {
+      if (options.avcOnly && plan.codec !== 'avc') return false;
+      if (options.facts.encoder === 'vp9' && plan.codec === 'avc') return false;
+      return canConvertVideo(plan, plan.codec, options.signal);
+    },
+    async encode(plan, report) {
+      const part = await convertTry(file, options, plan, tries, report);
+      if (!options.replacement) return part;
+      const bytes = await replaceVoice(part.bytes, options.replacement, options.recording?.audioBitrate, false);
+      return { ...part, bytes, sound: true };
+    },
     signal: options.signal,
     onProgress: options.onProgress,
-  });
+  };
+  return options.recording ? encodeRecording(options.recording, encoder) : encodePart(options.facts, options.end - options.start, encoder, options.forText);
 }

@@ -38,7 +38,7 @@ export function StylePanel(): ReactElement {
   if (palette.view === null && palette.named.length === 0 && fontRows === null) return <Message>{palette.looking ? FINDING_STYLE : NOTHING_TO_STYLE(agent)}</Message>;
   return (
     <div className="flex flex-col gap-5 px-4 py-3">
-      {palette.named.length === 0 ? null : <ColorsSection named={palette.named} pairs={palette.pairs} written={palette.written} canEdit={palette.canEdit} />}
+      {palette.named.length === 0 ? null : <ColorsSection named={palette.named} pairs={palette.pairs} canEdit={palette.canEdit} />}
       {palette.view === null ? null : <PaletteSection view={palette.view} canEdit={palette.canEdit} />}
       {palette.looking ? (
         <p role="status" className="-mt-3 text-[13px] text-chrome-muted">

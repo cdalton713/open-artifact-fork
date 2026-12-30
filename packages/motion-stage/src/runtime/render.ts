@@ -1,4 +1,6 @@
 import type { PlaySeconds } from '@openartifactsai/motion-core';
+import { RenderTurn } from './render-turn.ts';
+import { inWebKit } from './browser.ts';
 import { drawTitles } from './hand-titles/index.ts';
 import { forgetErrors, reportError } from './console.ts';
 import type { FilmSeconds } from '@openartifactsai/motion-core';
@@ -300,6 +302,8 @@ interface Asked {
 let pending: Asked | null = null;
 let asked: Asked | null = null;
 let queued = false;
+const PlaybackChannel = inWebKit() ? RealMessageChannel : null;
+const turnsForPlayback = PlaybackChannel ? new RenderTurn(() => new PlaybackChannel(), flushRender) : null;
 /** The render count of the newest frame said to be presented. */
 let presented = 0;
 let shownT: PlaySeconds | null = null;
@@ -321,6 +325,7 @@ export const setShown = (t: PlaySeconds): void => {
 
 export function askRender(next: Asked): void {
   pending = next;
+  if (turnsForPlayback?.request(realNow(), next.playing, busy.framing)) return;
   if (!queued) {
     queued = true;
     requestAnimationFrame(flushRender);

@@ -8,14 +8,10 @@ interface MovingDrawing {
   play(time: number): unknown;
   spot?(name: string): readonly number[];
   anchor?(name: string): readonly number[];
-  version?(): number;
-  leansOn?(): MovingDrawing[];
   sway_?: Joint;
   camera?: object;
   reading_?: number;
-  quiet_?: number;
   reach_?: number;
-  view_?: string;
 }
 
 const fps = 60;
@@ -40,9 +36,7 @@ function scan(body: MovingDrawing, until: number, spot: string, delta: XY, now: 
   const last = Math.ceil((until + 2) * fps);
   const samples: XY[] = [];
   const sides: number[] = [];
-  const quiet = num(body.quiet_),
-    read = num(body.reading_);
-  body.quiet_ = quiet + 1;
+  const read = num(body.reading_);
   body.reading_ = read + 1;
   try {
     for (let i = 0; i <= last; i++) {
@@ -54,7 +48,6 @@ function scan(body: MovingDrawing, until: number, spot: string, delta: XY, now: 
     }
   } finally {
     body.reading_ = read;
-    body.quiet_ = quiet;
     body.play(now);
   }
   const trajectory = lowPass(samples);
@@ -71,18 +64,9 @@ function scan(body: MovingDrawing, until: number, spot: string, delta: XY, now: 
 
 function positions(body: MovingDrawing, options: Values, spot: string, delta: XY) {
   const end = clamp(num(options.to) || 12, 1, 120);
-  let view: string | undefined;
-  let sample: ReturnType<typeof scan>;
-  return (now: number) => {
-    const visited = new Set([body]);
-    for (const node of visited) for (const parent of node.leansOn?.() ?? []) visited.add(parent);
-    const tag = JSON.stringify([...visited].map((node) => [node.view_, node.version?.()]));
-    if (view !== tag) {
-      sample = scan(body, end, spot, delta, now);
-      view = tag;
-    }
-    return sample;
-  };
+  // A trajectory belongs to the drawing. Turning the view must not resample its past.
+  let path: ReturnType<typeof scan> | undefined;
+  return (now: number) => (path ??= scan(body, end, spot, delta, now));
 }
 
 // Convolve past anchor displacements with a damped spring instead of advancing a simulation on each draw.

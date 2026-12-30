@@ -35,7 +35,7 @@ export interface HeldFrames {
 }
 
 /** One frame as a picture `width` × `height`; rejects with FrameRenderError or FrameStallError. */
-export type ExportFrame = (t: PlaySeconds, width: number, height: number) => Promise<ImageBitmap>;
+export type ExportFrame = (t: PlaySeconds, width: number, height: number, readAhead?: boolean) => Promise<ImageBitmap>;
 
 /** Each encoding attempt starts again at byte zero. */
 export interface MovieDestination {

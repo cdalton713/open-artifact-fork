@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { filmSeconds, playSeconds } from '@openartifactsai/motion-core';
 import type { LayerLook, LayerRow } from '@openartifactsai/motion-stage/protocol';
-import { boldItalicKey, placeTextBar, styleChipLabel, textBarApplies, textRowForWord, wordEdges, type TextBarGate } from '../src/layers/text-bar-place.ts';
+import { boldItalicKey, placeTextBar, styleChipLabel, textBarApplies, textRowForWord, textMenuOffset, wordEdges, type TextBarGate } from '../src/layers/text-bar-place.ts';
 
 const look = { cls: 'line', kin: '0/1', at: filmSeconds(1) } as unknown as LayerLook;
 
@@ -122,4 +122,18 @@ test('a word asked for by a tap is scrolled to quietly, one asked for otherwise 
   assert.equal(loud?.quiet, undefined);
   assert.equal(loud?.seq, (quiet?.seq ?? 0) + 1);
   useText.setState({ asked: null });
+});
+
+test('a menu clears the whole field first, then the selected words, within reach of its trigger', () => {
+  const area = (left: number, right: number) => ({ left, right, top: 20, bottom: 40 });
+  const menu = area(80, 200);
+  const grip = area(90, 220);
+  const box = area(110, 170);
+  assert.equal(textMenuOffset(menu, { box }, grip, 390), 98);
+  assert.equal(textMenuOffset(menu, { box }, grip, 280), 0);
+  assert.equal(textMenuOffset(menu, { box, words: area(156, 170) }, grip, 280), -52);
+  assert.equal(textMenuOffset(menu, { box, words: area(128, 146) }, grip, 224), -72);
+  assert.equal(textMenuOffset(menu, { box: area(20, 140) }, grip, 390), 0);
+  assert.equal(textMenuOffset({ ...menu, top: 40, bottom: 60 }, { box }, grip, 390), 0);
+  assert.equal(textMenuOffset(menu, { box, words: area(110, 128) }, area(144, 150), 212), 0);
 });

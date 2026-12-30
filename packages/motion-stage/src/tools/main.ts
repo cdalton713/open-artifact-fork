@@ -12,6 +12,7 @@ import { spaceStep } from '../runtime/look/space.ts';
 import { firstFlashSpan, flashSpans, MOST_FLASH_SECONDS, MOST_MISSED_PICTURES, type FlashScan } from './flash-spans.ts';
 import { toolsFilm } from './film.ts';
 import { narrationHolds } from './holds.ts';
+import type { ClipWindow } from './listen.ts';
 import { sceneLevels, sceneSound } from './levels.ts';
 import { scoreReport } from './score.ts';
 import { TOOLS_GLOBAL } from './types.ts';
@@ -35,7 +36,7 @@ interface Loaded {
   meta: StageMeta;
   score: PlayedScore | null;
   narration: NarrationReport | null;
-  clips: { at: number; dur: number }[];
+  clips: ClipWindow[];
 }
 
 interface Mounted {
@@ -135,6 +136,7 @@ function hear(own: Mounted, message: StageToHost): void {
     case 'link':
     case 'clip-sound':
     case 'titles':
+    case 'wrapped':
     case 'typed':
       return;
     default: {
@@ -354,11 +356,12 @@ const tools: FilmTools = {
     return narrationHolds(
       loaded.meta,
       loaded.narration,
-      async (t, w, h) => {
+      async (t, w, h, captions) => {
         canvas.width = w;
         canvas.height = h;
         const frame = await pull(own, within(t, loaded.meta), {
           scale: Math.min(1, (2 * w) / loaded.meta.width),
+          ...(captions === false ? { captions } : {}),
           smallMedia: true,
           readFx: true,
           smooth: false,

@@ -1,3 +1,4 @@
+import { inWebKit } from '../browser.ts';
 import { ei, eo, seg } from './math.ts';
 
 export interface TextFxOptions {
@@ -24,7 +25,8 @@ function split(el: Element): HTMLSpanElement[] {
     const span = document.createElement('span');
     span.textContent = word;
     span.style.display = 'inline-block';
-    span.style.willChange = 'opacity, transform';
+    if (inWebKit() && navigator.maxTouchPoints > 0) span.style.position = 'relative';
+    else span.style.willChange = 'opacity, transform';
     el.appendChild(span);
     spans.push(span);
   }

@@ -159,7 +159,7 @@ async function encodePhoto(bitmap: ImageBitmap, clear: boolean): Promise<{ blob:
 }
 
 /** Reads a picked photo and shows it to set its length and words. */
-export async function pickPhotoFile(file: File): Promise<void> {
+export async function pickPhotoFile(file: File, description = ''): Promise<void> {
   if (file.size > MAX_PHOTO_FILE_BYTES) {
     backToPick(words.PICTURE_TOO_LARGE);
     return;
@@ -187,7 +187,7 @@ export async function pickPhotoFile(file: File): Promise<void> {
     height: bitmap.height,
     ...look,
     length: Math.min(PHOTO_DEFAULT_SECONDS, Math.max(MIN_CLIP_SCENE_SECONDS, longest)),
-    desc: '',
+    desc: cleanPhotoDesc(description),
   };
   bitmap.close();
   useAddVideo.setState({ phase: 'photo', photo, longest, error: room.ok ? null : roomWords(room.reason === 'form' ? 'form' : room.reason) });
@@ -314,7 +314,7 @@ export async function addPhoto(): Promise<void> {
 }
 
 /** Reads what was picked or dropped: one video or photo as before, several as a list to add at once. */
-export async function pickFiles(files: readonly File[]): Promise<void> {
+export async function pickFiles(files: readonly File[], description = ''): Promise<void> {
   const { kind } = useAddVideo.getState();
   const wanted = kind === 'photo' ? files.filter(isPhotoFileLike) : files;
   if (wanted.length === 0) {
@@ -323,7 +323,7 @@ export async function pickFiles(files: readonly File[]): Promise<void> {
   }
   if (wanted.length === 1) {
     const file = wanted[0]!;
-    if (ADD_PHOTOS && isPhotoFileLike(file) && !isVideoFileLike(file)) await pickPhotoFile(file);
+    if (ADD_PHOTOS && isPhotoFileLike(file) && !isVideoFileLike(file)) await pickPhotoFile(file, description);
     else await pickVideoFile(file);
     return;
   }
@@ -493,7 +493,7 @@ export async function addBatch(): Promise<void> {
         }
         all.set(assetDocumentPath(videoSceneAsset(id)), part.local ?? { ref: url, mime: 'video/mp4', w: part.width, h: part.height });
         take(view, id, texts);
-        if (item.facts.hasSound && !part.sound) note(item, words.ADDED_WITHOUT_SOUND, false);
+        if ((item.facts.soundTrack ?? item.facts.hasSound) && !part.sound) note(item, words.ADDED_WITHOUT_SOUND, false);
       }
     } catch (error) {
       if (controller.signal.aborted || !isRunning(controller)) return;
@@ -569,7 +569,7 @@ async function addBatchOnRows(picked: readonly BatchFile[], batch: readonly Batc
           h: part.height,
           seconds: item.seconds,
         });
-        if (item.facts.hasSound && !part.sound) note(item, words.ADDED_WITHOUT_SOUND, false);
+        if ((item.facts.soundTrack ?? item.facts.hasSound) && !part.sound) note(item, words.ADDED_WITHOUT_SOUND, false);
       }
     } catch (error) {
       if (controller.signal.aborted || !isRunning(controller)) return;

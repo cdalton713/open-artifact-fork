@@ -3,10 +3,23 @@ import { describe, it } from 'node:test';
 import { decodeFilm, type FilmAsset, type JsonObject } from '@openartifactsai/motion-core';
 import type { StageAsset } from '@openartifactsai/motion-stage';
 import { buildStageFilm, readsAsJson, stageKey, withBlankPictures } from '../src/engine/stage-film.ts';
+import { readInPartOrder } from '../src/engine/sandbox-media.ts';
 
 const bytesOf = (text: string): ArrayBuffer => new TextEncoder().encode(text).slice().buffer;
 
 describe('assets the stage is given', () => {
+  it('loads related screen parts in sequence without blocking independent files or reordering the film', async () => {
+    const names = ['rec-123abc-3.mp4', 'rec-123abc-1.mp4', 'rec-123abc-2.mp4', 'rec-456def-2.mp4'];
+    const clips: StageAsset[] = names.map((name) => ({ name, mime: 'video/mp4', url: '/' + name, w: 320, h: 180 }));
+    const called: string[] = [];
+    const result = readInPartOrder(clips, async (asset) => {
+      called.push(asset.name);
+      return asset.name;
+    });
+    assert.deepEqual(called, [names[1], names[3]]);
+    assert.deepEqual(await result, names);
+    assert.deepEqual(called, [names[1], names[3], names[2], names[0]]);
+  });
   it('keeps separate excerpts and permissions for two cuts from the same source', async () => {
     const ref = 'local:v1-100-' + 'a'.repeat(32);
     const clip = (at: number, id: string) => ({ mime: 'video/mp4', ref, local: { bytes: 100, copies: true, preview: { ref: '_blob/' + id.repeat(32), at, dur: 2 } } });

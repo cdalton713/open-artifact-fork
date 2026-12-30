@@ -1,8 +1,11 @@
+import { afterViewFocus } from './view-notices.ts';
 /**
  * What the strip does with versions and aspect ratios: show one, duplicate, rename, move and delete a version (with an
  * Undo), start a blank one, and ask the agent for more versions, variations of one, to finish one, or more ratios.
  */
 
+import { uiText } from '../i18n/labels.ts';
+import { namedPages } from './page-names.ts';
 import { announce, agentResultMessage, sendFailure } from '@openartifactsai/editor-kit';
 import type { AgentSendResult } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
@@ -11,6 +14,7 @@ import {
   MAIN_FILM_VIEW,
   VERSION_SETTINGS,
   blankVersionWrites,
+  filmPages,
   finishVersionRequest,
   finishVersionSay,
   moveVersionWrites,
@@ -44,7 +48,7 @@ import {
   type RatioShape,
 } from '@openartifactsai/motion-core';
 import { sendAgentRequest, type RequestOutcome } from '../agent/send.ts';
-import { pushUndo } from '../engine/undo.ts';
+import { offerUndo, pushUndo } from '../engine/undo.ts';
 import { REQUEST_SUBJECT } from '../agent/words.ts';
 import { storedFilmDocuments, writeStoredFilmDocuments } from '../host/live-film.ts';
 import { maybeSession } from '../host/session.ts';
@@ -110,31 +114,37 @@ export function renameVersion(id: string | null, name: string): boolean {
   return false;
 }
 
-/** Deletes version `id` whole; the toast's Undo writes it back as it was. */
 export function deleteVersion(id: string): boolean {
   const stored = storedFilmDocuments();
   const versions = readFilmVersions(stored);
   const label = labelOf(id);
   const taken = versionDocuments(stored, id);
   const writes = deleteVersionWrites(stored, versions, id);
-  if (useVersions.getState().view.version === id) showView({ ...useVersions.getState().view, version: versionAfterRemoval(versions, [id]) });
+  if (!writes.size) return false;
+  const previous = useVersions.getState().view;
+  const leaving = previous.version === id;
+  const pages = filmPages(versions);
+  const only = namedPages(pages).find((p) => p.id !== null && p.versions.length === 1 && p.versions.includes(id));
+  const target = versionAfterRemoval(versions, [id]);
+  if (leaving) showView({ ...previous, version: target });
   if (!writeStoredFilmDocuments(writes)) {
+    if (leaving) showView(previous);
     toast.add({ title: words.NOT_SAVED });
     return false;
   }
-  const marked = writes.has('film/versions');
-  const toastId = toast.add({
-    title: words.deleted(label),
-    actionProps: {
-      children: words.UNDO,
-      onClick: () => {
-        toast.close(toastId);
-        const back = new Map(taken);
-        if (marked) back.set('film/versions', { v: 1 });
-        if (!writeStoredFilmDocuments(back)) return void toast.add({ title: words.NOT_SAVED });
-        announce(words.isBack(label));
-      },
-    },
+  if (only && leaving) {
+    const visible = namedPages(pages.filter((p) => p.id !== only.id)).find((p) => p.versions.includes(target));
+    if (visible) afterViewFocus(() => announce(uiText('Page \u201c{0}\u201d', visible.name)));
+  }
+  const message = only ? uiText('Page \u201c{0}\u201d deleted', only.name) : words.deleted(label);
+  offerUndo(message, words.UNDO, () => {
+    const now = storedFilmDocuments();
+    if ([...taken.keys()].some((key) => now.has(key))) return void toast.add({ title: words.FIRST_CHANGED });
+    const back = new Map(taken);
+    if (writes.has('film/versions') && !now.has('film/versions')) back.set('film/versions', { v: 1 });
+    if (!writeStoredFilmDocuments(back)) return void toast.add({ title: words.NOT_SAVED });
+    if (only && leaving) showView(previous);
+    afterViewFocus(() => announce(words.isBack(only?.name ?? label)));
   });
   return true;
 }
@@ -343,19 +353,12 @@ export function deleteFirstVersion(): boolean {
     toast.add({ title: words.NOT_SAVED });
     return false;
   }
-  const toastId = toast.add({
-    title: words.deleted(label),
-    actionProps: {
-      children: words.UNDO,
-      onClick: () => {
-        toast.close(toastId);
-        const now = storedFilmDocuments();
-        const same = [...writes].every(([path, data]) => JSON.stringify(now.get(path) ?? null) === JSON.stringify(data));
-        if (!same) return void toast.add({ title: words.FIRST_CHANGED });
-        if (!writeStoredFilmDocuments(before)) return void toast.add({ title: words.NOT_SAVED });
-        announce(words.isBack(label));
-      },
-    },
+  offerUndo(words.deleted(label), words.UNDO, () => {
+    const now = storedFilmDocuments();
+    const same = [...writes].every(([path, data]) => JSON.stringify(now.get(path) ?? null) === JSON.stringify(data));
+    if (!same) return void toast.add({ title: words.FIRST_CHANGED });
+    if (!writeStoredFilmDocuments(before)) return void toast.add({ title: words.NOT_SAVED });
+    afterViewFocus(() => announce(words.isBack(label)));
   });
   return true;
 }

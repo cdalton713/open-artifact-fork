@@ -11,7 +11,7 @@ export interface LayerSolo {
 export type * from './layers.ts';
 
 /** Bumped when a message changes shape; the host refuses a stage that says another. */
-export const STAGE_PROTOCOL_VERSION = 3;
+export const STAGE_PROTOCOL_VERSION = 4;
 
 /**
  * The one message the host posts to the frame's window, on the frame's load, carrying the port every later message
@@ -75,6 +75,7 @@ export interface NarrationLimits {
 }
 
 export interface StageFilm {
+  enhancedEffects?: boolean;
   script: string;
   modules: StageModule[];
   assets: StageAsset[];
@@ -157,6 +158,8 @@ export interface StageMeta {
   /** Timed words in drawing order. Kept even when their display is turned off. */
   captionCues?: PictureCaption[];
   captionsOff?: boolean;
+  /** Moved captions can cover any part of the frame. */
+  captionsMoved?: true;
   width: number;
   height: number;
   fps: 24 | 30 | 60;
@@ -187,6 +190,8 @@ export interface PlayedNarrationLine {
   dur: number;
   text: string;
   audio: string;
+  /** The take plays at this speed on a shortened scene. */
+  rate?: number;
   /** The second of the asset this line's cut starts at, when it plays a cut of it (a clip's own sound). */
   from?: number;
 }
@@ -314,6 +319,7 @@ export type HostToStage =
       t: PlaySeconds;
       scale: number;
       smallMedia: boolean;
+      prime?: boolean;
       readFx: boolean;
       smooth: boolean;
       lift?: boolean;
@@ -380,6 +386,7 @@ export type StageToHost =
   /** `caption`: the caption on show with the words, `null` for none; absent from a stage that does not tell it. */
   | { type: 'texts'; nodes: StageText[]; caption?: StageCaption | null }
   | { type: 'layers'; report: LayersReport }
+  | { type: 'wrapped'; boxes: Array<FilmRect & { id: string }> }
   /** null: nothing could be told of it (it is not there, the stage is not displayed, or the film's render gives promises). */
   | { type: 'looked'; seq: number; id: string; look: AskedLook | null; lost: string[] }
   /** A person clicked a link on the stage; the frame never follows it, the host decides. */

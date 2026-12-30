@@ -25,6 +25,7 @@ export function HiddenScenes(): ReactElement | null {
           </div>
         ))}
       </div>
+      <p className="mt-2 text-xs text-fg-muted">{recutWords.HIDDEN_NOTE}</p>
     </FoldSection>
   );
 }

@@ -11,6 +11,7 @@ export interface PlayerOptions {
   /** The stage runtime's script text. */
   runtime: string;
   audio: ScorePlayer | null;
+  onStopped?: (message: string) => void;
 }
 
 export interface OfflinePlayer {
@@ -32,7 +33,7 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
   const { container, film, audio } = options;
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', STAGE_SANDBOX);
-  frame.title = 'Film';
+  frame.title = 'Video';
   frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:transparent';
   frame.srcdoc = stageDocument(options.runtime);
 
@@ -41,6 +42,7 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
   let seq = 0;
   let at = 0;
   let playing = false;
+  let failed = false;
   let wantsPlay = false;
   /** While playing without sound: the real moment and played time it started from. */
   let started = { real: 0, t: 0 };
@@ -71,6 +73,7 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
   };
 
   const begin = (): void => {
+    if (failed) return;
     if (!meta) {
       wantsPlay = true;
       return;
@@ -81,7 +84,7 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
     try {
       audio?.start(played(at), meta?.speed);
     } catch (error) {
-      console.warn('the film’s sound did not start: ' + String(error));
+      console.warn('the video\u2019s sound did not start: ' + String(error));
     }
     if (!ticking) ticking = requestAnimationFrame(tick);
     handle.onChange?.();
@@ -97,16 +100,39 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
     handle.onChange?.();
   }
 
+  const navigation = 'The video tried to open another page, so it was stopped. Close this tab.';
+  const couldNotStart = 'The video could not start.';
+  const limit = [film.script, ...film.modules.map((part) => part.text)].some((code) => /\.(person|animal)\s*\(/.test(code)) ? 60 : 20;
+  const startup = setTimeout(() => {
+    halt('The video did not start within ' + limit + ' s, so it was stopped. Reload the page to try again.');
+  }, limit * 1000);
+
+  function halt(message: string, detail = ''): void {
+    if (failed) return;
+    failed = true;
+    clearTimeout(startup);
+    stop();
+    port?.close();
+    port = null;
+    frame.remove();
+    const code = detail ? ' The video\u2019s code reported: ' + detail.replace(/\s+/g, ' ').slice(0, 200) : '';
+    settle.reject(new Error(message + code));
+    options.onStopped?.(message);
+  }
+
   const hear = (message: StageToHost): void => {
+    if (failed) return;
     switch (message.type) {
       case 'hello':
-        if (message.version !== STAGE_PROTOCOL_VERSION) settle.reject(new Error('the stage speaks version ' + message.version + ', not ' + STAGE_PROTOCOL_VERSION));
+        if (message.version !== STAGE_PROTOCOL_VERSION) halt(couldNotStart);
         return;
       case 'ready': {
+        clearTimeout(startup);
         const loaded = message.meta;
         void (audio?.prepare(message.score, message.narration, loaded.duration, message.clips ?? []) ?? Promise.resolve())
           .catch((error: unknown) => console.warn('Could not prepare audio', error))
           .then(() => {
+            if (failed) return;
             meta = loaded;
             settle.resolve(loaded);
             show();
@@ -118,14 +144,14 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
         console[message.level](message.text);
         return;
       case 'error':
-        console.error(message.message + (message.stack ? '\n' + message.stack : ''));
-        if (message.phase === 'load' && !meta) settle.reject(new Error(message.message));
+        if (message.phase === 'load' && !meta) halt(couldNotStart, message.message);
+        else console.error('The video\u2019s code failed at this frame.', message.message, message.stack);
         return;
       case 'link':
         // Offline playback never opens links on behalf of the animation.
         return;
       case 'navigating':
-        stop();
+        halt(navigation);
         return;
       case 'pong':
       case 'presented':
@@ -136,6 +162,7 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
       case 'looked':
       case 'clip-sound':
       case 'titles':
+      case 'wrapped':
       case 'typed':
         return;
       default: {
@@ -145,14 +172,13 @@ export function mountPlayer(options: PlayerOptions): OfflinePlayer {
     }
   };
 
-  frame.addEventListener(
-    'load',
-    () => {
-      port = openStagePort(frame, hear);
-      port?.send({ type: 'load', film });
-    },
-    { once: true },
-  );
+  frame.addEventListener('load', () => {
+    if (failed) return;
+    if (port) return halt(navigation);
+    port = openStagePort(frame, hear);
+    if (!port) return halt(couldNotStart);
+    port.send({ type: 'load', film });
+  });
   container.appendChild(frame);
 
   const handle: OfflinePlayer = {

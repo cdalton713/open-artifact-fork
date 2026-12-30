@@ -20,30 +20,21 @@ import { create } from 'zustand';
 import { Button, Dialog, Menu, MenuItem, MenuSeparator, MenuSubmenu, Popover, cn, isComposingKey } from '@openartifactsai/ui';
 import { filmPages, MAX_CHAPTER_LABEL_CHARS, cleanVersionName, type FilmPage } from '@openartifactsai/motion-core';
 import { useExport, isRunning } from '../export/store.ts';
+import { collectNameKeys } from './page-typeahead.ts';
+import { namedPages, nextPageName } from './page-names.ts';
 import { useVersions } from './store.ts';
 import { moveBlocked } from './actions.ts';
 import { addPage, copyPageLink, deletePage, movePage, moveToPage, renamePage, selectVersion } from './page-actions.ts';
 import { useViewStill } from './stills.ts';
 import * as words from './words.ts';
 
-type Ask = { type: 'new' } | { type: 'rename' | 'delete'; page: FilmPage } | { type: 'send'; version: string };
+type Ask = { type: 'new'; input: ReturnType<typeof collectNameKeys> } | { type: 'rename' | 'delete'; page: FilmPage } | { type: 'send'; version: string };
 const prompt = create<Ask | null>()(() => null);
 const close = () => prompt.setState(null, true);
 const ask = (value: Ask) => setTimeout(() => prompt.setState(value, true));
 
-function labels(pages: FilmPage[]) {
-  const used = new Set<string>();
-  return pages.map((page, i) => {
-    const base = page.name || uiText('Page {0}', i + 1);
-    let label = base;
-    for (let n = 2; used.has(label); n++) label = base + ' (' + n + ')';
-    used.add(label);
-    return { ...page, name: label };
-  });
-}
-
 export function PageDestination({ version }: { version: string }) {
-  const pages = labels(filmPages(useVersions((s) => s.versions)));
+  const pages = namedPages(filmPages(useVersions((s) => s.versions)));
   return (
     <MenuSubmenu label={uiText('Move to page')} icon={<FolderInput className="size-4" />}>
       {pages.map((page) => (
@@ -64,7 +55,8 @@ export function PageDestination({ version }: { version: string }) {
   );
 }
 function PageForm({ action }: { action: Ask }) {
-  const [name, setName] = useState(action.type === 'rename' ? action.page.name : '');
+  const [name, setName] = useState(() => action.type === 'rename' ? action.page.name : nextPageName(filmPages(useVersions.getState().versions)));
+  const firstFocus = useRef(true);
   const title =
     action.type === 'rename'
       ? uiText('Rename page')
@@ -104,8 +96,8 @@ function PageForm({ action }: { action: Ask }) {
       {confirm ? (
         <p className="text-sm text-muted">
           {action.page.versions.length === 1
-            ? uiText('This will also delete its version.')
-            : uiText('This will also delete all {0} versions on this page.', action.page.versions.length)}
+            ? uiText('Its variant will be deleted too.')
+            : uiText('Its {0} variants will be deleted too.', action.page.versions.length)}
         </p>
       ) : (
         <input
@@ -114,7 +106,22 @@ function PageForm({ action }: { action: Ask }) {
           maxLength={MAX_CHAPTER_LABEL_CHARS}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          onFocus={(e) => e.currentTarget.select()}
+          onFocus={(e) => {
+            if (!firstFocus.current) return;
+            firstFocus.current = false;
+            const typed = action.type === 'new' ? action.input() : null;
+            if (!typed?.text) {
+              e.currentTarget.select();
+              return;
+            }
+            const text = typed.text.slice(0, MAX_CHAPTER_LABEL_CHARS);
+            setName(text);
+            const page = cleanVersionName(text);
+            if (typed.submit && page) {
+              addPage(page);
+              close();
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !isComposingKey(e.nativeEvent)) {
               e.preventDefault();
@@ -150,7 +157,7 @@ export function Pages({ editable }: { editable: boolean }): ReactElement | null 
   const [over, setOver] = useState<number | null>(null);
   const drag = useRef<FilmPage | null>(null);
   const items = useRef(new Map<string | null, HTMLButtonElement>());
-  const pages = labels(filmPages(useVersions((s) => s.versions)));
+  const pages = namedPages(filmPages(useVersions((s) => s.versions)));
   const version = useVersions((s) => s.view.version);
   const held = useExport(isRunning);
   const active = pages.find((p) => p.versions.includes(version)) ?? pages[0]!;
@@ -187,7 +194,7 @@ export function Pages({ editable }: { editable: boolean }): ReactElement | null 
           type="button"
           data-motion-pages=""
           aria-label={uiText('Pages, {0}', active.name)}
-          title={uiText('Pages')}
+          title={uiText('Pages: switch, add, rename, or delete a page')}
           className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line px-2 text-xs font-medium hover:bg-chrome-hover aria-expanded:bg-chrome-hover"
         >
           <BookOpen size={15} />
@@ -305,7 +312,7 @@ export function Pages({ editable }: { editable: boolean }): ReactElement | null 
                       disabled={!!block}
                       onSelect={() => {
                         setOpen(false);
-                        addPage(words.copyOf(page.name), page);
+                        addPage(words.copyOf(page.storedName), page);
                       }}
                     >
                       {uiText('Duplicate page')}
@@ -325,7 +332,7 @@ export function Pages({ editable }: { editable: boolean }): ReactElement | null 
                       icon={<Trash2 size={15} />}
                       danger
                       disabled={!page.id || !!block}
-                      title={!page.id ? uiText('The opening page always stays in the film.') : (block ?? undefined)}
+                      title={!page.id ? uiText('This page opens first, so it can\u2019t be deleted.') : (block ?? undefined)}
                       onSelect={() => {
                         setOpen(false);
                         ask({ type: 'delete', page });
@@ -348,7 +355,7 @@ export function Pages({ editable }: { editable: boolean }): ReactElement | null 
               title={block ?? undefined}
               onClick={() => {
                 setOpen(false);
-                ask({ type: 'new' });
+                ask({ type: 'new', input: collectNameKeys(window) });
               }}
             >
               <FilePlus2 size={16} />

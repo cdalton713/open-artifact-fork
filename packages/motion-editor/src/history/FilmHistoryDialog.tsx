@@ -49,7 +49,7 @@ function SavedPlayer({ documents }: { documents: FilmDocuments }): ReactElement 
     const { builtin, fetcher, stored } = pageFontsIo;
     void viewStageFilm(documents, { builtin, fetcher, stored }).then((built) => {
       if (player.current !== stage) return;
-      if (!built) return setError(uiText('No animation in this version.'));
+      if (!built) return setError(uiText('No video in this version.'));
       const { source, records } = built;
       setMissing([...built.missing, ...source.problems.map(({ path }) => path)]);
       stage.retouch(retouchedWithPaletteLinks(records.retouched, records.recolored?.colors ?? [], filmColors(source)));
@@ -99,7 +99,7 @@ function SavedPlayer({ documents }: { documents: FilmDocuments }): ReactElement 
   return <>
     <div ref={host} inert className="pointer-events-none relative min-h-0 flex-1 overflow-hidden bg-stage" />
     {missing.length > 0 && <p role="status" className="max-h-16 overflow-auto text-xs">{uiText('Missing or unreadable:')} {missing.join(', ')}</p>}
-    {error || duration === null ? <p role="status">{error || uiText('Loading animation\u2026')}</p> :
+    {error || duration === null ? <p role="status">{error || uiText('Loading video\u2026')}</p> :
       <div className="flex items-center gap-2">
         <Button size="sm" onClick={() => playing ? seek(time) : setPlaying(true)}>{playing ? 'Pause' : uiText('Play from start')}</Button>
         <input aria-label={uiText('Preview time')} className="min-w-0 flex-1" type="range" min={0} max={duration} step={0.01} value={time} onChange={(event) => seek(event.target.valueAsNumber)} />
@@ -139,11 +139,21 @@ function SavedFilm({ history, n }: { history: HistoryCapability; n: number }): R
 function HistoryContents({ history }: { history: HistoryCapability }): ReactElement {
   const canRestore = useFilmHistory((s) => s.canRestore);
   const [preview, setPreview] = useState<number | null>(null);
+  const contents = useRef<HTMLDivElement>(null);
+  function restored(): void {
+    clearUndo();
+    // The confirmation's opener is disabled during restore and can leave with the old version list.
+    requestAnimationFrame(() => {
+      if (document.hasFocus() && document.activeElement === document.body) {
+        contents.current?.closest<HTMLElement>('[data-modal-dialog]')?.focus({ preventScroll: true });
+      }
+    });
+  }
   const source = useMemo(() => filmHistorySource(history, () => useFilmHistory.getState().canRestore && session().canRestore, withSavedFilm), [history]);
   return <>
-    <div className="flex h-[min(65vh,36rem)] gap-4 max-sm:flex-col">
+    <div ref={contents} className="flex h-[min(65vh,36rem)] gap-4 max-sm:flex-col">
       <HistoryPanel key={String(canRestore)} history={source} viewerId={session().viewer.id} previewing={preview}
-        onPreview={setPreview} onRestored={clearUndo} className={preview === null ? 'min-w-0 flex-1' : 'w-72 max-w-full shrink max-sm:h-1/2 max-sm:w-full'} />
+        onPreview={setPreview} onRestored={restored} className={preview === null ? 'min-w-0 flex-1' : 'w-72 max-w-full shrink max-sm:h-1/2 max-sm:w-full'} />
       {preview !== null && <SavedFilm key={preview} history={history} n={preview} />}
     </div>
     {canRestore && <p className="mt-2 text-xs text-fg-muted">{uiText('Restoring creates a new version and keeps the current one in history.')}</p>}

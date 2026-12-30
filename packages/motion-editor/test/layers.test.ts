@@ -263,11 +263,18 @@ test('changes by hand that no longer show are told once, named when there is one
   assert.deepEqual(changesToTell(layers, report, 'intro', true, said), [], 'not on a stretch’s first reading');
   assert.deepEqual(changesToTell(layers, report, 'intro', false, said), [], 'and not again after');
   const told = changesToTell(layers, report, 'intro', false, new Set());
-  assert.equal(lapsedChangesWords(told), 'The fill you set on “Card” isn’t shown any more, since the animation has changed there. Set it again if you still want it.');
+  assert.equal(lapsedChangesWords(told), 'The fill you set on \u201cCard\u201d isn\u2019t shown any more, since the video has changed there. Set it again if you still want it.');
   const moved = changesToTell(layers, { rows: [], lost: ['intro:0.2/div'] }, 'intro', false, new Set());
-  assert.equal(lapsedChangesWords(moved), 'A change you made in Appearance may no longer be shown, since the animation has changed. Make it again if you still want it.');
+  assert.equal(lapsedChangesWords(moved), 'A change you made in Appearance may no longer be shown, since the video has changed. Make it again if you still want it.');
   const ink = changesToTell(layers, { rows: [row({ id: 'intro:0.3/p', name: '', texts: [], look: look({ entry: 'intro:0.3/p', home: true, lapsed: ['ink'], ink: '#000000' }) })], lost: [] }, 'intro', false, new Set());
-  assert.equal(lapsedChangesWords(ink), 'The color you set on some text isn’t shown any more, since the animation has changed there. Set it again if you still want it.');
+  assert.equal(lapsedChangesWords(ink), 'The color you set on some text isn\u2019t shown any more, since the video has changed there. Set it again if you still want it.');
+  const header = row({ name: 'Headline', look: look({ entry: 'intro:0.4/h2', home: true, lapsed: ['px'] }) });
+  const font = changesToTell([{ id: 'intro:0.4/h2', ...at, px: { was: 24, v: 30 } }], { rows: [header], lost: [] }, 'intro', false, new Set());
+  assert.equal(lapsedChangesWords(font), 'The font size you set on \u201cHeadline\u201d isn\u2019t shown any more, since the video has changed there. Set it again if you still want it.');
+  const width = changesToTell([{ id: 'intro:0.4/h2', ...at, wide: { was: 'auto', v: '300 center' } }], {
+    rows: [row({ name: 'Headline', look: look({ entry: 'intro:0.4/h2', home: true, lapsed: ['wide'] }) })], lost: [],
+  }, 'intro', false, new Set());
+  assert.equal(lapsedChangesWords(width), lapsedChangesWords(moved));
   const holds = row({ look: look({ entry: 'intro:0.1/div', home: true, lapsed: ['fill'], fill: '#00ff00' }) });
   assert.deepEqual(changesToTell(layers, { rows: [holds], lost: [] }, 'intro', false, new Set()), [], 'the film now shows it anyway');
 });
@@ -418,4 +425,20 @@ test('a line can take the parent style across mixed words even when its own valu
   assert.equal(pairChange('weight', 400, null, true)?.value, null);
   assert.deepEqual(boldToggle(700, 700, [400, 700], [300, 700]), { pressed: false, to: 700 });
   assert.deepEqual(boldToggle(700, 700, [400, 700], [700]), { pressed: true, to: 400 });
+});
+
+test('the layer list follows paint order inside each holder without moving rows in the reading', () => {
+  const rear = row({ rank: 5 });
+  const front = row({ rank: 2, id: 'intro:0.2/div', kids: [row({ rank: 1, id: 'intro:0.2.1/div' }), row({ rank: 0, id: 'intro:0.2.2/div' })] });
+  const rows = [rear, front];
+  assert.deepEqual(visibleLayers(rows, new Set([front.id])).map(({ row }) => row.rank), [2, 0, 1, 5]);
+  assert.equal(rows[0], rear);
+});
+
+test('the first edit of a line that takes turns finds the whole group, and the ratio preference has a neutral baseline', () => {
+  const lookAt = { ...look(), kin: '1/4', each: 1 as const };
+  assert.equal(entryTarget(row(), lookAt, null, [], [], () => 32, 'wide').each, 1);
+  assert.deepEqual(pairChange('ratio', undefined, -1), { property: 'ratio', value: { was: 0, v: -1 } });
+  assert.deepEqual(pairChange('ratio', undefined, 1), { property: 'ratio', value: { was: 0, v: 1 } });
+  assert.deepEqual(pairChange('ratio', undefined, null), { property: 'ratio', value: null });
 });

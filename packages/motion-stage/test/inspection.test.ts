@@ -34,6 +34,14 @@ test('a narration hold excludes credits, a disabled take and caption-only change
   assert.match(notes[0]!, /^a holds/);
   assert.deepEqual(await narrationHolds(meta, { ...talk, hush: 'all' }, async () => dark, check), []);
   assert.deepEqual(await narrationHolds(meta, talk, async (t) => (t > 1 ? light : dark), check), []);
+  const captionCues = [{ from: play(0), to: play(3), text: 'Hello' }];
+  const automatic = await narrationHolds({ ...meta, captionCues }, talk, async (t) => (t > 1 ? light : dark), check);
+  assert.equal(automatic.length, 1);
+  const moved = await narrationHolds({ ...meta, captionCues, captionsMoved: true }, talk, async (t, _w, _h, captions) => {
+    assert.equal(captions, false);
+    return t > 1 ? light : dark;
+  }, check);
+  assert.deepEqual(moved, []);
 });
 test('measure gaps, a hard ending, excess presence and notes sounding against each other', () => {
   const base = { kind: 'note', vel: 84, dur: 1, t: play(0) } as const;
@@ -55,6 +63,7 @@ test('measure gaps, a hard ending, excess presence and notes sounding against ea
   assert.match(notes, /ends abruptly/);
   assert.match(notes, /1.5s and 4.0s/);
   assert.match(notes, /kHz/);
+  assert.match(mixFindings(score, row, highs, [{ at: 1, dur: 4, fromScore: true }]).join(' '), /drops below/);
   assert.doesNotMatch(mixFindings(score, row, highs, [{ at: 1, dur: 4 }]).join(' '), /drops below/);
   assert.deepEqual(mixFindings({ ...score, mix: { music: 0, effects: 1 } }, row, highs), []);
 });

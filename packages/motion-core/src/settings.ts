@@ -1,6 +1,14 @@
 import { DEFAULT_VIDEO_FLAGS as defaults } from './flags.ts';
 
+/** Large exports and speculative frames share the same memory budget. */
+export function roomyDevice(device: { deviceMemory?: number; userAgent: string } = navigator): boolean {
+  const memory = device.deviceMemory;
+  return (memory === 8 || memory === 16 || memory === 32) && !/iphone|ipad|ipod|android|mobile|webos/i.test(device.userAgent);
+}
+
 export const EXPORT_SETTINGS = {
+  readAhead: true,
+  background: true,
   scenes: defaults.sceneExport,
   captions:true,
   diskFromS:60,

@@ -19,35 +19,35 @@ export function addRatiosRequest(shapes: readonly FilmShape[]): VideoAgentReques
   const [first] = shapes;
   const text =
     shapes.length === 1 && first !== undefined
-      ? `Add another aspect ratio to this animation: ${first.ratio}, ${first.width} by ${first.height} pixels.`
-      : `Add other aspect ratios to this animation: ${listOf(shapes.map((shape) => `${shape.ratio} (${shape.width} by ${shape.height} pixels)`))}.`;
+      ? `Add another aspect ratio to this video: ${first.ratio}, ${first.width} by ${first.height} pixels.`
+      : `Add other aspect ratios to this video: ${listOf(shapes.map((shape) => `${shape.ratio} (${shape.width} by ${shape.height} pixels)`))}.`;
   return { title: addRatiosSay(shapes), text: text + KEEP_HAND_EDITS };
 }
 
-export const MORE_VERSIONS_SAY = 'three more versions';
+export const MORE_VERSIONS_SAY = 'three more variants';
 
-/** Make three more versions of the film. */
+/** Make three more variants of the film. */
 export function moreVersionsRequest(): VideoAgentRequest {
-  return { title: MORE_VERSIONS_SAY, text: 'Make three more versions of this animation, each clearly different.' };
+  return { title: MORE_VERSIONS_SAY, text: 'Make three more variants of this video, each clearly different.' };
 }
 
-const COUNTED = ' of this animation, counting the original as 1.';
+const COUNTED = ' of this video, counting the original as 1.';
 
-/** What is said back for finishing a version: "Finish version 3". */
-export const finishVersionSay = (place: number): string => `Finish version ${place}`;
+/** What is said back for finishing a variant: "Finish variant 3". */
+export const finishVersionSay = (place: number): string => `Finish variant ${place}`;
 
-/** Finish the version at `place` of `total`, the first counted as 1. */
+/** Finish the variant at `place` of `total`, the first counted as 1. */
 export function finishVersionRequest(place: number, total: number): VideoAgentRequest {
-  return { title: finishVersionSay(place), text: `Finish version ${place} of ${total}${COUNTED}` };
+  return { title: finishVersionSay(place), text: `Finish variant ${place} of ${total}${COUNTED}` };
 }
 
-/** What is said back for variations: "Make variations of version 2". */
-export const varyVersionSay = (place: number): string => `Make variations of version ${place}`;
+/** What is said back for variations: "Make variations of variant 2". */
+export const varyVersionSay = (place: number): string => `Make variations of variant ${place}`;
 
-/** Make variations of the version at `place` of `total` (the page has already copied it), the first counted as 1. */
+/** Make variations of the variant at `place` of `total` (the page has already copied it), the first counted as 1. */
 export function varyVersionRequest(place: number, total: number): VideoAgentRequest {
   return { title: varyVersionSay(place), text: `${varyVersionSay(place)} of ${total}${COUNTED}` };
 }
 
-/** The start of a request for one more version, for the person to finish. */
-export const DIFFERENT_VERSION_START = 'Make a different version of this animation: ';
+/** The start of a request for one more variant, for the person to finish. */
+export const DIFFERENT_VERSION_START = 'Make a different variant of this video: ';

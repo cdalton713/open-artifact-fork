@@ -1,4 +1,5 @@
 import { uiText } from '../i18n/labels.ts';
+import { recordingSettings } from './settings.ts';
 /**
  * Recording on the page: the screen (or the camera) with the voice, and the face in a circle when a camera is there.
  * The browser asks the person which screen to share and whether the page may use the camera and microphone.
@@ -42,6 +43,8 @@ export function recordingOffer(): RecordingOffer | null {
 
 /** What the recorder kept: the screen's (or the camera's) files in turn, and the face's. */
 export interface CapturedTake {
+  /** System audio mixed with the microphone must bypass speech filtering. */
+  screenSound?: boolean;
   shows: 'screen' | 'camera';
   parts: Array<{ file: Blob; at: number }>;
   face: Blob | null;
@@ -107,13 +110,14 @@ export async function startCapture(source: CaptureSource, offer: RecordingOffer,
     if (signal?.aborted) throw new DOMException(uiText('Cancelled'), 'AbortError');
   };
   const devices = navigator.mediaDevices;
+  const settings = recordingSettings();
   let screen: MediaStream | null = null;
   let camera: MediaStream | null = null;
   try {
     check();
     if (shows === 'screen') {
       if (!offer.screen) throw new Error(uiText('No screen capture'));
-      screen = await devices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: false });
+      screen = await devices.getDisplayMedia({ video: { frameRate: { ideal: settings.screenFps, max: settings.screenFps } }, audio: false });
       check();
       if (!screen.getVideoTracks().length) throw new Error(uiText('No display selected'));
     }
@@ -141,9 +145,10 @@ export async function startCapture(source: CaptureSource, offer: RecordingOffer,
     partStream = camera as MediaStream;
     voice = voiceTracks.length > 0 ? 'part' : null;
   } else if (faceTracks.length > 0) {
-    partStream = new MediaStream([...(screen?.getVideoTracks() ?? []), ...voiceTracks]);
-    faceStream = new MediaStream(faceTracks);
-    voice = voiceTracks.length > 0 ? 'part' : null;
+    // Put the continuous microphone on the face file when the screen may split.
+    partStream = new MediaStream(screen?.getVideoTracks() ?? []);
+    faceStream = new MediaStream([...faceTracks, ...voiceTracks]);
+    voice = voiceTracks.length > 0 ? 'face' : null;
   } else {
     partStream = new MediaStream([...(screen?.getVideoTracks() ?? []), ...voiceTracks]);
     voice = voiceTracks.length > 0 ? 'part' : null;
@@ -151,8 +156,8 @@ export async function startCapture(source: CaptureSource, offer: RecordingOffer,
   let part: ReturnType<typeof recordStream>;
   let face: ReturnType<typeof recordStream> | null = null;
   try {
-    part = recordStream(partStream, shows === 'screen' ? 2_500_000 : 2_000_000);
-    face = faceStream === null ? null : recordStream(faceStream, 600_000);
+    part = recordStream(partStream, shows === 'screen' ? settings.screenKbps * 1000 : Math.max(2_000_000, settings.cameraKbps * 1000));
+    face = faceStream === null ? null : recordStream(faceStream, Math.max(600_000, settings.faceKbps * 1000));
     part.recorder.start(1000);
     face?.recorder.start(1000);
   } catch (error) {

@@ -5,7 +5,13 @@ import {
   boxAt,
   changesOf,
   cornerScale,
+  dragKeepsRatio,
   gripWrites,
+  keepRatio,
+  measuredBox,
+  sidesOf,
+  visibleBox,
+  wrapGrowth,
   keepScale,
   moveRoom,
   moveTo,
@@ -171,4 +177,54 @@ test('a drag writes a turn alone, or the scale and stretch with the move that ho
   assert.deepEqual(['move', 'turn', 'n', 'se'].map((g) => gripWrites(g as 'move')), ['move', 'turn', 'tall', 'size']);
   assert.equal(outward('nw', 10, 20), -30);
   assert.equal(outward('e', 10, 20), 10);
+});
+
+test('a text edge writes a line width, obeys its insets and minimum and never rescales the text', () => {
+  const wrap = { side: 0 as const, least: 62, own: 200, inset: [8, 16] as [number, number], origin: 0.5 };
+  const r = row({ wide: '200px', wrap, tall: null }, [208, 200, 176, 100]);
+  const p = placedOf(r, FILM)!;
+  assert.deepEqual(sidesOf(p), ['e', 'w']);
+  const next = stretchTo(p, still(p), 'e', 100.009, FILM);
+  assert.deepEqual(changesOf(p, 'tall', next), [['wide', '124 left'], ['move', '0 0']]);
+  assert.equal(stretchTo(p, still(p), 'e', 20, FILM).wide, 62);
+  assert.equal(stretchTo(p, still(p), 'e', 6000, FILM).wide, 3864);
+  assert.equal(standOf(r, p, (k) => k === 'wide' ? '124 left' : null).wide, 124);
+  const rect = measuredBox(p, next, { x: 20, w: 12, y: 135, h: 230 });
+  assert.deepEqual(rect, { x: 208, y: 135, w: 100, h: 230 });
+  assert.equal(measuredBox(p, { ...next, turn: 30 }, rect).h, 100);
+  assert.deepEqual(visibleBox({ x: -20, y: 11, w: 68, h: 100 }, FILM), { x: 0, y: 11, w: 48, h: 100 });
+  assert.equal(visibleBox({ x: 1919, y: 11, w: 68, h: 100 }, FILM), null);
+});
+
+test('a nonmovable line has only its free side, and a centered line changes twice as fast', () => {
+  const wrap = { side: 0.5 as const, least: 8, own: 200, inset: [0, 0] as [number, number], origin: 0.5 };
+  const p = placed({ wrap, tall: null, wide: 'auto' });
+  const after = stretchTo(p, still(p), 'w', 200 + wrapGrowth(p) * 20, FILM);
+  assert.deepEqual(boxAt(p, after), { x: 180, y: 200, w: 240, h: 100 });
+  assert.deepEqual(changesOf(p, 'tall', after), [['wide', '240 center'], ['move', '0 0']]);
+  assert.deepEqual(sidesOf(placed({ wrap: { ...wrap, side: 1 }, move: null })), ['w']);
+  assert.deepEqual(sidesOf(placed({ wrap: { ...wrap, side: 0 }, move: null })), ['e']);
+  const group = placed({ each: 1, wrap: { ...wrap, side: 1 } });
+  assert.equal(group.pivot.x, 400);
+  assert.equal(group.wrap?.origin, 1);
+});
+
+test('round squares start locked, explicit preferences take precedence and modifiers work per drag', () => {
+  assert.equal(keepRatio(undefined, true, 40, 40.49), true);
+  assert.equal(keepRatio(undefined, true, 40, 40.5), false);
+  assert.equal(keepRatio(false, true, 40, 40), false);
+  assert.equal(keepRatio(true, false, 20, 15), true);
+  for (const locked of [true, false]) {
+    for (const shiftKey of [true, false]) {
+      for (const ctrlKey of [true, false]) {
+        for (const metaKey of [true, false]) {
+          assert.equal(dragKeepsRatio(locked, { shiftKey, ctrlKey, metaKey }), shiftKey || (locked && !ctrlKey && !metaKey));
+        }
+      }
+    }
+  }
+  const p = placed();
+  const next = stretchTo(p, still(p), 's', 130, FILM, false, true);
+  assert.deepEqual(boxAt(p, next), { x: 170, y: 200, w: 260, h: 130 });
+  assert.deepEqual(changesOf(p, gripWrites('s', true), next), [['size', 1.3], ['move', '0 15']]);
 });

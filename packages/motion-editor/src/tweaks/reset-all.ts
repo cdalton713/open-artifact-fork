@@ -6,13 +6,16 @@
 
 import { announce } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
-import { HAND_TITLES_MODULE, RECOLORED_MODULE, RECUT_MODULE, REFACED_MODULE, RETOUCHED_MODULE, RETYPED_MODULE, TUNED_MODULE } from '@openartifactsai/motion-core';
+import { moduleDocumentPath, HAND_TITLES_MODULE, RECOLORED_MODULE, RECUT_MODULE, REFACED_MODULE, RETOUCHED_MODULE, RETYPED_MODULE, TUNED_MODULE } from '@openartifactsai/motion-core';
 import { pushUndo, topUndo, undo } from '../engine/undo.ts';
 import { whenReady } from '../edit-tools/when-ready.ts';
 import { filmBehind } from '../edit-tools/film-behind.ts';
 import * as toolWords from '../edit-tools/words.ts';
-import { useExport } from '../export/store.ts';
-import { recordText, writeRecord } from './record-documents.ts';
+import { exportDialogVisible } from '../export/store.ts';
+import { useFilm } from '../stores/film.ts';
+import { writeFilmDocuments } from '../host/live-film.ts';
+import type { UndoDeclined } from '../engine/undo.ts';
+import { recordText } from './record-documents.ts';
 import * as words from './words.ts';
 
 export const RESET_RECORDS = [RETYPED_MODULE, RECOLORED_MODULE, REFACED_MODULE, RETOUCHED_MODULE, RECUT_MODULE, HAND_TITLES_MODULE, TUNED_MODULE] as const;
@@ -22,24 +25,23 @@ interface SavedRecord {
   text: string;
 }
 
-function deleteAll(saved: readonly SavedRecord[]): SavedRecord[] {
-  const deleted: SavedRecord[] = [];
-  for (const record of saved) {
-    if (recordText(record.name) !== record.text) continue;
-    if (!writeRecord(record.name, null)) break;
-    deleted.push(record);
+function resetRecords(saved: readonly SavedRecord[], restoring: boolean): boolean {
+  const updates = new Map<string, { kind: string; text: string } | null>();
+  for (const { name, text } of saved) {
+    if (recordText(name) !== (restoring ? null : text)) continue;
+    updates.set(moduleDocumentPath(name), restoring ? { kind: 'json', text } : null);
   }
-  return deleted;
+  return updates.size === 0 || writeFilmDocuments(updates);
 }
 
-function putBack(saved: readonly SavedRecord[]): void {
-  let refused = false;
-  for (const record of saved) {
-    if (recordText(record.name) !== null) continue;
-    if (!writeRecord(record.name, record.text)) refused = true;
-  }
-  if (refused) toast.add({ title: words.UNDO_CANT_RUN });
-  else announce(words.ALL_BROUGHT_BACK);
+function putBack(saved: readonly SavedRecord[]): UndoDeclined | void {
+  const { stage } = useFilm.getState();
+  if (stage === 'error' && saved.some(({ name }) => name === RETYPED_MODULE))
+    return { said: words.UNDO_AFTER_ERROR, keep: true };
+  if (stage === 'loading' && saved.some(({ name }) => name === RECUT_MODULE))
+    return { said: words.UNDO_WHEN_READY, keep: true };
+  if (!resetRecords(saved, true)) return { said: words.UNDO_CANT_RUN, keep: true };
+  announce(words.ALL_BROUGHT_BACK);
 }
 
 /** Resets every record that holds changes; `false` when there was nothing to reset or nothing could be. */
@@ -48,24 +50,30 @@ export function resetAllChanges(): boolean {
     const text = recordText(name);
     return text === null ? [] : [{ name, text }];
   });
-  const deleted = deleteAll(saved);
-  if (deleted.length === 0) return false;
+  if (saved.length === 0) return false;
+  if (!resetRecords(saved, false)) {
+    toast.add({ title: words.SAVE_REFUSED });
+    return false;
+  }
   const step = {
     label: words.RESET_ALL,
-    undo: () => putBack(deleted),
-    redo: () => void deleteAll(deleted),
+    undo: () => putBack(saved),
+    redo: () => (resetRecords(saved, false) ? undefined : { said: words.SAVE_REFUSED, keep: true }),
   };
   pushUndo(step);
   // Its Undo waits while Export is open or the film is still updating, then takes the reset back if nothing came after.
-  const ready = (): boolean => !useExport.getState().open && !filmBehind();
+  const ready = (): boolean => !exportDialogVisible() && (!filmBehind() || useFilm.getState().stage === 'error');
+  let cancelWait: (() => void) | undefined;
   const id: string = toast.add({
+    onClose: () => cancelWait?.(),
     title: words.ALL_RESET,
     actionProps: {
       children: toolWords.UNDO,
       onClick: () => {
-        const busy = (): string => (useExport.getState().open ? toolWords.WAITING_FOR_EXPORT : toolWords.UPDATING_ANIMATION);
+        const busy = (): string => (exportDialogVisible() ? toolWords.WAITING_FOR_EXPORT : toolWords.UPDATING_ANIMATION);
         if (!ready()) toast.update(id, { timeout: 0, actionProps: { children: busy(), 'aria-busy': true } });
-        whenReady(ready, () => {
+        cancelWait?.();
+        cancelWait = whenReady(ready, () => {
           toast.close(id);
           if (topUndo() === step) undo();
         });

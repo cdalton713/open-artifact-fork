@@ -1,3 +1,4 @@
+import { afterViewFocus } from './view-notices.ts';
 import { videoFlags } from '../host/flags.ts';
 import { FootageMenu } from '../footage/Links.tsx';
 import { useLocalVideos } from '../clips/local-videos.ts';
@@ -174,35 +175,25 @@ function MakingTile({ label, version, menu, at }: { label: string; version: stri
   );
 }
 
-/** Rows asking for another version: three, a different one, a copy of the one open, or a blank one; renaming and deleting it too. */
-export function VersionAskItems({ version, name, own }: { version: string | null; name: string; own: boolean }): ReactElement {
+function VersionAskItems({ version }: { version: string | null }): ReactElement {
   const full = addBlocked();
   const blocked = askBlocked() ?? full;
   const held = useHeld();
   const copyHeld = held ?? full;
-  const versions = useVersions((s) => s.versions);
-  const deletable = version !== null || firstDeletable(versions);
-  const deleteHeld = version === null ? deleteFirstBlocked() : held;
   return (
     <>
-      <MenuItem onSelect={() => void askThreeVersions()} disabled={blocked !== null} title={blocked ?? undefined}>
+      <MenuItem data={{ 'data-version-ask': 'three' }} onSelect={() => void askThreeVersions()} disabled={blocked !== null} title={blocked ?? undefined}>
         {words.ASK_THREE}
       </MenuItem>
-      <MenuItem onSelect={() => void askDifferentVersion()} disabled={blocked !== null} title={blocked ?? undefined}>
+      <MenuItem data={{ 'data-version-ask': 'different' }} onSelect={() => void askDifferentVersion()} disabled={blocked !== null} title={blocked ?? undefined}>
         {words.ASK_DIFFERENT}
       </MenuItem>
-      <MenuItem onSelect={() => duplicateVersion(version)} disabled={copyHeld !== null} title={copyHeld ?? undefined}>
-        {words.DUPLICATE}
+      <MenuItem data={{ 'data-version-ask': 'duplicate' }} onSelect={() => duplicateVersion(version)} disabled={copyHeld !== null} title={copyHeld ?? undefined}>
+        {words.COPY_VARIANT}
       </MenuItem>
-      <MenuItem data-version-ask="blank" onSelect={() => blankVersion()} disabled={copyHeld !== null} title={copyHeld ?? undefined}>
+      <MenuItem data={{ 'data-version-ask': 'blank' }} onSelect={() => blankVersion()} disabled={copyHeld !== null} title={copyHeld ?? undefined}>
         {words.BLANK_VERSION}
       </MenuItem>
-      {own ? <MenuItem onSelect={() => openRename(version, name)}>{words.RENAME}</MenuItem> : null}
-      {own && deletable ? (
-        <MenuItem danger onSelect={() => (version === null ? deleteFirstVersion() : deleteVersion(version))} disabled={deleteHeld !== null} title={deleteHeld ?? undefined}>
-          {words.DELETE}
-        </MenuItem>
-      ) : null}
     </>
   );
 }
@@ -237,33 +228,33 @@ export function VersionGroupItems({ group, order }: { group: ViewGroup; order: R
   return (
     <>
       {offer.finish && version !== null ? (
-        <MenuItem data-version-row="finish" onSelect={() => void finishVersion(version)} disabled={ask !== null} title={ask ?? undefined}>
+        <MenuItem data={{ 'data-version-row': 'finish' }} onSelect={() => void finishVersion(version)} disabled={ask !== null} title={ask ?? undefined}>
           {words.ASK_FINISH}
         </MenuItem>
       ) : null}
       {offer.vary ? (
         <>
-          <MenuItem data-version-row="vary" onSelect={() => void askVariations(version)} disabled={varyOff !== null} title={varyOff ?? undefined}>
+          <MenuItem data={{ 'data-version-row': 'vary' }} onSelect={() => void askVariations(version)} disabled={varyOff !== null} title={varyOff ?? undefined}>
             {words.ASK_VARIATIONS}
           </MenuItem>
           <MenuSeparator />
         </>
       ) : null}
-      <MenuItem data-version-row="rename" onSelect={() => openRename(version, name)}>
-        {words.RENAME}
+      <MenuItem data={{ 'data-version-row': 'rename' }} onSelect={() => openRename(version, name)}>
+        {words.RENAME_VERSION}
       </MenuItem>
-      <MenuItem data-version-row="duplicate" onSelect={() => duplicateVersion(version)} disabled={copyHeld !== null} title={copyHeld ?? undefined}>
-        {words.DUPLICATE}
+      <MenuItem data={{ 'data-version-row': 'duplicate' }} onSelect={() => duplicateVersion(version)} disabled={copyHeld !== null} title={copyHeld ?? undefined}>
+        {words.COPY_VARIANT}
       </MenuItem>
       {version && videoFlags().pages ? <PageDestination version={version} /> : null}
       {moves.map(([by, label]) => (
-        <MenuItem key={by} data-version-row={by < 0 ? 'earlier' : 'later'} onSelect={() => moveVersion(version, by)} disabled={moveOff !== null} title={moveOff ?? undefined}>
+        <MenuItem key={by} data={{ 'data-version-row': by < 0 ? 'earlier' : 'later' }} onSelect={() => moveVersion(version, by)} disabled={moveOff !== null} title={moveOff ?? undefined}>
           {label}
         </MenuItem>
       ))}
       {deletable ? (
-        <MenuItem data-version-row="delete" danger onSelect={() => (version === null ? deleteFirstVersion() : deleteVersion(version))} disabled={deleteHeld !== null} title={deleteHeld ?? undefined}>
-          {words.DELETE}
+        <MenuItem data={{ 'data-version-row': 'delete' }} danger onSelect={() => (version === null ? deleteFirstVersion() : deleteVersion(version))} disabled={deleteHeld !== null} title={deleteHeld ?? undefined}>
+          {words.DELETE_VARIANT}
         </MenuItem>
       ) : null}
     </>
@@ -308,13 +299,24 @@ export function RatioAskItems({ picks, waiting, tiles, all }: { picks: readonly 
 }
 
 /** Single view or side by side. */
-export function GridToggle({ className }: { className?: string }): ReactElement {
+export function GridToggle({ className, enabled }: { className?: string; enabled: boolean }): ReactElement {
   const grid = useVersions((s) => s.grid);
   const set = (next: boolean): void => useVersions.setState({ grid: next });
   return (
     <div role="group" aria-label={words.LAYOUT} data-grid-toggle="" className={`flex items-center gap-0.5 rounded-[10px] bg-chrome-hover p-0.5 ${className ?? ''}`}>
       <ToolButton size="md" label={words.ONE_AT_A_TIME} tipSide="bottom" icon={<RectangleHorizontal />} aria-pressed={!grid} pressed={!grid} onClick={() => set(false)} />
-      <ToolButton size="md" label={words.SIDE_BY_SIDE} tipSide="bottom" icon={<Grid2x2 />} aria-pressed={grid} pressed={grid} onClick={() => set(true)} />
+      <ToolButton
+        size="md"
+        label={words.SIDE_BY_SIDE}
+        tip={enabled ? undefined : words.NEED_MORE_VIEWS}
+        tipSide="bottom"
+        icon={<Grid2x2 />}
+        aria-pressed={grid}
+        aria-disabled={!enabled}
+        pressed={grid}
+        className={enabled ? undefined : 'cursor-default opacity-50'}
+        onClick={() => { if (enabled) set(true); }}
+      />
     </div>
   );
 }
@@ -390,7 +392,7 @@ export function ViewStrip({ inset }: { inset: number | undefined }): ReactElemen
     if (among && held !== null) return;
     if (among) {
       pickView(target.view);
-      announce(words.showing(shownLabel(model, target)));
+      afterViewFocus(() => announce(words.showing(shownLabel(model, target))));
     }
     radios?.[next]?.focus();
   };
@@ -424,7 +426,7 @@ export function ViewStrip({ inset }: { inset: number | undefined }): ReactElemen
       {versionsOn && videoFlags().pages ? <Pages editable={canChange} /> : null}
       {localFiles && <FootageMenu />}
       {music && <ClipMusic />}
-      {gridOffered(model) ? <GridToggle className="mr-2" /> : null}
+      {versionsOn || gridOffered(model) ? <GridToggle className="mr-2" enabled={gridOffered(model)} /> : null}
       {model.groups === null ? (
         <div role="radiogroup" aria-label={words.ASPECT_RATIOS} className="flex items-center gap-2.5">
           {tilesOf(model.tiles, null, tileShapeLabel)}
@@ -464,7 +466,7 @@ export function ViewStrip({ inset }: { inset: number | undefined }): ReactElemen
       {canAdd ? (
         <span data-ratio-add="" className="inline-flex shrink-0">
           <Menu side="bottom" align="start" trigger={<ToolButton size="md" label={versionsOn ? words.NEW_VERSION : words.ADD_RATIO} tipSide="bottom" icon={<Plus />} />}>
-            {versionsOn ? <VersionAskItems version={view.version} name={openGroup?.name ?? ''} own={false} /> : null}
+            {versionsOn ? <VersionAskItems version={view.version} /> : null}
             {versionsOn && videoFlags().ratios ? <MenuSeparator /> : null}
             {videoFlags().ratios && <RatioAskItems picks={model.missing} waiting={waiting} tiles={openGroup?.tiles ?? model.tiles} all={!versionsOn} />}
           </Menu>

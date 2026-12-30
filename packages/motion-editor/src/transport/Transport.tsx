@@ -1,9 +1,11 @@
 import { useContext, useLayoutEffect, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
-import { Maximize2, Minimize2, Pause, Play, Repeat, RotateCcw } from 'lucide-react';
+import { ArrowUpRight, Maximize2, Minimize2, Pause, Play, Repeat, RotateCcw } from 'lucide-react';
 import { ChromeDivider, ToolButton } from '@openartifactsai/editor-kit/react';
-import { restart, togglePlay } from '../engine/actions.ts';
+import { useEmbedAccess } from '../host/embed-controls.ts';
+import { isEmbeddedFrame } from '../host/display-mode.ts';
+import { restart, seekTo, togglePlay } from '../engine/actions.ts';
 import { toggleLoop, useLoopButton } from '../review/loop-span.ts';
-import { useFilm } from '../stores/film.ts';
+import { selectDuration, selectFps, useFilm } from '../stores/film.ts';
 import { useFilmStrip, useFloatingTools } from '../timeline/strip-fit.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
@@ -27,7 +29,7 @@ const BAR_CLASS =
 
 export function useToolbarPlace(): ToolbarPlace {
   const fullscreen = useUi((s) => s.fullscreen);
-  return useToolbarWidths((widths) => toolbarPlace(widths, fullscreen));
+  return useToolbarWidths((widths) => isEmbeddedFrame() ? 'bottom' : toolbarPlace(widths, fullscreen));
 }
 
 /** Keeps the page's width, which decides where the toolbar goes. */
@@ -35,10 +37,15 @@ export function useToolbarRoom(page: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const element = page.current;
     if (element === null) return;
-    const observer = new ResizeObserver(() => measured('room', element.clientWidth));
+    const measure = (): void => measured('room', element.clientWidth);
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
-    measured('room', element.clientWidth);
-    return () => observer.disconnect();
+    window.addEventListener('resize', measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [page]);
 }
 
@@ -206,6 +213,67 @@ function BottomBar(): ReactElement {
           <ActionControls />
         </div>
       </div>
+    </ToolbarPlaceContext.Provider>
+  );
+}
+
+/** Controls for a film placed on a page. The host owns navigation and the surrounding layout. */
+export function EmbedTransport(): ReactElement {
+  const { offer, request, alongside } = useEmbedAccess();
+  const time = usePlayback((s) => s.time);
+  const duration = useFilm(selectDuration);
+  const fps = useFilm(selectFps);
+  const full = useUi((s) => s.fullscreen);
+  const name = offer && !full && (
+    <button
+      type="button"
+      className="flex min-w-0 items-center gap-1 rounded px-2 text-sm hover:bg-chrome-hover"
+      title={offer.title}
+      aria-description={offer.title ? offer.open : undefined}
+      data-film-open=""
+      onClick={() => request('open')}
+      onAuxClick={() => request('open')}
+    >
+      <span dir="auto" className="truncate">{offer.title || offer.open}</span>
+      <ArrowUpRight size={14} className="shrink-0" />
+    </button>
+  );
+  return (
+    <ToolbarPlaceContext.Provider value="bottom">
+      <div role="toolbar" aria-label={words.PLAYBACK} data-video-transport="" className="@container flex h-11 shrink-0 items-center gap-1 px-1">
+        {name && alongside && <div className="flex max-w-[30%]">{name}</div>}
+        <PlaybackControls />
+        <input
+          type="range"
+          aria-label={words.PLAYHEAD}
+          min={0}
+          max={duration}
+          step={1 / fps}
+          value={time}
+          disabled={!duration}
+          className="h-5 min-w-0 flex-1 cursor-pointer accent-accent"
+          onChange={(event) => seekTo(event.currentTarget.valueAsNumber)}
+        />
+        {fullscreenAvailable() && (
+          <ToolButton
+            label={full ? words.EXIT_FULL_SCREEN : words.FULL_SCREEN}
+            size="lg"
+            tipSide="top"
+            icon={full ? <Minimize2 /> : <Maximize2 />}
+            onClick={toggleFullscreen}
+          />
+        )}
+      </div>
+      {name && offer && !alongside && (
+        <div data-film-footer="" className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-1.5" style={{ height: offer.height }}>
+          {name}
+          {offer.share && (
+            <button type="button" className="shrink-0 rounded px-2 text-sm hover:bg-chrome-hover" onClick={() => request('share')}>
+              {offer.share}
+            </button>
+          )}
+        </div>
+      )}
     </ToolbarPlaceContext.Provider>
   );
 }

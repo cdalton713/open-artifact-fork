@@ -37,6 +37,17 @@ const title = (fields: Partial<HandTitle> = {}): HandTitle => ({ id: 'a1', scene
 const record = (...titles: unknown[]): string => JSON.stringify({ v: 1, titles });
 
 describe('hand titles: the record', () => {
+  it('stores a wrap width in em and restores automatic wrapping when cleared', () => {
+    assert.deepEqual(parseHandTitles(record(title({ wide: 1 }), title({ id: 'b2', wide: 200 }))), [title({ wide: 1 }), title({ id: 'b2', wide: 200 })]);
+    for (const wide of [null, 0, 0.99, 200.2, '3']) assert.deepEqual(parseHandTitles(record({ ...title(), wide })), []);
+    const sized = changedTitle(title(), { wide: 10.12384 });
+    assert.equal(sized.wide, 10.124);
+    assert.equal(changedTitle(sized, { size: 0.05 }).wide, sized.wide);
+    assert.equal(sameTitle(sized, title()), false);
+    assert.deepEqual(changedTitle(sized, { wide: null }), title());
+    assert.deepEqual(changedTitle(sized, { wide: -1 }), sized);
+  });
+
   it('reads a title with every field, and its version', () => {
     const text = record({ ...title({ label: true, from: 1, to: 2.5 }) });
     assert.deepEqual(parseHandTitles(text), [title({ label: true, from: 1, to: 2.5 })]);

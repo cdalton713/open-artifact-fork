@@ -511,7 +511,9 @@ function useFocusPart(part: RefObject<HTMLElement | null>, target: RefObject<HTM
     const el = target.current;
     if (el) {
       el.focus({ preventScroll: true });
-      if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.setSelectionRange(el.value.length, el.value.length);
+      if ((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && !el.readOnly) {
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
     }
     return () => {
       const active = focusedIn(node);

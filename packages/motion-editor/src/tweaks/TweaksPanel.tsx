@@ -103,7 +103,7 @@ export function ControlsPanel(): ReactElement {
         <ControlGroups part={part} index={index} />
       ) : (
         <div className="p-4 text-xs text-chrome-muted">
-          {comments ? uiText('Leave comment mode to change the animation.') : uiText('Nothing to tweak here right now.')}
+          {comments ? uiText('Leave comment mode to change the edit.') : uiText('Nothing to tweak here right now.')}
         </div>
       )}
       <ResetAll />

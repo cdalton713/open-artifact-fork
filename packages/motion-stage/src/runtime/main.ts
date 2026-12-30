@@ -88,6 +88,11 @@ function dispatch(message: HostToStage): void {
     case 'laid':
       film.laid?.set(message.record);
       drawLaid();
+      if (film.captions?.preview(message.record)) {
+        const stage = stageParts()?.stage;
+        if (stage) film.captions.draw(film.played, stage, film.captionOverride ?? !film.meta?.captionsOff);
+        if (!isPlaying()) retell();
+      }
       return;
     case 'look':
       lookAt(message);

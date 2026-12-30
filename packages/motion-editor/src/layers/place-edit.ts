@@ -2,10 +2,10 @@
 
 import type { RetouchProperty } from '@openartifactsai/motion-core';
 import type { LayerRow } from '@openartifactsai/motion-stage/protocol';
-import { entryCounts } from './entry.ts';
-import { changesOf, gripWrites, type Grip, type Placed, type ReadValue, type Stand } from './place.ts';
+import { entryCounts, knownEntryId } from './entry.ts';
+import { boxAt, changesOf, gripWrites, keepRatio, type Rect, type Grip, type Placed, type ReadValue, type Stand } from './place.ts';
 import { rowEntry, setLayerProperties, type LayerChange } from './retouch.ts';
-import { liveKey, useLayers } from './store.ts';
+import { liveKey, useLayers, type LayersState } from './store.ts';
 import * as words from './words.ts';
 
 const counts = (look: NonNullable<LayerRow['look']>, property: RetouchProperty, entry: NonNullable<ReturnType<typeof rowEntry>>): boolean =>
@@ -34,11 +34,25 @@ export function placeReader(row: LayerRow): ReadValue {
   };
 }
 
-export function placeChanges(row: LayerRow, placed: Placed, grip: Grip, stand: Stand): LayerChange[] {
-  const look = row.look;
-  if (look === null) return [];
-  return changesOf(placed, gripWrites(grip), stand).map(([property, v]) => ({ row, look, property: property as RetouchProperty, v }));
+export function measuredLine(state: LayersState, row: LayerRow | null): Rect | undefined {
+  if (!row?.look?.wrap) return;
+  const id = knownEntryId(row, row.look, state.previews) ?? knownEntryId(row, row.look, state.seen);
+  if (id !== null) return state.measured.get(id);
 }
 
-export const writePlace = (row: LayerRow, placed: Placed, grip: Grip, stand: Stand): boolean =>
-  setLayerProperties(placeChanges(row, placed, grip, stand), words.undoLabel(PLACE_LABELS[gripWrites(grip)]));
+export function ratioLocked(row: LayerRow, placed: Placed, stand: Stand): boolean {
+  if (!placed.moves || !placed.stretches) return false;
+  const ratio = rowEntry(row, row.look)?.ratio?.v;
+  const box = boxAt(placed, stand);
+  const round = row.round && stand.tall === 1 && !useLayers.getState().live.has(liveKey(row.id, 'tall'));
+  return keepRatio(ratio === undefined ? undefined : ratio === 1, round, box.w, box.h);
+}
+
+export function placeChanges(row: LayerRow, placed: Placed, grip: Grip, stand: Stand, uniform = false): LayerChange[] {
+  const look = row.look;
+  if (look === null) return [];
+  return changesOf(placed, gripWrites(grip, uniform), stand).map(([property, v]) => ({ row, look, property: property as RetouchProperty, v }));
+}
+
+export const writePlace = (row: LayerRow, placed: Placed, grip: Grip, stand: Stand, uniform = false): boolean =>
+  setLayerProperties(placeChanges(row, placed, grip, stand, uniform), words.undoLabel(PLACE_LABELS[gripWrites(grip, uniform)]));

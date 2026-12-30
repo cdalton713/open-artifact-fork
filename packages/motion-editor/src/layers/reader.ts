@@ -12,6 +12,7 @@ import { toast } from '@openartifactsai/ui';
 import { EMPTY_LAYER_MOTION_CHOICE, playSeconds, serializeRetouchedRecord } from '@openartifactsai/motion-core';
 import { filmEngine } from '../engine/engine-context.ts';
 import { seekTo } from '../engine/actions.ts';
+import { visibleBox, type Rect } from './place.ts';
 import { useFilm, selectDuration, selectParts, selectSceneReports } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
@@ -177,6 +178,7 @@ function received(report: LayersReport): void {
     nearId: findLayer(report.rows, state.nearId)?.id ?? null,
     open,
     touched: new Set(),
+    measured: new Map(),
     seen: sameFilm ? state.seen : [],
     ...(again === null ? { choice: EMPTY_LAYER_MOTION_CHOICE } : {}),
   });
@@ -272,6 +274,16 @@ export function startLayerReader(): () => void {
     unlisten = engine.onStageMessage((message) => {
       if (message.type === 'layers') received(message.report);
       else if (message.type === 'looked') looked(message);
+      else if (message.type === 'wrapped') {
+        const { meta } = useFilm.getState();
+        if (!meta) return;
+        const measured = new Map<string, Rect>();
+        for (const box of message.boxes) {
+          const visible = visibleBox(box, meta);
+          if (visible) measured.set(box.id, visible);
+        }
+        useLayers.setState({ measured });
+      }
     });
   };
   listen();
