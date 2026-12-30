@@ -1050,6 +1050,85 @@ describe('slides file import', { skip: skipFor('slides') || browserOff || !findC
     assert.deepEqual(await crashes(tab), []);
   });
 
+  it('colors only the PowerPoint words that have a color of their own', async t => {
+    const { page, index, read, open } = await emptyDeck(t);
+    const RED = 'rgb(255, 0, 0)', BLACK = 'rgb(0, 0, 0)', WHITE = 'rgb(255, 255, 255)', GREEN = 'rgb(112, 173, 71)';
+    const red = '<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>';
+    const words = (text, color = '') => `<a:r><a:rPr sz="1800">${color}</a:rPr><a:t>${text}</a:t></a:r>`;
+    const say = (box, runs) => box.replace(/<a:r>[^]*<\/a:r>/, runs);
+    const at = i => [635000 + (i % 3) * 3683000, 100000 + Math.floor(i / 3) * 900000, 3365500, 800000];
+    const white = { fill: 1, own: '' };
+    await choose(page, await presentation('Colors', 1, parts => {
+      themed(parts);
+      withBoxes([
+        say(textBox(40, '', at(0)), words('Plain, ') + words('then red', red)),
+        say(textBox(41, '', at(1)), words('Red first', red) + words(', then plain')),
+        say(textBox(42, '', at(2)), words('All ', red) + words('of it', red)),
+        say(styledBox(43, '', at(3), white), words('White, ') + words('red on blue', red)).replace('<a:schemeClr val="dk1"/>', '<a:schemeClr val="lt1"/>'),
+        say(styledBox(44, '', at(4), { ...white, kind: 'ellipse' }), words('Oval, ') + words('red inside', red)).replace('<a:schemeClr val="dk1"/>', '<a:schemeClr val="lt1"/>'),
+        // The second level of this one has a color of its own.
+        say(textBox(45, '', at(5)), words('First, ') + words('red level', red) + `</a:p><a:p><a:pPr lvl="1"/>${words('Second level')}`)
+          .replace('<a:p>', '<a:lstStyle><a:lvl2pPr><a:defRPr><a:solidFill><a:schemeClr val="accent6"/></a:solidFill></a:defRPr></a:lvl2pPr></a:lstStyle><a:p>'),
+        `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="50" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+          <p:xfrm><a:off x="635000" y="4000000"/><a:ext cx="7620000" cy="635000"/></p:xfrm>
+          <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="7620000"/></a:tblGrid>
+          <a:tr h="635000"><a:tc><a:txBody><a:bodyPr/><a:p>${words('Cell, ')}${words('red cell', red)}</a:p></a:txBody><a:tcPr/></a:tc></a:tr>
+          </a:tbl></a:graphicData></a:graphic></p:graphicFrame>`,
+      ])(parts);
+    }));
+    assert.ok(await page.waitFor(loaded(1)));
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('red cell')`));
+    const wanted = [
+      ['Plain, ', BLACK], ['then red', RED], ['Red first', RED], [', then plain', BLACK], ['White, ', WHITE], ['red on blue', RED],
+      ['Oval, ', WHITE], ['red inside', RED], ['First, ', BLACK], ['red level', RED], ['Second level', GREEN], ['Cell, ', BLACK], ['red cell', RED],
+    ];
+    const got = [];
+    for (const [text] of wanted) got.push([text, (await looks(tab, text)).color]);
+    assert.deepEqual(got, wanted);
+    // Words that share a color leave it to their box.
+    assert.match(read('slides/' + index().order[0] + '.html'), /<p [^>]*color:#ff0000[^>]*>All of it<\/p>/);
+    assert.deepEqual(await crashes(tab), []);
+  });
+
+  it('takes text and background from the color map of the PowerPoint slide, its layout or its master', async t => {
+    const { page, index, read, open } = await emptyDeck(t);
+    const map = (background, text) => `bg1="${background}" tx1="${text}" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"`;
+    const light = `<p:clrMapOvr><a:overrideClrMapping ${map('lt1', 'dk1')}/></p:clrMapOvr>`, usual = '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>';
+    const text = '<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>';
+    await choose(page, await presentation('Night', 3, parts => {
+      themed(parts);
+      const master = 'ppt/slideMasters/slideMaster1.xml', layout = 'ppt/slideLayouts/layout.xml';
+      // The master is dark. The third slide has a light layout, the second is light itself.
+      parts[master] = parts[master].replace('<a:srgbClr val="FAEEDF"/>', '<a:schemeClr val="bg1"/>').replace('<p:sldLayoutIdLst>', `<p:clrMap ${map('dk1', 'lt1')}/><p:sldLayoutIdLst>`)
+        .replace('</p:sldMaster>', `<p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="4000">${text}</a:defRPr></a:lvl1pPr></p:titleStyle></p:txStyles></p:sldMaster>`)
+        .replace(position(5500000), position(5500000) + text);
+      parts['ppt/slideLayouts/light.xml'] = parts[layout].replace('Team update', 'Light page').replace('</p:sldLayout>', light + '</p:sldLayout>');
+      parts['ppt/slideLayouts/_rels/light.xml.rels'] = parts['ppt/slideLayouts/_rels/layout.xml.rels'];
+      parts['ppt/slides/_rels/slide3.xml.rels'] = rels(['layout', 'slideLayout', '../slideLayouts/light.xml']);
+      for (const [n, own] of [[1, usual], [2, light], [3, usual]]) {
+        parts[`ppt/slides/slide${n}.xml`] = parts[`ppt/slides/slide${n}.xml`].replace('</p:cSld>', '</p:cSld>' + own);
+      }
+      withBoxes([styledBox(40, 'On the text color', [635000, 100000], { own: text }), styledBox(41, 'On the dark one', [4318000, 100000], { own: text.replace('tx1', 'dk1') })])(parts);
+    }));
+    assert.ok(await page.waitFor(loaded(3)));
+    const { order, layouts } = index();
+    const paper = file => read(file).match(/<section[^>]*style="background:(#\w+);color:(#\w+)/)?.slice(1);
+    const DARK = ['#000000', '#ffffff'], LIGHT = ['#ffffff', '#000000'];
+    assert.deepEqual(order.map(id => paper(`slides/${id}.html`)), [DARK, LIGHT, LIGHT]);
+    assert.deepEqual(layouts.map(({ name, id }) => [name, paper(`layouts/${id}.html`)]), [['Team update', DARK], ['Light page', LIGHT]]);
+    // What the master draws follows the slide it is on.
+    const bar = id => read(`slides/${id}.html`).match(/<p [^>]*background:(#\w+)[^>]*>Finance team/)?.[1];
+    assert.deepEqual(order.map(bar), ['#ffffff', '#000000', '#000000']);
+    const tab = await open(loaded(3));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('On the dark one')`));
+    assert.equal((await looks(tab, 'Night 1')).color, 'rgb(255, 255, 255)', 'the title');
+    assert.equal((await looks(tab, 'Forecast')).color, 'rgb(255, 255, 255)', 'a text box');
+    assert.equal((await looks(tab, 'On the text color')).fill, 'rgb(255, 255, 255)');
+    assert.equal((await looks(tab, 'On the dark one')).fill, 'rgb(0, 0, 0)');
+    assert.deepEqual(await crashes(tab), []);
+  });
+
   it('keeps the margins of PowerPoint table cells', async t => {
     const { page, root, open } = await emptyDeck(t);
     const cell = (text, margins) => `<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="1800"/><a:t>${text}</a:t></a:r></a:p></a:txBody><a:tcPr ${margins}/></a:tc>`;

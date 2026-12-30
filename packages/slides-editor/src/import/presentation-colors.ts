@@ -5,6 +5,8 @@ import { localChildren } from './presentation-xml.ts';
 
 export interface ThemePalette {
   colors: Record<string, string>;
+  /** Which of `colors` the text, the background and the other names of a slide's colors stand for. */
+  names: Readonly<Record<string, string>>;
   headingFont?: string;
   bodyFont?: string;
   /** What the styles of shapes name by number: fills, fills made for a background, and lines. */
@@ -65,12 +67,32 @@ function amountOf(change: Element): number {
   return Number(value) / (/^hue(Off)?$/.test(change.localName) ? 360 * 60000 : 100000);
 }
 
-/** Names of a slide's colors for those of the theme. */
-const THEME_NAMES: Readonly<Record<string, string>> = { tx1: 'dk1', tx2: 'dk2', bg1: 'lt1', bg2: 'lt2' };
+/** The names of a slide's colors where no color map gives them: dark text on a light background. */
+export const USUAL_NAMES: ThemePalette['names'] = { tx1: 'dk1', tx2: 'dk2', bg1: 'lt1', bg2: 'lt2' };
+
+/** The color map a master, a layout, a slide or a chart states. The last three may leave it to the one they are based on. */
+function colorMap({ documentElement: part }: Document): Element | undefined {
+  const [own] = localChildren(part, 'clrMap');
+  if (own) return own;
+  const [other] = localChildren(part, 'clrMapOvr');
+  return other?.hasAttribute('tx1') ? other : other && localChildren(other, 'overrideClrMapping')[0];
+}
+
+/** `theme` with the names that the first of `parts` with a color map gives its colors. */
+export function withColorMap(theme: ThemePalette, ...parts: ReadonlyArray<Document | undefined>): ThemePalette {
+  for (const part of parts) {
+    const map = part && colorMap(part);
+    if (map) return { ...theme, names: { ...USUAL_NAMES, ...Object.fromEntries([...map.attributes].map(({ name, value }) => [name, value])) } };
+  }
+  return theme;
+}
+
+/** A color by its name in a slide, such as `tx1`, or in the theme. */
+export const namedColor = (name: string, theme: ThemePalette): string | undefined => theme.colors[theme.names[name] ?? name];
 
 function baseColor(el: Element, theme: ThemePalette): string | undefined {
   const value = el.getAttribute(el.localName === 'sysClr' ? 'lastClr' : 'val') ?? '';
-  if (el.localName === 'schemeClr') return theme.colors[THEME_NAMES[value] ?? value];
+  if (el.localName === 'schemeClr') return namedColor(value, theme);
   return /^[0-9a-f]{6}$/i.test(value) ? `#${value.toLowerCase()}` : undefined;
 }
 
