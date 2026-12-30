@@ -1,6 +1,6 @@
 import type { PageUpdates, UpdateState, UpdateWord } from '@openartifactsai/library-page';
 import type { RuntimeResults, ServiceResults } from '../../src/contracts.ts';
-import { hasAppUpdate, type AppUpdateView } from '../../src/app-update.ts';
+import { hasAppUpdate, newestStaged, type AppUpdateView } from '../../src/app-update.ts';
 import type { RuntimeView } from '../../src/runtime.ts';
 import type { ServiceView } from '../../src/service.ts';
 import type { Reply } from '../../src/types.ts';
@@ -121,7 +121,8 @@ const OWN_WORDS: Partial<Record<UpdateWord, string>> = { available: 'appUpdate.n
 /** Where this app's own update stands, for the shared page (`quiet`: a dot on the version and the changelog's controls). */
 export function appUpdateState(view: AppUpdateView | null): UpdateState {
   if (!view) return NO_STATE;
-  const ready = view.phase === 'ready' && !!view.release;
+  // Also while it is checked whether a newer one came out.
+  const ready = newestStaged(view) && ['ready', 'checking'].includes(view.phase);
   const offered = hasAppUpdate(view) && !!view.release && !ready;
   const downloadError = view.phase === 'error' && !!view.release;
   const checkError = view.phase === 'error' && !view.release ? view.error : null;
@@ -139,7 +140,7 @@ export function appUpdateState(view: AppUpdateView | null): UpdateState {
     pending: ready ? view.release!.version : null,
     restarting: view.phase === 'installing',
     policy: view.unavailable === 'platform' ? null : { mode, editable: true },
-    canCheck: !view.unavailable && !['checking', 'downloading', 'ready', 'installing'].includes(view.phase),
+    canCheck: !view.unavailable && !['checking', 'downloading', 'installing'].includes(view.phase),
   };
 }
 

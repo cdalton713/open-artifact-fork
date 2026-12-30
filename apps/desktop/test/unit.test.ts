@@ -689,7 +689,8 @@ describe('profile: test-mode looks', () => {
   it('--app-update, a stand-in for a newer release, only in test mode and only a version', () => {
     const test = dev(['--test-mode', '--app-update', '0.99.0']);
     assert.deepEqual(test.problems, []);
-    assert.equal(test.appUpdate, '0.99.0');
+    assert.deepEqual(test.appUpdate, ['0.99.0']);
+    assert.deepEqual(dev(['--test-mode', '--app-update', '0.99.0,0.99.1']).appUpdate, ['0.99.0', '0.99.1']);
     assert.equal(dev(['--test-mode']).appUpdate, null);
     const refused = dev(['--app-update', '0.99.0']);
     assert.match(refused.problems.join(' '), /--app-update is for test mode only/);

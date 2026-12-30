@@ -3,14 +3,15 @@ import type { RuntimeView } from '../src/runtime.ts';
 import type { TestApp } from './lib/app.ts';
 import type { TestProfile } from './lib/env.ts';
 /**
- * One update for the app and the runtime, where the app updates itself: test mode's `--app-update <version>` stands in
- * for a release on GitHub (nothing is fetched or installed) and a fake npm registry has a newer runtime too.
+ * One update for the app and the runtime, where the app updates itself: test mode's `--app-update <versions>` stands in
+ * for releases on GitHub (nothing is fetched or installed) and a fake npm registry has a newer runtime too.
  *
  * - The release notes are no panel: a quiet dot on the version beside the title until the changelog was opened.
  * - A newer runtime on npm is not offered: no panel at the top of the library, no Check in the service panel, one
  *   group of updates in Settings.
  * - The app's own release is the sidebar's button, the dot on the version and an Update button in the changelog.
  * - A runtime updated elsewhere first: the app downloads its release by itself.
+ * - A newer release that comes out while that one waits for a restart: offered beside it, then installed in its place.
  */
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -23,6 +24,8 @@ import { CARRIED, runtimeTarballOf, startRegistry } from './lib/registry.ts';
 
 const T = { timeout: 240_000 };
 const NEWER = '0.99.0';
+/** Out once `NEWER` is downloaded. */
+const LATER = '0.99.1';
 const js = (value: unknown) => JSON.stringify(value);
 
 describe('one update for the app and the runtime', () => {
@@ -41,7 +44,7 @@ describe('one update for the app and the runtime', () => {
     profile = makeProfile('oa-desktop-one-update-');
     registry = await startRegistry([{ version: NEWER, tarball: runtimeTarballOf(NEWER, profile.tmp) }]);
     app = await launchApp(profile, await freePort(), {
-      args: ['--app-update', NEWER],
+      args: ['--app-update', `${NEWER},${LATER}`],
       env: { OPEN_ARTIFACTS_RUNTIME_UPDATE: undefined, OPEN_ARTIFACTS_REGISTRY: registry.url },
     });
     await app.line(/\[desktop\] ready /);
@@ -118,5 +121,29 @@ describe('one update for the app and the runtime', () => {
     assert.equal(await click('app-update-button'), true);
     assert.ok(await waitFor(`!!${at('app-update-dialog-install')}`));
     await click('app-update-later');
+  });
+
+  it('a release that comes out while one waits for a restart is offered beside it and takes its place', T, async () => {
+    // Opening the window looked again, and nothing is downloaded unasked: the service is on the version that is ready.
+    const standing = async () => { const { phase, release, staged } = await updates(); return `${phase} ${release?.version} ${staged?.version}`; };
+    assert.ok(await until(async () => (await standing()) === `available ${LATER} ${NEWER}`, 10_000), await standing());
+    await click('nav-settings');
+    assert.ok(await waitFor(`!!document.querySelector('.oa-set-nav-item[data-section=service]')`));
+    await run(`document.querySelector('.oa-set-nav-item[data-section=service]').click()`);
+    assert.ok(await waitFor(`!!${at('app-update-staged')}`));
+    assert.match(await text('app-update-line'), /0\.99\.1/);
+    assert.match(await text('app-update-staged'), /0\.99\.0/);
+    assert.match(await text('app-update-install'), /0\.99\.0/);
+    assert.equal(await exists('app-update-download'), true);
+    // The sidebar offers the newer one again; its window has both.
+    assert.match(await text('app-update-button'), /^(Update|更新)$/);
+    assert.equal(await click('app-update-button'), true);
+    assert.ok(await until(async () => (await standing()) === `ready ${LATER} ${LATER}`, 10_000), await standing());
+    assert.ok(await waitFor(`/Restart|重启更新/.test(${at('app-update-button')}?.textContent ?? '') && !${at('app-update-staged')}`));
+    // Check stays available while an update is ready, and leaves it so.
+    assert.equal(await click('app-update-check'), true);
+    assert.ok(await until(async () => (await standing()) === `ready ${LATER} ${LATER}`, 10_000), await standing());
+    assert.equal(await click('app-update-dialog-install'), true);
+    await app.line(/test mode does not install 0\.99\.1/);
   });
 });

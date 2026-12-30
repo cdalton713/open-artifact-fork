@@ -16,7 +16,13 @@ export interface AppUpdateView {
   autoCheck: boolean;
   autoDownload: boolean;
   phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'error';
+  /** The newest release known. */
   release: DesktopRelease | null;
+  /**
+   * The release downloaded and verified by the native updater, installed on Restart or on quit. `ready` while it is the
+   * newest; a newer one found later is `release`, and this one stays installable until that one takes its place.
+   */
+  staged: DesktopRelease | null;
   checkedAt: string | null;
   error: string | null;
   progress: UpdateProgress | null;
@@ -60,7 +66,7 @@ export class AppUpdates {
 
   constructor(deps: AppUpdateDeps) {
     this.deps = deps;
-    this.state = { current: deps.current, unavailable: deps.unavailable, ...deps.preferences(), phase: 'idle', release: null, checkedAt: null, error: null, progress: null };
+    this.state = { current: deps.current, unavailable: deps.unavailable, ...deps.preferences(), phase: 'idle', release: null, staged: null, checkedAt: null, error: null, progress: null };
   }
   view(): AppUpdateView { return structuredClone(this.state); }
   private change(patch: Partial<AppUpdateView>) {
@@ -91,24 +97,33 @@ export class AppUpdates {
   check(): Promise<AppUpdateView> {
     this.requireAvailable();
     if (this.checking) return this.checking;
-    if (['downloading', 'ready', 'installing'].includes(this.state.phase)) return Promise.resolve(this.view());
-    this.change({ phase: 'checking', error: null, release: null });
+    if (this.installing || ['downloading', 'installing'].includes(this.state.phase)) return Promise.resolve(this.view());
+    // With a release ready to install, a newer one may have come out since: what is offered stays during the check, and
+    // as it was when the check fails.
+    const { staged, phase, release: offered } = this.state;
+    this.change({ phase: 'checking', error: null, release: staged && offered });
     const run = (async () => {
       try {
         const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(30_000)]);
-        const release = selectRelease(await this.deps.releases(signal), this.state.current);
-        if (release) validateFeed(await this.deps.feed(release.feed, signal), release);
-        if (this.closed) return this.view();
-        this.change({ release, phase: release ? 'available' : 'current', checkedAt: new Date().toISOString() });
-        if (release && (this.state.autoDownload || this.follows(release))) this.download();
-      } catch (error) { this.failed(error); }
+        const newer = selectRelease(await this.deps.releases(signal), staged?.version ?? this.state.current);
+        if (newer) validateFeed(await this.deps.feed(newer.feed, signal), newer);
+        // Closed, or the staged release is being installed meanwhile.
+        if (this.closed || this.state.phase !== 'checking') return this.view();
+        this.change({ release: newer ?? staged, phase: newer ? 'available' : staged ? 'ready' : 'current', checkedAt: new Date().toISOString() });
+        if (newer && (this.state.autoDownload || this.follows(newer))) this.download();
+      } catch (error) {
+        if (!staged) this.failed(error);
+        else if (this.state.phase === 'checking') this.change({ phase, release: offered, error: this.logged(error) });
+      }
       return this.view();
     })().finally(() => { this.checking = null; });
     this.checking = run;
     return run;
   }
+  /** Whether `release` brings the app to the runtime it follows, and the staged one does not yet. */
   private follows(release: DesktopRelease) {
-    return this.followed !== null && compareVersions(release.version, this.followed) >= 0;
+    const reaches = (version: string) => this.followed !== null && compareVersions(version, this.followed) >= 0;
+    return reaches(release.version) && !(this.state.staged && reaches(this.state.staged.version));
   }
   /**
    * The runtime on this computer is already on `version`: when that is newer than this app, its release is downloaded
@@ -124,10 +139,11 @@ export class AppUpdates {
     if (this.state.phase === 'available' && this.state.release && this.follows(this.state.release)) this.download();
     else void this.check();
   }
+  /** Downloads the release offered. A staged one stays installable until {@link handoff}. */
   download() {
     this.requireAvailable();
     const release = this.state.release;
-    if (!release || !['available', 'error'].includes(this.state.phase)) return this.view();
+    if (this.installing || !release || !['available', 'error'].includes(this.state.phase)) return this.view();
     const abort = new AbortController();
     this.downloadAbort = abort;
     this.change({ phase: 'downloading', error: null, progress: { received: 0, total: release.size, stage: 'download' } });
@@ -135,16 +151,25 @@ export class AppUpdates {
       const pending = this.deps.download(release, AbortSignal.any([abort.signal, this.abort.signal]), progress => {
         if (this.downloadAbort === abort && !abort.signal.aborted && this.state.phase === 'downloading') this.change({ progress });
       });
-      void Promise.resolve(pending).catch(error => { if (!abort.signal.aborted) this.failed(error); });
-    } catch (error) { this.failed(error); }
+      void Promise.resolve(pending).catch(error => { if (!abort.signal.aborted) this.stopped(error); });
+    } catch (error) { this.stopped(error); }
     return this.view();
   }
+  /**
+   * The native updater is about to take the downloaded ZIP. It drops the release it had staged before it verifies the
+   * new one, so from here nothing is installable until {@link downloaded}.
+   */
+  handoff() { this.change({ staged: null }); }
   downloaded() {
-    if (this.state.phase === 'downloading') this.change({ phase: 'ready', error: null, progress: null });
+    if (this.state.phase !== 'downloading') return;
+    // The native updater has its own unpacked copy: the ZIP and its loopback endpoint can go.
+    this.endDownload();
+    this.change({ phase: 'ready', staged: this.state.release, error: null, progress: null });
   }
+  private endDownload() { this.downloadAbort?.abort(); this.downloadAbort = null; }
   cancel() {
     if (this.state.phase !== 'downloading' || this.state.progress?.stage !== 'download') return false;
-    this.downloadAbort?.abort(); this.downloadAbort = null;
+    this.endDownload();
     if (this.followed) { this.declined = this.followed; this.followed = null; }
     this.change({ phase: 'available', progress: null, error: null });
     return true;
@@ -152,19 +177,31 @@ export class AppUpdates {
   noUpdate() {
     if (this.state.phase === 'downloading') this.failed(new Error('The update feed no longer offers this version; check again'));
   }
-  failed(error: unknown) {
-    this.downloadAbort?.abort(); this.downloadAbort = null;
+  /** The native updater failed: what it had staged can no longer be relied on. */
+  failed(error: unknown) { this.stopped(error, null); }
+  /** A check or a download failed. Before {@link handoff} a staged release is as good as it was. */
+  private stopped(error: unknown, staged = this.state.staged) {
+    this.endDownload();
+    this.change({ phase: 'error', staged, error: this.logged(error), progress: null });
+  }
+  private logged(error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     this.deps.log(`desktop update: ${message}`);
-    this.change({ phase: 'error', error: message, progress: null });
+    return message;
   }
+  /** Installs the staged release. While the person is asked about unsaved work no other release may take its place. */
   async install() {
     this.requireAvailable();
-    if (this.state.phase !== 'ready' || this.installing) return false;
+    const { staged, phase } = this.state;
+    if (!staged || phase === 'installing' || this.installing) return false;
     this.installing = true;
+    if (phase === 'downloading') {
+      this.endDownload();
+      this.change({ phase: 'available', progress: null });
+    }
     try {
       return await this.deps.confirmInstall(() => {
-        this.change({ phase: 'installing' });
+        this.change({ phase: 'installing', release: staged, error: null });
         this.deps.install();
       });
     } catch (error) { this.failed(error); return false; }
@@ -189,6 +226,12 @@ export function updatesWithApp(view: Pick<AppUpdateView, 'unavailable'> | null) 
   return !!view && view.unavailable === null;
 }
 
+/** A check keeps the release only while one is staged: the offer stays on screen then. */
 export function hasAppUpdate(view: AppUpdateView | null) {
-  return !!view?.release && ['available', 'downloading', 'ready', 'error'].includes(view.phase);
+  return !!view?.release && ['checking', 'available', 'downloading', 'ready', 'error'].includes(view.phase);
+}
+
+/** The newest release known is downloaded and only waits for a restart (also while checking for a newer one). */
+export function newestStaged(view: AppUpdateView) {
+  return !!view.staged && view.staged.version === view.release?.version;
 }

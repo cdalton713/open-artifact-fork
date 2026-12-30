@@ -334,7 +334,9 @@ The old address of the home page, `/_open-artifacts/home/`, takes you to `/`.
 In Open Artifacts Desktop, **Settings** in the sidebar (or **Settings…**, `⌘,` in the app menu on macOS, `Ctrl+,` in the
 **File** menu on Windows) opens the same view in the home tab, with the app's own
 sections around these: General, Artifacts, Models, Access & limits, Usage, Types, Service & updates, Advanced. Where
-Desktop updates itself (macOS on Apple silicon), one update covers the app and the service on this computer, and
+Desktop updates itself (macOS on Apple silicon), one update covers the app and the service on this computer. While a
+downloaded update waits for a restart, a newer release is still found and offered, so you restart only once; the one
+already downloaded can be installed first. There,
 **Offer updates in other apps** only decides what the library in the browser and your agent apps say. In
 DeepSeek Harness the runtime comes with the plugin, so About shows the plugin's update; the runtime is not updated
 from there on its own.

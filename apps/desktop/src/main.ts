@@ -751,7 +751,7 @@ async function start() {
   });
   const appUpdates = electronAppUpdates({
     testMode: profile.testMode,
-    testRelease: profile.appUpdate,
+    testReleases: profile.appUpdate,
     preferences: () => ({ autoCheck: settings.get('appAutoCheck'), autoDownload: settings.get('appAutoDownload') }),
     save: (name, on) => settings.set(name === 'autoCheck' ? 'appAutoCheck' : 'appAutoDownload', on),
     confirmInstall: (install) => confirmQuit(install),

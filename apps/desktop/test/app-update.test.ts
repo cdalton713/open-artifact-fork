@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compareVersions, githubReleases, releaseBase, selectRelease, UPDATE_FEED, updateFeed, validateFeed } from '../src/app-update-feed.ts';
-import { AppUpdates, CHECK_INTERVAL_MS, FIRST_CHECK_MS, hasAppUpdate, updateAvailability, updatesWithApp, type AppUpdateDeps, type AppUpdateView } from '../src/app-update.ts';
+import { AppUpdates, CHECK_INTERVAL_MS, FIRST_CHECK_MS, hasAppUpdate, newestStaged, updateAvailability, updatesWithApp, type AppUpdateDeps, type AppUpdateView } from '../src/app-update.ts';
 
 const digest = 'a'.repeat(64);
 const size = 12345;
@@ -63,6 +63,15 @@ test('GitHub discovery paginates past npm releases; malformed, rate limited and 
   await assert.rejects(githubReleases(async () => { throw new Error('GitHub HTTP 403'); }, signal), /403/);
   await assert.rejects(githubReleases(async () => Array(100).fill(null), signal), /search limit/);
 });
+
+/** What a release provider and its feeds answer, with releases that come out while the app runs. */
+function onGitHub(...versions: string[]) {
+  return {
+    versions,
+    releases: async () => versions.map(version => candidate(version)),
+    feed: async (url: string) => updateFeed(versions.find(version => url.includes(`desktop-v${version}/`))!, size, digest),
+  };
+}
 
 function setup(overrides: Partial<AppUpdateDeps> = {}) {
   const views: AppUpdateView[] = [];
@@ -188,6 +197,137 @@ test('canceling the unsaved-work confirmation preserves the staged update; concu
   } finally { f.updates.close(); }
 });
 
+test('a newer release found while one is ready is installed in its place, with one restart', async () => {
+  const github = onGitHub('0.17.0');
+  const signals: AbortSignal[] = [];
+  const downloads: string[] = [];
+  const f = setup({ ...github, download: (release, signal) => { downloads.push(release.version); signals.push(signal); } });
+  const at = () => { const { phase, release, staged } = f.updates.view(); return [phase, release?.version, staged?.version]; };
+  try {
+    await f.updates.check();
+    f.updates.download();
+    assert.deepEqual(at(), ['downloading', '0.17.0', undefined]);
+    f.updates.handoff();
+    f.updates.downloaded();
+    assert.deepEqual(at(), ['ready', '0.17.0', '0.17.0']);
+    assert.equal(signals[0].aborted, true, 'the ZIP handed over is let go');
+    // Nothing newer yet: still ready, and the offer never left the screen.
+    f.views.length = 0;
+    await f.updates.check();
+    assert.deepEqual(at(), ['ready', '0.17.0', '0.17.0']);
+    assert.ok(f.views.every(view => hasAppUpdate(view) && newestStaged(view)), JSON.stringify(f.views.map(view => view.phase)));
+    // A newer one: offered, not downloaded unasked, beside the one that can be installed already.
+    github.versions.push('0.18.0');
+    await f.updates.check();
+    assert.deepEqual(at(), ['available', '0.18.0', '0.17.0']);
+    assert.equal(newestStaged(f.updates.view()), false);
+    assert.deepEqual(downloads, ['0.17.0']);
+    f.updates.download();
+    assert.deepEqual(at(), ['downloading', '0.18.0', '0.17.0']);
+    // The native updater drops what it had staged when it takes the new one.
+    f.updates.handoff();
+    assert.equal(await f.updates.install(), false);
+    f.updates.downloaded();
+    assert.deepEqual(at(), ['ready', '0.18.0', '0.18.0']);
+    assert.equal(await f.updates.install(), true);
+    assert.equal(f.installs(), 1);
+  } finally { f.updates.close(); }
+});
+
+test('the automatic check runs while an update is ready, and downloads a newer one only with automatic downloads', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  for (const autoDownload of [false, true]) {
+    const github = onGitHub('0.17.0');
+    const f = setup({ ...github, preferences: () => ({ autoCheck: true, autoDownload }) });
+    try {
+      f.updates.start();
+      await f.updates.check();
+      f.updates.download();
+      f.updates.downloaded();
+      github.versions.push('0.18.0');
+      t.mock.timers.tick(CHECK_INTERVAL_MS);
+      await f.updates.check();
+      assert.equal(f.updates.view().phase, autoDownload ? 'downloading' : 'available');
+      assert.equal(f.updates.view().release?.version, '0.18.0');
+      assert.equal(f.updates.view().staged?.version, '0.17.0');
+    } finally { f.updates.close(); }
+  }
+});
+
+test('offline, cancelled or failed before the native updater took over, the ready update stays installable; after that it is not', async () => {
+  const github = onGitHub('0.17.0');
+  let online = true;
+  let fail: ((error: Error) => void) | undefined;
+  const f = setup({ ...github,
+    releases: async () => { if (!online) throw new Error('offline'); return github.releases(); },
+    download: () => new Promise((_, reject) => { fail = reject; }) });
+  const at = () => { const { phase, release, staged, error } = f.updates.view(); return [phase, release?.version, staged?.version, error]; };
+  try {
+    await f.updates.check();
+    f.updates.download();
+    f.updates.downloaded();
+    online = false;
+    await f.updates.check();
+    assert.deepEqual(at(), ['ready', '0.17.0', '0.17.0', 'offline']);
+    online = true;
+    github.versions.push('0.18.0');
+    await f.updates.check();
+    online = false;
+    await f.updates.check();
+    assert.deepEqual(at(), ['available', '0.18.0', '0.17.0', 'offline'], 'the newer offer stays too');
+    f.updates.download();
+    assert.equal(f.updates.cancel(), true);
+    assert.deepEqual(at(), ['available', '0.18.0', '0.17.0', null]);
+    f.updates.download();
+    fail!(new Error('Update ZIP SHA-256 differs'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(at(), ['error', '0.18.0', '0.17.0', 'Update ZIP SHA-256 differs']);
+    // The native updater rejects the new one: the old one is gone with it.
+    f.updates.download();
+    f.updates.handoff();
+    f.updates.failed(new Error('Invalid code signature'));
+    assert.deepEqual(at(), ['error', '0.18.0', undefined, 'Invalid code signature']);
+    assert.equal(await f.updates.install(), false);
+    // A release withdrawn from GitHub leaves nothing to offer then.
+    online = true;
+    github.versions.length = 0;
+    assert.equal((await f.updates.check()).phase, 'current');
+  } finally { f.updates.close(); }
+});
+
+test('installing the ready update stops the download of a newer one, and none starts while the person is asked', async () => {
+  const github = onGitHub('0.17.0');
+  let finish: ((yes: boolean) => void) | undefined;
+  let signal: AbortSignal | undefined;
+  let downloads = 0;
+  const f = setup({ ...github, download: (_release, next) => { downloads++; signal = next; },
+    confirmInstall: install => new Promise(resolve => { finish = yes => { if (yes) install(); resolve(yes); }; }) });
+  try {
+    await f.updates.check();
+    f.updates.download();
+    f.updates.downloaded();
+    github.versions.push('0.18.0');
+    await f.updates.check();
+    f.updates.download();
+    const asked = f.updates.install();
+    assert.equal(signal!.aborted, true);
+    f.updates.download();
+    f.updates.setPreference('autoDownload', true);
+    await f.updates.check();
+    assert.equal(downloads, 2);
+    finish!(false);
+    assert.equal(await asked, false);
+    assert.equal(f.updates.view().phase, 'available');
+    assert.equal(f.updates.view().staged?.version, '0.17.0');
+    const accepted = f.updates.install();
+    finish!(true);
+    assert.equal(await accepted, true);
+    assert.equal(f.installs(), 1);
+    assert.equal(f.updates.view().phase, 'installing');
+    assert.equal(f.updates.view().release?.version, '0.17.0', 'the one being installed');
+  } finally { f.updates.close(); }
+});
+
 test('canceling a download clears progress and ignores late progress from that request', async () => {
   let send: Parameters<AppUpdateDeps['download']>[2] | undefined;
   let signal: AbortSignal | undefined;
@@ -253,6 +393,19 @@ test('following waits for the release of that version, takes an offer already fo
     assert.equal(found.checks(), 1);
   } finally { found.updates.close(); }
 
+  // Followed and ready: a release after it is only offered, until the runtime moves on again.
+  const github = onGitHub('0.17.0');
+  const past = setup(github);
+  try {
+    past.updates.follow('0.17.0');
+    await past.updates.check();
+    past.updates.downloaded();
+    github.versions.push('0.18.0');
+    assert.equal((await past.updates.check()).phase, 'available');
+    past.updates.follow('0.18.0');
+    assert.equal(past.updates.view().phase, 'downloading');
+  } finally { past.updates.close(); }
+
   // A release older than the runtime would need another update after it: offered, not downloaded by itself.
   const behind = setup();
   try {
@@ -292,10 +445,20 @@ test('where the app updates itself, the page has that one offer and draws no pan
     assert.equal(checkErr.checkError, 'offline');
     assert.equal(checkErr.phase, 'idle');
     assert.equal(checkErr.failure, null);
-    const ready = appUpdateState({ ...f.updates.view(), phase: 'ready' });
-    assert.equal(ready.phase, 'done');
-    assert.equal(ready.restart, true);
-    assert.equal(ready.pending, '0.17.0');
+    const staged = f.updates.view().release;
+    for (const phase of ['ready', 'checking'] as const) {
+      const ready = appUpdateState({ ...f.updates.view(), phase, staged });
+      assert.equal(ready.phase, 'done');
+      assert.equal(ready.restart, true);
+      assert.equal(ready.pending, '0.17.0');
+      assert.deepEqual(ready.updates, []);
+      assert.equal(ready.canCheck, phase === 'ready');
+    }
+    // A newer one beside it is the offer again.
+    const newer = appUpdateState({ ...f.updates.view(), staged, release: { ...staged!, version: '0.18.0' } });
+    assert.equal(newer.pending, null);
+    assert.equal(newer.updates[0]?.latest, '0.18.0');
+    const ready = appUpdateState({ ...f.updates.view(), phase: 'ready', staged });
     assert.deepEqual(ready.policy, { mode: 'prompt', editable: true });
     assert.deepEqual(appUpdateState({ ...f.updates.view(), autoCheck: true, autoDownload: true }).policy, { mode: 'auto', editable: true });
     assert.deepEqual(appUpdateState({ ...f.updates.view(), autoCheck: false, autoDownload: false }).policy, { mode: 'bundled', editable: true });

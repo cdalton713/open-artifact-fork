@@ -88,10 +88,12 @@ export function App({ initial }: { initial: DesktopState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  /** The app update's window; a click also starts the download. */
+  /** The app update's window; a click also starts the download, or looks for a newer one than the release ready to install. */
   const openUpdate = useCallback(() => {
     setUpdatesOpen(true);
-    if (appUpdatesRef.current && ['available', 'error'].includes(appUpdatesRef.current.phase)) void window.desktop.updates.do('download');
+    const update = appUpdatesRef.current;
+    if (update && ['available', 'error'].includes(update.phase)) void window.desktop.updates.do('download');
+    else if (update?.phase === 'ready' && update.autoCheck) void window.desktop.updates.do('check');
   }, []);
   // One offer, never two. Where the app updates itself (the runtime comes with it) it is the sidebar's button, and the
   // library only has a dot on its version. Elsewhere it is the runtime's, at the top of the library (the shared page's

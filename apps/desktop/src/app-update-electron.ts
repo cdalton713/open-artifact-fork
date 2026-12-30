@@ -29,33 +29,39 @@ async function fetchJson(url: string, signal: AbortSignal) {
 
 type Options = Pick<AppUpdateDeps, 'preferences' | 'save' | 'confirmInstall' | 'openNotes' | 'changed' | 'log'>;
 
-/** Test mode's `--app-update <version>`: a stand-in release, found and "downloaded" without the network, never installed. */
-function standInUpdates(options: Options, version: string) {
+/**
+ * Test mode's `--app-update <version>[,<version>…]`: stand-in releases, found and "downloaded" without the network, never
+ * installed. Each one after the first comes out once the one before it is downloaded.
+ */
+function standInUpdates(options: Options, versions: string[]) {
   const size = 1024 * 1024;
+  let out = 1;
   const asset = (name: string, bytes: number) => ({ name, state: 'uploaded', size: bytes });
   const updates: AppUpdates = new AppUpdates({
     ...options, current: app.getVersion(), unavailable: null,
-    releases: async () => [{ draft: false, prerelease: false, tag_name: `desktop-v${version}`, body: `Stand-in notes for ${version}`,
-      assets: [asset(UPDATE_FEED, 1), asset(`Open-Artifacts-${version}-darwin-arm64.zip`, size)] }],
+    releases: async () => versions.slice(0, out).map(version => ({ draft: false, prerelease: false, tag_name: `desktop-v${version}`, body: `Stand-in notes for ${version}`,
+      assets: [asset(UPDATE_FEED, 1), asset(`Open-Artifacts-${version}-darwin-arm64.zip`, size)] })),
     feed: async (url) => {
-      if (url !== `${releaseBase(version)}/${UPDATE_FEED}`) throw new Error(`not the stand-in feed: ${url}`);
+      const version = versions.find(one => url === `${releaseBase(one)}/${UPDATE_FEED}`);
+      if (!version) throw new Error(`not the stand-in feed: ${url}`);
       return updateFeed(version, size, '0'.repeat(64));
     },
-    download: (_release, _signal, progress) => {
+    download: (release, _signal, progress) => {
       progress({ received: size, total: size, stage: 'verify' });
-      setTimeout(() => updates.downloaded(), 200);
+      updates.handoff();
+      setTimeout(() => { out = versions.indexOf(release.version) + 2; updates.downloaded(); }, 200);
     },
-    install: () => options.log(`desktop update: test mode does not install ${version}`),
+    install: () => options.log(`desktop update: test mode does not install ${updates.view().release?.version}`),
   });
   return updates;
 }
 
-export function electronAppUpdates(options: Options & { testMode: boolean; testRelease?: string | null }) {
-  if (options.testMode && options.testRelease) return standInUpdates(options, options.testRelease);
+export function electronAppUpdates(options: Options & { testMode: boolean; testReleases?: string[] | null }) {
+  if (options.testMode && options.testReleases) return standInUpdates(options, options.testReleases);
   let release = false;
   try { release = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).desktopUpdates === true; } catch { /* development */ }
   const unavailable = updateAvailability(app.isPackaged, release, options.testMode, process.platform, process.arch);
-  const updates = new AppUpdates({
+  const updates: AppUpdates = new AppUpdates({
     ...options, current: app.getVersion(), unavailable,
     releases: signal => githubReleases(fetchJson, signal),
     feed: fetchJson,
@@ -67,6 +73,7 @@ export function electronAppUpdates(options: Options & { testMode: boolean; testR
         fetch: (url, init) => net.fetch(url, { ...init, headers: { 'User-Agent': `Open-Artifacts-Desktop/${app.getVersion()}` } }),
       });
       const server = await nativeUpdateServer(archive, info, signal);
+      updates.handoff();
       autoUpdater.setFeedURL({ url: server.url, serverType: 'json' });
       autoUpdater.checkForUpdates();
     },
