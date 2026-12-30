@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ExportRefusal } from '@openartifactsai/docs-core';
 import { stopChild } from '@openartifactsai/server-sdk/child';
-import { closeBrowserAt, removeProfile, waitForDevTools } from '@openartifactsai/server-sdk/chrome';
+import { closeBrowserAt, isMacBootstrapAbort, removeProfile, spawnChromeAsMacUser, waitForDevTools } from '@openartifactsai/server-sdk/chrome';
 
 export { findChrome } from '../snapshot.ts';
 
@@ -62,32 +62,31 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 const exceptionText = (details: ExceptionDetails) => String(details.exception?.description ?? details.text);
 
-export async function launchChrome(chrome: string, args: string[] = []): Promise<Browser> {
+export async function launchChrome(chrome: string, args: string[] = [], viaAsUser = false): Promise<Browser> {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifacts-docs-chrome-'));
-  const child: ChildProcess = spawn(
-    chrome,
-    [
-      '--headless=new',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${profile}`,
-      // Keep this temporary profile independent of the macOS login keychain.
-      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      '--disable-background-networking',
-      '--disable-sync',
-      '--disable-component-update',
-      // A long export runs in a tab nobody looks at: keep its timers and frames at full speed.
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-      '--mute-audio',
-      ...args,
-      'about:blank',
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
-  );
+  const chromeArgs = [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    // Keep this temporary profile independent of the macOS login keychain.
+    ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--disable-component-update',
+    // A long export runs in a tab nobody looks at: keep its timers and frames at full speed.
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    '--mute-audio',
+    ...args,
+    'about:blank',
+  ];
+  const child: ChildProcess =
+    (viaAsUser ? spawnChromeAsMacUser(chrome, chromeArgs, ['ignore', 'ignore', 'pipe']) : null) ??
+    spawn(chrome, chromeArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
   let said = '';
   child.stderr!.on('data', (chunk) => {
     said += chunk;
@@ -106,6 +105,9 @@ export async function launchChrome(chrome: string, args: string[] = []): Promise
     if (endpoint) await closeBrowserAt(endpoint);
     void stopChild(child, { graceMs: 0 });
     removeProfile(profile);
+    if (!viaAsUser && isMacBootstrapAbort(error) && fs.existsSync('/bin/launchctl')) {
+      return launchChrome(chrome, args, true);
+    }
     throw error;
   }
   const browserAt = endpoint;

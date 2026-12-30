@@ -278,7 +278,7 @@ import { CardPictures, cardAddress, pictureSize } from './card-pictures.ts';
 import { daemonChangelog } from './changelog.ts';
 import { remoteArchiveBytes, remoteErrorBody } from './remote-archive.ts';
 import { ownRuntime } from './client.ts';
-import { APP_PID_VARIABLE, startDaemonProcess } from '@openartifactsai/harness-kit';
+import { APP_PID_VARIABLE, macLaunchdSession, startDaemonProcess } from '@openartifactsai/harness-kit';
 import { pidOf, whenProcessGone } from '@openartifactsai/server-sdk/child';
 import { configSet, syncEveryOf, SYNC_EVERY_WORDS } from './config.ts';
 import { isSomeoneElses, ownerOf, ownersOnly } from './replica/mode.ts';
@@ -2534,7 +2534,13 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     // The daemon is for this computer; shared pages are the type servers'.
     if (!isLoopback(req.socket.remoteAddress) && !this.ownerRequests.has(req)) return this.notFound(req, res);
     if (p === '/__open-artifacts/health') {
-      const health: DaemonHealth = { openArtifacts: 1, version: VERSION, nodeChildren: nodeChildren() };
+      const session = macLaunchdSession();
+      const health: DaemonHealth = {
+        openArtifacts: 1,
+        version: VERSION,
+        nodeChildren: nodeChildren(),
+        ...(session !== undefined && session !== 'Aqua' ? { launchdSession: session } : {}),
+      };
       // `openArtifact` too: a `harness-kit` from before the rename finds a running daemon by it.
       return sendJson(res, 200, withLegacyMarker(health));
     }

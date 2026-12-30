@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { PROTOCOL_MAX, PROTOCOL_MIN } from '@openartifactsai/protocol';
-import { createHarness, ensureDaemon, type DaemonStart } from '../src/index.ts';
+import { createHarness, ensureDaemon, macLaunchdSession, usableDaemonSession, type DaemonStart } from '../src/index.ts';
 
 /** A daemon that answers health and writes daemon.json naming itself and its argv, then stays until killed. */
 const fakeDaemon = (name: string, version: string): string => `
@@ -180,4 +180,42 @@ describe('ensureDaemon with the host starting the process (spawn)', () => {
       harness.close();
     }
   });
+
+  it(
+    'replaces a running macOS daemon whose launchd Mach bootstrap session has died (launchdSession: null)',
+    { skip: process.platform === 'darwin' && !!macLaunchdSession() ? false : 'requires live macOS launchd session' },
+    async () => {
+      const dummy = { url: 'http://127.0.0.1:4800', port: 4800, pid: 999999, token: 't', version: '9.0.0', startedAt: '' };
+      assert.equal(usableDaemonSession(dummy, {}, () => 'Aqua'), true);
+      assert.equal(usableDaemonSession(dummy, { launchdSession: null }, () => 'Aqua'), false);
+      assert.equal(usableDaemonSession(dummy, { launchdSession: 'Background' }, () => 'Aqua'), false);
+      assert.equal(usableDaemonSession(dummy, { launchdSession: 'Background' }, () => 'Background'), true);
+      assert.equal(usableDaemonSession(dummy, { launchdSession: null }, () => null), true);
+
+      const at = home();
+      const stale = join(at, 'stale.mjs');
+      mkdirSync(at, { recursive: true });
+      writeFileSync(
+        stale,
+        fakeDaemon('stale', '9.0.0').replace(
+          'version: "9.0.0"',
+          'version: "9.0.0", launchdSession: null',
+        ),
+      );
+      const oldChild = spawn(process.execPath, [stale], { env: cleanEnv(at), stdio: 'ignore' });
+      children.push(oldChild);
+      for (let i = 0; i < 50; i++) {
+        try {
+          if (JSON.parse(await import('node:fs').then(m => m.readFileSync(join(at, 'daemon.json'), 'utf8'))).pid === oldChild.pid) break;
+        } catch {}
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      shared(at, '9.0.0', fakeDaemon('fresh', '9.0.0'));
+      const seen: DaemonStart[] = [];
+      const state = (await ensureDaemon({ env: cleanEnv(at), home: at, timeoutMs: 10_000, spawn: hostSpawn(seen) })) as unknown as { which: string; pid: number };
+      assert.equal(state.which, 'fresh');
+      assert.notEqual(state.pid, oldChild.pid);
+      assert.equal(seen.length, 1);
+    },
+  );
 });

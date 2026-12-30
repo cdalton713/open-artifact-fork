@@ -1570,4 +1570,10 @@ export interface DaemonHealth {
    * (plain Node.js) or `electron` (how Electron runs the daemon). Since 0.14.1: an older daemon leaves it out.
    */
   nodeChildren?: { mode: 'process' | 'threads'; reason: 'env' | 'node' | 'electron'; detail: string };
+  /**
+   * On macOS, set when the daemon runs outside an active Aqua GUI bootstrap (`'Background'`, or `null` once the login
+   * session that started a detached daemon has ended and LaunchServices / headless Chrome can no longer start in it).
+   * Absent on a healthy Aqua daemon and on other platforms.
+   */
+  launchdSession?: string | null;
 }

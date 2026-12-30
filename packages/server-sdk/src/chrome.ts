@@ -10,8 +10,8 @@
  * here started, writes the file in the same profile. So a start that ends with 0 is waited past, and the browser is
  * ended over DevTools (`Browser.close`), the one way that reaches it whichever process it is.
  */
-import type { ChildProcess } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The file a Chrome started with `--remote-debugging-port` writes in its profile: the port, then the browser's path. */
@@ -187,6 +187,23 @@ async function waitForExit(pid: number, ms: number): Promise<void> {
     return; // ended meanwhile
   }
   await ended(pid, 1000);
+}
+
+/**
+ * True when macOS aborted a Chromium start (`SIGABRT` in `HIServices` `_RegisterApplication`), as happens when the
+ * caller runs outside the user's active Aqua launchd bootstrap.
+ */
+export function isMacBootstrapAbort(error: unknown): boolean {
+  return process.platform === 'darwin' && error instanceof Error && /\bexited \(SIGABRT\)/.test(error.message);
+}
+
+/**
+ * Spawns `chrome` inside the current macOS user's launchd bootstrap (`launchctl asuser <uid>`), which `exec`s `chrome`
+ * in place with the user's Mach bootstrap namespace and audit session; `null` when unavailable.
+ */
+export function spawnChromeAsMacUser(chrome: string, args: readonly string[], stdio: StdioOptions): ChildProcess | null {
+  if (process.platform !== 'darwin' || typeof process.getuid !== 'function' || !existsSync('/bin/launchctl')) return null;
+  return spawn('/bin/launchctl', ['asuser', String(process.getuid()), chrome, ...args], { stdio });
 }
 
 /**

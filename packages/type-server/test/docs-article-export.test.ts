@@ -1,6 +1,6 @@
 /** The docs `export` action's `article` format: a folder with the article and its pictures, with and without Chrome. */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -204,3 +204,32 @@ test('what is asked wrong is refused before anything is written', async t => {
   assert.deepEqual([missing.status, missing.body.code], [404, 'no_node']);
   assert.equal(existsSync(out), false);
 });
+
+test(
+  'on macOS, when Chrome is installed yet aborts on launch (SIGABRT), sips still rasterizes charts and pictures',
+  { skip: process.platform === 'darwin' && existsSync('/usr/bin/sips') ? false : 'macOS sips only' },
+  async t => {
+    const { root, out } = await example(t);
+    const crashingChrome = join(root, 'aborting-chrome');
+    writeFileSync(crashingChrome, '#!/bin/sh\nkill -ABRT $$\n');
+    chmodSync(crashingChrome, 0o755);
+    const before = process.env.OPEN_ARTIFACTS_CHROME;
+    process.env.OPEN_ARTIFACTS_CHROME = crashingChrome;
+    t.after(() => {
+      if (before === undefined) delete process.env.OPEN_ARTIFACTS_CHROME;
+      else process.env.OPEN_ARTIFACTS_CHROME = before;
+    });
+    const made = await article(root, out, { pictures: { types: ['image/png', 'image/jpeg'], maxBytes: 1_000_000, maxWidth: 2160 } });
+    assert.deepEqual(made.notes, []);
+    assert.deepEqual(
+      made.pictures.map(({ name, file, mime, w, h }) => [name, file, mime, w, h]),
+      [
+        ['p1', 'pictures/p1.png', 'image/png', 300, 200],
+        ['p2', 'pictures/p2.png', 'image/png', 150, 100],
+        ['p3', 'pictures/p3.png', 'image/png', 900, 360],
+        ['p4', 'pictures/p4.png', 'image/png', 1, 1],
+        ['p5', 'pictures/p5.png', 'image/png', 2160, 864],
+      ],
+    );
+  },
+);

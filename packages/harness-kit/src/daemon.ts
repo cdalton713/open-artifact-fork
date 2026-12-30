@@ -8,7 +8,7 @@
  * the ones adapters registered and the shared ones. `$OPEN_ARTIFACTS_DAEMON_BIN` and an explicit `bin` skip the choice.
  */
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -85,10 +85,40 @@ function alive(pid: number): boolean {
 }
 
 /**
- * `daemon.json` of the home (see {@link openArtifactsHome}) when its process is alive and answers health; `null`
- * otherwise.
+ * On macOS, this process's launchd session manager (`launchctl managername`: `'Aqua'`, `'Background'`, …), `null` when
+ * its Mach bootstrap session has ended (e.g. a detached daemon left running after the user logged out and back in), or
+ * `undefined` elsewhere or when `launchctl` cannot be run. Cached briefly so burst health checks do not spawn repeatedly.
  */
-export async function readDaemon(home?: string): Promise<DaemonState | null> {
+let cachedLaunchdSession: { at: number; value: string | null | undefined } | null = null;
+export function macLaunchdSession(now = Date.now()): string | null | undefined {
+  if (process.platform !== 'darwin') return undefined;
+  if (cachedLaunchdSession && now - cachedLaunchdSession.at < 5_000) return cachedLaunchdSession.value;
+  const result = spawnSync('/bin/launchctl', ['managername'], { encoding: 'utf8', timeout: 1_000 });
+  const name = (result.stdout ?? '').trim();
+  const value = result.error ? undefined : result.status === 0 && name ? name : null;
+  cachedLaunchdSession = { at: now, value };
+  return value;
+}
+
+/**
+ * Whether a running macOS daemon's launchd session is usable from here. A detached daemon left behind by an ended GUI
+ * login session (`launchdSession: null`) can no longer launch headless Chrome, QuickLook or `open`, and one started in
+ * `Background` (SSH) lacks Aqua when a GUI caller arrives: replace it when this caller has a live (or Aqua) session.
+ */
+export function usableDaemonSession(
+  running: DaemonState,
+  health: Partial<DaemonHealth>,
+  callerSession: () => string | null | undefined = macLaunchdSession,
+): boolean {
+  if (process.platform !== 'darwin' || running.pid === process.pid || health.launchdSession === undefined) return true;
+  const here = callerSession();
+  if (!here) return true;
+  if (health.launchdSession === null) return false;
+  if (here === 'Aqua' && health.launchdSession !== 'Aqua') return false;
+  return true;
+}
+
+async function readDaemonWithHealth(home?: string): Promise<{ state: DaemonState; health: Partial<DaemonHealth> } | null> {
   let state: DaemonState | null = null;
   try {
     state = JSON.parse(readFileSync(join(openArtifactsHome(home), 'daemon.json'), 'utf8')) as DaemonState;
@@ -97,11 +127,19 @@ export async function readDaemon(home?: string): Promise<DaemonState | null> {
   }
   if (!state?.url || !state.pid || !alive(state.pid)) return null;
   try {
-    const body = await daemonHealth(state, 1500);
-    return markerOf(body) === 1 ? state : null;
+    const health = await daemonHealth(state, 1500);
+    return markerOf(health) === 1 ? { state, health } : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * `daemon.json` of the home (see {@link openArtifactsHome}) when its process is alive and answers health; `null`
+ * otherwise.
+ */
+export async function readDaemon(home?: string): Promise<DaemonState | null> {
+  return (await readDaemonWithHealth(home))?.state ?? null;
 }
 
 /**
@@ -330,9 +368,18 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   const { timeoutMs = 15_000 } = options;
   const env = withApp(adopted(options.env ?? process.env), options.endWithApp);
   const home = options.home ?? env.OPEN_ARTIFACTS_HOME ?? undefined;
-  const running = await readDaemon(home);
+  const found = await readDaemonWithHealth(home);
+  const running = found?.state ?? null;
   let plan = daemonStartPlan({ ...options, env });
-  if (running && (!plan.floor || !isOlderVersion(running.version ?? '0.0.0', plan.floor)) && servesHost(running, openArtifactsHome(home)) && hasTypes(running, plan, openArtifactsHome(home), options.own)) return running;
+  if (
+    running &&
+    (!plan.floor || !isOlderVersion(running.version ?? '0.0.0', plan.floor)) &&
+    servesHost(running, openArtifactsHome(home)) &&
+    hasTypes(running, plan, openArtifactsHome(home), options.own) &&
+    usableDaemonSession(running, found!.health)
+  ) {
+    return running;
+  }
   if (running?.pid === process.pid) {
     // Not one to replace: it ends with this process. Its newer runtime can wait; the app's limits cannot.
     if (servesHost(running, openArtifactsHome(home))) return running;
