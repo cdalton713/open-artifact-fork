@@ -784,6 +784,136 @@ describe('slides file import', { skip: skipFor('slides') || browserOff || !findC
     assert.deepEqual(await crashes(tab), []);
   });
 
+  /** A box of the given size in EMU, its words set in 24 pt Arial. */
+  const textBox = (id, text, [x, y, w, h], { body = '', fill = '', kind = 'rect', align = 'algn="l"', run = '' } = {}) => `<p:sp>
+    <p:nvSpPr><p:cNvPr id="${id}" name="Box ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+    <p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm><a:prstGeom prst="${kind}"/>${fill ? `<a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>` : ''}</p:spPr>
+    <p:txBody><a:bodyPr ${body}/><a:p><a:pPr ${align}/><a:r><a:rPr sz="2400" ${run}><a:latin typeface="Arial"/></a:rPr><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+  const withBoxes = boxes => parts => {
+    parts['ppt/slides/slide1.xml'] = parts['ppt/slides/slide1.xml'].replace('</p:spTree>', boxes.join('') + '</p:spTree>');
+  };
+  /** The room in px of the slide between some words and each side of what paints them, and its size. */
+  const seat = (tab, words, box) => tab.evaluate(`(() => {
+    const stage = document.querySelector('[data-open-artifacts-mode="edit"]');
+    const text = [...stage.querySelectorAll('p,h1,h2,h3,li,td,th')].find(el => el.textContent === ${JSON.stringify(words)});
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const line = range.getBoundingClientRect(), scale = stage.getBoundingClientRect().width / 1920;
+    const at = (${box ? `text.closest(${JSON.stringify(box)})` : 'text'}).getBoundingClientRect();
+    return { size: [at.width / scale, at.height / scale], top: (line.top - at.top) / scale, bottom: (at.bottom - line.bottom) / scale,
+      left: (line.left - at.left) / scale, right: (at.right - line.right) / scale };
+  })()`);
+  const near = (got, want, what) => assert.ok(Math.abs(got - want) <= 6, `${what}: ${got} px, not ${want}`);
+
+  it('keeps the words of a PowerPoint box at its top, middle or bottom and at the side they are aligned to', async t => {
+    const { page, index, read, root, open } = await emptyDeck(t);
+    const places = [['Top', 't'], ['Middle', 'ctr'], ['Bottom', 'b']];
+    const row = (y, name, more) => places.map(([place, anchor], i) =>
+      textBox(60 + y / 1e5 + i, `${place} ${name}`, [635000 + i * 3683000, y, 3365500, 1270000], { body: `anchor="${anchor}"`, ...more }));
+    await choose(page, await presentation('Places', 1, withBoxes([
+      ...row(100000, 'filled', { fill: 'E2E8F4' }), ...row(1500000, 'plain'),
+      ...row(2900000, 'rounded', { fill: 'E2E8F4', kind: 'roundRect' }), ...row(4300000, 'round', { fill: 'E2E8F4', kind: 'ellipse' }),
+      textBox(90, 'Set in', [635000, 5600000, 3365500, 1000000], { fill: 'E2E8F4', body: 'lIns="635000" tIns="317500"' }),
+      textBox(91, 'To the right', [4318000, 5600000, 3365500, 1000000], { fill: 'E2E8F4', body: 'anchor="b"', align: 'algn="r"' }),
+      textBox(92, 'Both ways', [8001000, 5600000, 3365500, 1000000], { fill: 'E2E8F4', body: 'anchor="ctr"', align: 'algn="ctr"' }),
+    ])));
+    assert.ok(await page.waitFor(loaded(1)));
+    const checked = await run.run(['check', root]);
+    assert.equal(checked.code, 0, checked.stdout);
+    // From the files, as anyone who opens the deck later sees it.
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('Both ways')`));
+    // 24 pt words make a line of about 58 px; the box is 200 px high, with PowerPoint's own margins of 14 and 7 px.
+    for (const name of ['filled', 'plain', 'rounded']) {
+      for (const [place] of places) {
+        const at = await seat(tab, `${place} ${name}`);
+        const inside = name === 'rounded' ? 10 : 0;
+        assert.deepEqual(at.size.map(Math.round), [530, 200], `${place} ${name}`);
+        near(at.left, 14 + inside, `${place} ${name} from the left`);
+        if (place === 'Top') near(at.top, 8 + inside, `${place} ${name} from the top`);
+        if (place === 'Middle') near(at.top, at.bottom, `${place} ${name} above and below`);
+        if (place === 'Bottom') near(at.bottom, 8 + inside, `${place} ${name} from the bottom`);
+      }
+    }
+    // An ellipse holds its words in the rectangle that fits inside it.
+    const [top, middle, bottom] = await Promise.all(places.map(([place]) => seat(tab, `${place} round`, '[data-open-artifacts-path]')));
+    for (const at of [top, middle, bottom]) near(at.left, 530 * 0.1465 + 14, 'the words in an ellipse from the left');
+    near(top.top, 200 * 0.1465 + 8, 'the words at the top of an ellipse');
+    near(middle.top, middle.bottom, 'the words in the middle of an ellipse');
+    near(bottom.bottom, 200 * 0.1465 + 8, 'the words at the bottom of an ellipse');
+    const [inset, right, both] = await Promise.all(['Set in', 'To the right', 'Both ways'].map(words => seat(tab, words)));
+    near(inset.left, 100, 'its own left margin');
+    near(inset.top, 51, 'its own top margin');
+    near(right.right, 14, 'right-aligned words from the right');
+    near(both.left, both.right, 'centered words');
+    assert.match(read('slides/' + index().order[0] + '.html'), /align-content:end/);
+    assert.deepEqual(await crashes(tab), []);
+  });
+
+  it('takes the place of PowerPoint words from the layout and the master, and keeps it in table cells', async t => {
+    const { page, open } = await emptyDeck(t);
+    const cell = (text, anchor) => `<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="1800"/><a:t>${text}</a:t></a:r></a:p></a:txBody><a:tcPr ${anchor}/></a:tc>`;
+    const heading = (text, body, geometry = '') => shape(41, text, geometry, title).replace('<a:bodyPr/>', body);
+    await choose(page, await presentation('Inherited', 1, parts => {
+      const tall = '<a:xfrm><a:off x="635000" y="635000"/><a:ext cx="10922000" cy="1270000"/></a:xfrm>';
+      const master = 'ppt/slideMasters/slideMaster1.xml', layout = 'ppt/slideLayouts/layout.xml', slide = 'ppt/slides/slide1.xml';
+      // The master centers its title and sets it in, the layout puts it at the bottom: the slide's own title says neither.
+      parts[master] = parts[master].replace(/<p:sp>(?:(?!<\/p:sp>)[^])*Master prompt[^]*?<\/p:sp>/, heading('Master prompt', '<a:bodyPr anchor="ctr" lIns="635000"/>', tall));
+      parts[layout] = parts[layout].replace(/<p:sp>(?:(?!<\/p:sp>)[^])*Your heading[^]*?<\/p:sp>/, heading('Your heading', '<a:bodyPr anchor="b"/>'));
+      parts[slide] = parts[slide].replace('</p:spTree>', `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="50" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="635000" y="4000000"/><a:ext cx="7620000" cy="1270000"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/>
+        <a:tblGrid><a:gridCol w="2540000"/><a:gridCol w="2540000"/><a:gridCol w="2540000"/></a:tblGrid>
+        <a:tr h="1270000">${cell('High', '')}${cell('Halfway', 'anchor="ctr"')}${cell('Low', 'anchor="b"')}</a:tr>
+        </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>`);
+    }));
+    assert.ok(await page.waitFor(loaded(1)));
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('Halfway')`));
+    const words = await seat(tab, 'Inherited 1');
+    near(words.bottom, 8, 'the title from the bottom');
+    near(words.left, 100, 'the title from the left');
+    const [high, halfway, low] = await Promise.all(['High', 'Halfway', 'Low'].map(text => seat(tab, text)));
+    assert.ok(high.top < 30 && high.bottom > 120, JSON.stringify(high));
+    near(halfway.top, halfway.bottom, 'the middle cell');
+    assert.ok(low.bottom < 30 && low.top > 120, JSON.stringify(low));
+  });
+
+  it('leaves large PowerPoint words as light or as bold as they were', async t => {
+    const { page, open } = await emptyDeck(t);
+    await choose(page, await presentation('Weights', 1, parts => {
+      withBoxes([
+        textBox(70, 'Light figure', [635000, 100000, 5000000, 1000000]),
+        textBox(71, 'Bold figure', [6000000, 100000, 5000000, 1000000], { run: 'b="1"' }),
+      ])(parts);
+      // The title says nothing about its weight: the master's titles are bold.
+      parts['ppt/slides/slide1.xml'] = parts['ppt/slides/slide1.xml'].replace('<a:r><a:t>Weights 1', '<a:r><a:rPr sz="4000"/><a:t>Weights 1');
+      parts['ppt/slideMasters/slideMaster1.xml'] = parts['ppt/slideMasters/slideMaster1.xml'].replace('</p:sldMaster>',
+        '<p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr b="1"/></a:lvl1pPr></p:titleStyle></p:txStyles></p:sldMaster>');
+    }));
+    assert.ok(await page.waitFor(loaded(1)));
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('Bold figure')`));
+    const weight = words => tab.evaluate(`Number(getComputedStyle([...document.querySelectorAll('[data-open-artifacts-mode="edit"] *')]
+      .filter(el => el.textContent === ${JSON.stringify(words)}).at(-1)).fontWeight)`);
+    assert.equal(await weight('Light figure'), 400);
+    assert.ok(await weight('Bold figure') >= 700);
+    assert.ok(await weight('Weights 1') >= 700, 'the title');
+  });
+
+  it('keeps the font of the words in a PowerPoint shape', async t => {
+    const { page, root, open } = await emptyDeck(t);
+    await choose(page, await presentation('Faces', 1, withBoxes([
+      textBox(80, 'In a circle', [635000, 100000, 2540000, 2540000], { kind: 'ellipse', fill: 'E2E8F4' }).replace('Arial', 'Georgia'),
+    ])));
+    assert.ok(await page.waitFor(loaded(1)));
+    const tab = await open(loaded(1));
+    assert.ok(await tab.waitFor(`document.querySelector('[data-open-artifacts-mode="edit"]')?.textContent.includes('In a circle')`));
+    assert.match(await tab.evaluate(`getComputedStyle([...document.querySelectorAll('[data-open-artifacts-mode="edit"] p')].find(el => el.textContent === 'In a circle')).fontFamily`), /Georgia/);
+    const checked = await run.run(['check', root]);
+    assert.doesNotMatch(checked.stdout, /dropped|does not apply/);
+  });
+
   it('reports omitted text links without flagging a jump already kept on the entire shape', async t => {
     const { page, read, index } = await emptyDeck(t);
     await choose(page, await presentation('Links', 2, parts => {

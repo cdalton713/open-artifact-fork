@@ -106,7 +106,7 @@ font-style: normal | italic · text, box, span, td, th
 font: [italic] [weight] SIZE[/LINE] FAMILY · expands to the longhands
 line-height: N | PCT | LEN | normal (0.5–4× the size) · text, box, table
 letter-spacing: LEN (−24–32) | Nem (−0.5–1) | normal · text, box, table
-align-content: start | center | end · text (vertical alignment inside a fixed-height text box)
+align-content: start | center | end · text (vertical alignment inside a fixed-height text box, or of a label in its shape)
 text-align: left | center | right | justify · text, box; td/th: no justify
 text-indent: LEN [hanging] [each-line] · text, td/th (with data-cells)
 writing-mode: horizontal-tb | vertical-rl | vertical-lr · text
@@ -414,7 +414,8 @@ To embed another Open Artifacts item live on a slide (`<div data-artifact="LINK"
 ## Shapes, icons and connectors
 
 A shape other than a line can include one label. Put a paragraph, heading or list inside the shape,
-and set its type on that inner element. Plain words work too. The label travels with the shape. Leave
+and set its type on that inner element. Plain words work too. The label travels with the shape and sits in
+its middle: `align-content:start` or `end` on the inner element puts it at the top or the bottom. Leave
 the color to the editor for automatic contrast, or choose a color that reads on the fill. Preserve
 `data-ink` where the editor has recorded automatic contrast. Leave icons, lines and connectors empty.
 

@@ -148,7 +148,7 @@ export async function runDeckImport(
       }
     };
     page.slide.children.forEach(collect);
-    return { ...page, uploads, bytes: encoder.encode(serializeSlide(page.slide)).length };
+    return { ...page, uploads, bytes: encoder.encode(serializeSlide(page.slide, { file: true })).length };
   });
   const batches = importBatches(files);
   if (!batches.length) batches.push([]);
@@ -200,7 +200,7 @@ export async function runDeckImport(
       readOutline: hash => applyRemote({ [DECK_PATH]: hash }),
     };
     const pages = group.map(({ path, slide }) => ({
-      path, content: serializeSlide({ ...slide, children: slide.children.flatMap(node => resolveMedia(node, urls)) }),
+      path, content: serializeSlide({ ...slide, children: slide.children.flatMap(node => resolveMedia(node, urls)) }, { file: true }),
     }));
     const stored = await storeBatch(target, pages, retrying);
     alreadyThere.push(...stored.alreadyThere.flatMap(path => numbers.get(path) ?? []));

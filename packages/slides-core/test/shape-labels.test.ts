@@ -52,6 +52,15 @@ describe('text inside a shape', () => {
     assert.doesNotMatch(serializeSlide(blank), /<ul/);
   });
 
+  it('keeps a label at the top or the bottom of its shape, and at its size when it is told not to shrink', () => {
+    const { slide, diagnostics } = read(wrap('<p data-fit="none" style="align-content:end;text-align:left">Low</p>'));
+    assert.deepEqual(diagnostics, []);
+    const file = serializeSlide(slide);
+    assert.match(file, /<p data-fit="none" style="align-content:end;[^>]*>Low<\/p>/);
+    assert.equal(serializeSlide(read(file).slide), file);
+    assert.match(serializeSlide(patchNodeStyle(slide, [0], { 'align-content': 'start' })), /<x-shape(?![^>]*align-content)[^>]*>\s*<p[^>]*align-content:start/);
+  });
+
   it('leaves lines empty and diagnoses unsupported children', () => {
     for (const html of [wrap('words', 'line'), wrap('<p>X</p><p>Y</p>'), wrap('<table></table>')]) {
       const result = read(html);
