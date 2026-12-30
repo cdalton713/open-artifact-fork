@@ -18,7 +18,8 @@
  *   host routes (host-open.ts). What the Shell says (`shell.event`) goes to the browser halves on the same stream.
  * - Status: an attached session's agent going `running` and back to `idle` is passed on, so an artifact's Shell shows
  *   the agent working only while it is.
- * - System prompt: one short section saying the tools exist.
+ * - System prompt: a section on when and how to use the tools, for the agents that have them: an agent whose app holds
+ *   them back (a bot, a subagent with a tool filter) gets none, or the part about the tools it does have.
  * - Skill: `/open-artifacts <type or template> …` makes an artifact with it (skill.ts), rendered by the daemon
  *   for DSH.
  * - Routes: the Open Artifacts page's (routes.ts), with its update check (updates.ts) and release notes (changelog.ts).
@@ -34,11 +35,12 @@
  * `agent.wrote` (no event carries the paths DSH's own file tools wrote).
  */
 import { adoptLegacyEnv, createHarness, localSkill, pluginOff, renderSkill, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type WakeDeliverParams } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, sessionPrompt, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type WakeDeliverParams } from '@openartifactsai/protocol';
 import {
   service,
   type DshAgent,
   type DshAgents,
+  type DshAssembleContext,
   type DshContentPart,
   type DshContext,
   type DshSkillsContext,
@@ -413,8 +415,29 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
       }
     }).catch((error: Error) => log('warn', `tools.list: ${error.message}`)));
 
+  /** The tools of ours an agent can call; all of them where this DSH does not say. */
+  const toolsOf = (agent: object | undefined): readonly string[] => {
+    const all = TOOL_DEFINITIONS.map((tool) => tool.name);
+    const { tools } = ctx;
+    try {
+      if (typeof tools.getRegistration === 'function') return all.filter((name) => tools.getRegistration!(name, agent));
+      if (typeof tools.get !== 'function') return all;
+      const had = all.filter((name) => tools.get!(name, agent));
+      // DSH 0.3 with tools called from programs: it answers for its program tool alone, and ours are in there.
+      return had.length || !tools.get('run_code', agent) ? had : all;
+    } catch {
+      return all;
+    }
+  };
   const prompt = service<DshSystemPrompt>(ctx, 'systemPrompt');
-  if (typeof prompt?.section === 'function') prompt.section({ name: 'open-artifacts', order: 900, text: AGENT_PROMPT, interpolate: false });
+  if (typeof prompt?.section === 'function') {
+    // Resolved for each step: DSH tells a session only what changed, and empty text withdraws the section.
+    const text = ({ scope }: DshAssembleContext) => {
+      const had = toolsOf(scope);
+      return sessionPrompt(AGENT_PROMPT, (name) => had.includes(name));
+    };
+    prompt.section({ name: 'open-artifacts', order: 900, text, interpolate: false });
+  }
 
   // ---- the page, its routes and the skill ----
 

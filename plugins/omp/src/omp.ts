@@ -247,6 +247,8 @@ export interface OmpToolResultEvent {
 /** The `omp` object an extension's default export is called with. */
 export interface OmpExtensionAPI {
   registerTool(tool: OmpTool): void;
+  /** The tools this session has, by name: what its settings, its agent and extensions left on. */
+  getActiveTools?(): string[];
   registerCommand(name: string, command: OmpCommand): void;
   sendMessage(message: OmpCustomMessage, options?: { triggerTurn?: boolean; deliverAs?: OmpDelivery }): void;
   /** Idle starts a turn; streaming queues as steer unless `deliverAs` is set. `expandPromptTemplates` is not an option here. */

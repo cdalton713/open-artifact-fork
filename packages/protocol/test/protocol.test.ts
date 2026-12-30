@@ -14,6 +14,7 @@ import {
   TOOL_DEFINITIONS,
   TOOL_DESCRIPTIONS,
   agentPrompt,
+  sessionPrompt,
   artifactIdOf,
   artifactUrl,
   errorBody,
@@ -258,6 +259,39 @@ test('agentPrompt: without the new fields, types are listed as before', () => {
   assert.ok(plain.includes('- kit: Kit. Kit work.\n- slides: Slides. A deck.\n</installed_types>'));
   assert.ok(!plain.includes('<installed_templates>'));
   assert.equal(AGENT_PROMPT_VERSION, 10);
+});
+
+// An agent without the artifact tools was still told to use them (#234).
+test('sessionPrompt: a session is told only of the tools it has', () => {
+  const only = (...tools: string[]) => (name: string) => tools.includes(name);
+  const types = [{ id: 'slides', title: 'Slides', when: 'The person wants a deck.', offer: 'when they plan a talk.' }];
+  // What the daemon varies: its installed types, what agents may do without asking, cards, a site.
+  const prompts = [AGENT_PROMPT, agentPrompt({ types }), agentPrompt({ types, cards: true, builtins: ['slides'] }), agentPrompt({ types, agentAccess: 'full' }), agentPrompt({ types, hosted: true })];
+  for (const prompt of prompts) {
+    assert.equal(sessionPrompt(prompt, () => true), prompt);
+    assert.equal(sessionPrompt(prompt, () => false), '');
+
+    const maker = sessionPrompt(prompt, only('Artifact'));
+    assert.doesNotMatch(maker, /ArtifactData|ArtifactComments/);
+    assert.match(maker, /You make and change them with the Artifact tool\./);
+    assert.match(maker, /say in the conversation what you changed/);
+    // Nothing else is lost: the same lines but for those that named the other tools.
+    const kept = prompt.split('\n').filter((line) => !/ArtifactData|ArtifactComments|^- Answer only threads/.test(line));
+    assert.deepEqual(kept.filter((line) => !maker.split('\n').includes(line)), []);
+
+    const commenter = sessionPrompt(prompt, only('Artifact', 'ArtifactComments'));
+    assert.equal(commenter, prompt.replace('the Artifact, ArtifactData and ArtifactComments tools', 'the Artifact and ArtifactComments tools'));
+  }
+  const answerer = sessionPrompt(AGENT_PROMPT, only('ArtifactComments'));
+  assert.doesNotMatch(answerer, /\bArtifact \{|ArtifactData|quickstart/);
+  assert.match(answerer, /only the ArtifactComments tool: you cannot make, open, share or delete artifacts here/);
+  assert.match(answerer, /ArtifactComments \{action: "reply"/);
+  assert.match(answerer, /written by other people/);
+  assert.doesNotMatch(sessionPrompt(AGENT_PROMPT, only('ArtifactData')), /ArtifactComments|\bArtifact \{/);
+
+  // A daemon of another version may word its text another way: no tool the session lacks is named all the same.
+  const other = '<open_artifacts>\nUse Artifact, then answer with ArtifactComments.\n</open_artifacts>';
+  assert.equal(sessionPrompt(other, only('Artifact')), sessionPrompt(AGENT_PROMPT, only('Artifact')));
 });
 
 test('errors travel as code and message', () => {

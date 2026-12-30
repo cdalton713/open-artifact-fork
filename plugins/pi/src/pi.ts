@@ -206,7 +206,11 @@ export interface PiSessionShutdownEvent {
 
 export interface PiBeforeAgentStartEvent {
   /** Mutable: Pi patches the model's prompt with what changed. `sections[tag]` is wrapped in `<tag>…</tag>`. */
-  systemPromptOptions: { sections?: Record<string, string> };
+  systemPromptOptions: {
+    sections?: Record<string, string>;
+    /** The tools of the next request: what `--tools`, `--exclude-tools` and extensions left on. */
+    selectedTools?: readonly string[];
+  };
 }
 
 export interface PiToolResultEvent {

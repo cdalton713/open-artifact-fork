@@ -28,7 +28,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adoptLegacyEnv, createHarness, installSkill, localSkill, pluginOff, readDaemon, renderSkill, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, sessionPrompt, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
 import type { OmpAgentEndEvent, OmpAi, OmpCompletion, OmpContext, OmpExtensionAPI, OmpTextContent, OmpToolResult } from './omp.ts';
 import { hostRuntime } from './runtime.ts';
 import { hostAi, ompSample } from './sample.ts';
@@ -108,9 +108,9 @@ const LEGACY_PROMPT_TAG = 'open_artifact';
 /** An always-on Open Artifacts prompt: one block, `<open_artifacts>` … `</open_artifacts>` (or the older tag). */
 const PROMPT_BLOCK = new RegExp(`^\\s*<(open_artifacts|${LEGACY_PROMPT_TAG})>[\\s\\S]*<\\/\\1>\\s*$`);
 
-/** The system prompt with one Open Artifacts block, `prompt`, at the end (a revived turn already carries one). */
+/** The system prompt with one Open Artifacts block, `prompt`, at the end (a revived turn already carries one); none when it is empty. */
 export function withPrompt(systemPrompt: readonly string[], prompt: string): string[] {
-  return [...systemPrompt.filter((block) => !PROMPT_BLOCK.test(block)), prompt];
+  return [...systemPrompt.filter((block) => !PROMPT_BLOCK.test(block)), ...(prompt ? [prompt] : [])];
 }
 
 /**
@@ -390,7 +390,9 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   omp.on('before_agent_start', (event) => {
     // OMP takes a replacement prompt from the handler's answer; there is no section list to patch. A revived turn may
     // already carry the block (an older one, before the daemon named the installed types): it is replaced, not repeated.
-    return { systemPrompt: withPrompt(event.systemPrompt, prompt) };
+    // An agent may have only some of the tools (a subagent's own list, the person's settings).
+    const active = omp.getActiveTools?.();
+    return { systemPrompt: withPrompt(event.systemPrompt, active ? sessionPrompt(prompt, (name) => active.includes(name)) : prompt) };
   });
 
   /**

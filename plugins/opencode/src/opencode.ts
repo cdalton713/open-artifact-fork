@@ -197,6 +197,8 @@ export interface OpenCodeSystemPart {
 export interface OpenCodeSessionContext {
   readonly sessionID: string;
   system: OpenCodeSystemPart[];
+  /** The tools of the request, by name: those the agent's permissions deny are not in it. */
+  tools?: Record<string, unknown>;
 }
 
 /** A model OpenCode offers (`model.list`). `id` and `providerID` are what a session names it by. */

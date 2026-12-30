@@ -31,6 +31,8 @@ function fakeOmp(cwd: string) {
   let failPrompts = false;
   /** OMP settles a send from idle only when the turn it started ends: this one never ends. */
   let hangPrompts = false;
+  /** The tools the session has on (`getActiveTools`); all that are registered until a test says otherwise. */
+  let active: string[] | null = null;
   const ctx: OmpContext = {
     cwd,
     mode: 'print',
@@ -40,6 +42,7 @@ function fakeOmp(cwd: string) {
   };
   const api = {
     registerTool: (tool: OmpTool) => tools.set(tool.name, tool),
+    getActiveTools: () => active ?? [...tools.keys()],
     registerCommand: (name: string, command: OmpCommand) => commands.set(name, command),
     sendMessage: (message: OmpCustomMessage, options?: unknown) => messages.push({ message, options }),
     sendUserMessage: (text: string, options?: unknown) => {
@@ -56,6 +59,9 @@ function fakeOmp(cwd: string) {
     commands,
     messages,
     prompts,
+    setActive: (value: string[]) => {
+      active = value;
+    },
     setIdle: (value: boolean) => {
       idle = value;
     },
@@ -286,6 +292,22 @@ describe('omp-open-artifacts', () => {
     const { daemon } = await started({}, (d) => d.queueInbox(SESSION, { kind: 'note', text: 'Just a note' }));
     const returned = (await daemon.waitFor('inbox.return')).params as { session: string; messages: Array<{ text: string }> };
     assert.deepEqual([returned.session, returned.messages.map((m) => m.text)], [SESSION, ['Just a note']]);
+  });
+
+  // A session without the artifact tools was still told to use them (#234).
+  it('says nothing of tools the session does not have', async () => {
+    const { omp } = await started();
+    const ask = async (active: string[]) => {
+      omp.setActive(active);
+      const [answer] = (await omp.emit('before_agent_start', { reason: 'prompt', prompt: 'hi', systemPrompt: ['base', AGENT_PROMPT] })) as Array<{ systemPrompt: string[] } | undefined>;
+      return answer?.systemPrompt;
+    };
+    assert.deepEqual(await ask(['read', 'Artifact', 'ArtifactData', 'ArtifactComments']), ['base', AGENT_PROMPT]);
+    assert.deepEqual(await ask(['read']), ['base']);
+    const partly = (await ask(['read', 'Artifact'])) ?? [];
+    assert.equal(partly.length, 2);
+    assert.match(partly[1]!, /with the Artifact tool\./);
+    assert.doesNotMatch(partly[1]!, /ArtifactData|ArtifactComments/);
   });
 
   it('adds the always-on prompt to the system prompt OMP builds', async () => {

@@ -204,8 +204,8 @@ function fakeOpenCode() {
           },
         })),
       /** The system prompt a request of the session's would have. */
-      async context(sessionID: string): Promise<OpenCodeSystemPart[]> {
-        const event = { sessionID, system: [{ type: 'text' as const, text: 'You are OpenCode.' }] };
+      async context(sessionID: string, tools?: string[]): Promise<OpenCodeSystemPart[]> {
+        const event = { sessionID, system: [{ type: 'text' as const, text: 'You are OpenCode.' }], ...(tools ? { tools: Object.fromEntries(tools.map((name) => [name, {}])) } : {}) };
         for (const callback of contextHooks) await callback(event);
         return event.system;
       },
@@ -555,6 +555,18 @@ describe('opencode-open-artifacts', () => {
     await until(() => daemon.calls.some((c) => c.method === 'skill.get'), 'skill.get');
     await tick(50);
     assert.equal((await b.context(SESSION)).at(-1)!.text, custom);
+  });
+
+  // An agent whose permissions deny the artifact tools was still told to use them (#234).
+  it('says nothing of tools the request does not have', async () => {
+    const a = await load(fakeOpenCode(), tempDir('oa-oc-loc-'), { home: tempDir('oa-oc-home-'), runtime: null, key: Symbol('test hub') });
+    const said = async (...tools: string[]) => (await a.context(SESSION, tools)).slice(1).map((part) => part.text);
+    assert.deepEqual(await said('read', 'Artifact', 'ArtifactData', 'ArtifactComments'), [AGENT_PROMPT]);
+    assert.deepEqual(await said('read'), []);
+    const partly = await said('read', 'Artifact');
+    assert.equal(partly.length, 1);
+    assert.match(partly[0]!, /with the Artifact tool\./);
+    assert.doesNotMatch(partly[0]!, /ArtifactData|ArtifactComments/);
   });
 
   it('registers the skill only after setup returned, so it wins over a skill file of the same id', async () => {

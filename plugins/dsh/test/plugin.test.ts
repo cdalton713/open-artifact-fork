@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { startFakeDaemon, type FakeDaemon, type FakeDaemonOptions } from '@openartifactsai/harness-kit/testing';
 import { AGENT_PROMPT, TOOL_DEFINITIONS, TOOL_SCHEMAS, WAKE_SOURCE_KIND, type ToolInputSchema, type WakeDeliverParams, type WakeSource } from '@openartifactsai/protocol';
-import type { DshAgent, DshContext, DshEvents, DshQuestionWait, DshRoute, DshSessionController, DshSkillProvider, DshToolDefinition, DshUserMessage, DshWorkspace } from '../src/server/dsh.ts';
+import type { DshAgent, DshContext, DshEvents, DshPromptSection, DshQuestionWait, DshRoute, DshSessionController, DshSkillProvider, DshToolDefinition, DshUserMessage, DshWorkspace } from '../src/server/dsh.ts';
 import { HostOpens } from '../src/server/host-open.ts';
 import { dshParameters, setup, ToolError, wakeMessage, type Plugin } from '../src/server/index.ts';
 import { packageRoot } from '../src/server/vendor.ts';
@@ -40,6 +40,13 @@ interface FakeHost {
   cwd?: string;
   /** What `ctx.tools.register` returns: a remover, or nothing (DSH's own says nothing about one). */
   removable?: boolean;
+  /** The tools each agent may not use, by its id (`agent.ctx.tools.restrict({ deny })`). */
+  denied?: Record<string, readonly string[]>;
+  /**
+   * How this DSH answers which tools an agent has: `getRegistration` (0.4), `get` (before it), `get` under a PTC root
+   * that offers the model `run_code` alone (0.3), or no way to ask. Default `getRegistration`.
+   */
+  lookup?: 'getRegistration' | 'get' | 'ptc' | 'none';
 }
 
 /** A DSH context with the services the plugin reads. */
@@ -48,7 +55,9 @@ function fakeContext(host: FakeHost = {}) {
   const registrations: string[] = [];
   const routes: DshRoute[] = [];
   const skills: DshSkillProvider[] = [];
-  const sections: unknown[] = [];
+  const sections: DshPromptSection[] = [];
+  const visible = (name: string, scope?: object) => (host.denied?.[(scope as DshAgent & { id: string })?.id]?.includes(name) ? undefined : tools.get(name));
+  const lookup = host.lookup ?? 'getRegistration';
   const listeners: { [K in keyof DshEvents]?: DshEvents[K][] } = {};
   const disposers: Array<() => void> = [];
   const services: Record<string, unknown> = {
@@ -57,7 +66,7 @@ function fakeContext(host: FakeHost = {}) {
     workspaceRegistry: host.workspaces ? { list: () => host.workspaces } : undefined,
     userQuestions: { waits: { get: (agent: DshAgent) => host.waits?.get(agent) } },
     workingDirectory: { ensure: async () => host.cwd ?? '/work' },
-    systemPrompt: { section: (s: unknown) => sections.push(s) },
+    systemPrompt: { section: (s: DshPromptSection) => sections.push(s) },
   };
   const ctx: DshContext = {
     tools: {
@@ -66,6 +75,9 @@ function fakeContext(host: FakeHost = {}) {
         registrations.push(tool.name);
         return host.removable ? () => tools.get(tool.name) === tool && tools.delete(tool.name) : undefined;
       },
+      ...(lookup === 'getRegistration' ? { getRegistration: visible, get: visible } : {}),
+      ...(lookup === 'get' ? { get: visible } : {}),
+      ...(lookup === 'ptc' ? { get: (name: string) => (name === 'run_code' ? {} : undefined) } : {}),
     },
     get: (name) => services[name],
     on: (name, listener) => {
@@ -138,6 +150,13 @@ async function started(host: FakeHost = {}, daemon: FakeDaemonOptions = {}, extr
   plugins.push(context.dispose);
   const harness = await plugin.harness();
   return { fake, plugin, harness, ...context };
+}
+
+/** The Open Artifacts section as DSH resolves it for one agent's step. */
+function guidance(sections: readonly DshPromptSection[], agent: string): string {
+  assert.equal(sections.length, 1);
+  const { text } = sections[0]!;
+  return typeof text === 'string' ? text : text({ scope: { id: agent } });
 }
 
 // ---------------------------------------------------------------- tests
@@ -219,6 +238,45 @@ describe('wakeMessage', () => {
   });
 });
 
+// An agent that may not use the artifact tools (a bot, a subagent with a tool filter) still got the whole
+// section, telling it to call them (#234).
+describe('the system prompt section', () => {
+  const ALL = TOOL_DEFINITIONS.map((tool) => tool.name);
+
+  it('is left out for an agent that has none of the artifact tools, and stays whole for the others', async () => {
+    const { sections } = await started({ denied: { bot: ALL } });
+    assert.equal(guidance(sections, 'bot'), '');
+    assert.equal(guidance(sections, 'person'), AGENT_PROMPT);
+  });
+
+  it('names no tool an agent does not have', async () => {
+    const { sections } = await started({ denied: { maker: ['ArtifactData', 'ArtifactComments'], answerer: ['Artifact', 'ArtifactData'] } });
+    const maker = guidance(sections, 'maker');
+    assert.doesNotMatch(maker, /ArtifactData|ArtifactComments/);
+    assert.match(maker, /Artifact \{action: "quickstart"\}/);
+    const answerer = guidance(sections, 'answerer');
+    assert.doesNotMatch(answerer, /\bArtifact \{|ArtifactData/);
+    assert.match(answerer, /ArtifactComments \{action: "reply"/);
+  });
+
+  it('follows the tools during a session', async () => {
+    const denied: Record<string, readonly string[]> = {};
+    const { sections } = await started({ denied });
+    assert.equal(guidance(sections, 'bot'), AGENT_PROMPT);
+    denied.bot = ALL;
+    assert.equal(guidance(sections, 'bot'), '');
+  });
+
+  it('asks an older DSH the way it answers, and is whole where it cannot tell', async () => {
+    const older = await started({ lookup: 'get', denied: { bot: ALL } });
+    assert.equal(guidance(older.sections, 'bot'), '');
+    assert.equal(guidance(older.sections, 'person'), AGENT_PROMPT);
+    // The model calls the tools from programs there, and `get` answers for `run_code` alone.
+    assert.equal(guidance((await started({ lookup: 'ptc' })).sections, 'person'), AGENT_PROMPT);
+    assert.equal(guidance((await started({ lookup: 'none', denied: { bot: ALL } })).sections, 'bot'), AGENT_PROMPT);
+  });
+});
+
 describe('setup', () => {
   it('registers the three tools, the prompt section and the page routes, and says hello with what the plugin does', async () => {
     const { fake, tools, routes, skills, sections, dispose } = await started();
@@ -226,7 +284,8 @@ describe('setup', () => {
     assert.ok(routes.some((r) => r.path === PATHS.hostOpens));
     assert.ok(routes.some((r) => r.path === PATHS.shellCommand));
     assert.deepEqual([...tools.keys()].sort(), Object.keys(TOOL_SCHEMAS).sort());
-    assert.deepEqual(sections, [{ name: 'open-artifacts', order: 900, text: AGENT_PROMPT, interpolate: false }]);
+    assert.deepEqual(sections.map(({ text: _text, ...section }) => section), [{ name: 'open-artifacts', order: 900, interpolate: false }]);
+    assert.equal(guidance(sections, 's1'), AGENT_PROMPT);
     assert.ok(routes.length > 0 && routes.every((r) => r.path.startsWith('/api/open-artifacts.artifacts')));
     const hello = fake.hellos[0]!;
     assert.equal(hello.harness, 'dsh');

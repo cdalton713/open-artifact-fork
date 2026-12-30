@@ -29,6 +29,8 @@
 //      `state` gives the daemon's address; the model's Artifact {action: "open"} reaches the event stream as the RPC
 //      event `open` (the session, the page, from the session's folder), and the window's answer through the RPC
 //      (`opened`) makes the call say it opened; with no answer it says not opened once the plugin's wait is over.
+//  (h) An agent whose permissions deny the artifact tools gets no Open Artifacts section in its system prompt; one that
+//      has some of them gets a section that names no other.
 //
 // Which OpenCode: OA_E2E_OPENCODE_BIN, else an `opencode` on PATH whose major version is 2 or more, else on macOS the
 // newest command line of OpenCode Desktop. With none, the suite is skipped and says why. OA_E2E_OPENCODE_PLUGIN points
@@ -89,6 +91,9 @@ const server = createServer(async (req, res) => {
 });
 server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ openArtifacts: 'ready', url: 'http://127.0.0.1:' + server.address().port + '/' })));
 `;
+
+/** (h)'s agents and the tools each may not use. */
+const NARROWED = { 'e2e-without': TOOL_DEFINITIONS.map(d => d.name), 'e2e-partly': ['ArtifactData', 'ArtifactComments'] };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -292,9 +297,9 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
   /** The tail of what OpenCode and the daemon printed, for a failure's message. */
   const logs = () => `\n--- opencode serve:\n${ctx.serve?.log.slice(-6000) ?? ''}\n--- daemon:\n${ctx.daemon?.log.slice(-3000) ?? ''}`;
 
-  /** A new OpenCode session in the test folder. */
-  async function newSession() {
-    const { data } = await oc('POST', '/api/session', { location: { directory: ctx.workspace } });
+  /** A new OpenCode session in the test folder, with OpenCode's own agent or the one named. */
+  async function newSession(agent) {
+    const { data } = await oc('POST', '/api/session', { location: { directory: ctx.workspace }, ...(agent ? { agent } : {}) });
     assert.match(data?.id ?? '', /^ses_/, `OpenCode made no session: ${JSON.stringify(data)}`);
     return data.id;
   }
@@ -407,6 +412,10 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
             },
           },
           permissions: [{ action: '*', resource: '*', effect: 'allow' }],
+          // (h): agents that may not use the artifact tools, all of them or two of the three.
+          agents: Object.fromEntries(
+            Object.entries(NARROWED).map(([name, denied]) => [name, { mode: 'primary', description: name, permissions: denied.map(action => ({ action, resource: '*', effect: 'deny' })) }]),
+          ),
         },
         null,
         2,
@@ -770,5 +779,25 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
       stream.abort();
       await reading;
     }
+  });
+
+  // An agent that may not use the artifact tools was still told when and how to use them (#234).
+  it('(h) says nothing of tools the agent does not have', T, async () => {
+    const ask = async agent => {
+      const sessionID = await newSession(agent);
+      const text = `E2E-HELLO (h) as ${agent}`;
+      await oc('POST', `/api/session/${sessionID}/prompt`, { text });
+      const body = await answered(b => lastUser(b).includes(text), `for ${agent}`);
+      await settled(sessionID);
+      const names = (body.tools ?? []).map(t => t.function?.name);
+      return { offered: TOOL_DEFINITIONS.map(d => d.name).filter(name => names.includes(name)), section: /<open_artifacts>[\s\S]*<\/open_artifacts>/.exec(systemOf(body))?.[0] ?? '' };
+    };
+    const without = await ask('e2e-without');
+    assert.deepEqual(without.offered, []);
+    assert.equal(without.section, '');
+    const partly = await ask('e2e-partly');
+    assert.deepEqual(partly.offered, ['Artifact']);
+    assert.match(partly.section, /Artifact \{action: "quickstart"\}/);
+    assert.doesNotMatch(partly.section, /ArtifactData|ArtifactComments/);
   });
 });

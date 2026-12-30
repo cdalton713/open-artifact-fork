@@ -241,6 +241,20 @@ describe('pi-open-artifacts', () => {
     assert.doesNotMatch(event.systemPromptOptions.sections[PROMPT_SECTION], /<\/?open_artifacts>/);
   });
 
+  // A run without the artifact tools was still told to use them (#234).
+  it('says nothing of tools the run does not have', async () => {
+    const { pi } = await started();
+    const section = async (selectedTools: string[], sections: Record<string, string> = {}) => {
+      await pi.emit('before_agent_start', { systemPromptOptions: { sections, selectedTools } });
+      return sections[PROMPT_SECTION];
+    };
+    assert.equal(await section(['read', 'Artifact', 'ArtifactData', 'ArtifactComments']), promptSection(AGENT_PROMPT));
+    assert.equal(await section(['read'], { [PROMPT_SECTION]: 'what an earlier turn said' }), undefined);
+    const partly = (await section(['read', 'Artifact'])) ?? '';
+    assert.match(partly, /with the Artifact tool\./);
+    assert.doesNotMatch(partly, /ArtifactData|ArtifactComments|<\/?open_artifacts>/);
+  });
+
   it('takes the outer tags off a prompt a daemon from before the rename sends (<open_artifact>)', () => {
     assert.equal(promptSection('<open_artifact>\nUse the tools.\n</open_artifact>'), 'Use the tools.');
     assert.equal(promptSection('<open_artifacts>\nUse the tools.\n</open_artifacts>'), 'Use the tools.');

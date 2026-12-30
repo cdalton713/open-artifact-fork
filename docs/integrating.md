@@ -496,8 +496,10 @@ your app may use its own name, given in `commands` (`createHarness({ commands: [
   characters with all the built-in types. `entry` is about 3,000: how your agent calls the tools, and to call
   `quickstart`, whose answer brings the steps, and then the instructions of the one type it makes. **When your agent has
   the tools** (`tools: "mcp"` or `"native"`), take `form: "entry"` and give it `skill.prompt` as part of its system prompt:
-  that is the short text on when to make an artifact, where output goes and what to do with comments. Keep `full` for an
-  agent with only a shell. Pass `form` to `renderSkill`, `installSkill`, `localSkill`, `keepSkillInstalled` or
+  that is the short text on when to make an artifact, where output goes and what to do with comments. When some of your
+  sessions have fewer tools (a bot, a subagent with a tool filter), pass it through
+  `sessionPrompt(skill.prompt, (name) => <whether the session has that tool>)` from `@openartifactsai/protocol`: empty
+  for a session with none of the three, and naming no tool the session lacks. Keep `full` for an agent with only a shell. Pass `form` to `renderSkill`, `installSkill`, `localSkill`, `keepSkillInstalled` or
   `skill.get`; on the command line it is `skill render --form entry`.
 - `opens` says how the page reaches the person, and so how the skill's "show it" step reads. Pass it to
   `installSkill`, `renderSkill`, `localSkill` and `keepSkillInstalled`:

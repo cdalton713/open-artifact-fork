@@ -22,7 +22,7 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { adoptLegacyEnv, createHarness, installSkill, openArtifactsHome, pluginOff, readDaemon, renderSkill, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, sessionPrompt, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
 import type { PiCompletion, PiContext, PiExtensionAPI, PiTextContent, PiToolResult } from './pi.ts';
 import { hostRuntime } from './runtime.ts';
 import { piSample } from './sample.ts';
@@ -141,7 +141,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
   let running = false;
   let pending: Promise<Harness> | null = null;
   let harness: Harness | null = null;
-  let prompt = promptSection(AGENT_PROMPT);
+  let prompt: string = AGENT_PROMPT;
   let commands: CommandEntry[] = [];
   let registered = '';
 
@@ -206,7 +206,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
     }
     try {
       const { skill } = await renderSkill(h.client, SKILL);
-      if (skill.prompt) prompt = promptSection(skill.prompt);
+      if (skill.prompt) prompt = skill.prompt;
     } catch (error) {
       log(`open-artifacts prompt: ${messageOf(error)}`);
     }
@@ -307,7 +307,11 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
     const options = event.systemPromptOptions;
     if (!options) return;
     options.sections ??= {};
-    options.sections[PROMPT_SECTION] = prompt;
+    // A run may leave some of the tools out (`--tools`, `--exclude-tools`, another extension).
+    const selected = options.selectedTools;
+    const text = selected ? sessionPrompt(prompt, (name) => selected.includes(name)) : prompt;
+    if (text) options.sections[PROMPT_SECTION] = promptSection(text);
+    else delete options.sections[PROMPT_SECTION];
   });
 
   /**

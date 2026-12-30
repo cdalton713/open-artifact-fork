@@ -26,7 +26,7 @@
  * it loads, so comments reach the sessions.
  */
 import { adoptLegacyEnv, pluginOff, runtimeInfo } from '@openartifactsai/harness-kit';
-import type { ToolDefinition } from '@openartifactsai/protocol';
+import { sessionPrompt, type ToolDefinition } from '@openartifactsai/protocol';
 import { COMMAND, HARNESS, Hub, type HubLocation, type OpenArtifactsOpenCodeOptions } from './hub.ts';
 import { findNode, NO_NODE_MESSAGE } from './node.ts';
 import { registerOpenRpc } from './open.ts';
@@ -165,10 +165,13 @@ export async function setup(ctx: OpenCodeContext, options: OpenArtifactsOpenCode
     }
   }
 
-  // The always-on prompt, at the end of the agent loop's system prompt (not titles, summaries or compaction).
+  // The always-on prompt, at the end of the agent loop's system prompt (not titles, summaries or compaction). An agent's
+  // permissions may leave it some of the tools, or none.
   registrations.push(
     await ctx.session.hook('context', (event) => {
-      event.system.push({ type: 'text', text: hub.prompt });
+      const { tools } = event;
+      const text = tools ? sessionPrompt(hub.prompt, (name) => Object.hasOwn(tools, name)) : hub.prompt;
+      if (text) event.system.push({ type: 'text', text });
     }),
   );
 

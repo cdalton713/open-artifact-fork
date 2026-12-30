@@ -13,6 +13,8 @@
 //  (c) RPC mode (`pi --mode rpc`, kept running): `open-artifacts doctor --harness pi --session <id> --json`, the
 //      conformance script, passes every step; its wake (a request from the page, the owner's words) starts a Pi turn
 //      whose last message is a user message with the doctor's text.
+//  (d) With the artifact tools left out of the run (`--exclude-tools`), the prompt has no Open Artifacts section; with
+//      only some of them left out, the section names no tool the model does not have.
 //
 // Skipped, saying why, when `pi` is not on PATH or Node.js is older than Pi needs (22.19).
 //
@@ -277,5 +279,22 @@ describe('pi: the extension in the real pi against a real daemon', { skip }, () 
 
     // The wake started a turn: the doctor's words, as the person's.
     assert.ok(await until(() => ctx.model.requests.slice(from).some(body => lastOf(body).role === 'user' && textOf(lastOf(body).content).includes(WAKE_TEXT)), 30000), 'the wake did not reach the model as a user message');
+  });
+
+  // A run without the artifact tools was still told when and how to use them (#234).
+  it('(d) says nothing of tools the run does not have', T, async () => {
+    const from = ctx.model.requests.length;
+    const none = await pi(['--exclude-tools', 'Artifact,ArtifactData,ArtifactComments', '-p', 'Say hello']);
+    assert.equal(none.code, 0, `pi failed:\n${none.stdout}\n${none.stderr}`);
+    const some = await pi(['--exclude-tools', 'ArtifactData,ArtifactComments', '-p', 'Say hello']);
+    assert.equal(some.code, 0, `pi failed:\n${some.stdout}\n${some.stderr}`);
+    const [without, partly] = ctx.model.requests.slice(from);
+    const offered = body => TOOL_DEFINITIONS.map(d => d.name).filter(name => (body.tools ?? []).some(t => t.function?.name === name));
+    assert.deepEqual(offered(without), []);
+    assert.doesNotMatch(systemOf(without), /open_artifacts/);
+    assert.deepEqual(offered(partly), ['Artifact']);
+    const section = /<open_artifacts>[\s\S]*<\/open_artifacts>/.exec(systemOf(partly))?.[0] ?? '';
+    assert.match(section, /Artifact \{action: "quickstart"\}/);
+    assert.doesNotMatch(section, /ArtifactData|ArtifactComments/);
   });
 });
