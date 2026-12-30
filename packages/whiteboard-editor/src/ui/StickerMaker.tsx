@@ -32,34 +32,38 @@ let running: AbortController | undefined;
 const touchLayout = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** Placeholders: a frame of corner marks around a spark. */
+/** Placeholders: two cards, one set off behind the other, and a dot on the front one. */
 const PLACEHOLDERS: Readonly<Record<StickerDrawKind, StickerDrawing>> = {
   lines: {
     kind: 'lines',
     title: 'sticker',
-    strokes: ['M12 30 L12 12 L30 12', 'M70 12 L88 12 L88 30', 'M88 70 L88 88 L70 88', 'M30 88 L12 88 L12 70', 'M50 26 Q52 48 74 50 Q52 52 50 74 Q48 52 26 50 Q48 48 50 26 Z'],
-    fills: '----f',
-    hue: 'ochre',
+    strokes: [
+      'M30 78 L22 78 Q12 78 12 68 L12 30 Q12 20 22 20 L50 20 Q60 20 60 30 L60 34',
+      'M44 34 L78 34 Q88 34 88 44 L88 78 Q88 88 78 88 L44 88 Q34 88 34 78 L34 44 Q34 34 44 34 Z',
+      'M56 61 A5 5 0 1 0 66 61 A5 5 0 1 0 56 61 Z',
+    ],
+    fills: '-6K',
+    hue: 'blue',
   },
   pixels: {
     kind: 'pixels',
     title: 'sticker',
     grid: [
       '................',
-      '.kkk........kkk.',
-      '.k............k.',
-      '.k............k.',
-      '.......o........',
-      '.......o........',
-      '......4o4.......',
-      '....ooooooo.....',
-      '......4o4.......',
-      '.......o........',
-      '.......o........',
       '................',
-      '.k............k.',
-      '.k............k.',
-      '.kkk........kkk.',
+      '.kkkkkkkk.......',
+      '.k......k.......',
+      '.k......k.......',
+      '.k..kkkkkkkkkk..',
+      '.k..k66666666k..',
+      '.k..k66666666k..',
+      '.k..k666kk666k..',
+      '.k..k666kk666k..',
+      '.kkkk66666666k..',
+      '....k66666666k..',
+      '....k66666666k..',
+      '....kkkkkkkkkk..',
+      '................',
       '................',
     ].join(''),
   },

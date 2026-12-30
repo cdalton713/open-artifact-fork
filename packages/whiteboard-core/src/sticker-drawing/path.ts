@@ -1,7 +1,7 @@
 /**
- * Reading the line paths of a hand-drawn sticker: SVG path data (absolute or relative `M L H V C S Q T A Z`) turned
+ * Reading the line paths of a line sticker: SVG path data (absolute or relative `M L H V C S Q T A Z`) turned
  * into straight runs, with how many points and how much length they add up to. The same reading sizes a drawing
- * (its caps count points and length) and draws it (the runs are what gets a hand-drawn wobble).
+ * (its caps count points and length) and draws it (the runs are its lines and the outlines of its colours).
  *
  * Curves become runs of short pieces, about {@link CURVE_PIECE} long, 3 to 28 of them for a Bézier and up to 40 for
  * an arc (at least one for every seventh of a half turn). A sharp corner (a turn of more than 38°) is counted twice,
@@ -166,8 +166,11 @@ function runOf(vertices: readonly Vertex[]): Run {
 /**
  * Reads path data into runs, or `undefined` when it is not path data, has a number past `limit` (either way, as
  * written or once relative moves are added up), or has no run of two points or more.
+ *
+ * `scale` enlarges the path before it is read (the limit is checked as written), so a small drawing gets as many
+ * pieces a curve as a large one.
  */
-export function readPathRuns(path: string, limit: number): PathRuns | undefined {
+export function readPathRuns(path: string, limit: number, scale = 1): PathRuns | undefined {
   const tokens = tokensOf(path);
   if (tokens === undefined) return undefined;
   const runs: Run[] = [];
@@ -200,7 +203,8 @@ export function readPathRuns(path: string, limit: number): PathRuns | undefined 
     const args = tokens.slice(i, i + count);
     if (args.length < count || args.some((arg) => typeof arg !== 'number' || !Number.isFinite(arg) || Math.abs(arg) > limit)) return undefined;
     i += count;
-    const n = args as number[];
+    // An arc's turn and its two flags are not lengths.
+    const n = scale === 1 ? (args as number[]) : (args as number[]).map((value, k) => (upper === 'A' && k >= 2 && k <= 4 ? value : value * scale));
     const relative = command !== upper;
     const at = (k: number): Point => (relative ? [n[k]! + pen[0], n[k + 1]! + pen[1]] : [n[k]!, n[k + 1]!]);
     let control: Point | undefined;
@@ -264,7 +268,7 @@ export function readPathRuns(path: string, limit: number): PathRuns | undefined 
     lastCommand = upper;
   }
   finish();
-  if (runs.length === 0 || runs.some((run) => run.some((value) => Math.abs(value) > limit))) return undefined;
+  if (runs.length === 0 || runs.some((run) => run.some((value) => Math.abs(value) > limit * scale))) return undefined;
   let points = 0;
   let length = 0;
   for (const run of runs) {

@@ -38,6 +38,10 @@ down on everyone's screen. To vote, people put Vote with your face, their own fa
 the thing they choose. Votes dropped on table cells travel with their row. A screen reader
 can announce how many votes a cell has without naming the voters. With an agent available, choose
 **Make your own sticker** in Stickers and describe one. Escape returns to the picker.
+Stickers with eyes look at the nearest cursor, unless the person's system asks for less motion: emoji (🙂, 👀, 🐱, 🤖 and
+others), icon stickers with a face or an eye (`icon-smile`, `icon-ghost`, `icon-bot`, `icon-cat`, `icon-eye` and others),
+and a drawn sticker whose eyes are two dark dots side by side. Icon stickers and drawn stickers also make a move of their
+own once when they are stuck on the board and when the shared timer ends. Nothing about either is saved on the board.
 
 **Adding things.** The toolbar has Text, Section, Note, Draw (crayon, markers, brush, eraser), Shapes (with Arrow and
 Table), Media, Stickers and Comment. Pictures and videos come in by Media or by Upload a picture under Stickers, or

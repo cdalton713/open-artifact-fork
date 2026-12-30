@@ -1,5 +1,6 @@
 /**
- * Pixel stickers: a title and a square grid of cells, row by row, as stored on a sticker element.
+ * Pixel stickers: a title and a square grid of cells, row by row, as stored on a sticker element. Each painted
+ * cell is drawn as a round bead.
  *
  * Two grids are read:
  * - 12 by 12 (144 cells): `.` empty, `#` ink, `r o g b m p n y w` red, ochre, green, blue, plum, rose, brown, grey and

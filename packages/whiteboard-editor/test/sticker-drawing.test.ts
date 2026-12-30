@@ -26,7 +26,7 @@ import {
   stickerPrompt,
   wordCanBeDrawn,
 } from '../src/lib/sticker-asks.ts';
-import { PICTURE_BOX, drawnStickerMove, fillLoop, hatchLines, markPathData, paintPictureMarks, pixelMarks, seededRandom, stickerPicture, type PictureCanvas } from '../src/lib/sticker-picture.ts';
+import { PICTURE_BOX, PLATE_SHIFT, STICKER_INK, drawnStickerMove, fillLoop, markPathData, paintPictureMarks, pixelMarks, stickerPicture, type AreaMark, type PictureCanvas, pixelGaze } from '../src/lib/sticker-picture.ts';
 import { drawStickerWithAgent, stickerDrawAvailability, type StickerDrawRequest, type StickerSampler } from '../src/services/sticker-drawing.ts';
 
 const LINES_REPLY = ['> pot', 'g M30 80 C30 50 70 50 70 80 Z', '> stem', '- M50 52 L50 30', '> leaf', 'G m40 40 l10 0 l0 10 z'].join('\n');
@@ -65,13 +65,27 @@ describe('asking for a sticker', () => {
 });
 
 describe('painting a pictogram', () => {
-  it('fills each shape in the colour it names, under the ink line', () => {
+  const areas = (drawing: StickerDrawing): AreaMark[] => stickerPicture(drawing).marks.filter((mark): mark is AreaMark => mark.kind === 'area');
+
+  it('prints each shape in the colour it names, a little off its line', () => {
     const drawing = drawingFromReply('pot', LINES_REPLY, 'lines') as Extract<StickerDrawing, { kind: 'lines' }>;
-    const areas = stickerPicture(drawing, 'seed').marks.filter((mark) => mark.kind === 'area').map((mark) => mark.color);
-    assert.equal(areas.length, 2, 'the bare line has no area');
-    assert.notEqual(areas[0], areas[1], 'a colour and its pale tint differ');
-    const black = stickerPicture({ ...drawing, fills: 'K-W' }, 'seed').marks.filter((mark) => mark.kind === 'area').map((mark) => mark.color);
-    assert.equal(black[1], '#FFFFFF');
+    const [paper, plate, , leaf] = areas(drawing);
+    assert.equal(areas(drawing).length, 4, 'paper and a colour plate for each filled shape; the bare line has none');
+    assert.equal(paper!.color, '#FFFFFF', 'the shape hides what is behind it');
+    assert.notEqual(plate!.color, leaf!.color, 'a colour and its pale tint differ');
+    assert.deepEqual(
+      plate!.rings[0]!.slice(0, 2).map((value, i) => Math.round((value - paper!.rings[0]![i]!) * 10) / 10),
+      [PLATE_SHIFT, PLATE_SHIFT],
+      'the colour sits down and to the right of the line',
+    );
+  });
+
+  it('fills a shape marked K in the colour of the line, in place, and tints white so it shows', () => {
+    const drawing = drawingFromReply('pot', LINES_REPLY, 'lines') as Extract<StickerDrawing, { kind: 'lines' }>;
+    const [ink, paper, white] = areas({ ...drawing, fills: 'K-W' });
+    assert.equal(ink!.color, STICKER_INK);
+    assert.equal(paper!.color, '#FFFFFF');
+    assert.notEqual(white!.color, '#FFFFFF', 'a white plate would be lost on the paper');
   });
 });
 
@@ -147,54 +161,65 @@ describe('when a drawing does not come', () => {
 describe('drawn sticker pictures', () => {
   const pot = drawingFromReply('pot', LINES_REPLY, 'lines')!;
 
-  it('paints a flat icon in written order: fill, then its ink line', () => {
-    const { kind, marks } = stickerPicture(pot, 'pot');
+  it('paints a pictogram in written order: paper, colour plate, then its line', () => {
+    const { kind, marks } = stickerPicture(pot);
     assert.equal(kind, 'pictogram');
     assert.deepEqual(
       marks.map((mark) => mark.kind),
-      ['area', 'line', 'line', 'area', 'line'],
+      ['area', 'area', 'line', 'line', 'area', 'area', 'line'],
     );
+    assert.ok(marks.filter((mark) => mark.kind === 'line').every((mark) => mark.color === STICKER_INK));
   });
 
-  it('wobbles the same way for the same seed, and stays in the box', () => {
-    const a = JSON.stringify(stickerPicture(pot, 'seed-a').marks);
-    assert.equal(JSON.stringify(stickerPicture({ ...pot }, 'seed-a').marks), a);
-    assert.notEqual(JSON.stringify(stickerPicture(pot, 'seed-b').marks), a);
-    for (const mark of stickerPicture(pot, 'seed-a').marks) {
+  it('draws the same marks each time, and stays in the box', () => {
+    const a = JSON.stringify(stickerPicture(pot).marks);
+    assert.equal(JSON.stringify(stickerPicture({ ...pot }).marks), a);
+    for (const mark of stickerPicture(pot).marks) {
       const points = mark.kind === 'line' ? mark.points : mark.kind === 'area' ? mark.rings.flat() : [];
-      assert.ok(points.every((value) => value > -2 && value < PICTURE_BOX + 2));
+      assert.ok(points.every((value) => value > 0 && value < PICTURE_BOX));
     }
   });
 
-  it('colours a doodle inside its largest closed loop', () => {
+  it('keeps a sketch still coming where its box puts it', () => {
+    const sketch: StickerDrawing = { kind: 'lines', title: 'dash', strokes: ['M40 50 L60 50'], fills: '-' };
+    const [fitted, kept] = [stickerPicture(sketch).marks[0]!, stickerPicture(sketch, false).marks[0]!];
+    assert.ok(fitted.kind === 'line' && kept.kind === 'line');
+    assert.ok(fitted.points[2]! - fitted.points[0]! > 70, 'a finished drawing fills the box');
+    assert.ok(kept.points[2]! - kept.points[0]! < 20, 'a sketch is not blown up');
+  });
+
+  it('colours a doodle under its largest closed loop', () => {
     const doodle: StickerDrawing = { kind: 'lines', title: 'ball', strokes: ['M10 50 A40 40 0 1 1 90 50 A40 40 0 1 1 10 50 Z', 'M45 45 L55 55'], hue: 'blue' };
-    const marks = stickerPicture(doodle, 'ball').marks;
-    assert.equal(marks[0]?.kind, 'area');
-    assert.ok(marks.filter((mark) => mark.kind === 'line').length > 4);
-    const plain = stickerPicture({ ...doodle, hue: undefined } as StickerDrawing, 'ball').marks;
+    const marks = stickerPicture(doodle).marks;
+    assert.deepEqual(
+      marks.map((mark) => mark.kind),
+      ['area', 'line', 'line'],
+    );
+    const plain = stickerPicture({ ...doodle, hue: undefined } as StickerDrawing).marks;
     assert.ok(plain.every((mark) => mark.kind === 'line'));
   });
 
-  it('finds no loop in open strokes, and hatches inside a square', () => {
+  it('finds no loop in open strokes, and one in a square', () => {
     assert.equal(fillLoop([[0, 0, 50, 0]]), undefined);
-    const square = [10, 10, 60, 10, 60, 60, 10, 60, 10, 10];
-    assert.ok(fillLoop([square]));
-    const lines = hatchLines(square, seededRandom('x'));
-    assert.ok(lines.length > 10);
-    assert.ok(lines.flat().every((value) => value > 8 && value < 62));
+    assert.ok(fillLoop([[10, 10, 60, 10, 60, 60, 10, 60, 10, 10]]));
   });
 
-  it('paints pixel runs of one colour as one rectangle', () => {
+  it('paints a pixel sticker as beads: one mark a colour, then their holes', () => {
     const marks = pixelMarks(PIXEL_ROWS.join(''));
-    assert.equal(marks.length, 2);
-    assert.ok(marks.every((mark) => mark.rects.length === 4));
-    assert.match(markPathData(marks[0]!), /^M[\d.]+ [\d.]+h/);
+    assert.equal(marks.length, 3);
+    assert.deepEqual(
+      marks.map((mark) => mark.dots.length),
+      [16, 16, 32],
+    );
+    assert.equal(marks[0]!.color, STICKER_INK, 'the outline is the colour of the line');
+    assert.ok(marks[0]!.r > marks[2]!.r * 3, 'a hole is much smaller than its bead');
+    assert.match(markPathData(marks[0]!), /^M[\d.]+ [\d.]+a/);
   });
 
   it('draws a pixel sticker’s pose as a second frame', () => {
     const grid = PIXEL_ROWS.join('');
     const pose = grid.replace('kkkk', 'rrrr');
-    const picture = stickerPicture({ kind: 'pixels', title: 'box', grid, pose }, 'box');
+    const picture = stickerPicture({ kind: 'pixels', title: 'box', grid, pose });
     assert.ok(picture.pose && picture.pose.length > 0);
   });
 });
@@ -294,7 +319,7 @@ describe('painting a drawn sticker', () => {
       moveTo: (x: number, y: number) => void points.push([x, y]),
       lineTo: (x: number, y: number) => void points.push([x, y]),
       closePath: () => {},
-      rect: (x: number, y: number) => void points.push([x, y]),
+      arc: (x: number, y: number) => void points.push([x, y]),
       stroke: () => log.push('stroke'),
       fill: () => log.push('fill'),
       lineCap: 'butt',
@@ -304,15 +329,15 @@ describe('painting a drawn sticker', () => {
       lineWidth: 1,
     };
     const pot = drawingFromReply('pot', LINES_REPLY, 'lines')!;
-    const { marks } = stickerPicture(pot, 'pot');
+    const { marks } = stickerPicture(pot);
     paintPictureMarks(ctx, marks, 200, 300, 50);
     assert.equal(log.filter((entry) => entry === 'stroke').length, marks.filter((mark) => mark.kind === 'line').length);
     assert.equal(log.filter((entry) => entry === 'fill').length, marks.filter((mark) => mark.kind !== 'line').length);
     assert.ok(points.every(([x, y]) => x! >= 198 && x! <= 252 && y! >= 298 && y! <= 352), 'inside the 50 px box at (200, 300)');
-    const pixels = stickerPicture({ kind: 'pixels', title: 'box', grid: PIXEL_ROWS.join('') }, 'box').marks;
+    const pixels = stickerPicture({ kind: 'pixels', title: 'box', grid: PIXEL_ROWS.join('') }).marks;
     log.length = 0;
     paintPictureMarks(ctx, pixels, 0, 0, 100);
-    assert.deepEqual(log, ['save', 'fill', 'fill', 'restore']);
+    assert.deepEqual(log, ['save', 'fill', 'fill', 'fill', 'restore']);
   });
 });
 
@@ -337,3 +362,77 @@ describe('drawn stickers moving', () => {
   });
 });
 
+
+describe('the eyes of a drawn sticker', () => {
+  const lines = (strokes: string[], fills: string) => stickerPicture({ kind: 'lines', title: 'Face', strokes, fills, hue: 'ochre' });
+  const FACE = 'M10 50 A40 40 0 1 0 90 50 A40 40 0 1 0 10 50 Z';
+  const dot = (x: number, y: number, r = 3) => `M${x - r} ${y} A${r} ${r} 0 1 0 ${x + r} ${y} A${r} ${r} 0 1 0 ${x - r} ${y} Z`;
+
+  it('are two dark dots side by side', () => {
+    const picture = lines([FACE, dot(36, 42), dot(64, 42), 'M34 62 Q50 76 66 62'], 'fKK-');
+    assert.ok(picture.gaze);
+    assert.equal(picture.gaze.where.eyes.length, 2);
+    assert.equal(picture.gaze.where.box, PICTURE_BOX);
+    assert.equal(picture.gaze.rest.length + picture.gaze.eyes.length, picture.marks.length);
+    assert.deepEqual(picture.gaze.eyes.map((mark) => mark.kind), ['area', 'line', 'area', 'line']);
+    const [left, right] = picture.gaze.where.eyes;
+    assert.ok(left![2] < right![0], 'one on each side');
+  });
+
+  it('are not dots one above the other, nor a dot low in the picture', () => {
+    assert.equal(lines([FACE, dot(50, 40), dot(50, 60)], 'fKK').gaze, undefined, 'buttons');
+    assert.equal(lines([FACE, dot(50, 80)], 'fK').gaze, undefined, 'a dot at the bottom');
+    assert.equal(lines([FACE], 'f').gaze, undefined);
+  });
+
+  it('are one dark dot near the top (a side view), or two short dashes when no dot pairs up', () => {
+    assert.equal(lines([FACE, dot(64, 36)], 'fK').gaze?.where.eyes.length, 1);
+    const dashes = lines(['M20 75 C20 35 80 35 80 75 Z', 'M38 55 L44 55', 'M56 55 L62 55'], 'b--');
+    assert.equal(dashes.gaze?.where.eyes.length, 2);
+    assert.equal(lines([FACE, 'M38 55 L44 55'], 'f-').gaze, undefined, 'one dash is not an eye');
+  });
+
+  it('are not looked for in a sketch still coming', () => {
+    assert.equal(stickerPicture({ kind: 'lines', title: 'Face', strokes: [FACE, dot(36, 42), dot(64, 42)], fills: 'fKK', hue: 'ochre' }, false).gaze, undefined);
+  });
+
+  const grid = (rows: string[]) => rows.join('');
+  const BEADS = grid([
+    '................',
+    '....kkkkkkkk....',
+    '...koooooooook..'.slice(0, 16),
+    '...kooooooook...',
+    '...kokooookok...',
+    '...kooooooook...',
+    '...kooooooook...',
+    '...kookkkkook...',
+    '...kooooooook...',
+    '....kkkkkkkk....',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ]);
+
+  it('are small groups of outline beads inside a bead figure, moved a peg at a time', () => {
+    const gaze = pixelGaze(BEADS);
+    assert.ok(gaze);
+    assert.equal(gaze.where.eyes.length, 2, 'the two beads, not the mouth');
+    const cell = (PICTURE_BOX - 10) / 16;
+    assert.equal(gaze.where.step, cell);
+    assert.deepEqual(gaze.where.reach, [cell, cell]);
+    assert.equal(gaze.eyes[0]!.kind === 'dots' && gaze.eyes[0]!.dots.length, 2);
+    assert.equal(gaze.eyes[0]!.color, STICKER_INK);
+    // Where the eyes were, the face's own beads show.
+    const all = pixelMarks(BEADS);
+    const count = (marks: typeof all, color: string) => marks.filter((mark) => mark.color === color).reduce((sum, mark) => sum + mark.dots.length, 0);
+    assert.equal(count(gaze.rest as typeof all, STICKER_INK), count(all, STICKER_INK) - 2);
+    assert.equal(stickerPicture({ kind: 'pixels', title: 'Face', grid: BEADS }).gaze?.where.eyes.length, 2);
+  });
+
+  it('are not beads of the outline', () => {
+    assert.equal(pixelGaze(grid(Array.from({ length: 16 }, (_, i) => (i >= 4 && i < 12 ? '....kkggggggkk..' : '................')))), undefined);
+  });
+});

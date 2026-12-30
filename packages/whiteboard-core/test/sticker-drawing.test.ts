@@ -78,6 +78,17 @@ describe('stroke paths', () => {
     assert.ok(Math.abs(readPathRuns('M 0 0 L 30 40', 400)!.length - 50) < 1e-9);
   });
 
+  it('enlarges a path before reading it, so a small curve gets the pieces of a large one', () => {
+    const arc = 'M2 12 A10 10 0 0 1 22 12';
+    const small = readPathRuns(arc, 400)!;
+    const large = readPathRuns(arc, 400, 4)!;
+    assert.ok(large.points > small.points);
+    assert.deepEqual(large.runs[0]!.slice(0, 2), [8, 48]);
+    assert.deepEqual(large.runs[0]!.slice(-2), [88, 48]);
+    assert.ok(Math.abs(large.length - small.length * 4) < small.length * 0.2, 'the turn and the flags of an arc are not lengths');
+    assert.equal(readPathRuns('M0 0 L500 0', 400, 0.1), undefined, 'the limit is checked as written');
+  });
+
   it('caps one path at 600 characters, spaces at its ends not counted', () => {
     const body = (chars: number) => `M0 0${' L1 1'.repeat((chars - 4) / 5)}`;
     assert.equal(`${body(594)} L1 10`.length, 600);
@@ -87,7 +98,7 @@ describe('stroke paths', () => {
   });
 });
 
-describe('hand-drawn stickers', () => {
+describe('line stickers', () => {
   it('reads a title and strokes, with an optional hue', () => {
     assert.deepEqual(lines(), { title: 'box', strokes: [square] });
     assert.deepEqual(lines({ hue: 'green' }), { title: 'box', strokes: [square], hue: 'green' });

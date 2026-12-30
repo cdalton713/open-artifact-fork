@@ -1,16 +1,23 @@
 /**
- * A sticker that carries its own picture (hand-drawn lines or pixels), as
- * an SVG on the die-cut rim every sticker has.
+ * A sticker drawn from marks, as an SVG on the die-cut rim every sticker
+ * has: one that carries its own picture (lines or beads), or an icon
+ * sticker (`PictureSticker` draws both).
  *
- * It can play once: `arrive` draws it in (lines stroke by stroke, pixels row
+ * It can play once: `arrive` draws it in (lines stroke by stroke, beads row
  * by row) and then moves it; `move` only moves it. A pixel sticker with a
  * pose shows that frame while it moves. Nothing plays when people ask for
  * reduced motion.
+ *
+ * On the board (`gazeAt`) one with eyes that can be told looks at the
+ * pointer: its eyes are drawn last, in a group `services/sticker-gaze.ts`
+ * moves.
  */
 
-import { useEffect, useRef, useState } from 'react';
-import { stickerDrawingKey, type StickerDrawing } from '@openartifactsai/whiteboard-core';
-import { drawnStickerMove, markPathData, stickerPicture, type PictureMark } from '../lib/sticker-picture.ts';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { StickerDrawing } from '@openartifactsai/whiteboard-core';
+import { betweenEyes } from '../lib/sticker-eyes.ts';
+import { drawnStickerMove, markPathData, stickerPicture, type PictureMark, type StickerPicture } from '../lib/sticker-picture.ts';
+import { createGazer, gazeStill, watchGaze, type GazePlace, type Gazer } from '../services/sticker-gaze.ts';
 
 /** How long a drawing takes to draw itself in, and to move, in ms. */
 export const DRAW_IN_MS = 900;
@@ -20,9 +27,8 @@ function reducedMotion(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** Props of {@link DrawnSticker}. */
-export interface DrawnStickerProps {
-  drawing: StickerDrawing;
+/** When and how a sticker drawn from marks plays. */
+export interface PicturePlayProps {
   /** Size in CSS pixels. */
   size: number;
   /** Plays once when set: draws in then moves, or only moves. A new `playKey` plays it again. */
@@ -31,15 +37,32 @@ export interface DrawnStickerProps {
   /** Moves while the pointer comes over it (the picker). */
   hoverMove?: boolean;
   /** It finished playing (or there was nothing to play). */
-  onPlayed?: () => void;
+  onPlayed?: (() => void) | undefined;
+  /** Where it is on the board, when its eyes should look at the pointer. */
+  gazeAt?: GazePlace | undefined;
+  className?: string | undefined;
+}
+
+/** Props of {@link DrawnSticker}. */
+export interface DrawnStickerProps extends PicturePlayProps {
+  drawing: StickerDrawing;
   /** A sketch still being drawn: lines stay where the agent put them instead of filling the box. */
   sketch?: boolean;
-  className?: string;
+}
+
+/** Props of {@link PictureSticker}. */
+export interface PictureStickerProps extends PicturePlayProps {
+  picture: StickerPicture;
+  /** The move it makes when it plays. */
+  move: string;
+  /** The lucide name of an icon sticker (absent: a sticker with a picture of its own). */
+  icon?: string;
 }
 
 type Phase = 'still' | 'arrive' | 'move';
 
-function Marks({ marks, arriving }: { marks: readonly PictureMark[]; arriving: boolean }) {
+/** The marks of a picture as SVG paths, in order. */
+export function Marks({ marks, arriving = false }: { marks: readonly PictureMark[]; arriving?: boolean }) {
   const lines = marks.filter((mark) => mark.kind === 'line').length;
   let line = 0;
   return marks.map((mark, index) => {
@@ -60,14 +83,17 @@ const TWINKLES: readonly (readonly [number, number, number])[] = [
   [90, 62, 4],
 ];
 
-/** Draws one drawn sticker. */
-export function DrawnSticker({ drawing, size, play, playKey = 0, hoverMove = false, onPlayed, sketch = false, className }: DrawnStickerProps) {
-  const picture = stickerPicture(drawing, stickerDrawingKey(drawing), !sketch);
+/** Draws one sticker that carries its own picture. */
+export function DrawnSticker({ drawing, sketch = false, ...rest }: DrawnStickerProps) {
+  return <PictureSticker picture={stickerPicture(drawing, !sketch)} move={drawnStickerMove(drawing)} {...rest} />;
+}
+
+/** Draws the marks of one sticker, and plays them. */
+export function PictureSticker({ picture, move, icon, size, play, playKey = 0, hoverMove = false, onPlayed, gazeAt, className }: PictureStickerProps) {
   const [phase, setPhase] = useState<Phase>('still');
   const [hoverRound, setHoverRound] = useState(0);
   const played = useRef(onPlayed);
   played.current = onPlayed;
-  const move = drawnStickerMove(drawing);
 
   useEffect(() => {
     if (play === undefined) return undefined;
@@ -101,21 +127,46 @@ export function DrawnSticker({ drawing, size, play, playKey = 0, hoverMove = fal
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hoverRound]);
 
+  // A picture of the board, and a viewer who asked for less motion, get the picture as it is drawn.
+  const [lively] = useState(() => typeof document !== 'undefined' && !document.documentElement.hasAttribute('data-frame-capture') && !gazeStill());
+  const gaze = gazeAt !== undefined && lively ? picture.gaze : undefined;
+  const where = gaze?.where;
+  const gazer = useRef<Gazer | null>(null);
+  const eyesNode = useRef<SVGGElement>(null);
+  useLayoutEffect(() => {
+    if (gazeAt === undefined || where === undefined) gazer.current = null;
+    else if (gazer.current?.eyes !== where) gazer.current = createGazer(gazeAt, where);
+    else gazer.current.place = gazeAt;
+  }, [gazeAt, where]);
+  useLayoutEffect(() => {
+    if (where === undefined || gazer.current === null || eyesNode.current === null) return undefined;
+    return watchGaze(gazer.current, eyesNode.current);
+  }, [where]);
+  const between = where ? betweenEyes(where) : undefined;
+
   const hover = hoverMove ? { onPointerEnter: () => !reducedMotion() && setHoverRound((round) => round + 1) } : {};
   const arriving = phase === 'arrive';
   return (
     <span
-      className={`wb-sticker-art wb-sticker-drawn ${className ?? ''}`}
+      className={`wb-sticker-art wb-sticker-picture ${icon === undefined ? 'wb-sticker-drawn' : 'wb-sticker-icon'} ${className ?? ''}`}
       style={{ fontSize: size, width: size, height: size }}
       aria-hidden="true"
       data-kind={picture.kind}
       data-phase={phase}
       data-move={move}
+      {...(icon !== undefined ? { 'data-icon': icon } : {})}
       {...hover}
     >
-      <svg viewBox="0 0 100 100" shapeRendering={picture.kind === 'pixels' ? 'crispEdges' : undefined}>
+      <svg viewBox="0 0 100 100">
         <g className="wb-drawn-frame">
-          <Marks marks={picture.marks} arriving={arriving} />
+          <Marks marks={gaze?.rest ?? picture.marks} arriving={arriving} />
+          {gaze && between ? (
+            <g ref={eyesNode} className="wb-picture-eyes">
+              <g style={{ transformOrigin: `${between.x}px ${between.y}px` }}>
+                <Marks marks={gaze.eyes} arriving={arriving} />
+              </g>
+            </g>
+          ) : null}
         </g>
         {picture.pose ? (
           <g className="wb-drawn-pose">

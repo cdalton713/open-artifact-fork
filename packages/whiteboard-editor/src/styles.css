@@ -1322,9 +1322,24 @@ html[data-frame-capture] :is(.wb-foot, .wb-pill, .wb-pages, .wb-pages-panel, .wb
   user-select: none;
 }
 
-.wb-sticker-icon > svg {
-  width: 88%;
-  height: 88%;
+/* An emoji that looks around (elements/GazingSticker.tsx): its eyes lie over the face and move by a transform. */
+.wb-sticker-gaze {
+  position: relative;
+  display: inline-grid;
+  flex-shrink: 0;
+}
+.wb-sticker-eyes,
+.wb-sticker-eyes > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+.wb-sticker-eyes:not([data-wb-shut]) > img:last-child,
+.wb-sticker-eyes[data-wb-shut] > img:first-child {
+  visibility: hidden;
 }
 
 .wb-sticker-face > span {
@@ -1338,9 +1353,10 @@ html[data-frame-capture] :is(.wb-foot, .wb-pill, .wb-pages, .wb-pages-panel, .wb
   letter-spacing: 0.01em;
 }
 
-/* Drawn stickers (ui/DrawnSticker.tsx): lines draw themselves in, then the
-   whole picture moves once; a pixel pose shows while it moves. */
-.wb-sticker-drawn > svg {
+/* Stickers drawn from marks (ui/DrawnSticker.tsx: a picture of their own, or
+   an icon): lines draw themselves in, then the whole picture moves once; a
+   pixel pose shows while it moves. */
+.wb-sticker-picture > svg {
   width: 100%;
   height: 100%;
   overflow: visible;
@@ -1348,49 +1364,53 @@ html[data-frame-capture] :is(.wb-foot, .wb-pill, .wb-pages, .wb-pages-panel, .wb
 .wb-drawn-pose {
   visibility: hidden;
 }
-.wb-sticker-drawn[data-phase="arrive"] [data-ink] {
+/* Eyes that look at the pointer (services/sticker-gaze.ts moves the group): a blink shuts them about their middle. */
+.wb-picture-eyes[data-wb-shut] > g {
+  transform: scaleY(0.12);
+}
+.wb-sticker-picture[data-phase="arrive"] [data-ink] {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
   animation: wb-drawn-ink 320ms ease-out forwards;
 }
-.wb-sticker-drawn[data-phase="arrive"] [data-fill] {
+.wb-sticker-picture[data-phase="arrive"] [data-fill] {
   opacity: 0;
   animation: wb-drawn-fade 300ms ease-out 600ms forwards;
 }
-.wb-sticker-drawn[data-kind="pixels"][data-phase="arrive"] .wb-drawn-frame {
+.wb-sticker-picture[data-kind="pixels"][data-phase="arrive"] .wb-drawn-frame {
   animation: wb-drawn-rows 800ms steps(12, end) both;
 }
-.wb-sticker-drawn[data-kind="pixels"][data-phase="arrive"] [data-fill] {
+.wb-sticker-picture[data-kind="pixels"][data-phase="arrive"] [data-fill] {
   opacity: 1;
   animation: none;
 }
 /* Longhands: a shorthand without a name is read as `none` and loses the timing. */
-.wb-sticker-drawn[data-phase="move"] > svg {
+.wb-sticker-picture[data-phase="move"] > svg {
   animation-duration: 900ms;
   animation-timing-function: ease-in-out;
   animation-fill-mode: both;
   transform-origin: 50% 60%;
 }
-.wb-sticker-drawn[data-phase="move"] .wb-drawn-pose {
+.wb-sticker-picture[data-phase="move"] .wb-drawn-pose {
   animation: wb-drawn-pose-on 900ms linear both;
 }
-.wb-sticker-drawn[data-phase="move"]:has(.wb-drawn-pose) .wb-drawn-frame {
+.wb-sticker-picture[data-phase="move"]:has(.wb-drawn-pose) .wb-drawn-frame {
   animation: wb-drawn-pose-off 900ms linear both;
 }
-.wb-sticker-drawn[data-phase="move"][data-move="hop"] > svg { animation-name: wb-drawn-hop; transform-origin: 50% 100%; }
-.wb-sticker-drawn[data-phase="move"][data-move="bob"] > svg { animation-name: wb-drawn-bob; }
-.wb-sticker-drawn[data-phase="move"][data-move="swing"] > svg { animation-name: wb-drawn-swing; transform-origin: 50% 0%; }
-.wb-sticker-drawn[data-phase="move"][data-move="nod"] > svg { animation-name: wb-drawn-nod; transform-origin: 50% 100%; }
-.wb-sticker-drawn[data-phase="move"][data-move="sway"] > svg { animation-name: wb-drawn-sway; transform-origin: 50% 100%; }
-.wb-sticker-drawn[data-phase="move"][data-move="spin"] > svg { animation-name: wb-drawn-spin; transform-origin: 50% 50%; }
-.wb-sticker-drawn[data-phase="move"][data-move="turn"] > svg { animation-name: wb-drawn-turn; transform-origin: 50% 50%; }
-.wb-sticker-drawn[data-phase="move"][data-move="beat"] > svg { animation-name: wb-drawn-beat; transform-origin: 50% 50%; }
-.wb-sticker-drawn[data-phase="move"][data-move="shake"] > svg { animation-name: wb-drawn-shake; }
-.wb-sticker-drawn[data-phase="move"][data-move="rattle"] > svg { animation-name: wb-drawn-rattle; transform-origin: 50% 50%; }
-.wb-sticker-drawn[data-phase="move"][data-move="flicker"] > svg { animation-name: wb-drawn-flicker; }
-.wb-sticker-drawn[data-phase="move"][data-move="scuttle"] > svg { animation-name: wb-drawn-scuttle; transform-origin: 50% 100%; }
-.wb-sticker-drawn[data-phase="move"][data-move="flutter"] > svg { animation-name: wb-drawn-flutter; transform-origin: 50% 50%; }
-.wb-sticker-drawn[data-phase="move"][data-move="sparkle"] > svg { animation-name: wb-drawn-sparkle; transform-origin: 50% 50%; }
+.wb-sticker-picture[data-phase="move"][data-move="hop"] > svg { animation-name: wb-drawn-hop; transform-origin: 50% 100%; }
+.wb-sticker-picture[data-phase="move"][data-move="bob"] > svg { animation-name: wb-drawn-bob; }
+.wb-sticker-picture[data-phase="move"][data-move="swing"] > svg { animation-name: wb-drawn-swing; transform-origin: 50% 0%; }
+.wb-sticker-picture[data-phase="move"][data-move="nod"] > svg { animation-name: wb-drawn-nod; transform-origin: 50% 100%; }
+.wb-sticker-picture[data-phase="move"][data-move="sway"] > svg { animation-name: wb-drawn-sway; transform-origin: 50% 100%; }
+.wb-sticker-picture[data-phase="move"][data-move="spin"] > svg { animation-name: wb-drawn-spin; transform-origin: 50% 50%; }
+.wb-sticker-picture[data-phase="move"][data-move="turn"] > svg { animation-name: wb-drawn-turn; transform-origin: 50% 50%; }
+.wb-sticker-picture[data-phase="move"][data-move="beat"] > svg { animation-name: wb-drawn-beat; transform-origin: 50% 50%; }
+.wb-sticker-picture[data-phase="move"][data-move="shake"] > svg { animation-name: wb-drawn-shake; }
+.wb-sticker-picture[data-phase="move"][data-move="rattle"] > svg { animation-name: wb-drawn-rattle; transform-origin: 50% 50%; }
+.wb-sticker-picture[data-phase="move"][data-move="flicker"] > svg { animation-name: wb-drawn-flicker; }
+.wb-sticker-picture[data-phase="move"][data-move="scuttle"] > svg { animation-name: wb-drawn-scuttle; transform-origin: 50% 100%; }
+.wb-sticker-picture[data-phase="move"][data-move="flutter"] > svg { animation-name: wb-drawn-flutter; transform-origin: 50% 50%; }
+.wb-sticker-picture[data-phase="move"][data-move="sparkle"] > svg { animation-name: wb-drawn-sparkle; transform-origin: 50% 50%; }
 
 @keyframes wb-drawn-ink { to { stroke-dashoffset: 0; } }
 @keyframes wb-drawn-fade { to { opacity: 1; } }
@@ -1410,7 +1430,7 @@ html[data-frame-capture] :is(.wb-foot, .wb-pill, .wb-pages, .wb-pages-panel, .wb
 @keyframes wb-drawn-flicker { 0%, 100% { opacity: 1; } 20%, 60% { opacity: 0.35; } 40%, 80% { opacity: 1; } }
 @keyframes wb-drawn-scuttle { 0%, 100% { transform: none; } 20% { transform: translate(-6%, -3%); } 40% { transform: translate(5%, 0); } 60% { transform: translate(-4%, -3%); } 80% { transform: translate(3%, 0); } }
 @keyframes wb-drawn-flutter { 0%, 100% { transform: none; } 20%, 60% { transform: scale(1, 0.86) rotate(-4deg); } 40%, 80% { transform: scale(1, 1.06) rotate(4deg); } }
-.wb-drawn-twinkles path { fill: none; stroke: #e8a317; stroke-width: 2.5; stroke-linecap: round; transform: scale(0); animation: wb-drawn-twinkle 520ms ease-out both; }
+.wb-drawn-twinkles path { fill: none; stroke: #ffb224; stroke-width: 2.5; stroke-linecap: round; transform: scale(0); animation: wb-drawn-twinkle 520ms ease-out both; }
 @keyframes wb-drawn-twinkle { 0% { transform: scale(0) rotate(-40deg); } 45% { transform: scale(1.1) rotate(0deg); } 100% { transform: scale(0) rotate(20deg); } }
 @keyframes wb-drawn-sparkle { 0%, 100% { transform: none; filter: none; } 30% { transform: scale(1.12) rotate(-6deg); filter: brightness(1.25); } 60% { transform: scale(0.96) rotate(4deg); } }
 

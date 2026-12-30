@@ -8,6 +8,9 @@
 // sticker, and it is saved with its strokes. Back in the picker it leads the grid and is found by its title. A word
 // the model will not draw says so.
 //
+// Stickers are printed in one look: an indigo line, and colour a little down and to the right of it. The icon stickers
+// of the picker, the placeholder and a drawn sticker all show it; a pixel sticker is round beads.
+//
 // Then the picker's keys and the touch screen: Escape stops a drawing, a held Enter and an input method's Enter do not
 // use or redraw one, a closed picker keeps its drawing, and on a touch screen a drawing leaves the focus alone.
 //
@@ -29,6 +32,9 @@ const KEY = 'sk-e2e-whiteboard-3b7e19c4a0';
 const WORD = 'zorblax';
 const CHANGE = 'give it a hat';
 const shots = screenshots();
+/** The line plate of every sticker picture, and the blue a shape marked `b` is printed in. */
+const INK = '#1F2F6B';
+const BLUE = '#3D8BFD';
 
 function skip() {
   if (browserOff || !findChrome()) return 'no browser (E2E_BROWSER=0 or no Chrome)';
@@ -162,6 +168,15 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
 
     await clickBoard(page, `document.querySelector('[aria-label="Board tools"] button[aria-label="Stickers"]')`, 'the Stickers button');
     await until(() => inBoard(page, `${search}?.getAttribute('aria-label') === 'Search or make a sticker'`), 10000, 'the picker to offer making a sticker');
+    // The icon stickers are printed in the same look as a drawn one: colour first, the indigo line over it.
+    const icon = `document.querySelector('.wb-sticker-icon[data-icon="heart"] svg')`;
+    await until(() => inBoard(page, `!!${icon}`), 5000, 'the heart icon sticker');
+    assert.deepEqual(
+      await inBoard(page, `[...${icon}.querySelectorAll('path')].map(p => p.hasAttribute('data-ink') ? 'line ' + p.getAttribute('stroke') : 'colour')`),
+      ['colour', `line ${INK}`],
+      'the heart is a colour plate under an indigo line',
+    );
+    assert.equal(await inBoard(page, `document.querySelectorAll('.wb-sticker-icon svg.lucide').length`), 0, 'no icon sticker is a plain line icon');
     const make = `document.querySelector('[aria-label="Make your own sticker"]')`;
     await clickBoard(page, make, 'the make-your-own button');
     await until(() => inBoard(page, `${search}?.getAttribute('aria-label') === 'Describe your sticker' && document.activeElement === ${search}`), 5000, 'a focused description');
@@ -173,6 +188,7 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     await page.type(WORD);
     await until(() => inBoard(page, `!!(${button('Make this sticker')}) && /No matching stickers/.test(document.body.textContent)`), 5000, 'the stage to offer making the word');
     assert.equal(await inBoard(page, `!!document.querySelector('[data-sticker-stage] .wb-sticker-placeholder')`), true, 'the stage shows the placeholder');
+    assert.equal(await inBoard(page, `document.querySelector('[data-sticker-stage] .wb-sticker-placeholder [data-ink]')?.getAttribute('stroke')`), INK, 'the placeholder is drawn with the line of the set');
     await shots(page, '01-offer.png');
 
     // Enter asks; the Shell asks the person first.
@@ -197,6 +213,14 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     assert.equal(first.model, 'fake-default', 'the default model, at low effort');
     assert.equal(first.headers.authorization, `Bearer ${KEY}`);
     assert.ok(messagesOf(first.body).join('\n').includes(`"${WORD}"`), 'the word reaches the model');
+    // The face is printed as paper, its blue a little off, then the line; the two eyes are bare lines.
+    assert.deepEqual(
+      await inBoard(page, `[...document.querySelectorAll('[data-sticker-paper] .wb-sticker-drawn path')].map(p => p.hasAttribute('data-ink') ? 'line ' + p.getAttribute('stroke') : 'fill ' + p.getAttribute('fill'))`),
+      ['fill #FFFFFF', `fill ${BLUE}`, `line ${INK}`, `line ${INK}`, `line ${INK}`],
+      'the drawn sticker is a two-plate print',
+    );
+    const offset = await inBoard(page, `(([paper, plate]) => { const at = p => p.getAttribute('d').match(/^M([\\d.]+) ([\\d.]+)/).slice(1).map(Number); const [a, b] = [at(paper), at(plate)]; return [b[0] - a[0], b[1] - a[1]].map(v => Math.round(v * 10) / 10); })(document.querySelectorAll('[data-sticker-paper] .wb-sticker-drawn [data-fill]'))`);
+    assert.deepEqual(offset, [3.2, 3.2], 'the colour sits down and to the right of its line');
     await shots(page, '02-drawn.png');
 
     // A typed change: Redraw takes the lead, and Enter redraws from the last answer.
@@ -262,6 +286,9 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     await until(() => inBoard(page, `!!(${button('Use it')}) && document.querySelector('[data-sticker-paper] button .wb-sticker-drawn')?.getAttribute('data-kind') === 'pixels'`), 15000, 'the pixel drawing');
     const moved = await until(() => inBoard(page, 'window.__moved'), 5000, 'the drawn pixels to move once');
     assert.equal(moved, 'wb-drawn-hop 900', 'the new drawing hops, as its answer says');
+    const beads = `document.querySelector('[data-sticker-paper] button .wb-sticker-drawn svg')`;
+    assert.equal(await inBoard(page, `/^M[\\d.]+ [\\d.]+a[\\d.]+ /.test(${beads}.querySelector('.wb-drawn-frame path').getAttribute('d')) && !${beads}.hasAttribute('shape-rendering')`), true, 'a pixel sticker is round beads, not square cells');
+    assert.equal(await inBoard(page, `${beads}.querySelector('.wb-drawn-frame path').getAttribute('fill')`), INK, 'its outline is the line of the set');
     assert.ok(messagesOf(ctx.fake.requests.findLast(r => r.protocol === 'openai').body).join('\n').includes('16 by 16'), 'the Emoji pack asks for a 16 by 16 grid');
     await page.press('Enter');
     await until(() => inBoard(page, `!${search}`), 5000, 'Enter to use it');
@@ -365,5 +392,63 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     } finally {
       await page.cdpFrames('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
     }
+  });
+
+  it('moves an icon sticker on hover in the picker, as it is stuck on the board, and when the shared timer ends', T, async () => {
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.id}`, { ready: `(${BOARD})`, settle: 500, ignore: [/favicon\.ico/] });
+    await page.colorScheme('light');
+    await clickBoard(page, `document.querySelector('[aria-label="Board tools"] button[aria-label="Stickers"]')`, 'the Stickers button');
+    const cell = `document.querySelector('[data-sticker-cell] .wb-sticker-icon[data-icon="heart"]')`;
+    await until(() => pointOf(page, cell), 10000, 'the heart icon sticker');
+    assert.equal(await inBoard(page, `${cell}.dataset.move`), 'beat', 'a heart beats');
+    assert.equal(await inBoard(page, `${cell}.dataset.phase`), 'still', 'it keeps still until it is asked to play');
+    /** Notes every phase a sticker picture goes through from now on. */
+    const watchPhases = (name, selector) =>
+      inBoard(page, `(window[${JSON.stringify(name)}] = [], new MutationObserver(() => { const phase = ${selector}?.dataset.phase; const seen = window[${JSON.stringify(name)}]; if (phase && seen.at(-1) !== phase) seen.push(phase); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-phase'] }), true)`);
+    const phases = name => inBoard(page, `JSON.stringify(window[${JSON.stringify(name)}] ?? [])`).then(text => JSON.parse(text ?? '[]'));
+
+    // The pointer over it in the picker: it makes its move once.
+    await watchPhases('__hoverPhases', cell);
+    let spot = null;
+    const heart = await until(async () => {
+      const now = await pointOf(page, cell);
+      const steady = now && spot && now[0] === spot[0] && now[1] === spot[1];
+      spot = now;
+      return steady ? now : null;
+    }, 10000, 'the heart to hold still');
+    await page.hover(...heart);
+    await until(async () => (await phases('__hoverPhases')).join() === 'move,still', 5000, `the heart to beat once under the pointer (it went ${JSON.stringify(await phases('__hoverPhases'))})`);
+
+    // A click picks it; stuck on the board it draws itself in, then beats.
+    await page.click(...heart);
+    await until(() => inBoard(page, `!${search}`), 5000, 'the picker to close');
+    const at = await until(() => pointOf(page, "document.querySelector('.wb-surface')"), 5000, 'the board');
+    const placed = `document.querySelector('.wb-sticker .wb-sticker-icon[data-icon="heart"]')`;
+    await watchPhases('__placedPhases', placed);
+    await page.click(at[0] - 160, at[1] + 120);
+    await until(() => savedStickers().find(e => e.art === 'icon-heart'), 10000, 'the heart to be saved');
+    await until(async () => (await phases('__placedPhases')).join() === 'still,arrive,move,still' || (await phases('__placedPhases')).join() === 'arrive,move,still', 8000, `the placed heart to draw itself in and beat (it went ${JSON.stringify(await phases('__placedPhases'))})`);
+    assert.deepEqual(
+      await inBoard(page, `[...${placed}.querySelectorAll('path')].map(p => p.hasAttribute('data-ink') ? 'line ' + p.getAttribute('stroke') : 'colour')`),
+      ['colour', `line ${INK}`],
+      'on the board it is the same print',
+    );
+    await shots(page, '08-icon-placed.png');
+
+    // The shared timer runs out: it beats again. (Thirteen seconds: a browser with no screen holds the page's clock
+    // back for ten once a timer starts, and a timer found over a second late is not cheered.)
+    await page.press('Escape');
+    await until(() => inBoard(page, `document.querySelector('[aria-label="Board tools"] button[aria-label="Stickers"]')?.getAttribute('aria-pressed') !== 'true'`), 5000, 'the Sticker tool to be put down');
+    await inBoard(page, `(document.querySelector('[data-wb-timer] button').click(), true)`);
+    const minutes = `document.querySelector('.wb-timer-half[aria-label="Minutes"]')`;
+    await clickBoard(page, minutes, 'the minutes of the timer');
+    await page.type('00');
+    await until(() => inBoard(page, `document.activeElement?.getAttribute('aria-label') === 'Seconds'`), 3000, 'focus to move on to the seconds');
+    await page.type('13');
+    await page.press('Enter');
+    await until(() => inBoard(page, `document.querySelector('.wb-timer-half[aria-label="Seconds"]')?.hasAttribute('data-wb-committed')`), 3000, 'the thirteen seconds to be taken');
+    await watchPhases('__timerPhases', placed);
+    await clickBoard(page, `document.querySelector('.wb-timer-panel button[aria-label="Start"]')`, 'Start');
+    await until(async () => (await phases('__timerPhases')).join().endsWith('move,still'), 30000, `the heart to beat when the timer ends (it went ${JSON.stringify(await phases('__timerPhases'))})`);
   });
 });

@@ -32,9 +32,11 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 import { useCoarsePointer } from '../ui/hooks.ts';
 import { StickerGlyph } from '../ui/StickerGlyph.tsx';
 import { useDrawnPen, useIsFeatured } from './hooks.ts';
-import { DrawnSticker } from '../ui/DrawnSticker.tsx';
 import { stickerArrived, useStickerArriving } from '../state/sticker-arrivals.ts';
 import { stickerPlayed, useStickerParty, useStickerPlay } from '../lib/sticker-party.ts';
+import { stickerEmoji } from '../lib/noto-emoji.ts';
+import { STICKER_ART_SHARE, stickerEyes } from '../lib/sticker-eyes.ts';
+import { GazingSticker } from './GazingSticker.tsx';
 import { useItemProps } from './item.tsx';
 import { boardLinkElement, boardLinkTarget, linkDisplayUrl, resolveAssetUrl } from './links.ts';
 import { PassiveLink } from './PassiveLink.tsx';
@@ -496,9 +498,11 @@ export const StickerView = memo(function StickerView({ element }: { element: Sti
   const featured = useIsFeatured(element.id);
   const face = element.art === FACE_STICKER_ART;
   const name = useFaceName(face ? element.authorId : undefined);
-  const size = Math.min(element.w, element.h) * 0.78;
+  const size = Math.min(element.w, element.h) * STICKER_ART_SHARE;
   const play = useStickerPlay(element);
   const drawing = stickerDrawingOf(element);
+  const emoji = drawing === undefined ? stickerEmoji(element) : undefined;
+  const eyes = stickerEyes(emoji);
   const arriving = useStickerArriving(element.id);
   const round = useStickerParty((state) => state.playing.get(element.id));
   const style: ViewStyle = { left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element) };
@@ -509,16 +513,21 @@ export const StickerView = memo(function StickerView({ element }: { element: Sti
       style={style}
       title={face ? name : stickerLabel(element)}
     >
-      {drawing !== undefined ? (
-        <DrawnSticker
-          drawing={drawing}
-          size={size}
-          play={arriving ? 'arrive' : round !== undefined ? 'move' : undefined}
-          playKey={round ?? 0}
-          onPlayed={() => (arriving ? stickerArrived(element.id) : round !== undefined && stickerPlayed(element.id, round))}
-        />
+      {emoji !== undefined && eyes !== undefined ? (
+        <GazingSticker element={element} emoji={emoji} eyes={eyes} size={size} play={play} />
       ) : (
-        <StickerGlyph {...(element.art !== undefined ? { art: element.art } : {})} glyph={element.glyph} {...(face ? { who: { id: element.authorId ?? '', name } } : {})} size={size} play={play} />
+        <StickerGlyph
+          {...(element.art !== undefined ? { art: element.art } : {})}
+          glyph={element.glyph}
+          drawing={drawing}
+          {...(face ? { who: { id: element.authorId ?? '', name } } : {})}
+          size={size}
+          play={play}
+          move={arriving ? 'arrive' : round !== undefined ? 'move' : undefined}
+          moveKey={round ?? 0}
+          onMoved={() => (arriving ? stickerArrived(element.id) : round !== undefined && stickerPlayed(element.id, round))}
+          gazeAt={element}
+        />
       )}
       {face ? <span className="wb-sr">{uiText("Placed by")} {name}</span> : null}
       {face && featured ? (

@@ -22,6 +22,7 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 import { attachViewportGestures } from '../services/viewport.ts';
 import { resizeView, watchHeldPointers } from '../services/resize-view.ts';
 import { installGrowingNotes } from '../services/growing-notes.ts';
+import { installStickerGaze } from '../services/sticker-gaze.ts';
 import { installEditFieldUndo } from '../services/edit-field-undo.ts';
 import { editCoalesceKey } from '../elements/TextEditor.tsx';
 import { installTypeIntoSelected } from '../services/type-into-selected.ts';
@@ -206,6 +207,9 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
   }, []);
 
   useNotePeel(surface);
+
+  // Stickers with eyes look at the pointers over the board.
+  useEffect(installStickerGaze, []);
 
   // A tool dragged off the tool bar and dropped on the board places one there.
   useEffect(() => {

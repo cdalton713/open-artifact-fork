@@ -68,7 +68,6 @@ import {
   hasRoomForContainerTitle,
   htmlDocumentTitle,
   iconStickerOf,
-  stickerDrawingKey,
   stickerDrawingOf,
   imageCropNormalizedViewport,
   imageCropRect,
@@ -133,8 +132,8 @@ import {
 } from '@openartifactsai/whiteboard-core';
 import { avatarColor, avatarInk, initialsOf } from '../lib/avatar.ts';
 import { gridPitchAtZoom } from '../lib/camera.ts';
-import { iconStickerColor } from '../ui/StickerGlyph.tsx';
 import { emojiArtKey } from '../lib/noto-emoji.ts';
+import { iconStickerPicture } from '../lib/sticker-icon-picture.ts';
 import { paintPictureMarks, stickerPicture } from '../lib/sticker-picture.ts';
 import { sketchWordInk } from '../lib/screen-sketch.ts';
 import { embedPageBox, EMBED_PAGE_INSET } from '../lib/embed-shots.ts';
@@ -181,7 +180,7 @@ export interface PaintOptions {
   images: ReadonlyMap<string, HTMLImageElement>;
   /** The source each image element draws, by element id (falls back to its `src`). */
   imageSources: ReadonlyMap<string, string>;
-  /** Sticker art: rendered icons by lucide icon name, Noto emoji by `emojiArtKey`. */
+  /** Sticker art: Noto emoji by `emojiArtKey`. */
   icons: ReadonlyMap<string, HTMLImageElement>;
   /** Draw note authors and face sticker colors and initials. */
   showAuthors: boolean;
@@ -217,9 +216,7 @@ type Ctx = CanvasRenderingContext2D;
 const EMOJI_FONT_STACK = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", ui-sans-serif, system-ui, sans-serif';
 /** Fill of the tape strips holding pictures. */
 const TAPE_COLOR = 'rgba(250,243,221,.8)';
-/** Share of a sticker's side its icon art covers. */
-const ICON_ART_SHARE = 0.88;
-/** Share of a sticker's side its Noto emoji art covers (the board's `0.78` em). */
+/** Share of a sticker's side its art covers: a picture's box or Noto emoji art (the board's `0.78` em). */
 const EMOJI_ART_SHARE = 0.78;
 
 /**
@@ -545,14 +542,14 @@ function stampStickerArt(scope: PaintScope, el: StickerElement, turn: number, dr
   draw(0);
 }
 
-/** Paints a sticker: a face (avatar disc and initials), a lucide icon, an emoji or its own picture. */
+/** Paints a sticker: a face (avatar disc and initials), an icon's picture, an emoji or its own picture. */
 function paintSticker(scope: PaintScope, el: StickerElement, turn: number): void {
   const { ctx, options } = scope;
   const side = Math.min(el.w, el.h);
   const [cx, cy] = [el.x + el.w / 2, el.y + el.h / 2];
   const drawing = stickerDrawingOf(el);
   if (drawing !== undefined) {
-    const { marks } = stickerPicture(drawing, stickerDrawingKey(drawing));
+    const { marks } = stickerPicture(drawing);
     const size = side * EMOJI_ART_SHARE;
     ctx.save();
     stampStickerArt(scope, el, turn, (dx) => paintPictureMarks(ctx, marks, cx - size / 2 - dx, cy - size / 2, size));
@@ -583,24 +580,12 @@ function paintSticker(scope: PaintScope, el: StickerElement, turn: number): void
     ctx.restore();
     return;
   }
-  const icon = iconStickerOf(el.art);
-  if (icon) {
-    const art = options.icons.get(icon.icon);
-    const size = side * ICON_ART_SHARE;
+  const iconArt = iconStickerOf(el.art);
+  const iconPicture = iconArt ? iconStickerPicture(iconArt.icon) : undefined;
+  if (iconPicture) {
+    const size = side * EMOJI_ART_SHARE;
     ctx.save();
-    if (art) stampStickerArt(scope, el, turn, (dx) => ctx.drawImage(art, cx - size / 2 - dx, cy - size / 2, size, size));
-    else {
-      // The icon could not be rendered: a disc in its marker color on a white rim.
-      for (const [color, radius] of [
-        ['#ffffff', side / 2],
-        [iconStickerColor(icon.icon), size / 2],
-      ] as const) {
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
-        ctx.fill();
-      }
-    }
+    stampStickerArt(scope, el, turn, (dx) => paintPictureMarks(ctx, iconPicture.marks, cx - size / 2 - dx, cy - size / 2, size));
     ctx.restore();
     return;
   }

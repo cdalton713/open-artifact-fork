@@ -1,14 +1,14 @@
 /**
- * Hand-drawn stickers: a title and line paths, as stored on a sticker element.
+ * Line stickers: a title and line paths, as stored on a sticker element.
  *
  * - `strokes`: 1 to 32 SVG paths (see `path.ts`), each at most 600 characters, 3,000 in all, numbers within ±400,
  *   1,500 points and a length of 4,000 at most, each path and all together.
  * - `hue`: the drawing's one colour.
  * - `fills`: one mark a stroke, in order: `f` filled in the colour, `p` filled in its pale tint, `-` a bare line;
  *   or a colour of its own: `R` red, `P` rose, `O` ochre, `G` green, `B` blue, `M` plum, `N` brown, `Y` grey,
- *   `2` to `9` the pale tints of those (in the pixel tint order), `W` white, `K` black. A drawing with
- *   fills is drawn as flat shapes under a bold line, fitted to the sticker; without, as loose lines with the
- *   largest closed shape coloured in. Fills are not read with `vermilion`.
+ *   `2` to `9` the pale tints of those (in the pixel tint order), `W` white, `K` the colour of the line. A
+ *   drawing with fills is printed as a line over flat colour set a little off it, fitted to the sticker; without,
+ *   as its lines with the largest closed shape coloured in. Fills are not read with `vermilion`.
  * - `move`: how it moves for a moment when it lands; a drawing with fills keeps none.
  */
 
@@ -22,15 +22,15 @@ export function isStrokeFills(fills: string): boolean {
   return fills.length > 0 && [...fills].every((mark) => FILL_MARKS.has(mark));
 }
 
-/** Colours a hand-drawn sticker can be. */
+/** Colours a line sticker can be. */
 export const STICKER_HUES = ['vermilion', 'red', 'rose', 'ochre', 'green', 'blue', 'plum', 'brown', 'grey'] as const;
 export type StickerHue = (typeof STICKER_HUES)[number];
 
-/** How a hand-drawn sticker moves for a moment. */
+/** How a line sticker moves for a moment. */
 export const LINE_STICKER_MOVES = ['beat', 'bob', 'flicker', 'flutter', 'hop', 'nod', 'rattle', 'scuttle', 'shake', 'sparkle', 'spin', 'sway', 'swing', 'turn'] as const;
 export type LineStickerMove = (typeof LINE_STICKER_MOVES)[number];
 
-/** Caps of a hand-drawn sticker. */
+/** Caps of a line sticker. */
 export const LINE_STICKER_LIMITS = {
   strokes: 32,
   /** Characters of one path, spaces at its ends not counted. */
@@ -49,7 +49,7 @@ export const MAX_STICKER_TITLE_CHARS = 40;
 /** The glyph a drawn sticker stands for in text and to readers that cannot draw it. */
 export const DRAWN_STICKER_GLYPH = '✏️';
 
-/** A hand-drawn sticker's stored fields. */
+/** A line sticker's stored fields. */
 export interface LineDrawing {
   title: string;
   strokes: string[];
@@ -111,7 +111,7 @@ export function measureStroke(stroke: unknown): { path: string; points: number; 
 const isHue = (value: unknown): value is StickerHue => (STICKER_HUES as readonly unknown[]).includes(value);
 const isLineMove = (value: unknown): value is LineStickerMove => (LINE_STICKER_MOVES as readonly unknown[]).includes(value);
 
-/** A hand-drawn sticker's fields as stored, or `undefined` when they do not make one. */
+/** A line sticker's fields as stored, or `undefined` when they do not make one. */
 export function readLineDrawing(input: { title?: unknown; strokes?: unknown; hue?: unknown; fills?: unknown; move?: unknown }): LineDrawing | undefined {
   const { strokes } = input;
   if (!Array.isArray(strokes) || strokes.length === 0 || strokes.length > LINE_STICKER_LIMITS.strokes) return undefined;

@@ -627,7 +627,7 @@ export type StickerCell =
 
 /**
  * A sticker: an emoji or icon from the catalog, the placer's face (a vote),
- * or a picture it carries itself: hand-drawn lines (`title` + `strokes`) or
+ * or a picture it carries itself: lines (`title` + `strokes`) or
  * pixels (`title` + `grid`). A sticker with a picture has no `art`.
  */
 export interface StickerElement extends ElementBase, BoxGeometry, StickerDrawingSlots {

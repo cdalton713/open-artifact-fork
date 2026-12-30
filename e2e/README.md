@@ -844,7 +844,17 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - A real daemon from source in a temporary home with one model source and a fake model server. The fake answers in the form the prompt asks for: a plan line (`>`) for each part, then its shapes, each led by its fill's colour letter (`-` a bare line).
 - A word no sticker matches offers to draw it; the drawing streams onto the stage, a typed change redraws it from the last answer, and Use it places it: saved with its three strokes, the fills `RK-` (red, black, none) and the hue `red`, the colour most of its shapes are filled with. Before, the fake still wrote the earlier form (`hue red`, `f` and `p` marks), so a shape was skipped and the hue read `rose`.
+- Stickers are printed in one look, an indigo line with colour a little down and to the right of it: the picker's heart icon sticker is a colour plate under that line (no icon sticker is a plain line icon any more), the placeholder is drawn with the same line, the drawn face is paper, then blue 3.2 units off, then its lines, and a pixel sticker is round beads with an indigo outline instead of square cells.
+- An icon sticker makes its move: the heart in the picker is still until the mouse comes over it, then beats once; picked and clicked onto the board it draws itself in and beats; and when a thirteen-second shared timer ends it beats again.
 - Then the picker's keys and the touch screen: Escape stops a drawing, a held Enter and an input method's Enter neither use nor redraw it, a closed picker keeps its drawing, and on a touch screen a drawing leaves the focus alone.
+
+**Stickers that look at the pointer** (`whiteboard-sticker-gaze.test.mjs`, Chrome only, the built Whiteboard type; the emoji art is answered by the test)
+
+- A smiley's eyes go left and right after the mouse and back to how they are drawn when it leaves the board; one turned upside down looks at the same place. A star has no eyes to move, and art whose eyes are not where they were stays as drawn. The art is asked for once per emoji, and nothing is saved.
+- With reduced motion the eyes stay as drawn and their art is not asked for.
+- A sticker dragged out of the picker looks at the pointer too, and the peel leaves nothing behind on it.
+- Stickers drawn from marks look as well: the two dots of a smile icon and the two dark dots of a drawn face go after the mouse, the eyes of a bead face go one peg left and one peg right, and all go back when the mouse leaves; a heart icon has no eyes to move. Nothing is saved.
+- With `OA_E2E_SHOTS=<folder>` it saves `gaze-left.png`, `gaze-right.png`, `gaze-still.png`, `gaze-placed.png` and `gaze-pictures.png` there.
 
 **Working on a whiteboard's items** (`whiteboard-editing.test.mjs`, Chrome only, each group on a board of its own)
 

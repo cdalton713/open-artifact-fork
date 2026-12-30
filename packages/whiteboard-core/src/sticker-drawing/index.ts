@@ -1,6 +1,6 @@
 /**
- * Drawn stickers: a sticker that carries its own picture, either hand-drawn
- * lines ({@link LineDrawing}) or a grid of pixels ({@link PixelDrawing}).
+ * Drawn stickers: a sticker that carries its own picture, either lines
+ * ({@link LineDrawing}) or a grid of pixels ({@link PixelDrawing}).
  */
 
 import { LINE_STICKER_MOVES, readLineDrawing, type LineDrawing, type LineStickerMove, type StickerHue } from './lines.ts';
