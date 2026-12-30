@@ -702,6 +702,12 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - `sharing.sync` set to `auto`: an edit goes to the site by itself once the folder is quiet, and reaches the other computer when the artifact's page is opened there.
 - A second person with an account of their own (an OIDC sign-in, `lib/fake-issuer.mjs`), a Chrome and a computer: refused a copy while nothing is shared with them, by `open-artifacts pull` and by **Import from link** on their own home page, whose dialog says why; made an editor, the same address in the same dialog gives them one that syncs, and opens it. Different slides, two places of one slide and a comment written on their local page reach the owner's folder, the comment under their name, and the site's versions name them. As a commenter they get what changes and theirs stays; an editor again, it is sent. With no role left, the next `sync` says that the copy ended and changes no file, and its page here says so.
 
+**A local copy of what a daemon run by Electron publishes** (`host-electron-copy.test.mjs`, Chrome and Electron only)
+
+- The real Node host, and a daemon from source run by Electron's Node (`ELECTRON_RUN_AS_NODE=1`, as Desktop runs it): the Electron that `apps/desktop` installs (`cd apps/desktop && npm ci`), or the binary `E2E_ELECTRON` names. The owner links it in Chrome.
+- That Electron makes Buffers shorter than `Number.MAX_SAFE_INTEGER` bytes (2^35 - 1, V8's sandbox), so zlib refuses a larger `maxOutputLength` there.
+- A deck published from it keeps its local copy: the daemon's log does not say "could not keep what was published", `replicas/<id>/` has its `state.json` and, under `base/`, the contents of every file of `project/` by its hash, and `sync` says it is synced. Before, the copy was read with `Number.MAX_SAFE_INTEGER` as its limit and every publish failed to keep it (issue #230).
+
 **Cloud host** (`host.test.mjs`, Chrome only)
 
 - The real host (`packages/host`) on a free port, with its own data folder and an imported whiteboard. The app is on `localhost`, and each artifact is on its own `*.content.localhost` origin.

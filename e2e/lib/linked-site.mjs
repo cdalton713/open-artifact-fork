@@ -150,8 +150,9 @@ export async function startSite({ root, env: more = {} }) {
  * A computer: a daemon from source with its home and workspace in `root`. `cli(args)` runs the command line there as a
  * session of `harness`; `link(site, browser)` links it by the owner's Approve in that browser. `restart()` starts the
  * daemon again, after it was asked to end or, with `{ killed: true }`, was killed in the middle of what it did.
+ * `program` runs the daemon (this Node by default; Electron, with `ELECTRON_RUN_AS_NODE` in `env`, as Desktop runs it).
  */
-export async function startComputer({ root, harness = 'cli', session = 'e2e-agent', env: more = {} }) {
+export async function startComputer({ root, harness = 'cli', session = 'e2e-agent', env: more = {}, program = process.execPath }) {
   const home = path.join(root, 'home');
   const workspace = path.join(root, 'work');
   for (const dir of [home, workspace]) fs.mkdirSync(dir, { recursive: true });
@@ -161,7 +162,7 @@ export async function startComputer({ root, harness = 'cli', session = 'e2e-agen
   let daemon = null;
   const begin = async () => {
     fs.rmSync(path.join(home, 'daemon.json'), { force: true });
-    daemon = startNode([CLI, 'daemon', 'run', '--port', String(port)], env, workspace);
+    daemon = startNode([CLI, 'daemon', 'run', '--port', String(port)], env, workspace, program);
     assert.ok(await until(() => fs.existsSync(path.join(home, 'daemon.json')), 30000), `the daemon did not start:\n${daemon.log}`);
   };
   await begin();

@@ -3,6 +3,7 @@
  * from anyone can try to write outside its folder, pass for something else, or unpack to more than it says.
  */
 import assert from 'node:assert/strict';
+import { constants as bufferConstants } from 'node:buffer';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -237,6 +238,21 @@ describe('checkZip', () => {
       () => entryBytes(stored, { ...entry, packedSize: stored.length }),
       (error: unknown) => error instanceof ZipError && error.code === 'damaged',
     );
+  });
+
+  // zlib refuses a maxOutputLength past the longest Buffer, which is far shorter in Electron's Node (2^35 - 1) than in
+  // Node (2^53 - 1): a local copy of a published artifact, read with Number.MAX_SAFE_INTEGER, failed there (issue #230).
+  it('takes a limit past what a Buffer holds as no limit', async () => {
+    const zip = rawZip([{ name: 'pkg/a.txt', data: 'hello hello hello' }]);
+    const [entry] = zipEntries(zip).entries;
+    assert.ok(entry && entry.method === 8);
+    for (const limit of [Number.MAX_SAFE_INTEGER, bufferConstants.MAX_LENGTH + 1, Infinity]) {
+      assert.equal((await unpackEntry(zip, entry, limit)).toString(), 'hello hello hello', `unpackEntry at ${limit}`);
+      assert.equal(unpackEntrySync(zip, entry, limit).toString(), 'hello hello hello', `unpackEntrySync at ${limit}`);
+      assert.equal(readZip(zip, limit).get('pkg/a.txt')!().toString(), 'hello hello hello', `readZip at ${limit}`);
+    }
+    // A limit under the size still holds.
+    assert.throws(() => unpackEntrySync(zip, entry, 5), RangeError);
   });
 });
 

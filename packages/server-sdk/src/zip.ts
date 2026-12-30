@@ -14,6 +14,7 @@
  * format that is compressed already or deflate would not shrink it.
  */
 
+import { constants as bufferConstants } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import { constants, type Dirent } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -144,8 +145,17 @@ export function entryBytes(bytes: Uint8Array, entry: ZipEntry): { data: Buffer; 
 const inflateRaw = promisify(inflateRawCallback);
 
 /**
+ * What zlib is told for a limit of `maxBytes`: the limit, but never more than the longest Buffer this Node can make,
+ * which zlib refuses as out of range. That is 2^53 - 1 in Node, but 2^35 - 1 in Electron's (the daemon Desktop runs with
+ * ELECTRON_RUN_AS_NODE), so a limit meant as none (`Number.MAX_SAFE_INTEGER`, `Infinity`) means the same in both: no
+ * more than a Buffer holds.
+ */
+const inflateLimit = (maxBytes: number): number => Math.max(1, Math.min(maxBytes, bufferConstants.MAX_LENGTH));
+
+/**
  * An entry's bytes, unpacked: stored data is copied, anything else is inflated, never past `maxBytes`
- * (throws a `RangeError` when stored or inflated data would grow past it).
+ * (throws a `RangeError` when stored or inflated data would grow past it). A `maxBytes` past what a Buffer can hold
+ * stands for no limit.
  */
 export async function unpackEntry(bytes: Uint8Array, entry: ZipEntry, maxBytes: number): Promise<Buffer> {
   const { data } = entryBytes(bytes, entry);
@@ -153,7 +163,7 @@ export async function unpackEntry(bytes: Uint8Array, entry: ZipEntry, maxBytes: 
     if (data.length > maxBytes) throw new RangeError(`Stored entry ${entry.name} is ${data.length} bytes, more than ${maxBytes}.`);
     return Buffer.from(data);
   }
-  return inflateRaw(data, { maxOutputLength: Math.max(1, maxBytes) });
+  return inflateRaw(data, { maxOutputLength: inflateLimit(maxBytes) });
 }
 
 /** {@link unpackEntry}, synchronously. */
@@ -163,7 +173,7 @@ export function unpackEntrySync(bytes: Uint8Array, entry: ZipEntry, maxBytes: nu
     if (data.length > maxBytes) throw new RangeError(`Stored entry ${entry.name} is ${data.length} bytes, more than ${maxBytes}.`);
     return Buffer.from(data);
   }
-  return inflateRawSync(data, { maxOutputLength: Math.max(1, maxBytes) });
+  return inflateRawSync(data, { maxOutputLength: inflateLimit(maxBytes) });
 }
 
 /**

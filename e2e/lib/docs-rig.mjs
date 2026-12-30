@@ -51,9 +51,9 @@ export async function makePictureDoc(root, more = []) {
   done(runCall(store(), { tool: 'update', ref: { object: 'node', id: '' }, payload: { ops: [{ op: 'insert', target: { kind: 'root' }, side: 'end', with: { as: 'blocks', from: { kind: 'inline', content } } }] } }, owner));
 }
 
-/** Starts a program of ours; what it says is in `child.log`, and it goes when this process does. */
-export function startNode(args, env, cwd = repoRoot) {
-  const child = spawn(process.execPath, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+/** Starts a program of ours, run by `program` (this Node by default); what it says is in `child.log`, and it goes when this process does. */
+export function startNode(args, env, cwd = repoRoot, program = process.execPath) {
+  const child = spawn(program, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   child.log = '';
   child.stdout.on('data', chunk => (child.log += chunk));
   child.stderr.on('data', chunk => (child.log += chunk));
