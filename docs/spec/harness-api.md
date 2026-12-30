@@ -132,7 +132,7 @@ no place that lists artifacts; there is no separate value for that.
 | `session.detach` | `session`, `workspace` | `{ ok }` |
 | `session.rename` | `session`, `workspace`, `title` | `{ ok }` |
 | `session.wake` | `session`, `workspace` | `{ ok, reason? }`; feature `session.orca`, [below](#sessions-in-orca) |
-| `tools.list` | — | `{ tools }` (name, description, inputSchema, `actions`, `remoteActions`) |
+| `tools.list` | `{ short? }` | `{ tools }` (name, description, inputSchema, `actions`, `remoteActions`). `short: true`: the same tools and arguments with short texts; the details come with `quickstart`'s `steps` and a refused call's `fix`. A daemon from before it answers the whole texts |
 | `tools.call` | `name`, `arguments`, `caller?` | the tool's result |
 | `agent.wrote` | `paths`, `caller?` or `session`/`workspace` | `{ ok, artifacts? }` |
 | `artifact.open` | `url`, `caller?` or `session`/`workspace` | `{ opened, view_url? }` |

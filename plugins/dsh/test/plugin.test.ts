@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { startFakeDaemon, type FakeDaemon, type FakeDaemonOptions } from '@openartifactsai/harness-kit/testing';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, TOOL_SCHEMAS, WAKE_SOURCE_KIND, type ToolInputSchema, type WakeDeliverParams, type WakeSource } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, shortToolDefinitions, TOOL_DEFINITIONS, TOOL_SCHEMAS, WAKE_SOURCE_KIND, type ToolInputSchema, type WakeDeliverParams, type WakeSource } from '@openartifactsai/protocol';
 import type { DshAgent, DshContext, DshEvents, DshPromptSection, DshQuestionWait, DshRoute, DshSessionController, DshSkillProvider, DshToolDefinition, DshUserMessage, DshWorkspace } from '../src/server/dsh.ts';
 import { HostOpens } from '../src/server/host-open.ts';
 import { dshParameters, setup, ToolError, wakeMessage, type Plugin } from '../src/server/index.ts';
@@ -344,7 +344,7 @@ describe('setup', () => {
   });
 
   it('re-registers a tool the daemon describes differently, when DSH hands back a way to remove it', async () => {
-    const changed = TOOL_DEFINITIONS.map((tool) => (tool.name === 'ArtifactData' ? { ...tool, description: 'Newer words.' } : tool));
+    const changed = shortToolDefinitions(TOOL_DEFINITIONS).map((tool) => (tool.name === 'ArtifactData' ? { ...tool, description: 'Newer words.' } : tool));
     const { tools, registrations } = await started({ removable: true }, { tools: changed });
     await until(() => tools.get('ArtifactData')?.description === 'Newer words.');
     assert.equal(registrations.filter((n) => n === 'ArtifactData').length, 2);
@@ -352,7 +352,7 @@ describe('setup', () => {
   });
 
   it("keeps the first definitions when DSH's register gives no way to remove them", async () => {
-    const changed = TOOL_DEFINITIONS.map((tool) => (tool.name === 'ArtifactData' ? { ...tool, description: 'Newer words.' } : tool));
+    const changed = shortToolDefinitions(TOOL_DEFINITIONS).map((tool) => (tool.name === 'ArtifactData' ? { ...tool, description: 'Newer words.' } : tool));
     const { fake, tools, registrations } = await started({}, { tools: changed });
     await fake.waitFor('tools.list');
     await new Promise((done) => setTimeout(done, 30));

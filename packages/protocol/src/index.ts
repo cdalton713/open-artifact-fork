@@ -27,7 +27,7 @@
  * - `offered-text.ts`: the texts an agent gets, without the built-in types that are not offered.
  * - `prompt.ts`: the agent's system prompt.
  * - `on-demand.ts`: a session that gets the tools and their instructions when it needs them.
- * - `short-tools.ts`: the tools and the start of the instructions in fewer words, for an app that cuts long texts.
+ * - `short-tools.ts`: the tools and the instructions in fewer words, as the agents of apps that connect over MCP get them.
  * - `quickstart.ts`: how quickstart comes to a type: an exact match, else the catalog the model chooses from.
  * - `skill.ts`: the `/open-artifacts` skill as a template (`SKILL.md` is its default rendering).
  * - `settings.ts`: `settings.json`.

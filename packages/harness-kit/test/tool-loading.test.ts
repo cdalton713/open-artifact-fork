@@ -9,7 +9,6 @@ describe('toolLoading', () => {
     assert.equal(toolLoading(undefined, { env }), 'always');
     assert.equal(toolLoading('', { env }), 'always');
     assert.equal(toolLoading(undefined, { env: {} }), DEFAULT_LOADING);
-    assert.equal(toolLoading(undefined, { env: {}, fallback: 'always' }), 'always');
     assert.equal(toolLoading(' Always ', { env: {} }), 'always');
   });
 

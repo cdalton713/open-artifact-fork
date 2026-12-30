@@ -20,8 +20,8 @@
  *   the agent working only while it is.
  * - System prompt: a section on when and how to use the tools, for the agents that have them: an agent whose app holds
  *   them back (a bot, a subagent with a tool filter) gets none, or the part about the tools it does have.
- * - On demand (`loading: on-demand`): sessions start with a short text and one small tool, and get the tools and the
- *   section when they first need them (on-demand.ts).
+ * - On demand, unless `loading` says `always`: sessions start with a short text and one small tool, and get the tools
+ *   and the section when they first need them (on-demand.ts).
  * - Skill: `/open-artifacts <type or template> …` makes an artifact with it (skill.ts), rendered by the daemon
  *   for DSH.
  * - Routes: the Open Artifacts page's (routes.ts), with its update check (updates.ts) and release notes (changelog.ts).
@@ -37,7 +37,7 @@
  * `agent.wrote` (no event carries the paths DSH's own file tools wrote).
  */
 import { adoptLegacyEnv, createHarness, localSkill, pluginOff, renderSkill, toolLoading, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, sessionPrompt, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type ToolLoading, type WakeDeliverParams } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, sessionPrompt, shortInstructions, shortToolDefinitions, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type ToolLoading, type WakeDeliverParams } from '@openartifactsai/protocol';
 import {
   service,
   type DshAgent,
@@ -95,8 +95,8 @@ export interface Config {
    */
   endWithApp?: boolean;
   /**
-   * When a session gets the artifact tools and their instructions: from its start (`always`, the default), or when it
-   * first needs them (`on-demand`), with a short text and one small tool until then. Without it,
+   * When a session gets the artifact tools and their instructions: when it first needs them (`on-demand`, the default),
+   * with a short text and one small tool until then, or from its start (`always`). Without it,
    * `OPEN_ARTIFACTS_LOADING` in the environment DSH is started with counts.
    */
   loading?: ToolLoading;
@@ -381,7 +381,10 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     return out;
   };
 
-  /** The sessions whose tools are held back until they need them (`loading: on-demand`). */
+  const loading = toolLoading(config.loading, { warn: (message) => log('warn', message) });
+  /** The tools have the short texts (`short-tools.ts`), which every session on demand gets, held back or not. */
+  const short = loading === 'on-demand';
+  /** The sessions whose tools are held back until they need them. */
   let onDemand: OnDemand | null = null;
 
   /** The tools registered now, by name: the definition's key and how DSH removes it (when it said). */
@@ -398,7 +401,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     registered.set(tool.name, { key: toolKey(tool), remove: typeof remove === 'function' ? (remove as () => void) : null });
   };
   // The kit's definitions now, so the tools are there before the daemon is.
-  for (const tool of TOOL_DEFINITIONS) register(tool);
+  for (const tool of short ? shortToolDefinitions(TOOL_DEFINITIONS) : TOOL_DEFINITIONS) register(tool);
 
   /**
    * The daemon's definitions, once connected: a tool whose description or parameters changed is registered again, a
@@ -409,7 +412,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
   const syncTools = (h: Harness): Promise<void> =>
     (synced = synced.then(async () => {
       if (!h.connected) return;
-      const tools = await h.tools();
+      const tools = await h.tools({ short });
       const names = new Set<string>(tools.map((t) => t.name));
       for (const tool of tools) {
         const had = registered.get(tool.name);
@@ -443,11 +446,14 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     }
   };
 
-  const loading = toolLoading(config.loading, { fallback: 'always', warn: (message) => log('warn', message) });
-  if (loading === 'on-demand' && typeof ctx.on === 'function') {
+  if (short && typeof ctx.on === 'function') {
     const tools = new OnDemand({
       tools: () => [...registered.keys()],
       has: (agent, name) => toolsOf(agent).includes(name),
+      programs: (agent) => {
+        const { tools } = ctx;
+        return typeof tools.get === 'function' && !!tools.get('run_code', agent) && !tools.get('Artifact', agent);
+      },
       warn: (message) => log('warn', message),
     });
     ctx.on('agent/created', ({ agent }) => void tools.created(agent), { global: true });
@@ -459,11 +465,13 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
 
   const prompt = service<DshSystemPrompt>(ctx, 'systemPrompt');
   if (typeof prompt?.section === 'function') {
-    const short = onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL);
+    const waiting = onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL);
+    const brief = shortInstructions();
     // Resolved for each step: DSH tells a session only what changed, and empty text withdraws the section.
     const text = ({ scope }: DshAssembleContext) => {
-      if (onDemand?.holds(scope)) return short;
+      if (onDemand?.holds(scope)) return waiting;
       const had = toolsOf(scope);
+      if (onDemand?.brief(scope) && TOOL_DEFINITIONS.every((tool) => had.includes(tool.name))) return brief;
       return sessionPrompt(AGENT_PROMPT, (name) => had.includes(name));
     };
     prompt.section({ name: 'open-artifacts', order: 900, text, interpolate: false });

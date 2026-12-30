@@ -30,7 +30,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adoptLegacyEnv, createHarness, installSkill, localSkill, pluginOff, readDaemon, renderSkill, toolLoading, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, needsArtifactTools, sessionPrompt, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type ToolLoading, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, needsArtifactTools, sessionPrompt, shortToolDefinitions, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type ToolLoading, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
 import { onDemand } from './on-demand.ts';
 import type { OmpAgentEndEvent, OmpAi, OmpCompletion, OmpContext, OmpExtensionAPI, OmpTextContent, OmpToolResult } from './omp.ts';
 import { hostRuntime } from './runtime.ts';
@@ -211,8 +211,9 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   let commands: CommandEntry[] = [];
   let registered = '';
   const loading = toolLoading(options.loading, { warn: (message) => log(`open-artifacts: ${message}`) });
+  const short = loading === 'on-demand';
   /** The session's tools until it needs them all; null when it has them from its start, as on an OMP that cannot add tools later. */
-  const later = loading === 'on-demand' && omp.getActiveTools && omp.getAllTools && omp.setActiveTools ? onDemand(omp, { prompt: () => prompt }) : null;
+  const later = short && omp.getActiveTools && omp.getAllTools && omp.setActiveTools ? onDemand(omp, { prompt: () => prompt }) : null;
   const failedTools = (error: unknown): void => log(`open-artifacts tools: ${messageOf(error)}`);
 
   // ---- tools ----
@@ -246,7 +247,7 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
     }
     void later?.registered(definitions.map((d) => d.name)).catch(failedTools);
   };
-  registerTools(TOOL_DEFINITIONS);
+  registerTools(short ? shortToolDefinitions(TOOL_DEFINITIONS) : TOOL_DEFINITIONS);
 
   // ---- wakes ----
 
@@ -293,7 +294,7 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   /** Tools, prompt, skill and commands as the daemon has them now; each step on its own. */
   const refresh = async (h: Harness): Promise<void> => {
     try {
-      registerTools(await h.tools());
+      registerTools(await h.tools({ short }));
     } catch (error) {
       log(`open-artifacts tools: ${messageOf(error)}`);
     }

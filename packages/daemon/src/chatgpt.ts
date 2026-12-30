@@ -23,7 +23,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from 'node:path';
 import { CARD_LISTING, CARD_URI, currentMcpUiUri, type DaemonState } from '@openartifactsai/protocol';
 import { MCP_APP_EXTENSION } from './mcp-app.ts';
-import { MCP_HEADERS } from './mcp.ts';
+import { MCP_HEADERS, loadingHeader } from './mcp.ts';
 import { PREVIEW_SHOW, PREVIEW_TOOL, previewContents } from './mcp-preview.ts';
 import { openArtifactsHome, writeJson } from './paths.ts';
 
@@ -116,6 +116,7 @@ export async function serveChatGpt(options: ChatGptOptions): Promise<Server> {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${state.token}`,
             'X-Open-Artifacts-Harness': 'chatgpt',
+            ...loadingHeader(),
             'X-Open-Artifacts-Workspace': encodeURIComponent(options.workspace),
             ...(card ? { [MCP_HEADERS.ui]: '1', [MCP_HEADERS.preview]: '1' } : {}),
           },

@@ -142,6 +142,7 @@ export async function setup(ctx: OpenCodeContext, options: OpenArtifactsOpenCode
   };
   const hub = Hub.join(location, options);
   const onDemand = toolLoading(options.loading ?? ctx.options?.loading, { warn: (message) => hub.log(`open-artifacts: ${message}`) }) === 'on-demand';
+  if (onDemand) hub.useShortTools();
 
   await registerTools(hub.definitions);
 

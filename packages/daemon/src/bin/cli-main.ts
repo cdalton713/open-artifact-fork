@@ -22,7 +22,7 @@ import { harnessProfile, shippedProfilesDir, systemBrowse } from '../harness.ts'
 import { addUserProfile, listProfiles, removeProfile } from '../harness-profiles.ts';
 import { hookDialectOf } from '../hook-dialects.ts';
 import { extractHookReply } from '../hook-reply.ts';
-import { previewBridgeReply, uiHeaders } from '../mcp.ts';
+import { loadingHeader, previewBridgeReply, uiHeaders } from '../mcp.ts';
 import { relaySamplingStream, samplingOf } from '../models/mcp-sampling.ts';
 import { files, isNoProjectFolder, openArtifactsHome } from '../paths.ts';
 import { pluginOffRefusal, servePluginOff } from '../plugin-off.ts';
@@ -632,6 +632,7 @@ async function mcpBridge(): Promise<void> {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${state.token}`,
     'X-Open-Artifacts-Harness': harness,
+    ...loadingHeader(),
     ...(workspace ? { 'X-Open-Artifacts-Workspace': encodeURIComponent(workspace) } : {}),
     'X-Open-Artifacts-PPID': ppids,
     ...(session ? { 'X-Open-Artifacts-Session': session } : {}),

@@ -765,7 +765,8 @@ export interface AdapterToDaemon {
    * it now (feature `session.orca`): sent whatever the switches say, never to an agent that is not idle.
    */
   'session.wake': { params: SessionParams; result: SessionWakeResult };
-  'tools.list': { params: Record<string, never>; result: { tools: ToolDefinition[] } };
+  /** `short`: with the short texts (`short-tools.ts`), for an adapter that loads on demand. An older daemon answers whole ones. */
+  'tools.list': { params: { short?: boolean }; result: { tools: ToolDefinition[] } };
   'tools.call': { params: { name: ToolName | (string & {}); arguments: Record<string, unknown> } & CallerParams; result: ToolCallResult };
   /** The agent wrote these files (absolute paths) with its own tools. */
   'agent.wrote': { params: { paths: string[] } & CallerParams & SessionParams; result: { ok: true; artifacts?: string[] } };

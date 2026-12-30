@@ -63,7 +63,7 @@ gives you its `view_url` too.
 
 ## When a session gets the tools
 
-The three tools and their instructions are about 28,800 characters, in every request. So a session starts with about
+The three tools and their instructions are about 20,000 characters, in every request. So a session starts with about
 2,400: what Open Artifacts is, when something belongs in an artifact, and one small tool, `open_artifacts`, which the
 model calls to get the rest. `/open-artifacts`, `/skill:open-artifacts`, an `open-artifacts://` address and a comment or
 request from a page bring them without that call, in the same request. Once a session has them it keeps them, also with
@@ -71,9 +71,10 @@ request from a page bring them without that call, in the same request. Once a se
 instructions are in the call's answer: Pi puts its system prompt together once a turn. A model that takes no new tools in
 the middle of a session then reads what it had cached of it again, once.
 
-To give every session the tools from its start, set `OPEN_ARTIFACTS_LOADING=always` in the environment Pi starts in, or
+To give every session the tools from its start, with their whole texts (about 28,800 characters), set
+`OPEN_ARTIFACTS_LOADING=always` in the environment Pi starts in, or
 `loading: 'always'` when your own extension calls `openArtifacts()`
-([all the plugins that do this](../README.md#when-a-session-gets-the-tools)). With `--tools` that names the artifact
+([all the plugins](../README.md#when-a-session-gets-the-tools)). With `--tools` that names the artifact
 tools, or `--exclude-tools open_artifacts`, the run has them from its start too.
 
 ## Pages that ask a model

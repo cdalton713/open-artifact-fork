@@ -5,6 +5,7 @@
       "args": ["${GROK_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs", "mcp", "--harness", "grok"],
       "env": {
         "OPEN_ARTIFACTS_PLUGIN": "${OPEN_ARTIFACTS_PLUGIN:-}",
+        "OPEN_ARTIFACTS_LOADING": "${OPEN_ARTIFACTS_LOADING:-}",
         "OPEN_ARTIFACTS_REMOTE": "${OPEN_ARTIFACTS_REMOTE:-}",
         "OPEN_ARTIFACTS_REMOTE_NAME": "${OPEN_ARTIFACTS_REMOTE_NAME:-}",
         "OPEN_ARTIFACTS_REMOTE_TOKEN": "${OPEN_ARTIFACTS_REMOTE_TOKEN:-}",

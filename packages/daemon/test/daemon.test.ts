@@ -94,10 +94,10 @@ test('MCP: tools/list needs the token and lists the tools', async () => {
  * `properties` written into every object that has none, is over 5,000 bytes, and the arguments themselves when the whole
  * declaration is over 8,000.
  */
-test('MCP: the tools fit what Codex gives its model, with the text of every argument', async () => {
+test('MCP: every app gets the short tools, which fit what Codex gives its model; the whole ones when asked', async () => {
   type Listed = { name: string; description: string; inputSchema: { properties: Record<string, { description?: string }> } };
-  const list = async (harness: string): Promise<Listed[]> => {
-    const response = await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'X-Open-Artifacts-Harness': harness });
+  const list = async (harness: string, headers: Record<string, string> = {}): Promise<Listed[]> => {
+    const response = await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'X-Open-Artifacts-Harness': harness, ...headers });
     return ((await response.json()) as { result: { tools: Listed[] } }).result.tools;
   };
   const bytes = (value: unknown): number => Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value));
@@ -109,27 +109,33 @@ test('MCP: the tools fit what Codex gives its model, with the text of every argu
     assert.ok(bytes(inputSchema) + bytes('"properties":{},') * (JSON.stringify(inputSchema).split('"additionalProperties"').length - 1) <= 5_000, `${name}: the arguments are ${bytes(inputSchema)} bytes, over 5000 Codex drops their texts`);
     assert.ok(bytes({ type: 'function', name, description: said, strict: false, parameters: inputSchema }) <= 8_000, `${name}: over 8000 bytes Codex drops the arguments`);
   }
-  // The same arguments as everyone's, each with a text; other apps get the whole texts.
-  const whole = await list('claude-code');
+  for (const harness of ['claude-code', 'cursor', 'some-other-app']) assert.deepEqual(await list(harness), tools, harness);
+  // `OPEN_ARTIFACTS_LOADING=always`, which the app's bridge passes on. The same arguments; Codex would cut the texts.
+  const always = { 'X-Open-Artifacts-Loading': 'always' };
+  const whole = await list('claude-code', always);
+  assert.deepEqual(await list('codex', always), tools);
+  assert.deepEqual(await list('claude-code', { 'X-Open-Artifacts-Loading': 'on-demand' }), tools);
   for (const [i, tool] of tools.entries()) {
     assert.deepEqual(Object.keys(tool.inputSchema.properties), Object.keys(whole[i]!.inputSchema.properties), tool.name);
-    for (const [field, property] of Object.entries(whole[i]!.inputSchema.properties)) {
-      assert.equal(!!tool.inputSchema.properties[field]!.description, !!property.description, `${tool.name}.${field}`);
-    }
   }
-  assert.deepEqual(whole, await list('some-other-app'));
   assert.ok(bytes(whole[0]!.description) > 3_000);
 });
 
-test('MCP: what Codex keeps of the instructions is whole by itself, and the whole text follows', async () => {
-  const given = async (harness: string, capabilities: Record<string, unknown> = {}): Promise<string> => {
+test('MCP: every app gets the short instructions, whole within what it keeps; the whole ones when asked', async () => {
+  const given = async (harness: string, capabilities: Record<string, unknown> = {}, headers: Record<string, string> = {}): Promise<string> => {
     const params = { protocolVersion: '2025-06-18', capabilities, clientInfo: { name: 'codex-mcp-client', version: '1' } };
-    const response = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params }, { 'X-Open-Artifacts-Harness': harness });
+    const response = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params }, { 'X-Open-Artifacts-Harness': harness, ...headers });
     return ((await response.json()) as { result: { instructions: string } }).result.instructions;
   };
   const apps = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
-  const whole = await given('claude-code');
-  assert.ok(whole.startsWith('<open_artifacts>'));
+  const short = await given('claude-code');
+  assert.match(short, /^<open_artifacts>[\s\S]*<\/open_artifacts>$/);
+  // Claude Code cuts the instructions of a server at 2,048 characters.
+  for (const harness of ['claude-code', 'cursor', 'kimi', 'some-other-app']) {
+    for (const capabilities of [{}, apps]) assert.ok((await given(harness, capabilities)).length <= 2_048, `${harness}: ${(await given(harness, capabilities)).length}`);
+  }
+  const whole = await given('claude-code', {}, { 'X-Open-Artifacts-Loading': 'always' });
+  assert.ok(whole.length > 10_000 && whole.includes('<making_artifacts>'));
   for (const capabilities of [{}, apps]) {
     const text = await given('codex', capabilities);
     // A plugin's instructions reach the model as the first 1,000 bytes of the description of its tools' namespace.
@@ -143,7 +149,7 @@ test('MCP: what Codex keeps of the instructions is whole by itself, and the whol
     }
     assert.match(kept.trimEnd(), /\.$/, 'ends with a sentence');
     // A server written in config.toml is not cut: nothing is missing there.
-    assert.ok(text.slice(kept.length).includes(whole.slice(0, whole.indexOf('<boundaries>'))), 'the whole text follows');
+    assert.ok(text.slice(kept.length).includes(short.slice(0, short.indexOf('</open_artifacts>'))), 'the other text follows');
   }
 });
 

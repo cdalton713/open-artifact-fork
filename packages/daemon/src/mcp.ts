@@ -36,6 +36,8 @@ export const MCP_HEADERS = {
   /** `1`: the client shows MCP Apps (it declared the extension in `initialize`). */
   ui: 'x-open-artifacts-ui',
   preview: 'x-open-artifacts-preview',
+  /** `always`: the whole tools and instructions, which every session then carries. Else the short ones. */
+  loading: 'x-open-artifacts-loading',
   /** `1`: the client decides on each of a card's calls as on the agent's own (`preview-checked`). */
   callsChecked: 'x-open-artifacts-calls-checked',
   legacyCopilotApp: 'x-open-artifacts-copilot-app',
@@ -125,8 +127,8 @@ function resolveCaller(
 
 /** What {@link handleMcp} needs from the tools. */
 export interface McpTools {
-  definitions(workspace?: string | null, harness?: string | null): ToolDefinition[];
-  instructions(workspace?: string | null, harness?: string | null): string;
+  definitions(workspace?: string | null, options?: { harness?: string | null; short?: boolean }): ToolDefinition[];
+  instructions(workspace?: string | null, harness?: string | null, options?: { short?: boolean }): string;
   /** `options.feedback: false`: feedback from pages stays out of the result (the client takes it as events). */
   call(name: string, args: Record<string, unknown>, caller: SessionRef, options?: { feedback?: boolean }): Promise<ToolCallResult>;
 }
@@ -142,6 +144,17 @@ export function uiHeaders(info: unknown, capabilities: unknown): Record<string, 
     // An already running daemon may know only the original Copilot card.
     ...((info as { name?: unknown } | null)?.name === 'github/autopilot' ? { [MCP_HEADERS.legacyCopilotApp]: '1' } : {}),
   };
+}
+
+/** What a bridge sends of `OPEN_ARTIFACTS_LOADING`, from the environment its app was started in. The daemon has another. */
+export function loadingHeader(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const asked = env.OPEN_ARTIFACTS_LOADING?.trim().toLowerCase();
+  return asked === 'always' ? { [MCP_HEADERS.loading]: asked } : {};
+}
+
+/** Whether the client asked for the whole tools and instructions. */
+export function wholeFromRequest(request: IncomingMessage): boolean {
+  return header(request, MCP_HEADERS.loading)?.trim().toLowerCase() === 'always';
 }
 
 /** The view selected by the stdio bridge, including bridges from earlier plugin versions. */
@@ -196,6 +209,8 @@ export async function handleMcp(
     version: string;
     /** The client shows MCP Apps ({@link MCP_HEADERS}`.ui`); `initialize` also reads it from the client's capabilities. */
     ui?: McpAppMode;
+    /** The client asked for the whole texts ({@link MCP_HEADERS}`.loading`): not the short ones (`short-tools.ts`). */
+    whole?: boolean;
     preview?: (request: PreviewRequest, caller: SessionRef) => Promise<ToolCallResult>;
     /** The daemon's origin, which the MCP App's view frames. */
     origin?: string;
@@ -210,6 +225,7 @@ export async function handleMcp(
   const mode = message?.method === 'initialize'
     ? clientAppMode(message.params?.clientInfo, message.params?.capabilities)
     : events ? clientAppMode(metaOf(message)?.[MCP_META.clientInfo], clientCapabilitiesOf(message)) : context.ui;
+  const short = !context.whole;
   const cards = !!origin && !!mode;
   const checked = mode === 'preview-checked';
   const preview = cards && (checked || mode === 'preview');
@@ -217,11 +233,11 @@ export async function handleMcp(
     version,
     apps: () => cards,
     instructions: (apps) => {
-      const instructions = tools.instructions(caller.workspace, caller.harness);
+      const instructions = tools.instructions(caller.workspace, caller.harness, { short });
       return apps ? `${instructions}\n\n${preview ? PREVIEW_NOTE : MCP_APP_NOTE}`.trim() : instructions;
     },
     tools: (apps) => {
-      const definitions = tools.definitions(caller.workspace, caller.harness);
+      const definitions = tools.definitions(caller.workspace, { harness: caller.harness, short });
       if (!apps) return definitions;
       // The live view shows a preview too, when its host keeps the page out.
       return [...definitions, preview ? PREVIEW_SHOW : SHOW_TOOL, PREVIEW_TOOL];

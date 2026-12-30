@@ -16,6 +16,7 @@ import {
   AGENT_PROMPT,
   SKILL_GENERATED_BY,
   TOOL_DEFINITIONS,
+  shortToolDefinitions,
   skillFileKey,
   toolCallContent,
   type SessionModelChoice,
@@ -232,6 +233,8 @@ export class Hub {
   readonly locations = new Set<HubLocation>();
   /** The tool definitions: the daemon's once connected, the kit's before. */
   definitions: ToolDefinition[] = TOOL_DEFINITIONS.map((tool) => ({ ...tool }));
+  /** The tools have the short texts: a plugin that loads on demand asked for them. */
+  private short = false;
   /** The always-on prompt, with its `<open_artifacts>` tags: the daemon's once connected, the kit's before. */
   prompt: string = AGENT_PROMPT;
   /** The skill as OpenCode gets it. */
@@ -283,6 +286,14 @@ export class Hub {
     this.skill = { id: COMMAND, name: kit.name, description: kit.description, path: join(this.skillsDir, COMMAND, 'SKILL.md'), content: kit.body };
     this.skillReady = this.loadSkill();
     this.opens = new PageOpens(options.openWaitMs ?? openWaitFromEnv());
+  }
+
+  /** The tools with the short texts, from here on. Before a location registers them. */
+  useShortTools(): void {
+    if (this.short) return;
+    this.short = true;
+    this.definitions = shortToolDefinitions(this.definitions);
+    this.registeredTools = toolsKey(this.definitions);
   }
 
   /** Whether the last instance left (or the hub was closed). */
@@ -405,7 +416,7 @@ export class Hub {
   /** Tools, prompt and skill as the daemon has them now; each step on its own. */
   private async refresh(h: Harness): Promise<void> {
     try {
-      const definitions = await h.tools();
+      const definitions = await h.tools({ short: this.short });
       const key = toolsKey(definitions);
       if (key !== this.registeredTools) {
         this.registeredTools = key;

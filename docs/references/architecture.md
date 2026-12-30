@@ -656,8 +656,8 @@ when its controller is released, another replaces it or the page reloads.
     `AGENT_PROMPT_VERSION` changes with the text. The adapters that put it in a system prompt themselves (DSH, Pi, OMP,
     OpenCode) pass it through `sessionPrompt` with the tools the session has, for each turn: nothing for a session with
     none of them, and no word of a tool it lacks. Where an app does not say which tools a session has, the text is whole.
-    With `toolLoading` (the kit's `tool-loading.ts`: the plugin's setting, `OPEN_ARTIFACTS_LOADING`, `on-demand`; DSH falls
-    back to `always`) at `on-demand` they hold the tools back and give `onDemandPrompt` and one small tool, `ENTRY_TOOL`,
+    With `toolLoading` (the kit's `tool-loading.ts`: the plugin's setting, `OPEN_ARTIFACTS_LOADING`,
+    `on-demand`) at `on-demand` they register the tools with the short texts (`tools.list` with `short`), hold them back and give `onDemandPrompt` and one small tool, `ENTRY_TOOL`,
     instead. The rules and the words that need the tools are in `packages/protocol/src/on-demand.ts`, each app's means in
     its plugin's `on-demand.ts`. Pi: registered with `defaultActive: false`, given with `setActiveTools`; Pi records a
     session's active tools and restores them. OMP: `defaultInactive`, and as OMP restores nothing, `session_start` and
@@ -667,22 +667,31 @@ when its controller is released, another replaces it or the page reloads.
     the conversation in it and the sessions the hub gave them to. DSH holds the tools back from an agent
     (`tools.restrict` on its own scope) and decides on `agent/inbox/claimed`, the last event before DSH reads the
     step's tools and system prompt, so a message that needs the tools has them in its own request. A session whose last
-    request had the tools (`requestHeader`) or the instructions keeps them. The install preview carries the template's line as
+    request had the tools (`requestHeader`) or the instructions keeps them. In DSH's `ptc` preset (the agent has `run_code`
+    and not `Artifact` itself) it holds nothing back: DSH writes all tools into one text there and sends it again when one
+    comes. Such an agent has the tools and `shortInstructions` from its start (`OnDemand.brief`). The install preview carries the template's line as
     `promptLine`, and an update that changes it `changes.promptLine` (`previewPromptLine`).
   - `ArtifactData`: `get`, `list`, `query`, `set`, `update`, `delete`, `str_replace`, `batch`.
   - `ArtifactComments`: `read`, `reply`, `resolve`, `reopen`, `wait`. The daemon and remote MCP resolve a thread ID against the full list before checking its delivery state or previous reply. Writes use the resulting full ID. `reply`, `resolve` and `reopen` write only in a thread that was sent to the agent (it has `agent`) or, with `asked_in: "chat"`, in one the person asked about in the conversation; else they answer `NOT_SENT_NOTE`. The rule is `mayAnswerThread` in `packages/protocol/src/comment-threads.ts`, for both. Nothing can check `asked_in`: it keeps an agent out of threads between people unless it was asked, and is not a permission.
-  - Codex gets the three tools with short texts. For a plugin's tool it gives its model the first 1,000 bytes of the
-    description, a sentence with the plugin's name included, drops the text of every argument when the schema is over
-    5,000 bytes, and drops the arguments too when the whole declaration is over 8,000 (Codex 0.147 to 0.181).
-    The 5,000 holds for every MCP server, one written in `config.toml` included.
-    `Tools.definitions` hands a harness of `SHORT_TOOL_TEXTS` the texts of `packages/protocol/src/short-tools.ts`; names,
-    arguments and `enum`s are the same for every app. An argument added to `Artifact` needs a short text there, or
-    `short-tools.test.ts` fails; `daemon.test.ts` checks what `/mcp` answers `--harness codex` against the three limits.
+  - Every app gets the three tools and the instructions with short texts over MCP (`packages/protocol/src/short-tools.ts`:
+    `shortToolDefinitions`, `shortInstructions`), a third of the whole ones, so the list never changes in a session. What
+    they leave out is in what a call answers: `quickstart`'s `steps`, the create result, the wake message, `fix`, the
+    skill. Before cutting a sentence there, check that one of these says it; a rule the agent needs before its first call
+    belongs in the short text. Names, arguments and `enum`s are those of the whole definitions. An argument added to
+    `Artifact` needs a short text, or `short-tools.test.ts` fails. `OPEN_ARTIFACTS_LOADING=always` gives the whole texts:
+    the daemon is shared between apps, so the bridges send it as `X-Open-Artifacts-Loading` (`loadingHeader`,
+    `wholeFromRequest` in `mcp.ts`). The MCP server of a site (`packages/host`) has the whole ones.
+  - The limits are Codex's. For a plugin's tool it gives its model the first 1,000 bytes of the description, a sentence
+    with the plugin's name included, drops the text of every argument when the schema is over 5,000 bytes, and drops the
+    arguments too when the whole declaration is over 8,000 (Codex 0.147 to 0.181). The 5,000 holds for every MCP server,
+    one written in `config.toml` included. So a harness of `CUTS_TEXTS` (`packages/daemon/src/tools.ts`) has the short
+    ones with `always` too; `daemon.test.ts` checks what `/mcp` answers `--harness codex` against the three limits.
+    Claude Code cuts the instructions of any server at 2,048 characters, which `shortInstructions` stays under.
   - Codex also cuts a plugin's MCP `instructions` at 1,000 bytes (they become the description of the tools' namespace);
     those of a server written in `config.toml` stay whole. The daemon cannot tell the two apart, so
-    `Tools.instructions` puts `shortInstructions` (at most 950 bytes: the main rules, `agentAccess`, the ids of the
-    installed types) first, fills it with spaces up to the cut, and lets the whole prompt follow
-    (`instructionsShortFirst`). A rule the agent needs before its first call belongs in the short text too.
+    `Tools.instructions` puts `firstInstructions` (at most 950 bytes: the main rules, `agentAccess`, the ids of the
+    installed types) first, fills it with spaces up to the cut, and lets the other text follow
+    (`instructionsShortFirst`).
   - Only MCP clients declaring the `io.modelcontextprotocol/ui` extension get `ShowArtifact`.
     If the extension lists `mimeTypes` it must include `text/html;profile=mcp-app`. In `packages/daemon/src/mcp-app.ts`,
     `clientAppMode` selects a read-only preview for `clientInfo.name` equal to `codex-mcp-client` (Codex Desktop),

@@ -33,6 +33,7 @@ import {
   actionKindOf,
   agentPrompt,
   instructionsShortFirst,
+  shortInstructions,
   shortToolDefinitions,
   toolDefinitions,
   sharingOf,
@@ -868,8 +869,8 @@ export function inFolder(root: string, folder: string): boolean {
   return full === top || full.startsWith(top.endsWith(sep) ? top : top + sep);
 }
 
-/** The harnesses whose app cuts long tool texts and instructions before its model sees them (`short-tools.ts` says how). */
-const SHORT_TOOL_TEXTS: ReadonlySet<string> = new Set(['codex']);
+/** The harnesses whose app cuts even {@link shortInstructions} and drops what whole tools say (`short-tools.ts` says how). */
+const CUTS_TEXTS: ReadonlySet<string> = new Set(['codex']);
 
 /** The tools. */
 export class Tools {
@@ -882,9 +883,9 @@ export class Tools {
   /**
    * The tool definitions (MCP `tools/list`, `tools.list`). Each lists the actions that leave this computer for a
    * remote type (`remoteActions`). `openWorldHint` also covers permission to publish or share on the network.
-   * Given the harness, with short texts for one that cuts long ones ({@link SHORT_TOOL_TEXTS}).
+   * `short`: with the texts of `short-tools.ts`, as every app gets them over MCP unless it asked for whole ones.
    */
-  definitions(workspace?: string | null, harness?: string | null): ToolDefinition[] {
+  definitions(workspace?: string | null, options: { harness?: string | null; short?: boolean } = {}): ToolDefinition[] {
     let any = false;
     let actions = false;
     let builtins: string[] | undefined;
@@ -910,15 +911,15 @@ export class Tools {
     const networkSharing = !!this.o.networkSharing && agentMay('share-start', null, settings);
     const send = !!this.o.send?.hasTargets((target) => agentMaySend(target, settings));
     const definitions = toolDefinitions({ any: any || canPublish, actions, media, send, networkSharing }, builtins);
-    return harness && SHORT_TOOL_TEXTS.has(harness) ? shortToolDefinitions(definitions, builtins) : definitions;
+    return options.short || CUTS_TEXTS.has(options.harness ?? '') ? shortToolDefinitions(definitions, builtins) : definitions;
   }
 
   /**
    * The always-on prompt (MCP instructions, `/api/open-artifacts.tools`): {@link agentPrompt} with this workspace's types.
-   * Given the harness, its tool names, no offers when its `policy.offer` is `asked`, and a short text first for one that
-   * cuts long ones ({@link SHORT_TOOL_TEXTS}).
+   * Given the harness, its tool names, no offers when its `policy.offer` is `asked`, and the shortest text first for one
+   * that cuts long ones ({@link CUTS_TEXTS}). `short`: {@link shortInstructions}, which go with the short tools.
    */
-  instructions(workspace?: string | null, harness?: string | null): string {
+  instructions(workspace?: string | null, harness?: string | null, options: { short?: boolean } = {}): string {
     const { agentAccess, offers: saved } = this.o.settings();
     const offers = new Set(saved ?? []);
     // Templates are listed apart, the ones used last first: when each was last used comes from the artifact records.
@@ -927,10 +928,11 @@ export class Tools {
     const builtins = builtinsOf(listed);
     if (!harness) return agentPrompt({ types, agentAccess, builtins });
     const profile = harnessProfile(harness);
-    const base = agentPrompt({ types, agentAccess, toolNames: profile.toolNames, offer: profile.policy?.offer !== 'asked', builtins, cards: showsCards(harness) });
+    const about = { types, agentAccess, toolNames: profile.toolNames, offer: profile.policy?.offer !== 'asked', builtins, cards: showsCards(harness) };
+    const base = options.short ? shortInstructions(about) : agentPrompt(about);
     const rules = String(profile.rules ?? '').trim();
     const text = rules ? `The rules of ${profile.title || harness}, the app you work in. They win over everything else here:\n\n${rules}\n\n${base}` : base;
-    return SHORT_TOOL_TEXTS.has(harness) ? instructionsShortFirst(text, { types, agentAccess }) : text;
+    return CUTS_TEXTS.has(harness) ? instructionsShortFirst(text, about) : text;
   }
 
   /** The installed types and the ones the person lets agents offer: what `skill.get` and `commands.list` list. */

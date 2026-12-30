@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
-import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, TOOL_DEFINITIONS, type ToolDefinition } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, shortToolDefinitions, TOOL_DEFINITIONS, type ToolDefinition } from '@openartifactsai/protocol';
 import { openArtifacts, PROMPT_SECTION, promptSection, type OpenArtifactsPiOptions } from '../src/extension.ts';
 import type { PiCommand, PiContext, PiExtensionAPI, PiSessionEntry, PiTool } from '../src/pi.ts';
 
@@ -85,6 +85,7 @@ function piSession({ only, exclude = [], resumed }: SessionOptions = {}) {
     sent,
     emit,
     request,
+    described: () => OURS.map((name) => tools.get(name)?.description),
     setActive: (names: string[]) => (active = [...names]),
     setIdle: (value: boolean) => (idle = value),
     /** Pi loads the extension and starts the session. */
@@ -224,6 +225,20 @@ describe('pi: the tools on demand', () => {
     const planning = await piSession().start();
     planning.setActive(['read']);
     assert.deepEqual(await planning.say('/skill:open-artifacts slides'), { tools: ['read'], section: undefined });
+  });
+
+  it('registers the tools with the short texts, and the whole ones with loading: always', async () => {
+    const texts = (from: { described: () => Array<string | undefined> }) => from.described();
+    const daemon = await startFakeDaemon();
+    cleanup.push(() => daemon.close());
+    const waiting = piSession();
+    await waiting.start({ home: daemon.home });
+    assert.deepEqual((await daemon.waitFor('tools.list')).params, { short: true });
+    await daemon.waitFor('skill.get');
+    assert.deepEqual(texts(waiting), shortToolDefinitions(TOOL_DEFINITIONS).map((tool) => tool.description));
+    const always = piSession();
+    await always.start({ loading: 'always' });
+    assert.deepEqual(texts(always), TOOL_DEFINITIONS.map((tool) => tool.description));
   });
 
   it('keeps the tools, with one more, when the daemon describes them differently', async () => {

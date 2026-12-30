@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AGENT_PROMPT, ENTRY_TOOL, ENTRY_TOOL_DEFINITION, entryToolAnswer, needsArtifactTools, onDemandPrompt } from '../src/index.ts';
+import { AGENT_PROMPT, agentPrompt, ENTRY_TOOL, ENTRY_TOOL_DEFINITION, entryToolAnswer, needsArtifactTools, onDemandPrompt, type TypeSummary } from '../src/index.ts';
 
 describe('the tools on demand', () => {
   it('knows the words that cannot be answered without the tools', () => {
@@ -24,5 +24,17 @@ describe('the tools on demand', () => {
     const short = onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL);
     assert.ok(short.includes(ENTRY_TOOL));
     assert.ok(short.length + JSON.stringify(ENTRY_TOOL_DEFINITION).length < AGENT_PROMPT.length / 2);
+  });
+
+  it('names the templates the person installed, which the model cannot know of otherwise', () => {
+    const types: TypeSummary[] = [
+      { id: 'slides', title: 'Slides', source: 'builtin' },
+      { id: 'translate', title: 'Translate', source: 'installed', base: ['docs'] },
+      { id: 'weekly', entry: 'weekly@team', title: 'Weekly: report', source: 'installed', base: ['page'] },
+    ];
+    const short = onDemandPrompt(agentPrompt({ types }), ENTRY_TOOL);
+    const line = short.split('\n').find((text) => text.startsWith('Templates the person installed'));
+    assert.deepEqual(line?.match(/: ([^:]*)\.$/)?.[1]?.split(', ').sort(), ['translate', 'weekly']);
+    assert.doesNotMatch(onDemandPrompt(agentPrompt({ types: types.slice(0, 1) }), ENTRY_TOOL), /Templates the person installed/);
   });
 });

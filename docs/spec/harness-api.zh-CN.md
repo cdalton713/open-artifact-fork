@@ -110,7 +110,7 @@
 | `session.detach` | `session`、`workspace` | `{ ok }` |
 | `session.rename` | `session`、`workspace`、`title` | `{ ok }` |
 | `session.wake` | `session`、`workspace` | `{ ok, reason? }`；功能名 `session.orca`，[见下文](#orca-里的会话) |
-| `tools.list` | — | `{ tools }`（name、description、inputSchema、`actions`、`remoteActions`） |
+| `tools.list` | `{ short? }` | `{ tools }`（name、description、inputSchema、`actions`、`remoteActions`）。`short: true`：工具和参数不变，说明用短的；细节随 `quickstart` 的 `steps` 和被拒调用的 `fix` 给出。没有这个参数的旧 daemon 返回完整说明 |
 | `tools.call` | `name`、`arguments`、`caller?` | 工具的结果 |
 | `agent.wrote` | `paths`、`caller?` 或 `session`/`workspace` | `{ ok, artifacts? }` |
 | `artifact.open` | `url`、`caller?` 或 `session`/`workspace` | `{ opened, view_url? }` |

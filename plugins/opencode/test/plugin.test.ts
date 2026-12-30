@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { localSkill } from '@openartifactsai/harness-kit';
 import { startFakeDaemon, type FakeDaemon } from '@openartifactsai/harness-kit/testing';
-import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult, type ToolDefinition } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, shortToolDefinitions, TOOL_DEFINITIONS, type HelloParams, type ToolCallResult, type ToolDefinition } from '@openartifactsai/protocol';
 import { findNode, NO_NODE_MESSAGE } from '../src/node.ts';
 import { HUB_KEY, openArtifacts, patchPaths, PROFILE, setup, SKILL, SYNTHETIC_LABEL, writtenPaths, type OpenArtifactsOpenCodeOptions } from '../src/plugin.ts';
 import { hostRuntime } from '../src/runtime.ts';
@@ -326,13 +326,13 @@ describe('opencode-open-artifacts', () => {
     }
   });
 
-  it('registers the three tools for the model directly, with the daemon’s schemas, and the command, before any daemon', async () => {
+  it('registers the three tools for the model directly, with the short texts, and the command, before any daemon', async () => {
     const oc = fakeOpenCode();
     const home = tempDir('oa-oc-home-');
     const a = await load(oc, tempDir('oa-oc-loc-'), { home, runtime: null, key: Symbol('test hub') });
     const tools = a.tools();
     assert.deepEqual([...tools.keys()], [...TOOL_DEFINITIONS.map((d) => d.name), ENTRY_TOOL]);
-    for (const definition of TOOL_DEFINITIONS) {
+    for (const definition of shortToolDefinitions(TOOL_DEFINITIONS)) {
       const tool = tools.get(definition.name)!;
       assert.deepEqual(tool.input, definition.inputSchema);
       assert.equal(tool.description, definition.description);
@@ -894,6 +894,7 @@ describe('opencode: the tools on demand', () => {
   it('has the tools from the start with loading: always, by the plugin option or OPEN_ARTIFACTS_LOADING', async () => {
     const always = await one({ options: { loading: 'always' } });
     assert.deepEqual([...always.tools().keys()], OURS);
+    assert.equal(always.tools().get('Artifact')!.description, TOOL_DEFINITIONS[0]!.description);
     assert.deepEqual(await always.request(SESSION, [says('Hello')]), WHOLE);
     process.env.OPEN_ARTIFACTS_LOADING = 'always';
     try {

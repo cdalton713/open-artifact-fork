@@ -736,8 +736,8 @@ told it may write the Open Artifacts folder. The whole of it, with what was meas
   the computer's runtime with the same arguments (for the hooks too; a hook never downloads one), and the server is
   started with `--no-workspace` (below).
   The `--harness` it names wins over the session variables of other agent apps (`CLAUDECODE`, `CODEX_THREAD_ID`), which
-  an app started from inside another agent's session inherits. With `--harness codex` the tools come with shorter texts,
-  which Codex shows its agent whole; the actions and arguments are the same. The instructions begin with a short text
+  an app started from inside another agent's session inherits. The tools and the instructions come with short texts
+  ([below](#when-a-session-gets-the-tools)). With `--harness codex` the instructions begin with a still shorter text
   that is whole where Codex cuts them.
 - With MCP Apps, [Claude Desktop](claude-code/README.md#claude-desktop) (chat and Claude Code sessions), [Codex Desktop](codex/README.md#the-card-in-the-conversation)
   and the [GitHub Copilot desktop app](copilot/README.md#github-copilot-desktop-app) share a read-only preview card.
@@ -829,33 +829,50 @@ A new plugin with code of its own checks `pluginOff()` before it registers anyth
 
 ### When a session gets the tools
 
-The three tools and the always-on prompt are about 28,000 characters in every request of a session, whether it makes an
-artifact or not. A plugin that gives the model the tools itself can wait: the session starts with about 2,400, a short
-text (`onDemandPrompt`) and one small tool, `open_artifacts`, and gets the three tools with their instructions when it
-first needs them.
+What Open Artifacts says about itself is in every request of a session, whether it makes an artifact or not. Said in
+full, the three tools and their instructions are about 34,000 characters. So every plugin loads on demand, in two ways.
 
-| Plugin | Default | Its own setting |
-| --- | --- | --- |
-| `pi/`, `omp/` | `on-demand` | `openArtifacts({ loading })` in an extension of your own |
-| `opencode/` | `on-demand` | the plugin option `loading` |
-| `dsh/` | `always` | `loading` in the plugin's configuration |
+**Short texts, in every plugin.** The three tools are there from the start, with the same names, actions and arguments,
+and with about 11,500 characters of text (`packages/protocol/src/short-tools.ts`). The details come when there is
+something to do with them:
 
-`OPEN_ARTIFACTS_LOADING` (`always` or `on-demand`) in the environment the app is started with sets it for all of them,
-where the plugin's own setting does not. `toolLoading` in the kit reads both. The rules they share are in
+| What the agent needs to know | Where it comes from |
+| --- | --- |
+| How to make an artifact of a type | the `steps` that `quickstart` answers, and the type's instructions in the create result |
+| How to answer a comment or a request | the message it arrives in |
+| What a refused call should have been | the `fix` in its answer |
+| Everything else | the `open-artifacts` skill |
+
+The list of tools never changes in a session, so the app has to support nothing for this. Many apps read an MCP server's
+list once: a server that added its tools later would leave their model without them.
+
+**One small tool first, where the app can add tools later.** `pi/`, `omp/`, `opencode/` and `dsh/` give the model the
+tools themselves. Their sessions start with about 2,400 characters, a text (`onDemandPrompt`) and the tool
+`open_artifacts`, and get the three tools with their instructions when they first need them. The rules they share are in
 `packages/protocol/src/on-demand.ts`:
 
 - `/open-artifacts`, an `open-artifacts://` address, and a comment or a request from a page have the tools in their own
   request. The model asks for them with `open_artifacts`.
 - Once a session has them it keeps them, also when it is resumed or forked.
-- A session that may not use the artifact tools gets neither the short text nor `open_artifacts`.
+- A session that may not use the artifact tools gets neither the text nor `open_artifacts`.
 
 It costs one more request when the model asks by itself. When the tools come after a session's first message, a model that
-takes no new tools in the middle of a session reads what it had cached of it again, once. How often a model makes the
-call when it should, next to having the tools all along, has not been measured.
+takes no new tools in the middle of a session reads what it had cached of it again, once. In DeepSeek Harness' `ptc`
+preset that would be the declarations of all of the app's tools, so such a session has ours from its start, with the
+short texts ([DSH](dsh/README.md#when-a-session-gets-the-tools)).
 
-The other plugins give the tools over MCP, or a skill alone, and the app decides what of them the model reads. An MCP
-server can say that its list of tools changed, but several of these apps do not read the list again in a running
-session, which would leave the model with the small tool alone. So `open-artifacts mcp` always lists all of its tools.
+To have the whole texts from a session's start, set `OPEN_ARTIFACTS_LOADING=always` in the environment the app is started
+with. A plugin's own setting comes before it:
+
+| Plugin | Its own setting |
+| --- | --- |
+| `pi/`, `omp/` | `openArtifacts({ loading })` in an extension of your own |
+| `opencode/` | the plugin option `loading` |
+| `dsh/` | `loading` in the plugin's configuration |
+
+`toolLoading` in the kit reads both. `open-artifacts mcp` passes the variable on to the daemon, where the app passes it on
+to its MCP servers (`cursor/mcp.json` and `grok/.mcp.json` name it; Codex passes on nothing of the kind). Codex gets the short texts with `always` too: it cuts longer ones. A [site](../docs/connecting-agents.md)'s
+own MCP server gives the whole texts: its `quickstart` answers no steps, and no skill comes with it.
 
 ## What was checked
 

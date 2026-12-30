@@ -65,7 +65,7 @@ gives you its `view_url` too.
 
 ## When a session gets the tools
 
-The three tools and their instructions are about 28,800 characters, in every request. So a session starts with about
+The three tools and their instructions are about 20,000 characters, in every request. So a session starts with about
 2,400: what Open Artifacts is, when something belongs in an artifact, and one small tool, `open_artifacts`, which the
 model calls to get the rest. `/open-artifacts`, an `open-artifacts://` address and a comment or request from a page bring
 them without that call, in the same request. Once a session has them it keeps them, also with `/resume` and `/fork`; the
@@ -73,9 +73,10 @@ extension notes it in the session with an `open-artifacts.tools` entry the model
 again. When the model makes the call itself, that is one more request, and the instructions are in the call's answer. A model that
 takes no new tools in the middle of a session then reads what it had cached of it again, once.
 
-To give every session the tools from its start, set `OPEN_ARTIFACTS_LOADING=always` in the environment OMP starts in, or
+To give every session the tools from its start, with their whole texts (about 28,800 characters), set
+`OPEN_ARTIFACTS_LOADING=always` in the environment OMP starts in, or
 `loading: 'always'` when your own extension calls `openArtifacts()`
-([all the plugins that do this](../README.md#when-a-session-gets-the-tools)). A tool list that names the artifact tools
+([all the plugins](../README.md#when-a-session-gets-the-tools)). A tool list that names the artifact tools
 (`--tools`, an agent's own) gives them from the start too, as does an OMP whose extensions cannot add tools later.
 
 ## Pages that ask a model

@@ -1,5 +1,5 @@
 /**
- * `loading: on-demand`: a session starts with a short text and one small tool, and gets the artifact tools with their
+ * Loading on demand: a session starts with a short text and one small tool, and gets the artifact tools with their
  * instructions when it first needs them, so a session that makes no artifact does not carry them.
  *
  * DSH takes an agent's messages out of its inbox (`agent/inbox/claimed`) right before it reads the agent's tools and
@@ -11,6 +11,10 @@
  *   tool is left as it is, with nothing to offer it.
  * - Any later message that needs them gives them back: a comment or a request from a page, `/open-artifacts`, or the
  *   address of an artifact or a type. So does the agent itself, with {@link ENTRY_TOOL}.
+ *
+ * Where the model calls tools from programs (the `ptc` preset), nothing is held back: DSH writes every tool of the app
+ * into one text there, and sends all of it again when one comes. That is about 50,000 characters of the app's own tools,
+ * so such an agent has our tools from its start, with short texts and short instructions ({@link OnDemand.brief}).
  *
  * Given back, they stay: taking them away again would change the request's start, which the model has cached, and leave
  * it with a history of tools it does not have. A session that is resumed or forked keeps them for the same reason.
@@ -24,6 +28,8 @@ export interface OnDemandHost {
   tools(): readonly string[];
   /** Whether the agent can use the tool now (true where this DSH does not say). */
   has(agent: object, tool: string): boolean;
+  /** Whether the agent's model calls the tools from programs, not one by one. */
+  programs(agent: object): boolean;
   warn(message: string): void;
 }
 
@@ -49,6 +55,8 @@ export class OnDemand {
   private readonly fresh = new WeakSet<object>();
   /** The agents whose tools are held back, with what gives them back. */
   private readonly held = new Map<object, { tools: DshTools; restrictions: Array<() => void> }>();
+  /** The agents that have the tools from their start, with short instructions. */
+  private readonly briefed = new WeakSet<object>();
   /** What removes the entry tool from the agents that got it. */
   private readonly entries = new Map<object, () => void>();
 
@@ -73,6 +81,11 @@ export class OnDemand {
       if (!this.host.has(agent, 'Artifact')) return;
       const before = carried(agent.session);
       const had = before.instructions || this.host.tools().some((name) => before.tools.includes(name));
+      if (this.host.programs(agent)) {
+        // One that had the whole instructions keeps them: another text would be sent on top of them.
+        if (!before.instructions) this.briefed.add(agent);
+        return;
+      }
       const holds = !had && !needs;
       if (holds) this.hold(agent);
       // Also where its last request had it: the request's start, which the model has cached, stays as it was.
@@ -94,6 +107,11 @@ export class OnDemand {
   /** Whether the agent's tools are held back now. */
   holds(agent: object | undefined): boolean {
     return agent !== undefined && this.held.has(agent);
+  }
+
+  /** Whether the agent has the tools from its start, with short instructions. */
+  brief(agent: object | undefined): boolean {
+    return agent !== undefined && this.briefed.has(agent);
   }
 
   /** Gives the agent its tools, for good. */

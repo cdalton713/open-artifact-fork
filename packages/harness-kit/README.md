@@ -88,7 +88,7 @@ is for the owner's browser. The kit keeps its local connection.
 | `ready()` | connects now (starting the daemon unless `autoStart: false`) |
 | `connected`, `features`, `client` | the state, the daemon's features, the raw `HarnessClient` |
 | `attach`, `status`, `detach`, `rename` | sessions |
-| `tools()`, `call(name, args, caller)` | the tools; without a daemon, the bundled definitions, naming the built-in types of `host.types.builtins` alone |
+| `tools({ short })`, `call(name, args, caller)` | the tools; without a daemon, the bundled definitions, naming the built-in types of `host.types.builtins` alone. `short: true`: with short texts, about half as long, whose details come with a call's answer; an older daemon gives the whole ones |
 | `wrote(paths, caller)` | files the agent wrote with its own tools |
 | `open(url, caller)` | shows an artifact (through your `open` when you show pages) |
 | `view(url)` | the addresses to show one of this daemon's artifacts that the person opened in your app, with no session; shows nothing by itself (feature `view.open`; a remote page goes through `allowRemote`, `not_granted` when refused) |
@@ -110,9 +110,9 @@ is for the owner's browser. The kit keeps its local connection.
 Open Artifacts plugin out of the session ([guide](../../docs/integrating/host-app.md#when-you-run-another-agent-app));
 `pluginOff(env)` reads it.
 
-`toolLoading(setting)` says when a plugin that gives the model the tools itself does so: `always`, from a session's start,
-or `on-demand`, when it first needs them. It takes the plugin's own setting, then `LOADING_VARIABLE`
-(`OPEN_ARTIFACTS_LOADING`), then `DEFAULT_LOADING`
+`toolLoading(setting)` says when a plugin that gives the model the tools itself does so: `on-demand`, when a session first
+needs them, or `always`, from its start. It takes the plugin's own setting, then `LOADING_VARIABLE`
+(`OPEN_ARTIFACTS_LOADING`), then `DEFAULT_LOADING` (`on-demand`)
 ([the plugins that use it](../../plugins/README.md#when-a-session-gets-the-tools)).
 
 ### Answering pages' model calls

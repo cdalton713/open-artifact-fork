@@ -15,8 +15,6 @@ export const LOADING_VARIABLE = 'OPEN_ARTIFACTS_LOADING';
 export const DEFAULT_LOADING: ToolLoading = 'on-demand';
 
 export interface ToolLoadingOptions {
-  /** This plugin's own default (default {@link DEFAULT_LOADING}). */
-  fallback?: ToolLoading;
   env?: Record<string, string | undefined>;
   /** Told of a value that is neither `always` nor `on-demand`, which then counts as not given. */
   warn?: (message: string) => void;
@@ -34,5 +32,5 @@ export function toolLoading(setting?: unknown, options: ToolLoadingOptions = {})
     if (asked === 'always' || asked === 'on-demand') return asked;
     options.warn?.(`${what}: ${JSON.stringify(value)} is not one of always, on-demand`);
   }
-  return options.fallback ?? DEFAULT_LOADING;
+  return DEFAULT_LOADING;
 }

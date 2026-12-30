@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
-import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, TOOL_DEFINITIONS, type ToolDefinition } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, shortToolDefinitions, TOOL_DEFINITIONS, type ToolDefinition } from '@openartifactsai/protocol';
 import { openArtifacts, type OpenArtifactsOmpOptions } from '../src/extension.ts';
 import { GIVEN_ENTRY } from '../src/on-demand.ts';
 import type { OmpCommand, OmpContext, OmpExtensionAPI, OmpSessionEntry, OmpTool } from '../src/omp.ts';
@@ -100,6 +100,7 @@ function ompSession({ only, exclude = [], branch: past = [], older = false }: Se
     sent,
     emit,
     request,
+    described: () => OURS.map((name) => tools.get(name)?.description),
     ctx,
     branch: () => branch,
     setActive: (names: string[]) => (active = [...names]),
@@ -246,6 +247,20 @@ describe('omp: the tools on demand', () => {
     assert.deepEqual(await planning.say('open-artifacts://artifact/a1'), { tools: ['read'], prompt: undefined });
   });
 
+  it('registers the tools with the short texts, and the whole ones with loading: always', async () => {
+    const texts = (from: { described: () => Array<string | undefined> }) => from.described();
+    const daemon = await startFakeDaemon();
+    cleanup.push(() => daemon.close());
+    const waiting = ompSession();
+    await waiting.start({ home: daemon.home });
+    assert.deepEqual((await daemon.waitFor('tools.list')).params, { short: true });
+    await daemon.waitFor('skill.get');
+    assert.deepEqual(texts(waiting), shortToolDefinitions(TOOL_DEFINITIONS).map((tool) => tool.description));
+    const always = ompSession();
+    await always.start({ loading: 'always' });
+    assert.deepEqual(texts(always), TOOL_DEFINITIONS.map((tool) => tool.description));
+  });
+
   it('keeps the tools, with one more, when the daemon describes them differently', async () => {
     const added = { ...TOOL_DEFINITIONS[0]!, name: 'ArtifactNew' } as unknown as ToolDefinition;
     const daemon = await startFakeDaemon({ tools: [...TOOL_DEFINITIONS, added] });
@@ -265,7 +280,9 @@ describe('omp: the tools on demand', () => {
   it('has the tools from the start with loading: always, and on an OMP that cannot add them later', async () => {
     const whole = { tools: [...OWN, ...OURS], prompt: AGENT_PROMPT };
     assert.deepEqual(await (await ompSession().start({ loading: 'always' })).say('Hello'), whole);
-    assert.deepEqual(await (await ompSession({ older: true }).start()).say('Hello'), whole);
+    const older = await ompSession({ older: true }).start();
+    assert.deepEqual(await older.say('Hello'), whole);
+    assert.deepEqual(older.described(), shortToolDefinitions(TOOL_DEFINITIONS).map((tool) => tool.description));
     process.env.OPEN_ARTIFACTS_LOADING = 'always';
     try {
       assert.deepEqual(await (await ompSession().start()).say('Hello'), whole);

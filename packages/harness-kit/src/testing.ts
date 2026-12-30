@@ -68,6 +68,7 @@ import {
   SKILL_ARGUMENT_HINT,
   SKILL_COMMAND,
   TOOL_DEFINITIONS,
+  shortToolDefinitions,
   WAKE_SOURCE_KIND,
   artifactUrl,
   renderSkillBody,
@@ -429,7 +430,7 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         sessions.delete(keyOf(params as { session?: string }));
         return { ok: true };
       case 'tools.list':
-        return { tools: options.tools ?? TOOL_DEFINITIONS };
+        return { tools: options.tools ?? ((params as { short?: boolean }).short ? shortToolDefinitions(TOOL_DEFINITIONS) : TOOL_DEFINITIONS) };
       case 'tools.call': {
         const { name, arguments: args } = params as { name: string; arguments: Record<string, unknown> };
         return options.onToolCall ? await options.onToolCall(name, args ?? {}) : { content: [{ type: 'text', text: 'ok' }] };

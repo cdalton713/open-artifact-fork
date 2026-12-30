@@ -24,7 +24,7 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { adoptLegacyEnv, createHarness, installSkill, openArtifactsHome, pluginOff, readDaemon, renderSkill, toolLoading, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, needsArtifactTools, sessionPrompt, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type ToolLoading, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, needsArtifactTools, sessionPrompt, shortToolDefinitions, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type ToolLoading, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
 import { onDemand } from './on-demand.ts';
 import type { PiCompletion, PiContext, PiExtensionAPI, PiTextContent, PiToolResult } from './pi.ts';
 import { hostRuntime } from './runtime.ts';
@@ -150,8 +150,9 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
   let commands: CommandEntry[] = [];
   let registered = '';
   const loading = toolLoading(options.loading, { warn: (message) => log(`open-artifacts: ${message}`) });
+  const short = loading === 'on-demand';
   /** The session's tools until it needs them all; null when it has them from its start. */
-  const later = loading === 'on-demand' ? onDemand(pi, { prompt: () => prompt }) : null;
+  const later = short ? onDemand(pi, { prompt: () => prompt }) : null;
 
   // ---- tools ----
 
@@ -183,7 +184,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
     }
     later?.registered(definitions.map((d) => d.name));
   };
-  registerTools(TOOL_DEFINITIONS);
+  registerTools(short ? shortToolDefinitions(TOOL_DEFINITIONS) : TOOL_DEFINITIONS);
 
   // ---- wakes ----
 
@@ -211,7 +212,7 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
   /** Tools, prompt, skill and commands as the daemon has them now; each step on its own. */
   const refresh = async (h: Harness): Promise<void> => {
     try {
-      registerTools(await h.tools());
+      registerTools(await h.tools({ short }));
     } catch (error) {
       log(`open-artifacts tools: ${messageOf(error)}`);
     }

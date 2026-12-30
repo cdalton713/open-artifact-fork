@@ -1,11 +1,11 @@
 /**
- * `loading: on-demand` against a small DSH: agents with a scope of their own for tools, an inbox whose messages are
+ * Loading on demand, the default, against a small DSH: agents with a scope of their own for tools, an inbox whose messages are
  * claimed before the step's tools and system prompt are read, and a session that remembers its last request.
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { startFakeDaemon, type FakeDaemon, type FakeDaemonOptions } from '@openartifactsai/harness-kit/testing';
-import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, TOOL_DEFINITIONS, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, shortInstructions, shortToolDefinitions, TOOL_DEFINITIONS, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
 import type { DshAgent, DshContext, DshEvents, DshInboxMessage, DshPromptSection, DshToolDefinition, DshTools } from '../src/server/dsh.ts';
 import { setup, wakeMessage, type Config } from '../src/server/index.ts';
 import { needsTools } from '../src/server/on-demand.ts';
@@ -27,8 +27,11 @@ interface Past {
   prompt?: string;
 }
 
-/** A DSH whose agents each see the registered tools through their own restrictions. */
-function fakeDsh({ restricts = true } = {}) {
+/**
+ * A DSH whose agents each see the registered tools through their own restrictions. `programs`: as in the `ptc` preset,
+ * the model has `run_code` alone, and its programs have the registered tools.
+ */
+function fakeDsh({ restricts = true, programs = false } = {}) {
   const global = new Map<string, DshToolDefinition>();
   const sections: DshPromptSection[] = [];
   const scopes = new Map<object, { own: Map<string, DshToolDefinition>; denied: Set<{ deny: readonly string[] }> }>();
@@ -45,7 +48,11 @@ function fakeDsh({ restricts = true } = {}) {
     return () => void (map.get(tool.name) === tool && map.delete(tool.name));
   };
   const ctx: DshContext = {
-    tools: { register: registerIn(global), getRegistration: see, get: see },
+    tools: {
+      register: registerIn(global),
+      getRegistration: see,
+      get: programs ? (name) => (name === 'run_code' ? {} : undefined) : see,
+    },
     get: (name) => (name === 'systemPrompt' ? { section: (section: DshPromptSection) => sections.push(section) } : undefined),
     on: (name, listener) => void (listeners[name] ??= [] as never[]).push(listener as never),
     effect: (execute) => void disposers.push(execute()),
@@ -97,7 +104,7 @@ afterEach(async () => {
   for (const fake of daemons.splice(0)) await fake.close();
 });
 
-async function started(config: Config = { loading: 'on-demand' }, daemon: FakeDaemonOptions = {}, dsh = fakeDsh()) {
+async function started(config: Config = {}, daemon: FakeDaemonOptions = {}, dsh = fakeDsh()) {
   const fake = await startFakeDaemon(daemon);
   daemons.push(fake);
   const plugin = setup(dsh.ctx, config, { harness: { home: fake.home, autoStart: false, reconnect: { minMs: 20, maxMs: 50 } } });
@@ -121,7 +128,7 @@ describe('needsTools', () => {
   });
 });
 
-describe('loading: on-demand', () => {
+describe('loading on demand', () => {
   it('starts an ordinary session with the short text and the entry tool alone', async () => {
     const dsh = await started();
     const session = dsh.agent('s1');
@@ -193,7 +200,7 @@ describe('loading: on-demand', () => {
       if (tool.name === 'ArtifactNew') (session.current = dsh.agent('s1')).say('Hello');
       return register(tool);
     };
-    await started({ loading: 'on-demand' }, { tools: [...TOOL_DEFINITIONS, added] } as FakeDaemonOptions, dsh);
+    await started({}, { tools: [...TOOL_DEFINITIONS, added] } as FakeDaemonOptions, dsh);
     const deadline = Date.now() + 2000;
     while (!dsh.tools.has('ArtifactNew') && Date.now() < deadline) await new Promise((done) => setTimeout(done, 10));
     assert.deepEqual(session.current!.say('Hello again').tools, [ENTRY_TOOL]);
@@ -204,7 +211,7 @@ describe('loading: on-demand', () => {
   it('puts every session back when the plugin goes off, and leaves those from before it alone', async () => {
     const dsh = fakeDsh();
     const before = dsh.agent('before');
-    await started({ loading: 'on-demand' }, {}, dsh);
+    await started({}, {}, dsh);
     assert.deepEqual(before.say('Hello'), { tools: [...OURS].sort(), prompt: AGENT_PROMPT });
     const held = dsh.agent('held');
     assert.deepEqual(held.say('Hello').tools, [ENTRY_TOOL]);
@@ -212,22 +219,44 @@ describe('loading: on-demand', () => {
     assert.deepEqual(held.say('Hello').tools, [...OURS].sort());
   });
 
-  it('has the tools from the start by default, with another value, and on a DSH that cannot hold them back', async () => {
+  it('registers the tools with the short texts, the daemon’s too, and the whole ones with `always`', async () => {
+    const texts = (dsh: ReturnType<typeof fakeDsh>) => OURS.map((name) => dsh.tools.get(name)!.description);
+    assert.deepEqual(texts(await started()), shortToolDefinitions(TOOL_DEFINITIONS).map((tool) => tool.description));
+    assert.deepEqual(texts(await started({ loading: 'always' })), TOOL_DEFINITIONS.map((tool) => tool.description));
+  });
+
+  it('has the tools and short instructions from the start where the model writes programs, and never adds to them', async () => {
+    const dsh = await started({}, {}, fakeDsh({ programs: true }));
+    const session = dsh.agent('s1');
+    const first = session.say('What is 2 + 2?');
+    assert.deepEqual(first, { tools: [...OURS].sort(), prompt: shortInstructions() });
+    assert.deepEqual(session.take(comment), first);
+    assert.deepEqual(session.say('/open-artifacts slides about Q3'), first);
+    // An agent that may use one of them is told of that one.
+    const maker = dsh.agent('maker', { deny: ['ArtifactData', 'ArtifactComments'] }).say('Hello');
+    assert.deepEqual(maker.tools, ['Artifact']);
+    assert.doesNotMatch(maker.prompt, /ArtifactData|ArtifactComments/);
+    // One resumed from before this keeps the whole text its requests began with.
+    assert.equal(dsh.agent('old', { past: { tools: ['run_code'], prompt: AGENT_PROMPT } }).say('Go on').prompt, AGENT_PROMPT);
+    // One resumed with the short text keeps that.
+    assert.equal(dsh.agent('new', { past: { tools: ['run_code'], prompt: shortInstructions() } }).say('Go on').prompt, shortInstructions());
+  });
+
+  it('has the tools from the start with `always`, and on a DSH that cannot hold them back', async () => {
     const whole = { tools: [...OURS].sort(), prompt: AGENT_PROMPT };
-    assert.deepEqual((await started({})).agent('s1').say('Hello'), whole);
     assert.deepEqual((await started({ loading: 'always' })).agent('s1').say('Hello'), whole);
     const wrong = await started({ loading: 'lazy' as never });
-    assert.deepEqual(wrong.agent('s1').say('Hello'), whole);
+    assert.deepEqual(wrong.agent('s1').say('Hello').tools, [ENTRY_TOOL]);
     assert.ok(wrong.warnings.some((line) => line.includes('"lazy" is not one of always, on-demand')));
     // The variable that every plugin reads, when the setting does not say.
-    process.env.OPEN_ARTIFACTS_LOADING = 'on-demand';
+    process.env.OPEN_ARTIFACTS_LOADING = 'always';
     try {
-      assert.deepEqual((await started({})).agent('s1').say('Hello').tools, [ENTRY_TOOL]);
-      assert.deepEqual((await started({ loading: 'always' })).agent('s1').say('Hello'), whole);
+      assert.deepEqual((await started({})).agent('s1').say('Hello'), whole);
+      assert.deepEqual((await started({ loading: 'on-demand' })).agent('s1').say('Hello').tools, [ENTRY_TOOL]);
     } finally {
       delete process.env.OPEN_ARTIFACTS_LOADING;
     }
-    const older = await started({ loading: 'on-demand' }, {}, fakeDsh({ restricts: false }));
+    const older = await started({}, {}, fakeDsh({ restricts: false }));
     assert.deepEqual(older.agent('s1').say('Hello'), whole);
     assert.ok(older.warnings.some((line) => line.includes('cannot hold a tool back')));
   });

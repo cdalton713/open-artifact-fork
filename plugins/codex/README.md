@@ -86,9 +86,9 @@ refuses the write). See [Settings](../../docs/settings.md).
 ## What it adds
 
 - `mcp.json`: the `Artifact`, `ArtifactData` and `ArtifactComments` tools (stdio, through the local daemon). What the
-  tools say about themselves is shorter here than in other apps: Codex cuts a longer description and leaves out what a
-  longer list of arguments says about each one. The actions and arguments are the same. Codex cuts a plugin's
-  instructions too, so they begin with a short text: the main rules, the current permission and the installed types;
+  tools say about themselves is short ([as in every plugin](../README.md#when-a-session-gets-the-tools)): Codex cuts a
+  longer description and leaves out what a longer list of arguments says about each one, so `OPEN_ARTIFACTS_LOADING=always`
+  changes nothing here. Codex cuts a plugin's instructions too, so they begin with a still shorter text: the main rules, the current permission and the installed types;
 - `skills/open-artifacts/`: the skill, carrying the daemon;
 - `hooks/hooks.json`: SessionStart, UserPromptSubmit and Stop.
 

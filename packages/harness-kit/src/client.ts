@@ -388,8 +388,8 @@ export class HarnessClient {
   }
 
   /** The tool definitions. */
-  async tools(): Promise<ToolDefinition[]> {
-    return (await this.request('tools.list', {})).tools;
+  async tools(options: { short?: boolean } = {}): Promise<ToolDefinition[]> {
+    return (await this.request('tools.list', options.short ? { short: true } : {})).tools;
   }
 
   /** Calls a tool as `caller`. */

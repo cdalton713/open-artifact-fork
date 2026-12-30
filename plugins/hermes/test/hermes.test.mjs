@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import { TOOL_DEFINITIONS } from '@openartifactsai/protocol';
+import { shortToolDefinitions, TOOL_DEFINITIONS } from '@openartifactsai/protocol';
 import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -36,10 +36,33 @@ const skip = noPython();
 if (skip) console.log(`# plugins/hermes: skipped: ${skip}`);
 
 describe('the Hermes plugin', () => {
-  it('ships the daemon\'s tool schemas', () => {
+  it('ships the daemon\'s tool schemas, with the short texts', () => {
     const cached = JSON.parse(readFileSync(join(plugin, 'schemas.json'), 'utf8')).tools;
     const shape = (tools) => tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
-    assert.deepEqual(shape(cached), shape(TOOL_DEFINITIONS), 'refresh plugins/hermes/schemas.json from TOOL_DEFINITIONS');
+    assert.deepEqual(shape(cached), shape(shortToolDefinitions(TOOL_DEFINITIONS)), 'refresh plugins/hermes/schemas.json from shortToolDefinitions(TOOL_DEFINITIONS)');
+  });
+
+  it('registers what the daemon last described, unless that has the other texts', { skip: skip ?? false }, () => {
+    const data = mkdtempSync(join(tmpdir(), 'oa-hermes-schemas-'));
+    const registered = (saved, loading) => {
+      writeFileSync(join(data, 'schemas.json'), JSON.stringify(saved));
+      const run = spawnSync('python3', ['-c', `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__init__.py", submodule_search_locations=[sys.argv[1]])
+m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
+a = m.Adapter(object(), data_dir=sys.argv[2], env={"OPEN_ARTIFACTS_LOADING": sys.argv[3]})
+print(json.dumps(m._load_schemas(a)[0]["description"]))
+`, plugin, data, loading], { encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+      assert.equal(run.status, 0, run.stderr);
+      return JSON.parse(run.stdout);
+    };
+    const tools = [{ name: 'Artifact', description: 'as the daemon said', inputSchema: {} }];
+    const shipped = shortToolDefinitions(TOOL_DEFINITIONS)[0].description;
+    assert.equal(registered({ short: true, tools }, ''), 'as the daemon said');
+    assert.equal(registered({ tools }, ''), shipped, 'an earlier version saved the whole texts');
+    assert.equal(registered({ short: false, tools }, 'always'), 'as the daemon said');
+    assert.equal(registered({ short: true, tools }, 'always'), shipped, 'until the daemon answers with the whole ones');
+    rmSync(data, { recursive: true, force: true });
   });
 
   it('says hello with the shipped profile', { skip: skip ?? false }, () => {

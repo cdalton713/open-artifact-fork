@@ -220,7 +220,7 @@ import { copyTypeFinder, keptOrigin } from './web-share-flatten.ts';
 import { sharePictures } from './web-share-pictures.ts';
 import { SiteRegistry } from './sites.ts';
 import { Shares } from './shares.ts';
-import { bridgeSession, callerFromRequest, handleMcp, uiFromRequest, type McpMessage, type McpReply } from './mcp.ts';
+import { bridgeSession, callerFromRequest, handleMcp, uiFromRequest, wholeFromRequest, type McpMessage, type McpReply } from './mcp.ts';
 import { McpEventsHub } from './mcp-events.ts';
 import type { PreviewRequest } from './mcp-preview.ts';
 import { nudgeableSession, nudgeReady, nudgeSession } from './nudge.ts';
@@ -7039,7 +7039,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     const one = (message: McpMessage): Promise<McpReply | null> => {
       const caller = callerFromRequest(req, this.harnesses, message?.params?._meta, this.workspaceFoldersOnly);
       if (message?.method === 'initialize') sampling = this.mcpSampling.initialize(message, caller.harness) ?? sampling;
-      return handleMcp(message, { tools: this.tools, resolvedCaller: caller, version: VERSION, ui, preview: (request, from) => this.cardPreview(request, from), origin: this.origin });
+      return handleMcp(message, { tools: this.tools, resolvedCaller: caller, version: VERSION, ui, whole: wholeFromRequest(req), preview: (request, from) => this.cardPreview(request, from), origin: this.origin });
     };
     if (Array.isArray(body)) {
       const out = (await Promise.all(body.map(one))).filter((reply): reply is McpReply => reply !== null);
@@ -7071,7 +7071,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       if (era.era === 'modern' && era.supported) return this.mcpEventStream(req, res, message);
     }
     const caller = callerFromRequest(req, this.harnesses, message.params?._meta, this.workspaceFoldersOnly);
-    const out = await handleMcp(message, { tools: this.tools, resolvedCaller: caller, version: VERSION, ui, preview: (request, from) => this.cardPreview(request, from), origin: this.origin, events: this.mcpEvents });
+    const out = await handleMcp(message, { tools: this.tools, resolvedCaller: caller, version: VERSION, ui, whole: wholeFromRequest(req), preview: (request, from) => this.cardPreview(request, from), origin: this.origin, events: this.mcpEvents });
     if (!out) {
       res.writeHead(202).end();
       return;

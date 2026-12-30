@@ -48,7 +48,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { api, readDaemon } from '@openartifactsai/harness-kit';
-import { ENTRY_TOOL, TOOL_DEFINITIONS, toolCallContent } from '@openartifactsai/protocol';
+import { ENTRY_TOOL, shortToolDefinitions, TOOL_DEFINITIONS, toolCallContent } from '@openartifactsai/protocol';
 import { until } from './lib/http.mjs';
 import { writeNoteType } from './lib/sample-pages.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
@@ -505,13 +505,14 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
     assert.deepEqual(offered(first), OURS);
 
     // The daemon's tools, as functions of the model's own (Code Mode lists a plugin's tools only in the system prompt).
-    const { tools: definitions } = await api(ctx.state, 'tools');
+    const { tools: whole } = await api(ctx.state, 'tools');
+    const definitions = shortToolDefinitions(whole);
     assert.deepEqual(definitions.map(d => d.name).sort(), TOOL_DEFINITIONS.map(d => d.name).sort());
     for (const definition of definitions) {
       const tool = (first.tools ?? []).find(t => t.function?.name === definition.name);
       assert.ok(tool, `the model is not offered ${definition.name}: ${JSON.stringify((first.tools ?? []).map(t => t.function?.name))}`);
       assert.equal(tool.type, 'function');
-      assert.deepEqual(tool.function.parameters, definition.inputSchema, `${definition.name}'s parameters are not the daemon's`);
+      assert.deepEqual(tool.function.parameters, definition.inputSchema, `${definition.name}'s parameters are not the daemon's, with the short texts`);
     }
     assert.match(sectionOf(first), /Artifact \{action: "quickstart"\}/);
 

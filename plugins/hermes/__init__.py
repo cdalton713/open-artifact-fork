@@ -128,6 +128,12 @@ def _plugin_off(env: dict[str, str]) -> bool:
                for e in (os.environ, env))
 
 
+def _whole_texts(env: dict[str, str]) -> bool:
+    """``OPEN_ARTIFACTS_LOADING=always``: the tools with their whole texts, about twice as long. The details come with a
+    call's answer otherwise (``quickstart``'s steps, a refused call's ``fix``)."""
+    return (env.get("OPEN_ARTIFACTS_LOADING") or "").strip().lower() == "always"
+
+
 def _write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
@@ -254,6 +260,7 @@ class Adapter:
                  env: Optional[dict[str, str]] = None):
         self.ctx = ctx
         env = _profile_env() if env is None else env
+        self.env = env
         harness = env.get("OPEN_ARTIFACTS_HERMES_HARNESS", "hermes")
         agent_name = env.get("OPEN_ARTIFACTS_HERMES_AGENT_NAME") or "Hermes"
         self.data_dir = Path(data_dir) if data_dir else _data_dir(env)
@@ -356,10 +363,11 @@ class Adapter:
 
     def _refresh_schema_cache(self) -> None:
         try:
-            tools = self.bridge.request("tools.list", {}, timeout=15).get("tools") or []
+            short = not _whole_texts(self.env)
+            tools = self.bridge.request("tools.list", {"short": True} if short else {}, timeout=15).get("tools") or []
             if tools:
                 _write_json(self.data_dir / "schemas.json", {"daemon": (self.bridge.hello_result or {}).get("daemon"),
-                                                            "tools": tools})
+                                                            "short": short, "tools": tools})
         except Exception:  # noqa: BLE001
             logger.debug("open-artifacts: tools.list refresh failed", exc_info=True)
 
@@ -589,9 +597,13 @@ def _session_ids(ctx: Any, session_id: str = "") -> tuple[str, str]:
 
 
 def _load_schemas(adapter: Adapter) -> list[dict]:
+    """The daemon's schemas as last read, unless they have the other texts (an earlier version's, or the setting was
+    changed), else the shipped ones, which are short."""
+    short = not _whole_texts(adapter.env)
     for path in (adapter.data_dir / "schemas.json", PLUGIN_DIR / "schemas.json"):
-        tools = (_read_json(path, {}) or {}).get("tools") or []
-        if tools:
+        saved = _read_json(path, {}) or {}
+        tools = saved.get("tools") or []
+        if tools and (path.parent == PLUGIN_DIR or bool(saved.get("short")) == short):
             return [t for t in tools if t.get("name") in TOOL_NAMES]
     return []
 

@@ -246,7 +246,7 @@ ${OTHERS_WORDS}
 }
 
 /** The line that tells the agent which of its tools these instructions mean. */
-function toolNamesLine(names: Partial<Record<ToolName, string>> | undefined): string | null {
+export function toolNamesLine(names: Partial<Record<ToolName, string>> | undefined): string | null {
   if (!names) return null;
   const actual = TOOL_NAMES.map((name) => oneLine(names[name], 200) || name);
   if (actual.every((name, i) => name === TOOL_NAMES[i])) return null;
@@ -308,7 +308,8 @@ function installedTemplates(types: readonly TypeSummary[], builtins?: readonly s
   return lines.filter((line): line is string => line !== null).join('\n');
 }
 
-function offers(types: readonly TypeSummary[]): string | null {
+/** `<offers>`: the types an agent may offer by itself, which the person chose; null when there are none. */
+export function offersSection(types: readonly TypeSummary[]): string | null {
   const offering = [...types].filter((t) => oneLine(t.offer)).sort((a, b) => a.id.localeCompare(b.id));
   if (!offering.length) return null;
   return [
@@ -324,7 +325,7 @@ function offers(types: readonly TypeSummary[]): string | null {
  * artifacts, comments, boundaries and, given `types`, the installed types.
  */
 export function agentPrompt(options: AgentPromptOptions = {}): string {
-  const offered = options.types && options.offer !== false ? offers(options.types) : null;
+  const offered = options.types && options.offer !== false ? offersSection(options.types) : null;
   const templates = options.types ? installedTemplates(options.types, options.builtins) : null;
   const own = (text: string): string => offeredText(text, options.builtins);
   const parts = [
@@ -388,6 +389,7 @@ export function sessionPrompt(prompt: string, has: (tool: ToolName) => boolean):
 }
 
 const WHAT_IT_IS = /<open_artifacts>\n([^\n]*?) You make and change them with [^\n]*/;
+const TEMPLATES = /<installed_templates>[\s\S]*?<\/installed_templates>/;
 const WHERE_IT_GOES = /<where_output_goes>[\s\S]*?<\/where_output_goes>/;
 
 /**
@@ -400,11 +402,14 @@ export function onDemandPrompt(prompt: string, entry: string): string {
   const where = WHERE_IT_GOES.exec(prompt)?.[0];
   // A daemon that words it another way: the text this build has.
   if (!what || !where) return onDemandPrompt(AGENT_PROMPT, entry);
+  // By name alone: a request for one ("translate this") is a request for an artifact, which the model cannot know else.
+  const templates = [...(TEMPLATES.exec(prompt)?.[0] ?? '').matchAll(/^- ([^:\s]+)(?: \([^)]*\))?:/gm)].map((m) => m[1]);
   return [
     '<open_artifacts>',
     `${what} Before you make, change, open or read one, or act on a comment on one, call ${entry}: it adds the tools for that, and their instructions, to this session.`,
     '',
     where,
+    ...(templates.length ? ['', `Templates the person installed; a request that fits one is made with it: ${templates.join(', ')}.`] : []),
     '</open_artifacts>',
   ].join('\n');
 }

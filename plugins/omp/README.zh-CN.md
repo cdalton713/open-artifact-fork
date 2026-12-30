@@ -50,9 +50,9 @@ OMP 没有自己的页面视图：`Artifact {action: "open"}` 在电脑的浏览
 
 ## 会话什么时候拿到工具
 
-三个工具和它们的说明约 28,800 个字符，每次请求都要带。所以会话开始时只带约 2,400 个字符：Open Artifacts 是什么、什么时候该做成作品，以及一个小工具 `open_artifacts`，模型调用它就能拿到其余的。`/open-artifacts`、`open-artifacts://` 地址，以及页面发来的评论和请求，不用这次调用，在同一次请求里就带上它们。会话拿到以后一直保留，`/resume` 和 `/fork` 之后也在：扩展在会话里记一条模型看不到的 `open-artifacts.tools`。`/new` 之后重新从不带工具开始。模型自己调用时多一次请求，说明放在这次调用的结果里。会话中途才拿到工具时，不支持中途加工具的模型会把已经缓存的内容重读一次。
+三个工具和它们的说明约 20,000 个字符，每次请求都要带。所以会话开始时只带约 2,400 个字符：Open Artifacts 是什么、什么时候该做成作品，以及一个小工具 `open_artifacts`，模型调用它就能拿到其余的。`/open-artifacts`、`open-artifacts://` 地址，以及页面发来的评论和请求，不用这次调用，在同一次请求里就带上它们。会话拿到以后一直保留，`/resume` 和 `/fork` 之后也在：扩展在会话里记一条模型看不到的 `open-artifacts.tools`。`/new` 之后重新从不带工具开始。模型自己调用时多一次请求，说明放在这次调用的结果里。会话中途才拿到工具时，不支持中途加工具的模型会把已经缓存的内容重读一次。
 
-要让每个会话一开始就有这些工具，在启动 OMP 的环境里设置 `OPEN_ARTIFACTS_LOADING=always`；你自己的扩展调用 `openArtifacts()` 时，传 `loading: 'always'`（[这样做的全部插件](../README.md#when-a-session-gets-the-tools)）。工具列表点名了作品工具时（`--tools`、某个 agent 自己的列表），以及 OMP 的扩展不能在会话中途加工具时，也是一开始就有。
+要让每个会话一开始就有这些工具，并带上完整的说明（约 28,800 个字符），在启动 OMP 的环境里设置 `OPEN_ARTIFACTS_LOADING=always`；你自己的扩展调用 `openArtifacts()` 时，传 `loading: 'always'`（[全部插件](../README.md#when-a-session-gets-the-tools)）。工具列表点名了作品工具时（`--tools`、某个 agent 自己的列表），以及 OMP 的扩展不能在会话中途加工具时，也是一开始就有。
 
 ## 向模型提问的页面
 
