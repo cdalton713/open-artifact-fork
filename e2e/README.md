@@ -924,14 +924,22 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The Ask pane opens by itself beside an empty design no session owns, without taking the focus; closed by the person (**Hide**) it stays closed after a reload; opened again from the bar it takes the focus and opens by itself again after a reload; `?ask=0` keeps it closed. Beside a written doc (its editor) it does not open by itself.
 - A blank dashboard no session owns opens on its format cards: a real click on Scrollyteller picks it; a CSV picked with **Import a file** is listed under its name, then as stored (CSV). A real click on **Build** sends one request, which waits in the unowned inbox (the format and the file's `/_blob/` url), and the page says **Waiting for an agent** with the format and the file's name and points to **Ask Agent**, where a toast used to say "Request prepared" and go. A session that adopts the dashboard gets the request in that call's result.
 
-**Owner access** (`owner-access.test.mjs`, one case, Chrome only; the rest in `packages/daemon/test/owner-access.test.ts`, in `npm test`)
+**Owner access** (`owner-access.test.mjs`, three cases, Chrome only; the rest in `packages/daemon/test/owner-access.test.ts`, in `npm test`)
 
 - In Chrome: signing in, the saved agent permissions and slide, a Page on three distinct origins, its live edit and both `limits()`. The integration test has everything else below.
+- A doc left open over a restart says that it is signed out and saves by itself after a sign-in in another tab.
+- With **Stay signed in on this device** ticked, the same doc goes on over a restart without a sign-in. Settings on the
+  computer lists that browser, not to the browser itself, and signs it out: the doc says so and the library page shows
+  the sign-in page.
 - Settings shows which browser is signed in. Signing out revokes just that browser's session, including when its cookie is replayed.
 - An isolated daemon listens on loopback under a test DNS name. A temporary certificate and browser pin exercise real HTTPS.
 - Sign in once, reject replay, unrelated origins and daemon control routes, save agent permissions and a slide, open
   a Page on three distinct origins and watch a live edit. Both `sample.limits()` and `media.limits()` work from the
   signed-in Slides editor. Restart to check session invalidation and port reservations.
+- A doc left open while the daemon restarts, with words typed after it: once the person has signed in again in the
+  library's tab, the doc saves them by itself
+  ([#238](https://github.com/openartifactsai/open-artifacts/issues/238)). Before, it stayed at **Not saved** until
+  somebody opened that doc anew.
 - A sign-in code is twelve characters in groups of four. Typed in lower case, with spaces, or with O, I or L for 0 and 1,
   it still signs in. Five wrong tries cancel it (an `audit:` line), and a new code works.
 - A certificate that cannot be read, or an origin map that is damaged, leaves remote access off after a restart, and

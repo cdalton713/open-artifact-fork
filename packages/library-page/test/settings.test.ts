@@ -20,6 +20,7 @@ describe('settings routes', () => {
     assert.ok(Object.isFrozen(SETTINGS_ROUTES));
     assert.deepEqual(Object.keys(SETTINGS_ROUTES).sort(), [
       'access.agent.set',
+      'access.signout',
       'access.status',
       'artifacts.unrestrict',
       'grants.list',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 
 import { daemonApi } from '../src/home/library/page.ts';
 import { subscribeLibraryEvents } from '../src/lib/api.ts';
@@ -7,6 +7,7 @@ import {
   createEventsHub,
   createSharedStream,
   createWorkerStream,
+  REFUSED,
   type ChannelLike,
   type HubPort,
   type LocksLike,
@@ -18,7 +19,7 @@ import {
 
 /** A browser's worth of fakes: an exclusive lock manager, broadcast channels and event sources. */
 function fakeBrowser() {
-  const sources: (SourceLike & { url: string; closed: boolean; emit(data: string): void })[] = [];
+  const sources: (SourceLike & { url: string; closed: boolean; emit(data: string): void; refuse(): void })[] = [];
   const channels = new Map<string, Set<ChannelLike>>();
   const held = new Set<string>();
   const waiting = new Map<string, (() => void)[]>();
@@ -53,12 +54,20 @@ function fakeBrowser() {
       const source = {
         url,
         closed: false,
+        readyState: 0,
+        onerror: null as (() => void) | null,
         onmessage: null as SourceLike['onmessage'],
         close() {
           this.closed = true;
         },
         emit(data: string) {
           if (!this.closed) this.onmessage?.({ data } as MessageEvent<string>);
+        },
+        /** The service answered with something that is no stream: the `EventSource` gives up. */
+        refuse() {
+          this.closed = true;
+          this.readyState = 2;
+          this.onerror?.();
         },
       };
       sources.push(source);
@@ -154,6 +163,54 @@ describe('createSharedStream', () => {
     assert.equal(browser.sources.length, 1, 'the page that left never opened one');
     assert.equal(browser.open().length, 0);
   });
+
+  // Issue #238, 2026-12-30: over HTTPS a restart of the daemon ends every sign-in. The stream was refused once and then
+  // never opened again, so after signing in again a page left open did not hear that it could go on.
+  it('opens the stream again after it was refused, on the page that holds it and on the one that takes over', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const settle = async () => {
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    };
+    try {
+      const browser = fakeBrowser();
+      const seen: Record<string, string[]> = { a: [], b: [] };
+      const stopA = createSharedStream('/events', browser.page()).listen((data) => seen.a!.push(data));
+      const stopB = createSharedStream('/events', browser.page()).listen((data) => seen.b!.push(data));
+      await settle();
+      browser.sources[0]!.onopen?.();
+      browser.sources[0]!.refuse();
+      for (const wait of [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]) {
+        const tries = browser.sources.length;
+        mock.timers.tick(wait - 1);
+        assert.equal(browser.sources.length, tries, `not before ${wait} ms`);
+        mock.timers.tick(1);
+        assert.equal(browser.sources.length, tries + 1, `again after ${wait} ms`);
+        browser.sources.at(-1)!.refuse();
+      }
+
+      // The page that holds the stream goes to the sign-in page: the other one, still refused, keeps trying.
+      stopA();
+      await settle();
+      const taken = browser.sources.length;
+      assert.equal(browser.open().length, 1, 'the next page took over');
+      browser.open()[0]!.refuse();
+      mock.timers.tick(1000);
+      assert.equal(browser.sources.length, taken + 1);
+      browser.open()[0]!.onopen?.();
+      browser.open()[0]!.emit('back');
+      // Each page hears every refusal too (it asks whether it is still signed in), and nothing else.
+      const refusals = (n: number) => Array.from({ length: n }, () => REFUSED);
+      assert.deepEqual(seen, { a: ['', ...refusals(8)], b: ['', ...refusals(9), '', 'back'] });
+
+      browser.open()[0]!.refuse();
+      stopB();
+      await settle();
+      mock.timers.tick(60_000);
+      assert.equal(browser.open().length, 0, 'nothing is opened once no page listens');
+    } finally {
+      mock.timers.reset();
+    }
+  });
 });
 
 describe("the daemon's home page", () => {
@@ -214,6 +271,7 @@ function fakeWorkerBrowser({ workerHasEventSource = true } = {}) {
       },
       /** The connection was refused: it gives up. */
       refuse() {
+        this.closed = true;
         this.readyState = 2;
         this.onerror?.();
       },
@@ -306,6 +364,31 @@ describe('createWorkerStream (no Web Locks)', () => {
     a.show();
     assert.equal(browser.open().length, 1);
     assert.deepEqual(seenA, [''], 'back: the page is told to read what it missed');
+  });
+
+  // Issue #238: as for the pages that share it by a lock.
+  it('opens the stream again after it was refused, in the worker and on a page with one of its own', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      for (const noWorker of [false, true]) {
+        const browser = fakeWorkerBrowser();
+        const seen: string[] = [];
+        const stop = createWorkerStream('/events', browser.page({ noWorker }).env).listen((data) => seen.push(data));
+        browser.open()[0]!.onopen?.();
+        browser.open()[0]!.refuse();
+        assert.equal(browser.open().length, 0);
+        mock.timers.tick(1000);
+        assert.equal(browser.open().length, 1, noWorker ? 'the page' : 'the worker');
+        browser.open()[0]!.onopen?.();
+        assert.deepEqual(seen, ['', '']);
+        browser.open()[0]!.refuse();
+        stop();
+        mock.timers.tick(60_000);
+        assert.equal(browser.open().length, 0);
+      }
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it('a page falls back to a stream of its own when there is no worker, it cannot start, or it has no EventSource', () => {

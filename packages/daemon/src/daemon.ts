@@ -1674,6 +1674,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         return this.namedUpgrade(req, socket, head);
       },
       log,
+      devicesChanged: () => this.libraryEvent({ type: 'access/changed' }),
     });
     this.server = createServer((req, res) => {
       this.onRequest(req, res).catch((error: unknown) => {
@@ -2176,9 +2177,10 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
    * Sends an event to the Library event streams only: the Shells and the home page, not adapters or type servers. A
    * page's model use (`grant/ask`, `grant/answered`, `sample/used`) goes this way: the question is the person's to
    * answer, so it is not handed to the agent apps. So is where an upload to the share service stands (`webshare/*`), or
-   * a send to another service (`send/*`), and how a published artifact's local copy stands (`artifacts/sync`).
+   * a send to another service (`send/*`), how a published artifact's local copy stands (`artifacts/sync`), and who is
+   * signed in over HTTPS (`access/changed`).
    */
-  libraryEvent(event: SampleLibraryEvent | PageMcpLibraryEvent | SendLibraryEvent | Extract<LibraryEvent, { type: 'media/used' | 'webshare/progress' | 'webshare/account' | 'folders/progress' | typeof REPLICA_EVENT }>): void {
+  libraryEvent(event: SampleLibraryEvent | PageMcpLibraryEvent | SendLibraryEvent | Extract<LibraryEvent, { type: 'media/used' | 'webshare/progress' | 'webshare/account' | 'folders/progress' | 'access/changed' | typeof REPLICA_EVENT }>): void {
     const line = `data: ${JSON.stringify(event)}\n\n`;
     for (const res of this.eventClients) res.write(line);
   }
@@ -5527,9 +5529,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           req.resume();
           throw new OpenArtifactsError('not_granted', 'Use the local command line to manage owner access.');
         }
-        const { action, options } = await readJsonBody<{ action: string; options: OwnerOptions }>(req);
+        const { action, options, device } = await readJsonBody<{ action: string; options: OwnerOptions; device?: string }>(req);
         if (action !== 'status' && this.agentDenied(req, 'owner-access')) throw new OpenArtifactsError('not_granted', 'Only the person manages owner access.');
-        return sendJson(res, 200, await this.ownerAccess.command(action, options));
+        return sendJson(res, 200, await this.ownerAccess.command(action, options, device));
       }
       case R.artifacts: {
         const type = url.searchParams.get('type');
@@ -5760,6 +5762,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         return sendJson(res, 200, answer);
       }
       case R.accessStatus:
+      case R.accessSignOut:
       case R.setAgentAccess:
       case R.configSet: {
         const refusal = this.originRefusal(req, name);
@@ -5772,11 +5775,20 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           const answer: LibraryAccessStatus = { agentAccess: this.settings.agentAccess ?? 'protected' };
           if (!this.workspaceFoldersOnly) {
             const problem = this.ownerAccess.problem;
-            answer.remote = { origin: this.ownerAccess.origin ?? null, signedIn: this.ownerRequests.has(req), ...(problem ? { problem } : {}) };
+            const devices = this.ownerRequests.has(req) || this.agentDenied(req, 'owner-access') ? undefined : this.ownerAccess.devices;
+            answer.remote = { origin: this.ownerAccess.origin ?? null, signedIn: this.ownerRequests.has(req), ...(problem ? { problem } : {}), ...(devices ? { devices } : {}) };
           }
           return sendJson(res, 200, answer);
         }
         if (get) throw new OpenArtifactsError('invalid_argument', `${name} is a write (POST).`, { status: 405 });
+        if (name === R.accessSignOut) {
+          if (this.ownerRequests.has(req) || this.workspaceFoldersOnly || this.agentDenied(req, 'owner-access')) {
+            req.resume();
+            return sendJson(res, 403, { code: 'not_granted', message: personDecides('Signing a device out of this library is', 'settings', 'do it in Settings → Access & limits on this computer, or run open-artifacts access logout in their own terminal') });
+          }
+          this.ownerAccess.signOut((await readJsonBody<{ device?: unknown }>(req)).device);
+          return sendJson(res, 200, {});
+        }
         const body = await readJsonBody<ConfigSetRequest>(req);
         if (name === R.setAgentAccess && typeof body.value !== 'string') throw new OpenArtifactsError('invalid_argument', 'Choose an agent access level.');
         // The settings view can only change this one value. It has no general config.set bridge.

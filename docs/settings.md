@@ -847,8 +847,9 @@ daemon serves your original files. No site deployment or upload is needed. For s
 changing agent permissions, installing types and starting agent sessions.
 Editors use the library computer's model and media sources, with the same consent prompts and limits as on that computer.
 
-1. Choose a **dedicated** IP or DNS name. Other HTTPS services at that name, even on different ports, would receive
-   the same sign-in cookie. Use a certificate trusted by the other device that covers the name or IP you will open.
+1. Choose a **dedicated** IP or DNS name, one that serves nothing else. A browser sends its sign-in cookie to every
+   HTTPS service at that name, on any port, and whoever has the cookie has your library. This matters more for a
+   device that [stays signed in](#stay-signed-in-on-a-device). Use a certificate trusted by the other device that covers the name or IP you will open.
    Keep the PEM certificate chain and private key on the computer running Open Artifacts. Two ways to get one without
    running anything else:
    - [mkcert](https://github.com/FiloSottile/mkcert): `mkcert 192.168.1.20` writes `192.168.1.20.pem` and
@@ -866,18 +867,36 @@ open-artifacts access enable --host 192.168.1.20 --name library.example.com --ce
 
 3. Open the printed HTTPS address in the other browser and enter the code privately. The code (twelve characters in
    groups of four, such as `7K2M-Q9XD-4HTR`; case and spaces do not matter) grants one sign-in for five minutes.
-   Five wrong tries cancel it, and requesting another invalidates the unused one. Each browser stays signed in for up
-   to 12 hours. Never send the code to an agent or paste it into a URL.
+   Five wrong tries cancel it, and requesting another invalidates the unused one. The browser stays signed in for up
+   to 12 hours or until the daemon restarts, unless you tick
+   [Stay signed in on this device](#stay-signed-in-on-a-device). Never send the code to an agent or paste it into a URL.
 
 ```bash
-open-artifacts access status    # address and ports currently in use
-open-artifacts access code      # issue a new code
-open-artifacts access disable   # disconnect every browser and forget the listener
+open-artifacts access status            # address and ports currently in use
+open-artifacts access code              # issue a new code
+open-artifacts access devices           # the browsers signed in
+open-artifacts access logout <device>   # sign one of them out
+open-artifacts access disable           # disconnect every browser and forget the listener
 ```
 
 **Settings → Access & limits → Remote access** shows whether it is on, the address to copy and the command for a
-code, or, when the saved listener could not start again, why. On a remote device, choose **Sign out** there to end
-that browser's session and leave your other devices connected.
+code, or, when the saved listener could not start again, why.
+
+### Stay signed in on a device
+
+On your own phone or tablet, tick **Stay signed in on this device** on the sign-in page. That browser then stays signed
+in, also after the daemon restarts, until you don't use it for 30 days. The box starts off, the first sign-in always
+needs a code, and the 30 days cannot be changed. Leave it off on a device that other people use.
+
+On the computer that runs Open Artifacts, **Settings → Access & limits → Signed-in devices** and
+`open-artifacts access devices` list every browser that is signed in, when it was last used and whether it stays signed
+in. **Sign out** there, or `open-artifacts access logout <device>`, ends one of them at once and closes what it has
+open: do that when you lose a phone. Names come from what the browser says, so Safari on an iPad may be listed as a
+Mac. A remote device does not see this list. It can only sign itself out, with **Sign out** in its own settings, which
+leaves your other devices connected. Agents can neither read the list nor sign a device out.
+
+When a sign-in has ended, an artifact you left open says so at the top. Choose **Sign in** there, enter a new code in the
+tab that opens, and go back: the page saves your edits by itself.
 
 The default library port is 4840. By default the next 1024 ports (up to 65535) are available for editors. Each
 editor type and each isolated page gets its own origin. Ports open on demand, skip occupied ports and keep their
@@ -886,8 +905,11 @@ needs named addresses (`localNames`). For a single forwarded port, use [SSH](#fr
 
 Access starts off. Enabling it keeps the daemon awake and saves the address, ports and certificate paths in
 `owner-access.json` under the Open Artifacts home. `owner-ports.json` keeps origin assignments. Restarting the daemon
-restores the listener and invalidates all codes and sessions. If the certificate or port is unavailable, check
-`access status`. Local use still works. To change the address, range or credentials, disable and enable it again.
+restores the listener and invalidates every code, and every sign-in that was not kept. A page you left open keeps your
+unsaved edits. Once its browser is signed in, the page saves them by itself. `owner-devices.json` holds the devices that
+stay signed in: a name, two dates and a hash of each cookie, which signs nobody in. If the certificate or port is
+unavailable, check `access status`. Local use still works. After you renew the certificate at the same path, restart the
+daemon. To change the address, range or paths, disable and enable it again, which signs out every device.
 The existing loopback port, CLI, MCP and Harness interfaces stay local. Each `access` command also accepts `--json`.
 
 ## From another computer, through one port

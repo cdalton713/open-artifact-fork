@@ -90,7 +90,7 @@ import { BOOT_TIMEOUT_MS } from '../shell/preboot.ts';
 import type { CloudInfo, ConnectStart, ConnectWait, PublishResult, RemoteInfo, RemotesAnswer } from './publish.ts';
 import { siteTakesEventSocket } from './cloud.ts';
 import { saidLanguage } from './language.ts';
-import { pageStreamEnv, sharedStream, type SourceLike, type StreamEnv } from './shared-events.ts';
+import { keptOpen, pageStreamEnv, REFUSED, sharedStream, type KeptSource, type StreamEnv } from './shared-events.ts';
 import { openEvents, socketUrlOf } from './socket-source.ts';
 
 /** A failed Library API call: the daemon's `{ code, message, fix? }` and the HTTP status. */
@@ -647,7 +647,7 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const EVENT_TYPES = new Set(['artifacts/changed', REPLICA_EVENT, 'folders/changed', 'types/changed', 'harness/changed', 'wake/state', 'request/state', 'grant/ask', 'grant/answered', 'sample/used', 'media/used', 'mcp/ask', 'mcp/answered', 'mcp/used', 'webshare/progress', 'webshare/account', 'send/progress', 'send/changed']);
+const EVENT_TYPES = new Set(['artifacts/changed', REPLICA_EVENT, 'folders/changed', 'types/changed', 'harness/changed', 'wake/state', 'request/state', 'grant/ask', 'grant/answered', 'sample/used', 'media/used', 'mcp/ask', 'mcp/answered', 'mcp/used', 'webshare/progress', 'webshare/account', 'access/changed', 'send/progress', 'send/changed']);
 
 /** One `data:` line of `/api/open-artifacts.events` → the event, or `null` when it is not one. */
 export function parseLibraryEvent(data: string): LibraryEvent | null {
@@ -679,6 +679,11 @@ export interface LibraryStreamOptions {
   shared?: StreamEnv | null;
   /** A stream of this page's own lost its connection (the shared stream does not say). */
   onError?: () => void;
+  /**
+   * The stream was refused, as it is once a sign-in over HTTPS ended: each time, until it opens again. The events
+   * worker does not say it: over HTTPS there is always a Web Lock.
+   */
+  onRefused?: () => void;
 }
 
 /**
@@ -691,17 +696,19 @@ export interface LibraryStreamOptions {
 export function listenLibraryStream(onData: (data: string) => void, options: LibraryStreamOptions = {}): (() => void) | null {
   const url = options.url ?? (siteTakesEventSocket() ? socketUrlOf(api.eventsUrl) : api.eventsUrl);
   const env = options.shared !== undefined ? options.shared : options.EventSource ? null : pageStreamEnv();
-  if (env) return sharedStream(url, env).listen(onData);
-  let source: InstanceType<EventSourceLike> | SourceLike | null;
+  if (env) return sharedStream(url, env).listen((data) => (data === REFUSED ? options.onRefused?.() : onData(data)));
+  const Own = options.EventSource;
+  if (!Own && typeof EventSource === 'undefined') return null;
+  let source: KeptSource;
   try {
-    source = options.EventSource ? new options.EventSource(url) : openEvents(url);
+    source = keptOpen(() => (Own ? new Own(url) : openEvents(url)!));
   } catch {
     return null;
   }
-  if (!source) return null;
   source.onopen = () => onData('');
   source.onmessage = (message) => onData(message.data);
   if (options.onError) source.onerror = () => options.onError?.();
+  source.onrefused = () => options.onRefused?.();
   return () => source.close();
 }
 
@@ -711,7 +718,7 @@ export function listenLibraryStream(onData: (data: string) => void, options: Lib
  */
 export function subscribeLibraryEvents(
   onEvent: (event: LibraryEvent) => void,
-  options: { url?: string; EventSource?: EventSourceLike; shared?: StreamEnv | null; onOpen?: () => void } = {},
+  options: { url?: string; EventSource?: EventSourceLike; shared?: StreamEnv | null; onOpen?: () => void; onRefused?: () => void } = {},
 ): () => void {
   const { onOpen, ...stream } = options;
   const stop = listenLibraryStream((data) => {

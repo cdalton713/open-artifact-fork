@@ -4,7 +4,7 @@
  * hour and output tokens per answer, calls per day of each source with a key of the person's (with today's count, and a
  * warning from 80% on), and the same two for each kind of media they have a source for.
  */
-import { AGENT_ACCESS, agentAccessOf, OWNER_SIGN_OUT_PATH, type AgentAccess, type LibraryAccessStatus, type SendListResponse, type SitesView } from '@openartifactsai/protocol';
+import { AGENT_ACCESS, agentAccessOf, OWNER_SIGN_OUT_PATH, type AgentAccess, type LibraryAccessStatus, type RemoteDevice, type SendListResponse, type SitesView } from '@openartifactsai/protocol';
 import type { GrantsListResponse, GrantsRevokeRequest, MediaKind, MediaListResponse, ModelsListResponse, TypesResponse } from '@openartifactsai/protocol';
 import { type InputHTMLAttributes, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import {
@@ -26,7 +26,7 @@ import { MEDIA_KIND_WORDS, mediaActions, mediaShown } from './logic/media-source
 import { sendTargetTitle, sendText } from './logic/send-targets.ts';
 import { sourceLabelOf, sourceOptions, typeNameOf } from './logic/usage.ts';
 import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSelect, SettingsSwitch } from './primitives.tsx';
-import { CopyBlock, errorText, Loading, type Read, Tag, useRead, useSettings } from './shared.tsx';
+import { CopyBlock, errorText, Loading, type Read, Tag, useRead, useSettings, whenText } from './shared.tsx';
 
 /** A translated sentence with `{command}` shown as code. */
 function withCommand(text: string, command: string): ReactNode {
@@ -108,11 +108,45 @@ function AgentAccess({ current }: { current: Read<LibraryAccessStatus> }) {
   );
 }
 
+/** One browser that is signed in over HTTPS, and signing it out from this computer. */
+function Device({ device, again }: { device: RemoteDevice; again(): void }) {
+  const { api, t, lang } = useSettings();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { browser, system } = device;
+  const name = browser && system ? t('remoteDeviceOn', { browser, system }) : (browser ?? system ?? t('remoteDeviceUnknown'));
+  const recent = Date.now() - Date.parse(device.lastUsedAt) < 60_000;
+  const signOut = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.call('access.signout', { body: { device: device.id } });
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+    again();
+  };
+  return (
+    <SettingsRow
+      data-remote-device={device.id}
+      label={name}
+      hint={[recent ? t('remoteDeviceNow') : t('remoteDeviceUsed', { when: whenText(device.lastUsedAt, lang, t) }), t(device.remembered ? 'remoteDeviceKept' : 'remoteDeviceVisit')].join(' · ')}
+      detail={error && <SettingsNote tone="danger">{error}</SettingsNote>}
+    >
+      <SettingsButton variant="quiet" disabled={busy} aria-label={t('remoteSignOutDevice', { device: name })} onClick={() => void signOut()}>
+        {t('remoteSignOut')}
+      </SettingsButton>
+    </SettingsRow>
+  );
+}
+
 /**
  * HTTPS access to this library from the person's other devices. Turned on, off and signed in to only from a terminal
- * on this computer; a browser that came through it can sign itself out here.
+ * on this computer, which lists the browsers signed in and can sign each out; one of those browsers can sign itself out.
  */
-function RemoteAccess({ remote }: { remote: NonNullable<LibraryAccessStatus['remote']> }) {
+function RemoteAccess({ remote, again }: { remote: NonNullable<LibraryAccessStatus['remote']>; again(): void }) {
   const { t } = useSettings();
   if (remote.signedIn) {
     return (
@@ -127,21 +161,28 @@ function RemoteAccess({ remote }: { remote: NonNullable<LibraryAccessStatus['rem
   }
   if (remote.origin) {
     return (
-      <SettingsGroup title={t('remoteLibrary')} data-testid="remote-access" data-state="on">
-        <SettingsRow label={t('remoteAccess')} hint={t('remoteOnHint')} detail={<CopyBlock text={remote.origin} t={t} testId="remote-address" />}>
-          <Tag tone="accent">{t('remoteOn')}</Tag>
-        </SettingsRow>
-        <SettingsRow
-          label={t('remoteSignIn')}
-          hint={t('remoteSignInHint')}
-          detail={
-            <>
-              <CopyBlock text="open-artifacts access code" t={t} testId="remote-code-command" />
-              <SettingsNote>{withCommand(t('remoteTurnOff'), 'open-artifacts access disable')}</SettingsNote>
-            </>
-          }
-        />
-      </SettingsGroup>
+      <>
+        <SettingsGroup title={t('remoteLibrary')} data-testid="remote-access" data-state="on">
+          <SettingsRow label={t('remoteAccess')} hint={t('remoteOnHint')} detail={<CopyBlock text={remote.origin} t={t} testId="remote-address" />}>
+            <Tag tone="accent">{t('remoteOn')}</Tag>
+          </SettingsRow>
+          <SettingsRow
+            label={t('remoteSignIn')}
+            hint={t('remoteSignInHint')}
+            detail={
+              <>
+                <CopyBlock text="open-artifacts access code" t={t} testId="remote-code-command" />
+                <SettingsNote>{withCommand(t('remoteTurnOff'), 'open-artifacts access disable')}</SettingsNote>
+              </>
+            }
+          />
+        </SettingsGroup>
+        {remote.devices && (
+          <SettingsGroup title={t('remoteDevices')} data-testid="remote-devices">
+            {remote.devices.length ? remote.devices.map((device) => <Device key={device.id} device={device} again={again} />) : <SettingsRow hint={t('remoteNoDevices')} />}
+          </SettingsGroup>
+        )}
+      </>
     );
   }
   return (
@@ -169,7 +210,7 @@ function LocalAccess() {
   return (
     <>
       <AgentAccess current={current} />
-      {remote && <RemoteAccess remote={remote} />}
+      {remote && <RemoteAccess remote={remote} again={current.again} />}
     </>
   );
 }
