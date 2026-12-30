@@ -53,14 +53,14 @@ export class AudioIdle {
     this.#asleep = true;
     void this.#device.suspend().catch(() => undefined);
     if (currentTime <= 0) return;
-    this.#events?.addEventListener('focusin', this.#wake, true);
-    this.#events?.addEventListener('pointermove', this.#wake, true);
+    this.#events?.addEventListener('focusin', this.#wake, { capture: true });
+    this.#events?.addEventListener('pointermove', this.#wake, { capture: true });
   };
 
   readonly #wake = (): void => this.activate();
 
   #detach(): void {
-    this.#events?.removeEventListener('focusin', this.#wake, true);
-    this.#events?.removeEventListener('pointermove', this.#wake, true);
+    this.#events?.removeEventListener('focusin', this.#wake, { capture: true });
+    this.#events?.removeEventListener('pointermove', this.#wake, { capture: true });
   }
 }
