@@ -134,7 +134,11 @@ moved into it), and what is directly in it. A search or a filter lists everythin
 the folder's subtree, folders whose name matches above the artifacts, each saying the folder it is in. The New menu's
 **Folder** makes one; a folder's menu pins, renames, moves (**Move to…**, a dialog), copies its link
 (`PageHost.folderLink`) and deletes (what it holds moves up a level); an artifact's menu has **Move to**, a panel of the
-folders (a dialog on a page narrower than 560px). A card can be dragged onto a folder, or onto the path's folders and
+folders (a dialog on a page narrower than 560px). In the list view the top level and a folder's page are a tree: a
+folder's row has a button that opens it in place (`PageState.expanded`, `expandFolder(id, open)`, kept in
+`PageHost.storage`), and a drop lands in the folder whose rows it is among. **Select** chooses several artifacts
+(`pick.ts`, `PageState.picked`, `startPick`, `movePicked`, `pinPicked`, `removePicked`), only the person's own and only
+among those listed; a move that would ask who it lets in is left undone and stays chosen. A card can be dragged onto a folder, or onto the path's folders and
 **Artifacts** (out to the top level): the browser's own drag, of type `application/x-open-artifacts-move`
 (`PAGE_MOVE_TYPE`), which the page never reads as a link to import. A move shows at once and is undone when the daemon
 refuses it; what it did is said in a notice, or only to a screen reader (`role=status`) when the folder it went to is on

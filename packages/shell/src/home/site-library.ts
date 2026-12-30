@@ -212,6 +212,10 @@ export const SITE_WORDS: Readonly<Partial<Record<Key, MessageKey>>> = Object.fre
   'delete.moves': 'siteTrashBody',
   'delete.confirm': 'moveToTrash',
   'toast.deleted': 'movedToTrash',
+  'pick.deleteTitle': 'siteTrashManyTitle',
+  'pick.deleteMoves': 'siteTrashManyBody',
+  'pick.deleted': 'movedManyToTrash',
+  'pick.deletedSome': 'movedSomeToTrash',
   'empty.body': 'noArtifactsCloud',
 });
 

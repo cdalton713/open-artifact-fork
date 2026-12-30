@@ -40,6 +40,7 @@ import { templateFlow, type GalleryCard } from './gallery/logic.ts';
 import { carryStartForm, needsStartForm, sameStartForm, startFormProblems, startFormView, startRequestOf, type StartFormState, type StartFormView } from './start-form.ts';
 import { errorCode, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
 import { sendMove } from './move.ts';
+import { canPick, NOTHING_PICKED, pickClick, type Picked } from './pick.ts';
 
 /** Where the list stands. */
 export type LoadStatus = 'loading' | 'ready' | 'error';
@@ -51,8 +52,8 @@ export interface Toast {
   id: number;
   message: string;
   kind: 'info' | 'error';
-  /** The trash entry Undo puts back. */
-  undo?: string;
+  /** The trash entry Undo puts back, or the entries of several artifacts deleted together. */
+  undo?: string | readonly string[];
   /** A finished import left the library on screen. Open and Retry act on the existing copy. */
   imported?: PageArtifact;
   retryMove?: () => Promise<void>;
@@ -232,6 +233,12 @@ export interface PageState {
   foldersRead: boolean;
   /** The folder on screen, by id; null: the library's top level. */
   folder: string | null;
+  /** The folders open in place in the list view, by id: kept between visits, as the layout is. */
+  expanded: readonly string[];
+  /** The artifacts chosen, to move, pin or delete together (pick.ts); null while the person is not choosing any. */
+  picked: Picked | null;
+  /** What is being done to them; null: nothing. */
+  pickBusy: 'move' | 'pin' | 'delete' | null;
   /** The folder dialog, while one is open. */
   folderDialog: FolderDialogState | null;
   /** What a move just did, for a screen reader (`role=status`); '' when there is nothing to say. */
@@ -269,10 +276,28 @@ export interface PageActions {
   /** Shows the search box and puts the keyboard in it: for a host's own search entry (the page draws it at once). */
   focusSearch(): void;
   setLayout(layout: Layout): void;
+  /** Opens a folder in place in the list view, or closes it. */
+  expandFolder(id: string, open: boolean): void;
+  /** Starts choosing artifacts, with this one chosen (from its menu) or none. */
+  startPick(artifact?: PageArtifact): void;
+  setPicked(picked: Picked): void;
+  /** A click on an artifact while choosing ({@link pickClick}): `order`, the ones that can be chosen, as listed; `range`: with Shift. */
+  clickPicked(id: string, order: readonly string[], range: boolean): void;
+  /** Stops choosing; nothing happens to what was chosen. Not while something is being done to it. */
+  endPick(): void;
+  /**
+   * Moves the chosen artifacts to a folder, or out of all of them (null), one after another. One whose move would change
+   * who can open it is not moved: it stays chosen, as one that fails does, and a notice says so.
+   */
+  movePicked(to: string | null): Promise<void>;
+  /** Pins the chosen artifacts, or unpins them; they stay chosen. */
+  pinPicked(pinned: boolean): Promise<void>;
+  /** Deletes the chosen artifacts, one after another; Undo in the notice puts all of them back. */
+  removePicked(): Promise<void>;
   setMenuFor(id: string | null): void;
   openDialog(dialog: DialogState): void;
   closeDialog(): void;
-  showToast(message: string, kind?: Toast['kind'], undo?: string): void;
+  showToast(message: string, kind?: Toast['kind'], undo?: Toast['undo']): void;
   dismissToast(): void;
   /** Opens an artifact's page in its session's Browser; `panel` opens one of the Shell's panels on it (`share`). */
   open(artifact: PageArtifact, panel?: 'share'): Promise<void>;
@@ -341,7 +366,7 @@ export interface PageActions {
   /** Copies an artifact ({@link PageApi.duplicate}): the list then shows the copy, and a notice offers to open it. */
   duplicate(artifact: PageArtifact): Promise<void>;
   remove(artifact: PageArtifact): Promise<void>;
-  undo(trash: string): Promise<void>;
+  undo(trash: string | readonly string[]): Promise<void>;
   /** Follow the library's events; the returned function stops. */
   watchEvents(): () => void;
   /** Take the thumbnails the list lacks (one that is there stays) while the page is on screen; the returned function stops. */
@@ -530,6 +555,7 @@ export interface PageStoreOptions {
 const COVER_QUIET_MS = 60_000;
 
 const LAYOUT_KEY = 'open-artifacts.view';
+const EXPANDED_KEY = 'open-artifacts.folders.open';
 
 /** A URL with one search parameter set; the URL as it is when it does not parse. */
 function withParam(url: string, name: string, value: string): string {
@@ -549,6 +575,15 @@ function readLayout(storage: PageHost['storage']): Layout {
     return storage?.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'grid';
   } catch {
     return 'grid';
+  }
+}
+
+function readExpanded(storage: PageHost['storage']): string[] {
+  try {
+    const kept: unknown = JSON.parse(storage?.getItem(EXPANDED_KEY) ?? '[]');
+    return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
   }
 }
 
@@ -675,6 +710,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300, coverQuietMs
       say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
       if (!quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
       return true;
+    };
+
+    /** The artifacts chosen, for an action on all of them that starts now; null when there are none, or one is under way. */
+    const chosen = (busy: NonNullable<PageState['pickBusy']>): readonly string[] | null => {
+      const { picked, pickBusy } = get();
+      if (picked === null || picked.ids.length === 0 || pickBusy !== null) return null;
+      set({ pickBusy: busy });
+      return picked.ids;
     };
 
     /** Closing an import or leaving its folder should never make the result take over what is now on screen. */
@@ -853,6 +896,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300, coverQuietMs
       filters: NO_FILTERS,
       query: '',
       layout: readLayout(host.storage),
+      expanded: readExpanded(host.storage),
+      picked: null,
+      pickBusy: null,
       menuFor: null,
       dialog: null,
       importDialog: null,
@@ -925,6 +971,134 @@ export function createPageStore({ api, host, t, eventDelayMs = 300, coverQuietMs
           // Storage refused: the choice lasts this visit.
         }
       },
+      expandFolder(id, open) {
+        const { expanded, folders, foldersRead } = get();
+        if (expanded.includes(id) === open) return;
+        // The ones deleted since are forgotten here, once the folders are known.
+        const known = foldersRead ? expanded.filter((one) => folders.some((f) => f.id === one)) : expanded;
+        const next = open ? [...known, id] : known.filter((one) => one !== id);
+        set({ expanded: next });
+        try {
+          host.storage?.setItem(EXPANDED_KEY, JSON.stringify(next));
+        } catch {
+          // Storage refused: they stay open this visit.
+        }
+      },
+
+      startPick(artifact) {
+        if (get().pickBusy !== null) return;
+        set({ picked: artifact && canPick(artifact) ? { ids: [artifact.id], from: artifact.id } : NOTHING_PICKED, menuFor: null });
+      },
+      setPicked(picked) {
+        if (get().picked !== null && get().pickBusy === null) set({ picked });
+      },
+      clickPicked(id, order, range) {
+        const { picked } = get();
+        if (picked !== null) get().setPicked(pickClick(picked, id, order, range));
+      },
+      endPick() {
+        if (get().pickBusy === null) set({ picked: null });
+      },
+
+      async movePicked(to) {
+        const folders = api.folders;
+        const ids = chosen('move');
+        if (!folders || ids === null) return;
+        const left: string[] = [];
+        /** How many are to move: the ones there already are not counted. */
+        let total = 0;
+        let moved = 0;
+        let asks = 0;
+        let problem: string | null = null;
+        /** Where the last one moved came from, to say it of a single one. */
+        let cameFrom: string | null = null;
+        for (const id of ids) {
+          const { artifacts, folders: list, limits } = get();
+          const artifact = artifacts.find((a) => a.id === id);
+          if (!artifact) continue;
+          const what: MoveSubject = { kind: 'artifact', id };
+          const from = placeOf(what, list, artifacts);
+          const refusal = refusalOf(what, to, list, artifacts, limits);
+          if (refusal === 'here') continue;
+          total++;
+          if (refusal !== null) {
+            left.push(id);
+            problem ??= refusalWords(refusal, t, limits, to === null);
+            continue;
+          }
+          const result = await sendMove(folders, { what, to, from });
+          if (result.status === 'moved') {
+            placeAt(what, to);
+            moved++;
+            cameFrom = from;
+            continue;
+          }
+          left.push(id);
+          if (result.status === 'waiting') asks++;
+          else {
+            problem ??= moveFailure(result.error, t, artifact.title, limits);
+            // No answer at all: the rest would only wait for the same.
+            if (errorCode(result.error) === '') {
+              const rest = ids.slice(ids.indexOf(id) + 1);
+              left.push(...rest);
+              total += rest.length;
+              break;
+            }
+          }
+        }
+        const name = (id: string | null) => folderLabel(get().folders.find((f) => f.id === id), t);
+        const count = String(moved);
+        let done = '';
+        if (moved > 0 && moved < total) done = t('pick.movedSome', { count, total: String(total) });
+        else if (moved === 1) done = to === null ? t('folder.movedOut', { from: name(cameFrom) }) : t('folder.movedTo', { to: name(to) });
+        else if (moved > 1) done = to === null ? t('pick.movedOut', { count }) : t('pick.movedTo', { count, to: name(to) });
+        const words = [done, asks > 0 ? t('pick.asks', { count: String(asks) }) : '', problem ?? ''].filter(Boolean).join(' ');
+        set({ pickBusy: null, picked: left.length > 0 ? { ids: left, from: null } : null });
+        if (words) {
+          say(words);
+          get().showToast(words, left.length > 0 ? 'error' : 'info');
+        }
+        void get().reload();
+      },
+
+      async pinPicked(pinned) {
+        const ids = chosen('pin');
+        if (ids === null) return;
+        for (const id of ids) {
+          const artifact = get().artifacts.find((a) => a.id === id);
+          if (artifact && artifact.pinned !== pinned) await get().pin(artifact, pinned);
+        }
+        set({ pickBusy: null });
+      },
+
+      async removePicked() {
+        const ids = chosen('delete');
+        if (ids === null) return;
+        const total = ids.length;
+        const trash: string[] = [];
+        const left: string[] = [];
+        let gone = 0;
+        let problem = '';
+        for (const id of ids) {
+          const artifact = get().artifacts.find((a) => a.id === id);
+          if (!artifact) continue;
+          try {
+            const removed = await api.remove(id);
+            if (removed.trash) trash.push(removed.trash);
+            gone++;
+            set({ artifacts: get().artifacts.filter((a) => a.id !== id) });
+          } catch (error) {
+            left.push(id);
+            problem ||= t('action.failed', { message: (error as Error).message });
+          }
+        }
+        set({ pickBusy: null, picked: left.length > 0 ? { ids: left, from: null } : null });
+        const done = gone === 0 ? '' : gone < total ? t('pick.deletedSome', { count: String(gone), total: String(total) }) : t('pick.deleted', { count: String(gone) });
+        const words = [done, problem].filter(Boolean).join(' ');
+        if (words) get().showToast(words, problem ? 'error' : 'info', trash.length > 0 ? trash : undefined);
+        void get().reload();
+      },
+
       setMenuFor: (menuFor) => set({ menuFor }),
       openDialog: (dialog) => set({ dialog, menuFor: null }),
       closeDialog: () => set({ dialog: null }),
@@ -1219,12 +1393,10 @@ export function createPageStore({ api, host, t, eventDelayMs = 300, coverQuietMs
 
       async undo(trash) {
         set({ toast: null });
-        try {
-          await api.restore(trash);
-          await get().reload();
-        } catch (error) {
-          failed(error);
-        }
+        const problems: unknown[] = [];
+        for (const one of typeof trash === 'string' ? [trash] : trash) await api.restore(one).catch((error: unknown) => problems.push(error));
+        await get().reload();
+        if (problems.length > 0) failed(problems[0]);
       },
 
       watchEvents() {

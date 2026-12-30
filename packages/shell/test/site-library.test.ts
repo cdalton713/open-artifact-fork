@@ -223,6 +223,8 @@ describe('site library: the home page', () => {
     const en = siteWords('en', home);
     assert.equal(en('action.delete'), 'moveToTrash');
     assert.equal(en('toast.deleted', { title: 'Deck' }), 'movedToTrash:Deck');
+    // Several at once go to the trash too: nothing is said of files on a disk.
+    assert.deepEqual(['pick.deleteTitle', 'pick.deleteMoves', 'pick.deleted', 'pick.deletedSome'].map((key) => en(key)), ['siteTrashManyTitle', 'siteTrashManyBody', 'movedManyToTrash', 'movedSomeToTrash']);
     assert.equal(en('empty.body'), 'noArtifactsCloud');
     // A folder is deleted, not moved to the trash: what was in it moves up.
     assert.equal(en('folder.delete'), 'Delete');

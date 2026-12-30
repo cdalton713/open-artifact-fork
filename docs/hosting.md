@@ -75,7 +75,8 @@ The product and the code use different words for the same things. The guides use
   on the page; nothing is saved. A card's menu (**More actions**) has **Pin**, **Rename** (editors and owners),
   **Copy address**, **Share…**, **Move to** and **Move to trash** (owners): moving to the trash asks first and can be
   undone from the notice or from **Settings → Trash**. **New** has **New folder**: the page sorts artifacts into folders
-  ([Folders on a site](library.md#folders-on-a-site)), and **Move to** files one in a folder.
+  ([Folders on a site](library.md#folders-on-a-site)), and **Move to** files one in a folder. **Select** moves, pins or
+  trashes [several of your own](library.md#select-several-artifacts) at once.
 - A [rename](library.md#rename-an-artifact) from a card follows the same editing rules as a rename in the editor.
   For example, even the owner needs to unlock a locked document first.
 - An agent that cannot run Open Artifacts locally can use the site directly over **remote MCP** (`/mcp` on the site).

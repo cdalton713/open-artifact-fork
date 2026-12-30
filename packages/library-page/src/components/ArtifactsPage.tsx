@@ -68,12 +68,14 @@ import { TemplateUseDialog } from '../gallery/TemplateUse.tsx';
 import { isBuiltin, templateShelf, tileTitle } from '../gallery/logic.ts';
 import { Dialog } from './Dialog.tsx';
 import { Menu, SubMenu } from './Menu.tsx';
-import { AccessBadge, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { AccessBadge, DragPill, FolderCard, FolderDeleteDialog, FolderDescribeDialog, FolderMark, FolderMenu, FolderNameDialog, FolderPath, FolderRow, MoveConfirmDialog, MoveDialog, MovePanel, MoveSaid, treeKeys, useMoveDrag, type FolderAct, type MoveDrag } from './Folders.tsx';
+import { PickBar, PickDeleteDialog, PickTick, pickAttrs, type PickItem } from './Pick.tsx';
 import { FolderSharingDialog } from './FolderSharing.tsx';
 import { FolderStrips } from './FolderStrips.tsx';
 import { deleteBlocked, folderItemActs, folderItemMark } from '../folder-sharing.ts';
 import { artifactActs, folderAccess, folderActs, folderStatus, sharingKnown, type ListedIn } from '../access.ts';
 import { folderCells, folderHolds, folderIndex, folderLabel, folderTimes, listing, popupOn, type Entry, type HeldPopup, type Listing, type MoveSubject } from '../folders.ts';
+import { canPick, keepPicked, listedArtifacts } from '../pick.ts';
 import { ago, since, useNow } from '../time.ts';
 import { StartDialog } from './StartDialog.tsx';
 import { BACK_ICON, NarrowProvider, useNarrowBox } from './Panel.tsx';
@@ -302,6 +304,7 @@ function ActionsMenu({
   designDefault,
   copy,
   template,
+  onSelect,
 }: {
   anchor: HTMLElement;
   artifact: PageArtifact;
@@ -325,6 +328,8 @@ function ActionsMenu({
   copy?: { done(): void };
   /** Its template, its restriction and Save as template (ArtifactTemplate.tsx), before the host's own items. */
   template?: ReactNode;
+  /** Starts choosing several artifacts, with this one; left out for one the person may not choose. */
+  onSelect?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   // What the person's role does not allow is left out, and so are its keys (a site's library; on this computer's own
@@ -367,6 +372,12 @@ function ActionsMenu({
             {move.panel}
           </SubMenu>
         ))}
+      {onSelect && (
+        <button type="button" className="oa-menu-item" role="menuitem" data-testid="select" onMouseEnter={() => setOpen(null)} onClick={onSelect}>
+          <Icon d={ICON.select} />
+          <span className="oa-menu-label">{t('pick.select')}</span>
+        </button>
+      )}
       {inFolder && (inFolder.home !== null || inFolder.shares.length > 0) && <div className="oa-menu-rule" role="separator" />}
       {inFolder?.home && (
         <button type="button" className="oa-menu-item" role="menuitem" data-testid={inFolder.home === 'set' ? 'folder-home-set' : 'folder-home-unset'} onMouseEnter={() => setOpen(null)} onClick={inFolder.onHome}>
@@ -688,6 +699,8 @@ interface ItemProps {
   drag?: MoveDrag;
   /** On a folder's page of this computer's library: the folder's home page, or left out of every share of the folder. */
   mark?: 'home' | 'excluded' | null;
+  /** While artifacts are being chosen: a click chooses it, and its own buttons and dragging wait. */
+  pick?: PickItem | undefined;
 }
 
 /** An artifact's mark on a folder's page: Home page, or Not shared (left out of the folder's shares). */
@@ -733,13 +746,14 @@ function MoreButton({ artifact, t, menuOpen, onMenu, extra }: Pick<ItemProps, 'a
   );
 }
 
-function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark }: ItemProps) {
+function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, pick }: ItemProps) {
   const busy = opening === artifact.id;
   return (
-    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)}>
-      <button type="button" className="oa-card" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} onClick={() => onOpen(artifact)} data-type={artifact.type}>
+    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} {...pickedAttrs(pick)} style={typeStyle(artifact.type)} {...dragOf(artifact, pick ? undefined : drag)}>
+      <button type="button" className="oa-card" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} data-type={artifact.type} {...(pick ? pickAttrs(pick, artifact, t) : { onClick: () => onOpen(artifact) })}>
         <span className="oa-preview-wrap" style={{ display: 'block', position: 'relative', width: '100%' }}>
           <Preview artifact={artifact} />
+          {pick && <PickTick pick={pick} />}
           {busy && (
             <span className="oa-busy">
               <span className="oa-spinner" />
@@ -766,19 +780,24 @@ function Card({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen
           </span>
         </span>
       </button>
-      <div className="oa-actions">
-        <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} />
-        <PinButton artifact={artifact} t={t} onPin={onPin} />
-      </div>
+      {!pick && (
+        <div className="oa-actions">
+          <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} />
+          <PinButton artifact={artifact} t={t} onPin={onPin} />
+        </div>
+      )}
     </li>
   );
 }
 
-function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark }: ItemProps) {
+const pickedAttrs = (pick: PickItem | undefined) => (pick ? { 'data-picked': pick.on, ...(pick.can ? {} : { 'data-pick-off': true }) } : {});
+
+function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen, onMenu, place, drag, mark, pick }: ItemProps) {
   const busy = opening === artifact.id;
   return (
-    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} style={typeStyle(artifact.type)} {...dragOf(artifact, drag)}>
-      <button type="button" className="oa-row" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} onClick={() => onOpen(artifact)} data-type={artifact.type}>
+    <li className="oa-item" data-menu={menuOpen} data-artifact={artifact.id} {...pickedAttrs(pick)} style={typeStyle(artifact.type)} {...dragOf(artifact, pick ? undefined : drag)}>
+      <button type="button" className="oa-row" disabled={opening !== null} aria-busy={busy} title={hint(artifact, conversation)} data-type={artifact.type} {...(pick ? pickAttrs(pick, artifact, t) : { onClick: () => onOpen(artifact) })}>
+        {pick && <PickTick pick={pick} />}
         <span className="oa-glyph">{busy ? <span className="oa-spinner" /> : <TypeIcon type={artifact.type} />}</span>
         <span className="oa-name">{artifact.title}</span>
         <span className="oa-meta">
@@ -799,8 +818,12 @@ function Row({ artifact, opening, conversation, now, t, onOpen, onPin, menuOpen,
       <div className="oa-row-tools">
         <CopyState id={artifact.id} t={t} />
         <SharedMarks artifact={artifact} t={t} />
-        <PinButton artifact={artifact} t={t} onPin={onPin} />
-        <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} extra="oa-act-more" />
+        {!pick && (
+          <>
+            <PinButton artifact={artifact} t={t} onPin={onPin} />
+            <MoreButton artifact={artifact} t={t} menuOpen={menuOpen} onMenu={onMenu} extra="oa-act-more" />
+          </>
+        )}
       </div>
     </li>
   );
@@ -1072,6 +1095,17 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   const filters = usePage((s) => s.filters);
   const query = usePage((s) => s.query);
   const layout = usePage((s) => s.layout);
+  const expanded = usePage((s) => s.expanded);
+  const expandFolder = usePage((s) => s.expandFolder);
+  const picked = usePage((s) => s.picked);
+  const pickBusy = usePage((s) => s.pickBusy);
+  const startPick = usePage((s) => s.startPick);
+  const setPicked = usePage((s) => s.setPicked);
+  const clickPicked = usePage((s) => s.clickPicked);
+  const endPick = usePage((s) => s.endPick);
+  const movePicked = usePage((s) => s.movePicked);
+  const pinPicked = usePage((s) => s.pinPicked);
+  const removePicked = usePage((s) => s.removePicked);
   const dialog = usePage((s) => s.dialog);
   const importDialog = usePage((s) => s.importDialog);
   const openImport = usePage((s) => s.openImport);
@@ -1289,6 +1323,26 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     void move(what, to, { quiet });
   };
   const drag = useMoveDrag({ folders, artifacts, limits, pill, onMove: moveWith });
+  // The list view is a tree: what is in each folder open in place, by folder. A search or a filter lists everything flat.
+  const nested = useMemo(() => {
+    const found = new Map<string, Listing>();
+    if (view?.kind === 'mixed' && layout === 'list') for (const id of expanded) if (index.byId.has(id)) found.set(id, listing(artifacts, folders, { filters, query, now, locale, sessionTitle, folder: id }));
+    return found;
+  }, [view, layout, expanded, index, artifacts, folders, filters, query, now, locale, sessionTitle]);
+  // Choosing artifacts: among the ones listed, in the order they are listed.
+  const listed = useMemo(() => (view === null ? shown : listedArtifacts(view, (id) => nested.get(id) ?? null)).filter(canPick), [view, shown, nested]);
+  const order = useMemo(() => listed.map((a) => a.id), [listed]);
+  const chosen = useMemo(() => (picked === null ? [] : listed.filter((a) => picked.ids.includes(a.id))), [picked, listed]);
+  useEffect(() => {
+    if (picked === null || pickBusy !== null) return;
+    const kept = keepPicked(picked, order);
+    if (kept !== picked) setPicked(kept);
+  }, [picked, pickBusy, order, setPicked]);
+  useEffect(() => endPick(), [endPick, folderAt, inView, narrowHome]);
+  /** The dialog open for the chosen artifacts, when there are several: one alone has its own (Move to, Delete). */
+  const [pickDialog, setPickDialog] = useState<'move' | 'delete' | null>(null);
+  const pickItem = (artifact: PageArtifact): PickItem | undefined =>
+    picked === null ? undefined : { on: picked.ids.includes(artifact.id), can: canPick(artifact), toggle: (range) => clickPicked(artifact.id, order, range) };
   const closePopup = useMemo(() => () => setPopup(null), []);
   const actionsFor = popup?.kind === 'actions' ? artifacts.find((a) => a.id === popup.id) : undefined;
   const dialogFor = dialog ? artifacts.find((a) => a.id === dialog.id) : undefined;
@@ -1337,6 +1391,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     onMenu: (a, anchor) => setPopup((p) => (p?.kind === 'actions' && p.id === a.id ? null : { kind: 'actions', anchor, id: a.id })),
     ...(hasFolders ? { drag } : {}),
     mark: markOf(artifact),
+    pick: pickItem(artifact),
   });
 
   const onFolderMenu = (folder: PageFolder, anchor: HTMLElement) =>
@@ -1357,12 +1412,30 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       onOpen: (f: PageFolder) => openFolder(f.id),
       onMenu: onFolderMenu,
       drag,
+      picking: picked !== null,
     };
-    return layout === 'grid' ? <FolderCard {...props} cells={folderCells(folder.id, folders, artifacts, locale)} /> : <FolderRow {...props} />;
+    if (layout === 'grid') return <FolderCard {...props} cells={folderCells(folder.id, folders, artifacts, locale)} />;
+    if (listed === 'found') return <FolderRow {...props} />;
+    const inside = nested.get(folder.id);
+    return (
+      <FolderRow
+        {...props}
+        branch={{
+          open: inside !== undefined,
+          empty: !folderHolds(folder.id, folders, artifacts),
+          toggle: () => expandFolder(folder.id, inside === undefined),
+          nest: inside?.kind === 'mixed' && (
+            <ul className="oa-list oa-nest" aria-label={t('folder.inside', { name: folderLabel(folder, t) })} {...(index.path(folder.id).length > 3 ? { 'data-deep': 'true' } : {})} {...drag.target(folder.id)}>
+              {inside.entries.map(entryItem)}
+            </ul>
+          ),
+        }}
+      />
+    );
   };
   const artifactItem = (artifact: PageArtifact, place?: string) =>
     layout === 'grid' ? <Card key={artifact.id} {...itemProps(artifact)} {...(place ? { place } : {})} /> : <Row key={artifact.id} {...itemProps(artifact)} {...(place ? { place } : {})} />;
-  const entryItem = (entry: Entry) => (entry.kind === 'folder' ? folderItem(entry.folder, entry.at, inFolder ? 'folder' : 'home') : artifactItem(entry.artifact));
+  const entryItem = (entry: Entry): ReactNode => (entry.kind === 'folder' ? folderItem(entry.folder, entry.at, inFolder ? 'folder' : 'home') : artifactItem(entry.artifact));
   const listClass = layout === 'grid' ? 'oa-grid' : 'oa-list';
   const placeOfArtifact = (artifact: PageArtifact) => {
     const at = index.folderOf(artifact);
@@ -1386,6 +1459,15 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
   /** What a view lists with the host's folders: folders and artifacts in one list, or a search's two sections. */
   const folderListing = (shown: Listing): ReactNode => {
     if (shown.kind === 'mixed') {
+      // In the list view, folders open in place, and what is dragged out of one lands in the folder on screen (or in none).
+      const tree = layout === 'list' && shown.entries.some((entry) => entry.kind === 'folder');
+      if (tree) {
+        return (
+          <ul className="oa-list oa-tree" data-testid="folder-tree" onKeyDown={treeKeys} {...drag.target(inFolder ? folderAt : null)}>
+            {shown.entries.map(entryItem)}
+          </ul>
+        );
+      }
       if (shown.entries.length > 0) return <ul className={listClass}>{shown.entries.map(entryItem)}</ul>;
       if (inFolder) {
         return (
@@ -1555,6 +1637,37 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       <Icon d={layout === 'grid' ? ICON.list : ICON.grid} size={18} />
     </button>
   );
+  /** Choosing several artifacts; there when the list holds one that can be chosen. A narrow page has it in an artifact's menu. */
+  const selectTool = !narrow && (picked !== null || listed.length > 0) && (
+    <button type="button" className="oa-tool" data-testid="pick-start" aria-label={t('pick.select')} title={t('pick.select')} aria-pressed={picked !== null} onClick={() => (picked === null ? startPick() : endPick())}>
+      <Icon d={ICON.select} size={18} />
+    </button>
+  );
+  const pickBar = picked !== null && (
+    <PickBar
+      artifacts={chosen}
+      listed={listed.length}
+      busy={pickBusy}
+      t={t}
+      onAll={(all) => setPicked({ ids: all ? order : [], from: null })}
+      onExit={endPick}
+      {...(hasFolders
+        ? {
+            onMove: (anchor: HTMLElement) => {
+              dialogAnchor.current = anchor;
+              if (chosen.length === 1) openFolderDialog({ kind: 'move', what: { kind: 'artifact', id: chosen[0]!.id } });
+              else setPickDialog('move');
+            },
+          }
+        : {})}
+      onPin={(pinned) => void pinPicked(pinned)}
+      onDelete={(anchor) => {
+        dialogAnchor.current = anchor;
+        if (chosen.length === 1) openDialog({ kind: 'delete', id: chosen[0]!.id });
+        else setPickDialog('delete');
+      }}
+    />
+  );
   /** Every local copy, synced at once; there when there is one. */
   const syncTool = localCopies.length > 0 && (
     <button
@@ -1600,6 +1713,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
     <>
       {searching || query ? searchField : searchTool}
       {syncTool}
+      {selectTool}
       {filterTool}
       {layoutTool}
     </>
@@ -1828,6 +1942,12 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
       data-platform={platform}
       {...(narrow ? { 'data-narrow': 'true' } : {})}
       {...(drag.active ? { 'data-dragging': 'true' } : {})}
+      {...(picked !== null ? { 'data-picking': 'true' } : {})}
+      // Escape stops choosing, unless something over the page (a menu, a dialog, the search) takes it.
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || picked === null || event.defaultPrevented || popup !== null || pickDialog !== null || isEditableTarget(event.target) || modalOpen()) return;
+        endPick();
+      }}
       // A dragged link may land (files are left to the host): its text is readable only once dropped.
       onDragOver={(event) => {
         if (!linkLands || !dragOffersLink([...event.dataTransfer.types]) || isEditableTarget(event.target) || modalOpen()) return;
@@ -1987,6 +2107,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
               )}
               {shelf && shelfShown && !narrow && <HomeTemplates installed={shelf.installed} official={shelf.official} title={official.title} t={t} canCreate={canCreate} />}
               {homeHead}
+              {pickBar}
               {status === 'loading' && artifacts.length === 0 ? (
                 <ul className="oa-grid oa-skeleton" aria-hidden="true">
                   {[0, 1, 2].map((i) => (
@@ -2105,6 +2226,15 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           }
           {...(api.copies && actionsFor.published ? { copy: { done: () => setPopup(null) } } : {})}
           {...(inFolderActs(actionsFor) ? { inFolder: inFolderActs(actionsFor)! } : {})}
+          // The narrow home lists a few of them, not the library: there is nothing to choose from.
+          onSelect={
+            !narrowHome && canPick(actionsFor)
+              ? () => {
+                  setPopup(null);
+                  startPick(actionsFor);
+                }
+              : undefined
+          }
           {...(api.designDefault && actionsFor.type === DESIGN_SYSTEM_TYPE
             ? {
                 designDefault: {
@@ -2183,7 +2313,36 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           returnFocus={dialogAnchor.current}
           onDelete={() => {
             closeDialog();
+            endPick();
             void remove(dialogFor);
+          }}
+        />
+      )}
+      {pickDialog === 'delete' && (
+        <PickDeleteDialog
+          artifacts={chosen}
+          isFolderDefault={(a) => folders.some((f) => f.designSystem?.id === a.id && f.designSystem.from === f.id)}
+          t={t}
+          returnFocus={dialogAnchor.current}
+          onClose={() => setPickDialog(null)}
+          onDelete={() => {
+            setPickDialog(null);
+            void removePicked();
+          }}
+        />
+      )}
+      {pickDialog === 'move' && (
+        <MoveDialog
+          folders={folders}
+          artifacts={artifacts}
+          limits={limits}
+          what={chosen.map((a) => ({ kind: 'artifact' as const, id: a.id }))}
+          t={t}
+          returnFocus={dialogAnchor.current}
+          onClose={() => setPickDialog(null)}
+          onMove={(to) => {
+            setPickDialog(null);
+            void movePicked(to);
           }}
         />
       )}
@@ -2270,6 +2429,7 @@ export function ArtifactsPage({ canCreate, theme, platform, searchButton = true,
           onClose={closeFolderDialog}
           onMove={(to) => {
             closeFolderDialog();
+            endPick();
             moveWith(folderDialog.what, to);
           }}
         />

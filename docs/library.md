@@ -102,8 +102,8 @@ From the top: the **New** tiles, the **Templates** shelf, then **Your artifacts*
   **Browse all templates →** move it a row's width (a trackpad scrolls it too), and it ends with **Browse all
   templates**. With nothing to show, the tiles end with **Browse templates…** instead.
 - **Your artifacts**, with how many there are (or how many a filter or a search leaves, "3 of 23"), has the library's
-  search, **Sort and filter** and the list or grid switch at its right; **New** stays at the top. A folder's page has
-  them in its own heading.
+  search, [**Select**](#select-several-artifacts), **Sort and filter** and the list or grid switch at its right; **New**
+  stays at the top. A folder's page has them in its own heading.
 
 ## Local copies
 
@@ -291,12 +291,29 @@ Deleting an artifact from the title menu asks first. Back in the list you have t
 as when deleting from a card. On this computer the files stay on disk, and any web share stays live. On a site,
 you can also restore it later from **Settings → Trash**.
 
+### In the list view
+
+Switch to **List view** and the list becomes a tree. The arrow before a folder shows what is in it under its row, folders
+inside folders too, and the page stays where it is. The folders you leave open are open the next time. A click on the
+folder's name still opens its page.
+
+You can drag onto any row you see:
+
+- onto a folder, however deep it is, to file something there;
+- among what an open folder holds, which files it in that folder;
+- among the rows of the list itself, which takes it out: to the top level on the home page, or into the folder whose page
+  you are on.
+
+On the keyboard, **→** opens a folder and then goes into it, **←** closes it or goes to the folder a row is in, and **↑**
+and **↓** go from row to row. A search or a filter lists everything flat, without the arrows.
+
 ## Put artifacts in a folder, and take them out
 
 - **Move to** in an artifact's card menu opens a list of your folders. Search for one by name, pick it, or pick **No
   folder** to take the artifact out of every folder. A place that cannot take it is greyed out and says why.
 - Drag an artifact's card onto a folder's card. On a folder's page, drag it onto a folder in the path, or onto
-  **Artifacts** to take it out to the top level. While you drag, the places that take it are highlighted.
+  **Artifacts** to take it out to the top level. While you drag, the places that take it are highlighted. The [list
+  view](#in-the-list-view) reaches folders inside folders too.
 - An artifact you make **inside a folder** (with **New** on that folder's page) is filed in that folder. A duplicate of
   an artifact is filed where the original is.
 
@@ -307,6 +324,26 @@ When you choose **Make a copy** in **Import from link…**, the library remember
 If moving the copy there needs a sharing decision, review it first. If you cancel the move or the folder
 can no longer take the copy, the notice tells you where to find it. You can retry the move without downloading
 the artifact again.
+
+## Select several artifacts
+
+To file, pin or delete several artifacts at once, click **Select** beside the search, or choose **Select** in a card's
+menu to start with that one (in a [side panel](#in-a-side-panel) the menu is where it is).
+
+- **Choose them.** A click on a card or a row now chooses it instead of opening it. Hold **Shift** and click to choose
+  everything between the last one and this one. **Select all** takes all that is listed; search or filter first to
+  narrow that. In the list view, those in the folders you opened count as listed.
+- **Then** use the bar over the list, which stays in sight while you scroll: **Move to…**, **Pin** or **Unpin**, and
+  **Delete**.
+- **Escape**, or **×** in the bar, stops choosing and changes nothing.
+
+Good to know:
+
+- What leaves the list (another search, a folder you close) is no longer chosen, so nothing you cannot see is deleted.
+- **Delete** asks once, naming them, and one **Undo** brings all of them back.
+- If some cannot be moved or deleted, the notice says how many and why, and those stay chosen.
+- Folders cannot be chosen, and on a site only your own artifacts can. A folder shared with others takes several
+  artifacts one at a time, because each move [asks who it lets in](#a-move-that-changes-who-can-open-something-asks-first).
 
 ## Move, rename, pin and delete a folder
 
@@ -584,6 +621,7 @@ What the menu offers follows the person's role on the artifact:
 | **Pin** / **Unpin**, **Copy address**, **Share…** | Everyone with a role on the artifact (pinning is each person's own). |
 | **Rename** | Editors and the owner. |
 | **Move to**, and dragging onto a folder | The owner. |
+| **Select** ([several at once](#select-several-artifacts)) | The owner. |
 | **Move to trash** | The owner. It asks first, then says it moved the artifact with an **Undo**; **Settings → Trash** restores it. |
 
 A folder's menu follows the role the same way: **Rename**, **Move to…** and **Delete** are the owner's, **Pin** and

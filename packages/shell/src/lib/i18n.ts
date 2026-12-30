@@ -720,6 +720,8 @@ const EN = {
   // ---- a site's library: the trash, and sharing a library folder
   siteTrashTitle: 'Move “{title}” to the trash?',
   siteTrashBody: 'It goes to Trash, where you can restore it. Until then nobody it is shared with can open it.',
+  siteTrashManyTitle: 'Move {count} artifacts to the trash?',
+  siteTrashManyBody: 'They go to Trash, where you can restore them. Until then nobody they are shared with can open them.',
   folderShareTitle: 'Share “{name}”',
   folderShareLoadFailed: 'Could not read who has access: {error}',
   folderShareFailed: 'That did not change: {error}',
@@ -1261,6 +1263,8 @@ const EN = {
   couldNotPurge: 'Could not delete it: {error}',
   moveToTrash: 'Move to trash',
   movedToTrash: 'Moved "{title}" to the trash.',
+  movedManyToTrash: 'Moved {count} artifacts to the trash.',
+  movedSomeToTrash: 'Moved {count} of {total} to the trash.',
   openTrash: 'Open trash',
   // site settings for built-in and published types, and a published type’s page
   siteBuiltinTypes: 'Built-in types',
@@ -2175,6 +2179,8 @@ const ZH: Partial<Record<MessageKey, string>> = {
 
   siteTrashTitle: '把「{title}」移到回收站？',
   siteTrashBody: '它会进回收站，可以在那里恢复。恢复之前，分享给的人都打不开它。',
+  siteTrashManyTitle: '把 {count} 个作品移到回收站？',
+  siteTrashManyBody: '它们会进回收站，可以在那里恢复。恢复之前，分享给的人都打不开它们。',
   folderShareTitle: '分享「{name}」',
   folderShareLoadFailed: '读不到谁有访问权限：{error}',
   folderShareFailed: '没有改成：{error}',
@@ -2710,6 +2716,8 @@ const ZH: Partial<Record<MessageKey, string>> = {
   couldNotPurge: '没能删除：{error}',
   moveToTrash: '移到回收站',
   movedToTrash: '已把「{title}」移到回收站。',
+  movedManyToTrash: '已把 {count} 个作品移到回收站。',
+  movedSomeToTrash: '已把 {total} 个中的 {count} 个移到回收站。',
   openTrash: '打开回收站',
   siteBuiltinTypes: '内置类型',
   siteTypesOneDomain: '本站的应用和内容共用一个域名，因此无法运行 Page 作品和自定义类型。',

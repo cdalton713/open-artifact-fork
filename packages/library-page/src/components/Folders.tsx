@@ -11,11 +11,11 @@
  * have Move to.
  */
 import { FOLDER_DESCRIPTION_MAX, FOLDER_FOLLOWS, folderName, type FolderFollow, type FolderLimits } from '@openartifactsai/protocol';
-import { type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FolderMovePreview } from '@openartifactsai/protocol';
 import { accessWords, folderActs, previewWords, type FolderAccess } from '../access.ts';
 import { usePageEnv } from '../env.tsx';
-import { folderCells, folderIndex, folderLabel, moveOptions, NAME_PROBLEMS, refusalOf, refusalWords, type Cell, type MoveOption, type MoveSubject } from '../folders.ts';
+import { folderCells, folderIndex, folderLabel, moveOptions, NAME_PROBLEMS, placeOf, refusalOf, refusalWords, type Cell, type MoveOption, type MoveSubject } from '../folders.ts';
 import type { Translate } from '../i18n.ts';
 import { PAGE_MOVE_TYPE } from '../import-link.ts';
 import type { PageArtifact, PageFolder } from '../library/routes.ts';
@@ -150,7 +150,7 @@ export function useMoveDrag({ folders, artifacts, limits, pill, onMove }: {
         ...(faded ? { 'data-faded': 'true' } : {}),
         onDragStart(event: ReactDragEvent<HTMLElement>) {
           // A drag that starts in a field, or on a button of the card's own, is not this one.
-          if ((event.target as HTMLElement).closest?.('input, textarea, .oa-actions, .oa-row-tools')) return;
+          if ((event.target as HTMLElement).closest?.('input, textarea, .oa-actions, .oa-row-tools, .oa-twist')) return;
           const token = Math.random().toString(36).slice(2);
           const data = event.dataTransfer;
           data.clearData();
@@ -198,8 +198,14 @@ export function useMoveDrag({ folders, artifacts, limits, pill, onMove }: {
             setDrag({ what: now.what, away: true });
           }
           const why = refusal(to);
-          // A place that takes nothing of this kind (a site's role) does not take the drop at all.
-          if (!now.away || why === 'here' || why === 'closed') return;
+          // A place that takes nothing of this kind (a site's role) does not take the drop at all, and neither does the
+          // list around it: over its own folder's row, what is dragged stays where it is.
+          if (!now.away) return;
+          if (why === 'here' || why === 'closed') {
+            event.stopPropagation();
+            if (over !== null) setOver(null);
+            return;
+          }
           event.preventDefault();
           event.stopPropagation();
           event.dataTransfer.dropEffect = 'move';
@@ -251,6 +257,46 @@ export interface FolderItemProps {
   onOpen(folder: PageFolder): void;
   onMenu(folder: PageFolder, anchor: HTMLElement): void;
   drag: MoveDrag;
+  /** The person is choosing artifacts: a folder is neither chosen, opened nor dragged meanwhile. */
+  picking?: boolean;
+}
+
+/** What a folder's row does in the list's tree: opens in place, showing what is in it (`nest`) under it. */
+export interface FolderBranch {
+  open: boolean;
+  /** Nothing is in it: there is nothing to open. */
+  empty: boolean;
+  toggle(): void;
+  nest: ReactNode;
+}
+
+/**
+ * The keys of the list's tree, on a row: → opens a folder in place, then goes to the first row in it; ← closes it, or
+ * goes to the row of the folder this one is in; ↑ and ↓ go to the row above and below.
+ */
+export function treeKeys(event: ReactKeyboardEvent<HTMLElement>): void {
+  const row = event.target as HTMLElement;
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !row.matches?.('.oa-row')) return;
+  const branch = row.closest('.oa-item')?.parentElement?.closest<HTMLElement>('.oa-branch');
+  const own = row.closest('[data-folder-card]') !== null ? branch : null;
+  const twist = own?.querySelector<HTMLElement>('.oa-twist');
+  const open = twist?.getAttribute('aria-expanded') === 'true';
+  let to: HTMLElement | null | undefined;
+  if (event.key === 'ArrowRight') {
+    if (!twist) return;
+    if (!open) twist.click();
+    else to = own!.querySelector<HTMLElement>(':scope > .oa-nest .oa-row');
+  } else if (event.key === 'ArrowLeft') {
+    if (open) twist!.click();
+    else to = row.closest('.oa-nest')?.parentElement?.querySelector<HTMLElement>('.oa-row');
+    if (!open && !to) return;
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('.oa-row')];
+    to = rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)];
+    if (!to) return;
+  } else return;
+  event.preventDefault();
+  to?.focus();
 }
 
 function folderMeta({ at, place, status, now, t }: Pick<FolderItemProps, 'at' | 'place' | 'status' | 'now' | 't'>): string {
@@ -293,22 +339,25 @@ export function AccessBadge({ access, t }: { access: FolderAccess | null; t: Tra
 const folderAria = (folder: PageFolder, place: string | undefined, t: Translate) =>
   place ? t('folder.labelIn', { name: folderLabel(folder, t), place }) : t('folder.label', { name: folderLabel(folder, t) });
 
+/** A folder's button while artifacts are being chosen: off, saying why. */
+const lockedFolder = (picking: boolean | undefined, t: Translate) => (picking ? { 'aria-disabled': true, title: t('pick.folder') } : {});
+
 export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells } = props;
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, cells, picking } = props;
   const name = folderLabel(folder, t);
   return (
     <li
       className="oa-item"
       data-folder-card={folder.id}
       data-menu={menuOpen}
-      {...(folder.can.includes('move') ? drag.source({ kind: 'folder', id: folder.id }) : {})}
+      {...(!picking && folder.can.includes('move') ? drag.source({ kind: 'folder', id: folder.id }) : {})}
       {...drag.target(folder.id)}
       onContextMenu={(event) => {
         event.preventDefault();
         onMenu(folder, event.currentTarget.querySelector<HTMLElement>('.oa-act') ?? event.currentTarget);
       }}
     >
-      <button type="button" className="oa-card oa-folder-card" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
+      <button type="button" className="oa-card oa-folder-card" aria-label={folderAria(folder, place, t)} {...lockedFolder(picking, t)} onClick={() => !picking && onOpen(folder)}>
         <span className="oa-folder-cells" aria-hidden="true">
           {cells.map((cell, i) => (
             <CellPicture key={i} cell={cell} />
@@ -333,21 +382,37 @@ export function FolderCard(props: FolderItemProps & { cells: Cell[] }) {
   );
 }
 
-export function FolderRow(props: FolderItemProps) {
-  const { folder, place, t, menuOpen, onOpen, onMenu, drag } = props;
-  return (
-    <li
+/** A folder's row; with `branch`, one of the list's tree: a button at its start opens it in place. */
+export function FolderRow(props: FolderItemProps & { branch?: FolderBranch }) {
+  const { folder, place, t, menuOpen, onOpen, onMenu, drag, picking, branch } = props;
+  // What is in it is listed beside its row, not inside it: the row alone is dragged, and takes the row's menu.
+  const Item = branch ? 'div' : 'li';
+  const row = (
+    <Item
       className="oa-item"
       data-folder-card={folder.id}
       data-menu={menuOpen}
-      {...(folder.can.includes('move') ? drag.source({ kind: 'folder', id: folder.id }) : {})}
+      {...(!picking && folder.can.includes('move') ? drag.source({ kind: 'folder', id: folder.id }) : {})}
       {...drag.target(folder.id)}
       onContextMenu={(event) => {
         event.preventDefault();
         onMenu(folder, event.currentTarget.querySelector<HTMLElement>('.oa-act-more') ?? event.currentTarget);
       }}
     >
-      <button type="button" className="oa-row" aria-label={folderAria(folder, place, t)} onClick={() => onOpen(folder)}>
+      {branch && !branch.empty && (
+        <button
+          type="button"
+          className="oa-twist"
+          data-testid="folder-expand"
+          aria-expanded={branch.open}
+          aria-label={t('folder.expand', { name: folderLabel(folder, t) })}
+          title={t('folder.expand', { name: folderLabel(folder, t) })}
+          onClick={branch.toggle}
+        >
+          <Icon d={ICON.chevron} size={14} />
+        </button>
+      )}
+      <button type="button" className="oa-row" aria-label={folderAria(folder, place, t)} {...lockedFolder(picking, t)} onClick={() => !picking && onOpen(folder)}>
         <FolderMark />
         <span className="oa-name">{folderLabel(folder, t)}</span>
         <span className="oa-meta">
@@ -359,6 +424,13 @@ export function FolderRow(props: FolderItemProps) {
         {folder.pinned && <FolderPinned t={t} />}
         <FolderMoreButton folder={folder} t={t} menuOpen={menuOpen} onMenu={onMenu} extra="oa-act-more" />
       </div>
+    </Item>
+  );
+  if (!branch) return row;
+  return (
+    <li className="oa-branch" data-folder-branch={folder.id}>
+      {row}
+      {branch.open && !branch.empty && branch.nest}
     </li>
   );
 }
@@ -643,7 +715,7 @@ export function FolderPath({ folder, path, t, drag, menuOpen, onGo, onMenu }: {
 const optionStyle = (option: MoveOption, searching: boolean): CSSProperties | undefined =>
   searching || option.level <= 1 ? undefined : ({ '--oa-level': option.level - 1 } as CSSProperties);
 
-function OptionText({ option, searching, t }: { option: MoveOption; searching: boolean; t: Translate }) {
+function OptionText({ option, searching, many = false, t }: { option: MoveOption; searching: boolean; many?: boolean; t: Translate }) {
   // Someone else's folder says whose it is (at the top of its tree, or anywhere in a search).
   const by = option.group === 'theirs' && option.owner && (searching || option.level <= 1) ? t('folder.by', { name: option.owner }) : '';
   const where = searching && option.path.length > 0 ? t('folder.inPath', { path: option.path.join(' / ') }) : '';
@@ -652,7 +724,7 @@ function OptionText({ option, searching, t }: { option: MoveOption; searching: b
       <span className="oa-move-text">
         <span className="oa-menu-label">{option.id === null ? option.name : folderLabel({ name: option.name }, t)}</span>
         {(by || where) && <span className="oa-move-path">{[by, where].filter(Boolean).join(', ')}</span>}
-        {option.id === null && <span className="oa-move-path">{t('folder.noFolderAbout')}</span>}
+        {option.id === null && <span className="oa-move-path">{t(many ? 'pick.noFolderAbout' : 'folder.noFolderAbout')}</span>}
       </span>
       {option.access && (
         <span className="oa-move-access" data-access={option.access}>
@@ -763,9 +835,12 @@ export function MovePanel({ what, t, onMove, onNew }: { what: MoveSubject; t: Tr
   );
 }
 
-/** Move to from the library or an open artifact, using the location and choices seen when the dialog opened. */
+/**
+ * Move to from the library or an open artifact, using the location and choices seen when the dialog opened. `what`: one
+ * thing, or the several artifacts chosen in the library.
+ */
 export function MoveDialog({ what, folders, artifacts, limits, busy = false, t, returnFocus, onClose, onMove }: {
-  what: MoveSubject;
+  what: MoveSubject | readonly MoveSubject[];
   folders: readonly PageFolder[];
   artifacts: readonly PageArtifact[];
   limits: FolderLimits;
@@ -784,13 +859,13 @@ export function MoveDialog({ what, folders, artifacts, limits, busy = false, t, 
   const locale = t('time.locale');
   const options = useMemo(() => moveOptions(what, folders, artifacts, limits, { query, noFolder: t('folder.noFolder'), locale }), [what, folders, artifacts, limits, query, t, locale]);
   const index = folderIndex(folders);
-  const name = what.kind === 'folder' ? folderLabel(index.byId.get(what.id), t) : (artifacts.find((a) => a.id === what.id)?.title ?? '');
-  const now = what.kind === 'folder' ? index.parentOf(what.id) : (() => {
-    const artifact = artifacts.find((a) => a.id === what.id);
-    return artifact ? index.folderOf(artifact) : null;
-  })();
+  const many = !('kind' in what);
+  const title = many
+    ? t('pick.moveTitle', { count: String(what.length) })
+    : t('folder.moveTitle', { name: what.kind === 'folder' ? folderLabel(index.byId.get(what.id), t) : (artifacts.find((a) => a.id === what.id)?.title ?? '') });
+  const now = many ? null : placeOf(what, folders, artifacts);
   const searching = query.trim() !== '';
-  const reason = (option: MoveOption) => (option.refusal === null ? '' : refusalWords(option.refusal, t, limits, option.id === null));
+  const reason = (option: MoveOption) => (option.refusal === null ? '' : refusalWords(option.refusal, t, limits, option.id === null, many));
   const choose = (option: MoveOption) => {
     if (option.refusal !== null) return setError(reason(option));
     setChosen(option.id);
@@ -798,7 +873,7 @@ export function MoveDialog({ what, folders, artifacts, limits, busy = false, t, 
   };
   const optionId = (i: number) => `${id}-o${i}`;
   return (
-    <Dialog label={t('folder.moveTitle', { name })} onClose={() => !busy && onClose()} returnFocus={returnFocus} testId="folder-move-dialog">
+    <Dialog label={title} onClose={() => !busy && onClose()} returnFocus={returnFocus} testId="folder-move-dialog">
       <form
         inert={busy}
         onSubmit={(event) => {
@@ -812,8 +887,8 @@ export function MoveDialog({ what, folders, artifacts, limits, busy = false, t, 
           onMove(chosen);
         }}
       >
-        <h2>{t('folder.moveTitle', { name })}</h2>
-        <p>{now === null ? t('folder.nowTop') : t('folder.nowIn', { name: folderLabel(index.byId.get(now), t) })}</p>
+        <h2>{title}</h2>
+        <p>{many ? t('pick.moveAbout') : now === null ? t('folder.nowTop') : t('folder.nowIn', { name: folderLabel(index.byId.get(now), t) })}</p>
         <label className="oa-field-label" htmlFor={`${id}-input`}>
           {t('folder.moveTo')}
         </label>
@@ -871,7 +946,7 @@ export function MoveDialog({ what, folders, artifacts, limits, busy = false, t, 
                   choose(option);
                 }}
               >
-                <OptionText option={option} searching={searching} t={t} />
+                <OptionText many={many} option={option} searching={searching} t={t} />
                 {chosen === option.id && (
                   <span className="oa-tick">
                     <Icon d={ICON.tick} />

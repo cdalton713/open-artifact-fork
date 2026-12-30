@@ -464,6 +464,41 @@ export const PAGE_CSS = `
 .oa-list .oa-act:hover{background:color-mix(in srgb,var(--oa-page-text-primary) 8%,transparent)}
 .oa-list .oa-act-more{opacity:1}
 @media (max-width:560px){.oa-row .oa-meta{display:none}}
+/* The list's tree: a button before a folder's row opens it in place; what is in it is listed under it, behind a rule. */
+.oa-tree .oa-item{position:relative;padding-left:26px}
+.oa-branch{list-style:none;min-width:0}
+.oa-twist{position:absolute;left:2px;top:50%;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-top:-12px;padding:0;border:0;border-radius:6px;background:none;color:var(--oa-page-text-tertiary);cursor:pointer}
+.oa-twist:hover{background:color-mix(in srgb,var(--oa-page-text-primary) 8%,transparent);color:var(--oa-page-text-primary)}
+.oa-twist:focus-visible{outline:var(--oa-page-focus-ring-width,2px) solid var(--oa-page-focus-ring-color,var(--oa-page-accent));outline-offset:-2px}
+.oa-twist svg{transition:transform .12s ease-out}
+.oa-twist[aria-expanded=true] svg{transform:rotate(90deg)}
+.oa-list.oa-nest{margin:2px 0 6px 13px;padding-left:14px;border-left:1px solid var(--oa-page-border)}
+.oa-list.oa-nest[data-deep=true],.oa-page[data-narrow=true] .oa-list.oa-nest{padding-left:4px}
+.oa-tree[data-drop=over]{border-radius:10px;box-shadow:0 0 0 2px var(--oa-page-accent)}
+/* Choosing several artifacts: the bar over the list, the ticks, and what cannot be chosen. */
+.oa-tool[aria-pressed=true]{background:var(--oa-page-hover-bg);color:var(--oa-page-text-primary)}
+.oa-pickbar{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px;margin:-8px 0 8px;padding:8px 0;background:var(--oa-page-bg)}
+:where(.oa-page)[data-platform=darwin] .oa-pickbar{top:var(--oa-page-top-clearance,0px)}
+/* Under a narrow page's own bar, which stays too. */
+.oa-page[data-narrow=true] .oa-pickbar{top:48px}
+.oa-page[data-narrow=true][data-platform=darwin] .oa-pickbar{top:calc(48px + var(--oa-page-top-clearance,0px))}
+.oa-pick-count{font-size:14px;font-weight:500;line-height:20px;white-space:nowrap}
+.oa-pickbar .oa-link{font-size:14px;line-height:20px;white-space:nowrap}
+.oa-pickbar [aria-disabled=true]{opacity:.45;cursor:default}
+.oa-pickbar .oa-tool[data-danger=true]:not([aria-disabled=true]){color:var(--oa-page-danger)}
+.oa-page[data-narrow=true] .oa-pickbar .oa-tools .oa-tool{width:32px;padding:0}
+.oa-page[data-narrow=true] .oa-pickbar .oa-tool-text{display:none}
+.oa-page[data-picking=true] .oa-item{user-select:none;-webkit-user-select:none}
+.oa-pick{flex:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:20px;height:20px;border:1.5px solid var(--oa-page-text-tertiary);border-radius:6px;background:var(--oa-page-bg);color:var(--oa-page-bg)}
+.oa-pick[data-on=true]{border-color:var(--oa-page-accent);background:var(--oa-page-accent);color:#fff}
+.oa-card .oa-pick{position:absolute;top:10px;left:10px}
+.oa-item[data-picked=true] .oa-card{box-shadow:0 0 0 2px var(--oa-page-accent)}
+.oa-list .oa-item[data-picked=true]{background:color-mix(in srgb,var(--oa-page-accent) 10%,transparent)}
+.oa-item[data-pick-off=true] .oa-card,.oa-item[data-pick-off=true] .oa-row,.oa-page[data-picking=true] [data-folder-card] .oa-card,.oa-page[data-picking=true] [data-folder-card] .oa-row{opacity:.5;cursor:default}
+.oa-page[data-picking=true] .oa-list [data-folder-card] .oa-row{padding-left:42px}
+.oa-pick-names{max-height:200px;margin:0 0 12px;padding:0 0 0 18px;overflow:auto;font-size:14px;line-height:22px}
+.oa-pick-names li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oa-pick-names li[data-more]{list-style:none;color:var(--oa-page-text-secondary)}
 .oa-menu{position:fixed;z-index:1000;min-width:200px;padding:6px;border:.5px solid var(--oa-page-border);border-radius:12px;background:var(--oa-page-bg);box-shadow:0 8px 28px -6px rgba(0,0,0,.28);font-size:14px}
 .oa-menu-item{box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:5px 10px;border:0;border-radius:8px;background:none;color:var(--oa-page-text-primary);font:inherit;text-align:left;text-decoration:none;white-space:nowrap;cursor:pointer}
 .oa-menu-item:hover,.oa-menu-item:focus-visible,.oa-menu-item[aria-expanded=true]{background:var(--oa-page-hover-bg);outline:none}

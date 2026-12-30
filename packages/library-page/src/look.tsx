@@ -202,6 +202,8 @@ export const ICON = {
   chevron: 'm6 3.5 4.5 4.5L6 12.5',
   chevronBack: 'm10 3.5-4.5 4.5 4.5 4.5',
   tick: 'm3 8.5 3.25 3.25L13 4.75',
+  /** A box with a tick: choosing several artifacts. */
+  select: <><rect x="2.5" y="2.5" width="11" height="11" rx="2.25" /><path d="m5.25 8.25 2 2 3.75-4.25" /></>,
   globe: <><circle cx="8" cy="8" r="5.75" /><path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75C6.4 12.15 5.6 10.25 5.6 8S6.4 3.85 8 2.25Z" /></>,
   people: <><circle cx="6" cy="5.5" r="2.25" /><path d="M2 13c0-2.2 1.8-3.75 4-3.75S10 10.8 10 13M10.5 3.5a2.25 2.25 0 0 1 0 4M12 9.5c1.3.45 2.25 1.75 2.25 3.5" /></>,
   // The settings view: its gear, its way back, its sections, and the actions in them.
