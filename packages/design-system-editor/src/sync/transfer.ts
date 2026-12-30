@@ -6,6 +6,7 @@ import { useFiles } from './files.ts';
 
 /** Connection and recovery are separate from whether the working copy is dirty. */
 interface Transfer {
+  /** The server did not answer the last save. It is tried again by itself. */
   disconnected: boolean;
   missingListing: boolean;
   refresh: 'idle' | 'reading' | 'failed';

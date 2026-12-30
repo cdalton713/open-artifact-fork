@@ -699,23 +699,117 @@ editorSuite({
       }
     });
 
-    it('pauses while offline and resumes without waiting for a timer', T, async () => {
+    it('says that an edit waits while the server is out of reach, and saves it as soon as the network is back', T, async () => {
       const { root, url } = await ctx.openNew('offline-signal');
       const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
       const disk = () => fs.readFileSync(path.join(root, README), 'utf8');
+      const network = offline => page.cdp('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       try {
-        await page.evaluate("window.dispatchEvent(new Event('offline'))");
+        await network(true);
         await typeInBook(page, ' Offline edit.');
         assert.ok(await page.waitFor(textIn('Not saved yet. The server'), 2500));
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        // Past the first two tries: the next is 5 s away, so only the network's return can save sooner.
+        await new Promise(resolve => setTimeout(resolve, 3500));
         assert.doesNotMatch(disk(), /Offline edit/);
-        await page.evaluate("window.dispatchEvent(new Event('online'))");
-        assert.ok(await until(() => disk().includes('Offline edit.'), 3000));
+        await network(false);
+        assert.ok(await until(() => disk().includes('Offline edit.'), 2500));
+        assert.ok(await page.waitFor(`!${textIn('Not saved yet. The server')}`, 2500));
       } finally {
         await page.close();
       }
     });
 
+    it('saves to a service on this computer when the browser has no network', T, async () => {
+      const { root, url } = await ctx.openNew('no-network');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const disk = () => fs.readFileSync(path.join(root, README), 'utf8');
+      try {
+        // The network goes while the page is open.
+        await page.evaluate("window.dispatchEvent(new Event('offline'))");
+        await typeInBook(page, ' Network gone.');
+        assert.ok(await until(() => disk().includes('Network gone.'), 5000), 'nothing is saved once the network is gone');
+        // The page is opened without one.
+        await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false })" });
+        await page.cdp('Page.reload', { ignoreCache: true });
+        assert.ok(await page.waitFor(`navigator.onLine === false && ${textIn('Network gone.')}`, 7000));
+        await typeInBook(page, ' On a plane.');
+        assert.ok(await until(() => disk().includes('On a plane.'), 5000), 'nothing is saved in a page opened without a network');
+        assert.equal(await page.evaluate(textIn('The server couldn’t be reached')), false);
+      } finally {
+        await page.close();
+      }
+    });
+
+
+    it('saves by itself after the list of files, or a changed index, could not be read when the stream came back', T, async () => {
+      const { root, url } = await ctx.openNew('listing-lost');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const disk = () => fs.readFileSync(path.join(root, README), 'utf8');
+      try {
+        await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `{
+          window.WebSocket = class extends WebSocket { constructor(...args) { super(...args); window.stream = this; } };
+          const request = window.fetch;
+          window.failed = 0;
+          window.fetch = (...args) => {
+            const { pathname, searchParams } = new URL(args[0], location.href);
+            const lost = window.lost === 'list' ? pathname.endsWith('/_api/files')
+              : window.lost === 'index' && pathname.endsWith('/_api/file') && searchParams.get('path') === 'project/design-system.json';
+            if (!lost) return request(...args);
+            window.failed++;
+            return Promise.resolve(new Response('', { status: 503 }));
+          };
+        }` });
+        await page.cdp('Page.reload', { ignoreCache: true });
+        assert.ok(await page.waitFor(`window.stream?.readyState === 1 && ${textIn('Warm paper surfaces')}`, 7000));
+
+        await page.evaluate("window.lost = 'list'; window.stream.close()");
+        assert.ok(await page.waitFor(`window.failed > 0 && ${textIn('The latest content failed to load.')}`, 8000));
+        await typeInBook(page, ' Typed without a list.');
+        await page.evaluate('window.lost = null');
+        assert.ok(await until(() => disk().includes('Typed without a list.'), 9000), 'saving waits for Retry after one failed listing');
+
+        // Nothing is saved over an index that could not be read. Its own tries end after 8 s.
+        await page.evaluate("window.lost = 'index'; window.failed = 0");
+        const index = path.join(root, 'project', 'design-system.json');
+        fs.writeFileSync(index, JSON.stringify({ ...indexOf(root), note: 'written elsewhere' }, null, 2));
+        assert.ok(await page.waitFor('window.failed === 6', 12000));
+        await typeInBook(page, ' Typed without an index.');
+        await page.evaluate('window.lost = null; window.stream.close()');
+        assert.ok(await until(() => disk().includes('Typed without an index.'), 9000), 'saving waits for Retry after the stream came back');
+        assert.equal(indexOf(root).note, 'written elsewhere');
+      } finally {
+        await page.close();
+      }
+    });
+
+    it('goes on saving when a save reached the disk but its answer was lost, without calling it a change made elsewhere', T, async () => {
+      const { root, url } = await ctx.openNew('answer-lost');
+      const page = await (await ctx.browser()).load(url, { ready: textIn('Warm paper surfaces') });
+      const disk = () => fs.readFileSync(path.join(root, README), 'utf8');
+      try {
+        // As when the service stops between writing the files and answering.
+        await page.evaluate(`(() => {
+          const request = window.fetch;
+          window.lose = true;
+          window.fetch = async (...args) => {
+            const answer = await request(...args);
+            if (!window.lose || !new URL(args[0], location.href).pathname.endsWith('/_api/publish')) return answer;
+            window.lose = false;
+            await new Promise(resolve => { window.answer = resolve; });
+            return new Response('', { status: 503 });
+          };
+        })()`);
+        await typeInBook(page, ' Written.');
+        assert.ok(await until(() => disk().includes('Written.'), 5000));
+        assert.ok(await page.waitFor('!!window.answer', 2000));
+        await typeInBook(page, ' And more.');
+        await page.evaluate('window.answer()');
+        assert.ok(await until(() => disk().includes('Written. And more.'), 6000), 'the page waits for a choice between its own edits');
+        assert.equal(await page.evaluate(textIn('was changed elsewhere')), false);
+      } finally {
+        await page.close();
+      }
+    });
 
     it('does not clear a tab draft when a comparison file fails to load', T, async () => {
       const { root, url } = await ctx.openNew('draft-comparison');

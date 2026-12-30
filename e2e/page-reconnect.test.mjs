@@ -17,7 +17,7 @@ import { createHarness, readDaemon } from '@openartifactsai/harness-kit';
 import { embedArtifact } from '@openartifactsai/harness-kit/embed';
 import { findChrome, launch } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
-import { browserOff, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
+import { browserOff, copyFixture, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
 const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
@@ -219,6 +219,41 @@ describe('pages open in the Shell while the daemon restarts', { skip: skip() }, 
     assert.ok(await kept(id, 'Before it'));
     assert.equal(await page.evaluate(FRAME), was, 'the page was moved');
     assert.equal(await page.evaluate(`!!${NOTICE}`), false, 'something is said although nothing was lost');
+    await page.close();
+  });
+
+  it('a design system edited while the daemon was down for longer than its quick retries is saved without Retry (#231)', T, async () => {
+    const { url } = await readDaemon(ctx.home);
+    const { id } = await make('design-system', 'Edited while it was away');
+    const { root } = await api(`artifact?id=${id}`);
+    copyFixture('design-system', root);
+    const page = await ctx.browser.load(`${url}/a/${id}`, { ready: "document.querySelector('iframe')", ignore: IGNORE });
+    const framed = framedIn(page);
+    const BOOK = `document.querySelector('[contenteditable=true][aria-label="README.md"]')`;
+    const type = text => framed(`(() => {
+      const editor = ${BOOK};
+      editor.focus();
+      const range = document.createRange();
+      range.selectNodeContents(editor.querySelector('p')); range.collapse(false);
+      const selection = getSelection();
+      selection.removeAllRanges(); selection.addRange(range);
+      return document.execCommand('insertText', false, ${JSON.stringify(text)});
+    })()`);
+    const bar = () => framed("[...document.querySelectorAll('[role=status]')].map(e => e.innerText).find(text => /sav/i.test(text)) ?? ''");
+    assert.ok(await until(() => framed(`${BOOK} ? true : undefined`), 20000), 'the design system did not show');
+    await type(' Before it.');
+    assert.ok(await until(() => kept(id, 'Before it.'), 10000), 'an edit is saved');
+
+    await stopDaemon();
+    await type(' While it was away.');
+    // The quick tries come within 7.2 s. The page used to stop after them for good.
+    await sleep(8500);
+    assert.match(await bar(), /^Not saved yet\. The server couldn’t be reached\./, 'the page does not say that its edits wait');
+    await startDaemon();
+    await type(' Once it was back.');
+    assert.ok(await until(() => kept(id, 'While it was away.'), 8000), `not saved: ${await bar()}`);
+    assert.ok(await until(() => kept(id, 'Once it was back.'), 5000), 'what was typed next was not saved');
+    assert.ok(await until(async () => (await bar()) === '', 5000), 'the page still says that something waits');
     await page.close();
   });
 

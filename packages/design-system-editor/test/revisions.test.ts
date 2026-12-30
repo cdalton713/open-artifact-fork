@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { ArtifactError } from '@openartifactsai/runtime';
 import { Revisions } from '../src/sync/revisions.ts';
 
 it('ignores a slow read after another revision and after leaving the live view', async () => {
@@ -40,4 +41,36 @@ it('retries only failures, clearing the pending state after success', async () =
   await changes.retry();
   assert.deepEqual(seen, ['a', 'b', 'a']);
   assert.equal(status.at(-1), 'idle');
+});
+
+it('keeps reading a changed file for as long as the server fails, and gives up on one that is gone', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let error = new ArtifactError('unavailable', 'HTTP 503');
+  let reads = 0;
+  let ready = false;
+  const status: string[] = [];
+  const changes = new Revisions(async () => {
+    reads++;
+    if (!ready) throw error;
+  }, (state) => status.push(state));
+  const pass = async (ms: number): Promise<void> => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  await changes.update({ file: 'A' });
+  for (const wait of [300, 600, 1000, 2000, 4000, 30_000, 30_000]) await pass(wait);
+  assert.equal(reads, 8);
+  assert.equal(status.at(-1), 'failed');
+  ready = true;
+  await pass(30_000);
+  assert.equal(status.at(-1), 'idle');
+  assert.equal(changes.has('file'), false);
+
+  ready = false;
+  error = new ArtifactError('not_found', 'No such file');
+  reads = 0;
+  await changes.update({ file: 'B' });
+  for (const wait of [300, 600, 1000, 2000, 4000, 30_000, 30_000]) await pass(wait);
+  assert.equal(reads, 6);
+  assert.equal(status.at(-1), 'failed');
 });

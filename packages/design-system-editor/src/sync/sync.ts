@@ -9,8 +9,12 @@
  * - Save: shortly after a change, one batch with only the paths that differ
  *   from the server, each guarded by `ifMatch`, plus the generated files
  *   (`tokens.css`, `manifest.json`, `api/**`, the README's usage block) when
- *   they are out of date. The index records the change (`lastChange`).
- * - Conflicts: a generated file is simply regenerated; the index is merged
+ *   they are out of date. The index records the change (`lastChange`). A save
+ *   that failed is tried again, up to every 30 s, and at once when the host's
+ *   change stream starts again; only one the server would refuse again waits
+ *   for the viewer.
+ * - Conflicts: what this page wrote itself is none, even when the save's answer
+ *   was lost. A generated file is simply regenerated; the index is merged
  *   key by key, `tokens.json` token by token (a field both sides changed
  *   keeps theirs), other text files line by line. A file that cannot be
  *   merged raises the conflict bar and is not written until the viewer
@@ -22,6 +26,7 @@
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { hasMarker, fileRole, generateSystemFiles } from '@openartifactsai/design-system-core';
 import { isArtifactError, type ConflictPath, type PublishBatch } from '@openartifactsai/runtime';
+import { isServerFailure } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { dirtyPaths, fromDisk, isDirty, toDisk, useFiles, type AckFile, type FilesState, type ListedFile } from './files.ts';
 import { deriveModel } from '../model/model.ts';
@@ -31,6 +36,7 @@ import { lostAccess, useTransfer } from './transfer.ts';
 import { prepareRecovery, startRecovery } from './recovery.ts';
 import { autoMerge } from './merge.ts';
 import { createFileReader } from './read-retry.ts';
+import { mayPassLater, retryWait } from './retry-waits.ts';
 import { artifactPath, projectPath, session } from '../host/session.ts';
 import { indexText as textOfIndex } from './index-text.ts';
 import { forgetEditsTo } from '../history/announce.ts';
@@ -82,7 +88,7 @@ export async function loadSystem(): Promise<void> {
   try {
     unsubscribe = artifact.onChange((event) => {
       if (opening) missed = true;
-      else if (event.resync) void refreshListing();
+      else if (event.resync) void retrySync(true);
       else void applyRemote(event.changes, { author: event.author });
     });
     const [title, raw] = await Promise.all([artifact.title(), artifact.list()]);
@@ -110,7 +116,6 @@ export async function loadSystem(): Promise<void> {
     await startRecovery();
     opening = false;
     if (missed) await refreshListing();
-    useTransfer.setState({ disconnected: navigator.onLine === false });
     useFiles.setState({ status: 'ready' });
   } catch (error) {
     unsubscribe?.();
@@ -120,12 +125,7 @@ export async function loadSystem(): Promise<void> {
   useFiles.subscribe((state, previous) => {
     if (state.texts !== previous.texts) schedule();
   });
-  window.addEventListener('offline', () => {
-    useTransfer.setState({ disconnected: true });
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (!useFiles.getState().readOnly) useFiles.getState().setSave('offline');
-  });
+  // Losing the network says nothing about a service on this computer, so only a save that fails tells that the server is away.
   window.addEventListener('online', () => void retrySync(true));
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && isDirty(useFiles.getState())) void flush();
@@ -192,13 +192,13 @@ export function finishEditingFile(path: string): void {
 export function schedule(delay = SAVE_DELAY): void {
   const state = useFiles.getState();
   if (state.readOnly || state.status !== 'ready') return;
-  const { disconnected, paused } = useTransfer.getState();
-  if (disconnected || paused || retryAt) state.setSave('offline');
+  const { paused } = useTransfer.getState();
+  if (paused || retryAt) state.setSave('offline');
   else if (isDirty(state)) state.setSave('dirty');
   if (timer) clearTimeout(timer);
   timer = null;
   if (useTransfer.getState().editingFile !== null) return;
-  if (disconnected || paused || refresh.has(INDEX) || listingRead || useTransfer.getState().missingListing) return;
+  if (paused || refresh.has(INDEX) || listingRead || useTransfer.getState().missingListing) return;
   const now = Date.now();
   if (!firstEdit) firstEdit = now;
   const due = Math.max(retryAt, Math.min(now + delay, firstEdit + 5000));
@@ -217,9 +217,9 @@ export async function whileUploading<T>(upload: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Resume immediately after reconnecting or a manual retry. */
+/** Resume immediately after reconnecting (the browser's network or the host's change stream) or a manual retry. */
 export async function retrySync(checkFiles = false): Promise<void> {
-  failures = retryAt = 0;
+  failures = retryAt = listingFailures = 0;
   useTransfer.setState({ disconnected: false, paused: false });
   if (checkFiles || useTransfer.getState().missingListing) await refreshListing();
   await refresh.retry();
@@ -228,6 +228,9 @@ export async function retrySync(checkFiles = false): Promise<void> {
 
 /** What a save sent, to tell afterwards whether the working copy may follow the server. */
 type Sent = Record<string, { shown: string | null | undefined; disk: string | null }>;
+
+/** What saves without an answer sent, by path: the text on disk, then the text shown. They may have been written all the same. */
+const unanswered = new Map<string, Map<string, string | null | undefined>>();
 
 /** Builds the next batch: the viewer's changes, the index with `lastChange`, then generated files. */
 function collect(): { batch: PublishBatch; sent: Sent } {
@@ -291,8 +294,8 @@ export async function flush(): Promise<void> {
   timer = null;
   firstEdit = 0;
   while (saving) await saving;
-  const { disconnected, paused } = useTransfer.getState();
-  if (useFiles.getState().readOnly || useFiles.getState().status !== 'ready' || listingRead || useTransfer.getState().missingListing || disconnected || paused || refresh.has(INDEX)) return;
+  const { missingListing, paused } = useTransfer.getState();
+  if (useFiles.getState().readOnly || useFiles.getState().status !== 'ready' || listingRead || missingListing || paused || refresh.has(INDEX)) return;
   if (Date.now() < retryAt) return schedule();
   const slow = setTimeout(() => useTransfer.setState({ waiting: true }), 3000);
   saving = saveBatch().finally(() => {
@@ -305,10 +308,11 @@ export async function flush(): Promise<void> {
 
 async function saveBatch(): Promise<void> {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    if (useFiles.getState().readOnly || refresh.has(INDEX) || useTransfer.getState().disconnected) return;
+    if (useFiles.getState().readOnly || refresh.has(INDEX)) return;
     const { batch, sent } = collect();
     if (Object.keys(batch).length === 0) break;
-    useFiles.getState().setSave('saving');
+    // The bar with Retry stays while a failed save is tried again by itself.
+    if (!failures) useFiles.getState().setSave('saving');
     try {
       const result = await session().artifact.publish(batch);
       if (Object.keys(batch).some((path) => batch[path] === null ? result.hashes[path] !== null : !result.hashes[path])) {
@@ -319,12 +323,14 @@ async function saveBatch(): Promise<void> {
         const project = projectPath(path);
         if (!project || !sent[project]) continue;
         const { shown, disk } = sent[project];
+        unanswered.delete(project);
         // The working copy follows what we wrote unless the viewer changed it since: then it is kept for the next save.
         const adopt = useFiles.getState().texts[project] === shown;
         ack[project] = disk === null ? { hash: null, adopt, keep: !adopt } : { text: disk, hash: hash ?? '', adopt, keep: !adopt };
       }
       useFiles.getState().acknowledge(ack);
       failures = retryAt = 0;
+      useTransfer.setState({ disconnected: false });
       break;
     } catch (error) {
       if (isArtifactError(error, 'conflict') && attempt < MAX_RETRIES) {
@@ -333,10 +339,12 @@ async function saveBatch(): Promise<void> {
       }
       if (lostAccess(error)) return;
       failures++;
-      const delayed = [200, 2000, 5000][failures - 1];
-      const paused = delayed === undefined || isArtifactError(error, 'invalid') || isArtifactError(error, 'not_found');
-      retryAt = Date.now() + (delayed ?? 0);
-      useTransfer.setState({ paused });
+      retryAt = Date.now() + retryWait(failures);
+      const disconnected = isServerFailure(error);
+      if (disconnected) for (const [path, { shown, disk }] of Object.entries(sent)) {
+        if (disk !== null) unanswered.set(path, (unanswered.get(path) ?? new Map()).set(disk, shown));
+      }
+      useTransfer.setState({ paused: !mayPassLater(error), disconnected });
       schedule();
       return;
     }
@@ -347,7 +355,8 @@ async function saveBatch(): Promise<void> {
     schedule();
   } else {
     failures = retryAt = 0;
-    state.setSave(useTransfer.getState().disconnected ? 'offline' : isDirty(state) ? 'dirty' : 'saved');
+    useTransfer.setState({ disconnected: false });
+    state.setSave(isDirty(state) ? 'dirty' : 'saved');
   }
 }
 
@@ -359,16 +368,21 @@ async function resolveConflicts(paths: readonly ConflictPath[]): Promise<void> {
 }
 
 let listingRead: Promise<void> | undefined;
+let listingTimer: ReturnType<typeof setTimeout> | undefined;
+let listingFailures = 0;
 let again = false;
 const authors = new Map<string, string | undefined>();
 
 /** Reconcile missed events when the host stream reconnects. A newer push or a
- * save receipt wins over the listing fetched for the previous connection. */
+ * save receipt wins over the listing fetched for the previous connection.
+ * Nothing is saved without the listing, so one the server failed is read again. */
 function refreshListing(): Promise<void> {
+  clearTimeout(listingTimer);
   if (listingRead) {
     again = true;
     return listingRead;
   }
+  let failure: unknown;
   listingRead = (async () => {
     do {
       again = false;
@@ -387,12 +401,15 @@ function refreshListing(): Promise<void> {
         }
         useTransfer.setState({ missingListing: false });
         await applyRemote(changes);
-      } catch {
+      } catch (error) {
+        failure = error;
         useTransfer.setState({ missingListing: true });
       }
     } while (again);
   })().finally(() => {
     listingRead = undefined;
+    if (!useTransfer.getState().missingListing) listingFailures = 0;
+    else if (isServerFailure(failure)) listingTimer = setTimeout(() => void refreshListing(), retryWait(++listingFailures));
     schedule();
   });
   return listingRead;
@@ -439,6 +456,10 @@ async function syncFile(path: string, hash: string | null, current: () => boolea
   if (!dirty || mine === disk) {
     state.acknowledge({ [path]: text === null ? { hash, adopt: true } : { text, hash, adopt: true } });
     if (prior) state.resolveConflict(path);
+  } else if (!prior && text !== null && unanswered.get(path)?.has(text)) {
+    // Nobody else's change: a save of this page that was written before its answer was lost.
+    const adopt = mine === unanswered.get(path)!.get(text);
+    state.acknowledge({ [path]: { text, hash, adopt, keep: !adopt } });
   } else {
     const merged = !prior && mine !== null && disk !== null && path in state.server
       ? autoMerge(path, fromDisk(path, state.server[path]!), mine, disk) : null;

@@ -95,7 +95,7 @@ function HistoryCommands() {
 export function TopBar() {
   const model = useModel();
   const save = useFiles((s) => s.save);
-  const paused = useTransfer((s) => s.paused || s.disconnected);
+  const paused = useTransfer((s) => s.paused);
   const editable = useFiles((s) => !s.readOnly && !s.preview);
   const openComposer = useView((s) => s.openComposer);
   const commentsAvailable = useComments((s) => s.available);

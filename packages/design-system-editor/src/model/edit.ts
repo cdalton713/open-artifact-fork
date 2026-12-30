@@ -111,9 +111,8 @@ export async function removeDuringSetup(paths: readonly string[], seen: FilesSta
     const { artifact } = session();
     const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 10_000); });
     const latest = await Promise.race([artifact.list(), timeout]);
-    const { accessLost, disconnected } = useTransfer.getState();
     const plan = latest && setupRemoval(eligible, seen, useFiles.getState(), (path) => latest[artifactPath(path)]?.sha256);
-    if (!plan || accessLost || disconnected) {
+    if (!plan || useTransfer.getState().accessLost) {
       toast.add({ title: uiFormat`Couldn\u2019t delete ${eligible[0]!.split('/').at(-1)}. Reload the page, then try again.` });
       return [];
     }

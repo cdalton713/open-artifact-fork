@@ -1,3 +1,6 @@
+import { isServerFailure } from '@openartifactsai/editor-kit';
+import { LONGEST_WAIT_MS } from './retry-waits.ts';
+
 /** One outstanding revision per path. Two requests for the same hash can
  * still refer to different file contents if the file was changed back. */
 interface Revision {
@@ -63,10 +66,11 @@ export class Revisions {
     try {
       await this.read(path, revision.hash, current);
       if (current()) this.paths.delete(path);
-    } catch {
+    } catch (error) {
       if (!current()) return;
       revision.failed = true;
-      const delay = waits[revision.retries++];
+      // Nothing is saved over an index that was not read, so a server failure is never given up on.
+      const delay = waits[revision.retries++] ?? (isServerFailure(error) ? LONGEST_WAIT_MS : undefined);
       if (delay !== undefined) revision.timer = setTimeout(() => void this.run(path, revision), delay);
     }
     if (current() || retrying || !this.paths.size) this.publish();
