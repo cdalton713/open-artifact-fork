@@ -8,7 +8,7 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
-## [0.40.6] - 2026-12-30
+## [0.41.0] - 2026-12-30
 
 Docs now speaks Brazilian Portuguese, and imported PowerPoint slides keep more of their original formatting.
 
@@ -2202,7 +2202,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
-[0.40.6]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.5...v0.40.6
+[0.41.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.5...v0.41.0
 [0.40.5]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.4...v0.40.5
 [0.40.4]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.3...v0.40.4
 [0.40.3]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.2...v0.40.3
