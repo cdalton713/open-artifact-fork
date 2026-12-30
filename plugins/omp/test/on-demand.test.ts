@@ -173,7 +173,7 @@ describe('omp: the tools on demand', () => {
     await asked.commands.get('open-artifacts')!.handler('slides about Q3', asked.ctx);
     await new Promise((done) => setTimeout(done, 10));
     assert.equal(asked.sent.length, 1);
-    assert.match(asked.sent[0]!.text, /\n\nslides about Q3$/);
+    assert.match(asked.sent[0]!.text, /\n\n\/open-artifacts slides about Q3$/);
     assert.deepEqual(asked.sent[0]!.active, [...OWN, ...OURS]);
 
     const daemon = await startFakeDaemon();

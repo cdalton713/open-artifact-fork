@@ -669,7 +669,8 @@ when its controller is released, another replaces it or the page reloads.
     step's tools and system prompt, so a message that needs the tools has them in its own request. A session whose last
     request had the tools (`requestHeader`) or the instructions keeps them. In DSH's `ptc` preset (the agent has `run_code`
     and not `Artifact` itself) it holds nothing back: DSH writes all tools into one text there and sends it again when one
-    comes. Such an agent has the tools and `shortInstructions` from its start (`OnDemand.brief`). The install preview carries the template's line as
+    comes. Such an agent has the lean tools, registered on its own scope, and `leanInstructions` from its start
+    (`OnDemand.brief`). The install preview carries the template's line as
     `promptLine`, and an update that changes it `changes.promptLine` (`previewPromptLine`).
   - `ArtifactData`: `get`, `list`, `query`, `set`, `update`, `delete`, `str_replace`, `batch`.
   - `ArtifactComments`: `read`, `reply`, `resolve`, `reopen`, `wait`. The daemon and remote MCP resolve a thread ID against the full list before checking its delivery state or previous reply. Writes use the resulting full ID. `reply`, `resolve` and `reopen` write only in a thread that was sent to the agent (it has `agent`) or, with `asked_in: "chat"`, in one the person asked about in the conversation; else they answer `NOT_SENT_NOTE`. The rule is `mayAnswerThread` in `packages/protocol/src/comment-threads.ts`, for both. Nothing can check `asked_in`: it keeps an agent out of threads between people unless it was asked, and is not a permission.
@@ -681,6 +682,18 @@ when its controller is released, another replaces it or the page reloads.
     `Artifact` needs a short text, or `short-tools.test.ts` fails. `OPEN_ARTIFACTS_LOADING=always` gives the whole texts:
     the daemon is shared between apps, so the bridges send it as `X-Open-Artifacts-Loading` (`loadingHeader`,
     `wholeFromRequest` in `mcp.ts`). The MCP server of a site (`packages/host`) has the whole ones.
+  - A harness whose profile says `leanTools` (`copilot`, `hermes`) gets `leanToolDefinitions` and `leanInstructions`
+    (`packages/protocol/src/lean-tools.ts`): the everyday arguments declared, the others in the open object `args`. Only
+    for an app that sends its model every tool whole and passes on what a schema does not declare; one that looks tools up
+    gains nothing. For every caller, `Tools.input` puts what `args` holds beside `action` (`toolInput`; `release-guard.ts`
+    reads calls in that form too), `Tools.call` answers `help`, and the `fix` of a refused argument says what the action takes. The table of what each action takes is
+    `packages/protocol/src/action-arguments.ts`: an argument or an action added to a tool goes there too
+    (`action-arguments.test.ts`).
+  - `WHEN_TO_MAKE_ONE` (`prompt.ts`) is the one text on when to make an artifact, in the short instructions, the lean
+    description and `onDemandPrompt`. Measure a change to it with real models, small ones too: they decide by it alone.
+    `quickstart` takes another word for a type as `type` (`document`, `presentation`), since that is what they write there.
+    `TYPED` in `skill.ts` and `typed-command.ts` (the prompt hook) say that the typed command always makes one.
+  - `packages/daemon/src/plugin-skill.ts` fits the skill's front matter to the app when a plugin is built or assembled.
   - The limits are Codex's. For a plugin's tool it gives its model the first 1,000 bytes of the description, a sentence
     with the plugin's name included, drops the text of every argument when the schema is over 5,000 bytes, and drops the
     arguments too when the whole declaration is over 8,000 (Codex 0.147 to 0.181). The 5,000 holds for every MCP server,

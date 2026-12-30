@@ -1,6 +1,6 @@
 ---
 name: open-artifacts
-description: Use Open Artifacts to create and edit local pages (slides, design canvases, whiteboards, dashboards, docs and motion), respond to comments or send an existing doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs. Use when the person types `/open-artifacts <type or template> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes to keep, share or comment on; a short animated video, an explainer, a promo or a GIF; a widget or mini game - or asks to keep or share a diagram you drew, or to make an Open Artifacts template or type. Not for answers read once, code, or a file in a format they named.
+description: Use Open Artifacts to create and edit local pages (slides, design canvases, whiteboards, dashboards, docs and motion), respond to comments or send an existing doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs. Use when the person types `/open-artifacts <type or template> <what to make>`, however small the request, or asks for something to look at closely, keep, change, comment on or present - a presentation, pitch or talk deck; app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at; a brainstorm or retro board, a flowchart or an architecture sketch; a dashboard, KPI tracker or recurring report from their data; a document, report, proposal, plan, spec, memo or notes to keep, share or comment on; a short animated video, an explainer, a promo or a GIF; a widget or mini game - or asks to keep or share a diagram you drew, or to make an Open Artifacts template or type. Not for answers read once, code, or a file in a format they named.
 argument-hint: <type or template> <what to make>
 ---
 
@@ -10,6 +10,9 @@ argument-hint: <type or template> <what to make>
 For a local page link (`/a/art_…#…`), pass it to `read` and use the returned `url` (`open-artifacts://artifact/art_…`) below.
 `Artifact {action: "call", url, name: "send", args: {}}` lists destinations and fields. For a `ready`, `allowed` target,
 use its `to` and requested `fields` in `args`. Omit `tab` unless listed. WeChat (微信公众号) saves a draft for the person to publish.
+
+**Typed as a command, the words after this text end in an artifact, however small the request**, never in an answer in your
+reply (`translate <one sentence>` too). For a new one, first `Artifact {action: "quickstart", type: "<first word>", intent: "<the rest>"}`.
 
 The first word after `/open-artifacts` names what to make it with; the rest says what goes in it. That word is one of:
 

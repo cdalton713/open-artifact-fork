@@ -122,7 +122,7 @@ restart DSH:
 ## When a session gets the tools
 
 The three tools and their instructions are about 19,000 characters, in every request, whether the session makes an
-artifact or not. So a session starts with about 2,300: what Open Artifacts is, when something belongs in an artifact,
+artifact or not. So a session starts with about 1,000: what Open Artifacts is, when something belongs in an artifact,
 and one small tool, `open_artifacts`, which the agent calls to get the rest.
 
 The session has the tools and the instructions, without that call, as soon as you use `/open-artifacts`, start it from an
@@ -137,8 +137,8 @@ request from a page.
 - An agent whose tool filter leaves out `Artifact` is offered nothing.
 - With the preset whose model calls tools from programs (`ptc`), nothing is held back. DSH declares all tools in one text
   there and sends it whole again when one is added: about 78,000 characters, 50,000 of them DSH's own tools. So such a
-  session has the three tools from its start, with short texts and short instructions, about 9,000 characters in all, and
-  nothing is sent again.
+  session has the three tools from its start in their [lean form](../README.md#when-a-session-gets-the-tools), about
+  3,800 characters with the instructions, and nothing is sent again.
 
 To give every session the tools with their whole texts from its start, about 28,000 characters, set `loading` to `always`,
 or `OPEN_ARTIFACTS_LOADING=always` in the environment DSH starts in

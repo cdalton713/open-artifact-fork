@@ -75,6 +75,8 @@ export interface OpenArtifactsPiOptions {
 
 /** The prompt block's tag before the rename: a daemon from then still running sends `<open_artifact>` … in `skill.get`. */
 const LEGACY_PROMPT_TAG = 'open_artifact';
+/** How long a command in `pi -p` waits for the run of the message it sent to begin. */
+const COMMAND_START_MS = 10_000;
 
 /** The prompt's text without its outer `<open_artifacts>` tags (or the older ones), which Pi's section adds. */
 export function promptSection(prompt: string): string {
@@ -345,7 +347,13 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
     running = state === 'running';
     onceConnected('status', (h) => h.status(session, state));
   };
-  pi.on('agent_start', () => status('running'));
+  /** Told of the next run's start (the command below). */
+  const starts = new Set<() => void>();
+  pi.on('agent_start', () => {
+    status('running');
+    for (const started of starts) started();
+    starts.clear();
+  });
   pi.on('agent_settled', () => status('idle'));
 
   pi.on('tool_result', (event, c) => {
@@ -371,11 +379,15 @@ function setup(pi: PiExtensionAPI, options: OpenArtifactsPiOptions): void {
         .map((entry) => ({ value: argumentOf(entry), label: argumentOf(entry).trim(), description: aboutOf(entry) }));
       return items.length ? items : null;
     },
-    handler: (args, c) => {
-      const text = `/skill:${COMMAND}${args.trim() ? ` ${args.trim()}` : ''}`;
+    handler: async (args, c) => {
+      // The skill's text takes the command's place in the message: said again, or the model reads its words as a plain request.
+      const text = `/skill:${COMMAND}${args.trim() ? ` /${COMMAND} ${args.trim()}` : ''}`;
       later?.give();
-      if (c.isIdle()) pi.sendUserMessage(text, { expandPromptTemplates: true });
-      else pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: 'followUp' });
+      if (!c.isIdle()) return pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: 'followUp' });
+      // `pi -p` ends when the command returns, before the message it sent has begun a run: stay for that run.
+      const run = c.hasUI === false ? new Promise<void>((done) => (starts.add(done), setTimeout(done, COMMAND_START_MS).unref())) : null;
+      pi.sendUserMessage(text, { expandPromptTemplates: true });
+      if (run) await run.then(() => c.waitForIdle?.());
     },
   });
 }

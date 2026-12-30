@@ -112,7 +112,7 @@ plugin waits up to eight seconds for the window with the session's tab to respon
 ## When a session gets the tools
 
 The three tools and their instructions are about 20,000 characters, in every request. So a session starts with about
-2,400: what Open Artifacts is, when something belongs in an artifact, and one small tool, `open_artifacts`, which the
+1,000: what Open Artifacts is, when something belongs in an artifact, and one small tool, `open_artifacts`, which the
 model calls to get the rest. `/open-artifacts`, the `open-artifacts` skill, an `open-artifacts://` address, a comment or
 request from a page and a session started from a page bring them without that call, in the same request. Once a session
 has them it keeps them, also in a fork. When the model makes the call itself, that is one more request. Tools that come

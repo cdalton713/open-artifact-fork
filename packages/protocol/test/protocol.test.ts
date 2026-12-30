@@ -263,13 +263,11 @@ test('agentPrompt: without the new fields, types are listed as before', () => {
 });
 
 // An agent without the artifact tools was still told to use them (#234).
-test('onDemandPrompt: what Open Artifacts is, the tool to call first, and where output goes', () => {
+test('onDemandPrompt: what Open Artifacts is, when to make one, and the tool to call first', () => {
   const text = onDemandPrompt(AGENT_PROMPT, 'open_artifacts');
-  assert.match(text, /^<open_artifacts>\nOpen Artifacts lets you make artifacts: [^\n]* call open_artifacts: it adds/);
-  const where = /<where_output_goes>[\s\S]*<\/where_output_goes>/.exec(AGENT_PROMPT)![0];
-  assert.ok(text.endsWith(`\n\n${where}\n</open_artifacts>`));
-  assert.doesNotMatch(text, /You make and change them with|making_artifacts|<comments>|<boundaries>/);
-  assert.ok(text.length < 2600, `${text.length} characters`);
+  assert.match(text, /^<open_artifacts>\nOpen Artifacts makes artifacts: [^\n]*slides[^\n]*\n- \/open-artifacts <type or template>[^\n]*\n- [^\n]*Write no HTML or other file for it[^\n]*\n- Before [^\n]* call open_artifacts: it adds[^\n]*\n<\/open_artifacts>$/);
+  assert.doesNotMatch(text, /You make and change them with|making_artifacts|<comments>|<boundaries>|\{\{/);
+  assert.ok(text.length < 800, `${text.length} characters`);
   // From a daemon that says it another way: this build's words.
   assert.equal(onDemandPrompt('<open_artifacts>\nSomething else.\n</open_artifacts>', 'open_artifacts'), text);
 });

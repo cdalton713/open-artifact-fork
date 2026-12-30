@@ -830,24 +830,33 @@ A new plugin with code of its own checks `pluginOff()` before it registers anyth
 ### When a session gets the tools
 
 What Open Artifacts says about itself is in every request of a session, whether it makes an artifact or not. Said in
-full, the three tools and their instructions are about 34,000 characters. So every plugin loads on demand, in two ways.
+full, the three tools and their instructions are about 29,000 characters. So every plugin loads them in steps, as a
+skill does: when to make an artifact and how to begin is always there, how to go on comes with the artifact, and a rarer
+action explains itself when it is asked. There are three ways, by what the app can do.
 
 **Short texts, in every plugin.** The three tools are there from the start, with the same names, actions and arguments,
-and with about 11,500 characters of text (`packages/protocol/src/short-tools.ts`). The details come when there is
+and with about 10,000 characters of text (`packages/protocol/src/short-tools.ts`). The details come when there is
 something to do with them:
 
 | What the agent needs to know | Where it comes from |
 | --- | --- |
 | How to make an artifact of a type | the `steps` that `quickstart` answers, and the type's instructions in the create result |
 | How to answer a comment or a request | the message it arrives in |
+| What an action takes | `{action: "help", name: "<action>"}`, which every one of the three tools answers |
 | What a refused call should have been | the `fix` in its answer |
 | Everything else | the `open-artifacts` skill |
 
 The list of tools never changes in a session, so the app has to support nothing for this. Many apps read an MCP server's
 list once: a server that added its tools later would leave their model without them.
 
+**Lean tools, where the app sends its model every tool whole.** Many apps give their model a tool's text only once it
+looks for the tool (Claude Code, Codex, Cursor). `hermes/` and `copilot/` carry all of them in every request, so theirs
+are smaller still, about 3,800 characters with the instructions (`packages/protocol/src/lean-tools.ts`; the harness's
+profile says [`leanTools`](../docs/spec/profile.md)). The names and the actions are the same. The arguments of the
+everyday actions are declared; any other goes in `args`, or beside `action`, and `help` says which there are.
+
 **One small tool first, where the app can add tools later.** `pi/`, `omp/`, `opencode/` and `dsh/` give the model the
-tools themselves. Their sessions start with about 2,400 characters, a text (`onDemandPrompt`) and the tool
+tools themselves. Their sessions start with about 1,000 characters, a text (`onDemandPrompt`) and the tool
 `open_artifacts`, and get the three tools with their instructions when they first need them. The rules they share are in
 `packages/protocol/src/on-demand.ts`:
 
@@ -858,8 +867,13 @@ tools themselves. Their sessions start with about 2,400 characters, a text (`onD
 
 It costs one more request when the model asks by itself. When the tools come after a session's first message, a model that
 takes no new tools in the middle of a session reads what it had cached of it again, once. In DeepSeek Harness' `ptc`
-preset that would be the declarations of all of the app's tools, so such a session has ours from its start, with the
-short texts ([DSH](dsh/README.md#when-a-session-gets-the-tools)).
+preset that would be the declarations of all of the app's tools, so such a session has the lean tools from its start
+([DSH](dsh/README.md#when-a-session-gets-the-tools)).
+
+**The command always makes one.** `/open-artifacts <type or template> …` ends in an artifact, however small the request.
+Every text above says so first, and so does the skill. Some apps send the command to the model as it was typed, without
+the skill's text (Copilot CLI with `-p`, Codex). There the prompt hook adds a line that says what was typed and which
+call to make first (`packages/daemon/src/typed-command.ts`), for a message that begins with the command.
 
 To have the whole texts from a session's start, set `OPEN_ARTIFACTS_LOADING=always` in the environment the app is started
 with. A plugin's own setting comes before it:

@@ -32,9 +32,12 @@ Check available types silently with `Artifact {action: "list", scope: "types"}` 
 | `ArtifactComments` | `read`, `reply`, `resolve`, `reopen`, `wait` | Read comment threads, reply as the agent, resolve/reopen threads, or block waiting for user comments. |
 | `ShowArtifact` | `{url?}` | Available in apps that declare MCP Apps (`io.modelcontextprotocol/ui`). Pass the artifact's `url` to show it in chat. Omit `url` for the Open Artifacts library. |
 
-In Codex the tools describe themselves in fewer words, because Codex cuts longer texts. The actions and arguments are
-the same as in other apps; the skill and the steps `quickstart` answers say the rest. Its instructions begin with a
-short text that says the main rules and names the installed types, for the same reason.
+The tools describe themselves in few words, since those are in every request
+([how each plugin does it](../plugins/README.md#when-a-session-gets-the-tools)). `quickstart`'s steps, the skill and the
+`fix` of a refused call say the rest, and `{action: "help", name: "<action>"}` on any of the three tools says what an action
+takes. An argument the tool does not list goes in `args`: `{action: "move", url, args: {library_folder}}`. In Codex the
+instructions begin with a still shorter text that says the main rules and names the installed types, because Codex cuts
+longer ones.
 
 The card can embed the live page in [VS Code local chat](../plugins/copilot/README.md#vs-code-local-chat),
 [Grok Build's classic IDE](../plugins/cursor/README.md#grok-build-3354) and Antigravity. In Grok Build 3.35.4's

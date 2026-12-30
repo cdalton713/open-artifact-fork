@@ -511,7 +511,7 @@ class PollConnection implements AdapterConnection {
 
 /** What the hub needs from the agent tools. */
 export interface ToolRunner {
-  definitions(workspace?: string | null, options?: { short?: boolean }): ToolDefinition[];
+  definitions(workspace?: string | null, options?: { harness?: string | null; short?: boolean }): ToolDefinition[];
   call(name: string, args: Record<string, unknown>, caller: SessionRef): Promise<ToolCallResult>;
   agentWrote(caller: SessionRef, paths: string[]): { artifacts: string[] };
 }
@@ -1573,7 +1573,7 @@ export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
         return { ok: true };
       }
       case 'tools.list':
-        return { tools: this.options.tools.definitions(this.callerOf(conn, raw as SessionParams).workspace, { short: (raw as { short?: unknown }).short === true }) };
+        return { tools: this.options.tools.definitions(this.callerOf(conn, raw as SessionParams).workspace, { harness, short: (raw as { short?: unknown }).short === true }) };
       case 'tools.call': {
         const params = raw as unknown as AdapterToDaemon['tools.call']['params'];
         return this.options.tools.call(String(params.name), params.arguments ?? {}, this.callerOf(conn, params));

@@ -9,11 +9,12 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { ARTIFACT_ACTIONS, COMMENTS_ACTIONS, DATA_ACTIONS, toolDefinitions, TOOL_SCHEMAS } from '../src/index.ts';
+import { ARTIFACT_ACTIONS, COMMENTS_ACTIONS, DATA_ACTIONS, HELP_ACTION, toolDefinitions, TOOL_SCHEMAS } from '../src/index.ts';
 
 const repo = resolve(import.meta.dirname, '..', '..', '..');
 
-const ACTIONS = { Artifact: ARTIFACT_ACTIONS, ArtifactData: DATA_ACTIONS, ArtifactComments: COMMENTS_ACTIONS } as const;
+// Every tool answers help, whose arguments are its own.
+const ACTIONS = { Artifact: [...ARTIFACT_ACTIONS, HELP_ACTION], ArtifactData: [...DATA_ACTIONS, HELP_ACTION], ArtifactComments: [...COMMENTS_ACTIONS, HELP_ACTION] } as const;
 type Tool = keyof typeof ACTIONS;
 const TOOLS = Object.keys(ACTIONS) as Tool[];
 
@@ -121,7 +122,7 @@ test('tool calls in docs, skills and messages name real actions and arguments', 
       const schema = name === 'Artifact' && call.action === 'share' ? delegated : TOOL_SCHEMAS[name];
       return Object.keys(schema.properties ?? {});
     }));
-    const unknown = call.keys.filter((key) => !taken.has(key));
+    const unknown = call.keys.filter((key) => !taken.has(key) && !(call.action === HELP_ACTION && key === 'name'));
     if (unknown.length) problems.push(`${call.file}: ${tools.join(' or ')} takes no ${unknown.join(', ')}: ${call.text}`);
   }
   assert.deepEqual(problems, []);

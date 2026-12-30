@@ -14,7 +14,8 @@
  *
  * Where the model calls tools from programs (the `ptc` preset), nothing is held back: DSH writes every tool of the app
  * into one text there, and sends all of it again when one comes. That is about 50,000 characters of the app's own tools,
- * so such an agent has our tools from its start, with short texts and short instructions ({@link OnDemand.brief}).
+ * so such an agent has our tools from its start, in their lean form and with the instructions that go with it
+ * ({@link OnDemand.brief}). Registered on the agent's own scope, they stand before the app-wide ones of the same name.
  *
  * Given back, they stay: taking them away again would change the request's start, which the model has cached, and leave
  * it with a history of tools it does not have. A session that is resumed or forked keeps them for the same reason.
@@ -30,6 +31,8 @@ export interface OnDemandHost {
   has(agent: object, tool: string): boolean;
   /** Whether the agent's model calls the tools from programs, not one by one. */
   programs(agent: object): boolean;
+  /** The tools in their lean form (`lean-tools.ts` in `@openartifactsai/protocol`), for an agent that has them from its start. */
+  lean(): DshToolDefinition[];
   warn(message: string): void;
 }
 
@@ -55,8 +58,8 @@ export class OnDemand {
   private readonly fresh = new WeakSet<object>();
   /** The agents whose tools are held back, with what gives them back. */
   private readonly held = new Map<object, { tools: DshTools; restrictions: Array<() => void> }>();
-  /** The agents that have the tools from their start, with short instructions. */
-  private readonly briefed = new WeakSet<object>();
+  /** The agents that have the lean tools from their start, with the short instructions, and what removes them. */
+  private readonly briefed = new Map<object, Array<() => void>>();
   /** What removes the entry tool from the agents that got it. */
   private readonly entries = new Map<object, () => void>();
 
@@ -83,7 +86,7 @@ export class OnDemand {
       const had = before.instructions || this.host.tools().some((name) => before.tools.includes(name));
       if (this.host.programs(agent)) {
         // One that had the whole instructions keeps them: another text would be sent on top of them.
-        if (!before.instructions) this.briefed.add(agent);
+        if (!before.instructions) this.trim(agent);
         return;
       }
       const holds = !had && !needs;
@@ -102,6 +105,7 @@ export class OnDemand {
     if (!agent) return;
     this.held.delete(agent);
     this.entries.delete(agent);
+    this.briefed.delete(agent);
   }
 
   /** Whether the agent's tools are held back now. */
@@ -109,7 +113,7 @@ export class OnDemand {
     return agent !== undefined && this.held.has(agent);
   }
 
-  /** Whether the agent has the tools from its start, with short instructions. */
+  /** Whether the agent has the lean tools from its start, with the short instructions. */
   brief(agent: object | undefined): boolean {
     return agent !== undefined && this.briefed.has(agent);
   }
@@ -129,14 +133,27 @@ export class OnDemand {
   /** The plugin goes off: every agent as it was. */
   close(): void {
     for (const agent of [...this.held.keys()]) this.release(agent);
-    for (const remove of this.entries.values()) remove();
+    for (const remove of [...this.entries.values(), ...[...this.briefed.values()].flat()]) remove();
     this.entries.clear();
+    this.briefed.clear();
   }
 
   private hold(agent: DshAgent): void {
     const tools = agent.ctx!.tools!;
     if (typeof tools.restrict !== 'function') throw new Error('this DSH cannot hold a tool back from one agent');
     this.held.set(agent, { tools, restrictions: [tools.restrict({ deny: [...this.host.tools()] })] });
+  }
+
+  /** The lean tools for this agent alone, of those it may use. */
+  private trim(agent: DshAgent): void {
+    const tools = agent.ctx?.tools;
+    if (!tools) throw new Error('this DSH gives an agent no tools of its own');
+    const removed = this.host
+      .lean()
+      .filter((tool) => this.host.has(agent, tool.name))
+      .map((tool) => tools.register(tool))
+      .filter((remove): remove is () => void => typeof remove === 'function');
+    this.briefed.set(agent, removed);
   }
 
   /** Registers the entry tool for this agent alone. */

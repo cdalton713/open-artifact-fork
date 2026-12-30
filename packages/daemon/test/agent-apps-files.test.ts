@@ -237,11 +237,15 @@ const built = ['claude-code', 'minimax'].every((name) => existsSync(join(SKILL, 
 test('a plugin assembled from the skill is dist/plugins/<name>/, byte for byte', { skip: !built && 'needs npm run build, node scripts/build-skill.mjs and node scripts/build-plugins.mjs (with MiniMax Code’s plugin)' }, async () => {
   const w = world();
   const ctx: AgentsContext = { ...w.ctx, runtimeDir: SKILL, copyTree: (from, to) => cp(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false }) };
-  for (const name of ['claude-code', 'cursor', 'workbuddy', 'kimi', 'minimax', 'trae']) {
+  for (const name of ['claude-code', 'copilot', 'cursor', 'workbuddy', 'kimi', 'minimax', 'trae']) {
     const dest = join(w.userHome, 'assembled', name);
     await assemblePlugin(ctx, name, dest, AGENT_DRIVERS.find((driver) => driver.wrapper === name)?.skillAt);
     assert.deepEqual(digest(dest), digest(join(REPO, 'dist', 'plugins', name)), name);
   }
+  // Copilot CLI leaves out a plugin's skill whose front matter has a key the Agent Skills format does not name.
+  const keys = (name: string): string[] => [...readFileSync(join(REPO, 'dist', 'plugins', name, 'skills', 'open-artifacts', 'SKILL.md'), 'utf8').split('\n---')[0]!.matchAll(/^([\w-]+):/gm)].map((m) => m[1]!);
+  assert.deepEqual(keys('copilot'), ['name', 'description']);
+  assert.deepEqual(keys('claude-code'), ['name', 'description', 'argument-hint']);
   // WorkBuddy's and Kimi Work's carry the skill at their root, and no skills/ folder.
   for (const name of ['workbuddy', 'kimi']) {
     assert.ok(existsSync(join(REPO, 'dist', 'plugins', name, 'SKILL.md')), name);

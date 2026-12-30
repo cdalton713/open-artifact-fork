@@ -30,9 +30,13 @@ import {
   OpenArtifactsError,
   REQUEST_HEADER,
   SHELL_PARAMS,
+  actionHelp,
   actionKindOf,
   agentPrompt,
   instructionsShortFirst,
+  leanInstructions,
+  leanToolDefinitions,
+  MAX_FIRST_INSTRUCTIONS,
   shortInstructions,
   shortToolDefinitions,
   toolDefinitions,
@@ -114,6 +118,8 @@ import {
   mediaTypeOf,
   type MediaOffers,
   type MediaOwnApp,
+  HELP_ACTION,
+  toolInput,
 } from '@openartifactsai/protocol';
 import type { InstallAsk } from './install-requests.ts';
 import { MediaFailure } from './media/command.ts';
@@ -869,8 +875,11 @@ export function inFolder(root: string, folder: string): boolean {
   return full === top || full.startsWith(top.endsWith(sep) ? top : top + sep);
 }
 
-/** The harnesses whose app cuts even {@link shortInstructions} and drops what whole tools say (`short-tools.ts` says how). */
+/** The harnesses whose app cuts long instructions and drops what whole tools say (`short-tools.ts` says how). */
 const CUTS_TEXTS: ReadonlySet<string> = new Set(['codex']);
+
+/** The tools with every argument they can take, to read a call by; the offered ones are {@link Tools.definitions}. */
+const EVERY_ARGUMENT = toolDefinitions({ any: false, actions: false, networkSharing: true });
 
 /** The tools. */
 export class Tools {
@@ -883,14 +892,16 @@ export class Tools {
   /**
    * The tool definitions (MCP `tools/list`, `tools.list`). Each lists the actions that leave this computer for a
    * remote type (`remoteActions`). `openWorldHint` also covers permission to publish or share on the network.
-   * `short`: with the texts of `short-tools.ts`, as every app gets them over MCP unless it asked for whole ones.
+   * `short`: with the texts of `short-tools.ts`, as every app gets them over MCP unless it asked for whole ones; the
+   * lean tools (`lean-tools.ts`) for a harness whose profile says its app carries every tool whole (`leanTools`).
    */
   definitions(workspace?: string | null, options: { harness?: string | null; short?: boolean } = {}): ToolDefinition[] {
     let any = false;
     let actions = false;
     let builtins: string[] | undefined;
+    let types: ListedType[] = [];
     try {
-      const types = this.o.types.list(workspace ?? undefined);
+      types = this.o.types.list(workspace ?? undefined);
       builtins = builtinsOf(types);
       for (const t of types) {
         if (!t.enabled || !t.runnable || !typeLocation(t).remote) continue;
@@ -911,13 +922,18 @@ export class Tools {
     const networkSharing = !!this.o.networkSharing && agentMay('share-start', null, settings);
     const send = !!this.o.send?.hasTargets((target) => agentMaySend(target, settings));
     const definitions = toolDefinitions({ any: any || canPublish, actions, media, send, networkSharing }, builtins);
+    if (options.short && options.harness && harnessProfile(options.harness).leanTools) {
+      const usable = types.filter((t) => t.enabled && t.runnable);
+      return leanToolDefinitions(definitions, { builtins, types: promptTypes(usable, new Set(), () => lastUsedByType(this.o.store.list())) });
+    }
     return options.short || CUTS_TEXTS.has(options.harness ?? '') ? shortToolDefinitions(definitions, builtins) : definitions;
   }
 
   /**
    * The always-on prompt (MCP instructions, `/api/open-artifacts.tools`): {@link agentPrompt} with this workspace's types.
    * Given the harness, its tool names, no offers when its `policy.offer` is `asked`, and the shortest text first for one
-   * that cuts long ones ({@link CUTS_TEXTS}). `short`: {@link shortInstructions}, which go with the short tools.
+   * that cuts long ones ({@link CUTS_TEXTS}). `short`: {@link shortInstructions}, which go with the short tools, or
+   * {@link leanInstructions} with the lean ones.
    */
   instructions(workspace?: string | null, harness?: string | null, options: { short?: boolean } = {}): string {
     const { agentAccess, offers: saved } = this.o.settings();
@@ -929,10 +945,11 @@ export class Tools {
     if (!harness) return agentPrompt({ types, agentAccess, builtins });
     const profile = harnessProfile(harness);
     const about = { types, agentAccess, toolNames: profile.toolNames, offer: profile.policy?.offer !== 'asked', builtins, cards: showsCards(harness) };
-    const base = options.short ? shortInstructions(about) : agentPrompt(about);
+    const cuts = CUTS_TEXTS.has(harness);
+    const base = !options.short ? agentPrompt(about) : profile.leanTools ? leanInstructions(about) : shortInstructions(about, cuts ? MAX_FIRST_INSTRUCTIONS : undefined);
     const rules = String(profile.rules ?? '').trim();
     const text = rules ? `The rules of ${profile.title || harness}, the app you work in. They win over everything else here:\n\n${rules}\n\n${base}` : base;
-    return CUTS_TEXTS.has(harness) ? instructionsShortFirst(text, about) : text;
+    return cuts ? instructionsShortFirst(text, about) : text;
   }
 
   /** The installed types and the ones the person lets agents offer: what `skill.get` and `commands.list` list. */
@@ -957,6 +974,36 @@ export class Tools {
     throw new OpenArtifactsError('not_granted', `${who} may not ${MAY_WORDS[need]} here (${what}).`, { fix: MAY_FIX[need] });
   }
 
+  /** Whether the caller's app got the lean tools: a name its call has that no action takes is then refused, not passed over. */
+  private lean(caller: Partial<SessionRef> | null | undefined): boolean {
+    return !!caller?.harness && harnessProfile(caller.harness).leanTools === true;
+  }
+
+  /**
+   * A call's arguments in the one form the tools read (`toolInput` in `action-arguments.ts`), whether the agent gave
+   * them beside `action` or in `args`. What looks at a call before it runs (`release-guard.ts`) has to see this form.
+   */
+  input(name: string, args: Record<string, unknown>, caller?: Partial<SessionRef> | null): Record<string, unknown> {
+    const given = args && typeof args === 'object' ? args : {};
+    const every = EVERY_ARGUMENT.find((tool) => tool.name === name);
+    if (!every || given.action === HELP_ACTION) return given;
+    const options = { strict: this.lean(caller) };
+    try {
+      return toolInput(every, given, options);
+    } catch {
+      // Refused: once more with what is offered here, which its fix names.
+      return toolInput(this.definitions(caller?.workspace).find((tool) => tool.name === name) ?? every, given, options);
+    }
+  }
+
+  /** `{action: "help"}`: what an action takes. */
+  private help(name: string, args: Record<string, unknown>, caller: SessionRef): ToolCallResult | null {
+    const tool = args.action === HELP_ACTION ? this.definitions(caller.workspace).find((t) => t.name === name) : undefined;
+    if (!tool) return null;
+    const inner = args.args && typeof args.args === 'object' ? (args.args as Record<string, unknown>) : {};
+    return { help: actionHelp(tool, args.name ?? inner.name ?? inner.action) };
+  }
+
   /**
    * Runs a tool. Failures come back as `{error}`; what waited in the caller's inbox comes along as `messages`, but for
    * feedback from pages when `options.feedback` is `false` (an MCP client that takes it as events, `mcp-events.ts`).
@@ -970,9 +1017,12 @@ export class Tools {
     options: { feedback?: boolean; messages?: boolean } = {},
   ): Promise<ToolCallResult> {
     const who: SessionRef = { harness: caller?.harness ?? 'unknown', session: caller?.session ?? null, workspace: caller?.workspace ?? null };
-    const input = args && typeof args === 'object' ? args : {};
+    let input = args && typeof args === 'object' ? args : {};
+    const help = this.help(name, input, who);
+    if (help) return help;
     let result: ToolCallResult;
     try {
+      input = this.input(name, input, who);
       if (name === 'Artifact') result = await this.artifact(input as ArtifactArgs, who);
       else if (name === 'ArtifactData') result = await this.data(input as unknown as ArtifactDataArgs, who);
       else if (name === 'ArtifactComments') result = await this.comments(input as unknown as ArtifactCommentsArgs, who);
@@ -981,6 +1031,11 @@ export class Tools {
     } catch (error) {
       // A conflict's `current` is data, so it sits beside the error, never inside its words.
       const { current, ...body } = errorBody(error);
+      // Without the arguments in its schema, an agent learns here what the action takes.
+      if (body.code === 'invalid_argument' && !body.fix && this.lean(who)) {
+        const tool = this.definitions(who.workspace).find((t) => t.name === name);
+        if (tool) body.fix = actionHelp(tool, input.action ?? (name === 'Artifact' ? 'publish' : undefined));
+      }
       result = { error: body, ...(current !== undefined ? { current } : {}) };
     }
     if (this.o.ownership) result = this.o.ownership.afterTool(name, input, who, result);
@@ -1052,7 +1107,7 @@ export class Tools {
         return { deleted: artifactUrl(record.id), note: `The record is gone; the folder ${record.root} stays.${shared}`, ...(link ? { web_share: link } : {}) };
       }
       default:
-        throw new OpenArtifactsError('invalid_argument', `Unknown action ${String(action)}.`);
+        throw new OpenArtifactsError('invalid_argument', `Unknown action ${String(action)}.`, { fix: actionHelp(EVERY_ARGUMENT[0]!, action) });
     }
   }
 
@@ -1206,19 +1261,25 @@ export class Tools {
    * Resolves `typeId` locally, or when missing, searches the marketplaces an agent may install from by itself and
    * installs an exact match if `autoInstall` is true and the session may create artifacts. Throws `type_missing` with
    * candidates or install guidance otherwise. With `autoInstall`, one that is here is brought up to date ({@link upToDate}).
+   * `words`: another word for a type names it ("document", "presentation": {@link typeSaid}), where no template has that id.
    */
   private async resolveType(
     typeId: string,
     caller: SessionRef,
     fix: string,
-    o: { lookup?: typeof installedEntry; autoInstall?: boolean } = {},
+    o: { lookup?: typeof installedEntry; autoInstall?: boolean; words?: boolean } = {},
   ): Promise<{ type: ListedType; installed: InstalledDirectTemplate | null; update?: TemplateUpdate | null }> {
     const lookup = o.lookup ?? installedLookup();
     const existing = this.typeNamed(typeId, caller.workspace, lookup);
     if (existing) return { ...(o.autoInstall ? await this.upToDate(existing, caller, lookup) : { type: existing }), installed: null };
     const key = parseEntryKey(typeId);
+    // A template of a marketplace the person added is theirs to install: its id is not taken for a word.
+    const theirs = key ? [] : (this.o.available?.(typeId) ?? []).filter((e) => !e.direct);
+    const said = o.words && !key && !theirs.length ? this.typeSaid(typeId, caller, lookup) : undefined;
+    if (said && !this.o.resolveDirect) return { type: said, installed: null };
     if (BUILTIN_TYPE_IDS.includes(typeId) || !this.o.resolveDirect) throw this.missingType(typeId, fix, caller);
     const found = await this.o.resolveDirect(typeId);
+    if (said && found.kind !== 'exact') return { type: said, installed: null };
     // No marketplace of that name installs directly, or none does here: the person decides.
     if (found.kind === 'disabled') throw this.missingType(typeId, fix, caller);
     const home = oursOnly(this.o.homeUrl?.());
@@ -1304,21 +1365,27 @@ export class Tools {
       });
     }
     // Check if a cached marketplace the person decides about has an exact match for a bare id.
-    const others = (this.o.available?.(typeId) ?? []).filter((e) => !e.direct);
-    if (others.length) {
+    if (theirs.length) {
       const canInstall = agentMay('type-install', null, this.o.settings());
-      const first = others[0]!.entry;
-      const asked = others.length === 1 ? this.o.requestInstall?.(others[0]!, caller) : null;
+      const first = theirs[0]!.entry;
+      const asked = theirs.length === 1 ? this.o.requestInstall?.(theirs[0]!, caller) : null;
       if (asked) throw this.installAsked(asked);
       const link = linkOf(first);
       throw new OpenArtifactsError('type_missing', `No type ${typeId} is installed.${canInstall ? '' : ' Only the person installs third-party templates.'}`, {
         fix: canInstall
-          ? `Third-party marketplace lists ${others.map((e) => e.entry).join(', ')}. Install one only on an explicit request (open-artifacts types install ${first}); otherwise ${fix}`
+          ? `Third-party marketplace lists ${theirs.map((e) => e.entry).join(', ')}. Install one only on an explicit request (open-artifacts types install ${first}); otherwise ${fix}`
           : `${personStep('templates', `install ${first}`, link ? `Give the person this link: ${link} (or they run open-artifacts types install ${first} in their own terminal).` : `Ask the person to install ${first} from Templates on the home page.`)} Otherwise ${fix}`,
-        current: { available: entriesShown(others), ...(link ? { install_url: link } : {}), marketplace_notice: marketplaceNotice() },
+        current: { available: entriesShown(theirs), ...(link ? { install_url: link } : {}), marketplace_notice: marketplaceNotice() },
       });
     }
     throw this.missingType(typeId, fix, caller);
+  }
+
+  /** The one type here that `word` names by its title or an intent, as an `intent` would (`exactMatch`). */
+  private typeSaid(word: string, caller: SessionRef, lookup: typeof installedEntry): ListedType | undefined {
+    const types = this.o.types.list(caller.workspace).filter((t) => t.enabled && t.runnable);
+    const { pick } = exactMatch(word, quickstartCandidates(types, () => new Map(), lookup));
+    return pick ? types.find((t) => t.id === pick.id) : undefined;
   }
 
   /** Remark added to `quickstart` and `publish` results when a template was installed automatically. */
@@ -1369,7 +1436,7 @@ export class Tools {
           current: { guide, guide_url: AUTHORING_GUIDE_URL[guideName] },
         });
       }
-      const { type, installed, update } = await this.resolveType(typeId, caller, 'Artifact {action: "list", scope: "types"} lists what is; or leave type out and quickstart recommends one.', { lookup, autoInstall: true });
+      const { type, installed, update } = await this.resolveType(typeId, caller, 'Artifact {action: "list", scope: "types"} lists what is; or leave type out and quickstart recommends one.', { lookup, autoInstall: true, words: true });
       if (installed || update?.state === 'updated') lookup = installedLookup();
       if (!type.enabled) throw turnedOff(type, typeId);
       if (!type.runnable) throw new OpenArtifactsError('type_not_runnable', type.problems.join(' ') || `${typeId} cannot run.`);

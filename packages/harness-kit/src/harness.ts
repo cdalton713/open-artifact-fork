@@ -11,6 +11,7 @@ import {
   LIBRARY_ROUTES,
   LEGACY_URL_SCHEME,
   OpenArtifactsError,
+  leanToolDefinitions,
   shortToolDefinitions,
   toolDefinitions,
   artifactIdOf,
@@ -1079,16 +1080,17 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     async rename(session, title) {
       await client.rename({ ...sessionParams(session), title });
     },
-    async tools(options = {}) {
+    async tools(asked = {}) {
       if (client.connected) {
         try {
-          return await client.tools(options);
+          return await client.tools(asked);
         } catch (error) {
           log(`open-artifacts tools.list: ${(error as Error)?.message ?? error}`);
         }
       }
       const definitions = toolDefinitions(undefined, builtins);
-      return options.short ? shortToolDefinitions(definitions, builtins) : definitions;
+      if (!asked.short) return definitions;
+      return options.profile?.leanTools ? leanToolDefinitions(definitions, { builtins }) : shortToolDefinitions(definitions, builtins);
     },
     async call(name, args, caller) {
       // What an older daemon could not take back goes along, as the daemon adds what waited in the inbox.

@@ -66,7 +66,7 @@ gives you its `view_url` too.
 ## When a session gets the tools
 
 The three tools and their instructions are about 20,000 characters, in every request. So a session starts with about
-2,400: what Open Artifacts is, when something belongs in an artifact, and one small tool, `open_artifacts`, which the
+1,000: what Open Artifacts is, when something belongs in an artifact, and one small tool, `open_artifacts`, which the
 model calls to get the rest. `/open-artifacts`, an `open-artifacts://` address and a comment or request from a page bring
 them without that call, in the same request. Once a session has them it keeps them, also with `/resume` and `/fork`; the
 extension notes it in the session with an `open-artifacts.tools` entry the model does not see. `/new` starts without them

@@ -152,7 +152,7 @@ describe('pi: the tools on demand', () => {
     }
     const pi = await piSession().start();
     await pi.commands.get('open-artifacts')!.handler('slides about Q3', { isIdle: () => true } as PiContext);
-    assert.deepEqual(pi.sent, [{ text: '/skill:open-artifacts slides about Q3', active: [...OWN, ...OURS] }]);
+    assert.deepEqual(pi.sent, [{ text: '/skill:open-artifacts /open-artifacts slides about Q3', active: [...OWN, ...OURS] }]);
     const other = await piSession().start();
     assert.equal((await other.say('see packages/open-artifacts/README.md')).section, SHORT);
   });

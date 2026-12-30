@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import { shortToolDefinitions, TOOL_DEFINITIONS } from '@openartifactsai/protocol';
+import { leanToolDefinitions, TOOL_DEFINITIONS } from '@openartifactsai/protocol';
 import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -36,10 +36,10 @@ const skip = noPython();
 if (skip) console.log(`# plugins/hermes: skipped: ${skip}`);
 
 describe('the Hermes plugin', () => {
-  it('ships the daemon\'s tool schemas, with the short texts', () => {
+  it('ships the daemon\'s lean tools', () => {
     const cached = JSON.parse(readFileSync(join(plugin, 'schemas.json'), 'utf8')).tools;
     const shape = (tools) => tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
-    assert.deepEqual(shape(cached), shape(shortToolDefinitions(TOOL_DEFINITIONS)), 'refresh plugins/hermes/schemas.json from shortToolDefinitions(TOOL_DEFINITIONS)');
+    assert.deepEqual(shape(cached), shape(leanToolDefinitions(TOOL_DEFINITIONS)), 'refresh plugins/hermes/schemas.json from leanToolDefinitions(TOOL_DEFINITIONS)');
   });
 
   it('registers what the daemon last described, unless that has the other texts', { skip: skip ?? false }, () => {
@@ -57,7 +57,7 @@ print(json.dumps(m._load_schemas(a)[0]["description"]))
       return JSON.parse(run.stdout);
     };
     const tools = [{ name: 'Artifact', description: 'as the daemon said', inputSchema: {} }];
-    const shipped = shortToolDefinitions(TOOL_DEFINITIONS)[0].description;
+    const shipped = leanToolDefinitions(TOOL_DEFINITIONS)[0].description;
     assert.equal(registered({ short: true, tools }, ''), 'as the daemon said');
     assert.equal(registered({ tools }, ''), shipped, 'an earlier version saved the whole texts');
     assert.equal(registered({ short: false, tools }, 'always'), 'as the daemon said');

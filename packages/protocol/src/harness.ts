@@ -765,7 +765,10 @@ export interface AdapterToDaemon {
    * it now (feature `session.orca`): sent whatever the switches say, never to an agent that is not idle.
    */
   'session.wake': { params: SessionParams; result: SessionWakeResult };
-  /** `short`: with the short texts (`short-tools.ts`), for an adapter that loads on demand. An older daemon answers whole ones. */
+  /**
+   * `short`: with the short texts (`short-tools.ts`), for an adapter that loads on demand; the lean tools
+   * (`lean-tools.ts`) where the harness's profile says `leanTools`. An older daemon answers whole ones.
+   */
   'tools.list': { params: { short?: boolean }; result: { tools: ToolDefinition[] } };
   'tools.call': { params: { name: ToolName | (string & {}); arguments: Record<string, unknown> } & CallerParams; result: ToolCallResult };
   /** The agent wrote these files (absolute paths) with its own tools. */
@@ -1285,6 +1288,12 @@ export interface HarnessProfile {
    * the agent reads them first and says they win over the instructions that follow. They change no permission.
    */
   rules?: string;
+  /**
+   * The app sends its model every tool whole in each request and does not look tools up, so its sessions get the lean
+   * tools (`lean-tools.ts`): the everyday arguments declared, the others in `args`. Only for an app known to pass on
+   * arguments a schema does not declare. `OPEN_ARTIFACTS_LOADING=always` still gives the whole ones.
+   */
+  leanTools?: boolean;
   /** The harness's command names, e.g. `["artifact"]`. */
   commands?: string[];
   /** The names the harness gave the tools. */

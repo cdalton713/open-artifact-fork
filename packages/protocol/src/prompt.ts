@@ -10,6 +10,7 @@
 import { offeredText } from './offered-text.ts';
 import type { AgentAccess } from './settings.ts';
 import type { ToolName } from './tools.ts';
+import { BUILTIN_TYPE_IDS } from './type-authoring.ts';
 import { COMMENT_HEADER, REQUEST_HEADER, TASK_HEADER, WAKE_HANDOFF_PREFIX } from './wake.ts';
 
 /** Bumped whenever the text changes, so adapters know to refresh a cached copy. */
@@ -188,6 +189,13 @@ Decide where your output will live before you make anything.
 - A file the person gave you and wants changed stays in its own format.
 - Ask one short question before building when the format is open: the output goes into a file the person mentions but you cannot find; the person names a format you cannot make here; or several types fit equally well. If no one answers, use the installed type that fits best.
 </where_output_goes>`;
+
+/**
+ * {@link WHERE_OUTPUT_GOES} in short, with the marks of {@link offeredText}: what an agent decides before its first
+ * call, in every text that is there from a session's start (`short-tools.ts`, `lean-tools.ts`, {@link onDemandPrompt}).
+ */
+export const WHEN_TO_MAKE_ONE = `/open-artifacts <type or template>, anywhere in a message, always means one, however small the request.
+- {{#slides|design|whiteboard|data|docs|sheets|motion}}So does asking for {{or slides:a deck|design: design|whiteboard: diagram|whiteboard: board|data: dashboard|docs: proposal|sheets: tracker|motion: animation}}, or{{/}}{{^slides|design|whiteboard|data|docs|sheets|motion}}So does{{/}} anything they will keep, change, comment on, present or share. Write no HTML or other file for it: it exports. What is read once goes in your reply; code, or a format they name (.md, .pptx), in a file.`;
 
 const MAKING_ARTIFACTS = `<making_artifacts>
 - Continuing earlier work: find the artifact with Artifact {action: "list"} and change that one. Do not make a second artifact for a new version.
@@ -388,28 +396,28 @@ export function sessionPrompt(prompt: string, has: (tool: ToolName) => boolean):
   return TOOL_NAMES.some((name) => !tools.includes(name) && new RegExp(`\\b${name}\\b`).test(narrowed)) ? narrow(AGENT_PROMPT) : narrowed;
 }
 
-const WHAT_IT_IS = /<open_artifacts>\n([^\n]*?) You make and change them with [^\n]*/;
+const INSTALLED = /<installed_types>[\s\S]*?<\/installed_types>/;
 const TEMPLATES = /<installed_templates>[\s\S]*?<\/installed_templates>/;
-const WHERE_IT_GOES = /<where_output_goes>[\s\S]*?<\/where_output_goes>/;
+/** The ids of a list in the always-on prompt (`- slides: …`, `- translate (translate@baoyu): …`). */
+const listedIds = (list: string | undefined): string[] => [...(list ?? '').matchAll(/^- ([^:\s]+)(?: \([^)]*\))?:/gm)].map((m) => m[1]!);
 
 /**
  * The short text of a session that starts without the tools, in an app that adds them, and {@link sessionPrompt} with
- * them, once the session needs them: what Open Artifacts is, the tool that brings the rest (`entry`, its name), and
- * where output goes, which an agent decides before it calls anything. `prompt` is the always-on prompt.
+ * them, once the session needs them: what an agent decides before it calls anything ({@link WHEN_TO_MAKE_ONE}), and the
+ * tool that brings the rest (`entry`, its name). `prompt` is the always-on prompt, which names the installed types.
  */
 export function onDemandPrompt(prompt: string, entry: string): string {
-  const what = WHAT_IT_IS.exec(prompt)?.[1];
-  const where = WHERE_IT_GOES.exec(prompt)?.[0];
-  // A daemon that words it another way: the text this build has.
-  if (!what || !where) return onDemandPrompt(AGENT_PROMPT, entry);
+  // The static prompt lists no types: then the built-in ones.
+  const listed = listedIds(INSTALLED.exec(prompt)?.[0]);
+  const types = listed.length ? listed : BUILTIN_TYPE_IDS;
   // By name alone: a request for one ("translate this") is a request for an artifact, which the model cannot know else.
-  const templates = [...(TEMPLATES.exec(prompt)?.[0] ?? '').matchAll(/^- ([^:\s]+)(?: \([^)]*\))?:/gm)].map((m) => m[1]);
+  const templates = listedIds(TEMPLATES.exec(prompt)?.[0]);
   return [
     '<open_artifacts>',
-    `${what} Before you make, change, open or read one, or act on a comment on one, call ${entry}: it adds the tools for that, and their instructions, to this session.`,
-    '',
-    where,
-    ...(templates.length ? ['', `Templates the person installed; a request that fits one is made with it: ${templates.join(', ')}.`] : []),
+    `Open Artifacts makes artifacts: live pages the person can edit, comment on and export (${types.join(', ')}).`,
+    `- ${offeredText(WHEN_TO_MAKE_ONE, listed.length ? BUILTIN_TYPE_IDS.filter((id) => listed.includes(id)) : undefined)}`,
+    `- Before you make, change, open or read one, or act on a comment on one, call ${entry}: it adds the tools for that, and their instructions, to this session.`,
+    ...(templates.length ? [`- Templates the person installed; a request that fits one is made with it: ${templates.join(', ')}.`] : []),
     '</open_artifacts>',
   ].join('\n');
 }

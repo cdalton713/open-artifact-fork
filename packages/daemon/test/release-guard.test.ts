@@ -116,6 +116,8 @@ test('the daemon\'s tools go through the guard', async (t) => {
   const refused = await daemon.tools.call('ArtifactData', { action: 'set', url, collection: 'c', doc_id: 'd', data: { a: 1 } }, { harness: 'test' });
   assert.equal(refused.error?.code, 'newer_release');
   assert.equal(JSON.parse(readFileSync(join(root, '.artifact.json'), 'utf8')).release, '999.0.0');
+  const nested = await daemon.tools.call('ArtifactData', { action: 'set', args: { url, collection: 'c', doc_id: 'd', data: { a: 1 } } }, { harness: 'copilot' });
+  assert.equal(nested.error?.code, 'newer_release', 'also when the address is in args');
   const read = await daemon.tools.call('Artifact', { action: 'read', url }, { harness: 'test' });
   if (!read.error) assert.equal(read.read_only, true);
 });

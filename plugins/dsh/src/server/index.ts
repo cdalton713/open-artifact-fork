@@ -37,7 +37,7 @@
  * `agent.wrote` (no event carries the paths DSH's own file tools wrote).
  */
 import { adoptLegacyEnv, createHarness, localSkill, pluginOff, renderSkill, toolLoading, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, sessionPrompt, shortInstructions, shortToolDefinitions, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type ToolLoading, type WakeDeliverParams } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, leanInstructions, leanToolDefinitions, onDemandPrompt, sessionPrompt, shortToolDefinitions, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type ToolLoading, type WakeDeliverParams } from '@openartifactsai/protocol';
 import {
   service,
   type DshAgent,
@@ -52,6 +52,7 @@ import {
   type DshSessions,
   type DshWorkspaceRegistry,
   type DshSystemPrompt,
+  type DshToolDefinition,
   type DshToolExecution,
   type DshUserQuestions,
   type DshWorkingDirectory,
@@ -389,14 +390,18 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
 
   /** The tools registered now, by name: the definition's key and how DSH removes it (when it said). */
   const registered = new Map<string, { key: string; remove: (() => void) | null }>();
+  /** The definitions registered now, which an agent's lean tools are made from. */
+  const definitions = new Map<string, ToolDefinition>();
+  const dshTool = (tool: ToolDefinition): DshToolDefinition => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: dshParameters(tool.inputSchema),
+    output: { schema: {}, render: renderResult },
+    execute: (args, exec) => call(tool.name, args, exec),
+  });
   const register = (tool: ToolDefinition): void => {
-    const remove = ctx.tools.register({
-      name: tool.name,
-      description: tool.description,
-      parameters: dshParameters(tool.inputSchema),
-      output: { schema: {}, render: renderResult },
-      execute: (args, exec) => call(tool.name, args, exec),
-    });
+    const remove = ctx.tools.register(dshTool(tool));
+    definitions.set(tool.name, tool);
     if (!registered.has(tool.name)) onDemand?.added(tool.name);
     registered.set(tool.name, { key: toolKey(tool), remove: typeof remove === 'function' ? (remove as () => void) : null });
   };
@@ -428,6 +433,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
         if (names.has(name) || !had.remove) continue;
         had.remove();
         registered.delete(name);
+        definitions.delete(name);
       }
     }).catch((error: Error) => log('warn', `tools.list: ${error.message}`)));
 
@@ -454,6 +460,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
         const { tools } = ctx;
         return typeof tools.get === 'function' && !!tools.get('run_code', agent) && !tools.get('Artifact', agent);
       },
+      lean: () => leanToolDefinitions([...definitions.values()]).map(dshTool),
       warn: (message) => log('warn', message),
     });
     ctx.on('agent/created', ({ agent }) => void tools.created(agent), { global: true });
@@ -466,7 +473,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
   const prompt = service<DshSystemPrompt>(ctx, 'systemPrompt');
   if (typeof prompt?.section === 'function') {
     const waiting = onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL);
-    const brief = shortInstructions();
+    const brief = leanInstructions();
     // Resolved for each step: DSH tells a session only what changed, and empty text withdraws the section.
     const text = ({ scope }: DshAssembleContext) => {
       if (onDemand?.holds(scope)) return waiting;

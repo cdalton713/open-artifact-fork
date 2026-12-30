@@ -72,9 +72,12 @@ export interface SkillTypeLine {
 // ---- the pieces ----------------------------------------------------------------------------------------------------
 
 const DESCRIPTION =
-  'Use Open Artifacts to create and edit local pages{{#slides|design|whiteboard|data|docs|motion}} ({{and slides:slides|design: design canvases|whiteboard: whiteboards|data: dashboards|docs: docs|motion: motion}}){{/}}{{#docs}}, respond to comments or send an existing doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs{{/}}{{^docs}} and respond to comments{{/}}. Use when the person types `/{{command}} <type or template> <what to make>`, or asks for something they will look at closely, keep, change, comment on or present{{#slides|design|whiteboard|data|docs|motion|page}} -{{; slides: a presentation, pitch or talk deck|design: app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at|whiteboard: a brainstorm or retro board, a flowchart or an architecture sketch|data: a dashboard, KPI tracker or recurring report from their data|docs: a document, report, proposal, plan, spec, memo or notes to keep, share or comment on|motion: a short animated video, an explainer, a promo or a GIF|page: a widget or mini game}} -{{/}} or asks to keep or share a diagram you drew, or to make an Open Artifacts template or type. Not for answers read once, code, or a file in a format they named.';
+  'Use Open Artifacts to create and edit local pages{{#slides|design|whiteboard|data|docs|motion}} ({{and slides:slides|design: design canvases|whiteboard: whiteboards|data: dashboards|docs: docs|motion: motion}}){{/}}{{#docs}}, respond to comments or send an existing doc to WeChat Official Account drafts (微信公众号草稿箱), Feishu (飞书) or Google Docs{{/}}{{^docs}} and respond to comments{{/}}. Use when the person types `/{{command}} <type or template> <what to make>`, however small the request, or asks for something to look at closely, keep, change, comment on or present{{#slides|design|whiteboard|data|docs|motion|page}} -{{; slides: a presentation, pitch or talk deck|design: app screens, a mockup, a landing page, a poster, flyer or graphic, or "a few options" to look at|whiteboard: a brainstorm or retro board, a flowchart or an architecture sketch|data: a dashboard, KPI tracker or recurring report from their data|docs: a document, report, proposal, plan, spec, memo or notes to keep, share or comment on|motion: a short animated video, an explainer, a promo or a GIF|page: a widget or mini game}} -{{/}} or asks to keep or share a diagram you drew, or to make an Open Artifacts template or type. Not for answers read once, code, or a file in a format they named.';
 
 const HEADING = '# Make an artifact: `/{{command}} <type or template> <what to make>`';
+
+const TYPED = `**Typed as a command, the words after this text end in an artifact, however small the request**, never in an answer in your
+reply (\`translate <one sentence>\` too). For a new one, first \`Artifact {action: "quickstart", type: "<first word>", intent: "<the rest>"}\`.`;
 
 const SEND_DOC = `{{#docs}}**Send an existing doc to a service.** Before trying other tools, check \`send_targets\` in \`Artifact {action: "read", url}\`.
 For a local page link (\`/a/art_…#…\`), pass it to \`read\` and use the returned \`url\` (\`open-artifacts://artifact/art_…\`) below.
@@ -706,8 +709,8 @@ export function renderSkillBody(o: SkillOptions = {}, form: 'entry' | 'full' = '
   const sendDoc = offeredText(SEND_DOC, o.builtins);
   const parts =
     form === 'entry'
-      ? [HEADING, rules, sendDoc, callsSection(o), entrySteps(o), confirmNote(o.confirm)]
-      : [HEADING, rules, sendDoc, INTRO, callsSection(o), WHERE, stepsSection(o), commentsSection(o), laterSection(o), newTypeSection(o)];
+      ? [HEADING, rules, sendDoc, TYPED, callsSection(o), entrySteps(o), confirmNote(o.confirm)]
+      : [HEADING, rules, sendDoc, TYPED, INTRO, callsSection(o), WHERE, stepsSection(o), commentsSection(o), laterSection(o), newTypeSection(o)];
   return fill(parts.filter((part): part is string => !!part).join('\n\n'), o);
 }
 

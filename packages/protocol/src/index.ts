@@ -28,6 +28,8 @@
  * - `prompt.ts`: the agent's system prompt.
  * - `on-demand.ts`: a session that gets the tools and their instructions when it needs them.
  * - `short-tools.ts`: the tools and the instructions in fewer words, as the agents of apps that connect over MCP get them.
+ * - `lean-tools.ts`: the tools with the everyday arguments alone, for apps that send every tool whole in each request.
+ * - `action-arguments.ts`: which arguments each action takes, what `help` answers, and a call read back into one form.
  * - `quickstart.ts`: how quickstart comes to a type: an exact match, else the catalog the model chooses from.
  * - `skill.ts`: the `/open-artifacts` skill as a template (`SKILL.md` is its default rendering).
  * - `settings.ts`: `settings.json`.
@@ -95,6 +97,8 @@ export * from './work-here.ts';
 export * from './pwa.ts';
 export * from './tools.ts';
 export * from './short-tools.ts';
+export * from './action-arguments.ts';
+export * from './lean-tools.ts';
 export * from './offered-text.ts';
 export * from './prompt.ts';
 export * from './on-demand.ts';

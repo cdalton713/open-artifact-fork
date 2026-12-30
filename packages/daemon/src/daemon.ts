@@ -2004,7 +2004,13 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       this.toolCalls += 1;
       this.statistics.used();
       try {
-        return await guard.call(name, args, caller, options ? (n, a, c) => call(n, a, c, options) : call);
+        let input = args;
+        try {
+          input = this.tools.input(name, args, caller);
+        } catch {
+          // The tool refuses it itself, with the same words.
+        }
+        return await guard.call(name, input, caller, options ? (n, a, c) => call(n, a, c, options) : call);
       } finally {
         this.toolCalls -= 1;
       }

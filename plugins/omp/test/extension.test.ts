@@ -392,7 +392,7 @@ describe('omp-open-artifacts', () => {
     await command.handler(' slides a pitch deck ', omp.ctx);
     const sent = omp.prompts.at(-1)!;
     assert.match(sent.text, /^# Make an artifact: `\/open-artifacts <type or template> <what to make>`/);
-    assert.match(sent.text, /\n\nslides a pitch deck$/);
+    assert.match(sent.text, /\n\n\/open-artifacts slides a pitch deck$/);
     assert.doesNotMatch(sent.text, /^\/skill:/);
     assert.equal(sent.options, undefined);
 
@@ -404,7 +404,7 @@ describe('omp-open-artifacts', () => {
     omp.setIdle(true);
     omp.setHangPrompts(true);
     await command.handler('slides another', omp.ctx);
-    assert.match(omp.prompts.at(-1)!.text, /\n\nslides another$/);
+    assert.match(omp.prompts.at(-1)!.text, /\n\n\/open-artifacts slides another$/);
   });
 });
 

@@ -460,7 +460,7 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
     },
     handler: (args, c) => {
       // OMP sends a message without expanding `/skill:`: the skill goes with the request, as Pi's expansion would.
-      const text = args.trim() ? `${skillBody}\n\n${args.trim()}` : skillBody;
+      const text = args.trim() ? `${skillBody}\n\n/${COMMAND} ${args.trim()}` : skillBody;
       // Not awaited: from idle the send may settle only when the turn it starts ends, and the command is done once sent.
       const failed = (error: unknown) => log(`open-artifacts command: ${messageOf(error)}`);
       const send = () => (c.isIdle() ? omp.sendUserMessage(text) : omp.sendUserMessage(text, { deliverAs: 'followUp' }));

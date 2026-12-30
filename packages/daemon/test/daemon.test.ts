@@ -121,6 +121,21 @@ test('MCP: every app gets the short tools, which fit what Codex gives its model;
   assert.ok(bytes(whole[0]!.description) > 3_000);
 });
 
+test('MCP: an app that sends its model every tool whole gets the lean ones, and the whole ones when asked', async () => {
+  const ask = async (method: string, params: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    ((await (await mcp({ jsonrpc: '2.0', id: 1, method, params }, { 'X-Open-Artifacts-Harness': 'copilot', ...headers })).json()) as { result: { tools: Array<Record<string, unknown>>; instructions: string } }).result;
+  const { tools } = await ask('tools/list', {});
+  const seen = tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+  assert.ok(JSON.stringify(seen).length <= 3_600, `${JSON.stringify(seen).length} characters in every request`);
+  assert.match(String(tools[0]!.description), /\/open-artifacts <type or template>/);
+  assert.match(JSON.stringify(tools[0]!.inputSchema), /"help"/);
+  const { instructions } = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'github-copilot', version: '1' } });
+  assert.ok(instructions.length <= 600 && instructions.includes('agentAccess: protected'), instructions);
+  const whole = await ask('tools/list', {}, { 'X-Open-Artifacts-Loading': 'always' });
+  assert.ok(JSON.stringify(whole.tools).length > 15_000);
+  assert.doesNotMatch(JSON.stringify(whole.tools), /"help"/);
+});
+
 test('MCP: every app gets the short instructions, whole within what it keeps; the whole ones when asked', async () => {
   const given = async (harness: string, capabilities: Record<string, unknown> = {}, headers: Record<string, string> = {}): Promise<string> => {
     const params = { protocolVersion: '2025-06-18', capabilities, clientInfo: { name: 'codex-mcp-client', version: '1' } };
@@ -130,6 +145,7 @@ test('MCP: every app gets the short instructions, whole within what it keeps; th
   const apps = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
   const short = await given('claude-code');
   assert.match(short, /^<open_artifacts>[\s\S]*<\/open_artifacts>$/);
+  assert.ok(short.length <= 1_000, `${short.length}: in every request of every session`);
   // Claude Code cuts the instructions of a server at 2,048 characters.
   for (const harness of ['claude-code', 'cursor', 'kimi', 'some-other-app']) {
     for (const capabilities of [{}, apps]) assert.ok((await given(harness, capabilities)).length <= 2_048, `${harness}: ${(await given(harness, capabilities)).length}`);
@@ -142,14 +158,13 @@ test('MCP: every app gets the short instructions, whole within what it keeps; th
     const kept = Buffer.from(text).subarray(0, 1_000).toString();
     assert.match(kept, /quickstart/, 'how to begin');
     assert.match(kept, /ArtifactComments/, 'comments');
-    assert.match(kept, /view_url/, 'what to give the person');
     assert.match(kept, /agentAccess: protected/, 'the permission now');
     for (const type of daemon.types.list(workspace).filter((t) => t.enabled && t.runnable && t.scope === 'builtin')) {
       assert.match(kept, new RegExp(`[ ,]${type.id}[,.]`), `the type ${type.id}`);
     }
-    assert.match(kept.trimEnd(), /\.$/, 'ends with a sentence');
-    // A server written in config.toml is not cut: nothing is missing there.
-    assert.ok(text.slice(kept.length).includes(short.slice(0, short.indexOf('</open_artifacts>'))), 'the other text follows');
+    assert.match(kept.trimEnd(), /<\/open_artifacts>$/, 'whole');
+    // What the app is told besides comes after it, for a server written in config.toml, which is not cut.
+    assert.equal(text.split('<open_artifacts>').length, 2, 'said once');
   }
 });
 

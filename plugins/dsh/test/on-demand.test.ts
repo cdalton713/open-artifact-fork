@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { startFakeDaemon, type FakeDaemon, type FakeDaemonOptions } from '@openartifactsai/harness-kit/testing';
-import { AGENT_PROMPT, ENTRY_TOOL, onDemandPrompt, shortInstructions, shortToolDefinitions, TOOL_DEFINITIONS, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
+import { AGENT_PROMPT, ENTRY_TOOL, leanInstructions, leanToolDefinitions, onDemandPrompt, shortToolDefinitions, TOOL_DEFINITIONS, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
 import type { DshAgent, DshContext, DshEvents, DshInboxMessage, DshPromptSection, DshToolDefinition, DshTools } from '../src/server/dsh.ts';
 import { setup, wakeMessage, type Config } from '../src/server/index.ts';
 import { needsTools } from '../src/server/on-demand.ts';
@@ -18,7 +18,7 @@ interface Request {
   prompt: string;
 }
 
-type TestAgent = DshAgent & { id: string; say(text: string): Request; take(message: DshInboxMessage): Request; call(tool: string): Promise<unknown> };
+type TestAgent = DshAgent & { id: string; say(text: string): Request; take(message: DshInboxMessage): Request; call(tool: string): Promise<unknown>; described(tool: string): string | undefined };
 
 interface Past {
   /** The tools the session's last request named. */
@@ -88,6 +88,7 @@ function fakeDsh({ restricts = true, programs = false } = {}) {
       },
       say: (text: string) => made.take({ content: [{ type: 'text', text }], source: { kind: 'user' } }),
       call: (tool: string) => see(tool, made)!.execute({}, { agent: made }),
+      described: (tool: string) => see(tool, made)?.description,
     } as unknown as TestAgent;
     scopes.set(made, scope);
     emit('agent/created', { agent: made });
@@ -225,21 +226,24 @@ describe('loading on demand', () => {
     assert.deepEqual(texts(await started({ loading: 'always' })), TOOL_DEFINITIONS.map((tool) => tool.description));
   });
 
-  it('has the tools and short instructions from the start where the model writes programs, and never adds to them', async () => {
+  it('has the lean tools and short instructions from the start where the model writes programs, and never adds to them', async () => {
     const dsh = await started({}, {}, fakeDsh({ programs: true }));
     const session = dsh.agent('s1');
     const first = session.say('What is 2 + 2?');
-    assert.deepEqual(first, { tools: [...OURS].sort(), prompt: shortInstructions() });
+    assert.deepEqual(first, { tools: [...OURS].sort(), prompt: leanInstructions() });
+    for (const tool of leanToolDefinitions(TOOL_DEFINITIONS)) assert.equal(session.described(tool.name), tool.description);
+    // The app's other agents have the short ones.
+    assert.deepEqual(OURS.map((name) => dsh.tools.get(name)?.description), shortToolDefinitions(TOOL_DEFINITIONS).map((tool) => tool.description));
     assert.deepEqual(session.take(comment), first);
     assert.deepEqual(session.say('/open-artifacts slides about Q3'), first);
     // An agent that may use one of them is told of that one.
     const maker = dsh.agent('maker', { deny: ['ArtifactData', 'ArtifactComments'] }).say('Hello');
-    assert.deepEqual(maker.tools, ['Artifact']);
+    assert.deepEqual(maker.tools, ['Artifact'], 'the lean tools do not get past what the app denies it');
     assert.doesNotMatch(maker.prompt, /ArtifactData|ArtifactComments/);
     // One resumed from before this keeps the whole text its requests began with.
     assert.equal(dsh.agent('old', { past: { tools: ['run_code'], prompt: AGENT_PROMPT } }).say('Go on').prompt, AGENT_PROMPT);
     // One resumed with the short text keeps that.
-    assert.equal(dsh.agent('new', { past: { tools: ['run_code'], prompt: shortInstructions() } }).say('Go on').prompt, shortInstructions());
+    assert.equal(dsh.agent('new', { past: { tools: ['run_code'], prompt: leanInstructions() } }).say('Go on').prompt, leanInstructions());
   });
 
   it('has the tools from the start with `always`, and on a DSH that cannot hold them back', async () => {

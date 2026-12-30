@@ -267,6 +267,7 @@ function validField(key: string, value: unknown): unknown {
     case 'wake':
       return Array.isArray(value) && value.length <= 2 && value.every((route) => route === 'live' || route === 'inbox') ? [...new Set(value)] : undefined;
     case 'wakesIdle':
+    case 'leanTools':
       return typeof value === 'boolean' ? value : undefined;
     case 'open':
       return value === 'browser' ? value : undefined;
@@ -837,6 +838,9 @@ export function addUserProfile(raw: unknown): { name: string; file: string; repl
   }
   if (raw.agentMedia !== undefined && !validAgentMedia(raw.agentMedia)) {
     throw new OpenArtifactsError('invalid_argument', `"agentMedia" is a list of the media kinds the app's agent makes with tools of its own: some of ${MEDIA_KINDS.join(', ')}.`);
+  }
+  if (raw.leanTools !== undefined && typeof raw.leanTools !== 'boolean') {
+    throw new OpenArtifactsError('invalid_argument', '"leanTools" is true for an app that sends its model every tool whole in each request.');
   }
   if (raw.hookDialect !== undefined && !validHookDialect(raw.hookDialect)) {
     throw new OpenArtifactsError('invalid_argument', '"hookDialect" is claude-code, cursor, copilot, antigravity, grok, or { events, answer }.');

@@ -141,6 +141,11 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
 
   /** The record of a url or id; throws `not_found`. */
   require(urlOrId: unknown): ArtifactRecord {
+    if (urlOrId === undefined || urlOrId === null || urlOrId === '') {
+      throw new OpenArtifactsError('not_found', 'url is missing: which artifact.', {
+        fix: 'Give the url Artifact returned when it was made (open-artifacts://artifact/<id>). Artifact {action: "list"} finds it.',
+      });
+    }
     const id = artifactIdOf(urlOrId);
     const record = id ? this.get(id) : null;
     if (!record) {

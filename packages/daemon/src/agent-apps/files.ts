@@ -6,6 +6,7 @@
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
+import { fitPluginSkill } from '../plugin-skill.ts';
 import type { AgentsContext } from './context.ts';
 import { yamlScalar } from './yaml.ts';
 
@@ -345,6 +346,7 @@ export async function assemblePlugin(ctx: AgentsContext, wrapper: string, dest: 
   const taken = SKILL_ENTRIES.find((entry) => present(join(dest, skillAt, entry)));
   if (taken) throw new Error(`the plugin files for ${wrapper} already have ${join(skillAt, taken)}, where the skill goes`);
   await copySkill(ctx, join(dest, skillAt));
+  fitPluginSkill(wrapper, join(dest, skillAt));
 }
 
 /** Copies the runtime folder's skill entries to `dest` (a whole copy of the skill, which runs on its own). */

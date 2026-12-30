@@ -713,8 +713,9 @@ export const TOOL_ACTION_KINDS: Record<ToolName, Record<string, ActionKind>> = {
   ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write' },
 };
 
-/** The kind of one tool call (`Artifact {action: "list"}` is `read`); `publish` when the action is left out. */
+/** The kind of one tool call (`Artifact {action: "list"}` is `read`, as is `help`); `publish` when the action is left out. */
 export function actionKindOf(tool: ToolName, action: string | undefined): ActionKind | null {
+  if (action === 'help' && Object.hasOwn(TOOL_ACTION_KINDS, tool)) return 'read';
   return TOOL_ACTION_KINDS[tool]?.[action || (tool === 'Artifact' ? 'publish' : '')] ?? null;
 }
 

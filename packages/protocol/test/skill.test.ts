@@ -124,7 +124,12 @@ test('skill: rules go first and win; confirm only changes wording', () => {
 test('skill: the entry form is short and defers to quickstart', () => {
   const entry = renderSkillBody({ command: 'artifact', tools: 'native' }, 'entry');
   const lines = entry.split('\n').filter((line) => line.trim()).length;
-  assert.ok(lines <= 20, `entry form is short (${lines} lines)`);
+  assert.ok(lines <= 22, `entry form is short (${lines} lines)`);
+  // The command is never answered in the reply: its words may name something the model could do there.
+  for (const form of ['entry', 'full'] as const) {
+    assert.match(renderSkillBody({}, form), /Typed as a command, .* end in an artifact, however small the request/, form);
+    assert.match(renderSkillBody({}, form), /first `Artifact \{action: "quickstart", type: "<first word>", intent: "<the rest>"\}`/, form);
+  }
   assert.ok(entry.includes('The first word after `/artifact` may name what to make it with: the id of an installed type (`slides`) or'));
   assert.ok(entry.includes('quickstart'));
   assert.ok(entry.includes('existing'));

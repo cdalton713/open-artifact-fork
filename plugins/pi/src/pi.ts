@@ -190,10 +190,16 @@ export interface PiCompletion {
 }
 
 /** A slash command. */
+/** What a command gets besides. */
+export interface PiCommandContext extends PiContext {
+  /** Settles when the run that is on has ended; at once when none is. */
+  waitForIdle?(): Promise<void>;
+}
+
 export interface PiCommand {
   description?: string;
   getArgumentCompletions?(prefix: string): PiCompletion[] | null | Promise<PiCompletion[] | null>;
-  handler(args: string, ctx: PiContext): void | Promise<void>;
+  handler(args: string, ctx: PiCommandContext): void | Promise<void>;
 }
 
 /** A custom message: in the model's context, shown in the transcript when `display` is true. */

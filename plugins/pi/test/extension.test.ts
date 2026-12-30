@@ -326,11 +326,29 @@ describe('pi-open-artifacts', () => {
     assert.deepEqual(await command.getArgumentCompletions!('sl'), [{ value: 'slides ', label: 'slides', description: 'Slides' }]);
     assert.equal(await command.getArgumentCompletions!('zz'), null);
 
-    await command.handler(' slides a pitch deck ', pi.ctx);
-    assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifacts slides a pitch deck', options: { expandPromptTemplates: true } });
+    const ui = { ...pi.ctx, hasUI: true };
+    await command.handler(' slides a pitch deck ', ui);
+    assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifacts /open-artifacts slides a pitch deck', options: { expandPromptTemplates: true } });
     pi.setIdle(false);
-    await command.handler('', pi.ctx);
+    await command.handler('', ui);
     assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifacts', options: { expandPromptTemplates: true, deliverAs: 'followUp' } });
+  });
+
+  it('stays for the run it began where there is no window: `pi -p` ends when the command returns', async () => {
+    const { pi } = await started();
+    let end = (): void => {};
+    const run = new Promise<void>((done) => (end = done));
+    const steps: string[] = [];
+    const command = Promise.resolve(pi.commands.get('open-artifacts')!.handler('slides a pitch deck', { ...pi.ctx, waitForIdle: () => (steps.push('waits'), run) })).then(() => steps.push('returned'));
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(pi.prompts.length, 1);
+    assert.equal(steps.length, 0, 'the run has not begun');
+    await pi.emit('agent_start');
+    await until(() => steps.includes('waits'), 'the wait');
+    assert.equal(steps.join(), 'waits');
+    end();
+    await command;
+    assert.deepEqual(steps, ['waits', 'returned']);
   });
 });
 

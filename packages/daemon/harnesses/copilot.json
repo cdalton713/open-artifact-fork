@@ -4,6 +4,7 @@
   "agentName": "Copilot",
   "level": "L2",
   "entry": "mcp",
+  "leanTools": true,
   "plugin": "open-artifacts",
   "mcp": {
     "command": "node",

@@ -20,10 +20,12 @@ describe('the tools on demand', () => {
     assert.equal(entryToolAnswer([], AGENT_PROMPT), 'This session may not use the Open Artifacts tools.');
   });
 
-  it('is small beside what it stands for, and the text names the tool', () => {
+  it('is small beside what it stands for, and says when to make one and with what', () => {
     const short = onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL);
     assert.ok(short.includes(ENTRY_TOOL));
-    assert.ok(short.length + JSON.stringify(ENTRY_TOOL_DEFINITION).length < AGENT_PROMPT.length / 2);
+    assert.ok(short.length + JSON.stringify(ENTRY_TOOL_DEFINITION).length < 1_300, `${short.length} and the tool`);
+    // What it decides by before the call: the types, when to make one, the command.
+    for (const said of [/slides/, /whiteboard/, /always means one, however small/, /asking for a deck, design,/, /\/open-artifacts <type or template>/, /in your reply/]) assert.match(short, said);
   });
 
   it('names the templates the person installed, which the model cannot know of otherwise', () => {
@@ -33,7 +35,9 @@ describe('the tools on demand', () => {
       { id: 'weekly', entry: 'weekly@team', title: 'Weekly: report', source: 'installed', base: ['page'] },
     ];
     const short = onDemandPrompt(agentPrompt({ types }), ENTRY_TOOL);
-    const line = short.split('\n').find((text) => text.startsWith('Templates the person installed'));
+    const line = short.split('\n').find((text) => text.startsWith('- Templates the person installed'));
+    assert.match(short, /export \(slides\)\.\n/, 'only what is installed');
+    assert.doesNotMatch(short, /a board|\{\{/);
     assert.deepEqual(line?.match(/: ([^:]*)\.$/)?.[1]?.split(', ').sort(), ['translate', 'weekly']);
     assert.doesNotMatch(onDemandPrompt(agentPrompt({ types: types.slice(0, 1) }), ENTRY_TOOL), /Templates the person installed/);
   });

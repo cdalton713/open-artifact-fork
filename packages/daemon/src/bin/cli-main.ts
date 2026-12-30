@@ -21,6 +21,7 @@ import { SEND_USAGE, sendCommand } from '../cli-send.ts';
 import { harnessProfile, shippedProfilesDir, systemBrowse } from '../harness.ts';
 import { addUserProfile, listProfiles, removeProfile } from '../harness-profiles.ts';
 import { hookDialectOf } from '../hook-dialects.ts';
+import { typedCommandNote } from '../typed-command.ts';
 import { extractHookReply } from '../hook-reply.ts';
 import { loadingHeader, previewBridgeReply, uiHeaders } from '../mcp.ts';
 import { relaySamplingStream, samplingOf } from '../models/mcp-sampling.ts';
@@ -910,7 +911,7 @@ async function rewake(): Promise<void> {
   }
 }
 
-/** A harness hook: registers the session and hands it what waited. */
+/** A harness hook: registers the session and hands it what waited, and says what a typed `/open-artifacts` asks for. */
 async function hook(event: string | undefined): Promise<void> {
   if (!event) die('hook <event>');
   // Read also when the plugin is off here: an app writes its input whether or not the hook wants it.
@@ -924,8 +925,14 @@ async function hook(event: string | undefined): Promise<void> {
   // SessionStart has no `cwd` either: CODEBUDDY_PROJECT_DIR is the conversation's folder.
   const workspace = dialect.workspace(input) ?? (process.env.DEVIN_PROJECT_DIR || process.env.CODEBUDDY_PROJECT_DIR || null) ?? ownWorkspace();
   const canonical = dialect.event(event);
+  const typed = canonical === 'UserPromptSubmit' ? typedCommandNote(input) : null;
+  const say = (messages: readonly string[]): void => {
+    const text = [...(typed ? [typed] : []), ...messages].join('\n\n');
+    const answer = text ? dialect.answer(event, text, input) : null;
+    if (answer) out(answer);
+  };
   const running = await readDaemon();
-  if (!running && canonical !== 'SessionStart') return;
+  if (!running && canonical !== 'SessionStart') return say([]);
   const state = running ?? (await ensureDaemon());
   const take = !dialect.leaves(event, input);
   // In Orca: the terminal's pane or the chat, where the daemon sends a line to wake the agent when it is idle (orca-wake.ts).
@@ -941,10 +948,7 @@ async function hook(event: string | undefined): Promise<void> {
     ...(orca ? { orca } : {}),
     ...(reply ? { reply } : {}),
   }).catch(() => ({ messages: [] }));
-  const messages = body.messages ?? [];
-  if (!messages.length) return;
-  const answer = dialect.answer(event, messages.join('\n\n'), input);
-  if (answer) out(answer);
+  say(body.messages ?? []);
 }
 
 /** `open-artifacts chatgpt`: the ChatGPT connector, until stopped. */

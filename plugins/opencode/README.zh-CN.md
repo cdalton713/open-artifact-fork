@@ -73,7 +73,7 @@ agent 也会把作品的 `view_url` 给你。命令行和终端界面使用系�
 
 ## 会话什么时候拿到工具
 
-三个工具和它们的说明约 20,000 个字符，每次请求都要带。所以会话开始时只带约 2,400 个字符：Open Artifacts 是什么、什么时候该做成作品，以及一个小工具 `open_artifacts`，模型调用它就能拿到其余的。`/open-artifacts`、`open-artifacts` skill、`open-artifacts://` 地址、页面发来的评论和请求，以及从页面开的新会话，不用这次调用，在同一次请求里就带上它们。会话拿到以后一直保留，fork 出来的会话也有。模型自己调用时多一次请求。会话中途才拿到工具时，模型会把已经缓存的内容重读一次。
+三个工具和它们的说明约 20,000 个字符，每次请求都要带。所以会话开始时只带约 1,000 个字符：Open Artifacts 是什么、什么时候该做成作品，以及一个小工具 `open_artifacts`，模型调用它就能拿到其余的。`/open-artifacts`、`open-artifacts` skill、`open-artifacts://` 地址、页面发来的评论和请求，以及从页面开的新会话，不用这次调用，在同一次请求里就带上它们。会话拿到以后一直保留，fork 出来的会话也有。模型自己调用时多一次请求。会话中途才拿到工具时，模型会把已经缓存的内容重读一次。
 
 要让每个会话一开始就有这些工具，并带上完整的说明（约 29,000 个字符），把插件的 `loading` 选项设为 `always`，或在启动 OpenCode 的环境里设置 `OPEN_ARTIFACTS_LOADING=always`（[全部插件](../README.md#when-a-session-gets-the-tools)）：
 
