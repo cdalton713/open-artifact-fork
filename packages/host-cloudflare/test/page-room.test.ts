@@ -769,6 +769,25 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.ok(archive.importArchive);
   });
 
+  it('the picture the page names for its card, as the Worker asks its object for it: the version, the light one and the dark one', async () => {
+    const { RoomClient, handleRoomCall } = await import('../src/room-calls.ts');
+    const named = await catalog.createArtifact({ type: 'page', title: 'Brief', ownerUser: ada.id });
+    const link = (href: string, media = ''): string => `<link rel="artifact-thumbnail"${media} href="${href}">`;
+    const { room, host } = await objectOf(named, { ...pageFiles(named, 'brief'), 'index.html': `<!doctype html><title>Brief</title>${link('img/day.png')}${link('night.jpg', ' media="(prefers-color-scheme: dark)"')}`, 'img/day.png': 'day', 'night.jpg': 'night' });
+    const client = new RoomClient({ fetch: (request) => handleRoomCall(room, host, request) }, named.id);
+    const version = await client.pictureVersion();
+    assert.match(version ?? '', /^[0-9a-f]{16}-[0-9a-f]{16}$/);
+    const read = async (dark: boolean) => {
+      const picture = (await client.picture(dark))!;
+      return [Buffer.from(picture.bytes).toString(), picture.type, picture.version];
+    };
+    assert.deepEqual([await read(false), await read(true)], [['day', 'image/png', version], ['night', 'image/jpeg', version]]);
+    await room.writeFiles([{ path: 'img/day.png', content: Buffer.from('next day').toString('base64') }], 'Ada');
+    assert.notEqual(await client.pictureVersion(), version);
+    await room.writeFiles([{ path: 'index.html', content: Buffer.from('<!doctype html><title>Brief</title>').toString('base64') }], 'Ada');
+    assert.deepEqual([await client.pictureVersion(), await client.picture(false)], [null, null]);
+  });
+
   it('without pages, a page path and a page host are not the frame core\'s', async () => {
     const nopages = await catalog.createArtifact({ type: 'page', title: 'Off', ownerUser: ada.id });
     await objectOf(nopages, pageFiles(nopages, 'off'), { pages: false });

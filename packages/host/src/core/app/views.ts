@@ -14,6 +14,7 @@ import { DEFAULT_AGENT_NAME, liveAgentTokens, recentMcpToken } from '../link/own
 import { MCP_HARNESS } from '../mcp/oauth.ts';
 import { siteUi } from '../plugins/hooks.ts';
 import { pageSiteName } from '../site-identity.ts';
+import { thumbnailOf } from '../thumbnails.ts';
 import type { AgentTokenRecord, ArtifactRole, ArtifactRow, HostConfig, Principal, UserPrincipal } from '../types.ts';
 import { IMPORT_MAX_BYTES, type AppCtx } from './services.ts';
 import { siteMediaConfig } from './site-media.ts';
@@ -105,7 +106,7 @@ export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, 
     updatedAt: row.updatedAt,
     openedAt: null,
     contentAt: row.updatedAt,
-    thumbnail: null,
+    ...(ctx.thumbnails ? thumbnailOf(row) : { thumbnail: null }),
     shared: extra.shared,
     open: false,
     role,

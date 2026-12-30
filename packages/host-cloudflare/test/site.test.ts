@@ -50,7 +50,7 @@ const NODE_ONLY_PLUGIN_TESTS = [
 ];
 
 /** The core suites run against the Worker, and how many of their tests pass at least. */
-const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-admin-sessions': 3, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-default-folder': 2, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7, 'app-site-media': 10 };
+const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-admin-sessions': 3, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-default-folder': 2, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7, 'app-site-media': 10, 'app-thumbnails': 7 };
 const CORE_CONCURRENCY = Math.min(6, Math.max(2, availableParallelism()));
 /** Side by side on a Windows CI runner a suite takes more than two minutes. */
 const CORE_TIMEOUT_MS = process.platform === 'win32' ? 360_000 : 120_000;

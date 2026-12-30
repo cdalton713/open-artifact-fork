@@ -119,6 +119,35 @@ export function thumbnailLinksInHtml(html: string): PageThumbnailLinks {
   return out;
 }
 
+/** The largest picture a page may name as its thumbnail, bytes. */
+export const PAGE_THUMBNAIL_MAX_BYTES = 1 << 20;
+
+/** A file a page names as its thumbnail: its path in the artifact (`/` between folders) and what it is served as. */
+export interface PageThumbnailFile {
+  path: string;
+  type: 'image/png' | 'image/jpeg';
+}
+
+/**
+ * The file that a link of {@link thumbnailLinksInHtml} names, or null when it may not be a thumbnail: a PNG or JPEG
+ * inside the artifact, in no folder and of no name that starts with `.` or `_`. Whether it is there, and no larger than
+ * {@link PAGE_THUMBNAIL_MAX_BYTES}, is the reader's to see.
+ */
+export function pageThumbnailFile(href: string | undefined): PageThumbnailFile | null {
+  if (!href) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(href);
+  } catch {
+    return null;
+  }
+  const parts = decoded.split('/').filter((part) => part !== '' && part !== '.');
+  if (decoded.startsWith('/') || /[\\\0]/.test(decoded) || !parts.length || parts.some((part) => /^[._]/.test(part))) return null;
+  const path = parts.join('/');
+  const type = /\.png$/i.test(path) ? 'image/png' : /\.jpe?g$/i.test(path) ? 'image/jpeg' : null;
+  return type && { path, type };
+}
+
 /** The title in an artifact file's text, read the way its `titleFrom` says: JSON at a pointer, or an HTML `<title>`. */
 export function titleInFile(file: string, text: string, pointer: string): string | undefined {
   return /\.html?$/i.test(file) && pointer === '' ? titleInHtml(text) : titleInJson(text, pointer);

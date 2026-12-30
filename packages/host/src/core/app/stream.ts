@@ -122,6 +122,10 @@ export class LibraryFeed {
       ctx.events.on('artifact-touched', ({ id, author, paths }) => this.#offer(id, { type: 'artifacts/changed', id, author, paths })),
       ctx.events.on('artifact-changed', ({ id }) => this.#offer(id, { type: 'artifacts/changed', id })),
       ctx.events.on('access-changed', ({ id }) => this.#offer(id, { type: 'artifacts/changed', id })),
+      // Only what the connection lists: a picture gives nobody an artifact.
+      ctx.events.on('thumbnails-changed', ({ ids }) => {
+        for (const id of ids) if (known.has(id)) this.#offer(id, { type: 'artifacts/changed', id });
+      }),
       // A folder changed: a signed-in person's page reads its folders again (it lists only those it may see). Not
       // told to a connection without a person: a guest or an anonymous visitor has no folders.
       ctx.events.on('folders-changed', () => {

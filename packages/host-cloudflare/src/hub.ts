@@ -138,7 +138,7 @@ export interface HubStorage {
   setAlarm(at: number): Promise<void>;
 }
 
-const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'access-changed', 'folders-changed', 'outbox', 'agent-changed', 'request-state']);
+const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'thumbnails-changed', 'access-changed', 'folders-changed', 'outbox', 'agent-changed', 'request-state']);
 
 export interface SiteHubOptions {
   config: HostConfig;

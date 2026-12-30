@@ -2256,7 +2256,13 @@ when its controller is released, another replaces it or the page reloads.
   library's search and `Artifact list`'s `query` (`ToolsOptions.descriptionOf`), and a `<link rel="artifact-thumbnail">`
   (PNG or JPEG inside the folder, at most 1 MiB, one more for `prefers-color-scheme: dark`) is served by
   `artifacts.thumbnail` (`scheme=dark` for the other) under the content stamp, so hosts take no picture of it; a picked
-  thumbnail still wins. Across a reload for a change of files, `window.openArtifacts.hot` hands the page's own state
+  thumbnail still wins. A site shows the same pictures, and only those (`host/src/core/thumbnails.ts`; which file a link
+  may name is one rule, `pageThumbnailFile` of the protocol): the catalog keeps the version of what a page names
+  (`artifacts.thumbnail`) with the change number it had when its files were looked at (`thumbnail_change`). The list
+  answers from that and then has the pages looked at that changed since, at most 48 a list, so no writer of a page has
+  to say anything and pages from before get theirs. `thumbnails-changed` makes open libraries read the list again; it is
+  no change of the artifact, so no computer syncs for it. The files are read by `host/src/node/page-pictures.ts`, on the
+  Worker in the page's own object (the room call `picture`). Across a reload for a change of files, `window.openArtifacts.hot` hands the page's own state
   over: the inner shell (`frame/client/shell.ts`) sends `__frame_hot_capture`, the runtime runs the page's `snapshot`
   and keeps its JSON in the tab's session storage for the next view (`hot.data`, `hot.from`), and a page that
   registered `accept` is offered the change first (`__frame_hot_update`, answered `applied`, `deferred` or a reload).

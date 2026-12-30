@@ -15,6 +15,7 @@
  * | `GET manifest`, `GET file?path=`, `POST files` (`{ writes, author }`) | files, for the Link and remote MCP |
  * | `POST create` (`{ type, title, typeUid?, typeSource? }`) | a new artifact's folder, scaffolded (remote MCP); with `typeUid`, a published type's: only its `.artifact.json` |
  * | `GET title?type=` | the title the artifact's own files hold (`{ title }`, null when none) |
+ * | `GET picture`, `GET picture?scheme=` (`light`, `dark`) | the picture a page names for its card: its version (`{ version }`, null: none), or with a scheme the picture (its version as `etag`; 404: none) |
  * | `GET stats` | rows, bytes, connections, whether the artifact is open |
  * | `GET capabilities`, `POST capabilities` (`{ capabilities }`) | a page artifact's declared capabilities (`{ capabilities }`, null: not a page here); set: `{ changed }` |
  * | `POST agent-changed` | the owner's agent came or went (from the hub): pages are told; boots nothing |
@@ -24,7 +25,7 @@
 
 import { OpenArtifactsError, type LinkFile, type LinkWrite, type LinkWriteResult, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
-import type { LinkWriteOptions, PrincipalRef } from '@openartifactsai/host';
+import type { LinkWriteOptions, PagePicture, PrincipalRef } from '@openartifactsai/host';
 import type { ImportLimits } from '@openartifactsai/type-server';
 import type { ArtifactRoom, RoomStats } from './room.ts';
 
@@ -118,6 +119,14 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
       case 'title':
         await room.ready(id);
         return Response.json({ title: await room.contentTitle(url.searchParams.get('type') ?? '') });
+      case 'picture': {
+        await room.ready(id);
+        const scheme = url.searchParams.get('scheme');
+        const picture = await room.picture(scheme === 'dark');
+        if (scheme === null) return Response.json({ version: picture?.version ?? null });
+        if (!picture) return Response.json({ code: 'not_found', message: 'The page names no picture.' }, { status: 404 });
+        return new Response(picture.bytes as BodyInit, { headers: { 'content-type': picture.type, etag: picture.version } });
+      }
       case 'stats':
         await room.ready(id);
         return Response.json({ ...(await room.stats()), ...(host.extraStats?.() ?? {}) });
@@ -248,6 +257,22 @@ export class RoomClient {
   async contentTitle(type: string): Promise<string | undefined> {
     const { title } = (await (await this.call('title', { query: { type } })).json()) as { title: string | null };
     return title ?? undefined;
+  }
+
+  /** The version of the picture a page names for its card now, or null. */
+  async pictureVersion(): Promise<string | null> {
+    return ((await (await this.call('picture')).json()) as { version: string | null }).version;
+  }
+
+  /** That picture (for the dark scheme when `dark` and there is one), or null. */
+  async picture(dark: boolean): Promise<PagePicture | null> {
+    try {
+      const response = await this.call('picture', { query: { scheme: dark ? 'dark' : 'light' } });
+      return { bytes: new Uint8Array(await response.arrayBuffer()), type: response.headers.get('content-type') ?? '', version: response.headers.get('etag') ?? '' };
+    } catch (error) {
+      if (error instanceof OpenArtifactsError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   async stats(): Promise<RoomStats & Record<string, unknown>> {

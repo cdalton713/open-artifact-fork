@@ -83,6 +83,10 @@ Until an artifact has a picture, its card shows a drawing of its type.
 
 A page can name [its own picture](types/page.md), which is used instead.
 
+**On a site**, a card has the picture its page names, light and dark, and follows it when the page is written again: a
+library that is open shows the new one by itself. A site takes no pictures, and does not get the ones taken or picked on
+a computer, so every other artifact has the drawing of its type there. Only people who can open a page get its picture.
+
 ## The home page
 
 From the top: the **New** tiles, the **Templates** shelf, then **Your artifacts**.

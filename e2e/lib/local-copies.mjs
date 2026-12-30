@@ -10,7 +10,7 @@ import { linkSynced } from '../../packages/protocol/src/link.ts';
 import { launch, screenshots } from './browser.mjs';
 import { authOf } from './fake-issuer.mjs';
 import { clickOn, inFrame, writeNote } from './host-page.mjs';
-import { until } from './http.mjs';
+import { png, until } from './http.mjs';
 import { startComputer } from './linked-site.mjs';
 import { repoRoot } from './target.mjs';
 
@@ -601,6 +601,47 @@ export function localCopyCases(it, ctx) {
     assert.match(fs.readFileSync(file, 'utf8'), /Written here/);
     assert.ok(await shows(page, 'Written here'), 'the open page of the site does not show what was sent');
     await page.close();
+  });
+
+  it('a page’s own picture is on its card in the site’s library, light and dark, and follows the page when that is written again; nobody else is given it', T, async () => {
+    const { desk, friend, owner, site } = ctx;
+    // Each picture has a width of its own, to tell on the card which one it is.
+    const picture = width => png([40, 120, 140], { width, height: 63 });
+    const made = await desk.tool('artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Morning brief', open: 'never' });
+    const id = /art_[0-9a-z]+/.exec(made.url)[0];
+    const write = (file, bytes) => fs.writeFileSync(path.join(made.root, file), bytes);
+    write('thumb.png', picture(120));
+    write('thumb-dark.png', picture(121));
+    write('index.html', '<!doctype html><title>Morning brief</title><link rel="artifact-thumbnail" href="thumb.png"><link rel="artifact-thumbnail" media="(prefers-color-scheme: dark)" href="thumb-dark.png"><h1>Tuesday</h1>');
+    await desk.ok(['publish', id]);
+    await synced(desk, id);
+
+    const library = await owner.load(`${site.app}/`, { ready: `!!document.querySelector('[data-artifact="${id}"]')`, timeout: 45000, ignore: IGNORE });
+    const onCard = `document.querySelector('[data-artifact="${id}"] img')`;
+    const shown = width => library.waitFor(`${onCard}?.complete && ${onCard}.naturalWidth === ${width}`, 20000);
+    const has = () => library.evaluate(`(e => e ? e.currentSrc + ' ' + e.naturalWidth : 'no picture')(${onCard})`);
+    await library.colorScheme('light');
+    assert.ok(await shown(120), `the card has not the page's picture: ${await has()}`);
+    await library.colorScheme('dark');
+    assert.ok(await shown(121), `in a dark browser the card has not the dark picture: ${await has()}`);
+    await library.colorScheme('light');
+
+    // The next day: the same address and the same file, and the library is still open.
+    const was = await library.evaluate(`${onCard}.src`);
+    write('thumb.png', picture(122));
+    write('index.html', fs.readFileSync(path.join(made.root, 'index.html'), 'utf8').replace('Tuesday', 'Wednesday'));
+    await synced(desk, id);
+    assert.ok(await shown(122), `the card did not follow the page: ${await has()}`);
+
+    // Bob may not open the page: he is told of no artifact, at the old address of the picture and at the new one.
+    const bobs = await friend.browser.load(`${site.app}/`, { ready: "document.readyState === 'complete'", ignore: IGNORE });
+    for (const address of [was, await library.evaluate(`${onCard}.src`)]) {
+      const answer = await bobs.evaluate(`fetch(${JSON.stringify(address)}).then(async r => ({ status: r.status, type: r.headers.get('content-type') }))`);
+      assert.equal(answer.status, 404, `Bob got ${JSON.stringify(answer)} for ${address}`);
+      assert.match(answer.type, /json/);
+    }
+    await bobs.close();
+    await library.close();
   });
 
   it('somebody else, made an editor, keeps a copy that syncs: both have all edits, and the site says who made them; when the role is lowered or taken away, nothing is lost', T, async () => {

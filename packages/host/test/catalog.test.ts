@@ -540,6 +540,29 @@ test('outbox: the first message behind a cursor that was never sent', async () =
   assert.equal(await catalog.firstUnsentOutbox(me, acked.id), undefined, 'acknowledged ones are done');
 });
 
+// The columns are read by every list: a site that has artifacts already must not lose one to them.
+test('migration 24 keeps the artifacts there, none of them looked at; what a later look found stands', async () => {
+  const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-thumbnails-'));
+  const old = openSqlite(join(dir2, 'catalog.db'));
+  try {
+    await migrate(old, MIGRATIONS.filter((m) => m.version < 24));
+    const before = new Catalog(old, { signingKeys: KEYS });
+    const user = await before.createUser({ name: 'Ada' });
+    const { id } = await before.createArtifact({ type: 'page', title: 'Morning brief', ownerUser: user.id });
+    assert.deepEqual(await migrate(old), MIGRATIONS.filter((m) => m.version >= 24).map((m) => m.version));
+    const now = new Catalog(old, { signingKeys: KEYS });
+    const row = (await now.getArtifact(id))!;
+    assert.deepEqual([row.title, row.thumbnail, row.thumbnailChange], ['Morning brief', undefined, undefined]);
+    await now.savePageThumbnails([{ id, change: 5, version: 'new' }]);
+    await now.savePageThumbnails([{ id, change: 4, version: 'old' }]);
+    const after = (await now.getArtifact(id))!;
+    assert.deepEqual([after.thumbnail, after.thumbnailChange, after.change, after.updatedAt], ['new', 5, row.change, row.updatedAt]);
+  } finally {
+    old.close();
+    await rm(dir2, { recursive: true, force: true });
+  }
+});
+
 test('migration 11 starts outbox ids after the largest one there', async () => {
   const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-outbox-seq-'));
   const old = openSqlite(join(dir2, 'catalog.db'));

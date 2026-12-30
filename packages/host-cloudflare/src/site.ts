@@ -58,6 +58,7 @@ import {
   linkRoutes,
   pageRoutes,
   pageTokenClaims,
+  PageThumbnails,
   parseMcpConfig,
   parseTrashDays,
   purgeExpiredTrash,
@@ -219,6 +220,8 @@ export class Site {
   readonly #known = new Map<string, number>();
   /** Published types' rows read lately (`typeInfo` is synchronous): id → row (null: none), and when. */
   readonly #typeRows = new Map<string, { row: SiteTypeRow | null; at: number }>();
+  /** The pictures the pages name for their cards, read by each page's object. */
+  readonly #thumbnails = new PageThumbnails({ version: (id) => this.room(id).pictureVersion(), read: (id, dark) => this.room(id).picture(dark) });
   #typeRowsAt = 0;
   #handler: Handler<AppCtx> | null = null;
   #mcp: ((request: Request, ctx: AppCtx) => Promise<Response>) | null = null;
@@ -357,6 +360,7 @@ export class Site {
         read: (id, type) => this.room(id).contentTitle(type),
         write: ({ id, type }, title, viewer) => this.room(id).rename(type, title, viewer),
       },
+      ...(this.pages ? { thumbnails: this.#thumbnails } : {}),
       pageFor: async (artifact: ArtifactRow, principal, role) => {
         // A published type's artifact runs on the frame engine, at `page/` as `page`'s (its row read for `typeInfo`).
         const segment = this.pages && !this.#types.has(artifact.type) ? PAGE_TYPE : artifact.type;
@@ -563,7 +567,8 @@ export class Site {
       now: this.#now,
       log: this.#log,
       ...services,
-      ...(plugins ? { plugins, waitUntil: (promise: Promise<unknown>) => exec.waitUntil(promise) } : {}),
+      waitUntil: (promise) => exec.waitUntil(promise),
+      ...(plugins ? { plugins } : {}),
     };
     if (!plugins) return this.#appAnswer(request, ctx);
     try {

@@ -12,6 +12,7 @@
  * - `content.ts`: content hosts to the rooms (no cookies), everything else to the app.
  * - `static.ts`: the built Shell and home page on the app origin.
  * - `files.ts`, `link.ts`: an artifact's files by archive path and the Link services over the rooms.
+ * - `page-pictures.ts`: the pictures a page names for its card, read from its folder.
  * - `mcp.ts`: the remote MCP services over the rooms (installed types, new artifacts, files, actions).
  * - `host.ts`: the whole host started (`startHost`), and the app origin's services over the rooms.
  * - `tls-ask.ts`: the internal listener a proxy asks before it gets an on-demand certificate for a name.
@@ -31,6 +32,7 @@ export * from './content.ts';
 export * from './static.ts';
 export * from './host.ts';
 export * from './files.ts';
+export * from './page-pictures.ts';
 export * from './link.ts';
 export * from './mcp.ts';
 export * from './tls-ask.ts';

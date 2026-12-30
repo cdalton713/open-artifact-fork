@@ -323,7 +323,10 @@ export interface ArtifactView {
    * are ({@link root}). A cloud host leaves it out.
    */
   folderId?: string | null;
-  /** Thumbnail URL: the picture the person chose, else one captured of the page; `null` when there is neither. */
+  /**
+   * Thumbnail URL: the picture the person chose, else the one a page names (`<link rel="artifact-thumbnail">`), else one
+   * captured of the page; `null` when there is none. A cloud host has only the one a page names.
+   */
   thumbnail: string | null;
   /**
    * Set by the daemon: the thumbnail is one the person chose (`artifacts.thumbnail.pick`), so hosts do not take a new
@@ -337,7 +340,7 @@ export interface ArtifactView {
    */
   thumbnailWanted?: boolean;
   /**
-   * Set by the daemon: a page names a second picture for the dark scheme (`<link rel="artifact-thumbnail"
+   * A page names a second picture for the dark scheme (`<link rel="artifact-thumbnail"
    * media="(prefers-color-scheme: dark)">`); the thumbnail address with `scheme=dark` answers with it.
    */
   thumbnailDark?: boolean;

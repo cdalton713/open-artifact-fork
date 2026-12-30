@@ -18,6 +18,11 @@ export interface HostEventMap {
   'artifact-touched': { id: string; author: string; paths: string[]; title?: string; from?: string };
   /** The artifact's record changed (title, trash, owner, …); `author` is `agent` when a Link made the change, `from` as above. */
   'artifact-changed': { id: string; author?: string; capabilities?: Record<string, unknown>; from?: string };
+  /**
+   * The pictures of these pages are not what the library's list said (`thumbnails.ts`): it is read again. Nothing of the
+   * artifacts changed, so their computers are not told.
+   */
+  'thumbnails-changed': { ids: string[] };
   /** Who may open the artifact changed (grants, links, general access). */
   'access-changed': { id: string };
   /**

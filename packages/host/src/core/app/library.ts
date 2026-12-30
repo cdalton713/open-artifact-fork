@@ -1,8 +1,8 @@
 /**
  * The Library API on the host (`/api/open-artifacts.*`), as the Shell and the home page call it: the person's
  * artifacts with their role on each, rename and per-person pins, trash and restore, the archive, an uploaded
- * archive as a new artifact (decision 21), the Shell's boot, Ask (a request into the owner's outbox), and opening the
- * artifact's session on its owner's computer.
+ * archive as a new artifact (decision 21), the pictures pages name for their cards, the Shell's boot, Ask (a request
+ * into the owner's outbox), and opening the artifact's session on its owner's computer.
  */
 
 import {
@@ -146,8 +146,21 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     // Which design systems are defaults is read only for a list that holds one, so other lists cost what they did.
     const defaults = listed.some(({ row }) => row.type === DESIGN_SYSTEM_TYPE) ? await designDefaultsOf(ctx, person) : undefined;
     const artifacts = listed.map(({ row, role, pinned, shared, folderId }) => artifactView(ctx, row, role, { pinned, shared, folderId, ...(defaults ? { defaults } : {}) }));
+    // After the answer: the pages that changed since their pictures were last looked at.
+    const looking = ctx.thumbnails?.look(listed.map(({ row }) => row), ctx);
+    if (looking) ctx.waitUntil?.(looking);
     const headers = auth.setCookie ? { 'set-cookie': auth.setCookie } : undefined;
     return json({ artifacts }, headers ? { headers } : {});
+  });
+
+  router.get(`/api/open-artifacts.${LIBRARY_ROUTES.thumbnail}`, async (request, ctx) => {
+    const params = new URL(request.url).searchParams;
+    const { access } = await reach(request, ctx, params.get('id') ?? '');
+    const picture = await ctx.thumbnails?.read(access.artifact, params.get('scheme') === 'dark');
+    if (!picture) throw httpError('not_found', 'This artifact names no thumbnail.', { status: 404 });
+    // The version is in the address: a new picture has a new one. An address from before it changed gets the new picture, kept by nobody.
+    const kept = params.get('v') === picture.version ? 'private, max-age=31536000, immutable' : 'no-store';
+    return new Response(picture.bytes as BodyInit, { headers: { 'content-type': picture.type, 'content-length': String(picture.bytes.byteLength), 'cache-control': kept } });
   });
 
   router.get('/api/open-artifacts.artifact', async (request, ctx) => {

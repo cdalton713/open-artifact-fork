@@ -106,7 +106,7 @@ function Preview({ artifact }: { artifact: PageArtifact }) {
         <span className="oa-sheet">
           <picture>
             {dark && <source media="(prefers-color-scheme: dark)" srcSet={dark} />}
-            <img src={url} alt="" draggable={false} onError={() => setBroken(url)} />
+            <img src={url} alt="" draggable={false} loading="lazy" onError={() => setBroken(url)} />
           </picture>
         </span>
       ) : (

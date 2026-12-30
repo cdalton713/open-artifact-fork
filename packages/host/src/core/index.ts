@@ -13,6 +13,7 @@
  * - `catalog/`: the schema, its migrations and the `Catalog` over a `SqlDriver`.
  * - `authz/`: a principal's role on an artifact (`roles.ts`) and its live lookup (`access.ts`).
  * - `auth/`: sign-in providers, accounts, sessions and principals, the sign-in routes and page shell.
+ * - `thumbnails.ts`: the pictures the site's pages name for their cards in the library.
  * - `events.ts`: what happened inside the process (artifact touched or changed, access changed, outbox).
  * - `app/`: the app origin (home, Shell, Library API, sharing, share links, event stream) as one handler.
  * - `link/`: the Link API (device sign-in, file sync, events) a local daemon publishes through.
@@ -24,6 +25,7 @@
  */
 export * from './types.ts';
 export * from './titles.ts';
+export * from './thumbnails.ts';
 export * from './http.ts';
 export * from './crypto.ts';
 export * from './page-token.ts';

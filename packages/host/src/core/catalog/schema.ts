@@ -576,6 +576,13 @@ export const MIGRATIONS: readonly Migration[] = [
     // lists (`askWordsOf`); such a row is kept longer than the others.
     statements: ['ALTER TABLE request_states ADD COLUMN asked_text TEXT', 'ALTER TABLE request_states ADD COLUMN reply TEXT', 'ALTER TABLE request_states ADD COLUMN replied_at TEXT'],
   },
+  {
+    version: 24,
+    name: "pages' own pictures",
+    // The picture a page names for its card (`thumbnails.ts`): its version, null for none, and the change number the page
+    // had when it was looked at, null while nobody looked.
+    statements: ['ALTER TABLE artifacts ADD COLUMN thumbnail TEXT', 'ALTER TABLE artifacts ADD COLUMN thumbnail_change INTEGER'],
+  },
 ];
 
 /** Applies the migrations not yet applied; returns the versions it applied. */

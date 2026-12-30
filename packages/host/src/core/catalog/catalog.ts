@@ -287,6 +287,8 @@ interface ArtifactDbRow {
   title_pending: string | null;
   title_until: string | null;
   change_seq: number;
+  thumbnail: string | null;
+  thumbnail_change: number | null;
   owner_user: string;
   workspace_id: string | null;
   general_access: string;
@@ -421,6 +423,8 @@ const toArtifact = (r: ArtifactDbRow): ArtifactRow => ({
   ...(r.title_pending && r.title_until ? { titlePending: { title: r.title_pending, until: r.title_until } } : {}),
   // Absent only on a catalog older than change numbers.
   ...(r.change_seq === undefined ? {} : { change: Number(r.change_seq) }),
+  ...(r.thumbnail ? { thumbnail: r.thumbnail } : {}),
+  ...(r.thumbnail_change === null || r.thumbnail_change === undefined ? {} : { thumbnailChange: Number(r.thumbnail_change) }),
   ownerUser: r.owner_user,
   workspaceId: r.workspace_id,
   generalAccess: (['restricted', 'link', 'public'].includes(r.general_access) ? r.general_access : 'restricted') as GeneralAccess,
@@ -1215,6 +1219,20 @@ export class Catalog {
    */
   async noteChange(id: string, options: { since?: string } = {}): Promise<boolean> {
     return (await this.#change(id, { sql: '', params: [] }, options.since === undefined ? undefined : { sql: 'changed_at < ?', params: [options.since] })) !== undefined;
+  }
+
+  /**
+   * What pages name as their pictures (`thumbnails.ts`): the version of each (null: none), and the change number the page
+   * had when it was looked at. What was found later stands. No change of the artifact: it gets no new number or time.
+   */
+  async savePageThumbnails(found: ReadonlyArray<{ id: string; change: number; version: string | null }>): Promise<void> {
+    if (!found.length) return;
+    await this.driver.batch(
+      found.map(({ id, change, version }) => ({
+        sql: 'UPDATE artifacts SET thumbnail = ?, thumbnail_change = ? WHERE id = ? AND (thumbnail_change IS NULL OR thumbnail_change <= ?)',
+        params: [version, change, id, change],
+      })),
+    );
   }
 
   /**

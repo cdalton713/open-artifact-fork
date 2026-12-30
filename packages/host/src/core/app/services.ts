@@ -12,6 +12,7 @@ import type { HostEvents } from '../events.ts';
 import type { SiteTypeServices } from '../link/services.ts';
 import type { PluginDescription } from '../plugins/registry.ts';
 import type { Ctx } from '../http.ts';
+import type { PageThumbnails } from '../thumbnails.ts';
 import type { ArtifactRole, ArtifactRow, Principal } from '../types.ts';
 
 /** Cap on an uploaded artifact archive (`artifacts.import`) when the platform sets none. */
@@ -45,6 +46,8 @@ export interface AppServices {
    * `OpenArtifactsError` or the type server's `HttpError`) anything that is not an artifact archive.
    */
   importArchive(artifactId: string, bytes: Uint8Array): Promise<{ type: string; title: string }>;
+  /** The pictures the site's pages name for their cards. Left out: the site runs no pages, and shows none. */
+  thumbnails?: PageThumbnails;
   /** The built Shell's `index.html`, with the boot placeholder in it. */
   shellHtml(): Promise<string>;
   /** The built home page's `index.html`, with the home boot placeholder in it. */

@@ -31,8 +31,9 @@ changes the title in place. The button on the picture opens **Edit thumbnail** (
 screenshot** uses the current view, **Upload image** takes a file, and an image can be pasted or dragged onto the
 picture, then moved in the frame. **Use original** goes back to the picture taken here, which was taken once and does
 not change with the artifact (see [The picture on a card](library.md#the-picture-on-a-card)). The gear is there for people
-who can edit the artifact. On a site the page has the title without the thumbnail, and for the owner also what viewers
-and editors may do.
+who can edit the artifact. On a site the page has the title and, for a page that names [its own
+picture](types/page.md), that picture, which is changed in the page's files and not here; for the owner also what
+viewers and editors may do.
 
 ### Sending an address or an invitation
 

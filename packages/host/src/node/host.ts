@@ -34,6 +34,7 @@ import type { HostConfig, SqlDriver } from '../core/types.ts';
 import { emitEvent, forgetPluginRoles, pluginServices, purgeExpiredPluginKv, startSitePlugins, type LoadedPlugin, type Plugins } from '../core/plugins/index.ts';
 import { artifactRef } from '../core/plugins/registry.ts';
 import { hostKindOf, wrongHostResponse } from '../core/page-token.ts';
+import { PageThumbnails, type PagePicture, type PagePictures } from '../core/thumbnails.ts';
 import { nodeHandler, sendResponse } from './adapter.ts';
 import { keptFolders, localFolders, makeFolder, type KeptFolders } from './artifact-folders.ts';
 import { openBlobStore } from './azure-blob.ts';
@@ -45,6 +46,7 @@ import { lockDataDir, type SiteLease } from './lease.ts';
 import { createLinkPresence, nodeLinkServices, removeArtifactFolder } from './link.ts';
 import { DEFAULT_TYPES_DIR, mcpRoutes, nodeMcpServices } from './mcp.ts';
 import { nodeFrameTypes, PAGE_TITLE, PAGE_TYPE, parsePageNetwork, type PageNetwork } from './frames.ts';
+import { pagePictureIn } from './page-pictures.ts';
 import { createRooms, nodeTitles, type HostRooms } from './rooms.ts';
 import { nodeSiteTypes, siteTypeImport, withSiteTypes, type NodeSiteTypes } from './site-types.ts';
 import type { ObjectStore } from './object-store.ts';
@@ -301,6 +303,15 @@ function zipNameOf(title: string): string {
   return name || 'artifact';
 }
 
+/** The pictures of the pages in the artifacts' folders. */
+export function nodePagePictures(rooms: Pick<HostRooms, 'rootOf' | 'folders'>): PagePictures {
+  const read = async (id: string, dark = false): Promise<PagePicture | null> => {
+    await rooms.folders.ready(id);
+    return pagePictureIn(rooms.rootOf(id), dark);
+  };
+  return { read, version: async (id) => (await read(id))?.version ?? null };
+}
+
 /** The platform services of the app origin over the rooms. */
 export function nodeServices(input: { catalog: Catalog; config: HostConfig; rooms: HostRooms; events: HostEvents; uiDir: string; reloadUi?: boolean; trashDays?: number; linkOnline?: (userId: string) => boolean; plugins?: Plugins; pluginRegistry?: Plugins | null }): AppServices {
   const { catalog, config, rooms, events } = input;
@@ -311,6 +322,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
     access: new AccessCache(catalog, config, { groupsOf: (id) => catalog.userGroups(id), ...(input.plugins ? { plugins: input.plugins } : {}) }),
     ...(registry ? { pluginDescriptions: () => registry.describe() } : {}),
     titles: nodeTitles(rooms),
+    ...(rooms.frames?.runs(PAGE_TYPE) ? { thumbnails: new PageThumbnails(nodePagePictures(rooms)) } : {}),
     async pageFor(artifact, principal, role) {
       const { url, pageUrl } = await rooms.pageFor(artifact, principal, role);
       return { url, pageUrl };

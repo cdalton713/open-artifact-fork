@@ -45,7 +45,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { dirname, join } from 'node:path';
-import type { LinkWriteOptions, PrincipalRef } from '@openartifactsai/host';
+import type { LinkWriteOptions, PagePicture, PrincipalRef } from '@openartifactsai/host';
 import type { ArtifactMatches, LinkFile, LinkWrite, LinkWriteResult, OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import {
@@ -68,6 +68,7 @@ import {
   type TypeServerHosting,
 } from '@openartifactsai/type-server';
 import { createArtifactFiles } from '@openartifactsai/host/files';
+import { pagePictureIn } from '@openartifactsai/host/page-pictures';
 import { bridgeRequest, HEARTBEAT_MS } from './bridge/http.ts';
 import { deferredSocket, type WebSocketPairFactory, type WorkersWebSocket } from './bridge/ws.ts';
 import { RoomChanges } from './room-changes.ts';
@@ -560,6 +561,13 @@ export class ArtifactRoom {
   async readFile(path: string): Promise<{ bytes: Uint8Array; etag: string } | null> {
     await this.boot();
     return this.artifactFiles().read(this.requireId(), path);
+  }
+
+  /** The picture a page names for its card now (for the dark scheme when `dark` and it names one), or null. */
+  async picture(dark = false): Promise<PagePicture | null> {
+    const id = this.requireId();
+    await this.boot();
+    return pagePictureIn(this.rootOf(id), dark);
   }
 
   /** A page artifact's declared capabilities, or null when it is not a page here. */

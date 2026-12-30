@@ -347,6 +347,15 @@ test('thumbnailLinksInHtml: artifact-thumbnail links, light and dark, only relat
   assert.deepEqual(thumbnailLinksInHtml('<link rel="artifact-thumbnail" media="print" href="p.png">'), {});
 });
 
+test('pageThumbnailFile: a PNG or JPEG of the artifact, by its path there', async () => {
+  const { pageThumbnailFile } = await import('../src/title-from.ts');
+  assert.deepEqual(pageThumbnailFile('thumb.png'), { path: 'thumb.png', type: 'image/png' });
+  assert.deepEqual(pageThumbnailFile('img//./My%20Dark.JPEG'), { path: 'img/My Dark.JPEG', type: 'image/jpeg' });
+  for (const href of [undefined, '', '.', 'thumb.gif', 'thumb', 'png', '%zz.png', '/abs.png', '..%2Fout.png', 'a/%2e%2e/b.png', '_agent/a.png', 'a/_b.png', '.a.png', 'a%5C..%5Cb.png', 'a%00.png']) {
+    assert.equal(pageThumbnailFile(href), null, String(href));
+  }
+});
+
 test('PAGE_FRAGMENT: a page\'s own view names, not comments nor the names the Shell keeps', async () => {
   const { PAGE_FRAGMENT } = await import('../src/shell.ts');
   for (const ok of ['#pricing', '#step-2', '#a.b_c~d']) assert.ok(PAGE_FRAGMENT.test(ok), ok);

@@ -607,6 +607,7 @@ token; every write from the app origin only):
 | Route | Does | Who |
 | --- | --- | --- |
 | `GET artifacts?folder=<id>` | [Filter the list](../../docs/hosting.md#listing-a-folder-in-a-portal) to visible works in a folder and all descendants. Missing or invisible folders give 404. An empty, malformed or repeated ID or a request with `trashed=1` gives 400. | signed in, any role on the folder |
+| `GET artifacts.thumbnail?id=&v=&scheme=` | The picture a page names for its card (`core/thumbnails.ts`; `scheme=dark`: the dark one when there is one), at the address `ArtifactView.thumbnail` gives. Kept by the browser for good under its own version `v`, not at all under another. 404 when the artifact names none. | who can open the artifact |
 | `GET folders.default` | Personal `{ folderId, unavailable, suggestedFolderIds }`. A saved top level suppresses suggestions. An inaccessible saved folder returns a null ID and `unavailable: true`. | signed in |
 | `POST folders.default` `{ folderId }` | Save a personal choice. Use `null` for the top level. Returns the same shape as GET. | signed in, can add to the target |
 | `GET folders` | `{ folders, limits }`: their own folders, the folders shared with them (or whose link they opened), and the folders inside those. A `FolderView` has `role`, `owner` (when it is someone else's), `shared`, `can`, `home` (the home page's artifact id, or `null`) and `description` (when set). | signed in |

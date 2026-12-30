@@ -59,9 +59,9 @@ function folderOf(answer: { folder?: FolderView }): PageFolder {
 
 /**
  * The page's routes over the site's Library API (same-origin, JSON). A site makes no artifact from the home page (it
- * has its Upload), takes no thumbnail and opens nothing in a session: an artifact opens at its Shell's address. A
- * refusal throws a `RouteError` with the site's code, and with the error body's `preview` for a move that changes who
- * can open something (`move_preview_required`, `move_preview_stale`).
+ * has its Upload), takes no picture of one (a card shows what its page names) and opens nothing in a session: an
+ * artifact opens at its Shell's address. A refusal throws a `RouteError` with the site's code, and with the error
+ * body's `preview` for a move that changes who can open something (`move_preview_required`, `move_preview_stale`).
  */
 export function siteApi(options: SiteApiOptions): PageApi {
   const fetcher = options.fetcher ?? ((...args: Parameters<typeof fetch>) => fetch(...args));

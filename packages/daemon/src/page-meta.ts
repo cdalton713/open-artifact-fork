@@ -5,14 +5,12 @@
  */
 
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
-import { extname, join, relative, resolve, sep } from 'node:path';
-import { descriptionInHtml, thumbnailLinksInHtml, type PageThumbnailLinks } from '@openartifactsai/protocol';
+import { join } from 'node:path';
+import { descriptionInHtml, PAGE_THUMBNAIL_MAX_BYTES, pageThumbnailFile, thumbnailLinksInHtml, type PageThumbnailLinks } from '@openartifactsai/protocol';
 import { onceAPass } from './one-pass.ts';
 
 /** How much of `index.html` is read: its head is near the top. */
 const HEAD_BYTES = 65_536;
-/** The largest picture a page may name as its thumbnail. */
-export const PAGE_THUMBNAIL_MAX_BYTES = 1 << 20;
 
 export interface PageThumbnail {
   /** Absolute path of the picture, inside the artifact. */
@@ -46,22 +44,13 @@ function readHead(file: string): string | null {
 
 /** The picture at `href` under `root`: a PNG or JPEG file of at most {@link PAGE_THUMBNAIL_MAX_BYTES}, or null. */
 function pictureAt(root: string, href: string | undefined): PageThumbnail | null {
-  if (!href) return null;
-  let path: string;
+  const named = pageThumbnailFile(href);
+  if (!named) return null;
+  const file = join(root, named.path);
   try {
-    path = resolve(root, decodeURIComponent(href));
-  } catch {
-    return null;
-  }
-  const inside = relative(root, path);
-  if (!inside || inside.startsWith('..') || inside.split(sep).some((part) => part.startsWith('.') || part.startsWith('_'))) return null;
-  const ext = extname(path).toLowerCase();
-  const type = ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : null;
-  if (!type) return null;
-  try {
-    const st = statSync(path);
+    const st = statSync(file);
     if (!st.isFile() || st.size === 0 || st.size > PAGE_THUMBNAIL_MAX_BYTES) return null;
-    return { file: path, type, mtimeMs: Math.floor(st.mtimeMs) };
+    return { file, type: named.type, mtimeMs: Math.floor(st.mtimeMs) };
   } catch {
     return null;
   }

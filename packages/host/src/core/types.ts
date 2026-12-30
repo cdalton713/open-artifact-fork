@@ -286,6 +286,10 @@ export interface ArtifactRow {
   titlePending?: { title: string; until: string };
   /** Its change number ({@link LinkManifest.change} of the protocol): a new, larger one after each change of its files or title. */
   change?: number;
+  /** The version of the picture a page names for its card, as it was last looked at (`thumbnails.ts`); omitted for none. */
+  thumbnail?: string;
+  /** The {@link change} it had then; omitted while nobody looked. */
+  thumbnailChange?: number;
   ownerUser: string;
   workspaceId: string | null;
   generalAccess: GeneralAccess;

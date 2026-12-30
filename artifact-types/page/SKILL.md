@@ -268,8 +268,8 @@ must work without it. The board takes a change only right after the person click
   that the page loads with `fetch()`: whoever changes the page next reads all of `index.html`.
 - A thumbnail, only when the person asks for one: a PNG or JPEG of about 1200×630 (at most 1 MB) beside the page,
   named within the first 8 KB of the page's `index.html` by `<link rel="artifact-thumbnail" href="thumb.png">`, plus one with
-  `media="(prefers-color-scheme: dark)"` for the dark scheme. The library and share previews show it in place of a
-  picture of the page, until the person picks their own. Keep one the page already names.
+  `media="(prefers-color-scheme: dark)"` for the dark scheme. Libraries (a site's shows no other picture) and share
+  previews show it, until the person picks their own. Keep one the page already names.
 - `<root>/db/`: the page's database (`db`), one JSON file per document. Read and write it with `ArtifactData`, or
   from the page; do not edit it by hand while the page is open.
 - `<root>/_blobs/`: uploads, including what `media` made (how, in `_blobs/media-provenance.json`).
