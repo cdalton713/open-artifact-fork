@@ -622,7 +622,8 @@ test('MCP bridge: refreshes daemon token on 401 after a daemon restart', async (
   });
   const call = (id: number, method: string, params: Record<string, unknown> = {}) =>
     new Promise<Record<string, unknown>>((resolveCall, rejectCall) => {
-      const timer = setTimeout(() => rejectCall(new Error(`timeout waiting for ${method}`)), 5000);
+      // The first answer waits for the bridge's process to start, which takes many seconds on a busy computer.
+      const timer = setTimeout(() => rejectCall(new Error(`timeout waiting for ${method}`)), 30_000);
       pending.set(id, (msg) => {
         clearTimeout(timer);
         pending.delete(id);

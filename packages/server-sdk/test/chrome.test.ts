@@ -99,6 +99,8 @@ describe('waitForDevTools', () => {
     const profile = profileDir();
     const { child, stderr } = node('process.exit(0)');
     try {
+      // Exited before the wait starts: on a busy computer starting and ending it alone can take longer than the wait.
+      await once(child, 'exit');
       const started = Date.now();
       await assert.rejects(waitForDevTools({ child, profile, stderr, timeoutMs: 600 }), /Chrome exited \(0\), and no browser it started serves its profile/);
       assert.ok(Date.now() - started >= 600);

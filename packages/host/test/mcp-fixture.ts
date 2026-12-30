@@ -22,6 +22,7 @@ import type { McpServices, McpTypeInfo } from '../src/core/mcp/services.ts';
 import type { ArtifactRow, HostConfig, UserRecord } from '../src/core/types.ts';
 import { createArtifactFiles } from '../src/node/files.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
+import { heldRequest } from './held-request.ts';
 
 export const APP = 'https://app.example';
 export const CIMD_ID = 'https://client.example/oauth/client.json';
@@ -305,7 +306,7 @@ export async function makeMcpHost(
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       }
       const method = init.method ?? (body === undefined ? 'GET' : 'POST');
-      const request = new Request(path.startsWith('http') ? path : `${APP}${path}`, { method, headers, ...(body === undefined ? {} : { body }), ...(init.signal ? { signal: init.signal } : {}) });
+      const request = heldRequest(path.startsWith('http') ? path : `${APP}${path}`, { method, headers, ...(body === undefined ? {} : { body }), ...(init.signal ? { signal: init.signal } : {}) });
       return path.startsWith('/api/') ? apps.handle(request, ctx) : handler(request, ctx);
     },
     async person(name) {

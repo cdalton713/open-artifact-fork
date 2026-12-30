@@ -20,6 +20,7 @@ import type { ArtifactRow, HostConfig, UserRecord } from '../src/core/types.ts';
 import { PageThumbnails, type PagePicture, type PagePictures } from '../src/core/thumbnails.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
 import { forgetPluginRoles, pluginServices, startSitePlugins, type Plugins } from '../src/core/plugins/index.ts';
+import { heldRequest } from './held-request.ts';
 
 export const SIGNING_KEY = 's'.repeat(40);
 
@@ -219,7 +220,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<TestApp> {
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       }
       const url = path.startsWith('http') ? path : `${config.appOrigin}${path}`;
-      return handler(new Request(url, { method, headers, ...(body === undefined ? {} : { body }), ...(request.signal ? { signal: request.signal } : {}) }), ctx);
+      return handler(heldRequest(url, { method, headers, ...(body === undefined ? {} : { body }), ...(request.signal ? { signal: request.signal } : {}) }), ctx);
     },
     async person(name, email = `${name.toLowerCase()}@example.com`, extra = {}) {
       const user = await catalog.createUser({ name, ...(email ? { email, emailVerified: true } : {}), ...(extra.siteRole ? { siteRole: extra.siteRole } : {}) });

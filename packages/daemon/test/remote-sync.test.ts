@@ -184,10 +184,13 @@ test('remotes.add.cancel stops a sign-in: an approval after it keeps nothing', a
   await api(state, 'remotes.add', { name: 'gone', host: host.url, browse: false });
   const device = host.lastDevice()!;
   assert.deepEqual(await api(state, 'remotes.add.cancel', { name: 'gone' }), { name: 'gone', cancelled: true });
+  // Several intervals go by before the approval and after it. One ask may have been on its way when the person
+  // cancelled and reach the host after that; no other follows it.
   const polls = device.polls.length;
+  await new Promise((done) => setTimeout(done, 300));
   device.state = 'approved';
   await new Promise((done) => setTimeout(done, 300));
-  assert.equal(device.polls.length, polls, 'the daemon stopped asking the host');
+  assert.ok(device.polls.length <= polls + 1, `the daemon stopped asking the host (${device.polls.length - polls} asks after the cancel)`);
   assert.equal((await api<{ remotes: RemoteStatus[] }>(state, 'remotes')).remotes.some((r) => r.name === 'gone'), false);
   const wait = await api<{ code: string }>(state, 'remotes.add.wait', { name: 'gone', ms: 100 });
   assert.equal(wait.code, 'not_found');

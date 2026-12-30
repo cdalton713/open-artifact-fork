@@ -26,6 +26,7 @@ import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
 import type { FrameBuild } from '../src/frames.ts';
 import { Site } from '../src/site.ts';
 import { fakeD1, type FakeD1 } from './d1-fake.ts';
+import { heldRequest } from '../../host/test/held-request.ts';
 
 export { FakePictures, HOME_HTML, SHELL_HTML, SIGNING_KEY, TYPES, bootOf, cookiesSet, type RequestOptions, type TestApp };
 
@@ -224,7 +225,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       }
       const url = path.startsWith('http') ? path : `${site.config.appOrigin}${path}`;
-      const response = await site.fetch(new Request(url, { method, headers, ...(body === undefined ? {} : { body }), ...(request.signal ? { signal: request.signal } : {}) }), exec);
+      const response = await site.fetch(heldRequest(url, { method, headers, ...(body === undefined ? {} : { body }), ...(request.signal ? { signal: request.signal } : {}) }), exec);
       // What the Worker hands `waitUntil` (events forwarded to the hub) is done before the test looks.
       while (pending.length) await pending.shift();
       return response;

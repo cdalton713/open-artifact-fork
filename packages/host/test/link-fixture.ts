@@ -22,6 +22,7 @@ import type { LinkServices } from '../src/core/link/services.ts';
 import type { ArtifactRow, HostConfig, UserRecord } from '../src/core/types.ts';
 import { createArtifactFiles } from '../src/node/files.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
+import { heldRequest } from './held-request.ts';
 
 export const SIGNING_KEY = 's'.repeat(40);
 
@@ -175,7 +176,7 @@ export async function makeLinkHost(
       }
       const url = path.startsWith('http') ? path : `${config.appOrigin}${path}`;
       const stream = body instanceof ReadableStream ? { duplex: 'half' } : {};
-      return router.handle(new Request(url, { method, headers, ...(body === undefined ? {} : { body }), ...stream, ...(init.signal ? { signal: init.signal } : {}) } as RequestInit), ctx);
+      return router.handle(heldRequest(url, { method, headers, ...(body === undefined ? {} : { body }), ...stream, ...(init.signal ? { signal: init.signal } : {}) } as RequestInit), ctx);
     },
     call(name, token, body = {}) {
       return host.fetch(`${LINK_API_PREFIX}${name}`, { method: 'POST', token, body });
