@@ -8,6 +8,32 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.40.6] - 2026-12-30
+
+Docs now speaks Brazilian Portuguese, and imported PowerPoint slides keep more of their original formatting.
+
+### Added
+
+- Docs opens in Brazilian Portuguese when you choose Portuguese in Settings or use a Portuguese browser or app. Thanks to Gustavo Sacchi (#229).
+
+### Changed
+
+- Docs finds accented entries in the slash and @ menus even when you omit accents. Try `/titulo` or `@amanha`.
+- Design improves canvas editing and exports. Prototype view hides the artboard title and controls so you can see the screen on its own.
+- Whiteboard improves drawing and editing and updates the emoji stickers.
+
+### Fixed
+
+- Slides preserves text placement, font weight, shapes and titles more accurately when importing PowerPoint files.
+- Whiteboard shows comments only on the page where you left them.
+- Design System resumes saving automatically when the server comes back online.
+- Desktop and other Electron hosts keep a local copy after publishing (#230).
+
+### Integrators
+
+- Whiteboard page links accept 12 lowercase hexadecimal digits after `#page-`, including IDs that start with a digit.
+- The Shell accepts an optional `tall` object on `embed_size` messages with a numeric height. It describes the aspect ratio (`shape`), side margins (`across`) and available vertical space (`room`). Existing height-only messages still work.
+
 ## [0.40.5] - 2026-12-29
 
 Pages open faster in large libraries, thumbnails stay in place, and owners can read agent replies on the site.
@@ -2176,6 +2202,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.40.6]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.5...v0.40.6
 [0.40.5]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.4...v0.40.5
 [0.40.4]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.3...v0.40.4
 [0.40.3]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.2...v0.40.3
