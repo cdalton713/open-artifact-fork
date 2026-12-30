@@ -31,7 +31,7 @@ Select several artifacts at once, share a page on your local network and keep yo
 
 ### Integrators
 
-Harness profiles can request compact tool definitions with `leanTools`. The kit supports on-demand loading. Tools accept arguments inside `args` or alongside `action`.
+- Harness profiles can request compact tool definitions with `leanTools`. The kit supports on-demand loading. Tools accept arguments inside `args` or alongside `action`.
 
 ## [0.41.0] - 2026-12-30
 
