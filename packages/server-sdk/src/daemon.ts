@@ -205,6 +205,15 @@ export class TypeApi {
     return this.call(TYPE_API_ROUTES.touch, { body });
   }
 
+  /**
+   * Says, before the write, that a guest of the local network is about to change the page's files: the daemon takes back
+   * what the person allowed the page. Rejects when it could not: the write must not go ahead.
+   */
+  guestPublish(id: string, author: string): Promise<unknown> {
+    const body: TypeApiTouch = { id, author, paths: [], guestPublish: true };
+    return this.call(TYPE_API_ROUTES.touch, { body });
+  }
+
   /** Reports that the owner's view context of an artifact changed (`at`: when, ISO); the daemon tells adapters. */
   context(id: string, at: string): Promise<unknown> {
     return this.call(TYPE_API_ROUTES.context, { body: { id, at } });

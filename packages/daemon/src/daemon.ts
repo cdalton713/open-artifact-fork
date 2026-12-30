@@ -3036,6 +3036,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       // The copy was made with the same template, and a restricted page's copy is as restricted as it.
       ...(record.template ? { template: record.template } : {}),
       ...(record.restricted ? { restricted: record.restricted } : {}),
+      // As does one a guest changed: permissions for every page do not cover it.
+      ...(record.guestEditedAt ? { guestEditedAt: record.guestEditedAt } : {}),
       // The copy is filed where the original is.
       folderId: this.folders.liveId(record.folderId),
       ...(workspace ? { workspaceDirectory: workspace } : {}),
@@ -4615,6 +4617,10 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       }
       case TYPE_API_ROUTES.touch: {
         const record = theirs(body.id);
+        if (body.guestPublish === true) {
+          this.guestPublishes(record);
+          return sendJson(res, 200, { ok: true });
+        }
         const title = typeof body.title === 'string' ? body.title.trim().slice(0, 200) : '';
         this.contentStamps.delete(record.root);
         const author = String(body.author ?? '');
@@ -4659,7 +4665,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       case TYPE_API_ROUTES.sampleState: {
         // Read only: whether a call would go ahead without a consent dialog. A decline for one view is not counted here.
         const artifact = this.sampleArtifact(theirs(url.searchParams.get('id')));
-        return sendJson(res, 200, { state: this.models.grants.lookup(artifact.id, artifact.typeId, artifact.imagesDeclared === true).state });
+        return sendJson(res, 200, { state: this.models.grants.lookup(artifact.id, artifact.typeId, artifact.imagesDeclared === true, artifact.ownOnly).state });
       }
       default:
         throw new OpenArtifactsError('not_found', `No Type API call ${name}.`);
@@ -4753,6 +4759,19 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     return { said, media: this.models.grants.read().artifacts?.[record.id]?.media ?? {} };
   }
 
+  /**
+   * A guest of the local network is about to change a page's files. The page runs as the person's when they open it, so
+   * what they had allowed it is taken back before the first byte is written.
+   */
+  private guestPublishes(record: ArtifactRecord): void {
+    const why = 'Someone the page is shared with has changed it.';
+    this.store.update(record.id, { guestEditedAt: new Date().toISOString(), updatedAt: record.updatedAt });
+    const taken = this.models.guestEdited(record.id, why);
+    this.pageMcp.dropAsks(record.id, why);
+    this.mediaConsent.dropArtifact(record.id, why);
+    if (taken) this.log(`audit: a guest changed the page ${record.id}: took back what it was allowed`);
+  }
+
   /** An artifact as a page's connector call needs it. */
   private mcpArtifact(record: ArtifactRecord): McpArtifact {
     const { typeNotice } = this.sampleArtifact(record);
@@ -4770,6 +4789,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         type.scope === 'installed'
           ? `This page comes from the type ${type.title}, installed from a package: it is not one of Open Artifacts' own.`
           : `This page comes from the type ${type.title} of a project folder you have not trusted: it is not one of Open Artifacts' own.`;
+    } else if (record.guestEditedAt) {
+      typeNotice = 'Someone you share this page with on your network has changed it since you made it.';
     }
     const owner = record.owner?.harness ? { harness: record.owner.harness, session: record.owner.session ?? null, workspace: record.owner.workspace ?? null } : null;
     const openers = this.harnesses.embed.openersOf(record.id);
@@ -4778,6 +4799,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       typeId: record.type,
       title: record.title,
       imagesDeclared: images,
+      ...(record.guestEditedAt ? { ownOnly: true } : {}),
       ...(typeNotice ? { typeNotice } : {}),
       ...(owner ? { owner } : {}),
       ...(openers.length ? { openers } : {}),

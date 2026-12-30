@@ -105,12 +105,13 @@ Open Artifacts icon for the official site. Other sites can supply their own icon
    **Stop sharing** (it asks first, then goes back to the card). This network's card has no gear: its **Stop sharing**
    stays at its foot.
 
-This network's card, for a type that cannot be shared on the network yet, stays one row that says so ("Can't be shared
-on the network yet: Page stays on this computer"), with no Share. The people field takes only the kinds of people the
-site shares with: on a site that shares by email address only, it says so under the field and refuses a whole domain
-before anything is sent. Someone the artifact was shared with whose kind the site no longer allows (a whole domain, a
-group) is greyed, says they no longer have access, and offers only Remove. The site's own Share panel (a site you run,
-`OA_SHARE_PEOPLE`) does the same.
+This network's card, for a type that cannot be shared on the network yet (one you made or installed that runs as a
+page), stays one row that says so ("Can't be shared on the network yet: Field Notes stays on this computer"), with no
+Share. A [page](types/page.md#on-your-local-network) uses a second port while it is shared. The people field takes only
+the kinds of people the site shares with: on a site that shares by email address only, it says so under the field and
+refuses a whole domain before anything is sent. Someone the artifact was shared with whose kind the site no longer
+allows (a whole domain, a group) is greyed, says they no longer have access, and offers only Remove. The site's own
+Share panel (a site you run, `OA_SHARE_PEOPLE`) does the same.
 
 An address you add keeps its own place in the list. Once someone signs in to the site proving that address, the row
 shows their name with the address under it, no longer pending, and a role you choose there (or **Remove access**)

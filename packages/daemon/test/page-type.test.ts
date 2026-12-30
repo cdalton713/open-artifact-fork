@@ -47,7 +47,7 @@ test('the page type resolves to frame-host in page mode, with no index.html of i
   assert.equal(type.runnable, true);
   assert.equal(type.titleFrom, 'index.html');
   assert.ok(isPageType(type));
-  assert.deepEqual(type.entry, { kind: 'server', start: { command: 'node', args: [frameHostBin()!], env: {} }, url: null, open: true, share: false, actions: true });
+  assert.deepEqual(type.entry, { kind: 'server', start: { command: 'node', args: [frameHostBin()!], env: {} }, url: null, open: true, share: true, actions: true });
   assert.equal(isPageType(daemon.types.get('design', undefined)), false);
 });
 

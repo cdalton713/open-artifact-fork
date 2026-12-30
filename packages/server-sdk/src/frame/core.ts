@@ -45,6 +45,7 @@ import {
   type TypeApiSampleRequest,
   type TypeApiMediaRequest,
 } from '@openartifactsai/protocol';
+import { SECURE_CONTEXT_SHIM } from '../secure-context.ts';
 import type { ArtifactRef, ServerAction } from '../serve.ts';
 import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, pageAnnotation, type AgentViewOptions, type Author, type Thread } from './comments.ts';
 import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
@@ -135,6 +136,15 @@ export function wireUser(viewer: FrameViewer, scopes: { profile: boolean; email:
   };
 }
 
+/**
+ * What a page does with the owner's own: their models, connectors and media sources, and their other artifacts. Never a
+ * guest's of the local network, whatever their role.
+ */
+const OWNERS_CAPABILITIES: ReadonlySet<string> = new Set(['sample', 'mcp', 'media', 'embed']);
+
+/** What a request the environment does not admit is told. */
+const NOT_ADMITTED = 'This page is not open to you.';
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** A page artifact's declaration: the capabilities its `.artifact.json` declares (none when it has none). */
@@ -185,6 +195,9 @@ const TRANSLATE_SRC = '/_runtime/open-artifacts-translate.js';
 /** What a declared `sample` answers where nothing serves it ({@link FrameEnv.sample} absent). */
 const SAMPLE_UNSERVED = 'tools_unavailable';
 
+/** Why a declared capability answers `viewer` with an error only. */
+const unserved = (cap: string, viewer: FrameViewer): string => (viewer.network ? `${cap} is the page owner's: people it is shared with do not use it.` : `${cap} is not available on this computer.`);
+
 /**
  * A document as the page wrote it, without the runtime and the page behaviors sendIndex put in its <head>: what a
  * page that publishes itself from `document.documentElement.outerHTML` sends back. Kept, the boot script would carry this run's shell origin and
@@ -193,6 +206,7 @@ const SAMPLE_UNSERVED = 'tools_unavailable';
  */
 export function withoutFrameRuntime(html: string): string {
   return html
+    .replaceAll(SECURE_CONTEXT_SHIM, '')
     .replace(/<script>window\.__FRAME_PREAMBLE=[^<]*<\/script>/g, '')
     .replace(new RegExp(`<script src="(?:${[RUNTIME_SRC, LEGACY_RUNTIME_SRC, PAGE_SRC].map((src) => src.replace(/[.]/g, '\\.')).join('|')})"></script>`, 'g'), '');
 }
@@ -271,7 +285,7 @@ export class FrameCore {
     id: () => this.id,
     service: () => this.env.mcp,
     capabilities: () => this.caps,
-    stub: () => this.stubs.mcp,
+    stub: (viewer) => this.stubsFor(viewer).mcp,
     granted: (viewer) => this.grantsFor(viewer).includes('mcp'),
     disabled: (viewer) => this.sampleDisabled(viewer),
     brokerGen: () => this.brokerGen,
@@ -347,24 +361,44 @@ export class FrameCore {
   }
 
   /**
-   * What the page is told of people: the declaration's `user` scopes where the environment withholds identity (a
-   * site); else as before (names, no email).
+   * Whether a viewer's page is told of people only what the declaration's `user` scopes allow: every viewer's on a site
+   * ({@link FrameEnv.withholdIdentity}), and a guest's of the local network.
    */
-  private get scopes(): { profile: boolean; email: boolean } {
-    return this.env.withholdIdentity ? userScopes(this.caps.user) : { profile: true, email: false };
-  }
-
-  /** Whether room senders carry their viewer's id (`by`): with `user` declared, or wherever identity is not withheld. */
-  private get vouches(): boolean {
-    return !this.env.withholdIdentity || this.grants.includes('user');
+  private withholdsFrom(viewer: FrameViewer): boolean {
+    return this.env.withholdIdentity || !!viewer.network;
   }
 
   /**
-   * The capabilities one viewer is granted: the declaration's, less `comments` for a viewer who may not comment and
-   * `assets` below the upload level (`admin`, or `interact` when the declaration opens uploads to it).
+   * What a viewer's page is told of people: the declaration's `user` scopes where identity is withheld; else as before
+   * (names, no email).
+   */
+  private scopesFor(viewer: FrameViewer): { profile: boolean; email: boolean } {
+    return this.withholdsFrom(viewer) ? userScopes(this.caps.user) : { profile: true, email: false };
+  }
+
+  /** Whether room senders carry their viewer's id (`by`): with `user` declared, or wherever identity is not withheld. */
+  private vouchesTo(viewer: FrameViewer): boolean {
+    return !this.withholdsFrom(viewer) || this.grants.includes('user');
+  }
+
+  /**
+   * The declared capabilities that answer one viewer with an error code: those this host cannot serve, and for a guest
+   * of the local network the owner's models and connectors, as where there are none.
+   */
+  private stubsFor(viewer: FrameViewer): Record<string, string> {
+    if (!viewer.network) return this.stubs;
+    const { caps } = this;
+    return { ...this.stubs, ...(caps.sample ? { sample: SAMPLE_UNSERVED } : {}), ...(caps.mcp ? { mcp: MCP_UNSERVED } : {}) };
+  }
+
+  /**
+   * The capabilities one viewer is granted: the declaration's, less `comments` for a viewer who may not comment,
+   * `assets` below the upload level (`admin`, or `interact` when the declaration opens uploads to it), and, for a guest
+   * of the local network, what is the owner's alone ({@link OWNERS_CAPABILITIES}).
    */
   grantsFor(viewer: FrameViewer): string[] {
     return this.grants.filter((cap) => {
+      if (viewer.network && OWNERS_CAPABILITIES.has(cap)) return false;
       if (cap === 'comments') return viewer.canComment;
       if (cap === 'assets') return atLeast(viewer.level, uploadLevel(this.caps.assets));
       // Media is made with the owner's sources and kept as the artifact's uploads: theirs alone. On a site it is made in
@@ -401,17 +435,18 @@ export class FrameCore {
   /**
    * Whether the page may write itself. On a site, `{artifact: {publish: false}}` (or `self`) says no, for every viewer,
    * writers included (the contract: `publish`, `edit` and `sync` reject `not_granted`; editors and the agent still
-   * publish the usual way, outside the page). On this computer, as before: the declaration is not read for it.
+   * publish the usual way, outside the page); the same for guests of the local network. For the owner on this computer,
+   * as before: the declaration is not read for it.
    */
-  private get publishes(): boolean {
-    if (!this.env.withholdIdentity) return true;
+  private publishesFor(viewer: FrameViewer): boolean {
+    if (!this.withholdsFrom(viewer)) return true;
     const own = isObject(this.caps.artifact) ? this.caps.artifact : isObject(this.caps.self) ? this.caps.self : {};
     return own.publish !== false;
   }
 
   /** A write of the artifact's files: `not_granted` where the page declares `publish: false`, `not_writer` below admin. */
   private mustPublish(viewer: FrameViewer): void {
-    if (!this.publishes) throw new FrameError('not_granted', 'This page declares publish: false.');
+    if (!this.publishesFor(viewer)) throw new FrameError('not_granted', 'This page declares publish: false.');
     if (!FrameCore.edits(viewer)) throw new FrameError('not_writer', 'Only people who can edit this artifact publish its files.');
   }
 
@@ -663,7 +698,7 @@ export class FrameCore {
   private async shellReply(req: FrameRequest): Promise<FrameReply | FrameEventsAsk> {
     const url = new URL(req.url || '/', 'http://local');
     const p = url.pathname;
-    if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
+    if (!this.env.admit(req)) return deny(403, NOT_ADMITTED);
     // The page's read-only token opens the page's own origin, nothing here.
     if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
     const blob = /^\/_blob\/([0-9a-f]{32})$/.exec(p);
@@ -739,7 +774,7 @@ export class FrameCore {
    * NDJSON stream from the daemon (mcp-relay.ts), or one `error` line.
    */
   async mcpStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
-    if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
+    if (!this.env.admit(req)) return deny(403, NOT_ADMITTED);
     if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     if (req.method !== 'POST') return deny(405, 'Method not allowed');
@@ -778,7 +813,7 @@ export class FrameCore {
    * media-relay.ts), or one `error` line. Aborting `signal` (the inner shell closed the request) cancels the call.
    */
   async mediaStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
-    if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
+    if (!this.env.admit(req)) return deny(403, NOT_ADMITTED);
     if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     if (req.method !== 'POST') return deny(405, 'Method not allowed');
@@ -887,7 +922,8 @@ export class FrameCore {
 
   /** Why one view may not use `sample` at all, or null. */
   private sampleUnusable(viewer: FrameViewer, forLimits = false): SampleError | null {
-    if (this.stubs.sample) return sampleError(this.stubs.sample as SampleError['code'], 'sample is not available on this computer.');
+    const stub = this.stubsFor(viewer).sample;
+    if (stub) return sampleError(stub as SampleError['code'], unserved('sample', viewer));
     if (!this.grantsFor(viewer).includes('sample')) return sampleError('not_declared', `sample: ${UNDECLARED_MESSAGE}`);
     if (!this.env.sample) return sampleError(SAMPLE_UNSERVED, 'sample is not available on this computer.');
     if (!forLimits && this.sampleDisabled(viewer)) return sampleError('capability_disabled', 'sample is not available in this view (a snapshot of the page).');
@@ -913,7 +949,7 @@ export class FrameCore {
    */
   async sampleStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
     const denied = (): FrameReply | null => {
-      if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
+      if (!this.env.admit(req)) return deny(403, NOT_ADMITTED);
       if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
       if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
       if (req.method !== 'POST') return deny(405, 'Method not allowed');
@@ -997,10 +1033,25 @@ export class FrameCore {
     return { shell: named.shell, shellOrigins, outer: named.outer, content: named.content, connectSrc: named.connectSrc, frameSrc: named.frameSrc };
   }
 
-  /** The inner shell's own requests: from its origin, never from a page elsewhere. */
+  /** Whether a request is a guest's of the local network. */
+  private fromNetwork(req: FrameRequest): boolean {
+    try {
+      return !!this.viewerOf(req).network;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The inner shell's own requests: from its origin, never from a page elsewhere. A guest of the local network comes
+   * over plain http, where a browser sends no `Sec-Fetch-*`, and their cookie goes to every port at the address: without
+   * an `Origin`, only a read is taken, and never the event stream (opening it is seen by others, and ends the one of the
+   * same client).
+   */
   private sameOrigin(req: FrameRequest): boolean {
     const origin = req.headers.origin;
     if (origin !== undefined) return this.originsOf(req).shellOrigins.has(origin);
+    if (this.fromNetwork(req)) return (req.method === 'GET' || req.method === 'HEAD') && new URL(req.url || '/', 'http://local').pathname !== '/api/frame/events';
     const site = req.headers['sec-fetch-site'];
     return site === undefined || site === 'same-origin' || site === 'none';
   }
@@ -1009,18 +1060,18 @@ export class FrameCore {
   private configs(viewer: FrameViewer): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {};
     for (const cap of this.grantsFor(viewer)) {
-      if (cap === 'artifact') out[cap] = { id: this.id, key: this.declaration.key, publish: this.publishes };
+      if (cap === 'artifact') out[cap] = { id: this.id, key: this.declaration.key, publish: this.publishesFor(viewer) };
       else if (cap === 'user') {
         // For the viewer (see runtime.ts): its name only under the `profile` scope, its email only under `email`. The
         // owner holds everything (no `can` list: runtime.ts answers true); anyone else is told what its level allows.
-        const { profile, email } = this.scopes;
+        const { profile, email } = this.scopesFor(viewer);
         const can =
           viewer.level === 'owner'
             ? {}
             : {
                 can: [
                   ...(this.mayDb(viewer, [], 'write') ? ['data.write'] : []),
-                  ...(FrameCore.edits(viewer) && this.publishes ? ['files.write'] : []),
+                  ...(FrameCore.edits(viewer) && this.publishesFor(viewer) ? ['files.write'] : []),
                   ...(FrameCore.edits(viewer) && this.grants.includes('assets') ? ['assets.write'] : []),
                 ],
               };
@@ -1065,7 +1116,7 @@ export class FrameCore {
       ...(this.env.mediaBy === 'shell' ? { mediaBy: 'shell' as const, mediaEdits: FrameCore.edits(viewer) } : {}),
       brokerGen: this.brokerGen,
       grants: this.grantsFor(viewer),
-      stubs: this.stubs,
+      stubs: this.stubsFor(viewer),
       configs: this.configs(viewer),
       capabilities: this.declaration.capabilities,
       ...this.devices(),
@@ -1073,9 +1124,10 @@ export class FrameCore {
       readyTimeoutS: Number(this.declaration.monitoring?.readyTimeoutS) || 60,
       ...(this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
       ...(this.env.outsideLinks === false ? { outsideLinks: false as const } : {}),
-      me: wireUser(viewer, this.scopes),
+      me: wireUser(viewer, this.scopesFor(viewer)),
       canExport: viewer.level === 'owner' || viewer.canExport === true,
       ...(viewer.ended ? { ended: true as const } : {}),
+      ...(viewer.network ? { guest: true as const } : {}),
       // A snapshot's inner shell waits for no one, and has no comments UI or agent.
       ...(viewer.snapshot
         ? { snapshot: true as const, comments: { available: false, count: 0 }, agent: { available: false, name: null } }
@@ -1136,12 +1188,12 @@ export class FrameCore {
     this.clients.get(key)?.end();
     const entry: Client = { id: client, viewer, send: out.send, presence: {}, end: out.end };
     this.clients.set(key, entry);
-    out.send({ t: 'hello', ver: this.ver, brokerGen: this.brokerGen, peers: this.peers(), count: viewer.canComment ? this.comments.openCount() : 0 });
-    this.broadcast({ t: 'peers', peers: this.peers() });
+    out.send({ t: 'hello', ver: this.ver, brokerGen: this.brokerGen, peers: this.peers(viewer), count: viewer.canComment ? this.comments.openCount() : 0 });
+    this.peersChanged();
     return () => {
       if (this.clients.get(key) === entry) {
         this.clients.delete(key);
-        this.broadcast({ t: 'peers', peers: this.peers() });
+        this.peersChanged();
       }
     };
   }
@@ -1152,18 +1204,30 @@ export class FrameCore {
   }
 
   /**
-   * Who an event names as its sender (`from`): on a site, only a connection of the viewer's own (a page cannot speak
-   * as another client); on this computer, where one person is every viewer, the client id as given, as before.
+   * Who an event names as its sender (`from`): on a site, and for a guest of the local network, only a connection of the
+   * viewer's own (a page cannot speak as another client); the owner's on this computer, the client id as given, as before.
    */
   private senderOf(viewer: FrameViewer, client: string): string | undefined {
-    if (!this.env.withholdIdentity) return client || undefined;
+    if (!this.withholdsFrom(viewer)) return client || undefined;
     return this.clientOf(viewer, client)?.id;
   }
 
-  /** The connections as peers: `by` only when the declaration has `user`, a name only under its `profile` scope. */
-  private peers(): Peer[] {
-    const by = this.vouches;
-    const named = by && this.scopes.profile;
+  /** The people connected now, and how to end each connection (a guest whose access went, sharing.ts). */
+  get connections(): Array<{ viewer: FrameViewer; end(): void }> {
+    return [...this.clients.values()].map(({ viewer, end }) => ({ viewer, end }));
+  }
+
+  private peersChanged(): void {
+    this.broadcast((c) => ({ t: 'peers', peers: this.peers(c.viewer) }));
+  }
+
+  /**
+   * The connections as peers, as `viewer`'s page is told of them: `by` only when the declaration has `user`, a name only
+   * under its `profile` scope.
+   */
+  private peers(viewer: FrameViewer): Peer[] {
+    const by = this.vouchesTo(viewer);
+    const named = by && this.scopesFor(viewer).profile;
     return [...this.clients.values()].map((c) => ({ peer: c.id, by: by ? c.viewer.id : null, name: named ? c.viewer.name : '', presence: c.presence, kind: 'user' as const }));
   }
 
@@ -1205,8 +1269,8 @@ export class FrameCore {
   }
 
   /**
-   * How a thread reaches the caller. The inner shell's own comments UI (`forShell`), and every caller on this computer:
-   * as stored. A page on a site: an author's name only under the `profile` scope, its principal only when `user` is
+   * How a thread reaches the caller. The inner shell's own comments UI (`forShell`), and the owner on this computer:
+   * as stored. A page where identity is withheld: an author's name only under the `profile` scope, its principal only when `user` is
    * declared, and `mine` on the viewer's own messages either way (so a page's moderation still knows them).
    */
   private threadView(viewer: FrameViewer, forShell: boolean): (t: Thread) => Record<string, unknown> {
@@ -1215,9 +1279,9 @@ export class FrameCore {
       canModerate: this.canModerate(viewer, t),
       ...(t.delivery?.state === 'failed' || t.delivery?.state === 'unknown' ? { deliveryStatus: t.delivery.state } : {}),
     });
-    if (!this.env.withholdIdentity) return pageThread;
-    const named = this.scopes.profile;
-    const vouched = this.vouches;
+    if (!this.withholdsFrom(viewer)) return pageThread;
+    const named = this.scopesFor(viewer).profile;
+    const vouched = this.vouchesTo(viewer);
     return (t) => {
       const out = pageThread(t);
       out.messages = t.messages.map((m) => {
@@ -1235,7 +1299,8 @@ export class FrameCore {
   }
 
   async capability(cap: string, method: string, a: Args, client: string, viewer: FrameViewer, forShell = false, req?: FrameRequest): Promise<unknown> {
-    if (this.stubs[cap]) throw new FrameError(this.stubs[cap]!, `${cap} is not available on this computer.`);
+    const stub = this.stubsFor(viewer)[cap];
+    if (stub) throw new FrameError(stub, unserved(cap, viewer));
     // The shell's own comment UI works on every page; a page's own calls need the declaration.
     const shellComments = forShell && cap === 'comments' && this.commentsOpenTo(viewer);
     if (!shellComments && !this.grantsFor(viewer).includes(cap)) throw new FrameError('not_granted', `${cap}: ${UNDECLARED_MESSAGE}`);
@@ -1298,6 +1363,7 @@ export class FrameCore {
         return this.db.release(path(), typeof a.holder === 'string' ? leaseHolder(viewer, a.holder) : null);
       case 'artifact.publish':
         this.mustPublish(viewer);
+        if (viewer.network) await this.env.beforeGuestPublish?.(viewer);
         if (typeof a.html === 'string') {
           if (!this.pageMode) throw new FrameError('read_only_path', "index.html belongs to this artifact's type; publish files instead.", 403);
           return this.publishPage(a.html, typeof a.ver === 'string' ? a.ver : undefined, viewer);
@@ -1332,11 +1398,11 @@ export class FrameCore {
       }
       case 'user.me':
       case 'user.profile': {
-        const { profile } = this.scopes;
+        const { profile } = this.scopesFor(viewer);
         return { id: viewer.id, name: profile ? viewer.name : '', avatarUrl: profile ? viewer.avatarUrl : null, color: viewer.color };
       }
       case 'user.email':
-        return this.scopes.email ? viewer.email : null;
+        return this.scopesFor(viewer).email ? viewer.email : null;
       case 'user.profiles': {
         const ids = (Array.isArray(a.ids) ? a.ids : []).filter((i): i is string => typeof i === 'string').slice(0, 100);
         const people = await this.reachable(viewer);
@@ -1349,13 +1415,13 @@ export class FrameCore {
         return Object.fromEntries(ids.map((i) => [String(i), i === viewer.id ? viewer.level : (people.get(String(i))?.level ?? null)]));
       }
       case 'user.search': {
-        // A site: under `profile`, for a viewer who edits or comments; names, and emails only under `email`.
-        // This computer (identity not withheld): no one to search for, as before.
-        if (!this.env.withholdIdentity) return [];
+        // Under `profile`, for a viewer who edits or comments; names, and emails only under `email`.
         const { profile, email } = userScopes(this.caps.user);
         if (!profile || !(FrameCore.edits(viewer) || viewer.canComment)) return [];
         const q = String(a.q ?? a.query ?? '').trim().toLowerCase();
         const people = await this.reachable(viewer);
+        // This computer, with nobody it is shared with on the network: no one to search for, as before.
+        if (!this.withholdsFrom(viewer) && ![...people.values()].some((p) => p.guest)) return [];
         const hits = [...people.values()].filter((p) =>
           q === '' ? p.id === viewer.id : !!p.name && (p.name.toLowerCase().includes(q) || (email && !!p.email && p.email.toLowerCase().includes(q))),
         );
@@ -1458,20 +1524,20 @@ export class FrameCore {
         if (!atLeast(viewer.level, topicLevel(this.caps.room, topic.slice(topic.lastIndexOf('/') + 1)))) {
           throw new FrameError('not_permitted', `This viewer may not send on ${JSON.stringify(topic)}.`);
         }
-        // On a site the sender is a connection the viewer opened; a client id that is not one of its own sends nothing.
+        // The sender is a connection the viewer opened (senderOf); a client id that is not one of its own sends nothing.
         const from = this.senderOf(viewer, client);
-        if (from === undefined && this.env.withholdIdentity) return {};
-        this.broadcast({ t: 'room', topic, data: a.data ?? null, from: from ?? client, by: this.vouches ? viewer.id : null });
+        if (from === undefined && this.withholdsFrom(viewer)) return {};
+        this.broadcast((c) => ({ t: 'room', topic, data: a.data ?? null, from: from ?? client, by: this.vouchesTo(c.viewer) ? viewer.id : null }));
         return {};
       }
       case 'room.presence': {
         const c = this.clientOf(viewer, client);
         if (c) c.presence = { ...c.presence, ...(isObject(a.patch) ? a.patch : {}) };
-        this.broadcast({ t: 'peers', peers: this.peers() });
+        this.peersChanged();
         return {};
       }
       case 'room.peers':
-        return this.peers();
+        return this.peers(viewer);
       case 'room.sendToAgentSession': {
         if (!FrameCore.reachesAgent(viewer)) throw new FrameError('not_permitted', 'Sending to the agent is turned off for you.');
         if (!(await this.canSendSession())) throw new FrameError('agent_unavailable', 'No agent session is available.');
@@ -1605,7 +1671,7 @@ export class FrameCore {
 
   /** A person as `user.profiles` / `user.search` give them: names under `profile`, emails under `email`. */
   private profileOf(p: FramePerson, viewer: FrameViewer): Record<string, unknown> {
-    const { profile, email } = this.scopes;
+    const { profile, email } = this.scopesFor(viewer);
     return {
       id: p.id,
       name: profile ? p.name : '',
@@ -1613,7 +1679,7 @@ export class FrameCore {
       color: p.color ?? colorOf(p.id),
       email: email ? p.email : null,
       isMe: p.id === viewer.id,
-      guest: p.id === viewer.id ? viewer.guest : false,
+      guest: p.id === viewer.id ? viewer.guest : !!p.guest,
       roles: null,
     };
   }
@@ -1804,7 +1870,21 @@ export class FrameCore {
     reply.headers['Referrer-Policy'] = 'no-referrer';
     if (reply.status >= 400 && !String(req.url).endsWith('/_files.json')) this.log(`content ${req.method} ${req.url} → ${reply.status}`);
     if (this.contentSecurityPolicy) reply.headers = { 'Content-Security-Policy': this.contentSecurityPolicy, ...reply.headers };
+    if (reader?.network) this.keepToGuest(req, reply);
     return reply;
+  }
+
+  /**
+   * What a guest of the local network is sent of the page: their cookie goes with a request from any page at the same
+   * address, whatever its port, so nothing here is for another origin to load or to frame, or for a shared cache to keep.
+   */
+  private keepToGuest(req: FrameRequest, reply: FrameReply): void {
+    const framed = `frame-ancestors 'self' ${this.originsOf(req).shell}`;
+    const policy = reply.headers['Content-Security-Policy'];
+    reply.headers['Content-Security-Policy'] = policy ? `${policy}, ${framed}` : framed;
+    reply.headers['Cross-Origin-Resource-Policy'] = 'same-origin';
+    reply.headers.Vary = 'Cookie';
+    if (typeof reply.headers['Cache-Control'] === 'string') reply.headers['Cache-Control'] = reply.headers['Cache-Control'].replace(/^public\b/, 'private');
   }
 
   /** The page origin's answer, for its reader (read-only, whatever the environment said). */
@@ -1897,12 +1977,13 @@ export class FrameCore {
       id: this.id,
       key: this.declaration.key,
       grants: this.grantsFor(reader),
-      stubs: Object.keys(this.stubs),
+      stubs: Object.keys(this.stubsFor(reader)),
       contract: CONTRACT,
       ...(this.env.debug() ? { debug: true } : {}),
     };
     const safe = (v: unknown): string => JSON.stringify(v).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
     const inject =
+      (reader.network ? SECURE_CONTEXT_SHIM : '') +
       `<script>window.__FRAME_PREAMBLE=${safe({ origins: [shell] })};window.__OPEN_ARTIFACTS_FRAME=${safe(boot)};</script>` +
       `<script src="${RUNTIME_SRC}"></script><script src="${PAGE_SRC}"></script>`;
     const head = /<head\b[^>]*>/i.exec(html);
@@ -1931,7 +2012,7 @@ export class FrameCore {
     if (name === 'shell.html') {
       const { connectSrc, frameSrc } = this.originsOf(req);
       // A site's snapshot address is for one window of its own: no page frames it, and no search engine keeps it.
-      const snapshot = !!this.viewerOf(req).snapshot;
+      const { snapshot, network } = this.viewerOf(req);
       return sendFile(req, this.env.client.file(name), 'text/html; charset=utf-8', false, {
         'Content-Security-Policy': [
           "default-src 'none'",
@@ -1945,7 +2026,8 @@ export class FrameCore {
           `frame-src ${frameSrc}`,
           "base-uri 'none'",
           "form-action 'none'",
-          ...(snapshot ? ["frame-ancestors 'none'"] : []),
+          // Nor a guest's: no Shell is around it, and a page at another port of this address would have their cookie.
+          ...(snapshot || network ? ["frame-ancestors 'none'"] : []),
         ].join('; '),
         ...(snapshot ? { 'X-Robots-Tag': SNAPSHOT_ROBOTS } : {}),
         // The page frame sets its own `referrerpolicy="origin"`, so the page's origin still sees who framed it.
@@ -2003,9 +2085,13 @@ function leaseHolder(viewer: FrameViewer, holder: string): string {
   return `${viewer.id}\u0000${holder}`;
 }
 
-/** What the daemon records a page's write under: the owner's is `owner` (as before); another viewer's, its id. */
-function touchAuthor(viewer: FrameViewer): string {
-  return viewer.level === 'owner' ? 'owner' : viewer.id;
+/**
+ * What the daemon records a page's write under: the owner's is `owner` (as before); a guest's of the local network,
+ * `guest:` and the name they gave, as for the other types; another viewer's, its id.
+ */
+export function touchAuthor(viewer: FrameViewer): string {
+  if (viewer.level === 'owner') return 'owner';
+  return viewer.network ? `guest:${viewer.name}` : viewer.id;
 }
 
 /** Changes no page hears of: hidden paths, the blobs, the history. */

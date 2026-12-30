@@ -1406,7 +1406,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 **The Share panel and a site with both ways of sharing** (`shell-share-live.test.mjs`, Chrome only)
 
 - A real daemon from source in a temporary `OPEN_ARTIFACTS_HOME` on a free port. Its official site is the fake share service, whose discovery document names the fake Link host of the daemon's unit tests (`packages/daemon/test/fake-host.ts`, on another origin, with `share` and `pages` on and `guests: false`) as its live API; a second fake service is added as `team` and signed in through the API.
-- Three sites, nothing shared: every card is one row (a shared card too: its state is in the row, its link only once it is opened); this network (a page cannot be shared on it) says why ("Can’t be shared on the network yet: Page stays on this computer"), with no Share; the others have Share. A card opened by the person stays open across the panel's polls; opening the signed-in third brings its confirmation, closing takes it away, and Cancel leaves one sentence and Share….
+- Three sites, nothing shared: every card is one row (a shared card too: its state is in the row, its link only once it is opened); this network says "Only this computer", and each has Share. A card opened by the person stays open across the panel's polls; opening the signed-in third brings its confirmation, closing takes it away, and Cancel leaves one sentence and Share….
 - Every page of this suite opens menus with the mouse; one opened while the Shell's tab is behind the sign-in page (`scope_missing`) used to open nothing (see `shell-share-menus.test.mjs`).
 - The two-way card: "The version I update" and "Live", a line each. Signed in for snapshots from the card, the snapshot's confirmation comes by itself; picking Live takes it away and says signing in for live is a second approval at the live origin, whose address the code box names; approved at the Link host, the live confirmation comes by itself, and the card's settings page names both people (Back returns to the confirmation). The home page's Settings → Sharing then shows one account line per way ("The version I update: signed in as Pat", "Live: signed in as Kim").
 - Sharing live: the confirmation says only people signed in can open it with the link; general access "Anyone signed in with the link" (picked from the menu) reaches the host, and the line beside Copy link says people must sign in. Copy link copies the same viewer invitation from the closed card's row and from the open card's footer, and the row's button is gone while the card is open.
@@ -1764,6 +1764,14 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The page's frame has no camera until the person allows it: a click on the page's button asks in the Shell, Allow loads the page again with the camera and nothing else, and it works.
 - "Decline" is remembered and the page is not asked about again; decisions outlast a reload of the tab.
 - The Permissions panel takes the camera back at once, lifts a decline and gives location, motion sensors and MIDI: each reaches the page through both frames. Screen capture is only checked in the frame's policy, never opened.
+
+**A page on the local network** (`page-network.test.mjs`, Chrome only; skipped on a computer with no network address)
+
+- The owner presses Share on this network's card. An editor, a commenter and a viewer join by their links at this computer's own network address, each in a browser of their own: plain http, not a secure context. The page runs at another port than the shell around it, sees no cookie, has `crypto.randomUUID()`, and learns their names.
+- The editor writes the database and every open view shows it; the viewer cannot. For none of them does `sample` answer, though the owner allowed every page, and `media` and `embed` are `null`.
+- The commenter leaves a comment with the mouse and the keyboard, and `ArtifactComments` `read` gives it as theirs. A viewer has no comments button.
+- The editor's `artifact.publish` shows in every view, takes back what the owner had allowed the page, and an agent's `read` carries `third_party_notice`. A viewer's is refused and takes nothing back.
+- A removed guest is told at once. Stopping closes both ports; the owner's page stays.
 
 **Kinds of page** (`page-kinds.test.mjs`, Chrome only)
 

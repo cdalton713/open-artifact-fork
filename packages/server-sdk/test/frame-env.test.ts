@@ -381,6 +381,6 @@ describe('the frame core’s import graph', () => {
     const files = [...seen].map((f) => f.slice(src.length + 1).split(sep).join('/')).sort();
     assert.ok(!files.includes('frame/local.ts'), 'the local environment stays out');
     assert.ok(!files.includes('serve.ts') && !files.includes('daemon.ts'), 'serve() and the Type API client are types only');
-    assert.deepEqual(files, ['frame/access.ts', 'frame/comments.ts', 'frame/core.ts', 'frame/db.ts', 'frame/files.ts', 'frame/mcp-relay.ts', 'frame/media-provenance.ts', 'frame/media-relay.ts', 'frame/sample-relay.ts', 'frame/snapshot-view.ts', 'frame/wire.ts']);
+    assert.deepEqual(files, ['frame/access.ts', 'frame/comments.ts', 'frame/core.ts', 'frame/db.ts', 'frame/files.ts', 'frame/mcp-relay.ts', 'frame/media-provenance.ts', 'frame/media-relay.ts', 'frame/sample-relay.ts', 'frame/snapshot-view.ts', 'frame/wire.ts', 'secure-context.ts']);
   });
 });

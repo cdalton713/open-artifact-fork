@@ -193,6 +193,11 @@ type Any = any;
     } catch {
       return false; // the server is down: keep reconnecting
     }
+    // A guest of the local network who lost their access: the server has a page that says so.
+    if (session?.guest && (answer.status === 401 || answer.status === 403)) {
+      location.reload();
+      return true;
+    }
     refusals = answer.status === 401 || answer.status === 403 ? refusals + 1 : 0;
     const now = answer.ok ? ((await answer.json().catch(() => null)) as FrameSession | null) : null;
     if (!now?.ended && refusals < REFUSED_FOR_GOOD) return false;
@@ -257,6 +262,11 @@ type Any = any;
       read = permissionRead;
       next = await read;
     }
+    // A guest's role is another (they came by another link): what the page was told of them no longer holds.
+    if (next && session.guest && (next.me.id !== session.me.id || next.grants.join() !== session.grants.join())) {
+      location.reload();
+      return false;
+    }
     if (!next || next.id !== session.id || next.me.id !== session.me.id) {
       if (forExport) toast('Could not confirm export permission. Try again.');
       return false;
@@ -298,7 +308,7 @@ type Any = any;
       refreshSharing();
       // Missed while the stream was down: the server moved on.
       if (typeof m.brokerGen === 'number' && m.brokerGen !== gen) void rewired({ t: 'rewired', brokerGen: m.brokerGen, caps: session?.grants ?? [], reason: 'type' });
-      else if (m.ver && ver && m.ver !== ver && m.ver !== deferredVer) updatePage(m.ver, null);
+      else if (m.ver && ver && m.ver !== ver && m.ver !== deferredVer) void filesChanged(m.ver, null);
     } else if (m.t === 'db') {
       const paths = Array.isArray(m.paths) ? m.paths : [];
       for (const [id, s] of subs) if (!paths.length || paths.some((p) => touches(s, p))) rerun.add(id);
@@ -313,7 +323,7 @@ type Any = any;
         ver = m.ver;
         return;
       }
-      updatePage(m.ver, m.paths);
+      void filesChanged(m.ver, m.paths);
     } else if (m.t === 'permissions') {
       refreshSharing();
     } else if (m.t === 'comments') {
@@ -342,6 +352,22 @@ type Any = any;
     if (m.reason !== 'type') return;
     await syncDevices();
     reloadPage(session?.ver ?? ver);
+  }
+
+  let filesChanges = 0;
+  /**
+   * The page's files are at `v` now. A page that has devices is asked about first: when a guest of the local network
+   * changed it, they were taken back, and the frame of the new files must not have them.
+   */
+  async function filesChanged(v: string, paths: string[] | null): Promise<void> {
+    const n = ++filesChanges;
+    if (!frameDevices.length) return updatePage(v, paths);
+    const had = deviceAllow(frameDevices);
+    await syncDevices();
+    // A later change goes on instead; `null`, as it does not know which files this one changed.
+    if (n !== filesChanges) return;
+    if (deviceAllow(Object.keys(devices).filter((name) => deviceState(name) === 'granted')) === had) return updatePage(v, null);
+    reloadPage(v, true);
   }
 
   function touches(sub: { kind: string; path: string }, docPath: string): boolean {

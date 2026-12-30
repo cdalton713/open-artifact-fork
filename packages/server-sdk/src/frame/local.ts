@@ -7,8 +7,9 @@
  * the link checks), `fs.watch` on both folders, `os.userInfo` for the owner's
  * name, `stripTypeScriptTypes` for the client scripts run from source,
  * `import.meta.url` for where they are, and `IncomingMessage` /
- * `ServerResponse` / `createReadStream` for requests. Every viewer here is the
- * owner, and a request comes in only from this computer, but for the visit of
+ * `ServerResponse` / `createReadStream` for requests. A request from this
+ * computer is the owner's; one from the network, a guest's the page is shared
+ * with ({@link FrameSharing}), or refused. But for the visit of
  * a `snapshot` (frame/snapshot-action.ts): its inner shell is loaded at
  * `/snapshot/<credential>/`, which the site claims only while that visit lasts
  * ({@link FrameSite.beginSnapshot}), and every request under it is a read-only
@@ -24,13 +25,15 @@ import { dirname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import type { Site, SiteContext, StreamResponse } from '../serve.ts';
-import { FrameCore, MARKER_FILE, colorOf, pageDeclaration, storedFile } from './core.ts';
+import { SHARE_LINK } from '../sharing.ts';
+import { FrameCore, MARKER_FILE, colorOf, pageDeclaration, storedFile, touchAuthor } from './core.ts';
 import { readDeclaration, type Declaration } from './declaration.ts';
 import { FRAME_MCP_ROUTES, FRAME_MEDIA_ROUTES, FRAME_SAMPLE_ROUTES } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
 import type { TypeApi } from '../daemon.ts';
 import type { FrameEmbeds, FrameEnv, FrameFile, FrameMediaService, FrameReply, FrameRequest, FrameSampleService, FrameSampleStream, FrameTypeSource, FrameViewer } from './env.ts';
 import { FrameError, LINK_GUARD, staysInside } from './files.ts';
+import { FrameSharing } from './network.ts';
 import type { FrameEvent } from './wire.ts';
 
 /**
@@ -269,8 +272,8 @@ function daemonSample(daemon: TypeApi | null | undefined): FrameSampleService | 
 
 /**
  * `embed`'s lookups through the daemon's Type API (`artifact.info`, asked as artifact `id`), when there is a daemon to
- * ask: an answer without an id (a daemon from before embeds) names nothing. The request is not read: on this computer
- * one person is every viewer, and every artifact here is theirs.
+ * ask: an answer without an id (a daemon from before embeds) names nothing. The request is not read: only the owner is
+ * granted `embed` here (never a guest of the network), and every artifact on this computer is theirs.
  */
 function daemonEmbeds(daemon: TypeApi | null | undefined, id: string): FrameEmbeds | undefined {
   if (!daemon?.available) return undefined;
@@ -282,14 +285,23 @@ function daemonEmbeds(daemon: TypeApi | null | undefined, id: string): FrameEmbe
   };
 }
 
-/** frame-host's environment: this computer, its owner, the type folder, the client folder, `fs.watch`. */
-export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFrameOptions, type: FrameTypeSource = localTypeSource(options.typeDir)): FrameEnv {
+/**
+ * frame-host's environment: this computer, its owner, the type folder, the client folder, `fs.watch`; `sharing`: and the
+ * guests on the network the page is shared with.
+ */
+export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFrameOptions, type: FrameTypeSource = localTypeSource(options.typeDir), sharing: FrameSharing | null = null): FrameEnv {
   if (!ctx.contentOrigin) throw new FrameError('no_content_origin', 'frame-host needs serve({contentHosts: true}) and an art_ artifact id.', 500);
   const contentOrigin = ctx.contentOrigin;
   const port = new URL(contentOrigin).port;
   const owner = localUser();
   const { typeDir, page } = options;
   const log = (line: string): void => ctx.log?.(line);
+  /** Who a request is: the owner's own computer, a guest, or nobody (null). A call the server makes itself is the owner's. */
+  const personOf = (req: FrameRequest): FrameViewer | null => {
+    if (!req.peer || !sharing) return owner;
+    const peer = req.peer as IncomingMessage;
+    return sharing.isOwner(peer) ? owner : sharing.guest(peer);
+  };
   return {
     id: ctx.id,
     title: ctx.title,
@@ -302,15 +314,21 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
       connectSrc: [`ws://127.0.0.1:${port}`, `ws://localhost:${port}`],
       frameSrc: `http://*.frame.localhost:${port}`,
     },
-    // A snapshot visit's request (marked by FrameSite.handle) is its own read-only viewer; every other is the owner.
-    viewer: (req) => (req.peer ? snapshotRequests.get(req.peer) : undefined) ?? owner,
-    // The page's address carries no token here: its reader is the owner too (read-only, as the core treats it: the
+    // A snapshot visit's request (marked by FrameSite.handle) is its own read-only viewer.
+    viewer: (req) => {
+      const person = (req.peer ? snapshotRequests.get(req.peer) : undefined) ?? personOf(req);
+      if (!person) throw new FrameError('not_granted', 'This page is not shared with you.', 403);
+      return person;
+    },
+    // The page's address carries no token here: its reader is who asks for it (read-only, as the core treats it: the
     // page's origin answers GET and HEAD only, a snapshot's visit included).
-    reader: () => owner,
+    reader: personOf,
     pageOrigin: () => contentOrigin,
     // By name through the daemon's port (`<label>.type.localhost:<port>`, `<id>.frame.localhost:<port>`): the inner
     // shell and the page on that port, and only they, for this request.
     originsFor: (req) => {
+      const shared = req.peer ? sharing?.originsOf(req.peer as IncomingMessage) : null;
+      if (shared) return shared;
       const named = ctx.namedOrigins?.(req.headers.host) ?? null;
       if (!named) return null;
       if (named.outer) {
@@ -330,8 +348,8 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
       };
     },
     withholdIdentity: false,
-    people: () => [{ id: owner.id, name: owner.name, email: owner.email, avatarUrl: owner.avatarUrl, color: owner.color, level: owner.level }],
-    admit: (req) => ctx.local(req.peer as IncomingMessage),
+    people: () => [owner, ...(sharing?.members() ?? [])].map(({ id, name, email, avatarUrl, color, level, guest }) => ({ id, name, email, avatarUrl, color, level, ...(guest ? { guest } : {}) })),
+    admit: (req) => ctx.local(req.peer as IncomingMessage) || !!sharing?.guest(req.peer as IncomingMessage),
     type,
     client: { file: localClientFile },
     watch: (on) => {
@@ -392,6 +410,10 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
     imports: ctx.workspace,
     debug: () => !!process.env.OPEN_ARTIFACTS_FRAME_DEBUG,
     daemon: ctx.daemon,
+    // Without a daemon there is nothing a page could have been allowed.
+    beforeGuestPublish: async (viewer) => {
+      if (ctx.daemon?.available) await ctx.daemon.guestPublish(ctx.id, touchAuthor(viewer));
+    },
     sample: daemonSample(ctx.daemon),
     mcp: daemonMcp(ctx.daemon),
     media: daemonMedia(ctx.daemon),
@@ -409,13 +431,31 @@ export async function mountFrameSite(root: string, ctx: FrameSiteContext): Promi
   const type = localTypeSource(typeDir);
   const declaration = page ? pageDeclaration(resolve(root)) : type.declaration();
   if (!declaration) throw new FrameError('not_frame_type', `${typeDir}/index.html has no // artifact.json declaration.`, 500);
-  const env = localFrameEnv(resolve(root), ctx, {
+  // A page artifact can be shared on the network; a type's own page, not yet.
+  let site: FrameSite | null = null;
+  const pageName = ctx.pageName ?? randomBytes(18).toString('base64url');
+  const sharing = page
+    ? new FrameSharing({
+        id: ctx.id,
+        root: resolve(root),
+        title: () => site?.title || ctx.title || 'Page',
+        pageName,
+        workspace: ctx.workspace,
+        network: ctx.network,
+        local: (req) => ctx.local(req),
+        log: (line) => ctx.log?.(line),
+        connections: () => site?.connections ?? [],
+        content: (req, res) => site?.content(req, res),
+      })
+    : null;
+  const env = localFrameEnv(resolve(root), { ...ctx, pageName }, {
     typeDir, page, restricted: ctx.restricted === true,
     contentSecurityPolicy: ctx.contentSecurityPolicy || null,
     allowedNetworkOrigins: ctx.allowedNetworkOrigins,
     ...(page && ctx.capabilityLimit ? { capabilityLimit: ctx.capabilityLimit } : {}),
-  }, type);
-  return new FrameSite(resolve(root), typeDir, declaration, env);
+  }, type, sharing);
+  site = new FrameSite(resolve(root), typeDir, declaration, env, sharing);
+  return site;
 }
 
 /** Whether `path` is a folder now (false when it is gone). */
@@ -474,12 +514,21 @@ export class FrameSite extends FrameCore implements Site {
   /** The type folder. */
   readonly typeDir: string;
 
+  /** Its sharing on the local network; absent: a page that cannot be shared. */
+  readonly share?: FrameSharing;
+
   /** Snapshot visits under way: credential → their viewer. */
   private readonly visits = new Map<string, FrameViewer>();
 
-  constructor(root: string, typeDir: string, declaration: Declaration, env: FrameEnv) {
+  constructor(root: string, typeDir: string, declaration: Declaration, env: FrameEnv, sharing: FrameSharing | null = null) {
     super(root, declaration, env);
     this.typeDir = typeDir;
+    if (sharing) this.share = sharing;
+  }
+
+  override close(): void {
+    this.share?.close();
+    super.close();
   }
 
   // ---- snapshot visits ---------------------------------------------------------------------------------------------
@@ -515,7 +564,8 @@ export class FrameSite extends FrameCore implements Site {
     const visit = SNAPSHOT_PATH.exec(req.url ?? '/');
     if (visit) {
       const snapshot = this.visits.get(visit[1]!);
-      if (!snapshot) {
+      // Drawn by this computer's own browser: never a guest's.
+      if (!snapshot || (this.share && !this.share.isOwner(req))) {
         req.resume?.();
         res.writeHead(404);
         res.end();
@@ -525,6 +575,13 @@ export class FrameSite extends FrameCore implements Site {
       snapshotRequests.set(req, snapshot);
     }
     const plain = plainRequest(req);
+    if (this.share && !visit && !overSocket(res)) {
+      const { pathname } = new URL(plain.url || '/', 'http://local');
+      const link = SHARE_LINK.exec(pathname);
+      if (link) return this.share.link(req, res, link[1]!);
+      // Someone it is not (or no longer) shared with: a page that says so, for a browser.
+      if (!this.env.admit(plain)) return this.share.denied(req, res, pathname === '/' || pathname === '/index.html');
+    }
     if (overSocket(res)) {
       if (this.acceptsStream(plain)) return this.events(req, plain, res);
       res.writeHead(404);

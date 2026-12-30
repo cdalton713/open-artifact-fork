@@ -533,4 +533,12 @@ stored as uploads, their `dur` read from the file). Video is not made on a site,
 already paid for), with or without a source, and a call rejects `unsupported` with a `fix` saying to have the agent
 make it on a computer. Show the page without the clip rather than retrying.
 
+On the owner's local network (a page they share there), a guest is a viewer, commenter or editor, and `db` rules apply
+as on a site. What is the owner's never runs for a guest, an editor included: `use('media')` and `use('embed')` resolve
+to `null`, `sample` rejects `tools_unavailable` and `mcp` rejects `server_not_connected`. The address is plain http, so
+the browser gives no devices, clipboard, service worker or `crypto.subtle` (`crypto.randomUUID()` works). When a guest
+changes the page's files (`artifact.publish`), what the owner had allowed the page is taken back: their next call asks
+again. Show what people write (`db`, names, messages) as text (`textContent`), never as HTML: it runs as whoever opens
+the page.
+
 Any other name is unknown here: `use()` resolves to `null`, and `publish` says so in its `notes`.

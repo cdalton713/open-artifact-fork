@@ -83,6 +83,7 @@ import {
   type ToolDefinition,
   type TypeSummary,
   RESERVED_TYPE_IDS,
+  GUEST_CONTENT_NOTICE,
   PAGE_CONTENT_NOTICE,
   SHARED_CONTENT_NOTICE,
   TEMPLATE_CONTENT_NOTICE,
@@ -1077,12 +1078,14 @@ export class Tools {
   /**
    * `third_party_notice` on what is read back from an artifact of a restricted type (its files, comments and
    * documents): {@link PAGE_CONTENT_NOTICE}, since the type's page, its publisher's code, may have written them. The same
-   * for what a template's scripts, or the people of an artifact someone else owns, may have written.
+   * for what a template's scripts, the people of an artifact someone else owns, or a guest who changed the page, may
+   * have written.
    */
   private pageContentFields(record: ArtifactRecord): { third_party_notice?: string } {
     const type = this.o.types.get(record.type, record.owner?.workspace ?? undefined);
     if (type && !type.trusted) return { third_party_notice: PAGE_CONTENT_NOTICE };
     if (isSomeoneElses(record) || record.restricted?.by === 'person') return { third_party_notice: SHARED_CONTENT_NOTICE };
+    if (record.guestEditedAt) return { third_party_notice: GUEST_CONTENT_NOTICE };
     return record.restricted ? { third_party_notice: TEMPLATE_CONTENT_NOTICE } : {};
   }
 

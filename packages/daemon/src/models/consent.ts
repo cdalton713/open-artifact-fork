@@ -9,7 +9,10 @@ import { ConsentHost as SharedConsentHost, type ConsentCallContext, type Consent
 import type { GrantStore } from './grants.ts';
 
 /** Who calls, as the daemon hands it to the gateway: the gateway passes the same object back to its host. */
-export type DaemonCallContext = ConsentCallContext;
+export interface DaemonCallContext extends ConsentCallContext {
+  /** The wider tiers do not cover this artifact, and the dialog does not offer them (`SampleArtifact.ownOnly`). */
+  ownOnly?: boolean;
+}
 
 /** What {@link ConsentHost} needs from the daemon. */
 export interface ConsentHostOptions extends Omit<SharedOptions, 'grants'> {

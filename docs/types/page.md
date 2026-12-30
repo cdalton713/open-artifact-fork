@@ -117,6 +117,30 @@ The devices are `camera`, `microphone`, `speech`, `geolocation`, `motion`, `midi
 
 Capabilities served on this computer: `db`, `artifact`, `assets`, `downloads`, `comments`, `user`, `room`, `permissions`, `network`, `sample`, `mcp`. With `sample` declared, `await sample(prompt)` asks one of the person's model sources to write; the person allows each page first in a dialog the first call opens, and until then calls reject `not_granted`. `{"sample": {"images": true}}` also lets a call carry pictures, which the page side makes smaller before they leave. `permissions.state('sample')` tells whether the page may call without asking, `permissions.request('sample')` asks ahead of a call, and `permissions.manage()` opens the person's AI models panel; there, refusals of the same code in the same minute show as one row with ×N. An agent app's command line that can still read files while it writes (Codex, Cursor) can be allowed for one page at a time only, and is never picked first. On a site, `sample` uses the viewer's own key, added in the same dialog and kept in their browser; a site set to `OA_SAMPLE=off` answers `tools_unavailable` ([Hosting](../hosting.md#pages-and-editors-that-ask-a-model)). With `mcp` declared tool by tool (`{"mcp": {"servers": [{"server": "github", "tools": ["search_issues"]}]}}`, or `host:<name>` for a connector an agent app lends), `mcp.callTool(server, tool, input)` calls a tool of a connector you set up; `listTools`, `describeTool`, `watchTool` (polls, never asks) and `invalidate` are there too, and read-only answers can be cached in the view. You allow each connector for that artifact only, on its first call, in a dialog that lists its declared tools, and you confirm each call of a tool the connector does not mark read-only (once, always for that tool, or for every declared tool), seeing its whole arguments and their size; arguments over 64 KB are refused (`bad_request`) without a dialog. One confirmation of an artifact is open at a time. "Don't allow" has the focus, and a refusal rejects `not_granted`; for 30 seconds after "Don't allow" that tool is refused again without asking. An artifact runs 4 connector calls at once, 16 more wait, and 3600 run an hour; past them a call rejects `rate_limited`. The panel is then called **AI models and connectors**: it lists the connectors the page may use, with call counts (never arguments or results), and **Stop allowing**. `permissions.state('mcp:<server>')` tells without asking. On a site connectors are not served: every call rejects `server_not_connected`. With `network` declared, `await network.origins()` lists the external origins granted by the host to the type. The built-in page type has an empty list. Database snapshots are immutable, and unchanged documents keep their identity across listener updates. `embed` needs no declaration: `embed.render(element, {slug: 'art_…#part'})` shows another artifact of the same computer or site, or one part of it, live in a `div` or `section` of the page (12 at most; `editable: false` makes it view-only, the embedded page's writes refused; `input` passes JSON to a page made to be embedded, which reads `embed.input()` and answers with `embed.emit()`); the element's own children show where it does not run. What each one does is in `artifact-types/page/reference/capabilities.md`, with TypeScript declarations beside it.
 
+### On your local network
+
+A page is shared on your network like the other types: **Share** → **This network**, or
+`Artifact {action: "share", url, lan: true, role: "viewer"}` when you allow the agent to share
+([Share](../sharing.md)). The links, the three roles, the guest's name and removing a guest work the same way.
+
+- **Its address**: guests open `http://<this computer's address>:<port>/…`, and the page itself loads from a second port
+  of the same address, so that its scripts stay apart from the controls around it. A firewall that lists ports must let
+  both through. The second port opens while the page is shared and closes when you stop.
+- **Roles**: a viewer reads, a commenter also comments, an editor also writes the database, uploads files and changes
+  the page's own files (frame level `admin`), as on a site. `db` rules apply. The page learns a guest's name only when
+  it declares `user` with the `profile` scope.
+- **What stays yours**: your models, connectors and media sources, the other artifacts a page embeds, and your agent's
+  session are never used for a guest, an editor included. There `use("media")` and `use("embed")` are `null`, `sample`
+  rejects `tools_unavailable` and `mcp` rejects `server_not_connected`.
+- **Plain http**: browsers keep some things for https and for this computer. At a network address a page has no camera,
+  microphone or location, no clipboard access, no service worker and no `crypto.subtle`. `crypto.randomUUID()` works.
+- **When a guest changes the page**: what you had allowed it (models, connectors, media, devices) was for the page you
+  knew, so it is taken back before the change is saved, and the page asks you again when it next needs one. From then on
+  a permission for all pages does not cover this one, only one for the page itself. What you refused stays refused.
+
+An artifact of a type you made or installed that runs as a page cannot be shared on the network yet. It can go to a site
+that has the type.
+
 ### On a site
 
 A page goes to a site (`open-artifacts publish <id>`, publishing by itself, or `Artifact share {cloud}` where the

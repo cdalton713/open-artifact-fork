@@ -274,12 +274,13 @@ export function typeLocation(type: Pick<TypeInfo, 'entry'> | null | undefined): 
 /** True when the type lives on another computer ({@link typeLocation}). */
 export const isRemoteType = (type: Pick<TypeInfo, 'entry'> | null | undefined): boolean => typeLocation(type).remote;
 
-/** Resolves a manifest's `entry`: static, url or server. */
+/** Resolves a manifest's `entry`: static, url or server. `builtin`: the type is one of Open Artifacts' own. */
 export function entryOf(
   manifest: ArtifactTypeManifest,
   dir: string,
   hasIndex: boolean,
   problems: string[],
+  builtin = false,
 ): { entry: ResolvedEntry | null; runtime: TypeRuntime } {
   const raw = manifest.entry;
   if (typeof raw === 'string') {
@@ -326,7 +327,8 @@ export function entryOf(
       problems.push(`${page ? 'A page type' : 'An original artifact type'}: frame-host is not there (build it with node scripts/build.mjs --only frame).`);
       return { entry: null, runtime: 'frame' };
     }
-    return { entry: { kind: 'server', start: { command: 'node', args: [bin], env: {} }, url: null, open: true, share: false, actions: true }, runtime: 'frame' };
+    // Shared on the local network: the built-in `page` type's artifacts. A custom type's page, not yet.
+    return { entry: { kind: 'server', start: { command: 'node', args: [bin], env: {} }, url: null, open: true, share: page && builtin, actions: true }, runtime: 'frame' };
   }
   if (hasIndex) return { entry: { kind: 'static', file: 'index.html' }, runtime: 'static' };
   problems.push('No entry: add "entry" to artifact-type.json or an index.html.');
@@ -413,7 +415,7 @@ export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
     ? { entry: null, runtime: 'template' as const }
     : !where.trusted && untrustedEntryRefused(m, where.scope, problems)
       ? { entry: null, runtime: 'static' as const }
-      : entryOf(m, dir, hasIndex, problems);
+      : entryOf(m, dir, hasIndex, problems, where.scope === 'builtin');
   const iconFile = m.icon?.file;
   const icon =
     typeof iconFile === 'string' && !iconFile.includes('..') && existsSync(join(dir, iconFile)) ? iconFile : existsSync(join(dir, 'icon.svg')) ? 'icon.svg' : null;

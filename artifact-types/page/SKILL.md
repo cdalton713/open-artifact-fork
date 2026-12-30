@@ -297,8 +297,9 @@ must work without it. The board takes a change only right after the person click
 - When you change a page, whatever people saved with the old one has to open in the new one, attached to the same
   things: keep the `db` collections, document shapes, `localStorage` keys and ids, or convert the old ones. A page stays open for hours: stamp a time
   when the thing is saved (unless the person edited the time), never keep the time the page loaded.
-- Pages on this computer are private to the person until they share them. A page can go to a site (Node or Cloudflare) the person
-  publishes it to (`open-artifacts publish`, the Share panel): there each viewer gets the level their role gives, and
-  `db` rules decide who writes what. A site that does not run pages refuses it with `unsupported`: say so.
+- Pages are private to the person until they share them: on their network (guests have no models, connectors or
+  devices: end of `reference/capabilities.md`) or on a site (`open-artifacts publish`, the Share panel). Viewers get
+  the level of their role; `db` rules decide who writes what. A site that does not run pages refuses it with
+  `unsupported`: say so.
 - Never make a page that impersonates a real person or organization, or one that collects passwords or payment
   details. A copy of someone else's page stays marked as a copy, with its source named.

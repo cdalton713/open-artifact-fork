@@ -97,6 +97,26 @@ describe('the inner shell and devices', () => {
     assert.doesNotMatch(allowOf(shell), /camera/);
   });
 
+  it('a change of the files that took the devices back loads without them, even on a page that updates in place', async () => {
+    const states: Record<string, string> = { camera: 'granted', microphone: 'prompt', screenshare: 'granted' };
+    const outer = keeper(states);
+    const shell = await open({ onOuter: outer.onOuter });
+    assert.match(allowOf(shell), /camera \*/);
+    // Nothing taken back: the page loads again with what it had.
+    const files = (ver: string): void => shell.streams[0].onmessage({ data: JSON.stringify({ t: 'files', ver, paths: ['index.html'] }) });
+    files('v2');
+    await tick();
+    assert.equal(shell.frames().length, 2);
+    assert.match(allowOf(shell), /camera \*/);
+    // A guest of the network changed it: the daemon took the camera back before the write.
+    states.camera = 'prompt';
+    files('v3');
+    await tick();
+    assert.equal(shell.frames().length, 3);
+    assert.doesNotMatch(allowOf(shell), /camera/);
+    assert.match(String(shell.frames().at(-1).src), /\/v3\//);
+  });
+
   it('opens the panel for the page, and says when it did not open', async () => {
     let opens = true;
     const shell = await open({

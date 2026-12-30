@@ -75,6 +75,8 @@ export interface Shell {
   page(data: Record<string, unknown>): void;
   /** The outer Shell says something. */
   outer(data: Record<string, unknown>): void;
+  /** How many times the shell loaded itself again. */
+  reloads(): number;
   /** The page frame's box in the shell's viewport, as `getBoundingClientRect` gives it (left, top, width, height). */
   frameBox: { left: number; top: number; width: number; height: number };
   /** The page frame loads a document (its `load` event). */
@@ -143,7 +145,8 @@ export async function innerShell(routes: Record<string, Route>, opts: InnerShell
   const query = new URLSearchParams(opts.query);
   if (opts.outer) query.set('open_artifacts_shell', outerOrigin);
   const search = query.toString();
-  const location = new URL(`${HERE}/f/art_x/${search ? `?${search}` : ''}`);
+  let reloads = 0;
+  const location = Object.assign(new URL(`${HERE}/f/art_x/${search ? `?${search}` : ''}`), { reload: () => void reloads++ });
   const document = stub('document');
   Object.assign(document, {
     readyState: 'complete',
@@ -278,6 +281,7 @@ export async function innerShell(routes: Record<string, Route>, opts: InnerShell
     anchors: () => made.filter((el) => el.tagName === 'A'),
     page: (data) => emit(data, pageWin, CONTENT),
     outer: (data) => emit(data, outerWin, outerOrigin),
+    reloads: () => reloads,
     frameBox,
     loadFrame: () => frame.fire('load'),
     focusFrame: (focused) => Object.assign(document, { activeElement: focused ? frame : null, hasFocus: () => focused }),

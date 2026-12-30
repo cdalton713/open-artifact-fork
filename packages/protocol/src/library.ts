@@ -73,6 +73,12 @@ export interface ArtifactRecord {
    * of this computer. Not lifted while it is such a copy. Absent: not restricted.
    */
   restricted?: { by: 'template' | 'person'; network: string[]; capabilities: string[] } | null;
+  /**
+   * When someone the page is shared with on the local network, as an editor, last changed its files (ISO 8601). What the
+   * person had allowed the page was taken back then (`GrantStore.guestEdited`), and only a permission for this artifact
+   * covers it since, not one for every page. Absent: no guest changed it.
+   */
+  guestEditedAt?: string;
   /** The session that owns it: comments wake this session. */
   owner: SessionRef | null;
   /**

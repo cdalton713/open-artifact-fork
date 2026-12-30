@@ -834,8 +834,9 @@ export type SampleGrantLookup =
 /**
  * The permission that governs an artifact's `sample` calls: its own entry first (a denial wins over everything), then
  * its type's, then `all`. An artifact grant recorded without images does not cover a page that declares them now.
+ * `ownOnly`: the wider tiers do not cover this artifact (a guest changed its page, `ArtifactRecord.guestEditedAt`).
  */
-export function lookupSampleGrant(file: GrantsFile | null | undefined, artifactId: string, typeId: string, imagesDeclared = false): SampleGrantLookup {
+export function lookupSampleGrant(file: GrantsFile | null | undefined, artifactId: string, typeId: string, imagesDeclared = false, ownOnly = false): SampleGrantLookup {
   const own = file?.artifacts?.[artifactId]?.sample;
   let reask: 'images' | undefined;
   if (own && 'denied' in own && own.denied === true) return { state: 'denied', at: own.at };
@@ -843,6 +844,7 @@ export function lookupSampleGrant(file: GrantsFile | null | undefined, artifactI
     if (!imagesDeclared || own.images === true) return { state: 'granted', scope: 'artifact', grant: own };
     reask = 'images';
   }
+  if (ownOnly) return reask ? { state: 'none', reask } : { state: 'none' };
   const type = file?.types?.[typeId]?.sample;
   if (type && typeof type.provider === 'string') return { state: 'granted', scope: 'type', grant: type };
   const all = file?.all?.sample;

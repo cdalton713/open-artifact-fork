@@ -46,8 +46,8 @@ export class GrantStore {
   }
 
   /** The permission that governs an artifact's `sample` calls. */
-  lookup(artifactId: string, typeId: string, imagesDeclared: boolean): SampleGrantLookup {
-    return lookupSampleGrant(this.read(), artifactId, typeId, imagesDeclared);
+  lookup(artifactId: string, typeId: string, imagesDeclared: boolean, ownOnly = false): SampleGrantLookup {
+    return lookupSampleGrant(this.read(), artifactId, typeId, imagesDeclared, ownOnly);
   }
 
   /** Records "allowed, with this source" in a tier. An artifact grant says whether the page declared images then. */
@@ -132,6 +132,34 @@ export class GrantStore {
   mediaSource(artifactId: string, kind: MediaKind): string | undefined {
     const chosen = this.read().artifacts?.[artifactId]?.media?.sources?.[kind];
     return typeof chosen === 'string' && chosen ? chosen : undefined;
+  }
+
+  /**
+   * A guest of the local network changed the artifact's page: what the person allowed it (models, connectors, media,
+   * devices) was for the page they knew, and is asked again. What they refused stays refused, and the media sources they
+   * chose stay chosen. Answers whether anything was taken back.
+   */
+  guestEdited(artifactId: string): boolean {
+    const file = this.read();
+    const was = file.artifacts?.[artifactId];
+    if (!was) return false;
+    const kept: ArtifactGrants = {};
+    if (was.sample && 'denied' in was.sample) kept.sample = was.sample;
+    if (isRecord(was.media)) {
+      const { allow: _taken, ...media } = was.media;
+      if (Object.keys(media).length) kept.media = media;
+    }
+    if (isRecord(was.devices)) {
+      const refused = Object.fromEntries(Object.entries(was.devices).filter(([, state]) => state === 'denied'));
+      if (Object.keys(refused).length) kept.devices = refused;
+    }
+    if (JSON.stringify(kept) === JSON.stringify(was)) return false;
+    const artifacts = { ...file.artifacts };
+    if (Object.keys(kept).length) artifacts[artifactId] = kept;
+    else delete artifacts[artifactId];
+    file.artifacts = artifacts;
+    this.#write(file);
+    return true;
   }
 
   /** Drops a deleted artifact's entry (its connector permissions too). Answers whether there was one. */

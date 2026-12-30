@@ -56,6 +56,11 @@ export interface SampleArtifact {
   title: string;
   /** For a page of a third-party type: the dialog's line saying so. */
   typeNotice?: string;
+  /**
+   * Only a permission for this artifact covers it, not one for its type or for every page: a guest of the local network
+   * changed its page.
+   */
+  ownOnly?: boolean;
   /** The page declares `sample: {images: true}` (as its record says; the Type API request says it for a call). */
   imagesDeclared?: boolean;
   /** The app whose session owns the artifact (its Harness source is offered first). */
@@ -129,6 +134,7 @@ export class ModelService {
       keyChoices: () => this.#keyChoices(),
       sourceOf: (ref, context) => this.sourceOf(ref, context),
       harnessChoices: (context) => options.harnesses?.choices({ owner: context?.owner?.harness ?? null, openers: context?.openers ?? [] }) ?? [],
+      scopesFor: (context) => ((context as DaemonCallContext).ownOnly ? ['artifact'] : ['artifact', 'type', 'all']),
       used: (id) => this.usage.used(id),
       emit: options.emit,
       shellShowing: options.shellShowing,
@@ -308,6 +314,7 @@ export class ModelService {
       imagesDeclared: artifact.imagesDeclared === true,
       view,
       title: artifact.title,
+      ...(artifact.ownOnly ? { ownOnly: true } : {}),
       ...(artifact.typeNotice ? { typeNotice: artifact.typeNotice } : {}),
       ...(artifact.owner ? { owner: artifact.owner } : {}),
       ...(artifact.openers?.length ? { openers: artifact.openers } : {}),
@@ -378,6 +385,7 @@ export class ModelService {
       // Only what the artifact record declares: a request never adds images to it.
       imagesDeclared: images && artifact.imagesDeclared === true,
       title: artifact.title,
+      ...(artifact.ownOnly ? { ownOnly: true } : {}),
       ...(artifact.owner ? { owner: artifact.owner } : {}),
       ...(artifact.openers?.length ? { openers: artifact.openers } : {}),
     };
@@ -505,7 +513,7 @@ export class ModelService {
     const pending = this.consent.pending().filter((ask) => !artifact || ask.artifactId === artifact.id);
     if (!artifact) return { grants, pending };
     const imagesDeclared = artifact.imagesDeclared === true;
-    return { grants, effective: { artifactId: artifact.id, ...this.grants.lookup(artifact.id, artifact.typeId, imagesDeclared) }, imagesDeclared, pending };
+    return { grants, effective: { artifactId: artifact.id, ...this.grants.lookup(artifact.id, artifact.typeId, imagesDeclared, artifact.ownOnly) }, imagesDeclared, pending };
   }
 
   /** `usage.summary`, every artifact's or one's. */
@@ -517,6 +525,15 @@ export class ModelService {
   /** Writes the usage still counting (the refusals of this minute) and stops its timer. */
   close(): void {
     this.usage.close();
+  }
+
+  /**
+   * A guest of the local network is changing the artifact's page: what the person allowed it is taken back
+   * ({@link GrantStore.guestEdited}), and a question open now, which is about the page as it was, is closed.
+   */
+  guestEdited(artifactId: string, why: string): boolean {
+    this.consent.dropAsk(artifactId, why);
+    return this.grants.guestEdited(artifactId);
   }
 
   forget(artifactId: string): boolean {

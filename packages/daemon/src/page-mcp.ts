@@ -912,13 +912,18 @@ export class PageMcpService {
     return out.sort((a, b) => b.last.localeCompare(a.last));
   }
 
-  /** A deleted artifact: its questions are dropped and its counts removed (its permissions go with `grants.forget`). */
-  forget(artifactId: string): void {
+  /** Closes an artifact's open questions (it was deleted, or changed under them): their calls are refused, saying `why`. */
+  dropAsks(artifactId: string, why: string): void {
     for (const [id, ask] of [...this.#asks]) {
       if (ask.event.artifactId !== artifactId) continue;
       this.#close(id, false);
-      for (const waiter of ask.waiters) waiter.reject(fail('not_granted', 'The artifact was deleted.'));
+      for (const waiter of ask.waiters) waiter.reject(fail('not_granted', why));
     }
+  }
+
+  /** A deleted artifact: its questions are dropped and its counts removed (its permissions go with `grants.forget`). */
+  forget(artifactId: string): void {
+    this.dropAsks(artifactId, 'The artifact was deleted.');
     for (const key of [...this.#declined]) if (key.startsWith(`${artifactId}\n`)) this.#declined.delete(key);
     for (const key of [...this.#confirmCooldown.keys()]) if (key.startsWith(`${artifactId}\n`)) this.#confirmCooldown.delete(key);
     this.#hour.delete(artifactId);

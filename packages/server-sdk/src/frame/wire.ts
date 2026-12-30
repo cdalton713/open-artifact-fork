@@ -93,6 +93,11 @@ export interface FrameSession {
    * its event stream does not open again, and the page loads again only from the site's address of the artifact.
    */
   ended?: true;
+  /**
+   * Someone the page is shared with on the local network: no Shell is around the inner shell to say that they lost their
+   * access or that their role changed, so it loads itself again.
+   */
+  guest?: true;
 }
 
 export interface LocalUser {

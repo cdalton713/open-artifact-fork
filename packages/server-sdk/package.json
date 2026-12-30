@@ -12,6 +12,8 @@
     "./serve": "./src/serve.ts",
     "./daemon": "./src/daemon.ts",
     "./lan": "./src/lan.ts",
+    "./sharing": "./src/sharing.ts",
+    "./http": "./src/http.ts",
     "./ws": "./src/ws.ts",
     "./child": "./src/child.ts",
     "./frame": "./src/frame/index.ts",

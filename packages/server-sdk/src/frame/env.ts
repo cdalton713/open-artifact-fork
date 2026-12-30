@@ -10,7 +10,7 @@
  * and core.ts, never local.ts.
  */
 
-import type { MediaOffers, MediaProvenanceResponse, RequestState, SampleLimits, TypeApiMediaRequest, TypeApiSampleLimitsQuery, TypeApiSampleRequest, TypeApiSampleToolRequest } from '@openartifactsai/protocol';
+import type { MediaOffers, MediaProvenanceResponse, RequestState, SampleLimits, ShareRole, TypeApiMediaRequest, TypeApiSampleLimitsQuery, TypeApiSampleRequest, TypeApiSampleToolRequest } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
 import type { AgentHook } from '../serve.ts';
 import type { TypeApi } from '../daemon.ts';
@@ -53,6 +53,12 @@ export interface FrameViewer {
   snapshot?: boolean;
   /** The page's address ended ({@link FrameSession.ended}): only what the open page still asks is answered. */
   ended?: boolean;
+  /**
+   * The role of someone on the local network this computer's owner shares the page with (sharing.ts). Such a guest never
+   * uses what is the owner's (their models, connectors and media, their other artifacts), is told of other people only
+   * what the declaration's `user` scopes allow, and comes over plain http, where a browser says less of its requests.
+   */
+  network?: ShareRole;
 }
 
 /** Someone who can reach this artifact, as `user.profiles` / `user.search` may answer about them. */
@@ -63,6 +69,8 @@ export interface FramePerson {
   avatarUrl: string | null;
   color?: string;
   level: FrameLevel;
+  /** A guest of the local network ({@link FrameViewer.network}). */
+  guest?: boolean;
 }
 
 /**
@@ -241,12 +249,13 @@ export interface FrameEnv {
   pageName?: string;
   log(line: string): void;
   origins: FrameOrigins;
-  /** The viewer of this request (one of the inner shell's origin). Local: the owner, for every request. */
+  /** The viewer of this request (one of the inner shell's origin). Local: the owner, or a guest of the network. */
   viewer(req: FrameRequest): FrameViewer;
   /**
    * The viewer of a request to the page's origin (`/_f/<ver>/…`, `/_blob/<id>`, `/_runtime/…`, `/`), resolved from
    * the page's own read-only token, never the viewer's page token; the core treats it as read-only whatever it says.
-   * null: refused (403). Local: the owner (the page's address carries no token on this computer).
+   * null: refused (403). Local: the owner (the page's address carries no token on this computer), or a guest of the
+   * network, by the cookie they joined with.
    */
   reader(req: FrameRequest): FrameViewer | null;
   /**
@@ -262,7 +271,8 @@ export interface FrameEnv {
    * The origins of a request that came by another name than {@link origins}' (local: through the daemon's port,
    * `<label>.type.localhost:<port>` and `<id>.frame.localhost:<port>`), or `null` for the fixed ones. Such a request
    * is answered with this pair alone: its inner shell is the only shell the page trusts, its page origin the one
-   * framed, and the CSP and the page's preamble name them. Absent: every request has the fixed origins.
+   * framed, and the CSP and the page's preamble name them. A guest's, too: this computer's address on the network, with
+   * the page at a port of its own. Absent: every request has the fixed origins.
    */
   originsFor?(req: FrameRequest): FrameOrigins | null;
   /**
@@ -279,8 +289,8 @@ export interface FrameEnv {
    */
   withholdIdentity: boolean;
   /**
-   * Whether a request may come in at all. Local: from this computer (loopback). A site: a token it already
-   * verified. The core then checks the inner shell's own origin itself.
+   * Whether a request may come in at all. Local: from this computer (loopback), or from a guest the page is shared with
+   * on the network. A site: a token it already verified. The core then checks the inner shell's own origin itself.
    */
   admit(req: FrameRequest): boolean;
   type: FrameTypeSource;
@@ -356,6 +366,11 @@ export interface FrameEnv {
    * it null.
    */
   embeds?: FrameEmbeds | undefined;
+  /**
+   * Asked before a guest of the local network ({@link FrameViewer.network}) publishes the page's files: what the owner
+   * allowed the page was for the page they knew, and is taken back first. Rejects: nothing is written.
+   */
+  beforeGuestPublish?(viewer: FrameViewer): Promise<void>;
   /** Wakes the owner's session. */
   agentHook: AgentHook;
   /** A site's record of the last wake of each of these comment threads. */

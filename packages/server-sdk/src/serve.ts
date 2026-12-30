@@ -46,6 +46,7 @@ import {
 import { pidOf, whenProcessGone } from './child.ts';
 import { TypeApi, typeServerEnv } from './daemon.ts';
 import { LanNetwork, type SiteNetwork } from './lan.ts';
+import { SHARE_LINK, linkGone } from './sharing.ts';
 import { acceptWebSocket, type WebSocketConnection } from './ws.ts';
 import { sendArchive } from './zip.ts';
 
@@ -521,6 +522,10 @@ export interface TypeServerOptions {
    * The `/__open-artifacts/*` routes stay on the server's own address.
    */
   localNames?: boolean;
+  /** The addresses LAN sharing listens on (default: this computer's, `lanAddresses`). */
+  lanAddresses?: () => string[];
+  /** Whether a request comes from this computer (default: a loopback peer). */
+  isLocal?: (req: IncomingMessage) => boolean;
   /**
    * Answers `GET|HEAD /__open-artifacts/archive?id=`: the open artifact's folder as a zip, in the shape and with the
    * path rules of the type server's (`zip.ts`, `sendArchive`). frame-host turns it on.
@@ -583,7 +588,12 @@ export class TypeServer {
       createServer: () => this.makeServer(),
       stillShared: () => this.anySharing(),
       log: (line) => this.log(line),
+      ...(options.lanAddresses ? { addresses: options.lanAddresses } : {}),
     });
+  }
+
+  private isLocal(req: IncomingMessage): boolean {
+    return this.options.isLocal ? this.options.isLocal(req) : isLoopback(req.socket.remoteAddress);
   }
 
   /** `http://127.0.0.1:<port>`, without a trailing slash. */
@@ -668,12 +678,12 @@ export class TypeServer {
 
   /** A request on the type's own name, `<label>.type.localhost` on any port, from this computer ({@link TypeServerOptions.localNames}). */
   private byTypeName(req: IncomingMessage): boolean {
-    return !!this.options.localNames && isLoopback(req.socket.remoteAddress) && typeHostOf(req.headers.host)?.label === typeHostLabel(this.type);
+    return !!this.options.localNames && this.isLocal(req) && typeHostOf(req.headers.host)?.label === typeHostLabel(this.type);
   }
 
   /** The artifact id of a request on an artifact's own origin, or null. */
   private contentIdOf(req: IncomingMessage): string | null {
-    if (!this.options.contentHosts || !this.port || !isLoopback(req.socket.remoteAddress)) return null;
+    if (!this.options.contentHosts || !this.port || !this.isLocal(req)) return null;
     const at = artifactHostOf(req.headers.host);
     // By name, on whichever port the browser reached the daemon by; else only on this server's own.
     if (!at || (!this.options.localNames && at.port !== String(this.port))) return null;
@@ -758,7 +768,7 @@ export class TypeServer {
       daemon: this.daemon,
       log,
       network: this.lan.network,
-      local: (req) => isLoopback(req.socket.remoteAddress),
+      local: (req) => this.isLocal(req),
       agentHook: { thread: (view) => wake({ threads: [view] }), request: (request) => wake({ requests: [request] }) },
       ...(agentName ? { agentName } : {}),
       ...(agentWakesIdle === false ? { agentWakesIdle } : {}),
@@ -853,7 +863,7 @@ export class TypeServer {
 
   /** The site that answers a path outside every site's address: share links, uploads, common paths, the referrer. */
   private async answering(req: IncomingMessage, pathname: string): Promise<Mounted | null> {
-    const link = /^\/s\/([A-Za-z0-9_-]{16,64})$/.exec(pathname);
+    const link = SHARE_LINK.exec(pathname);
     if (link) return [...this.byPage.values()].find((e) => e.site.share?.sharing?.linkRole?.(link[1]!)) ?? null;
     const blob = /^\/_blob\/([0-9a-f]{32})$/.exec(pathname);
     if (blob) {
@@ -915,6 +925,8 @@ export class TypeServer {
       await entry.site.handle(req, res);
       return;
     }
+    // A share link no site answers now: whoever was given it reads that, not a bare error.
+    if (SHARE_LINK.test(url.pathname)) return linkGone(req, res);
     req.resume();
     notFound(res);
   }
@@ -922,7 +934,7 @@ export class TypeServer {
   /** The daemon's routes: from this computer, with the secret, never from a page. */
   private async openArtifactsRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const granted =
-      isLoopback(req.socket.remoteAddress) &&
+      this.isLocal(req) &&
       // At the server's own address: never by a page's name (the daemon passes pages' requests on by name, not these).
       loopbackHostPort(req.headers.host) !== null &&
       (!this.secret || req.headers.authorization === `Bearer ${this.secret}`) &&

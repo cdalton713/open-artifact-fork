@@ -213,12 +213,12 @@ export class MediaConsent {
     return changed;
   }
 
-  /** Drops the open questions of a deleted artifact (their calls are refused). */
-  dropArtifact(artifactId: string): void {
+  /** Drops an artifact's open questions (it was deleted, or changed under them): their calls are refused, saying `why`. */
+  dropArtifact(artifactId: string, why = 'The artifact was deleted.'): void {
     for (const [id, ask] of [...this.#asks]) {
       if (ask.event.artifactId !== artifactId) continue;
       this.#close(id, false);
-      for (const waiter of ask.waiters) waiter.reject(new MediaFailure('not_granted', 'The artifact was deleted.'));
+      for (const waiter of ask.waiters) waiter.reject(new MediaFailure('not_granted', why));
     }
   }
 

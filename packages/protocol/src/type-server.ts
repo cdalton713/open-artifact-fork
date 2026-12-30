@@ -568,6 +568,11 @@ export interface TypeApiTouch {
   paths: string[];
   /** New title, when the write changed it. */
   title?: string;
+  /**
+   * Asked before the write, not after it: a guest of the local network is about to change the page's files. The daemon
+   * takes back what the person allowed the page (it was for the page they knew) and answers; nothing else is recorded.
+   */
+  guestPublish?: true;
 }
 
 /**

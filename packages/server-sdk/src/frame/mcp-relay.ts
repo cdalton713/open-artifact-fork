@@ -145,7 +145,7 @@ export interface FrameMcpContext {
   /** The declared capabilities now. */
   capabilities(): Record<string, unknown>;
   /** The page's stub code for `mcp`, when it has one. */
-  stub(): string | undefined;
+  stub(viewer: FrameViewer): string | undefined;
   granted(viewer: FrameViewer): boolean;
   /** A snapshot's or the read-only token's view: granted, but not to be used. */
   disabled(viewer: FrameViewer): boolean;
@@ -173,7 +173,8 @@ export class FrameMcp {
   }
 
   #unusable(viewer: FrameViewer, forState = false): PageMcpError | null {
-    const stub = this.#c.stub();
+    const stub = this.#c.stub(viewer);
+    if (stub && viewer.network) return mcpError(stub as PageMcpErrorCode, "mcp is the page owner's: people it is shared with do not use it.");
     if (stub) return mcpError(stub as PageMcpErrorCode, 'mcp is not available on this computer: no connectors are declared with their tools, or nothing here can run them.');
     if (!this.#c.granted(viewer)) return mcpError('not_granted', 'mcp: the version this view runs does not declare it.');
     if (!this.#c.service()) return mcpError(MCP_UNSERVED, 'mcp is not available on this computer.');

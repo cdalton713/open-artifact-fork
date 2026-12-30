@@ -6,9 +6,10 @@
  */
 
 import { lookup } from 'node:dns/promises';
-import type { Server } from 'node:http';
+import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { hostname, networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
+import type { Duplex } from 'node:stream';
 import { SHARING_FILE, WorkspaceDirectory, readSharingState } from '@openartifactsai/protocol/workspace-files';
 
 /** The file in an artifact folder that records its sharing state. */
@@ -116,10 +117,35 @@ export function sharedOnLan(root: string): boolean {
   }
 }
 
+/**
+ * A port of one site's own, on the addresses the server listens on ({@link SiteNetwork.openPort}). What it answers is
+ * at another origin than the server's pages: a local network has one address and no names to tell two apart by.
+ */
+export interface OwnPort {
+  /** The port, the same on every address; 0 while no address is listened on. */
+  readonly port: number;
+  /** Stops listening. */
+  close(): void;
+}
+
+/** Options of {@link SiteNetwork.openPort}. */
+export interface OwnPortOptions {
+  /** Answers one request, whose Host is an address listened on (or a name of it) at this port. WebSockets are refused. */
+  handle(req: IncomingMessage, res: ServerResponse): unknown;
+  /** The port it had before, tried first: a page's `localStorage` belongs to its port. */
+  port?: number;
+}
+
 /** What a site sees of the LAN listeners (`SiteContext.network`). */
 export interface SiteNetwork {
   /** The port every listener uses: the server's own. */
   readonly port: number;
+  /** Addresses there are to listen on, listened on or not. */
+  candidates(): string[];
+  /** Opens another port, the site's own, on the addresses listened on, and on those listened on later. */
+  openPort(options: OwnPortOptions): Promise<OwnPort>;
+  /** Whether a Host header names an address listened on (or a name of it) at the server's port. */
+  hostAllowed(host: string): boolean;
   /** Addresses listened on now. */
   addresses(): string[];
   /** Starts listening on the LAN addresses (once for all sites); resolves with them. */
@@ -144,6 +170,18 @@ export interface LanNetworkOptions {
   addresses?: () => string[];
 }
 
+/** How many ports are tried for one that is free on every address. */
+const PORT_TRIES = 8;
+
+/** One {@link OwnPort} as the network keeps it. */
+interface Own {
+  port: number;
+  /** Address → its HTTP server. */
+  servers: Map<string, Server>;
+  handle: OwnPortOptions['handle'];
+  closed: boolean;
+}
+
 /** The LAN listeners of one type server. */
 export class LanNetwork {
   /** The contract handed to sites. */
@@ -154,6 +192,8 @@ export class LanNetwork {
   private readonly servers = new Map<string, Server>();
   /** Names a remote owner link came by that resolve to an address listened on. */
   private readonly names = new Set<string>();
+  /** The sites' own ports. */
+  private readonly owns = new Set<Own>();
   private opening: Promise<string[]> | null = null;
 
   /** Creates the (closed) listeners. */
@@ -164,8 +204,11 @@ export class LanNetwork {
       get port() {
         return self.options.port();
       },
+      candidates: () => (self.options.addresses ?? lanAddresses)(),
       addresses: () => [...self.servers.keys()],
       open: () => self.open(),
+      openPort: (options: OwnPortOptions) => self.openPort(options),
+      hostAllowed: (host: string) => self.hostAllowed(host),
       release: () => self.release(),
       allowName: (name: string) => self.allowName(name),
     });
@@ -199,7 +242,96 @@ export class LanNetwork {
         this.options.log(`sharing: not listening at ${address}:${this.options.port()}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    // A site's own port is on every address its page is.
+    for (const own of this.owns) await this.extend(own).catch((error: unknown) => this.options.log(`sharing: ${error instanceof Error ? error.message : String(error)}`));
     return [...this.servers.keys()];
+  }
+
+  /** {@link SiteNetwork.openPort}. */
+  private async openPort(options: OwnPortOptions): Promise<OwnPort> {
+    const own: Own = { port: options.port ?? 0, servers: new Map(), handle: options.handle, closed: false };
+    await this.extend(own);
+    this.owns.add(own);
+    return {
+      get port() {
+        return own.servers.size ? own.port : 0;
+      },
+      close: () => {
+        own.closed = true;
+        this.owns.delete(own);
+        this.closeOwn(own);
+      },
+    };
+  }
+
+  /**
+   * Listens with `own` at the addresses listened on that it is not on yet, all at one port: the one it has, else any that
+   * is free on all of them. Throws when there is none.
+   */
+  private async extend(own: Own): Promise<void> {
+    const missing = [...this.servers.keys()].filter((address) => !own.servers.has(address));
+    if (!missing.length || own.closed) return;
+    let failure: unknown;
+    for (let attempt = 0; attempt < PORT_TRIES; attempt += 1) {
+      const opened = new Map<string, Server>();
+      let port = own.port;
+      try {
+        for (const address of missing) {
+          const server = this.ownServer(own);
+          try {
+            await listen(server, port, address);
+          } catch (error) {
+            server.close();
+            // The address went away (the network changed): nobody comes by it.
+            if ((error as NodeJS.ErrnoException).code === 'EADDRNOTAVAIL') continue;
+            throw error;
+          }
+          port = (server.address() as AddressInfo).port;
+          opened.set(address, server);
+        }
+      } catch (error) {
+        failure = error;
+        for (const server of opened.values()) server.close();
+        // Taken at one of the addresses: another port. One already in use by pages keeps its number.
+        if (own.servers.size) break;
+        own.port = 0;
+        continue;
+      }
+      own.port = port;
+      for (const [address, server] of opened) own.servers.set(address, server);
+      if (own.closed) this.closeOwn(own);
+      return;
+    }
+    throw new Error(`no port could be opened at ${missing.join(', ')}: ${failure instanceof Error ? failure.message : String(failure)}`);
+  }
+
+  private ownServer(own: Own): Server {
+    const server = createHttpServer((req, res) => {
+      const refuse = (status: number, text: string): void => {
+        req.resume();
+        if (res.headersSent) return void res.destroy();
+        res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }).end(text);
+      };
+      if (!this.hostNamed(String(req.headers.host ?? ''), own.port)) return refuse(421, 'Misdirected request');
+      void (async () => own.handle(req, res))().catch((error: unknown) => {
+        const status = (error as { status?: unknown } | null)?.status;
+        if (typeof status !== 'number') this.options.log(`sharing: ${error instanceof Error ? error.message : String(error)}`);
+        refuse(typeof status === 'number' ? status : 500, typeof status === 'number' ? String((error as Error).message) : 'Internal error');
+      });
+    });
+    server.on('upgrade', (_req: IncomingMessage, socket: Duplex) => {
+      socket.on('error', () => {});
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+    });
+    return server;
+  }
+
+  private closeOwn(own: Own): void {
+    for (const server of own.servers.values()) {
+      server.close();
+      server.closeAllConnections();
+    }
+    own.servers.clear();
   }
 
   /** A site stopped sharing: the listeners stay while another one still shares. */
@@ -215,6 +347,8 @@ export class LanNetwork {
     }
     if (this.servers.size) this.options.log('sharing: stopped listening on the network');
     this.servers.clear();
+    // Still the sites' to close: should the network open again first, they come back at the port they had.
+    for (const own of this.owns) this.closeOwn(own);
     this.names.clear();
   }
 
@@ -231,10 +365,14 @@ export class LanNetwork {
 
   /** While listening: whether a Host header names an address listened on, this machine, or a name {@link allowName} took. */
   hostAllowed(host: string): boolean {
+    return this.hostNamed(host, this.options.port());
+  }
+
+  private hostNamed(host: string, port: number): boolean {
     if (!this.servers.size) return false;
-    const suffix = `:${this.options.port()}`;
+    const suffix = `:${port}`;
     if (!host.endsWith(suffix)) return false;
-    const name = host.slice(0, -suffix.length).toLowerCase();
+    const name = host.slice(0, -suffix.length).replace(/^\[(.*)\]$/, '$1').toLowerCase();
     return this.servers.has(name) || isMachineName(name) || this.names.has(name);
   }
 }

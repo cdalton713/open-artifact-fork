@@ -223,9 +223,9 @@ describe('the Share panel and a site with both ways of sharing', { skip: skip() 
         ['official', 'false'],
         ['team', 'false'],
       ]);
-      // A page cannot be shared on the network: one row that says why, no Share.
-      assert.equal(await text(page, inCard('local', '[data-share-summary]')), 'Can’t be shared on the network yet: Page stays on this computer');
-      assert.equal(await page.evaluate(`!!${q('[data-share-begin="local"]')}`), false);
+      // This network: open here only until it is shared.
+      assert.equal(await text(page, inCard('local', '[data-share-summary]')), 'Only this computer');
+      assert.ok(await page.evaluate(`!!${q('[data-share-begin="local"]')}`), 'a Share button on the row');
       // The third: its name, its state, Share; nothing else until it is opened.
       assert.match(await text(page, inCard('team')), /Team Share/);
       assert.ok(await page.evaluate(`!!${q(inCard('team', '[data-share-begin="team"]'))}`), 'a Share button on the row');

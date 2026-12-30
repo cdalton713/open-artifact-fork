@@ -295,14 +295,18 @@ export class ConsentHost implements GatewayHost {
     this.#cooldownUntil.delete(artifactId);
   }
 
-  /** Drops what an artifact's views were told (it was deleted). */
-  forget(artifactId: string): void {
+  /** Closes the artifact's open question, if it has one: its calls are refused, saying `why`. */
+  dropAsk(artifactId: string, why: string): void {
     const askId = this.#askOf.get(artifactId);
     const ask = askId ? this.#asks.get(askId) : undefined;
-    if (askId && ask) {
-      this.#close(askId, false);
-      for (const waiter of ask.waiters) waiter.reject(new SampleFailure('not_granted', 'The artifact was deleted.'));
-    }
+    if (!askId || !ask) return;
+    this.#close(askId, false);
+    for (const waiter of ask.waiters) waiter.reject(new SampleFailure('not_granted', why));
+  }
+
+  /** Drops what an artifact's views were told (it was deleted). */
+  forget(artifactId: string): void {
+    this.dropAsk(artifactId, 'The artifact was deleted.');
     this.reset(artifactId);
     this.#firstNoted.delete(artifactId);
   }

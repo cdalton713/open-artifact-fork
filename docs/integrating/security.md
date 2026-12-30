@@ -24,6 +24,26 @@ person; it defends against **web pages** and **other people's words**.
 | an agent changing what the person should decide | [agent permissions](../settings.md#agent-permissions), person-only controls and session permissions |
 | a page artifact on a site reaching more than its files | its page runs on a page host of the viewer's own (`<id>--<opaque>`), which serves that page's files only; every write and capability call goes through the inner shell's API, which takes a page token and refuses the page host ([below](#page-artifacts-on-a-site)) |
 
+### Page artifacts on the local network
+
+A page shared on the network runs apart from the shell around it, at a port of its own on the same address. Browsers
+keep two ports apart, except for cookies, so frame-host checks more than the cookie:
+
+- A guest is known by an `HttpOnly`, `SameSite=Lax` cookie. A write, the event stream and every capability call must
+  also come from the inner shell's own origin, port included. A page cannot make them itself, nor can another artifact
+  served at another port.
+- The guest's level is read for each request. Removing a guest or turning off their link closes the views they have
+  open; stopping closes both ports, so an open view reads and changes nothing more. The daemon's own API stays on this
+  computer.
+- Models, connectors, media sources, embeds and the agent's session are the owner's: refused to every guest.
+- A page runs with the owner's permissions when the owner opens it. Before a guest's change to its files is written,
+  frame-host has the daemon take back what the owner had allowed that page. If the daemon does not answer, nothing is
+  written. The record keeps that a guest changed it: a permission for the whole type or for everything no longer covers
+  it, and what an agent reads from it carries `third_party_notice`. Words a guest puts in the page's database, uploads
+  or comments take nothing back: a page has to show them as text, never as HTML.
+- The address is plain http, so anyone who can watch the network can read what is sent. Share on a network you trust, or
+  use a [site](../hosting.md) with https.
+
 ### Page artifacts on a site
 
 A page host's name is not a secret the way a password is: it shows in DNS lookups, in the TLS handshake (SNI), in

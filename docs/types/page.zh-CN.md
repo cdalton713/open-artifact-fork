@@ -103,6 +103,26 @@ Page 没有独立的类型 CLI：页面需要守护进程来提供。
 
 本机提供的能力：`db`、`artifact`、`assets`、`downloads`、`comments`、`user`、`room`、`permissions`、`network`、`sample`、`mcp`。声明 `sample` 后，`await sample(prompt)` 请用户的某个模型来源写一段内容；用户要先在第一次调用弹出的对话框里允许这个页面，在此之前调用会以 `not_granted` 拒绝。`{"sample": {"images": true}}` 还允许调用带上图片，页面这一侧会先把图片缩小再发出。`permissions.state('sample')` 告诉页面能否不经询问直接调用，`permissions.request('sample')` 在调用前先询问，`permissions.manage()` 打开用户的 AI 模型面板；面板里同一分钟、同一错误码的拒绝合成一行，显示 ×N。写的时候仍能读文件的 Agent 应用命令行（Codex、Cursor）一次只能允许给一个页面，也从不默认选它。在站点上，`sample` 用的是看的人自己的 key：在同一个对话框里添加，存在他的浏览器里；设了 `OA_SAMPLE=off` 的站点返回 `tools_unavailable`（见[放到站点上](../hosting.zh-CN.md#调用模型的页面和编辑器)）。按工具逐个声明 `mcp` 后（`{"mcp": {"servers": [{"server": "github", "tools": ["search_issues"]}]}}`，Agent 应用借出的连接器写成 `host:<name>`），`mcp.callTool(server, tool, input)` 调用你配置的连接器里的工具；还有 `listTools`、`describeTool`、`watchTool`（定时轮询，从不询问）和 `invalidate`，只读工具的结果可以在当前视图里缓存。每个连接器在第一次调用时由你允许，只对这个作品有效；对话框会列出页面声明的工具。连接器没有标成只读的工具，每次调用都要你看过完整参数和它的大小后确认（只这一次、总是允许这个工具，或允许所有声明的工具）；参数超过 64 KB 的调用不弹对话框，直接以 `bad_request` 拒绝。一个作品同时只开一个确认框。焦点默认在“不允许”上，拒绝时调用以 `not_granted` 失败；点了“不允许”后的 30 秒内，同一个工具再调用会直接拒绝，不再询问。一个作品同时最多跑 4 个连接器调用，另有 16 个排队，每小时最多 3600 次；超出时以 `rate_limited` 拒绝。这时面板改名为 **AI 模型和连接器**：列出页面可以用的连接器和调用次数（从不记录参数或结果），并提供 **停止允许**。`permissions.state('mcp:<server>')` 不询问就能告诉页面结果。站点上不提供连接器，每次调用都以 `server_not_connected` 失败。声明 `network` 后，`await network.origins()` 返回宿主允许该类型访问的外部源，内置 page 类型返回空数组。数据库快照只读，同一监听器连续收到的快照会复用内容未变的文档对象。`embed` 不用声明：`embed.render(element, {slug: 'art_…#part'})` 在页面的一个 `div` 或 `section` 里实时显示同一台电脑或同一个站点上的另一件作品或它的一部分（最多 12 个；`editable: false` 设为只读，被嵌页面的写入一律拒绝；`input` 把 JSON 传给专门做来被嵌入的页面，它用 `embed.input()` 读取，用 `embed.emit()` 回话）；嵌入跑不起来的地方显示元素自己的子节点。每个能力的用法见 `artifact-types/page/reference/capabilities.md`，旁边附有 TypeScript 声明。
 
+### 在局域网里
+
+页面和其他类型一样可以分享到局域网：**分享** → **这个网络**；你允许 Agent 分享时，也可以用
+`Artifact {action: "share", url, lan: true, role: "viewer"}`（见[分享](../sharing.zh-CN.md)）。链接、三种角色、访客的名字、
+移出访客都一样。
+
+- **地址**：访客打开的是 `http://<这台电脑的地址>:<端口>/…`，页面本身从同一地址的另一个端口加载，这样它的脚本碰不到外面的
+  控件。按端口放行的防火墙要两个都放行。第二个端口在分享期间打开，停止分享就关掉。
+- **角色**：查看者只读；评论者还能评论；编辑者还能写数据库、上传文件、修改页面自己的文件（frame 级别 `admin`），和站点上
+  一样。`db` 规则照常生效。页面声明了带 `profile` 范围的 `user`，才知道访客的名字。
+- **始终只归你用的**：你的模型、连接器和媒体来源，页面里嵌入的其他作品，以及你的 Agent 会话，都不会替访客使用，编辑者也不行。
+  访客那里 `use("media")` 和 `use("embed")` 是 `null`，`sample` 以 `tools_unavailable` 拒绝，`mcp` 以
+  `server_not_connected` 拒绝。
+- **普通 http**：有些能力浏览器只给 https 和本机。用局域网地址打开的页面没有摄像头、麦克风和位置，不能访问剪贴板，没有
+  service worker，也没有 `crypto.subtle`。`crypto.randomUUID()` 可以用。
+- **访客改了页面以后**：你允许过它的（模型、连接器、媒体、设备）是给当时那个页面的，所以在改动保存之前会先收回，页面下次要用时
+  再问你。从那以后，“允许所有页面”不再包括这一个，只有单独给它的许可才算。你拒绝过的仍然是拒绝。
+
+你自己做的或安装的、以页面方式运行的类型，它的作品暂时不能分享到局域网，可以发布到有这个类型的站点。
+
 ### 在站点上
 
 站点运行页面时（它的 Link `hello` 带 `features.pages`），页面可以发布过去：`open-artifacts publish <id>`、自动发布，或者在
