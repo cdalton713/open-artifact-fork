@@ -4,9 +4,9 @@
  * the person when it does not work out.
  *
  * Two kinds, after the picker's pack: `lines` (Icons) is a pictogram of
- * shapes, each filled in a colour of its own, its pale tint, or not at all,
- * printed as an indigo line plate over colour plates set a little off;
- * `pixels` (Emoji) is a 16 × 16 board of fuse beads in the sticker letters.
+ * shapes, each cut from paper of a colour of its own or its pale tint, with
+ * no line round it, or left a bare line; `pixels` (Emoji) is a 16 × 16
+ * board of fuse beads in the sticker letters.
  *
  * The answer, one item a line, after a plan line or two starting with `>`:
  *
@@ -110,8 +110,8 @@ function stickerRequest(word: string): string[] {
   ];
 }
 
-/** The plan the agent makes before it answers. */
-const THINK_FIRST = 'Before answering, work out in your head which parts the words call for, and what outline makes each part unmistakable rather than merely similar.';
+/** The plan the agent makes before it answers: a pictogram is told by the shape of its parts, beads by their outline. */
+const thinkFirst = (told: string): string => `Before answering, work out in your head which parts the words call for, and what ${told} makes each part unmistakable rather than merely similar.`;
 /** No words in the picture, and nothing taken from someone else. */
 const OWN_DRAWING = 'Draw no letters or digits, and nothing that belongs to someone else: no logo, no trademarked character, no icon of another product.';
 
@@ -121,18 +121,18 @@ export function stickerPrompt(word: string, kind: StickerDrawKind): string {
     return [
       ...stickerRequest(word),
       '',
-      'It is printed like the rest of the set, in two plates: a clean dark indigo line with round ends, and flat colour that lands a little down and to the right of the line, the way an offset print sits slightly off register. Simple, geometric and friendly, with rounded corners.',
-      THINK_FIRST,
+      'It is made like the rest of the set, of cut paper: flat shapes of bright colour with no line round any of them, and under the whole picture a darker edge that shows below it, as thick paper has. Simple, geometric and friendly, with rounded corners.',
+      thinkFirst('shape'),
       '',
       `Then answer with the shapes only, back to front, at most ${Math.min(12, LINE_STICKER_LIMITS.strokes)}, two lines a shape:`,
       '> the part it is, in one to three words',
       'a mark, a space, and SVG path data starting with M',
       '',
-      'The mark is the colour of the shape: r red, p rose pink, o amber yellow, g green, b blue, m violet, n brown, y grey; the same letter in capitals for its pale tint; w white; k the dark indigo of the line; - no colour, a bare line. Two or three colours in all are enough. A part that lies on another takes a different colour, so the two do not merge.',
-      'The page draws the indigo line along every path. The box runs from 0 0 to 100 100, y going down, and the colour of a shape is printed about 3 units down and right of its line. Stickers show as small as 32 pixels: prefer a few large shapes, keep lines at least 7 apart, and make a coloured shape at least 10 across (smaller, it is all line: use a bare line or a dot instead, or drop it).',
+      'The mark is the colour the shape is cut from: r red, p rose pink, o amber yellow, g green, b blue, m violet, n brown, y grey; the same letter in capitals for its pale tint; w white; k dark indigo, for eyes and small details; - no colour, a bare line. Three or four colours in all. No shape has an outline, so a part that lies on another or touches it takes a different colour, or the two read as one; white shows only where it lies on a colour.',
+      'A bare line that lies on a shape is drawn in dark indigo: a mouth, a crease, a vein. One on its own is a thick round line in the colour most of the shapes have: a stem, a string, a ray. The box runs from 0 0 to 100 100, y going down, and the darker edge shows about 3 units below the picture. Stickers show as small as 32 pixels: prefer a few large shapes, keep bare lines at least 7 apart, and make a coloured shape at least 10 across (smaller, use a bare line or a dot instead, or drop it).',
       'A later shape covers the ones before it, so write whole overlapping shapes starting at the back, each touching what it is attached to (a hand on its arm, a head on its body). Anything the words say is covered or hidden is not drawn.',
       'The finished drawing is scaled to fit, so use the whole box; one part may reach past 0 or 100 when it needs the room, rather than everything else shrinking.',
-      `Paths use M L C Q A Z with absolute whole numbers, one unbroken line each, and a coloured shape ends with Z; ${LINE_STICKER_LIMITS.chars} characters of paths at most. A circle is two arcs: M cx-r cy A r r 0 1 0 cx+r cy A r r 0 1 0 cx-r cy Z, and with mark k and radius 3 it prints as a solid dot, right for an eye (two of them level with one another will look at the pointer). A subject that looks at the viewer is symmetric about x = 50.`,
+      `Paths use M L C Q A Z with absolute whole numbers, one unbroken line each, and a coloured shape ends with Z; ${LINE_STICKER_LIMITS.chars} characters of paths at most. A circle is two arcs: M cx-r cy A r r 0 1 0 cx+r cy A r r 0 1 0 cx-r cy Z, and with mark k and radius 3 it is a solid dot, right for an eye (two of them level with one another will look at the pointer). A subject that looks at the viewer is symmetric about x = 50.`,
       OWN_DRAWING,
       '',
       'A potted plant, for instance:',
@@ -152,7 +152,7 @@ export function stickerPrompt(word: string, kind: StickerDrawKind): string {
     ...stickerRequest(word),
     '',
     `It is made like the rest of the set, of fuse beads on a ${ASKED_GRID_SIDE} by ${ASKED_GRID_SIDE} pegboard: one round bead a cell, a dark indigo outline one bead thick around flat colour, compact and a little chunky.`,
-    THINK_FIRST,
+    thinkFirst('outline'),
     '',
     'Then answer, with no other words:',
     '> one line naming its parts from top to bottom, each with its colour, in at most 15 words',

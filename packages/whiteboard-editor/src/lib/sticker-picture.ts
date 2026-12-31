@@ -1,15 +1,16 @@
 /**
  * A drawn sticker as marks in a 100 × 100 box, the same for the page (SVG)
- * and for exports (canvas). The look is a two-plate print: one indigo line
- * plate, and colour plates that sit a little down and to the right of it,
- * as the two cards of the Open Artifacts mark do.
+ * and for exports (canvas). The look is cut paper: flat shapes of colour
+ * with no line round them, and under the picture a darker edge that shows
+ * below it, the thickness of the paper.
  *
- * - lines with fills (a pictogram): per shape, in the order written, its
- *   area in paper white (so it hides what is behind), its colour plate
- *   shifted, then its line;
- * - lines without fills (a doodle): the lines, and when it has a hue, a pale
- *   plate under its largest closed loop (or a soft band under its lines when
- *   nothing closes);
+ * - lines with fills (a pictogram): first the darker edges of its shapes,
+ *   then each shape in the order written, in its colour. A bare line that
+ *   lies on a shape is a detail in dark indigo; one on its own is a thick
+ *   line in the drawing's colour, with an edge like a shape;
+ * - lines without fills (a doodle): thick lines in its colour over their
+ *   edge, its largest closed loop filled pale; dark indigo lines when it
+ *   has no colour;
  * - pixels: fuse beads, a round bead a cell with a small hole.
  *
  * A drawing with eyes that can be told (two dark dots side by side, or one
@@ -66,37 +67,45 @@ export interface StickerPicture {
 
 /** Side of the box marks are in. */
 export const PICTURE_BOX = 100;
-/** Share of the box a drawing spans, so the rim and the shifted plates fit. */
+/** Share of the box a drawing spans, so the rim and the paper's edge fit. */
 const DRAWING_SPAN = 0.8;
 const PIXEL_MARGIN = 5;
 
-/** How far a colour plate sits down and to the right of the line plate. */
-export const PLATE_SHIFT = 3.2;
-/** Line widths: a pictogram's, a doodle's, and the band under a doodle that closes nothing. */
+/** How thick the paper is: how far the darker edge shows below a shape. */
+export const PAPER_DEPTH = 3.4;
+/** Line widths: round a pictogram's shapes (in their own colour) and its bare lines, a detail on a shape, and a doodle's. */
 const PICTOGRAM_LINE = 3.6;
-const DOODLE_LINE = 3;
-const DOODLE_BAND = 7;
+const DETAIL_LINE = 3;
+const DOODLE_LINE = 3.4;
+/** A bare line lies on a shape when this share of its points is inside it. */
+const ON_SHAPE_SHARE = 0.6;
 /** A bead's radius and its hole's, in cells: beads overlap a little, as fused ones do. */
 const BEAD_RADIUS = 0.56;
 const BEAD_HOLE = 0.14;
 
-/** Shades of each hue: the colour and its pale tint. */
-export const STICKER_HUE_SHADES: Readonly<Record<StickerHue, { base: string; pale: string }>> = {
-  vermilion: { base: '#F2683C', pale: '#FFCBB5' },
-  red: { base: '#F2555A', pale: '#FFC2C0' },
-  rose: { base: '#EE5C9A', pale: '#FFC4DC' },
-  ochre: { base: '#FFB224', pale: '#FFE3A2' },
-  green: { base: '#2FB37A', pale: '#B4EBCF' },
-  blue: { base: '#3D8BFD', pale: '#BBD9FF' },
-  plum: { base: '#8E6BEA', pale: '#D9CCFB' },
-  brown: { base: '#B97A4B', pale: '#EBCDB2' },
-  grey: { base: '#8B93A7', pale: '#D5DAE5' },
+/** Shades of each hue: the colour, its pale tint, and the darker tone of its paper's edge. */
+export interface HueShades {
+  base: string;
+  pale: string;
+  dark: string;
+}
+export const STICKER_HUE_SHADES: Readonly<Record<StickerHue, HueShades>> = {
+  vermilion: { base: '#F2683C', pale: '#FFCBB5', dark: '#CF4718' },
+  red: { base: '#F2555A', pale: '#FFC2C0', dark: '#CB3039' },
+  rose: { base: '#EE5C9A', pale: '#FFC4DC', dark: '#CC3577' },
+  ochre: { base: '#FFB224', pale: '#FFE3A2', dark: '#E88A00' },
+  green: { base: '#2FB37A', pale: '#B4EBCF', dark: '#118A57' },
+  blue: { base: '#3D8BFD', pale: '#BBD9FF', dark: '#1D5FD8' },
+  plum: { base: '#8E6BEA', pale: '#D9CCFB', dark: '#6843CF' },
+  brown: { base: '#B97A4B', pale: '#EBCDB2', dark: '#93582C' },
+  grey: { base: '#8B93A7', pale: '#D5DAE5', dark: '#687089' },
 };
-/** The line plate, and black wherever a drawing names it. */
+/** Eyes and details, and black wherever a drawing names it. */
 export const STICKER_INK = '#1F2F6B';
 const PAPER = '#FFFFFF';
-/** White as a colour plate, and white beads that would be lost on the rim. */
+/** White paper that would be lost on the rim (a shape on nothing, beads at the edge), and its edge. */
 const WHITE_PLATE = '#E3E9F5';
+const WHITE_EDGE = '#BFCBE2';
 const BEAD_HOLE_COLOR = '#FFFFFF80';
 
 /** Pixel letters to hues (the tint digits count {@link PIXEL_TINT_ORDER}). */
@@ -118,23 +127,47 @@ function bounds(runs: readonly (readonly number[])[]): [number, number, number, 
 /**
  * Each stroke's runs in the box: scaled and centred (`fit`), or, for a sketch
  * still being drawn in a 100 box, shrunk in place so it does not jump. The
- * lines sit half a plate shift up and left, so lines and plates together are centred.
+ * shapes sit half the paper's depth up, so they and their edge together are centred.
  */
 function fittedStrokes(strokes: readonly string[], fit: boolean): number[][][] {
   const read = strokes.map((stroke) => readPathRuns(stroke, Infinity)?.runs ?? []);
-  const centre = PICTURE_BOX / 2 - PLATE_SHIFT / 2;
-  if (!fit) return read.map((runs) => runs.map((run) => run.map((value) => centre + (value - PICTURE_BOX / 2) * DRAWING_SPAN)));
+  const centre = (i: number): number => PICTURE_BOX / 2 - (i % 2 === 0 ? 0 : PAPER_DEPTH / 2);
+  if (!fit) return read.map((runs) => runs.map((run) => run.map((value, i) => centre(i) + (value - PICTURE_BOX / 2) * DRAWING_SPAN)));
   const [left, top, right, bottom] = bounds(read.flat());
   if (!Number.isFinite(left)) return read;
   const scale = (PICTURE_BOX * DRAWING_SPAN) / Math.max(right - left, bottom - top, 1);
   const [mx, my] = [(left + right) / 2, (top + bottom) / 2];
-  return read.map((runs) => runs.map((run) => run.map((value, i) => centre + (value - (i % 2 === 0 ? mx : my)) * scale)));
+  return read.map((runs) => runs.map((run) => run.map((value, i) => centre(i) + (value - (i % 2 === 0 ? mx : my)) * scale)));
 }
 
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 const rounded = (points: readonly number[]): number[] => points.map(round1);
-/** A ring where its colour plate prints. */
-const shifted = (points: readonly number[]): number[] => points.map((value) => round1(value + PLATE_SHIFT));
+/** A run where the edge of its paper shows: straight below it. */
+export const lowered = (points: readonly number[]): number[] => points.map((value, i) => round1(i % 2 === 0 ? value : value + PAPER_DEPTH));
+
+/** Whether a point is inside a ring (even-odd). */
+export function insideRing(x: number, y: number, ring: readonly number[]): boolean {
+  let within = false;
+  for (let i = 0; i + 1 < ring.length; i += 2) {
+    const j = (i + 2) % ring.length;
+    const [ax, ay, bx, by] = [ring[i]!, ring[i + 1]!, ring[j]!, ring[j + 1]!];
+    if (ay > y !== by > y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) within = !within;
+  }
+  return within;
+}
+
+/** The share of a run's points that are inside a ring. */
+export function shareInside(run: readonly number[], ring: readonly number[]): number {
+  let within = 0;
+  for (let i = 0; i + 1 < run.length; i += 2) if (insideRing(run[i]!, run[i + 1]!, ring)) within++;
+  return run.length < 2 ? 0 : within / (run.length / 2);
+}
+
+/** A flat piece of paper: an area and, round it in the same colour, a line that rounds its corners. */
+export function paperShape(rings: readonly (readonly number[])[], color: string, width: number): PictureMark[] {
+  const placed = rings.map(rounded);
+  return [{ kind: 'area', rings: placed, color }, ...placed.map((points): LineMark => ({ kind: 'line', points, color, width }))];
+}
 
 /** Twice the signed area of a ring. */
 function ringArea(ring: readonly number[]): number {
@@ -226,46 +259,68 @@ function pictogramEyes(strokes: readonly number[][][], fills: string): { indexes
 
 function linesPicture(drawing: Extract<StickerDrawing, { kind: 'lines' }>, fit: boolean): StickerPicture {
   const strokes = fittedStrokes(drawing.strokes, fit);
-  const line = (run: readonly number[], width: number, color = STICKER_INK): LineMark => ({ kind: 'line', points: rounded(run), color, width });
+  const line = (run: readonly number[], width: number, color: string): LineMark => ({ kind: 'line', points: rounded(run), color, width });
   if (drawing.fills !== undefined) {
     const shades = STICKER_HUE_SHADES[drawing.hue ?? 'grey'];
     const found = fit ? pictogramEyes(strokes, drawing.fills) : undefined;
-    const [marks, rest, eyes]: PictureMark[][] = [[], [], []];
+    const paints = strokes.map((_, index) => strokePaint(drawing.fills![index]!, shades));
+    /** Whether a run lies on a shape written before it. */
+    const onShape = (run: readonly number[], index: number): boolean =>
+      strokes.some((runs, other) => other < index && paints[other] !== undefined && runs.some((ring) => shareInside(run, ring) > ON_SHAPE_SHARE));
+    const [edges, shapes, rest, eyes]: PictureMark[][] = [[], [], [], []];
     strokes.forEach((runs, index) => {
-      const color = strokeFillColor(drawing.fills![index]!, shades);
+      const paint = paints[index];
       const own: PictureMark[] = [];
-      if (color === STICKER_INK) own.push({ kind: 'area', rings: runs.map(rounded), color });
-      else if (color !== undefined) {
-        own.push({ kind: 'area', rings: runs.map(rounded), color: PAPER });
-        own.push({ kind: 'area', rings: runs.map(shifted), color: color === PAPER ? WHITE_PLATE : color });
+      if (paint === undefined) {
+        for (const run of runs) {
+          if (onShape(run, index)) own.push(line(run, DETAIL_LINE, STICKER_INK));
+          else {
+            edges!.push(line(lowered(run), PICTOGRAM_LINE, shades.dark));
+            own.push(line(run, PICTOGRAM_LINE, shades.base));
+          }
+        }
+      } else {
+        // White paper shows on the white rim only when something is under it.
+        const lone = paint.color === PAPER && !runs.some((run) => onShape(run, index));
+        if (paint.edge !== undefined) edges!.push(...paperShape(runs.map(lowered), lone ? WHITE_EDGE : paint.edge, PICTOGRAM_LINE));
+        own.push(...paperShape(runs, lone ? WHITE_PLATE : paint.color, PICTOGRAM_LINE));
       }
-      for (const run of runs) own.push(line(run, PICTOGRAM_LINE));
-      marks.push(...own);
+      shapes!.push(...own);
       (found?.indexes.has(index) ? eyes : rest)!.push(...own);
     });
-    return { kind: 'pictogram', marks: marks!, ...(found !== undefined ? { gaze: { rest: rest!, eyes: eyes!, where: found.where } } : {}) };
+    return { kind: 'pictogram', marks: [...edges!, ...shapes!], ...(found !== undefined ? { gaze: { rest: [...edges!, ...rest!], eyes: eyes!, where: found.where } } : {}) };
   }
   const runs = strokes.flat();
-  const marks: PictureMark[] = [];
-  if (drawing.hue !== undefined) {
-    const { pale } = STICKER_HUE_SHADES[drawing.hue];
-    const loop = fillLoop(runs);
-    if (loop !== undefined) marks.push({ kind: 'area', rings: [shifted(loop)], color: pale });
-    else for (const run of runs) if (runLength(run) > 12) marks.push({ kind: 'line', points: shifted(run), color: pale, width: DOODLE_BAND });
-  }
-  for (const run of runs) marks.push(line(run, DOODLE_LINE));
-  return { kind: 'doodle', marks };
+  if (drawing.hue === undefined) return { kind: 'doodle', marks: runs.map((run) => line(run, DOODLE_LINE, STICKER_INK)) };
+  const { base, pale, dark } = STICKER_HUE_SHADES[drawing.hue];
+  const loop = fillLoop(runs);
+  return {
+    kind: 'doodle',
+    marks: [
+      ...runs.map((run) => line(lowered(run), DOODLE_LINE, dark)),
+      ...(loop !== undefined ? [{ kind: 'area' as const, rings: [rounded(loop)], color: pale }] : []),
+      ...runs.map((run) => line(run, DOODLE_LINE, base)),
+    ],
+  };
 }
 
-/** The fill of one pictogram stroke: the drawing's own colour or pale tint, or a colour the stroke names (`undefined`: a bare line). */
-function strokeFillColor(mark: string, shades: { base: string; pale: string }): string | undefined {
-  if (mark === 'f') return shades.base;
-  if (mark === 'p') return shades.pale;
-  if (mark === 'K') return STICKER_INK;
-  if (mark === 'W') return PAPER;
-  if (mark >= '2' && mark <= '9') return STICKER_HUE_SHADES[PIXEL_HUES[PIXEL_TINT_ORDER[Number(mark) - 1]!]!].pale;
+/**
+ * What one pictogram stroke is cut from: the drawing's own colour or pale
+ * tint, or a colour the stroke names, with the tone of its edge (none under
+ * dark indigo). `undefined`: a bare line.
+ */
+function strokePaint(mark: string, shades: HueShades): { color: string; edge?: string } | undefined {
+  if (mark === 'f') return { color: shades.base, edge: shades.dark };
+  if (mark === 'p') return { color: shades.pale, edge: shades.base };
+  if (mark === 'K') return { color: STICKER_INK };
+  if (mark === 'W') return { color: PAPER, edge: WHITE_EDGE };
+  if (mark >= '2' && mark <= '9') {
+    const tint = STICKER_HUE_SHADES[PIXEL_HUES[PIXEL_TINT_ORDER[Number(mark) - 1]!]!];
+    return { color: tint.pale, edge: tint.base };
+  }
   const hue = PIXEL_HUES[mark.toLowerCase()];
-  return hue === undefined || mark === mark.toLowerCase() ? undefined : STICKER_HUE_SHADES[hue].base;
+  if (hue === undefined || mark === mark.toLowerCase()) return undefined;
+  return { color: STICKER_HUE_SHADES[hue].base, edge: STICKER_HUE_SHADES[hue].dark };
 }
 
 /** The colour of one pixel letter (`undefined` for an empty cell). */

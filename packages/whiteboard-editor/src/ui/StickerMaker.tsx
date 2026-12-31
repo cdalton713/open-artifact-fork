@@ -32,17 +32,17 @@ let running: AbortController | undefined;
 const touchLayout = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** Placeholders: two cards, one set off behind the other, and a dot on the front one. */
+/** Placeholders: two cards of paper, one set off behind the other, and a dot on the front one. */
 const PLACEHOLDERS: Readonly<Record<StickerDrawKind, StickerDrawing>> = {
   lines: {
     kind: 'lines',
     title: 'sticker',
     strokes: [
-      'M30 78 L22 78 Q12 78 12 68 L12 30 Q12 20 22 20 L50 20 Q60 20 60 30 L60 34',
+      'M22 20 L50 20 Q60 20 60 30 L60 68 Q60 78 50 78 L22 78 Q12 78 12 68 L12 30 Q12 20 22 20 Z',
       'M44 34 L78 34 Q88 34 88 44 L88 78 Q88 88 78 88 L44 88 Q34 88 34 78 L34 44 Q34 34 44 34 Z',
       'M56 61 A5 5 0 1 0 66 61 A5 5 0 1 0 56 61 Z',
     ],
-    fills: '-6K',
+    fills: 'B6K',
     hue: 'blue',
   },
   pixels: {

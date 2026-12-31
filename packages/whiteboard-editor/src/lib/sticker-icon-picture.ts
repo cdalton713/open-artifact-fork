@@ -1,14 +1,18 @@
 /**
- * An icon sticker's picture, printed as the drawn stickers are
- * (`sticker-picture.ts`): the icon's lucide shapes are the indigo line
- * plate, and what they close is the colour plate, a little down and to the
- * right.
+ * An icon sticker's picture, cut from paper as the drawn stickers are
+ * (`sticker-picture.ts`): what the icon's lucide shapes close is a flat
+ * shape of colour with no line round it, and the picture has a darker edge
+ * below it.
  *
- * - a closed shape is filled in the icon's colour; one inside another takes
- *   the pale tint, the next one in the colour again;
- * - an icon that closes next to nothing (a check, an arrow) gets its lines
- *   as the colour plate instead;
- * - a shape lucide fills (a dot) is filled in the line's indigo.
+ * - each closed shape takes a colour of its own, starting from the icon's
+ *   ({@link iconStickerHue}) and going round {@link ICON_HUES}; one inside
+ *   another lies on it, without an edge;
+ * - a line that closes nothing is a thick line of colour with an edge: all
+ *   of them one colour next to shapes, one colour a lucide shape when the
+ *   icon closes nothing (a check, an arrow);
+ * - a line on a shape, or a dot lucide fills there, is a detail in white;
+ *   in dark indigo on amber yellow, where white does not show, and on an
+ *   icon with a face, as its eyes are.
  *
  * The same marks draw the page (SVG) and exports (canvas). An icon with
  * eyes ({@link ICON_STICKER_EYES}) also says which marks they are, so they
@@ -19,7 +23,7 @@ import { iconStickerOf, readPathRuns, stickerDrawingOf, type BoardElement, type 
 import { hashString } from './avatar.ts';
 import { stickerIconComponent } from './sticker-icons.ts';
 import type { Eye } from './sticker-eyes.ts';
-import { PICTURE_BOX, PLATE_SHIFT, STICKER_HUE_SHADES, STICKER_INK, type PictureMark, type StickerPicture } from './sticker-picture.ts';
+import { PAPER_DEPTH, PICTURE_BOX, STICKER_HUE_SHADES, STICKER_INK, lowered, paperShape, shareInside, type HueShades, type PictureMark, type StickerPicture } from './sticker-picture.ts';
 
 /** One lucide shape: its SVG tag and attributes. */
 type IconShape = readonly [tag: string, attributes: Readonly<Record<string, string | number | undefined>>];
@@ -27,14 +31,21 @@ type IconShape = readonly [tag: string, attributes: Readonly<Record<string, stri
 /** Side of the box lucide draws in. */
 const ICON_BOX = 24;
 /** Share of the picture box that box takes. */
-const ICON_SPAN = 0.92;
-const ICON_LINE = 4.4;
+const ICON_SPAN = 0.84;
+/** The width of a line of colour, and of the line that rounds a shape. */
+const ICON_LINE = 6;
+/** Of that width: the line round a shape that lies on another, a detail on a shape, a dot, an eye. */
+const INNER_LINE = 0.5;
+const DETAIL_LINE = 0.78;
+const DOT_LINE = 0.9;
+const EYE_LINE = 1.15;
 /** A run ends this near its start: it closes. */
 const CLOSE_GAP = 0.6;
-/** Smallest closed shape worth a plate, box units squared. */
-const MIN_PLATE_AREA = 40;
-/** Under this much plate in all, the lines are printed in colour too. */
-const THIN_PLATE_AREA = 700;
+/** Smallest closed shape cut out on its own, box units squared. */
+const MIN_SHAPE_AREA = 40;
+/** A run lies on a shape when this share of its points is inside it. */
+const ON_SHAPE_SHARE = 0.6;
+const WHITE = '#FFFFFF';
 
 /** The eyes of an icon, in lucide's box. */
 export interface IconEyes {
@@ -76,15 +87,26 @@ export const ICON_STICKER_EYES: Readonly<Record<string, IconEyes>> = {
 /** How far a dot or a dash of an eye reaches from its middle. */
 const EYE_WITHIN = 1.3;
 
-/** Hues icon stickers are printed in (picked per icon). */
-const ICON_HUES: readonly StickerHue[] = ['red', 'vermilion', 'ochre', 'green', 'blue', 'plum', 'rose'];
+/** The hues icon stickers are cut from, in the order the shapes of one icon take them: neighbours tell apart. */
+export const ICON_HUES: readonly StickerHue[] = ['blue', 'ochre', 'red', 'green', 'plum', 'rose'];
 
-/** The hue of an icon sticker. */
+/** Icons whose colour people expect (a red heart, a green leaf); the others take one by their name. */
+const ICON_OWN_HUES: Readonly<Partial<Record<StickerHue, readonly string[]>>> = {
+  red: ['heart', 'heart-handshake', 'hand-heart', 'flame', 'apple', 'gift', 'target', 'siren', 'x', 'circle-x', 'ban', 'circle-stop', 'trending-down', 'angry', 'pin', 'map-pin', 'thermometer'],
+  ochre: ['sun', 'sunrise', 'star', 'sparkles', 'smile', 'laugh', 'frown', 'meh', 'annoyed', 'smile-plus', 'baby', 'lightbulb', 'trophy', 'medal', 'award', 'crown', 'moon', 'zap', 'coins', 'triangle-alert', 'bell', 'bell-ring', 'key', 'key-round', 'cat', 'dog', 'cookie', 'popcorn', 'carrot', 'construction', 'traffic-cone', 'sticky-note'],
+  green: ['leaf', 'sprout', 'trees', 'tree-pine', 'check', 'circle-check', 'badge-check', 'shield-check', 'clipboard-check', 'file-check', 'calendar-check', 'user-check', 'list-checks', 'banknote', 'trending-up', 'battery', 'circle-play'],
+  blue: ['cloud', 'cloud-rain', 'cloud-lightning', 'droplet', 'waves', 'wind', 'snowflake', 'rocket', 'globe', 'earth', 'fish', 'wifi', 'plane', 'ship', 'sailboat', 'mail', 'thumbs-up'],
+  plum: ['ghost', 'camera', 'party-popper', 'wand-sparkles', 'gem', 'brain', 'gamepad-2', 'umbrella'],
+  rose: ['palette', 'music', 'flower', 'cake', 'ice-cream-cone', 'piggy-bank'],
+};
+const OWN_HUE = new Map<string, StickerHue>(Object.entries(ICON_OWN_HUES).flatMap(([hue, icons]) => icons.map((icon) => [icon, hue as StickerHue] as const)));
+
+/** The hue of an icon sticker: that of its largest shape, or of its lines. */
 export function iconStickerHue(icon: string): StickerHue {
-  return ICON_HUES[hashString(icon) % ICON_HUES.length]!;
+  return OWN_HUE.get(icon) ?? ICON_HUES[hashString(icon) % ICON_HUES.length]!;
 }
 
-/** The colour of an icon sticker's plate. */
+/** The colour of an icon sticker. */
 export function iconStickerColor(icon: string): string {
   return STICKER_HUE_SHADES[iconStickerHue(icon)].base;
 }
@@ -189,17 +211,6 @@ function closes(run: readonly number[]): boolean {
   return near(run.length - 2) || near(run.length - 4);
 }
 
-/** Whether a point is inside a ring (even-odd). */
-function inside(x: number, y: number, ring: readonly number[]): boolean {
-  let within = false;
-  for (let i = 0; i + 1 < ring.length; i += 2) {
-    const j = (i + 2) % ring.length;
-    const [ax, ay, bx, by] = [ring[i]!, ring[i + 1]!, ring[j]!, ring[j + 1]!];
-    if (ay > y !== by > y && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) within = !within;
-  }
-  return within;
-}
-
 /** Pictures by icon name: each icon is worked out once (`null`: it has no shapes to read). */
 const pictures = new Map<string, StickerPicture | null>();
 
@@ -212,52 +223,95 @@ export function iconStickerPicture(icon: string): StickerPicture | undefined {
   return picture;
 }
 
+/** A run of an icon, with the lucide shape (its index) it comes from. */
+interface IconRun {
+  run: number[];
+  shape: number;
+}
+
+/** A closed shape of an icon: what it lies on, and the hue it is cut from. */
+interface IconRing extends IconRun {
+  on: IconRing | undefined;
+  hue: HueShades;
+}
+
 function workOut(icon: string): StickerPicture | undefined {
   const shapes = iconShapes(icon);
   if (shapes === undefined) return undefined;
   const scale = (PICTURE_BOX * ICON_SPAN) / ICON_BOX;
-  const offset = PICTURE_BOX / 2 - PLATE_SHIFT / 2 - (ICON_BOX / 2) * scale;
+  const left = PICTURE_BOX / 2 - (ICON_BOX / 2) * scale;
+  const top = left - PAPER_DEPTH / 2;
   const spec = Object.hasOwn(ICON_STICKER_EYES, icon) ? ICON_STICKER_EYES[icon] : undefined;
   const within = (spec?.within ?? EYE_WITHIN) * scale;
-  const middles = (spec?.at ?? []).map(([x, y]) => [x * scale + offset, y * scale + offset] as const);
+  const middles = (spec?.at ?? []).map(([x, y]) => [x * scale + left, y * scale + top] as const);
   /** The eye a run is all of, if it is one. */
   const eyeOf = (run: readonly number[]): number => {
     const xs = run.filter((_, index) => index % 2 === 0);
     const ys = run.filter((_, index) => index % 2 === 1);
     return middles.findIndex(([x, y]) => Math.min(...xs) >= x - within && Math.max(...xs) <= x + within && Math.min(...ys) >= y - within && Math.max(...ys) <= y + within);
   };
-  const lines: number[][] = [];
-  const dots: number[][] = [];
-  for (const shape of shapes) {
+  const lines: IconRun[] = [];
+  const dots: IconRun[] = [];
+  shapes.forEach((shape, index) => {
     const path = iconShapePath(shape);
     const runs = path === undefined ? undefined : readPathRuns(spacedPath(path), Infinity, scale)?.runs;
-    if (runs === undefined) continue;
-    const placed = runs.map((run) => run.map((value) => round1(value + offset)));
+    if (runs === undefined) return;
     const filled = shape[1].fill !== undefined && shape[1].fill !== 'none';
-    (filled ? dots : lines).push(...placed);
-  }
+    for (const run of runs) (filled ? dots : lines).push({ run: run.map((value, at) => round1(value + (at % 2 === 0 ? left : top))), shape: index });
+  });
   if (lines.length + dots.length === 0) return undefined;
 
-  const { base, pale } = STICKER_HUE_SHADES[iconStickerHue(icon)];
-  const shifted = (run: readonly number[]): number[] => run.map((value) => round1(value + PLATE_SHIFT));
-  const rings = lines.filter((run) => closes(run) && ringArea(run) > MIN_PLATE_AREA).sort((a, b) => ringArea(b) - ringArea(a));
-  /** Each mark with the run it comes from. */
+  const first = ICON_HUES.indexOf(iconStickerHue(icon));
+  let taken = 0;
+  /** The hue after the ones already given out, `ahead` further on. */
+  const hueAt = (ahead = 0): HueShades => STICKER_HUE_SHADES[ICON_HUES[(first + taken + ahead) % ICON_HUES.length]!];
+  const closed = lines.filter(({ run }) => closes(run) && ringArea(run) > MIN_SHAPE_AREA).sort((a, b) => ringArea(b.run) - ringArea(a.run));
+  // Largest first, so what a shape lies on is already there: the smallest shape that holds it.
+  const rings: IconRing[] = [];
+  for (const line of closed) rings.push({ ...line, on: rings.findLast((outer) => shareInside(line.run, outer.run) > ON_SHAPE_SHARE), hue: hueAt() });
+  // Shapes on nothing take their hues first, then the ones that lie on them.
+  for (const ring of rings) if (ring.on === undefined) (ring.hue = hueAt(), taken++);
+  for (const ring of rings) if (ring.on !== undefined) (ring.hue = hueAt(), taken++);
+  const homeOf = (run: readonly number[]): IconRing | undefined => rings.findLast((ring) => shareInside(run, ring.run) > ON_SHAPE_SHARE);
+  /** The colour of a detail on a shape. */
+  const detailOn = (home: IconRing): string => (spec !== undefined || home.hue === STICKER_HUE_SHADES.ochre ? STICKER_INK : WHITE);
+  /** The hue of a line or dot on no shape. */
+  const loose = new Map<number, HueShades>();
+  const looseHue = (shape: number): HueShades => {
+    if (rings.length > 0) return hueAt();
+    if (!loose.has(shape)) loose.set(shape, hueAt(loose.size));
+    return loose.get(shape)!;
+  };
+
+  /** The edges of the paper, under everything. */
+  const edges: PictureMark[] = [];
+  /** Each mark over them, with the run it comes from. */
   const made: (readonly [PictureMark, readonly number[]])[] = [];
-  rings.forEach((ring, index) => {
-    const depth = rings.slice(0, index).filter((outer) => inside(ring[0]!, ring[1]!, outer)).length;
-    made.push([{ kind: 'area', rings: [shifted(ring)], color: depth % 2 === 0 ? base : pale }, ring]);
-  });
-  if (rings.reduce((sum, ring) => sum + ringArea(ring), 0) < THIN_PLATE_AREA) {
-    for (const run of lines) made.push([{ kind: 'line', points: shifted(run), color: base, width: ICON_LINE }, run]);
+  const put = (marks: readonly PictureMark[], run: readonly number[]): void => marks.forEach((mark) => made.push([mark, run]));
+  for (const ring of rings) {
+    if (ring.on === undefined) edges.push(...paperShape([lowered(ring.run)], ring.hue.dark, ICON_LINE));
+    put(paperShape([ring.run], ring.hue.base, ring.on === undefined ? ICON_LINE : ICON_LINE * INNER_LINE), ring.run);
   }
-  for (const run of lines) made.push([{ kind: 'line', points: run, color: STICKER_INK, width: ICON_LINE }, run]);
-  for (const run of dots) {
-    made.push([{ kind: 'area', rings: [run], color: STICKER_INK }, run]);
-    made.push([{ kind: 'line', points: run, color: STICKER_INK, width: ICON_LINE }, run]);
+  for (const { run, shape } of lines) {
+    if (closed.some((line) => line.run === run)) continue;
+    const home = homeOf(run);
+    if (eyeOf(run) >= 0) put([{ kind: 'line', points: run, color: STICKER_INK, width: ICON_LINE * EYE_LINE }], run);
+    else if (home !== undefined) put([{ kind: 'line', points: run, color: detailOn(home), width: ICON_LINE * DETAIL_LINE }], run);
+    else {
+      const hue = looseHue(shape);
+      edges.push({ kind: 'line', points: lowered(run), color: hue.dark, width: ICON_LINE });
+      put([{ kind: 'line', points: run, color: hue.base, width: ICON_LINE }], run);
+    }
   }
-  const picture: StickerPicture = { kind: 'pictogram', marks: made.map(([mark]) => mark) };
+  for (const { run, shape } of dots) {
+    const eye = eyeOf(run) >= 0;
+    const home = homeOf(run);
+    const color = eye ? STICKER_INK : home !== undefined ? detailOn(home) : looseHue(shape).base;
+    put(paperShape([run], color, ICON_LINE * (eye ? EYE_LINE : DOT_LINE)), run);
+  }
+  const picture: StickerPicture = { kind: 'pictogram', marks: [...edges, ...made.map(([mark]) => mark)] };
   const eyes = middles.map((_, eye): Eye | undefined => {
-    const runs = [...lines, ...dots].filter((run) => eyeOf(run) === eye);
+    const runs = [...lines, ...dots].map(({ run }) => run).filter((run) => eyeOf(run) === eye);
     if (runs.length === 0) return undefined;
     const xs = runs.flatMap((run) => run.filter((_, index) => index % 2 === 0));
     const ys = runs.flatMap((run) => run.filter((_, index) => index % 2 === 1));
@@ -266,7 +320,7 @@ function workOut(icon: string): StickerPicture | undefined {
   // Every eye has to be where the list says: an icon redrawn by lucide keeps still.
   if (spec === undefined || eyes.length === 0 || eyes.some((eye) => eye === undefined)) return picture;
   picture.gaze = {
-    rest: made.filter(([, run]) => eyeOf(run) < 0).map(([mark]) => mark),
+    rest: [...edges, ...made.filter(([, run]) => eyeOf(run) < 0).map(([mark]) => mark)],
     eyes: made.filter(([, run]) => eyeOf(run) >= 0).map(([mark]) => mark),
     where: { eyes: eyes as Eye[], box: PICTURE_BOX, reach: [round1(spec.reach[0] * scale), round1(spec.reach[1] * scale)], ...(spec.pupils ? { pupils: true as const } : {}) },
   };

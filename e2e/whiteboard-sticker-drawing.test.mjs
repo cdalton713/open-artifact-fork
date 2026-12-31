@@ -8,8 +8,8 @@
 // sticker, and it is saved with its strokes. Back in the picker it leads the grid and is found by its title. A word
 // the model will not draw says so.
 //
-// Stickers are printed in one look: an indigo line, and colour a little down and to the right of it. The icon stickers
-// of the picker, the placeholder and a drawn sticker all show it; a pixel sticker is round beads.
+// Stickers come in one look, cut paper: flat shapes of colour with no line round them, and a darker edge below the
+// picture. The icon stickers of the picker and a drawn sticker show it; a pixel sticker is round beads.
 //
 // Then the picker's keys and the touch screen: Escape stops a drawing, a held Enter and an input method's Enter do not
 // use or redraw one, a closed picker keeps its drawing, and on a touch screen a drawing leaves the focus alone.
@@ -32,9 +32,16 @@ const KEY = 'sk-e2e-whiteboard-3b7e19c4a0';
 const WORD = 'zorblax';
 const CHANGE = 'give it a hat';
 const shots = screenshots();
-/** The line plate of every sticker picture, and the blue a shape marked `b` is printed in. */
+/** The dark indigo of eyes, details and bead outlines; the blue a shape marked `b` is cut from and the tone of its edge; the red of the heart and its edge. */
 const INK = '#1F2F6B';
 const BLUE = '#3D8BFD';
+const BLUE_EDGE = '#1D5FD8';
+const RED = '#F2555A';
+const RED_EDGE = '#CB3039';
+/** The paths of a sticker picture: `fill <colour>` for an area, `line <colour>` for a line. */
+const pathsOf = (svg) => `[...${svg}.querySelectorAll('path')].map(p => p.hasAttribute('data-ink') ? 'line ' + p.getAttribute('stroke') : 'fill ' + p.getAttribute('fill'))`;
+/** A heart cut from red paper: its darker edge, then the shape, each an area and the line that rounds it. */
+const PAPER_HEART = [`fill ${RED_EDGE}`, `line ${RED_EDGE}`, `fill ${RED}`, `line ${RED}`];
 
 function skip() {
   if (browserOff || !findChrome()) return 'no browser (E2E_BROWSER=0 or no Chrome)';
@@ -168,14 +175,10 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
 
     await clickBoard(page, `document.querySelector('[aria-label="Board tools"] button[aria-label="Stickers"]')`, 'the Stickers button');
     await until(() => inBoard(page, `${search}?.getAttribute('aria-label') === 'Search or make a sticker'`), 10000, 'the picker to offer making a sticker');
-    // The icon stickers are printed in the same look as a drawn one: colour first, the indigo line over it.
+    // The icon stickers are cut from paper as a drawn one is: a darker edge, then the shape, with no outline.
     const icon = `document.querySelector('.wb-sticker-icon[data-icon="heart"] svg')`;
     await until(() => inBoard(page, `!!${icon}`), 5000, 'the heart icon sticker');
-    assert.deepEqual(
-      await inBoard(page, `[...${icon}.querySelectorAll('path')].map(p => p.hasAttribute('data-ink') ? 'line ' + p.getAttribute('stroke') : 'colour')`),
-      ['colour', `line ${INK}`],
-      'the heart is a colour plate under an indigo line',
-    );
+    assert.deepEqual(await inBoard(page, pathsOf(icon)), PAPER_HEART, 'the heart is red paper over its darker edge, with no outline');
     assert.equal(await inBoard(page, `document.querySelectorAll('.wb-sticker-icon svg.lucide').length`), 0, 'no icon sticker is a plain line icon');
     const make = `document.querySelector('[aria-label="Make your own sticker"]')`;
     await clickBoard(page, make, 'the make-your-own button');
@@ -188,7 +191,10 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     await page.type(WORD);
     await until(() => inBoard(page, `!!(${button('Make this sticker')}) && /No matching stickers/.test(document.body.textContent)`), 5000, 'the stage to offer making the word');
     assert.equal(await inBoard(page, `!!document.querySelector('[data-sticker-stage] .wb-sticker-placeholder')`), true, 'the stage shows the placeholder');
-    assert.equal(await inBoard(page, `document.querySelector('[data-sticker-stage] .wb-sticker-placeholder [data-ink]')?.getAttribute('stroke')`), INK, 'the placeholder is drawn with the line of the set');
+    // The placeholder is cut the same way: a blue card, a pale one set off in front of it, and a dark dot on that one.
+    const placeholder = await inBoard(page, pathsOf(`document.querySelector('[data-sticker-stage] .wb-sticker-placeholder')`));
+    assert.deepEqual(placeholder.slice(-6), [`fill ${BLUE}`, `line ${BLUE}`, 'fill #BBD9FF', 'line #BBD9FF', `fill ${INK}`, `line ${INK}`], 'the placeholder is two cards of paper and a dot');
+    assert.equal(placeholder[0], `fill ${BLUE_EDGE}`, 'over their darker edge');
     await shots(page, '01-offer.png');
 
     // Enter asks; the Shell asks the person first.
@@ -213,14 +219,14 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     assert.equal(first.model, 'fake-default', 'the default model, at low effort');
     assert.equal(first.headers.authorization, `Bearer ${KEY}`);
     assert.ok(messagesOf(first.body).join('\n').includes(`"${WORD}"`), 'the word reaches the model');
-    // The face is printed as paper, its blue a little off, then the line; the two eyes are bare lines.
+    // The face is blue paper over its darker edge, with no outline; the two eyes, bare lines on it, are dark indigo.
     assert.deepEqual(
-      await inBoard(page, `[...document.querySelectorAll('[data-sticker-paper] .wb-sticker-drawn path')].map(p => p.hasAttribute('data-ink') ? 'line ' + p.getAttribute('stroke') : 'fill ' + p.getAttribute('fill'))`),
-      ['fill #FFFFFF', `fill ${BLUE}`, `line ${INK}`, `line ${INK}`, `line ${INK}`],
-      'the drawn sticker is a two-plate print',
+      await inBoard(page, pathsOf(`document.querySelector('[data-sticker-paper] .wb-sticker-drawn')`)),
+      [`fill ${BLUE_EDGE}`, `line ${BLUE_EDGE}`, `fill ${BLUE}`, `line ${BLUE}`, `line ${INK}`, `line ${INK}`],
+      'the drawn sticker is cut paper',
     );
-    const offset = await inBoard(page, `(([paper, plate]) => { const at = p => p.getAttribute('d').match(/^M([\\d.]+) ([\\d.]+)/).slice(1).map(Number); const [a, b] = [at(paper), at(plate)]; return [b[0] - a[0], b[1] - a[1]].map(v => Math.round(v * 10) / 10); })(document.querySelectorAll('[data-sticker-paper] .wb-sticker-drawn [data-fill]'))`);
-    assert.deepEqual(offset, [3.2, 3.2], 'the colour sits down and to the right of its line');
+    const offset = await inBoard(page, `(([edge, shape]) => { const at = p => p.getAttribute('d').match(/^M([\\d.]+) ([\\d.]+)/).slice(1).map(Number); const [a, b] = [at(edge), at(shape)]; return [a[0] - b[0], a[1] - b[1]].map(v => Math.round(v * 10) / 10); })(document.querySelectorAll('[data-sticker-paper] .wb-sticker-drawn [data-fill]'))`);
+    assert.deepEqual(offset, [0, 3.4], 'the edge shows straight below the shape');
     await shots(page, '02-drawn.png');
 
     // A typed change: Redraw takes the lead, and Enter redraws from the last answer.
@@ -428,11 +434,7 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     await page.click(at[0] - 160, at[1] + 120);
     await until(() => savedStickers().find(e => e.art === 'icon-heart'), 10000, 'the heart to be saved');
     await until(async () => (await phases('__placedPhases')).join() === 'still,arrive,move,still' || (await phases('__placedPhases')).join() === 'arrive,move,still', 8000, `the placed heart to draw itself in and beat (it went ${JSON.stringify(await phases('__placedPhases'))})`);
-    assert.deepEqual(
-      await inBoard(page, `[...${placed}.querySelectorAll('path')].map(p => p.hasAttribute('data-ink') ? 'line ' + p.getAttribute('stroke') : 'colour')`),
-      ['colour', `line ${INK}`],
-      'on the board it is the same print',
-    );
+    assert.deepEqual(await inBoard(page, pathsOf(placed)), PAPER_HEART, 'on the board it is the same cut paper');
     await shots(page, '08-icon-placed.png');
 
     // The shared timer runs out: it beats again. (Thirteen seconds: a browser with no screen holds the page's clock

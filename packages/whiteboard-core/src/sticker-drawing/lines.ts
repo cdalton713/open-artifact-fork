@@ -6,9 +6,9 @@
  * - `hue`: the drawing's one colour.
  * - `fills`: one mark a stroke, in order: `f` filled in the colour, `p` filled in its pale tint, `-` a bare line;
  *   or a colour of its own: `R` red, `P` rose, `O` ochre, `G` green, `B` blue, `M` plum, `N` brown, `Y` grey,
- *   `2` to `9` the pale tints of those (in the pixel tint order), `W` white, `K` the colour of the line. A
- *   drawing with fills is printed as a line over flat colour set a little off it, fitted to the sticker; without,
- *   as its lines with the largest closed shape coloured in. Fills are not read with `vermilion`.
+ *   `2` to `9` the pale tints of those (in the pixel tint order), `W` white, `K` the dark colour of eyes and
+ *   details. A drawing with fills is shown as flat shapes of colour with no line round them, fitted to the
+ *   sticker; without, as its lines with the largest closed shape coloured in. Fills are not read with `vermilion`.
  * - `move`: how it moves for a moment when it lands; a drawing with fills keeps none.
  */
 

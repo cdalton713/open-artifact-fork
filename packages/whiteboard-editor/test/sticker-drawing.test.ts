@@ -26,7 +26,7 @@ import {
   stickerPrompt,
   wordCanBeDrawn,
 } from '../src/lib/sticker-asks.ts';
-import { PICTURE_BOX, PLATE_SHIFT, STICKER_INK, drawnStickerMove, fillLoop, markPathData, paintPictureMarks, pixelMarks, stickerPicture, type AreaMark, type PictureCanvas, pixelGaze } from '../src/lib/sticker-picture.ts';
+import { PAPER_DEPTH, PICTURE_BOX, STICKER_HUE_SHADES, STICKER_INK, drawnStickerMove, fillLoop, markPathData, paintPictureMarks, pixelMarks, stickerPicture, type AreaMark, type PictureCanvas, pixelGaze } from '../src/lib/sticker-picture.ts';
 import { drawStickerWithAgent, stickerDrawAvailability, type StickerDrawRequest, type StickerSampler } from '../src/services/sticker-drawing.ts';
 
 const LINES_REPLY = ['> pot', 'g M30 80 C30 50 70 50 70 80 Z', '> stem', '- M50 52 L50 30', '> leaf', 'G m40 40 l10 0 l0 10 z'].join('\n');
@@ -48,6 +48,15 @@ describe('asking for a sticker', () => {
     assert.match(stickerPrompt('owl', 'pixels'), /16 by 16/);
   });
 
+  it('describes the look the page draws: cut paper without outlines for a pictogram, beads with one for pixels', () => {
+    const lines = stickerPrompt('owl', 'lines');
+    assert.match(lines, /cut paper/);
+    assert.match(lines, /No shape has an outline/);
+    assert.doesNotMatch(lines, /two plates|off register|indigo line/);
+    assert.match(stickerPrompt('owl', 'pixels'), /fuse beads/);
+    assert.match(stickerPrompt('owl', 'pixels'), /dark indigo outline/);
+  });
+
   it('gives its own examples in a form that reads back as a drawing', () => {
     const example = (kind: 'lines' | 'pixels') => stickerPrompt('x', kind).split('for instance:\n')[1]!;
     assert.equal(drawingFromReply('mug', example('lines'), 'lines')?.kind, 'lines');
@@ -67,25 +76,43 @@ describe('asking for a sticker', () => {
 describe('painting a pictogram', () => {
   const areas = (drawing: StickerDrawing): AreaMark[] => stickerPicture(drawing).marks.filter((mark): mark is AreaMark => mark.kind === 'area');
 
-  it('prints each shape in the colour it names, a little off its line', () => {
+  it('cuts each shape from the colour it names, with no line round it and a darker edge below', () => {
     const drawing = drawingFromReply('pot', LINES_REPLY, 'lines') as Extract<StickerDrawing, { kind: 'lines' }>;
-    const [paper, plate, , leaf] = areas(drawing);
-    assert.equal(areas(drawing).length, 4, 'paper and a colour plate for each filled shape; the bare line has none');
-    assert.equal(paper!.color, '#FFFFFF', 'the shape hides what is behind it');
-    assert.notEqual(plate!.color, leaf!.color, 'a colour and its pale tint differ');
+    const [potEdge, leafEdge, pot, leaf] = areas(drawing);
+    const { base, pale, dark } = STICKER_HUE_SHADES.green;
+    assert.equal(areas(drawing).length, 4, 'an edge and a shape for each filled shape; the bare line has no area');
+    assert.deepEqual([potEdge!.color, leafEdge!.color, pot!.color, leaf!.color], [dark, base, base, pale], 'the edges are under every shape, a tone darker than their paper');
     assert.deepEqual(
-      plate!.rings[0]!.slice(0, 2).map((value, i) => Math.round((value - paper!.rings[0]![i]!) * 10) / 10),
-      [PLATE_SHIFT, PLATE_SHIFT],
-      'the colour sits down and to the right of the line',
+      potEdge!.rings[0]!.slice(0, 2).map((value, i) => Math.round((value - pot!.rings[0]![i]!) * 10) / 10),
+      [0, PAPER_DEPTH],
+      'the edge shows straight below the shape',
     );
+    const { marks } = stickerPicture(drawing);
+    for (const area of [pot!, leaf!]) {
+      const round = marks[marks.indexOf(area) + 1]!;
+      assert.ok(round.kind === 'line' && round.color === area.color, 'the line round a shape is the shape, not an outline');
+    }
   });
 
-  it('fills a shape marked K in the colour of the line, in place, and tints white so it shows', () => {
+  it('fills a shape marked K in dark indigo with no edge, and tints white that lies on nothing so it shows', () => {
     const drawing = drawingFromReply('pot', LINES_REPLY, 'lines') as Extract<StickerDrawing, { kind: 'lines' }>;
-    const [ink, paper, white] = areas({ ...drawing, fills: 'K-W' });
+    const [whiteEdge, ink, white] = areas({ ...drawing, fills: 'K-W' });
     assert.equal(ink!.color, STICKER_INK);
-    assert.equal(paper!.color, '#FFFFFF');
-    assert.notEqual(white!.color, '#FFFFFF', 'a white plate would be lost on the paper');
+    assert.notEqual(white!.color, '#FFFFFF', 'white paper would be lost on the rim');
+    assert.notEqual(whiteEdge!.color, white!.color);
+    const onPot = areas({ ...drawing, strokes: [drawing.strokes[0]!, drawing.strokes[1]!, 'M45 66 L55 66 L55 74 L45 74 Z'], fills: 'G-W' });
+    assert.equal(onPot.at(-1)!.color, '#FFFFFF', 'white on a colour stays white');
+  });
+
+  it('draws a bare line on a shape as a detail in dark indigo, and one on its own in the drawing’s colour', () => {
+    const drawing: StickerDrawing = { kind: 'lines', title: 'pot', strokes: ['M30 80 C30 50 70 50 70 80 Z', 'M50 52 L50 30', 'M40 72 L60 72'], fills: 'G--', hue: 'green' };
+    const lines = stickerPicture(drawing).marks.filter((mark) => mark.kind === 'line');
+    const { base, dark } = STICKER_HUE_SHADES.green;
+    assert.deepEqual(
+      lines.map((mark) => mark.color),
+      [dark, dark, base, base, STICKER_INK],
+      'the edges of the pot and the stem, the pot, the stem, then the line on the pot',
+    );
   });
 });
 
@@ -161,14 +188,14 @@ describe('when a drawing does not come', () => {
 describe('drawn sticker pictures', () => {
   const pot = drawingFromReply('pot', LINES_REPLY, 'lines')!;
 
-  it('paints a pictogram in written order: paper, colour plate, then its line', () => {
+  it('paints a pictogram as its edges, then its shapes in written order', () => {
     const { kind, marks } = stickerPicture(pot);
     assert.equal(kind, 'pictogram');
     assert.deepEqual(
       marks.map((mark) => mark.kind),
-      ['area', 'area', 'line', 'line', 'area', 'area', 'line'],
+      ['area', 'line', 'line', 'area', 'line', 'area', 'line', 'line', 'area', 'line'],
     );
-    assert.ok(marks.filter((mark) => mark.kind === 'line').every((mark) => mark.color === STICKER_INK));
+    assert.ok(!marks.some((mark) => mark.color === STICKER_INK), 'nothing is outlined');
   });
 
   it('draws the same marks each time, and stays in the box', () => {
@@ -188,15 +215,16 @@ describe('drawn sticker pictures', () => {
     assert.ok(kept.points[2]! - kept.points[0]! < 20, 'a sketch is not blown up');
   });
 
-  it('colours a doodle under its largest closed loop', () => {
+  it('draws a doodle as lines of its colour over their edge, its largest closed loop filled pale', () => {
     const doodle: StickerDrawing = { kind: 'lines', title: 'ball', strokes: ['M10 50 A40 40 0 1 1 90 50 A40 40 0 1 1 10 50 Z', 'M45 45 L55 55'], hue: 'blue' };
     const marks = stickerPicture(doodle).marks;
+    const { base, pale, dark } = STICKER_HUE_SHADES.blue;
     assert.deepEqual(
-      marks.map((mark) => mark.kind),
-      ['area', 'line', 'line'],
+      marks.map((mark) => [mark.kind, mark.color]),
+      [['line', dark], ['line', dark], ['area', pale], ['line', base], ['line', base]],
     );
     const plain = stickerPicture({ ...doodle, hue: undefined } as StickerDrawing).marks;
-    assert.ok(plain.every((mark) => mark.kind === 'line'));
+    assert.ok(plain.every((mark) => mark.kind === 'line' && mark.color === STICKER_INK), 'without a colour it is dark lines');
   });
 
   it('finds no loop in open strokes, and one in a square', () => {

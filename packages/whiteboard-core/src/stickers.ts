@@ -4,7 +4,7 @@
  * Two open sets:
  * - **Emoji** (`STICKER_EMOJI`): named emoji, keyed by a plain word
  *   (`lightbulb`, `thumbs-up`…). Drawn with the system emoji font.
- * - **Icons** (`ICON_STICKERS`): lucide icons printed as a line over colour set a little off, keyed
+ * - **Icons** (`ICON_STICKERS`): lucide icons shown as flat shapes of colour, keyed
  *   `icon-<lucide name>`. Each has an emoji fallback glyph for screen readers,
  *   text exports and readers that do not know the key.
  *

@@ -2,8 +2,8 @@
  * How a sticker's art is drawn, in the picker and on the board:
  *
  * - the face sticker: the placer's avatar (initials on their color);
- * - an icon sticker: its lucide icon as a two-plate print, an indigo line
- *   over colour set a little off (`lib/sticker-icon-picture.ts`), which
+ * - an icon sticker: its lucide icon as cut paper, flat shapes of colour
+ *   with a darker edge below (`lib/sticker-icon-picture.ts`), which
  *   makes its move (`lib/sticker-icon-moves.ts`) on hover in the picker and
  *   when the board plays it (`move`);
  * - an emoji (named or bare): Noto's still art (`lib/noto-emoji.ts`); the
