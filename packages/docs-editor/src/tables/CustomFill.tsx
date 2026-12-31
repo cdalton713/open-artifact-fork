@@ -1,13 +1,13 @@
 /** The Custom tab of the cell colour menus: a fill of one's own, and whether the cell's text still reads on it. */
-import { ChromeButton, ChromePopover } from '@openartifactsai/editor-kit/react';
-import { ColorPickerPanel } from '@openartifactsai/ui';
+import { ChromePopover } from '@openartifactsai/editor-kit/react';
 import { uiText } from '@openartifactsai/ui/language';
 import type { EditorView } from 'prosemirror-view';
-import { type ReactNode, useEffect, useState } from 'react';
-import { askCustomFill, closeCustomFill, fillHex, readableFill, readsWell, useCustomFill } from './custom-fill.ts';
+import type { ReactNode } from 'react';
+import { CustomColor } from '../selbar/CustomColor.tsx';
+import { askCustomFill, cellInkOn, closeCustomFill, useCustomFill } from './custom-fill.ts';
 
 /** Where a fill starts when the cells have none of their own. */
-const SEED = '#338ced';
+export const FILL_SEED = '#338ced';
 
 const TAB = 'rounded-md px-2.5 py-1 text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-chrome-accent';
 
@@ -24,28 +24,17 @@ export function openCustomFill(view: EditorView, cellPos: number | null, current
   };
   const cell = find();
   if (!cell) return;
-  const ground = getComputedStyle(cell.querySelector('p') ?? cell).color || null;
   let last: Element = cell;
   const anchor = () => {
     if (!last.isConnected) last = find() ?? last;
     return last;
   };
-  askCustomFill({ anchor, current: current ?? null, ground, pick });
+  askCustomFill({ anchor, current: current ?? null, pick });
 }
 
 export function CustomFillPanel(): ReactNode {
-  const ask = useCustomFill(state => state.ask);
-  const [value, setValue] = useState<string | null>(ask?.current ?? null);
-  useEffect(() => setValue(ask?.current ?? null), [ask]);
+  const { ask, serial } = useCustomFill();
   if (!ask) return null;
-  const take = (picked: string) => {
-    const hex = fillHex(picked);
-    if (!hex) return;
-    setValue(hex);
-    ask.pick(hex);
-  };
-  const shown = value ?? ask.current;
-  const good = shown && ask.ground ? readsWell(shown, ask.ground) : null;
   return (
     <ChromePopover
       open
@@ -68,28 +57,7 @@ export function CustomFillPanel(): ReactNode {
           {uiText('Custom')}
         </button>
       </div>
-      <ColorPickerPanel value={value} fallback={ask.current ?? SEED} onChange={setValue} onCommit={take} alpha={false} format="hex" recent={false} />
-      {good !== null && shown && ask.ground ? (
-        <div className="mt-1.5 flex min-h-6 flex-wrap items-center justify-between gap-x-2 text-xs">
-          <span role="status" className={`inline-flex items-center gap-1.5 ${good ? 'text-chrome-fg' : 'text-warning'}`}>
-            <span aria-hidden="true" className="inline-flex size-4 items-center justify-center rounded-[4px] font-medium leading-none ring-1 ring-inset ring-chrome-line" style={{ background: shown, color: ask.ground }}>
-              A
-            </span>
-            {good ? uiText('Good contrast') : uiText('Poor contrast')}
-          </span>
-          {good ? null : (
-            <ChromeButton
-              className="-ms-1.5 text-xs"
-              onClick={() => {
-                const shade = readableFill(shown, ask.ground!);
-                if (shade) take(shade);
-              }}
-            >
-              {uiText('Use a readable shade')}
-            </ChromeButton>
-          )}
-        </div>
-      ) : null}
+      <CustomColor key={serial} of="fill" current={ask.current} seed={FILL_SEED} against={cellInkOn} onPick={ask.pick} />
     </ChromePopover>
   );
 }

@@ -1237,6 +1237,31 @@
   background: var(--doc-mark-teal);
 }
 
+/*
+ * A colour of one's own. Light pages draw the colour itself; dark ones keep the named colour nearest to it (the rules
+ * above), which reads on them.
+ */
+:root[data-theme="light"] .doc-text [data-own-fill] {
+  background: var(--own-fill);
+}
+:root[data-theme="light"] .doc-text [data-deep-fill]:not([data-text-color]) {
+  color: #ffffff;
+}
+:root[data-theme="light"] .doc-text [data-own-ink] {
+  color: var(--own-ink);
+}
+@media not (prefers-color-scheme: dark) {
+  :root:not([data-theme="dark"]) .doc-text [data-own-fill] {
+    background: var(--own-fill);
+  }
+  :root:not([data-theme="dark"]) .doc-text [data-deep-fill]:not([data-text-color]) {
+    color: #ffffff;
+  }
+  :root:not([data-theme="dark"]) .doc-text [data-own-ink] {
+    color: var(--own-ink);
+  }
+}
+
 .doc-text [data-suggest-id].doc-suggest-focused,
 .doc-text .doc-suggest-focused {
   outline: 2px solid color-mix(in srgb, var(--doc-accent) 50%, transparent);

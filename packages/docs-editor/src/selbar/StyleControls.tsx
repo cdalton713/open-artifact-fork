@@ -5,6 +5,9 @@
 import {
   ChromeButton,
   ChromeMenu,
+  ChromeMenuIconChoice,
+  ChromeMenuIconDivider,
+  ChromeMenuIconRow,
   ChromeMenuItem,
   ChromeMenuSegments,
   ChromeMenuSeparator,
@@ -28,10 +31,10 @@ import {
   Underline,
 } from 'lucide-react';
 import type { Command } from 'prosemirror-state';
-import { type KeyboardEvent, type ReactNode, useState } from 'react';
-import { type BlockStyle, setBlockStyle, setValueMark, toggleStrike, toggleUnderline } from '../editor/commands.ts';
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useState } from 'react';
+import { type BlockStyle, setBlockStyle, setValueMark, toBodyText, toggleQuote, toggleStrike, toggleUnderline } from '../editor/commands.ts';
 import { type FormatState, runOnEditor, useEditor } from '../editor/format.ts';
-import { schema } from '../editor/schema.ts';
+import { fontCss, schema } from '../editor/schema.ts';
 import {
   ALIGN_WORDS,
   SHIFT_IN_CODE,
@@ -66,8 +69,10 @@ import {
   typedSize,
 } from '../editor/text-styles.ts';
 import { useDisplay } from '../app/store.ts';
+import { FontStylesSubmenu } from '../page/FontControl.tsx';
 import { fontName } from '../page/font-lists.ts';
 import { useProposedEdits } from '../suggest/mode.ts';
+import { useResolvedDocTheme } from '../theme/store.ts';
 import { formatChord } from './chords.ts';
 import type { MenuHold } from './FormatControls.tsx';
 import { ToolbarIcon } from './ToolbarIcon.tsx';
@@ -76,12 +81,22 @@ const ICON = { className: 'size-4', strokeWidth: 1.75 } as const;
 const run = (command: Command) => () => void runOnEditor(command);
 const sizeText = (size: number) => (Number.isInteger(size) ? String(size) : size.toFixed(1));
 
-const STYLES: ReadonlyArray<{ style: BlockStyle; label: string; chord: string; className: string }> = [
-  { style: 'paragraph', label: uiText('Body'), chord: 'Mod-Alt-0', className: '' },
-  { style: 'h1', label: uiText('Heading 1'), chord: 'Mod-Alt-1', className: 'text-[17px] font-semibold' },
-  { style: 'h2', label: uiText('Heading 2'), chord: 'Mod-Alt-2', className: 'text-[15px] font-semibold' },
-  { style: 'h3', label: uiText('Heading 3'), chord: 'Mod-Alt-3', className: 'font-semibold' },
-];
+const STYLES = [
+  { style: 'paragraph', label: uiText('Body'), chord: 'Mod-Alt-0', className: '', command: toBodyText },
+  { style: 'h1', label: uiText('Heading 1'), chord: 'Mod-Alt-1', className: 'text-[20px] leading-6 font-semibold', command: setBlockStyle('h1') },
+  { style: 'h2', label: uiText('Heading 2'), chord: 'Mod-Alt-2', className: 'text-[17px] leading-6 font-semibold', command: setBlockStyle('h2') },
+  { style: 'h3', label: uiText('Heading 3'), chord: 'Mod-Alt-3', className: 'text-[15px] leading-6 font-semibold', command: setBlockStyle('h3') },
+] as const satisfies ReadonlyArray<{ style: BlockStyle; label: string; chord: string; className: string; command: Command }>;
+
+/** The font the page draws each style in, for its row in the menu. */
+function useStyleFonts(): (style: (typeof STYLES)[number]['style']) => CSSProperties {
+  const display = useDisplay();
+  const { styles } = useResolvedDocTheme();
+  const themed = display.theme ? styles : {};
+  return style => ({
+    fontFamily: fontCss(style === 'paragraph' ? (themed.body?.font ?? display.textFont) : (themed[style]?.font ?? themed.h1?.font ?? display.headingFont)),
+  });
+}
 
 export const Chevron = () => <ChevronDown className="size-2.5 shrink-0 text-chrome-muted" strokeWidth={3} />;
 
@@ -92,8 +107,11 @@ export function StyleMenu({ format, hold }: { format: FormatState; hold: MenuHol
   const suggesting = useProposedEdits();
   const [tab, setTab] = useState<'styles' | 'custom'>('styles');
   const [open, setOpen] = useState(false);
+  const fonts = useStyleFonts();
+  const state = useEditor(each => each.state);
   const current = STYLES.find(item => item.style === format.block);
-  const shown = current?.label ?? (format.block?.startsWith('h') ? uiFormat`Heading ${format.block.slice(1)}` : uiText('Body'));
+  const quoted = format.quote === 'quote';
+  const shown = quoted && format.block === 'paragraph' ? uiText('Quote') : current?.label ?? (format.block?.startsWith('h') ? uiFormat`Heading ${format.block.slice(1)}` : uiText('Body'));
   const size = view ? shownSize(view) : BODY_POINTS;
   return (
     <ChromeMenu
@@ -126,17 +144,34 @@ export function StyleMenu({ format, hold }: { format: FormatState; hold: MenuHol
         onChange={setTab}
       />
       {tab === 'styles' ? (
-        STYLES.map(item => (
+        <>
+          {STYLES.map(item => (
+            <ChromeMenuItem
+              key={item.style}
+              checked={item.style === format.block && !(quoted && item.style === 'paragraph')}
+              checkAt="end"
+              shortcut={formatChord(item.chord)}
+              onSelect={run(item.command)}
+            >
+              <span className={item.className} style={fonts(item.style)}>
+                {item.label}
+              </span>
+            </ChromeMenuItem>
+          ))}
           <ChromeMenuItem
-            key={item.style}
-            checked={item.style === format.block}
+            checked={quoted}
             checkAt="end"
-            shortcut={formatChord(item.chord)}
-            onSelect={run(setBlockStyle(item.style))}
+            shortcut={formatChord('Mod-Shift-b')}
+            disabled={!state || format.quote === 'callout' || !toggleQuote(state)}
+            onSelect={run(toggleQuote)}
           >
-            <span className={item.className}>{item.label}</span>
+            <span className="border-s-2 border-chrome-line ps-2" style={fonts('paragraph')}>
+              {uiText('Quote')}
+            </span>
           </ChromeMenuItem>
-        ))
+          <ChromeMenuSeparator />
+          <FontStylesSubmenu plain />
+        </>
       ) : (
         <CustomStyle
           format={format}
@@ -386,42 +421,43 @@ export function AlignMenu({
         </ChromeButton>
       }
     >
-      {(Object.keys(ALIGN_WORDS) as Align[]).map(each => {
-        const ItemIcon = ALIGN_ICONS[each];
-        return (
-          <ChromeMenuItem
-            key={each}
-            icon={<ItemIcon {...ICON} />}
-            checked={align === each}
-            checkAt="end"
-            disabled={!!reason}
-            reason={reason}
-            shortcut={formatChord(ALIGN_WORDS[each].chord)}
-            onSelect={run(alignCommand(each))}
-          >
-            {ALIGN_WORDS[each].row}
-          </ChromeMenuItem>
-        );
-      })}
-      <ChromeMenuSeparator />
-      <ChromeMenuItem
-        icon={<IndentIncrease {...ICON} />}
-        disabled={!indentOn || !!indentReason}
-        reason={indentReason}
-        shortcut={formatChord('Tab')}
-        onSelect={run(inList ? listIndent : paragraphIndentCommand(1))}
-      >
-        {uiText('Increase indent')}
-      </ChromeMenuItem>
-      <ChromeMenuItem
-        icon={<IndentDecrease {...ICON} />}
-        disabled={!outdentOn || !!indentReason}
-        reason={indentReason}
-        shortcut={formatChord('Shift-Tab')}
-        onSelect={run(inList ? listOutdent : paragraphIndentCommand(-1))}
-      >
-        {uiText('Decrease indent')}
-      </ChromeMenuItem>
+      <ChromeMenuIconRow label={uiText('Align')}>
+        {(Object.keys(ALIGN_WORDS) as Align[]).map(each => {
+          const ItemIcon = ALIGN_ICONS[each];
+          return (
+            <ChromeMenuIconChoice
+              key={each}
+              label={ALIGN_WORDS[each].row}
+              shortcut={formatChord(ALIGN_WORDS[each].chord)}
+              checked={align === each}
+              disabled={!!reason}
+              reason={reason}
+              onSelect={run(alignCommand(each))}
+            >
+              <ItemIcon {...ICON} />
+            </ChromeMenuIconChoice>
+          );
+        })}
+        <ChromeMenuIconDivider />
+        <ChromeMenuIconChoice
+          label={uiText('Increase indent')}
+          shortcut={formatChord('Tab')}
+          disabled={!indentOn || !!indentReason}
+          reason={indentReason}
+          onSelect={run(inList ? listIndent : paragraphIndentCommand(1))}
+        >
+          <IndentIncrease {...ICON} />
+        </ChromeMenuIconChoice>
+        <ChromeMenuIconChoice
+          label={uiText('Decrease indent')}
+          shortcut={formatChord('Shift-Tab')}
+          disabled={!outdentOn || !!indentReason}
+          reason={indentReason}
+          onSelect={run(inList ? listOutdent : paragraphIndentCommand(-1))}
+        >
+          <IndentDecrease {...ICON} />
+        </ChromeMenuIconChoice>
+      </ChromeMenuIconRow>
     </ChromeMenu>
   );
 }

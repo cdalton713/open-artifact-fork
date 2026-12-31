@@ -34,6 +34,7 @@ import {
   clone,
   findBlock,
   findChar,
+  colorParts,
   highlightColorOf,
   PAGE_ONLY_COLORS,
   textColorOf,
@@ -2200,7 +2201,7 @@ function restyle(word: Inline, marks: Marks | undefined): void {
 function pageOnlyColor(spec: unknown, mark: keyof typeof PAGE_ONLY_COLORS): string | undefined {
   const asked = colorAskedOf(spec, mark);
   const name = asked === null ? undefined : mark === 'textColor' ? textColorOf(asked.color) : highlightColorOf(asked.color);
-  return name !== undefined && (PAGE_ONLY_COLORS[mark] as readonly string[]).includes(name) ? String(asked!.color) : undefined;
+  return name !== undefined && (colorParts(name).hex !== null || (PAGE_ONLY_COLORS[mark] as readonly string[]).includes(name)) ? String(asked!.color) : undefined;
 }
 
 /** Words an agent writes in a colour only the page's colour menu sets are refused, as a format op asking for it is. */

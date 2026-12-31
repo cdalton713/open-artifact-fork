@@ -554,6 +554,14 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 
 - Every icon in the More menu starts at the same left edge. Before, Show all comments and Version history drew an empty check column before their icons, so those two stood a column to the right of the others.
 
+**Docs: the menus of the toolbar over selected words** (`docs-polish.test.mjs`, four cases, and `docs.test.mjs`, the last three cases of the "cards over the page" group, Chrome only)
+
+- The style menu shows Body and the headings at growing sizes, then Quote and Font styles. Quote puts the words in a quote, saved as `> `; the toolbar then says Quote, and Body takes them out. Quote is off in a callout, and Font styles sets the headings' font.
+- List and Align are rows of 16 px icons. Toggle list makes a toggle and takes it back. The arrow keys go along the row, Enter picks, and Decrease indent is off on a line with no indent.
+- Clear formatting takes off bold, a link and double spacing, says so, and is off when there is nothing to clear.
+- Custom in Text color and Fill color: a typed color is drawn as it is on a light page and saved as `red#c53030`, a pale one is called poor and gets a readable shade, words on a dark fill turn white, the menu opens again on the color in use, and Escape gives the keyboard back to the toolbar. With the system in dark mode, the page draws the nearest standard color.
+- In a table, Custom sets the cell's fill: light text on a dark one is good, a middle gray is poor.
+
 **Docs: spaces around Latin text** (`docs.test.mjs`, the "More adds the spaces missing around Latin text" case, Chrome only)
 
 - More → Add spaces around Latin text, right below Check spelling and grammar, spaces a title, bold words, a Chinese and a Japanese list item and the text beside inline code, and leaves an address, a Korean list item, the code's own words and a code block alone; the notice says how many and the doc on disk has them. A second press adds none. ⌘/Ctrl+Z right after it, and Undo on the notice, each give back the very text there was. An edit after it takes the notice away, and in Suggesting the item is off. `OA_E2E_SHOTS=<folder>` saves the menu and the result.

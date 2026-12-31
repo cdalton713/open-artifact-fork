@@ -218,6 +218,208 @@ describe('docs in Chrome: small things', { skip: chromeSkip() || (!built && 'doc
     assert.deepEqual(doc.page.problems, []);
   });
 
+  it('the toolbar’s style menu shows each style as the page draws it, and quotes the selected words', T, async () => {
+    const doc = await open('style-menu', 'Words above.\n\nWords to quote.\n\n> ⚠️ Words in a callout.');
+    const style = `document.querySelector('[data-testid="selbar-style"]')`;
+    const rows = `[...document.querySelectorAll('[role=menu] [role=menuitem]')]`;
+    const row = name => `${rows}.find(each => each.textContent.trim().startsWith(${JSON.stringify(name)}))`;
+    const ticked = `${rows}.filter(each => each.querySelector('.lucide-check')).map(each => each.textContent.replace(/[⌘⇧⌥].*$|Ctrl\\+.*$/, '').trim()).join()`;
+    const block = text => `[...document.querySelectorAll('.doc-text p')].find(each => each.textContent === ${JSON.stringify(text)})`;
+    const closed = () => doc.sees(`!document.querySelector('[role=menu]')`, 'the menu did not close');
+    await doc.select('Words to quote.', 0, 5);
+    await doc.click(style);
+    await doc.sees(row('Quote'), 'the style menu has no Quote');
+    assert.deepEqual(await doc.inDoc(`${rows}.map(each => each.textContent.replace(/[⌘⇧⌥].*$|Ctrl\\+.*$/, '').trim().replace(/^Font styles.*/, 'Font styles'))`), ['Body', 'Heading 1', 'Heading 2', 'Heading 3', 'Quote', 'Font styles']);
+    assert.equal(await doc.inDoc(ticked), 'Body');
+    const sizes = await doc.inDoc(`['Body', 'Heading 3', 'Heading 2', 'Heading 1'].map(name => parseFloat(getComputedStyle(${rows}.find(each => each.textContent.startsWith(name)).querySelector('span span')).fontSize))`);
+    assert.deepEqual([...sizes].sort((a, b) => a - b), sizes, 'the headings do not grow');
+    assert.equal(new Set(sizes).size, 4, sizes.join());
+    await pause(250);
+    await shot(doc.page, 'toolbar-styles.png');
+    await doc.click(row('Quote'));
+    await doc.sees(`${block('Words to quote.')}?.closest('blockquote')`, 'the words are not quoted');
+    await doc.saves(/^> Words to quote\.$/m);
+    await closed();
+    await doc.sees(`${style}?.textContent.startsWith('Quote')`, 'the toolbar does not say Quote');
+    await doc.click(style);
+    await doc.sees(row('Quote'), 'the style menu did not open again');
+    assert.equal(await doc.inDoc(ticked), 'Quote');
+    await doc.click(row('Body'));
+    await doc.sees(`${block('Words to quote.')} && !${block('Words to quote.')}.closest('blockquote')`, 'Body did not take the words out of the quote');
+    await closed();
+
+    // A callout is a quote with a look of its own: Quote is off there.
+    await doc.inDoc(`(() => {
+      const words = document.createTreeWalker(document.querySelector('.doc-text blockquote'), NodeFilter.SHOW_TEXT);
+      while (words.nextNode() && !words.currentNode.data.includes('callout'));
+      const at = words.currentNode.data.indexOf('Words');
+      document.querySelector('.doc-text').focus();
+      getSelection().setBaseAndExtent(words.currentNode, at, words.currentNode, at + 5);
+      ${CARET_SET};
+    })()`);
+    await focusTaken(doc.page);
+    await doc.click(style);
+    await doc.sees(`${row('Quote')}?.getAttribute('aria-disabled') === 'true'`, 'Quote is offered in a callout');
+
+    // Font styles beside the menu sets the fonts of the whole doc.
+    await doc.click(row('Font styles'));
+    await doc.sees(`[...document.querySelectorAll('[role=menuitemradio]')].some(each => each.textContent === 'Headings')`, 'Font styles did not open');
+    await pause(250);
+    await shot(doc.page, 'toolbar-font-styles.png');
+    await doc.click(`[...document.querySelectorAll('[role=menuitemradio]')].find(each => each.textContent === 'Headings')`);
+    await doc.click(`[...document.querySelectorAll('[role=menu] [role=menuitem]')].find(each => each.textContent.trim() === 'Georgia')`);
+    await doc.sees(`document.querySelector('.doc-page').dataset.headingFont === 'georgia'`, 'the headings’ font did not change');
+    assert.deepEqual(doc.page.problems, []);
+  });
+
+  it('the toolbar’s lists and alignments are rows of icons the arrow keys go along', T, async () => {
+    const doc = await open('icon-rows', 'First line.\n\nSecond line.');
+    const choices = `[...document.querySelectorAll('[role=menu] [data-menu-icons] [role^=menuitem]')]`;
+    const choice = name => `${choices}.find(each => each.getAttribute('aria-label') === ${JSON.stringify(name)})`;
+    const names = `${choices}.map(each => each.getAttribute('aria-label'))`;
+    const on = `${choices}.filter(each => each.getAttribute('aria-checked') === 'true').map(each => each.getAttribute('aria-label')).join()`;
+    const line = `[...document.querySelectorAll('.doc-text p')].find(each => each.textContent === 'First line.')`;
+    const closed = () => doc.sees(`!document.querySelector('[role=menu]')`, 'the menu did not close');
+    const list = `document.querySelector('[data-selbar] button[aria-label="List"]')`;
+    const align = `document.querySelector('[data-testid="selbar-align"]')`;
+    await doc.select('First line.', 0, 5);
+    await doc.click(list);
+    await doc.sees(choice('Toggle list'), 'List has no toggle list');
+    assert.deepEqual(await doc.inDoc(names), ['Bulleted list', 'Numbered list', 'Checklist', 'Toggle list']);
+    assert.equal(await doc.inDoc(`new Set(${choices}.map(each => Math.round(each.getBoundingClientRect().top))).size`), 1, 'the lists are not in one row');
+    assert.deepEqual(await doc.inDoc(`[...new Set(${choices}.map(each => each.querySelector('svg').getBoundingClientRect().width))]`), [16], 'the icons are squeezed');
+    await pause(250);
+    await shot(doc.page, 'toolbar-lists.png');
+    await doc.click(choice('Toggle list'));
+    await doc.sees(`${line}?.closest('.doc-toggle')`, 'no toggle was made');
+    await closed();
+    await doc.click(list);
+    await doc.sees(choice('Toggle list'), 'List did not open again');
+    assert.equal(await doc.inDoc(on), 'Toggle list');
+    await doc.click(choice('Toggle list'));
+    await doc.sees(`${line} && !${line}.closest('li')`, 'the toggle did not go back to a plain line');
+    await closed();
+
+    // By the keyboard: Right goes along the row, Enter picks.
+    await doc.click(align);
+    await doc.sees(choice('Decrease indent'), 'Align has no indent');
+    assert.deepEqual(await doc.inDoc(names), ['Align left', 'Align center', 'Align right', 'Justify', 'Increase indent', 'Decrease indent']);
+    assert.equal(await doc.inDoc(on), 'Align left');
+    assert.equal(await doc.inDoc(`${choice('Decrease indent')}.getAttribute('aria-disabled')`), 'true');
+    await pause(250);
+    await shot(doc.page, 'toolbar-align.png');
+    await doc.page.press('ArrowDown');
+    await doc.sees(`document.activeElement?.getAttribute('aria-label') === 'Align left'`, 'the keyboard is not on the first choice');
+    await doc.page.press('ArrowRight');
+    await doc.page.press('ArrowRight');
+    await doc.sees(`document.activeElement?.getAttribute('aria-label') === 'Align right'`, 'Right does not go along the row');
+    await doc.page.press('Enter');
+    await doc.sees(`${line}.style.textAlign === 'right'`, 'Enter did not align the line');
+    assert.deepEqual(doc.page.problems, []);
+  });
+
+  it('Clear formatting takes off colours, sizes and spacing, and is off when there is nothing to clear', T, async () => {
+    const doc = await open('clear', 'A **bold _and slanted_** line with a [link](https://example.com).\n\nPlain.');
+    const clear = `document.querySelector('[data-selbar] button[aria-label="Clear formatting"]')`;
+    const line = `document.querySelector('.doc-text p')`;
+    await doc.select('Plain.', 0, 6);
+    await doc.sees(`${clear}?.disabled`, 'Clear formatting is offered on plain words');
+    const all = `(() => { const p = ${line}; document.querySelector('.doc-text').focus(); getSelection().selectAllChildren(p); ${CARET_SET}; })()`;
+    await doc.inDoc(all);
+    await doc.click(`document.querySelector('[data-testid="selbar-spacing"]')`);
+    await doc.click(menuItem('Double'));
+    await doc.sees(`${line}.style.lineHeight === '2'`, 'the spacing did not change');
+    await doc.sees(`!document.querySelector('[role=menu]') && ${clear} && !${clear}.disabled`, 'Clear formatting is off on formatted words');
+    await doc.click(clear);
+    await doc.sees(`!${line}.querySelector('strong, em, a, [data-font-size]') && !${line}.style.lineHeight`, 'some formatting stayed');
+    await doc.sees(`${clear}?.disabled`, 'there is still something to clear');
+    await doc.sees(`[...document.querySelectorAll('[aria-live]')].some(each => each.textContent.includes('Formatting cleared'))`, 'it was not said');
+    await doc.saves(/^A bold and slanted line with a link\.$/m);
+    assert.deepEqual(doc.page.problems, []);
+  });
+
+  it('a colour of one’s own is drawn as it is on a light page, as its nearest colour on a dark one, and exported as it is', T, async () => {
+    const doc = await open('own-colour', 'Warm words and deep words.');
+    const tool = name => `document.querySelector('[data-selbar] button[aria-label=${JSON.stringify(name)}]')`;
+    const tab = name => `[...document.querySelectorAll('[role=menuitemradio]')].find(each => each.textContent === ${JSON.stringify(name)})`;
+    const field = `document.querySelector('[role=menu] input[aria-label="Color value"]')`;
+    const mod = { [process.platform === 'darwin' ? 'meta' : 'ctrl']: true, commands: ['selectAll'] };
+    const pick = async (name, hex) => {
+      await doc.click(tool(name));
+      await doc.sees(tab('Custom'), `${name} has no Custom`);
+      await doc.click(tab('Custom'));
+      await doc.sees(field, 'Custom has no colour field');
+      await doc.click(field);
+      await doc.page.press('a', mod);
+      await doc.page.type(hex);
+      await doc.page.press('Enter');
+    };
+    const said = text => doc.sees(`[...document.querySelectorAll('[aria-live]')].some(each => each.textContent.includes(${JSON.stringify(text)}))`, `not said: ${text}`);
+    const ink = `document.querySelector('.doc-text [data-own-ink]')`;
+    const fill = `document.querySelector('.doc-text mark[data-own-fill]')`;
+    const look = (element, property) => doc.inDoc(`getComputedStyle(${element})[${JSON.stringify(property)}]`);
+    await doc.page.cdpFrames('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+
+    await doc.select('Warm words and deep words.', 0, 4);
+    await pick('Text color', '#ff9d9d');
+    await doc.sees(`${ink}?.textContent === 'Warm'`, 'the colour was not set');
+    await said('Text color #FF9D9D');
+    // The menu stays for another go: this one can't be read on white.
+    await doc.sees(`document.querySelector('[role=menu]')?.textContent.includes('Poor contrast')`, 'pale words on white are not called poor');
+    await pause(300);
+    await shot(doc.page, 'toolbar-own-colour.png');
+    await doc.click(`[...document.querySelectorAll('[role=menu] button')].find(each => each.textContent === 'Use a readable shade')`);
+    await doc.sees(`document.querySelector('[role=menu]')?.textContent.includes('Good contrast')`, 'the readable shade does not read');
+    await doc.click(field);
+    await doc.page.press('a', mod);
+    await doc.page.type('#c53030');
+    await doc.page.press('Enter');
+    await doc.sees(`${ink}?.dataset.ownInk === '#c53030' && ${ink}.dataset.textColor === 'red'`, 'the second colour was not set');
+    assert.equal(await look(ink, 'color'), 'rgb(197, 48, 48)');
+    await doc.page.press('Escape');
+    await doc.sees(`!document.querySelector('[role=menu]')`, 'Escape did not close the menu');
+    await doc.saves(/<span data-text-color="red#c53030">Warm<\/span>/);
+
+    // On a dark highlight the words turn light.
+    await doc.inDoc(`(() => {
+      const node = [...document.querySelector('.doc-text p').childNodes].at(-1);
+      document.querySelector('.doc-text').focus();
+      getSelection().setBaseAndExtent(node, node.data.indexOf('deep'), node, node.data.indexOf('deep') + 4);
+      ${CARET_SET};
+    })()`);
+    await focusTaken(doc.page);
+    await pick('Fill color', '#103070');
+    await doc.sees(`${fill}?.textContent === 'deep'`, 'the fill was not set');
+    assert.deepEqual([await look(fill, 'backgroundColor'), await look(fill, 'color')], ['rgb(16, 48, 112)', 'rgb(255, 255, 255)']);
+    await doc.page.press('Escape');
+    await doc.sees(`!document.querySelector('[role=menu]')`, 'Escape did not close the menu');
+    // The menu opens on the tab in use.
+    await doc.click(tool('Fill color'));
+    await doc.sees(`${field}?.value.toLowerCase() === '#103070'`, 'the menu does not open on the colour in use');
+    await doc.click(tab('Colors'));
+    await doc.sees(menuItem('None'), 'the colours do not show');
+    await pause(300);
+    await shot(doc.page, 'toolbar-fill.png');
+    await doc.page.press('Escape');
+    await doc.sees(`!document.querySelector('[role=menu]')`, 'Escape did not close the menu');
+
+    // Files of the doc take the colours themselves, and the light words on the dark one.
+    await doc.saves(/==deep==/);
+    const out = path.join(path.dirname(doc.root), 'own.html');
+    assert.equal((await docs.run(['export', doc.root, '--format', 'html', '--out', out])).code, 0);
+    const html = fs.readFileSync(out, 'utf8');
+    for (const colour of [/color: ?#c53030/i, /background(?:-color)?: ?#103070/i, /color: ?#ffffff/i]) assert.match(html, colour);
+
+    // Dark pages draw the nearest colour of the menu.
+    await doc.page.cdpFrames('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    const named = variable => `(() => { const each = document.createElement('span'); each.style.color = 'var(${variable})'; document.querySelector('.doc-page').append(each); const { color } = getComputedStyle(each); each.remove(); return color; })()`;
+    assert.ok(await until(async () => (await look(ink, 'color')) === (await doc.inDoc(named('--doc-text-red'))), 5000), 'the dark page does not draw red');
+    assert.equal(await look(fill, 'backgroundColor'), await doc.inDoc(named('--doc-mark-blue')));
+    await shot(doc.page, 'toolbar-own-dark.png');
+    await doc.page.cdpFrames('Emulation.setEmulatedMedia', { features: [] });
+    assert.deepEqual(doc.page.problems, []);
+  });
+
   it('a picture without alt text: Edit alt text takes the words at once', T, async () => {
     const doc = await open('alt', `![](data:image/png;base64,${png([30, 90, 200], { width: 120, height: 60 }).toString('base64')})\n\nElsewhere.`);
     await doc.page.rightClick(...(await doc.place(`document.querySelector('.doc-media img')`)));

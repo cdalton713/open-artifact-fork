@@ -942,7 +942,7 @@ class InlineParser {
           continue;
         }
         // A text colour, spelled as the page copies it: <span data-text-color="red">…</span>.
-        const span = /^<span\s+data-text-color=(["']?)([A-Za-z-]+)\1\s*>([\s\S]*?)<\/span>/.exec(rest);
+        const span = /^<span\s+data-text-color=(["']?)([A-Za-z-]+(?:#[0-9A-Fa-f]{6})?)\1\s*>([\s\S]*?)<\/span>/.exec(rest);
         const color = span && textColorOf(span[2]);
         if (span && color) {
           flush();

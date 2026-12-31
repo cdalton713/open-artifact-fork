@@ -82,6 +82,7 @@ describe('format from parts', () => {
   it('removes a mark', () => assert.equal(said({ italic: true }), 'Remove format: Italic “word”'));
   it('adds and removes marks at once', () => assert.equal(said({ italic: true }, { bold: true }), 'Format: +Bold, −Italic “word”'));
   it('names a text color', () => assert.equal(said(undefined, { textColor: 'red' }), 'Format: Text color (red) “word”'));
+  it('names a color of one’s own by its value', () => assert.equal(said(undefined, { textColor: 'red#c53030' }), 'Format: Text color (#C53030) “word”'));
   it('identifies the highlight color on a change and removal', () => {
     assert.equal(said({ highlight: 'red' }, { highlight: 'green' }), 'Format: Highlight (green) “word”');
     assert.equal(said({ highlight: 'pink' }), 'Remove format: Highlight (pink) “word”');

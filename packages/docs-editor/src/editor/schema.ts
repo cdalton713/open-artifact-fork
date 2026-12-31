@@ -4,7 +4,7 @@
  * `suggestIns` / `suggestDel` / `suggestFormat` mark.
  */
 import { type DOMOutputSpec, type Mark, type Node as PMNode, type NodeSpec, type MarkSpec, Schema } from 'prosemirror-model';
-import { type ThemeFill, type ThemeInk, textColorOf, DEVICE_FONTS, type DocFont, footnoteKeyOf, hostedVideoAttrs, hostedVideoOf, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, readFormatChanges, storedBlockStyle, TABLE_STYLES, videoStills, webFontBySlug } from '@openartifactsai/docs-core';
+import { colorParts, lightTextOn, type ThemeFill, type ThemeInk, textColorOf, DEVICE_FONTS, type DocFont, footnoteKeyOf, hostedVideoAttrs, hostedVideoOf, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, readFormatChanges, storedBlockStyle, TABLE_STYLES, videoStills, webFontBySlug } from '@openartifactsai/docs-core';
 import { isAllowedHref, normalizeHref } from '../selbar/link-url.ts';
 import type { EditorView } from 'prosemirror-view';
 import { ensureWebFontLoaded } from '../page/web-fonts.ts';
@@ -80,8 +80,31 @@ export function fontCss(font: DocFont): string {
 export const TEXT_COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'teal', 'purple', 'pink'] as const;
 /** Highlight colours the menu offers, in its order; yellow is the mark with no colour of its own. */
 export const HIGHLIGHT_COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'] as const;
-export type HighlightColor = (typeof HIGHLIGHT_COLORS)[number] | ThemeFill;
-export type TextColor = (typeof TEXT_COLORS)[number] | ThemeInk;
+type HighlightName = (typeof HIGHLIGHT_COLORS)[number];
+type TextName = (typeof TEXT_COLORS)[number];
+/** A colour of the menu or the theme, or one's own: the menu's nearest name and the colour itself (`red#c53030`). */
+export type HighlightColor = HighlightName | ThemeFill | `${HighlightName}#${string}`;
+export type TextColor = TextName | ThemeInk | `${TextName}#${string}`;
+
+/**
+ * A colour as the attributes the stylesheet reads: its name in `attr`, and one's own colour beside it, which light
+ * pages draw in place of the name's.
+ */
+function colorAttrs(attr: string, kind: 'ink' | 'fill', value: unknown): Record<string, string> {
+  const { name, hex } = colorParts(value);
+  return {
+    ...(name ? { [attr]: name } : {}),
+    ...(hex ? { [`data-own-${kind}`]: hex, style: `--own-${kind}:${hex}` } : {}),
+    ...(hex && kind === 'fill' && lightTextOn(hex) ? { 'data-deep-fill': '' } : {}),
+  };
+}
+
+/** The colour {@link colorAttrs} wrote, as the mark keeps it. */
+function colorFromDom(dom: HTMLElement, attr: string, kind: 'ink' | 'fill'): string {
+  const name = dom.getAttribute(attr) ?? '';
+  const own = `${name}${dom.getAttribute(`data-own-${kind}`) ?? ''}`.toLowerCase();
+  return colorParts(own).hex ? own : name;
+}
 
 const nodes: Record<string, NodeSpec> = {
   doc: { content: 'block+' },
@@ -381,8 +404,8 @@ const marks: Record<string, MarkSpec> = {
   },
   highlight: {
     attrs: { color: { default: null } },
-    parseDOM: [{ tag: 'mark', getAttrs: dom => ({ color: dom.getAttribute('data-color') || null }) }],
-    toDOM: (mark: Mark) => ['mark', mark.attrs.color ? { 'data-color': mark.attrs.color } : {}, 0],
+    parseDOM: [{ tag: 'mark', getAttrs: dom => ({ color: colorFromDom(dom, 'data-color', 'fill') || null }) }],
+    toDOM: (mark: Mark) => ['mark', colorAttrs('data-color', 'fill', mark.attrs.color), 0],
   },
   link: {
     attrs: { href: {} },
@@ -404,12 +427,12 @@ const marks: Record<string, MarkSpec> = {
       {
         tag: 'span[data-text-color]',
         getAttrs: dom => {
-          const color = textColorOf(dom.getAttribute('data-text-color'));
+          const color = textColorOf(colorFromDom(dom, 'data-text-color', 'ink'));
           return color ? { color } : false;
         },
       },
     ],
-    toDOM: (mark: Mark) => ['span', { 'data-text-color': mark.attrs.color }, 0],
+    toDOM: (mark: Mark) => ['span', colorAttrs('data-text-color', 'ink', mark.attrs.color), 0],
   },
   fontSize: {
     attrs: { size: {} },
@@ -473,8 +496,10 @@ export function formatPreviewAttrs(change: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const { mark, on: adds, value } of readFormatChanges(`fmt:${change}`) ?? []) {
     (adds ? on : off).push(mark);
-    if (adds && mark === 'highlight') out['data-fmt-highlight'] = value ?? 'yellow';
-    if (adds && mark === 'textColor' && value) out['data-text-color'] = value;
+    if (!adds || (mark !== 'highlight' && mark !== 'textColor')) continue;
+    const { style, ...attrs } = mark === 'highlight' ? colorAttrs('data-fmt-highlight', 'fill', value ?? 'yellow') : colorAttrs('data-text-color', 'ink', value);
+    Object.assign(out, attrs);
+    if (style) out.style = out.style ? `${out.style};${style}` : style;
   }
   if (on.length) out['data-fmt-on'] = on.join(' ');
   if (off.length) out['data-fmt-off'] = off.join(' ');

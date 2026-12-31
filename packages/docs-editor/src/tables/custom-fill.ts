@@ -1,4 +1,5 @@
 /** A cell colour of one's own: the panel the colour menus' Custom opens, and the shade that keeps the cell's text readable. */
+import { lightTextOn } from '@openartifactsai/docs-core';
 import { contrastRatio, formatHex, toRgba } from '@openartifactsai/ui/color';
 import { create } from 'zustand';
 
@@ -6,20 +7,18 @@ import { create } from 'zustand';
 export const READABLE = 4.5;
 
 export interface FillAsk {
-  /** The cell the panel sits by. */
   /** The cell the panel sits by, found again each time (the editor may draw it anew once its colour changes). */
   anchor: () => Element | null;
   /** The cells' fill now (`#rrggbb`), if they share one. */
   current: string | null;
-  /** The colour of the cells' text, to weigh the fill against. */
-  ground: string | null;
   pick(value: string): void;
 }
 
-export const useCustomFill = create<{ ask: FillAsk | null }>(() => ({ ask: null }));
+/** `serial` tells one asking from the next. */
+export const useCustomFill = create<{ ask: FillAsk | null; serial: number }>(() => ({ ask: null, serial: 0 }));
 
 export function askCustomFill(ask: FillAsk): void {
-  useCustomFill.setState({ ask });
+  useCustomFill.setState(({ serial }) => ({ ask, serial: serial + 1 }));
 }
 
 export function closeCustomFill(): void {
@@ -31,6 +30,9 @@ export function fillHex(value: string): string | null {
   const rgba = toRgba(value);
   return rgba ? formatHex({ ...rgba, a: 1 }) : null;
 }
+
+/** The colour a cell's text takes on a fill of one's own, as tables.css draws it. */
+export const cellInkOn = (fill: string): string => (lightTextOn(fill) ? '#ffffff' : '#1f1e1d');
 
 /** Whether `text` reads well on `fill`; null when either can't be read. */
 export function readsWell(fill: string, text: string): boolean | null {

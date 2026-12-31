@@ -26,9 +26,9 @@ export function ActionItem({ view, action }: { view: EditorView; action: TableAc
   );
 }
 
-/** A colour's dot, drawn the way the cell draws it. */
+/** A colour's swatch, drawn the way the cell draws it. */
 export function ColorDot({ value }: { value: string | null }): ReactNode {
-  return <span className="block size-3.5 rounded-full ring-1 ring-inset ring-chrome-line" data-cell-swatch={value ?? 'none'} />;
+  return <span className="block size-4 rounded-[4px] ring-1 ring-inset ring-chrome-line" data-cell-swatch={value ?? 'none'} />;
 }
 
 export function ColorItems({ current, onPick, onCustom }: { current: string | null | undefined; onPick(value: string | null): void; onCustom?(): void }): ReactNode {
@@ -36,12 +36,12 @@ export function ColorItems({ current, onPick, onCustom }: { current: string | nu
   return (
     <>
       {CELL_COLORS.map(color => (
-        <ChromeMenuItem key={color.label} checked={current === color.value} icon={<ColorDot value={color.value} />} onSelect={() => onPick(color.value)}>
+        <ChromeMenuItem key={color.label} checked={current === color.value} checkAt="end" icon={<ColorDot value={color.value} />} onSelect={() => onPick(color.value)}>
           {color.label}
         </ChromeMenuItem>
       ))}
       {onCustom ? (
-        <ChromeMenuItem checked={own} icon={own ? <span className="block size-3.5 rounded-full ring-1 ring-inset ring-chrome-line" style={{ background: current ?? undefined }} /> : <Palette className="size-4" strokeWidth={1.75} />} onSelect={onCustom}>
+        <ChromeMenuItem checked={own} checkAt="end" icon={own ? <span className="block size-4 rounded-[4px] ring-1 ring-inset ring-chrome-line" style={{ background: current ?? undefined }} /> : <Palette className="size-4" strokeWidth={1.75} />} onSelect={onCustom}>
           {uiText('Custom')}
         </ChromeMenuItem>
       ) : null}

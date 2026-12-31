@@ -113,16 +113,26 @@ describe('formatting on the page', () => {
 });
 
 describe('formatting keys', () => {
-  it('clears character formatting but keeps the size and font; Enter after a styled line keeps its paragraph styles', async () => {
-    const { clearFormatting, splitKeepingStyles } = await import('../src/editor/commands.ts');
+  it('clears the words’ formatting, and the spacing of a paragraph selected whole; Enter after a styled line keeps its paragraph styles', async () => {
+    const { canClearFormatting, clearFormatting, splitKeepingStyles } = await import('../src/editor/commands.ts');
     const { schema } = await import('../src/editor/schema.ts');
     const { marks, nodes } = schema;
-    const text = schema.text('Hello', [marks.bold!.create(), marks.link!.create({ href: 'https://example.com' }), marks.fontSize!.create({ size: '18' })]);
+    const text = schema.text('Hello', [marks.bold!.create(), marks.link!.create({ href: 'https://example.com' }), marks.fontSize!.create({ size: '18' }), marks.fontFamily!.create({ font: 'georgia' }), marks.baseline!.create({ shift: 'super' })]);
     const heading = nodes.paragraph!.create({ heading: 2, indent: 20, spaceAfter: 6, align: 'center' }, text);
     let state = EditorState.create({ doc: nodes.doc!.create(null, [heading]) });
+    // Part of the words: only theirs, and the paragraph keeps its spacing.
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1, 3)));
+    assert.equal(canClearFormatting(state), true);
+    clearFormatting(state, tr => (state = state.apply(tr)));
+    assert.deepEqual([state.doc.firstChild!.childCount, state.doc.firstChild!.firstChild!.marks.length, state.doc.firstChild!.attrs.spaceAfter], [2, 0, 6]);
+    assert.equal(canClearFormatting(state), false, 'nothing is left to clear there');
+
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1, 6)));
     clearFormatting(state, tr => (state = state.apply(tr)));
-    assert.deepEqual(state.doc.firstChild!.firstChild!.marks.map(mark => mark.type.name), ['fontSize']);
+    const cleared = state.doc.firstChild!;
+    assert.deepEqual(cleared.firstChild!.marks, []);
+    assert.deepEqual([cleared.attrs.heading, cleared.attrs.indent, cleared.attrs.align, cleared.attrs.spaceAfter], [2, 20, 'center', null], 'the kind, the indent and the alignment stay');
+    assert.equal(canClearFormatting(state), false);
 
     state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 6)));
     splitKeepingStyles(state, tr => (state = state.apply(tr)));

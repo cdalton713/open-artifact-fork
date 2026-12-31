@@ -8,6 +8,7 @@ import { liftListItem, sinkListItem, wrapInList } from 'prosemirror-schema-list'
 import { type Command, type EditorState, NodeSelection, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection, selectedRect } from 'prosemirror-tables';
 import { type HighlightColor, isFormulaMark, isSuggestionMark, schema, type TextColor } from './schema.ts';
+import { calloutKind } from '../callout/callout.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 import { uiText } from '@openartifactsai/ui/language';
 
@@ -17,18 +18,46 @@ export type ListKind = 'bullet' | 'ordered' | 'check';
 
 /** The marks Clear formatting takes off; a link stays on the words typed next. */
 const CLEARED_MARKS = ['bold', 'italic', 'underline', 'strike', 'link', 'highlight', 'textColor', 'code'].map(name => marks[name]!);
+/** What it takes off too, but not while suggesting: no suggestion holds a change of these yet. */
+const CLEARED_EDITING = ['fontSize', 'fontFamily', 'baseline'].map(name => marks[name]!);
+const CLEARED_SPACING = ['lineSpacing', 'spaceBefore', 'spaceAfter'] as const;
 
-/** Takes the character formatting off the selection, or off what the cursor types next. */
-export const clearFormatting: Command = (state, dispatch) => {
+/** The edit that clears the formatting, or null when the selection has none. */
+function clearedFormatting(state: EditorState): Transaction | null {
+  const editing = !suggestingNow();
+  const cleared = editing ? [...CLEARED_MARKS, ...CLEARED_EDITING] : CLEARED_MARKS;
   if (state.selection.empty) {
     const now = state.storedMarks ?? state.selection.$from.marks();
-    const kept = now.filter(mark => mark.type === marks.link || isFormulaMark(mark) || !CLEARED_MARKS.includes(mark.type));
-    if (kept.length !== now.length) dispatch?.(state.tr.setStoredMarks(kept));
-    return true;
+    const kept = now.filter(mark => mark.type === marks.link || isFormulaMark(mark) || !cleared.includes(mark.type));
+    return kept.length === now.length ? null : state.tr.setStoredMarks(kept);
   }
   const tr = state.tr;
-  for (const { $from, $to } of state.selection.ranges) for (const type of CLEARED_MARKS) tr.removeMark($from.pos, $to.pos, type === marks.code ? type.create() : type);
-  if (tr.docChanged) dispatch?.(tr.scrollIntoView());
+  for (const { $from, $to } of state.selection.ranges) {
+    for (const type of cleared) tr.removeMark($from.pos, $to.pos, type === marks.code ? type.create() : type);
+    // A paragraph's spacing goes only with all of its words.
+    if (editing)
+      state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+        if (node.type !== nodes.paragraph) return !node.isTextblock;
+        const whole = $from.pos <= pos + 1 && $to.pos >= pos + node.nodeSize - 1;
+        if (whole && CLEARED_SPACING.some(key => node.attrs[key] !== null)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...Object.fromEntries(CLEARED_SPACING.map(key => [key, null])) });
+        return false;
+      });
+  }
+  return tr.docChanged ? tr.scrollIntoView() : null;
+}
+
+export const canClearFormatting = (state: EditorState): boolean => clearedFormatting(state) !== null;
+
+/**
+ * Takes the formatting off the selection, and the line spacing off the paragraphs it covers, or takes the formatting
+ * off what the cursor types next. The key is the page's even when there is nothing to clear.
+ */
+export const clearFormatting: Command = (state, dispatch) => {
+  const tr = dispatch && clearedFormatting(state);
+  if (tr) {
+    dispatch(tr);
+    announce(uiText('Formatting cleared'));
+  }
   return true;
 };
 
@@ -364,15 +393,27 @@ export const bodyToTitle: Command = (state, dispatch) => {
   return true;
 };
 
+/** The innermost quote (or callout, which is one too) around the selection's start. */
+export function quoteAround({ selection: { $from } }: EditorState): PMNode | null {
+  for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === nodes.blockquote) return $from.node(depth);
+  return null;
+}
+
 export const toggleQuote: Command = (state, dispatch) => {
   const { $from, $to } = state.selection;
-  if (!Array.from({ length: $from.depth }, (_, i) => $from.node(i + 1)).some(node => node.type === nodes.blockquote)) return wrapIn(nodes.blockquote!)(state, dispatch);
+  if (!quoteAround(state)) return wrapIn(nodes.blockquote!)(state, dispatch);
   const quoted = $from.blockRange($to, node => node.type === nodes.blockquote);
   const depth = quoted && liftTarget(quoted);
   if (!quoted || typeof depth !== 'number') return lift(state, dispatch);
   dispatch?.(state.tr.lift(quoted, depth).scrollIntoView());
   return true;
 };
+
+/** Body text: headings and code become plain lines; plain lines in a quote come out of it. */
+export const toBodyText: Command = chainCommands(setBlockStyle('paragraph'), (state, dispatch) => {
+  const quote = quoteAround(state);
+  return quote && !calloutKind(quote) ? toggleQuote(state, dispatch) : false;
+});
 
 export const toggleCodeBlock: Command = (state, dispatch) =>
   state.selection.$from.parent.type === nodes.codeBlock ? setBlockType(nodes.paragraph!)(state, dispatch) : setBlockType(nodes.codeBlock!)(state, dispatch);

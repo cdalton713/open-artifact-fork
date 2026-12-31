@@ -20,7 +20,7 @@ import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
-import { forwardRef, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from 'react';
 import type { ChromeDraw, ShellConnection } from '@openartifactsai/runtime';
 import {
   ariaPressed,
@@ -544,6 +544,78 @@ export function ChromeMenuIconItem({
   );
 }
 
+/** Left and Right go round the choices of a row in a menu whose own keys are Up and Down. */
+function moveAlongRow(event: KeyboardEvent<HTMLElement>, row: Element | null | undefined, items: string): void {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  const all = [...(row?.querySelectorAll<HTMLElement>(items) ?? [])];
+  const at = all.indexOf(event.currentTarget);
+  const forward = (event.key === 'ArrowRight') === (getComputedStyle(event.currentTarget).direction !== 'rtl');
+  all[(at + (forward ? 1 : all.length - 1)) % all.length]?.focus();
+  event.preventDefault();
+}
+
+/** Choices of a menu side by side as icons, for a set known by its pictures (lists, alignments). */
+export function ChromeMenuIconRow({ label, children }: { label: string; children: ReactNode }): ReactNode {
+  return (
+    <div role="group" aria-label={label} data-menu-icons="" className="flex items-center gap-0.5">
+      {children}
+    </div>
+  );
+}
+
+/** A line between two sets of a {@link ChromeMenuIconRow}. */
+export function ChromeMenuIconDivider(): ReactNode {
+  return <BaseMenu.Separator orientation="vertical" className="mx-1 h-4 w-px shrink-0 bg-chrome-line" />;
+}
+
+/** One icon of a {@link ChromeMenuIconRow}: named and explained by its tip, and the menu closes once it is picked. */
+export function ChromeMenuIconChoice({
+  label,
+  shortcut,
+  reason,
+  checked,
+  disabled,
+  onSelect,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  /** Why it is off, shown and announced in place of the name's tip. */
+  reason?: string;
+  /** Left out for a step (an indent) rather than a choice. */
+  checked?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+}): ReactNode {
+  const reasonId = useId();
+  const props = {
+    className: cn(ITEM, 'w-8 shrink-0 justify-center !px-0', checked && 'bg-chrome-pressed text-chrome-pressed-fg data-[highlighted]:bg-chrome-pressed'),
+    'aria-label': label,
+    'aria-describedby': reason === undefined ? undefined : reasonId,
+    label,
+    disabled,
+    closeOnClick: true,
+    onClick: (event: ReactMouseEvent<HTMLElement>) => {
+      swallowFollowUpClicks(event.nativeEvent);
+      onSelect();
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => moveAlongRow(event, event.currentTarget.closest('[data-menu-icons]'), '[role^="menuitem"]'),
+  };
+  return (
+    <>
+      <Tip label={reason ?? label} shortcut={reason === undefined ? shortcut : undefined} side="bottom">
+        {checked === undefined ? <BaseMenu.Item {...props}>{children}</BaseMenu.Item> : <BaseMenu.CheckboxItem {...props} checked={checked}>{children}</BaseMenu.CheckboxItem>}
+      </Tip>
+      {reason === undefined ? null : (
+        <span id={reasonId} hidden>
+          {reason}
+        </span>
+      )}
+    </>
+  );
+}
+
 /**
  * A row of choices at the top of a menu that switch what the menu shows (Styles or Custom): picking one keeps the menu
  * open, and Left and Right move between them.
@@ -567,14 +639,7 @@ export function ChromeMenuSegments<T extends string>({
           value={option.value}
           closeOnClick={false}
           className="flex h-6 cursor-default select-none items-center rounded-[6px] px-2 text-[12px] font-medium text-chrome-muted outline-none data-[checked]:bg-chrome-hover data-[checked]:text-chrome-fg data-[highlighted]:text-chrome-fg"
-          onKeyDown={(event) => {
-            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-            const items = [...(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])];
-            const at = items.indexOf(event.currentTarget);
-            const forward = (event.key === 'ArrowRight') === (getComputedStyle(event.currentTarget).direction !== 'rtl');
-            items[(at + (forward ? 1 : items.length - 1)) % items.length]?.focus();
-            event.preventDefault();
-          }}
+          onKeyDown={(event) => moveAlongRow(event, event.currentTarget.parentElement, '[role="menuitemradio"]')}
         >
           {option.label}
         </BaseMenu.RadioItem>

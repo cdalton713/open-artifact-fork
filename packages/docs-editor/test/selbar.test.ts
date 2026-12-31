@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EditorState, TextSelection } from 'prosemirror-state';
+import { toBodyText, toggleQuote } from '../src/editor/commands.ts';
 import { readFormat } from '../src/editor/format.ts';
-import { schema } from '../src/editor/schema.ts';
+import { formatPreviewAttrs, schema } from '../src/editor/schema.ts';
 import { formatChord } from '../src/selbar/chords.ts';
+import { fillCss, inkCss, ownHighlight, ownTextColor } from '../src/selbar/colors.ts';
 import { docHeadings, findPlace, headingHref, matchTargets, parseDocHref, placeThere, tabHref } from '../src/selbar/fragments.ts';
 import { checkHref, hrefProblem, isAllowedHref, normalizeHref, shortLink, webLinkParts } from '../src/selbar/link-url.ts';
 import { type BarStand, placeBeside, scrollClear, standsStill } from '../src/selbar/placement.ts';
@@ -30,6 +32,78 @@ describe('selection colours', () => {
     assert.deepEqual(colors(1, 3), ['red', undefined]);
     assert.deepEqual(colors(2, 4), [undefined, null]);
     assert.deepEqual(colors(3, 4), [null, null]);
+  });
+});
+
+describe('a colour of one’s own', () => {
+  it('goes by the menu’s nearest name; text has no blue, so blue goes by purple', () => {
+    assert.equal(ownTextColor('#C53030'), 'red#c53030');
+    assert.equal(ownTextColor('#2563eb'), 'purple#2563eb');
+    assert.equal(ownHighlight('#2563eb'), 'blue#2563eb');
+    assert.equal(ownHighlight('#ffe066'), 'yellow#ffe066');
+    assert.equal(ownTextColor('#6b4423'), 'orange#6b4423');
+    for (const grey of ['#000000', '#888888', '#ffffff']) assert.equal(ownTextColor(grey), `grey${grey}`);
+  });
+
+  it('is drawn itself on a light page, and as the name’s shade on a dark one', () => {
+    assert.deepEqual([inkCss('red#c53030', false), inkCss('red#c53030', true), inkCss(null, true)], ['#c53030', 'var(--doc-text-red)', 'var(--doc-text)']);
+    assert.deepEqual([fillCss('yellow#ffe066', false), fillCss('yellow#ffe066', true), fillCss('blue', false)], ['#ffe066', 'var(--doc-mark)', 'var(--doc-mark-blue)']);
+  });
+
+  it('puts the name and the colour on the words, and light words on a dark highlight', () => {
+    const attrs = (name: 'textColor' | 'highlight', color: string | null) => (schema.marks[name]!.spec.toDOM!(schema.marks[name]!.create({ color }), true) as [string, object])[1];
+    assert.deepEqual(attrs('textColor', 'red'), { 'data-text-color': 'red' });
+    assert.deepEqual(attrs('textColor', 'red#c53030'), { 'data-text-color': 'red', 'data-own-ink': '#c53030', style: '--own-ink:#c53030' });
+    assert.deepEqual(attrs('highlight', null), {});
+    assert.deepEqual(attrs('highlight', 'yellow#ffe066'), { 'data-color': 'yellow', 'data-own-fill': '#ffe066', style: '--own-fill:#ffe066' });
+    assert.deepEqual(attrs('highlight', 'blue#103070'), { 'data-color': 'blue', 'data-own-fill': '#103070', style: '--own-fill:#103070', 'data-deep-fill': '' });
+    assert.deepEqual(formatPreviewAttrs('+highlight=yellow#ffe066 +textColor=red#c53030'), {
+      'data-fmt-highlight': 'yellow',
+      'data-own-fill': '#ffe066',
+      'data-text-color': 'red',
+      'data-own-ink': '#c53030',
+      style: '--own-fill:#ffe066;--own-ink:#c53030',
+      'data-fmt-on': 'highlight textColor',
+    });
+  });
+});
+
+describe('quoting from the style menu', () => {
+  const stateOf = (...blocks: Parameters<NonNullable<typeof nodes.doc>['create']>[1][]) => {
+    const doc = nodes.doc!.create(null, blocks as never);
+    let from = 0;
+    doc.descendants((node, pos) => {
+      if (node.isText && node.text!.includes('here')) from = pos + node.text!.indexOf('here');
+    });
+    return EditorState.create({ doc, selection: TextSelection.create(doc, from, from + 4) });
+  };
+  const after = (state: EditorState, command: typeof toggleQuote) => {
+    let next = state;
+    assert.equal(command(state, tr => (next = state.apply(tr))), true);
+    return next;
+  };
+
+  it('puts the selected paragraph in a quote and takes it out; Body takes it out too', () => {
+    const plain = stateOf(para('Before', 'a'), para('Words here', 'b'));
+    assert.equal(readFormat(plain).quote, null);
+    const quoted = after(plain, toggleQuote);
+    assert.deepEqual([quoted.doc.childCount, quoted.doc.child(1).type.name, readFormat(quoted).quote], [2, 'blockquote', 'quote']);
+    assert.equal(after(quoted, toggleQuote).doc.child(1).type.name, 'paragraph');
+    assert.equal(after(quoted, toBodyText).doc.child(1).type.name, 'paragraph');
+    assert.equal(toBodyText(plain), false, 'a plain line stays as it is');
+  });
+
+  it('makes a heading in a quote plain before it leaves the quote', () => {
+    const state = stateOf(nodes.blockquote!.create(null, [heading(2, 'Words here', 'a')]));
+    const body = after(state, toBodyText);
+    assert.deepEqual([body.doc.firstChild!.type.name, body.doc.firstChild!.firstChild!.attrs.heading], ['blockquote', null]);
+    assert.equal(after(body, toBodyText).doc.firstChild!.type.name, 'paragraph');
+  });
+
+  it('tells a callout from a quote, and Body leaves the callout alone', () => {
+    const callout = stateOf(nodes.blockquote!.create(null, [para('⚠️ Words here', 'a')]));
+    assert.equal(readFormat(callout).quote, 'callout');
+    assert.equal(toBodyText(callout), false);
   });
 });
 

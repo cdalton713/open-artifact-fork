@@ -287,6 +287,8 @@ describe('words for changes', () => {
     assert.equal(marksSummary(undefined, { highlight: '' }), 'Yellow highlight added');
     assert.equal(marksSummary({ highlight: 'yellow' }, { highlight: 'green' }), 'Highlight yellow → green');
     assert.equal(marksSummary(undefined, { textColor: 'red' }), 'Red text color added');
+    assert.equal(marksSummary(undefined, { textColor: 'red#c53030' }), '#C53030 text color added');
+    assert.equal(marksSummary({ highlight: 'yellow' }, { highlight: 'blue#103070' }), 'Highlight yellow → #103070');
     assert.equal(marksSummary(undefined, { link: 'https://example.com/a?b=1' }), 'Link added: https://example.com/a');
     assert.equal(marksSummary({ link: 'https://a.com' }, { link: 'https://b.com' }), 'Link changed: https://a.com → https://b.com');
     assert.equal(marksSummary({ bold: true }, { bold: true }), null);

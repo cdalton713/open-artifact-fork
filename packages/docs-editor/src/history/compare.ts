@@ -15,7 +15,7 @@
 import { type Block, type DocState, type Inline, type Marks, isAtom, isContents, isContentsLanguage, isText } from '@openartifactsai/docs-core';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { uiSense } from '../i18n/sense.ts';
-import { clauses, valueWord } from '../suggest/summary.ts';
+import { clauses, ownColorWord, valueWord } from '../suggest/summary.ts';
 import { pairBlocks, writtenAnew } from './pairing.ts';
 import { type Token, UNSPACED, diffSequences, isSpace, tokensOf } from './tokens.ts';
 
@@ -717,7 +717,7 @@ const COLOR_NAMES: Record<string, () => string> = {
 const SUMMARY_ORDER = ['bold', 'italic', 'underline', 'strike', 'code', 'link', 'highlight', 'textColor', 'fontSize', 'fontFamily', 'baseline'] as const;
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const colorName = (color: string) => (Object.hasOwn(COLOR_NAMES, color) ? COLOR_NAMES[color]!() : capital(color));
+const colorName = (color: string) => (Object.hasOwn(COLOR_NAMES, color) ? COLOR_NAMES[color]!() : (ownColorWord(color) ?? capital(color)));
 const highlightColor = (value: unknown) => (typeof value === 'string' && value !== '' ? value : 'yellow');
 const textColor = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null);
 

@@ -37,6 +37,7 @@ import {
   splitKeepingStyles,
   lineBelowPlaceholder,
   titleToBody,
+  toBodyText,
 } from './commands.ts';
 import { maybeSession } from '../app/session.ts';
 import { suggestingNow } from '../suggest/mode.ts';
@@ -166,7 +167,7 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-e': toggleCode,
     'Mod-k': action(actions.link),
     'Alt-Enter': chainCommands(action(actions.openReference), action(actions.openLink)),
-    'Mod-Alt-0': setBlockStyle('paragraph'),
+    'Mod-Alt-0': toBodyText,
     'Mod-Alt-1': setBlockStyle('h1'),
     'Mod-Alt-2': setBlockStyle('h2'),
     'Mod-Alt-3': setBlockStyle('h3'),

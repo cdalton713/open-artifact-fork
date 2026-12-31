@@ -8,7 +8,7 @@ import { setBlockType } from 'prosemirror-commands';
 import type { EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { insertContents } from '../code/contents.ts';
-import { type BlockStyle, type ListKind, inTable, insertBlocks, insertRule, insertTable, listKind, makePlainBullets, setBlockStyle, toggleList, toggleQuote } from '../editor/commands.ts';
+import { type BlockStyle, type ListKind, inTable, insertBlocks, insertRule, insertTable, listKind, makePlainBullets, quoteAround, setBlockStyle, toggleList, toggleQuote } from '../editor/commands.ts';
 import { canInsertFootnote, footnoteCommand } from '../editor/footnotes.ts';
 import { schema } from '../editor/schema.ts';
 import { TOGGLE_WORDS, toggleToggleList } from '../editor/toggles.ts';
@@ -94,12 +94,6 @@ const makeList =
   (state, dispatch) =>
     listKind(state) === kind ? kind === 'bullet' && makePlainBullets(state, dispatch) : toggleList(kind)(state, dispatch);
 
-const inQuote = (state: EditorState) => {
-  const { $from } = state.selection;
-  for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === nodes.blockquote) return true;
-  return false;
-};
-
 /** The caret's empty paragraph becomes a code block; otherwise one goes in after the caret's block. */
 const makeCode =
   (language: string | null): Edit =>
@@ -154,7 +148,7 @@ const BASE_ITEMS: readonly SlashItem[] = [
     noTable: true,
     when: place => !place.inQuoteOrItem,
     // The item only makes a quote (it is left out where one can't be made), so it says the quote came on.
-    run: after((state, dispatch) => (inQuote(state) ? false : toggleQuote(state, dispatch)), uiText('Quote on')),
+    run: after((state, dispatch) => (quoteAround(state) ? false : toggleQuote(state, dispatch)), uiText('Quote on')),
   },
   {
     id: 'image',

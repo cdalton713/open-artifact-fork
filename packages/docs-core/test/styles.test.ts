@@ -9,13 +9,18 @@ import {
   docToJson,
   docXml,
   CELL_FILLS,
+  colorParts,
+  exportMarkColors,
+  highlightColorOf,
   isFontSize,
   lightTextOn,
   parseMarkdown,
+  readFormatChanges,
   Refusal,
   type Session,
   shapeProblems,
   storedBlockStyle,
+  textColorOf,
 } from '../src/index.ts';
 
 const idsFor = (session: Session) => ({ take: () => `${session.sess}.${session.next++}` });
@@ -246,6 +251,40 @@ test('the colours only the page offers are kept from the page and refused from t
   assert.equal(text.code, 'bad_op');
   assert.match(text.message, /red, yellow, green, teal or purple \(got "orange"\)/);
   assert.equal(refusal(() => applyOps(doc, [{ op: 'format', target: range, add: [{ type: 'highlight', color: 'red' }] }], session, { guards: true })).code, 'bad_op');
+});
+
+test('a colour of one’s own is the nearest named colour with the colour itself behind it', () => {
+  assert.deepEqual(colorParts('red#c53030'), { name: 'red', hex: '#c53030' });
+  assert.deepEqual(colorParts('red'), { name: 'red', hex: null });
+  assert.deepEqual(colorParts('#ffcc00'), { name: '', hex: '#ffcc00' }, 'an imported fill has only its colour');
+  assert.deepEqual(colorParts(null), { name: '', hex: null });
+  assert.equal(textColorOf('Red#C53030'), 'red#c53030');
+  assert.equal(highlightColorOf('yellow#ffe066'), 'yellow#ffe066');
+  for (const bad of ['navy#000080', '#c53030', 'red#c5303', 'red#c53030;x', 'theme-accent#c53030']) assert.equal(textColorOf(bad), undefined, bad);
+  assert.equal(highlightColorOf('navy#000080'), undefined);
+});
+
+test('the page keeps a colour of one’s own, through a suggestion, JSON and Markdown; an agent asking for one is refused', () => {
+  const { doc, session } = docOf('Hello world');
+  const chars = charsOf(doc.blocks[0]!);
+  const range = { kind: 'chars', range: [chars[0], chars[4]] };
+  const add = [{ type: 'textColor', color: 'red#c53030' }, { type: 'highlight', color: 'yellow#ffe066' }];
+  const page = applyOps(doc, [{ op: 'format', target: range, add }], session);
+  const marks = page.doc.blocks[0]!.inline![0]!.marks;
+  assert.deepEqual([marks?.textColor, marks?.highlight], ['red#c53030', 'yellow#ffe066']);
+  assert.equal(blocksFromJson((docToJson(page.doc) as { content: unknown }).content, idsFor(session))[0]!.inline![0]!.marks?.textColor, 'red#c53030');
+  assert.deepEqual(readFormatChanges('fmt:+highlight=yellow#ffe066 +textColor=red#c53030')?.map(change => change.value), ['yellow#ffe066', 'red#c53030']);
+  const markdown = blocksToMarkdown(page.doc.blocks);
+  assert.match(markdown, /<span data-text-color="red#c53030">/);
+  assert.equal(parseMarkdown(markdown, idsFor(session)).find(block => block.inline?.length)!.inline![0]!.marks?.textColor, 'red#c53030');
+  for (const one of add) assert.equal(refusal(() => applyOps(doc, [{ op: 'format', target: range, add: [one] }], session, { guards: true })).code, 'bad_op');
+});
+
+test('Word and print draw a colour of one’s own itself, and white words on a dark highlight', () => {
+  assert.deepEqual(exportMarkColors({ textColor: 'red#c53030', highlight: 'yellow#ffe066' }, false), { color: 'c53030', highlight: 'ffe066' });
+  assert.deepEqual(exportMarkColors({ highlight: 'blue#103070' }, false), { color: 'ffffff', highlight: '103070' });
+  assert.deepEqual(exportMarkColors({ highlight: 'blue#103070' }, true), { color: undefined, highlight: '103070' }, 'a link keeps its colour');
+  assert.deepEqual(exportMarkColors({ textColor: 'red', highlight: 'blue#103070' }, false).highlight, '103070');
 });
 
 test('an agent writing words in a colour only the page offers is refused, in JSON or markdown', () => {

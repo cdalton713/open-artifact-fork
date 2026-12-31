@@ -8874,12 +8874,14 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
           ${CARET_SET};
           return true;
         })()`)).includes(true);
-      // The rows under a heading of the open menu, by their words.
+      // The rows under a heading of the open menu, by their words; with no heading, the rows after its last line.
       const under = heading => `(() => {
         const menu = document.querySelector('[role=menu]:not([data-ending-style])');
         if (!menu) return null;
         const all = [...menu.querySelectorAll('*')];
-        const at = all.findIndex(el => !el.children.length && el.textContent.trim() === ${JSON.stringify(heading)} && !el.closest('[role^=menuitem]'));
+        const at = ${JSON.stringify(heading)} === null
+          ? all.findLastIndex(el => el.getAttribute('role') === 'separator')
+          : all.findIndex(el => !el.children.length && el.textContent.trim() === ${JSON.stringify(heading)} && !el.closest('[role^=menuitem]'));
         if (at < 0) return null;
         const rows = [];
         for (const el of all.slice(at + 1)) {
@@ -8897,21 +8899,19 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.ok(await until(() => select('.doc-text p', 'Warm'), 5000), 'could not select the words');
       assert.ok(await page.waitFor(trigger('Text color'), 5000), 'no text colour menu on the selection toolbar');
       await clickInEditor(page, trigger('Text color'));
-      assert.ok(await page.waitFor(`(${under('Text')})?.length === 9`, 5000), 'the Text group is not Default and eight colours');
+      assert.ok(await page.waitFor(`(${under(null)})?.length === 9`, 5000), 'the text colours are not Default and eight colours');
       const words = async heading => (await page.evaluateAll(`(${under(heading)})?.map(${plain}) ?? null`)).find(Array.isArray);
-      assert.deepEqual(await words('Text'), ['Default', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Purple', 'Pink']);
-      assert.equal(await words('Highlight'), undefined);
-      await clickInEditor(page, row('Text', 'Orange'));
+      assert.deepEqual(await words(null), ['Default', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Purple', 'Pink']);
+      await clickInEditor(page, row(null, 'Orange'));
       assert.ok(await page.waitFor(`document.querySelector('.doc-text [data-text-color="orange"]')?.textContent === 'Warm'`, 5000), 'the text colour was not set');
       assert.ok(await until(() => said('Text color orange'), 5000), 'the text colour was not said');
 
       assert.ok(await until(() => select('.doc-text p', 'Warm'), 5000), 'could not select the words again');
       assert.ok(await page.waitFor(`${trigger('Text color')}?.querySelector('svg')?.getAttribute('stroke') === 'var(--doc-text-orange)'`, 5000));
       await clickInEditor(page, trigger('Fill color'));
-      assert.ok(await page.waitFor(row('Highlight', 'Teal'), 5000), 'the Highlight group has no teal');
-      assert.deepEqual(await words('Highlight'), ['No highlight', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
-      assert.equal(await words('Text'), undefined);
-      await clickInEditor(page, row('Highlight', 'Teal'));
+      assert.ok(await page.waitFor(row(null, 'Teal'), 5000), 'the fill colours have no teal');
+      assert.deepEqual(await words(null), ['None', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
+      await clickInEditor(page, row(null, 'Teal'));
       assert.ok(await page.waitFor(`document.querySelector('.doc-text mark[data-color="teal"]')?.textContent === 'Warm'`, 5000), 'the highlight was not set');
       assert.ok(await until(() => said('Highlight teal'), 5000), 'the highlight was not said');
       assert.ok(
@@ -8926,22 +8926,28 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       // In a table cell the menu also colours cells, first.
       assert.ok(await until(() => select('.doc-text td', 'one'), 5000), 'could not select words in the cell');
       await clickInEditor(page, trigger('Fill color'));
-      assert.ok(await page.waitFor(`(${under('Cell')})?.length > 1`, 5000), 'the menu has no Cell group in a table');
-      // Custom opens a picker by the cell; a fill the text can't be read on offers a readable shade.
-      await clickInEditor(page, row('Cell', 'Custom'));
-      const panel = `document.querySelector('[data-custom-fill]')`;
-      assert.ok(await page.waitFor(`${panel}?.getAttribute('aria-label') === 'Fill color'`, 5000), 'Custom did not open the fill picker');
+      assert.ok(await page.waitFor(`(${under('Cell')})?.length > 1 && (${under('Highlight')})?.length === 10`, 5000), 'the menu has no Cell group in a table');
+      // Custom there is the cell's fill. Its text turns light on a dark one; a middle one it can't be read on offers a
+      // readable shade.
+      await clickInEditor(page, `[...document.querySelectorAll('[role=menuitemradio]')].find(item => item.textContent === 'Custom')`);
+      const panel = `document.querySelector('[role=menu] [data-kit="color-selector"]')`;
+      assert.ok(await page.waitFor(`${panel}?.querySelector('input[aria-label="Color value"]')`, 5000), 'Custom has no picker');
       await clickInEditor(page, `${panel}.querySelector('input[aria-label="Color value"]')`);
       await page.press('a', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin', commands: ['selectAll'] });
       await page.type('#1d3f8f');
       await page.press('Enter');
-      assert.ok(await page.waitFor(`${panel}?.textContent.includes('Poor contrast')`, 5000), 'a dark fill under dark text is not called poor');
+      assert.ok(await page.waitFor(`document.querySelector('.doc-text td[data-fill-ink="light"]') && ${panel}?.textContent.includes('Good contrast')`, 5000), 'light text on a dark fill is not called good');
+      await clickInEditor(page, `${panel}.querySelector('input[aria-label="Color value"]')`);
+      await page.press('a', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin', commands: ['selectAll'] });
+      await page.type('#808080');
+      await page.press('Enter');
+      assert.ok(await page.waitFor(`${panel}?.textContent.includes('Poor contrast')`, 5000), 'a middle gray under dark text is not called poor');
       // The panel grows by the contrast line and may move to fit: let it settle before pressing in it.
       await new Promise(resolve => setTimeout(resolve, 400));
       await clickInEditor(page, `[...${panel}.querySelectorAll('button')].find(button => button.textContent === 'Use a readable shade')`);
       assert.ok(await page.waitFor(`${panel}?.textContent.includes('Good contrast')`, 5000), 'the readable shade does not read well');
       assert.ok(
-        await until(() => fs.readdirSync(root, { recursive: true }).filter(name => String(name).endsWith('.json')).some(name => /"background":\s*"#[0-9a-f]{6}"/.test(fs.readFileSync(path.join(root, String(name)), 'utf8')) && !/"background":\s*"#1d3f8f"/.test(fs.readFileSync(path.join(root, String(name)), 'utf8'))), 8000),
+        await until(() => fs.readdirSync(root, { recursive: true }).filter(name => String(name).endsWith('.json')).some(name => /"background":\s*"#[0-9a-f]{6}"/.test(fs.readFileSync(path.join(root, String(name)), 'utf8')) && !/"background":\s*"#(808080|1d3f8f)"/.test(fs.readFileSync(path.join(root, String(name)), 'utf8'))), 8000),
         'the custom fill was not saved',
       );
       await page.press('Escape');
@@ -8952,8 +8958,8 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.ok(await page.waitFor(`document.querySelector('button[aria-label="Mode, Suggesting"]')`, 5000), 'Suggesting did not come on');
       assert.ok(await until(() => select('.doc-text p', 'words'), 5000), 'could not select words to suggest a colour on');
       await clickInEditor(page, trigger('Fill color'));
-      assert.ok(await page.waitFor(row('Highlight', 'Red'), 5000), 'the Highlight group has no red in Suggesting');
-      await clickInEditor(page, row('Highlight', 'Red'));
+      assert.ok(await page.waitFor(row(null, 'Red'), 5000), 'the fill colours have no red in Suggesting');
+      await clickInEditor(page, row(null, 'Red'));
       assert.ok(await page.waitFor(`document.querySelector('.doc-text .doc-suggest-fmt[data-fmt-highlight="red"]')?.textContent.includes('words')`, 5000), 'the red highlight was not suggested');
     } finally {
       await browser.close();
@@ -8970,7 +8976,7 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
     try {
       const page = await browser.load(url, { ready: textIn('First words here.'), settle: 1000, ignore: [/\/favicon\.ico$/] });
       const FIRST = `[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.startsWith('First'))`;
-      const named = text => `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.trim().startsWith(${JSON.stringify(text)}))`;
+      const named = text => `[...document.querySelectorAll('[role^=menuitem]')].find(item => (item.getAttribute('aria-label') ?? item.textContent).trim().startsWith(${JSON.stringify(text)}))`;
       const menus = async () => Math.max(0, ...(await page.evaluateAll(`document.querySelectorAll('[role=menu]').length`)).filter(n => typeof n === 'number'));
       // Selects the words wherever they are in the paragraph, even split off by a style; true once done.
       const select = async words =>
@@ -9016,7 +9022,7 @@ describePart(3, `${TYPE} in Chrome: the cards over the page and the toolbar at i
       assert.deepEqual(
         (await page.evaluateAll(`${toolbar} && [...${toolbar}.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))`)).find(Array.isArray),
         ['Heading 2, 15 point, text style', 'Bold', 'Italic', 'Underline', 'Strikethrough, superscript, and subscript', 'Code',
-          'Text color', 'Fill color', 'List', 'Line spacing', 'Align', 'Link', 'Link options', 'Format', 'Comment', 'Add a reaction'],
+          'Text color', 'Fill color', 'Clear formatting', 'List', 'Line spacing', 'Align', 'Link', 'Link options', 'Format', 'Comment', 'Add a reaction'],
       );
       assert.ok(await page.waitFor(`${toolbar}?.offsetHeight === 36 && ${toolbar}.scrollWidth === ${toolbar}.clientWidth`, 5000));
 

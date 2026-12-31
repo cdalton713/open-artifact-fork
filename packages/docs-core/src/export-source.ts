@@ -11,8 +11,8 @@ import { mediaLabel } from './chip-text.ts';
 import { drawsAsFormula } from './inline-math.ts';
 import { CONTENTS_PER_FILE, contentsGrouped, contentsOf, headingLabels, isContents } from './contents.ts';
 import { artifactHref, artifactLink, withLive } from './live-link.ts';
-import { type Atom, type Block, HIGHLIGHT_COLORS, type Inline, isAtom, isFormulaMarks, type Marks, sameMarks, TEXT_COLORS, textColorOf, walk } from './model.ts';
-import type { DocFont } from './styles.ts';
+import { type Atom, type Block, colorParts, HIGHLIGHT_COLORS, type Inline, isAtom, isFormulaMarks, type Marks, sameMarks, TEXT_COLORS, textColorOf, walk } from './model.ts';
+import { type DocFont, lightTextOn } from './styles.ts';
 import { type DocTheme, resolveDocTheme, THEME_FILLS, THEME_INKS, themeSwatches } from './theme.ts';
 import type { RenderedVisual } from './visual-svg.ts';
 
@@ -385,10 +385,10 @@ export function safeHref(href: string | undefined): string | undefined {
   }
 }
 
-/** `#rrggbb` or `rrggbb` as `rrggbb`, and a highlight colour's name as its fill; undefined for anything else. */
+/** `#rrggbb` or `rrggbb` as `rrggbb`, a highlight colour's name as its fill, and one's own as the colour itself; undefined for anything else. */
 export function hexColor(value: unknown): string | undefined {
   if (typeof value === 'string' && Object.hasOwn(HIGHLIGHT_COLORS, value)) return HIGHLIGHT_COLORS[value];
-  const match = typeof value === 'string' ? /^#?([0-9a-f]{6})$/i.exec(value.trim()) : null;
+  const match = typeof value === 'string' ? /^#?([0-9a-f]{6})$/i.exec(colorParts(value).hex ?? value.trim()) : null;
   return match ? match[1]!.toLowerCase() : undefined;
 }
 
@@ -402,10 +402,10 @@ export function exportMarkColors(marks: Marks, linked: boolean, theme?: DocTheme
   const themedInk = THEME_INKS.find(key => key === ink);
   const themedFill = THEME_FILLS.find(key => key === fill);
   const palette = themedInk || themedFill ? themeSwatches(resolveDocTheme(theme, false).colors) : undefined;
-  return {
-    color: themedInk ? palette![themedInk].slice(1) : ink ? TEXT_COLORS[ink] : undefined,
-    highlight: themedFill ? palette![themedFill].slice(1) : fill === undefined ? undefined : hexColor(fill) ?? DEFAULT_HIGHLIGHT,
-  };
+  const highlight = themedFill ? palette![themedFill].slice(1) : fill === undefined ? undefined : hexColor(fill) ?? DEFAULT_HIGHLIGHT;
+  const own = colorParts(ink).hex?.slice(1);
+  const onDeep = !linked && colorParts(fill).hex && lightTextOn(`#${highlight}`) ? 'ffffff' : undefined;
+  return { color: themedInk ? palette![themedInk].slice(1) : ink ? own ?? TEXT_COLORS[ink] : onDeep, highlight };
 }
 
 /** What the doc is written in, from its characters: kana, then hangul, then Han. */

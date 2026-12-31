@@ -3,6 +3,7 @@
  * "Format: Bold “…”", "Add paragraph break". Pure: it reads the tab's model and nothing else.
  */
 import {
+  colorParts,
   isAtom,
   isBreak,
   isContents,
@@ -92,8 +93,14 @@ const VALUE_WORDS: Readonly<Record<string, () => string>> = {
   'theme-accent-tint': () => uiText('theme-accent-tint'),
 };
 
+/** Words' colour of one's own (`red#c53030`) as `#C53030`; null for any other value. */
+export const ownColorWord = (value: string): string | null => {
+  const { name, hex } = colorParts(value);
+  return name && hex ? hex.toUpperCase() : null;
+};
+
 /** A stored value as it reads; one with no word of its own as it is. */
-export const valueWord = (value: string): string => (Object.hasOwn(VALUE_WORDS, value) ? VALUE_WORDS[value]!() : value);
+export const valueWord = (value: string): string => (Object.hasOwn(VALUE_WORDS, value) ? VALUE_WORDS[value]!() : (ownColorWord(value) ?? value));
 
 // ---- quoting ---------------------------------------------------------------------------------------------------
 

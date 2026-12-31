@@ -1,4 +1,4 @@
-/** "Font styles" in the More menu at the foot of the page: which part of the doc a font is for, system & web fonts by category, and search. */
+/** "Font styles" in the More menu at the foot of the page and in the toolbar's style menu: which part of the doc a font is for, system & web fonts by category, and search. */
 import { ChromeMenuItem, ChromeMenuLabel, ChromeMenuSegments, ChromeMenuSeparator, ChromeSubmenu } from '@openartifactsai/editor-kit/react';
 import type { DocFont } from '@openartifactsai/docs-core';
 import { Search, Type } from 'lucide-react';
@@ -54,8 +54,8 @@ export function fontSummary(display: Pick<DocDisplay, FontKey>): string {
     : new Intl.ListFormat(uiLocale(), { type: 'conjunction', style: 'narrow' }).format([fontName(display.headingFont), fontName(display.textFont)]);
 }
 
-/** "Font styles" in the More menu at the foot of the page: a font for all the text, for headings or for body text. */
-export function FontStylesSubmenu(): ReactNode {
+/** "Font styles": a font for all the text, for headings or for body text. `plain` leaves out the row's icon, beside rows that have none. */
+export function FontStylesSubmenu({ plain = false }: { plain?: boolean }): ReactNode {
   const writable = useDocs(state => state.writable);
   const display = useDisplay();
   const [tab, setTab] = useState<FontTab>('all');
@@ -79,6 +79,7 @@ export function FontStylesSubmenu(): ReactNode {
         ensureWebFontLoaded(font);
         for (const key of keys) void writeDisplay(key, font);
       }}
+      plain={plain}
       testid="doc-font-row"
     />
   );
@@ -104,10 +105,11 @@ interface FontSubmenuProps {
   /** A note beside a font, saying where it is used. */
   hint?(font: DocFont): string | undefined;
   onPick(font: DocFont): void;
+  plain: boolean;
   testid: string;
 }
 
-function FontSubmenu({ label, says, listName, header, lists, chosen, hint, onPick, testid }: FontSubmenuProps): ReactNode {
+function FontSubmenu({ label, says, listName, header, lists, chosen, hint, onPick, plain, testid }: FontSubmenuProps): ReactNode {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CategoryTab>('all');
   const webChoices = webFontChoices(category);
@@ -135,7 +137,7 @@ function FontSubmenu({ label, says, listName, header, lists, chosen, hint, onPic
   const placeholder = CATEGORY_SEARCH_PLACEHOLDER[category];
   return (
     <ChromeSubmenu
-      icon={<Type className="size-4" strokeWidth={1.75} />}
+      icon={plain ? undefined : <Type className="size-4" strokeWidth={1.75} />}
       label={
         <span className="flex min-w-0 items-center gap-3" data-testid={testid}>
           <span className="flex-1">{label}</span>

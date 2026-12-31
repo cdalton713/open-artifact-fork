@@ -25,7 +25,7 @@ export interface Marks {
   highlight?: string;
   /** A link: its href. */
   link?: string;
-  /** A named text colour or theme role from the page's colour menu. */
+  /** A named text colour, a theme role, or a colour of the person's own (see {@link colorParts}). */
   textColor?: string;
   /** A point size, as text ("11", "10.5"). */
   fontSize?: string;
@@ -63,19 +63,32 @@ export const HIGHLIGHT_COLORS: Record<string, string> = {
   orange: 'fbe2d5',
   teal: 'cff1e8',
 };
-/** Colours only the page's colour menu sets: an agent asking for one is refused like any colour the page lacks. */
+/** Colours only the page's colour menu sets, like every colour of one's own: an agent asking for one is refused like any colour the page lacks. */
 export const PAGE_ONLY_COLORS = { textColor: ['grey', 'orange', 'pink', ...THEME_INKS], highlight: ['red', 'orange', 'teal', ...THEME_FILLS] } as const;
-/** `''` or a highlight colour's name as the page spells it (yellow is `''`); undefined for anything else. */
+const OWN_COLOR = /^([a-z]*)(#[0-9a-f]{6})$/;
+
+/**
+ * A colour of the person's own is kept as the named colour nearest to it with the colour itself behind (`red#c53030`).
+ * Light pages, print and Word draw the colour; dark pages draw the name's shade, which reads there. `hex` is null for a
+ * name alone, and `name` is `''` for an imported fill, which has only its colour.
+ */
+export function colorParts(value: unknown): { name: string; hex: string | null } {
+  if (typeof value !== 'string') return { name: '', hex: null };
+  const own = OWN_COLOR.exec(value);
+  return own ? { name: own[1]!, hex: own[2]! } : { name: value, hex: null };
+}
+
+/** `''` or a highlight colour as the page spells it (yellow is `''`, `yellow#ffe066` one's own); undefined for anything else. */
 export const highlightColorOf = (value: unknown): string | undefined => {
-  const name = value === undefined || value === null ? '' : typeof value === 'string' ? value.trim().toLowerCase() : undefined;
-  if (name === undefined) return undefined;
-  if (name === '' || name === 'yellow') return '';
-  return Object.hasOwn(HIGHLIGHT_COLORS, name) || THEME_FILLS.some(key => key === name) ? name : undefined;
+  const color = value === undefined || value === null ? '' : typeof value === 'string' ? value.trim().toLowerCase() : undefined;
+  if (color === undefined) return undefined;
+  if (color === '' || color === 'yellow') return '';
+  return Object.hasOwn(HIGHLIGHT_COLORS, colorParts(color).name) || THEME_FILLS.some(key => key === color) ? color : undefined;
 };
-/** `red`, `Red`: the colour's name as the page spells it; undefined for anything else. */
+/** `red`, `Red`, `red#c53030`: the colour as the page spells it; undefined for anything else. */
 export const textColorOf = (value: unknown): string | undefined => {
-  const name = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return Object.hasOwn(TEXT_COLORS, name) || THEME_INKS.some(key => key === name) ? name : undefined;
+  const color = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return Object.hasOwn(TEXT_COLORS, colorParts(color).name) || THEME_INKS.some(key => key === color) ? color : undefined;
 };
 
 /**

@@ -3,7 +3,8 @@ import type { Mark } from 'prosemirror-model';
 import type { EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { create } from 'zustand';
-import { type BlockStyle, type ListKind, blockStyle, inTable, linkAt, listKind, markActive, markAttr, selectedMedia } from './commands.ts';
+import { type BlockStyle, type ListKind, blockStyle, inTable, linkAt, listKind, markActive, markAttr, quoteAround, selectedMedia } from './commands.ts';
+import { calloutKind } from '../callout/callout.ts';
 import { type HighlightColor, schema, type TextColor } from './schema.ts';
 
 export interface FormatState {
@@ -19,6 +20,8 @@ export interface FormatState {
   font: string | null;
   block: BlockStyle | null;
   list: ListKind | null;
+  /** The cursor is in a quote, or in a callout, which is a quote of its own look. */
+  quote: 'quote' | 'callout' | null;
   link: { from: number; to: number; href: string } | null;
   inTable: boolean;
   inCode: boolean;
@@ -50,6 +53,7 @@ function selectionColors(state: EditorState): Pick<FormatState, 'highlightColor'
 
 export function readFormat(state: EditorState): FormatState {
   const { marks } = schema;
+  const quote = quoteAround(state);
   return {
     bold: markActive(state, marks.bold!),
     italic: markActive(state, marks.italic!),
@@ -60,6 +64,7 @@ export function readFormat(state: EditorState): FormatState {
     font: (markAttr(state, marks.fontFamily!, 'font') as string | null) ?? null,
     block: blockStyle(state),
     list: listKind(state),
+    quote: quote ? (calloutKind(quote) ? 'callout' : 'quote') : null,
     link: linkAt(state),
     inTable: inTable(state),
     inCode: state.selection.$from.parent.type === schema.nodes.codeBlock,
@@ -80,11 +85,11 @@ export const useEditor = create<EditorHold>(() => ({ view: null, state: null, ta
 
 export const currentView = () => useEditor.getState().view;
 
-/** Runs an edit on the editor shown now, and gives it the keyboard back. */
-export function runOnEditor(command: (state: EditorState, dispatch: EditorView['dispatch'], view: EditorView) => boolean): boolean {
+/** Runs an edit on the editor shown now, and gives it the keyboard back unless a control goes on using it. */
+export function runOnEditor(command: (state: EditorState, dispatch: EditorView['dispatch'], view: EditorView) => boolean, { keepFocus = false } = {}): boolean {
   const view = currentView();
   if (!view) return false;
   const done = command(view.state, view.dispatch, view);
-  view.focus();
+  if (!keepFocus) view.focus();
   return done;
 }
