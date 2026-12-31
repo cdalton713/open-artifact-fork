@@ -11,7 +11,7 @@
  * - ⌘F opens the find bar; while it is open ⌘G / ⇧⌘G steps through matches
  *   unless items are selected (then it groups), F3 / ⇧F3 always
  *   (`find/FindBar.tsx`).
- * - C (single keys on) or ⌥⌘M (single keys off) toggles comment mode; the
+ * - ⌥⌘M, or C while single keys are on, toggles comment mode; the
  *   Menu key or ⇧F10 opens the context menu. (⌘K, which asks the agent,
  *   belongs to the Ask panel.)
  * - ⇧0 / ⇧1 / ⇧2 (single keys on) zoom to 100%, the board or the selection;
@@ -39,7 +39,7 @@
  *   the board. An expanded control (its menu is open) and a toast keep
  *   their Escape.
  * - ⌘Z while a picture is cropped cancels the crop (`crop.ts`).
- * - Space held is the hand; single letters pick tools when they are on.
+ * - Space held is the hand; single letters pick tools unless they are off.
  *
  * Keys are left alone while text is being typed (inputs, text areas,
  * contenteditable) and inside chrome popups (`[data-wb-chrome]` menus and
@@ -214,9 +214,9 @@ export function isContextMenuKey(event: Pick<KeyPress, 'key' | 'shiftKey'>): boo
   return event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
 }
 
-/** C toggles comment mode while single keys are on; ⌥⌘M does while they are off. */
+/** ⌥⌘M toggles comment mode whether single keys are on or off; C does while they are on. */
 export function isCommentModeShortcut(event: KeyPress, keysOn: boolean): boolean {
-  if (keysOn) return !hasMod(event) && !event.altKey && !event.shiftKey && isLetter(event, 'c');
+  if (keysOn && !hasMod(event) && !event.altKey && !event.shiftKey && isLetter(event, 'c')) return true;
   return hasMod(event) && event.altKey && !event.shiftKey && isLetter(event, 'm');
 }
 

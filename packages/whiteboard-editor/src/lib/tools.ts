@@ -1,6 +1,6 @@
 /**
  * The board's tools: what a press on empty board does. Tool picks, their
- * single-key shortcuts (active only when the viewer turns them on) and the
+ * single-key shortcuts (active until the viewer turns them off) and the
  * shape tray's order.
  */
 

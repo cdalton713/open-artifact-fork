@@ -59,9 +59,13 @@ The strokes keep these details on reload and in a picture export. A mouse works 
 **Drawing on a picture.** Select a styled drawing, or double-click to pick a layer, then choose Draw. Drag to draw.
 For a watercolour, choose Pen for fine detail or the largest Brush to lay down a wide wash.
 Click a filled shape with Marker (Brush in watercolour) to change its colour, except on blueprints. From the keyboard,
-Tab to Shapes to color, move with the arrows and press Enter. With Single-key shortcuts on, P opens Draw for the
+Tab to Shapes to color, move with the arrows and press Enter. Unless Single-key shortcuts are off, P opens Draw for the
 selection, W picks Eraser and `[` and `]` change size. Layers offers Hide edits and Show edits. Eraser → Clear edits
 removes changes on the chosen layer, or on the entire drawing if no layer was selected.
+
+**Keys for the tools.** One key picks a tool: T text, S note, R rectangle, O circle, D diamond, L arrow, A section,
+P pen, V select, H hand. L and a drag from one item to another joins them. ⌘/ (Ctrl+/) lists every key and holds the
+Single-key shortcuts switch, for someone whose keyboard or dictation types letters by itself.
 
 **Finding and replacing words.** Use ⌘F to search. Expand **Find and replace** or open both fields
 with ⇧⌘H on a Mac or Ctrl+H elsewhere. Select **This page** or **All pages** and use **Match case**

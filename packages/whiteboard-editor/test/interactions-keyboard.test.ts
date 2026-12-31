@@ -123,16 +123,17 @@ describe('command shortcuts', () => {
     assert.equal(isContextMenuKey(press('F10')), false);
   });
 
-  it('toggles comment mode with C only while single keys are on', () => {
+  it('toggles comment mode with C while single keys are on, and with ⌥⌘M whether they are on or off', () => {
     assert.equal(isCommentModeShortcut(press('c'), true), true);
     assert.equal(isCommentModeShortcut(press('c'), false), false);
     assert.equal(isCommentModeShortcut(press('c', { metaKey: true }), true), false);
     assert.equal(isCommentModeShortcut(press('C', { shiftKey: true }), true), false);
-    // With single keys off, ⌥⌘M takes over (⌥M types µ on a Mac: the key's place decides).
-    assert.equal(isCommentModeShortcut({ ...press('µ', { metaKey: true, altKey: true }), code: 'KeyM' }, false), true);
-    assert.equal(isCommentModeShortcut({ ...press('m', { ctrlKey: true, altKey: true }), code: 'KeyM' }, false), true);
-    assert.equal(isCommentModeShortcut({ ...press('µ', { metaKey: true, altKey: true }), code: 'KeyM' }, true), false);
-    assert.equal(isCommentModeShortcut({ ...press('m', { metaKey: true }), code: 'KeyM' }, false), false);
+    // ⌥M types µ on a Mac: the key's place decides.
+    for (const keysOn of [true, false]) {
+      assert.equal(isCommentModeShortcut({ ...press('µ', { metaKey: true, altKey: true }), code: 'KeyM' }, keysOn), true);
+      assert.equal(isCommentModeShortcut({ ...press('m', { ctrlKey: true, altKey: true }), code: 'KeyM' }, keysOn), true);
+      assert.equal(isCommentModeShortcut({ ...press('m', { metaKey: true }), code: 'KeyM' }, keysOn), false);
+    }
   });
 });
 

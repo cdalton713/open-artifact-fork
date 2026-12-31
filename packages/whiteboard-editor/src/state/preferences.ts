@@ -44,7 +44,7 @@ function writeFlag(key: string, value: boolean): void {
 }
 
 export interface PreferencesState {
-  /** Single-letter tool shortcuts (V, H, T…). Off by default. */
+  /** Single-letter tool shortcuts (V, H, T…). On until turned off in the shortcuts sheet. */
   letterKeys: boolean;
   /** The shared timer plays a chime when it ends. */
   timerChime: boolean;
@@ -67,7 +67,7 @@ export interface PreferencesState {
 }
 
 export const usePreferences = create<PreferencesState>()((set) => ({
-  letterKeys: readFlag(LETTER_KEYS_KEY, false),
+  letterKeys: readFlag(LETTER_KEYS_KEY, true),
   timerChime: readFlag(CHIME_KEY, true),
   animateLines: readFlag(ANIMATE_LINES_KEY, true),
   pagesOpen: readStoredFlag(PAGES_OPEN_KEY),

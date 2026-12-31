@@ -880,9 +880,7 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
         assert.ok(await p.waitFor("document.querySelector('.wb-foot') && ![...document.querySelectorAll('[role^=menuitem]')].some(e => e.textContent.includes('Single-key tool shortcuts'))"), 'single keys are switched in the sheet, not the zoom menu');
         await p.evaluateAll(sheetItem + '?.click()');
         const singleKeys = "document.querySelector('[data-single-keys-switch] [role=switch]')";
-        assert.ok(await p.waitFor(singleKeys));
-        await p.evaluateAll(singleKeys + '?.click()');
-        assert.ok(await p.waitFor(singleKeys + "?.getAttribute('aria-checked') === 'true'"), 'the sheet turns single keys on');
+        assert.ok(await p.waitFor(singleKeys + "?.getAttribute('aria-checked') === 'true'"), 'single keys are on until they are turned off');
         await p.press('Escape');
         assert.ok(await p.waitFor("document.querySelector('.wb-foot') && !document.querySelector('[data-shortcuts-sheet]')"), 'Escape closes the sheet');
         await p.click(420, 320);
@@ -3301,6 +3299,9 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
       };
       try {
         // Off with single-letter keys off.
+        await p.evaluate(`localStorage.setItem(${JSON.stringify(flag)}, '0')`);
+        await p.cdp('Page.navigate', { url: entry });
+        assert.ok(await p.waitFor(`${byId('other')} && window.__openArtifactsWhiteboard?.state().camera.zoom > 0`, 10000));
         await zKey('keyDown');
         await new Promise(resolve => setTimeout(resolve, 200));
         assert.equal(await p.evaluate(`Boolean(${sheet})`), false, 'Z laid the sheet with single-letter keys off');
@@ -5443,7 +5444,7 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
         const pageRow = `[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Copy link to page'))`;
         assert.ok(await p.evaluate(`${pageRow}.textContent.includes(${JSON.stringify(apple ? '⌥⌘L' : 'Ctrl+Alt+L')})`), 'Copy link to page does not show its key');
         const fitRow = `[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Fit the board'))`;
-        assert.equal(await p.evaluate(`${fitRow}.textContent.trim()`), 'Fit the board', 'Fit the board shows a key while letter keys are off');
+        assert.equal(await p.evaluate(`${fitRow}.textContent.trim()`), `Fit the board${apple ? '⇧1' : 'Shift+1'}`, 'Fit the board does not show its key');
         await closeMenu();
 
         // Nothing selected on a board of pages: the copy-link key copies the open page's link.
@@ -6965,6 +6966,73 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
     });
   });
 
+  // The tool keys on a board opened for the first time, with nothing chosen in this browser.
+  describePart(2, 'whiteboard single keys on a first visit', { skip: noBrowser }, () => {
+    const mod = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
+    const sheet = `document.querySelector('[data-shortcuts-sheet]')`;
+    const titles = `[...document.querySelectorAll('[data-shortcuts-sheet] h3')].map(h => h.textContent)`;
+    const state = 'window.__openArtifactsWhiteboard.state()';
+
+    // 2026-12-31, issue #239: T, R, O and the other tool keys did nothing until a switch in the shortcuts sheet was found.
+    it('picks tools with single keys on a board opened for the first time, joins two shapes with L and a drag, and leaves the keys off once they are turned off', async () => {
+      const dir = tmpDir('whiteboard-first-keys');
+      for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'First keys', order: ['left', 'right'] }));
+      for (const [id, x] of [['left', 0], ['right', 420]]) fs.writeFileSync(path.join(dir, `db/elements/${id}.json`), JSON.stringify({ type: 'shape', kind: 'rect', x, y: 0, w: 180, h: 120, color: 'blue', text: id }));
+      const { url } = await run.json(['open', dir, '--type', 'whiteboard', '--json']);
+      const entry = new URL(url);
+      entry.searchParams.set('open_artifacts_bench', '1');
+      const shown = id => `document.querySelector('[data-wb-id="${id}"]')`;
+      const open = async () => {
+        const page = await browser.load(entry.href, { ready });
+        assert.ok(await page.waitFor(`${shown('left')} && ${shown('right')}`, 10000));
+        await page.evaluate(`document.querySelector('.wb-surface').focus()`);
+        return page;
+      };
+      const armed = tool => `document.querySelector('.wb-surface').classList.contains('wb-tool-${tool}')`;
+      const flag = 'open-artifacts-whiteboard-letter-keys';
+      let p = await open();
+      try {
+        await p.evaluate(`localStorage.removeItem('${flag}')`);
+        await p.close();
+        p = await open();
+        for (const [letter, tool] of [['t', 'text'], ['r', 'shape'], ['v', 'select'], ['o', 'shape'], ['l', 'arrow']]) {
+          await p.press(letter);
+          assert.ok(await p.waitFor(armed(tool), 3000), `${letter.toUpperCase()} did not pick the ${tool} tool`);
+        }
+        const [from, to] = await p.evaluate(`['left', 'right'].map(id => { const r = document.querySelector('[data-wb-id="' + id + '"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })`);
+        await p.dragMouse(from, to);
+        assert.ok(await p.waitFor(`${state}.elements === 3`, 5000), 'the drag drew no arrow');
+        const drawn = () => fs.readdirSync(path.join(dir, 'db/elements')).find(name => name.endsWith('.json') && !/^(left|right)\.json$/.test(name));
+        assert.ok(await until(drawn, 5000), 'the arrow was not saved');
+        const arrow = JSON.parse(fs.readFileSync(path.join(dir, 'db/elements', drawn()), 'utf8'));
+        assert.deepEqual([arrow.type, arrow.from, arrow.to], ['arrow', 'left', 'right'], 'the arrow joins the two shapes');
+        // The comment chord answers whether single keys are on or off.
+        await p.press('Escape');
+        const commenting = `document.querySelector('.wb-surface').classList.contains('wb-commenting') || document.querySelector('[aria-label="Comment"][aria-pressed="true"]') !== null`;
+        await p.press('m', { ...mod, alt: true });
+        assert.ok(await p.waitFor(commenting, 3000), 'the comment chord did nothing');
+        await p.press('m', { ...mod, alt: true });
+        assert.ok(await p.waitFor(`!(${commenting})`, 3000), 'the comment chord did not end comment mode');
+        await p.press('/', mod);
+        assert.ok(await p.waitFor(sheet, 3000), 'the sheet opens');
+        assert.ok(await p.evaluate(`${titles}.includes('Tools')`), 'the sheet lists the tool keys');
+        await p.evaluate(`document.querySelector('[data-single-keys-switch] [role=switch]').click()`);
+        assert.ok(await p.waitFor(`localStorage.getItem('${flag}') === '0'`, 3000), 'turning them off is kept');
+        await p.close();
+        p = await open();
+        await p.press('r');
+        await new Promise(resolve => setTimeout(resolve, 400));
+        assert.equal(await p.evaluate(armed('shape')), false, 'R picked a tool with single keys off');
+        assert.deepEqual(p.problems, []);
+      } finally {
+        await p.evaluate(`localStorage.removeItem('${flag}')`).catch(() => undefined);
+        await p.close();
+        await run.run(['stop', dir]);
+      }
+    });
+  });
+
   // ⌘/ (or Keyboard shortcuts in the zoom menu) shows the board's keys over a board that takes none of them, Escape
   // gives the focus back; a note being typed in keeps its edit under the sheet and ⌘Z there goes to the text; the arrow
   // keys walk the tool bar only once the keyboard brought the focus to it.
@@ -6995,15 +7063,17 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
     it('lists the keys from the keyboard and the zoom menu while the board takes none, and gives the focus back', async () => {
       const p = await fresh();
       try {
-        await p.evaluate(`localStorage.removeItem('open-artifacts-whiteboard-letter-keys')`);
         await clickOn(p, `document.querySelector('[data-wb-id="n1"]')`);
         assert.ok(await p.waitFor(`document.activeElement?.classList.contains('wb-surface') && ${state}.selection[0] === 'n1'`, 3000), 'the note is selected on the board');
         await p.press('c', { ...mod, commands: ['copy'] });
         await p.press('/', mod);
         assert.ok(await p.waitFor(sheet, 3000), 'the sheet opens');
-        assert.deepEqual(await p.evaluate(titles), ['General', 'Text', 'While typing', 'Objects', 'View'], 'no tools while single keys are off');
+        assert.deepEqual(await p.evaluate(titles), ['General', 'Tools', 'Text', 'While typing', 'Objects', 'View']);
         assert.ok(await p.evaluate(`${sheet}.textContent.includes('Underline') && ${sheet}.textContent.includes('Strikethrough') && ${sheet}.textContent.includes('Next page')`));
-        await p.evaluate(`document.querySelector('[data-single-keys-switch] [role=switch]').click()`);
+        const flip = `document.querySelector('[data-single-keys-switch] [role=switch]').click()`;
+        await p.evaluate(flip);
+        assert.ok(await p.waitFor(`!${titles}.includes('Tools')`, 3000), 'no tools while single keys are off');
+        await p.evaluate(flip);
         assert.ok(await p.waitFor(`${titles}.includes('Tools') && ${sheet}.textContent.includes('Rectangle')`, 3000), 'the switch brings the tools in');
         await p.press('r');
         await p.press('Backspace');
