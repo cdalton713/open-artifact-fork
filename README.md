@@ -289,7 +289,7 @@ JavaScript with type declarations), `@openartifactsai/cli` (the `open-artifacts`
    compare link at the bottom.
 3. Push the commit to `main`, then immediately push both tags on that commit together
    (`git push --atomic origin vx.y.z desktop-vx.y.z`). The npm and Desktop builds run alongside CI.
-   Both publishers wait for Ubuntu and Windows CI and both builds to pass on that commit.
+   Both publishers require Ubuntu and Windows CI on that commit. npm can publish independently of Desktop.
    The [Publish to npm](.github/workflows/publish-npm.yml) workflow requires a
    changelog entry for the tag. It publishes new package versions through npm trusted publishing, attaches
    one ZIP per plugin (`open-artifacts-<app>.zip`) to the tag's GitHub release

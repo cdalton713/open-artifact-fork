@@ -494,11 +494,9 @@ real private-key signing probe and explicit cleanup. On Windows, `package.ts` pa
 portable ZIP and a Squirrel.Windows installer (`windows-distribution.ts`, unsigned); the app answers the installer's
 `--squirrel-*` starts (shortcuts made or removed, then quit) before anything else (`src/squirrel.ts`). Desktop and
 runtime versions agree. `ci-windows.yml` checks selected Desktop release regressions on pull requests and main.
-For 0.43.3 only, Desktop also waits for the npm push workflow to succeed before publishing.
-
 The two stable tag builds overlap with main CI. `scripts/release-checks.mjs` reads Actions metadata for the exact
-commit. Each publisher requires both main push workflows and the other tag's successful preparation step before
-writing externally. The npm run builds without rights and publishes without dependencies
+commit. Both publishers require both main push checks. npm verifies its own tag and package only.
+Desktop also checks the npm tag and candidate upload. The npm run builds without rights and publishes without dependencies
 ([what can publish](build-test-release.md#what-can-publish)). Native candidates stay within their original run. See [release checks](build-test-release.md#releasing).
 In `desktop-release.yml`, `plan` checks the selected commit against `origin/main` and passes its SHA to each job.
 The macOS arm64 and Windows x64 development tests run in parallel with the native package builds and their
