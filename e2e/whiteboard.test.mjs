@@ -1412,6 +1412,40 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
     }
   });
 
+  own('takes the arrow keys for the area while the menu it was chosen from is still fading out', { skip: noBrowser, timeout: 30000 }, async () => {
+    const board = tmpDir('whiteboard-area-fade');
+    for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });
+    fs.writeFileSync(path.join(board, 'db/board/meta.json'), JSON.stringify({ v: 1, title: 'Area keys', order: ['box'] }));
+    fs.writeFileSync(path.join(board, 'db/elements/box.json'), JSON.stringify({ type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'white', text: 'Box' }));
+    const said = pattern => `[...document.querySelectorAll('[aria-live]')].some(node => ${pattern}.test(node.textContent))`;
+    const { url: boardUrl } = await run.json(['open', board, '--type', 'whiteboard', '--json']);
+    const p = await browser.load(boardUrl, { ready });
+    try {
+      assert.ok(await p.waitFor("document.querySelector('[data-wb-id=box]')", 5000));
+      // The fade is made long enough for the keys to land inside it on any machine.
+      await p.evaluate(`(() => {
+        const slow = document.createElement('style');
+        slow.textContent = '[role=menu][data-wb-chrome][data-closed] { transition: opacity 20s !important; }';
+        document.head.append(slow);
+        document.querySelector('[data-testid="board-surface"]').focus();
+      })()`);
+      for (const type of ['rawKeyDown', 'keyUp']) await p.cdp('Input.dispatchKeyEvent', { type, key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+      assert.ok(await p.waitFor("document.activeElement?.getAttribute('role')?.startsWith('menuitem') === true", 5000), 'Shift+F10 opens the board menu');
+      const onArea = "document.activeElement?.textContent === 'Comment on an area…'";
+      for (let i = 0; i < 20 && !await p.evaluate(onArea); i++) await p.press('ArrowDown');
+      assert.ok(await p.evaluate(onArea), 'the board menu offers Comment on an area…');
+      assert.ok(await p.waitFor("getComputedStyle(document.querySelector('[role=menu][data-wb-chrome]')).opacity === '1'", 5000), 'the menu is fully open');
+      await p.press('Enter');
+      assert.ok(await p.waitFor(said('/^Marking an area: .* 168 by 120, covers/'), 3000), 'the first box is said');
+      await p.press('ArrowRight');
+      await p.press('ArrowDown', { shift: true });
+      assert.equal(await p.evaluate("document.querySelector('[role=menu][data-wb-chrome]')?.hasAttribute('data-closed')"), true, 'the menu is still fading out');
+      assert.ok(await p.waitFor(said('/^168 by 144, covers/'), 3000), 'Shift+Down makes the box a step taller, said');
+    } finally {
+      await p.close();
+    }
+  });
+
   own('comments on an area chosen with the keys, on an item with two Returns and on an empty spot, and leaves comment mode on Escape', { skip: noBrowser, timeout: 60000 }, async () => {
     const board = tmpDir('whiteboard-comment-keys');
     for (const sub of ['db/elements', 'db/board']) fs.mkdirSync(path.join(board, sub), { recursive: true });

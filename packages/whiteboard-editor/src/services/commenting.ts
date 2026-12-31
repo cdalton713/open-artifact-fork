@@ -185,7 +185,9 @@ export function areaChoiceKeyDown(event: KeyboardEvent): boolean {
     if (!event.repeat) cancelAreaChoice();
     return true;
   }
-  if (target?.closest('[data-wb-chrome], [data-wb-aim-bar]')) return false;
+  // A menu keeps the focus while it fades out (`data-closed`), but by then the keys are for the area.
+  const control = target?.closest('[data-wb-chrome], [data-wb-aim-bar]');
+  if (control && !control.hasAttribute('data-closed')) return false;
   const step = AREA_KEY_STEPS[event.key];
   if (step !== undefined || event.key === 'Enter') {
     if (!(step === undefined && event.repeat)) keyStep(step, event.shiftKey && step !== undefined);
