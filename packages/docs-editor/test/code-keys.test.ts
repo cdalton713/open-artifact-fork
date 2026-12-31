@@ -9,7 +9,7 @@ import { drawnName } from '../src/code/languages.ts';
 import { nextItem } from '@openartifactsai/docs-core';
 import { codeSelected } from '../src/code/selected-code.ts';
 import { caretInDropped } from '../src/editor/block-drag.ts';
-import { emptyCodeToText } from '../src/editor/commands.ts';
+import { emptyCodeToText, setBlockStyle, toggleCodeBlock } from '../src/editor/commands.ts';
 import { schema } from '../src/editor/schema.ts';
 
 const { nodes, marks } = schema;
@@ -71,6 +71,19 @@ describe('moving lines of code in and out', () => {
     assert.equal(run(state, outdentCode), state);
     const suggested = doc(nodes.codeBlock!.create(null, [schema.text('a'), schema.text('b', [marks.suggestIns!.create({ suggestId: 's' })])]));
     assert.equal(run(at(suggested, 1), indentCode), null);
+  });
+});
+
+describe('code to text and back', () => {
+  const broken = (attrs?: PMNode['attrs']) => nodes.paragraph!.create(attrs ?? null, [schema.text('a'), nodes.hardBreak!.create(), schema.text('b')]);
+  const kinds = (state: EditorState | null) => state!.doc.children.map(node => `${node.type.name}(${node.content.content.map(child => child.text ?? child.type.name).join(',')})`);
+
+  it('keeps its lines apart', () => {
+    assert.deepEqual(kinds(run(at(doc(broken()), 1), toggleCodeBlock)), ['codeBlock(a\nb)']);
+    assert.deepEqual(kinds(run(at(doc(code('a\nb')), 1), toggleCodeBlock)), ['paragraph(a,hardBreak,b)']);
+    assert.deepEqual(kinds(run(at(doc(code('a\nb')), 1), setBlockStyle('h2'))), ['paragraph(a,hardBreak,b)']);
+    assert.deepEqual(kinds(run(at(doc(broken({ heading: 1 })), 1), setBlockStyle('code'))), ['codeBlock(a\nb)']);
+    assert.deepEqual(kinds(run(run(at(doc(code('a\n\n  b')), 1), toggleCodeBlock)!, toggleCodeBlock)), ['codeBlock(a\n\n  b)']);
   });
 });
 

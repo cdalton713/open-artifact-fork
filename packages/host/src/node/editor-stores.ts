@@ -75,7 +75,9 @@ function docWrites(root: string, writes: readonly StoreWrite[], editor: LinkEdit
     let made = after;
     if (write.path === MANIFEST) {
       if (after.locked) throw httpError('invalid_store', 'Only its owner can lock this document on the site. Take the lock off in this copy, then sync again.', { status: 422 });
-      if (isRecord(after.deleted)) made = { ...after, deleted: named(manifest.deleted, after.deleted, ({ by }) => ({ by: { id: editor.id, name: editor.name, ...(isRecord(by) && by.agent === true ? { agent: true } : {}) } })) };
+      const whose = ({ by }: Json): Json => ({ by: { id: editor.id, name: editor.name, ...(isRecord(by) && by.agent === true ? { agent: true } : {}) } });
+      if (isRecord(after.deleted)) made = { ...made, deleted: named(manifest.deleted, after.deleted, whose) };
+      if (isRecord(after.restored)) made = { ...made, restored: named(manifest.restored, after.restored, whose) };
     } else if (write.path.startsWith(TABS) && isRecord(after.suggestions)) {
       const name = write.path.slice(write.path.lastIndexOf('/') + 1);
       // A tab that is deleted, or brought back, was in the other place.

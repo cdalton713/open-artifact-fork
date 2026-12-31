@@ -3,6 +3,7 @@ import { ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ChromeSubmenu } from '
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Ellipsis } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useHeldReason } from '../offline/held.ts';
 import { copyTabLink, createTab, duplicateTab, LAST_TAB_WORDS, stepTab } from './actions.ts';
 import { pickFilesToImport } from './import-file.ts';
 import { setTabsUi, useTabsUi } from './state.ts';
@@ -24,6 +25,8 @@ export interface TabRowMenuProps {
 export function TabRowMenu({ tree, id, name, writable, onlyTab, onOpenChange }: TabRowMenuProps): ReactNode {
   const busy = useTabsUi(state => state.busy);
   const moves = moveChoices(tree, id);
+  const held = useHeldReason();
+  const off = busy || !!held;
   const trigger = (
     <button
       type="button"
@@ -40,10 +43,10 @@ export function TabRowMenu({ tree, id, name, writable, onlyTab, onOpenChange }: 
     <ChromeMenu onOpenChange={onOpenChange} trigger={trigger} side="bottom" align="start">
       {writable ? (
         <>
-          <ChromeMenuItem disabled={busy} onSelect={() => setTabsUi({ renaming: { id, draft: name } })}>
+          <ChromeMenuItem disabled={off} reason={held} onSelect={() => setTabsUi({ renaming: { id, draft: name } })}>
             {uiText('Rename')}
           </ChromeMenuItem>
-          <ChromeMenuItem disabled={busy} onSelect={() => void duplicateTab(id)}>
+          <ChromeMenuItem disabled={off} reason={held} onSelect={() => void duplicateTab(id)}>
             {uiText('Duplicate tab')}
           </ChromeMenuItem>
         </>
@@ -51,10 +54,10 @@ export function TabRowMenu({ tree, id, name, writable, onlyTab, onOpenChange }: 
       <ChromeMenuItem onSelect={() => void copyTabLink(id)}>{uiText('Copy link')}</ChromeMenuItem>
       {writable ? (
         <>
-          <ChromeMenuItem disabled={busy} onSelect={() => void createTab(id)}>
+          <ChromeMenuItem disabled={off} reason={held} onSelect={() => void createTab(id)}>
             {uiText('Add subtab')}
           </ChromeMenuItem>
-          <ChromeSubmenu label={uiText('Move')} disabled={busy || !MOVE_STEPS.some(step => moves[step])}>
+          <ChromeSubmenu label={uiText('Move')} disabled={off || !MOVE_STEPS.some(step => moves[step])}>
             {MOVE_STEPS.map(step => (
               <ChromeMenuItem key={step} disabled={busy || !moves[step]} onSelect={() => void stepTab(id, step)}>
                 {step === 'into' && moves.intoName ? uiFormat`Move into “${moves.intoName}”` : MOVE_WORDS[step]}
@@ -62,15 +65,15 @@ export function TabRowMenu({ tree, id, name, writable, onlyTab, onOpenChange }: 
             ))}
           </ChromeSubmenu>
           <ChromeMenuSeparator />
-          <ChromeMenuItem disabled={busy} onSelect={() => {
+          <ChromeMenuItem disabled={off} reason={held} onSelect={() => {
             setTabsUi({ pickerOpen: false });
             pickFilesToImport();
           }}>{uiText('Import file…')}</ChromeMenuItem>
-          <ChromeMenuItem onSelect={() => setTabsUi({ pickerOpen: false, renaming: null, deletedOpen: true })}>
+          <ChromeMenuItem disabled={!!held} reason={held} onSelect={() => setTabsUi({ pickerOpen: false, renaming: null, deletedOpen: true })}>
             <span data-testid="tabs-deleted-row">{uiText('Deleted tabs')}</span>
           </ChromeMenuItem>
           <ChromeMenuSeparator />
-          <ChromeMenuItem danger disabled={busy || onlyTab} description={onlyTab ? LAST_TAB_WORDS : undefined} onSelect={() => setTabsUi({ deleting: id })}>
+          <ChromeMenuItem danger disabled={off || onlyTab} description={onlyTab ? LAST_TAB_WORDS : undefined} reason={onlyTab ? undefined : held} onSelect={() => setTabsUi({ deleting: id })}>
             {uiText('Delete tab')}
           </ChromeMenuItem>
         </>

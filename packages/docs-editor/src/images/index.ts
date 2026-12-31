@@ -2,6 +2,7 @@
 import { fillSlot } from '../app/slots.ts';
 import { addEditorExtension } from '../editor/DocEditor.tsx';
 import { setImagePicker, setVideoLinkOpener } from '../insert/image.ts';
+import { heldOffline } from '../offline/held.ts';
 import { AltTextDialog } from './AltTextDialog.tsx';
 import { ImageLayer } from './ImageLayer.tsx';
 import { PictureView } from './PictureView.tsx';
@@ -24,5 +25,5 @@ fillSlot('overlay', 'images-video-link', VideoLinkDialog, 32);
 fillSlot('overlay', 'images-regenerate', RegenerateDialog, 33);
 setImagePicker((files, view) => {
   addImageFiles(view, files, undefined, true);
-});
+}, heldOffline);
 setVideoLinkOpener(() => openVideoLink());

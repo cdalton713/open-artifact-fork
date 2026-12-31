@@ -1,14 +1,15 @@
 /** Opens the page: connects to the host, takes a writing session and shows the tab the address names. */
 import { lastSeen } from '@openartifactsai/editor-kit';
-import { DocClient, setDocClient } from './doc-client.ts';
+import { DocClient, maybeDocClient, setDocClient } from './doc-client.ts';
 import { startDocShell } from './shell.ts';
-import { followDocLink } from '../selbar/navigate.ts';
+import { followDocLink, reportPlace } from '../selbar/navigate.ts';
 import { parseDocHref } from '../selbar/fragments.ts';
 import { commentInLink } from '../comments/threads.ts';
 import { startSession } from './session.ts';
 import { lookForSnapshot } from '../topbar/copy-html.ts';
 import { returnToKeptScroll } from './tab-scroll.ts';
 import { getDocs, orderedTabs, setDocs, useDocs } from './store.ts';
+import { heldOffline } from '../offline/held.ts';
 
 const TAB_PARAM = 'tab';
 
@@ -20,10 +21,15 @@ function tabInAddress(): string | null {
   return null;
 }
 
-/** Shows a tab, and names it in the address so a reload comes back to it. */
-export function showTab(id: string): void {
-  if (getDocs().activeTab === id) return;
+/**
+ * Shows a tab, and names it in the address so a reload comes back to it. False when it can't be read now, with no
+ * connection: the page stays on the tab it shows, and says so.
+ */
+export function showTab(id: string): boolean {
+  if (getDocs().activeTab === id) return true;
+  if (!maybeDocClient()?.openTabOf(id) && heldOffline()) return false;
   setDocs({ activeTab: id });
+  return true;
 }
 
 export async function bootDocsApp(): Promise<void> {
@@ -49,6 +55,7 @@ export async function bootDocsApp(): Promise<void> {
     }
     window.addEventListener('hashchange', () => followDocLink(location.hash));
     startDocShell();
+    reportPlace();
     void lookForSnapshot();
     setDocs({ phase: { kind: 'ready' } });
     useDocs.subscribe((state, before) => {

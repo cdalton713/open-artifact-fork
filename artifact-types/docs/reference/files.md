@@ -159,6 +159,12 @@ menu asks for every format. PDF offers A4 and US Letter. The same panel includes
 To print the open tab, choose **More → Print** on the bottom toolbar. In read-only desktop views without
 that toolbar, **Zoom → Print** is available when the owner allows printing.
 
+Markdown saved in the editor takes its pictures along: `<name>.zip`, with `<name>.md` and an `images/` folder of the PNG,
+JPEG and GIF files and, where this computer has Chrome to draw them, the published charts and diagrams; without any it is
+a plain `.md`. A picture of another kind, or a cropped one, leaves its description and is counted in the notice. A Mermaid
+or LaTeX block stays code. **Save a single file** there saves the `.md` alone, with descriptions for pictures. The command
+below writes one `.md` whose pictures keep their `blob/<id>` addresses.
+
 `open-artifacts export <root> [--format markdown|docx|pdf|html|text] [--tab t] [--paper a4|letter] [--out file]`:
 
 - **Markdown** (the default): the doc on stdout, each tab under a `<!-- tab: name -->` line when there are
@@ -173,7 +179,7 @@ that toolbar, **Zoom → Print** is available when the owner allows printing.
   YouTube video shows its picture, fetched from YouTube for the export, over `▶ its title (youtube.com/watch?v=…)`, both
   linked to it; with no network, and in plain text, that line alone. Markdown links the picture to the video.
 - Published charts and diagrams appear in HTML, PDF and Word. Word uses SVG and also supplies a PNG for older
-  readers when a local browser is available. Markdown and plain text retain the title and caption. Drafts and
+  readers when a local browser is available. Plain text and the command's Markdown retain the title and caption. Drafts and
   proposed additions stay out. See `reference/charts.md` to inspect a picture before publishing.
 - Code blocks in Mermaid, LaTeX, CSV and Markdown go into HTML, PDF and Word as the page shows them: a diagram, a
   formula, a table, formatted text. In Word a diagram or formula is a picture. One whose source can't be drawn stays as
@@ -184,8 +190,8 @@ that toolbar, **Zoom → Print** is available when the owner allows printing.
 - **Plain text** (`text`, a `.txt` file): the words only, with no styles or pictures. A list item starts with its
   bullet, number or box, a table row is its cells with a tab between, and a footnote is `[n]` with its note under
   the tab's words.
-- `notes` (`{code, what, count}` each) counts what stayed out, such as unwritten `pending` sections: tell the
-  person.
+- `notes` (`{code, what, count}` each) counts what stayed out, such as unwritten `pending` sections, and the GIFs a PDF
+  shows one frame of (`gif (one frame of it)`): tell the person.
 - A PDF is printed by the Chrome on this computer (or Chromium, Edge, Brave; `OPEN_ARTIFACTS_CHROME` names another
   program). With none it stops with `no_chrome`: export `html` and print that from any browser. Word and
   HTML are written without one, but for diagrams and formulas.

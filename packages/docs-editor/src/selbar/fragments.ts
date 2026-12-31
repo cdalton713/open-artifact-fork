@@ -125,3 +125,16 @@ export function findPlace(doc: PMNode, place: DocPlace): number | null {
   const heading = docHeadings(doc).find(item => item.slug === place.slug);
   return heading ? heading.pos : null;
 }
+
+/**
+ * Whether what a link names is there now, among the doc's tabs and the text shown. `null` while the tab it is in isn't
+ * shown, and for a suggestion, which goes once it is decided.
+ */
+export function placeThere(href: string, tabs: readonly string[], shown: { tab: string; doc: PMNode } | null): boolean | null {
+  const place = parseDocHref(href);
+  if (!place || place.suggestion) return null;
+  if (place.tab && !tabs.includes(place.tab)) return false;
+  if (!placeFragment(place)) return true;
+  if (!shown || (place.tab && place.tab !== shown.tab)) return null;
+  return findPlace(shown.doc, place) !== null;
+}

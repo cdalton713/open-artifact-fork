@@ -3,12 +3,16 @@
  * row picked in its menu, and the chip whose picker is open. The keys of an open menu are answered here, before the
  * editor's own.
  */
+import { isHistoryTransaction } from 'prosemirror-history';
 import type { Node as PMNode } from 'prosemirror-model';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { type EditorState, NodeSelection, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
+import { ReplaceStep } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
 import { getDocs } from '../app/store.ts';
+import { isSyncedTransaction } from '../editor/binding.ts';
 import { schema } from '../editor/schema.ts';
+import { emojiMayFollow, endsUnspaced } from './emoji.ts';
 
 const { nodes, marks } = schema;
 
@@ -91,6 +95,8 @@ interface InsertState {
   trigger: Trigger | null;
   /** The trigger Escape closed: its menu stays shut until it is gone. */
   dismissed: number | null;
+  /** Where the trigger someone typed starts, until text elsewhere changes. */
+  typed: number | null;
   index: number;
   picker: Picker | null;
 }
@@ -102,6 +108,8 @@ export const insertKey = new PluginKey<InsertState>('insertMenus');
 interface TriggerRule {
   kind: TriggerKind;
   pattern: RegExp;
+  /** Whether the trigger may stand after this text. */
+  follows?: (before: string) => boolean;
 }
 
 // `/` starts the slash menu at the start of a line, after a space, or after Chinese or Japanese, which is written without
@@ -110,7 +118,7 @@ interface TriggerRule {
 const RULES: readonly TriggerRule[] = [
   { kind: 'slash', pattern: /(?:(?:^|[\s\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}ー\u3000-\u303f\uff01-\uff60])[/／]|^、)((?:[^\s/／][^/／\n]*)?)$/u },
   { kind: 'mention', pattern: /(?:^|[^A-Za-z0-9._%+\-])@((?:[^\s@][^@\n]*)?)$/ },
-  { kind: 'emoji', pattern: /(?:^|[\s(]):([a-z][a-z0-9_+\-]+)$/i },
+  { kind: 'emoji', pattern: /:([a-z0-9_+\-]{2,})$/i, follows: emojiMayFollow },
 ];
 
 const MAX_QUERY = 40;
@@ -130,13 +138,41 @@ export function findTrigger(state: EditorState): Trigger | null {
   let best: Trigger | null = null;
   for (const rule of RULES) {
     const match = rule.pattern.exec(head);
-    if (!match) continue;
+    if (!match || rule.follows?.(head.slice(0, match.index)) === false) continue;
     const query = match[1] ?? '';
     if (query.length > MAX_QUERY || (query.match(/ /g)?.length ?? 0) > MAX_SPACES) continue;
     const from = $from.pos - query.length - 1;
     if (!best || from > best.from) best = { kind: rule.kind, from, to: $from.pos, query };
   }
   return best;
+}
+
+/** An emoji name that could as well be plain text: a number after a colon, or words run on after a colon in Chinese. */
+function couldBeText({ doc }: EditorState, { kind, from, query }: Trigger): boolean {
+  if (kind !== 'emoji') return false;
+  return /^[+-]?\d/.test(query) || endsUnspaced(doc.textBetween(Math.max(doc.resolve(from).start(), from - 2), from, undefined, '\ufffc'));
+}
+
+const broughtIn = (tr: Transaction): boolean => !!tr.getMeta('paste') || tr.getMeta('uiEvent') === 'drop';
+
+/** Whether this change is someone's typing here, or follows from it. */
+function isTyping(tr: Transaction): boolean {
+  const first = (tr.getMeta('appendedTransaction') as Transaction | undefined) ?? tr;
+  if (isSyncedTransaction(first) || isHistoryTransaction(first) || broughtIn(first)) return false;
+  return first.steps.some(step => step instanceof ReplaceStep && step.slice.content.textBetween(0, step.slice.content.size) !== '');
+}
+
+/** Whether the trigger is the one typed earlier, moved or rewritten by what changed around it. */
+function isTypedOne(trigger: Trigger, tr: Transaction, typed: number | null): boolean {
+  if (typed === null || broughtIn(tr)) return false;
+  const now = tr.mapping.mapResult(typed);
+  return now.pos === trigger.from || (now.deleted && isSyncedTransaction(tr));
+}
+
+function followTrigger(tr: Transaction, prev: InsertState, state: EditorState): Pick<InsertState, 'trigger' | 'typed'> {
+  const trigger = findTrigger(state);
+  if (trigger && (isTyping(tr) || isTypedOne(trigger, tr, prev.typed))) return { trigger, typed: trigger.from };
+  return { trigger: trigger && !couldBeText(state, trigger) ? trigger : null, typed: tr.docChanged ? null : prev.typed };
 }
 
 const pickerNode: Record<Exclude<PickerKind, 'insertDropdown'>, () => PMNode['type']> = {
@@ -212,10 +248,13 @@ export function insertMenusPlugin(): Plugin<InsertState> {
   return new Plugin<InsertState>({
     key: insertKey,
     state: {
-      init: (_config, state) => ({ trigger: findTrigger(state), dismissed: null, index: 0, picker: null }),
+      init(_config, state) {
+        const trigger = findTrigger(state);
+        return { trigger: trigger && !couldBeText(state, trigger) ? trigger : null, typed: null, dismissed: null, index: 0, picker: null };
+      },
       apply(tr, prev, _old, state) {
         const meta = tr.getMeta(insertKey) as InsertMeta | undefined;
-        const trigger = tr.docChanged || tr.selectionSet || meta ? findTrigger(state) : prev.trigger;
+        const { trigger, typed } = tr.docChanged || tr.selectionSet || meta ? followTrigger(tr, prev, state) : prev;
         let dismissed = prev.dismissed === null ? null : tr.mapping.map(prev.dismissed);
         if (meta && 'dismiss' in meta && trigger) dismissed = trigger.from;
         if (!trigger || trigger.from !== dismissed) dismissed = null;
@@ -224,7 +263,7 @@ export function insertMenusPlugin(): Plugin<InsertState> {
         let picker = mapPicker(prev.picker, tr);
         if (meta && 'open' in meta) picker = { ...meta.open, id: ++pickers };
         if (meta && 'close' in meta) picker = null;
-        return { trigger, dismissed, index, picker };
+        return { trigger, typed, dismissed, index, picker };
       },
     },
     props: {

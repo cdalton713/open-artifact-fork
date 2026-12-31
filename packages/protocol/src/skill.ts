@@ -188,8 +188,8 @@ skip to Steps.
   other format. Pick the type that fits what they are making, usually the one they named.
 - **An artifact inside another.** When what you make should show one of the person's artifacts{{#slides}}{{#data}}{{#design-system}} (this quarter's
   dashboard in the review deck, the brand in a brief){{/}}{{/}}{{/}}, put the real one in, live, rather than a drawing of it; for one
-  figure, or how it looked on a day, copy that instead. {{#page|slides|whiteboard}}{{and page:Pages|slides: decks|whiteboard: boards}} can hold one: the type's reference
-  says how.{{/}}{{^page|slides|whiteboard}}The type's reference says how.{{/}} Where it cannot go in, give its link.
+  figure, or how it looked on a day, copy that instead. {{#page|slides|whiteboard|docs}}{{and page:Pages|slides: decks|whiteboard: boards|docs: docs}} can hold one: the type's reference
+  says how.{{/}}{{^page|slides|whiteboard|docs}}The type's reference says how.{{/}} Where it cannot go in, give its link.
   - No link in the request: look with \`Artifact {action: "list", scope: "all"}\`. Ask when several match, when none
     does, or when the only match is someone else's and the person did not name it.
   - When the thing to show does not exist yet, make it first as an artifact of the type that fits, then put it in; it
@@ -511,9 +511,9 @@ const TOPIC_ITEMS = {
   embedding: [
     `**What an artifact shown inside another gives up.** In there it has no camera, microphone, location or clipboard, and
   shows no artifact inside itself: when it needs one of those, give its link instead. Exports get its card or cover,
-  as do people who may not open it: tell the person who will see it. The type that holds it says how to write it{{#slides|design|whiteboard|page}}:{{, slides:
-  \`reference/live-artifacts.md\` in slides|design: \`reference/canvas.md\` in design|whiteboard: \`reference/links.md\` in whiteboard|page:
-  \`embed\` in page}}{{/}}.`,
+  as do people who may not open it: tell the person who will see it. The type that holds it says how to write it{{#slides|design|whiteboard|docs|page}}:{{, slides:
+  \`reference/live-artifacts.md\` in slides|design: \`reference/canvas.md\` in design|whiteboard: \`reference/links.md\` in whiteboard|docs:
+  \`reference/live-artifacts.md\` in docs|page: \`embed\` in page}}{{/}}.`,
   ],
   plugins: [
     `Installing, updating, removing or moving off the old name the Open Artifacts plugin in an agent app

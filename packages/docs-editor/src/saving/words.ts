@@ -1,3 +1,4 @@
+import type { DocVersion } from '@openartifactsai/runtime/doc-api';
 import { type SyncStatus, cutWords } from '../sync/tab-sync.ts';
 import { KEPT_TRAY_WORDS } from './kept-words.ts';
 import { uiText, uiFormat } from '@openartifactsai/ui/language';
@@ -8,10 +9,14 @@ import { uiText, uiFormat } from '@openartifactsai/ui/language';
  */
 export type SaveBannerKind = 'offline' | 'unsaved' | 'stopped' | 'outdated' | 'outdated_unkept';
 
-/** The banner a tab's save state calls for, if any: none while saving goes well. `outdated`: the doc's `outdated` (its server no longer has the page open). */
-export function bannerFor(status: SyncStatus | undefined, outdated?: { kept: boolean } | null): SaveBannerKind | null {
+/**
+ * The banner a tab's save state calls for, if any: none while saving goes well, or while the edits that wait are `kept`
+ * in this browser. `outdated`: the doc's `outdated` (its server no longer has the page open).
+ */
+export function bannerFor(status: SyncStatus | undefined, outdated?: { kept: boolean } | null, kept = false): SaveBannerKind | null {
   if (outdated) return outdated.kept ? 'outdated' : 'outdated_unkept';
   if (status === 'stopped') return 'stopped';
+  if (kept) return null;
   if (status === 'unsaved') return 'unsaved';
   if (status === 'reconnecting') return 'offline';
   return null;
@@ -46,9 +51,15 @@ export const TOO_LARGE_WORDS = {
   description: uiText('This document is at its size limit; remove something before adding more.'),
 };
 
+const RESTORED_WORDS = uiText('A change you made before you restored an earlier version was not applied.');
+
+/** Whether `me` restored an earlier version of a tab after its rev `since`. */
+export const restoredBy = (versions: readonly DocVersion[], me: string | undefined, since: number): boolean =>
+  !!me && versions.some(({ rev, user, restoredFrom }) => rev > since && user === me && restoredFrom !== undefined);
+
 /**
  * The notice for edits a tab dropped: `whole` the words they would have added (quoted cut short), `reason` the refusal
- * no retry gets past, `kept` whether the words are kept at the top of the page. Pure.
+ * no retry gets past (`restored`: the person restored a version without them), `kept` whether the words are kept at the top of the page. Pure.
  */
 export function droppedNotice(whole: string, reason?: string, kept = false): { title: string; description: string } {
   const words = cutWords(whole);
@@ -56,6 +67,7 @@ export function droppedNotice(whole: string, reason?: string, kept = false): { t
   /** `sentence`, then where the words are kept when they are. */
   const told = (sentence: string) => (where ? uiFormat`${sentence} ${KEPT_TRAY_WORDS.kept}` : sentence);
   if (reason === 'doc_too_large') return where ? { ...TOO_LARGE_WORDS, description: told(TOO_LARGE_WORDS.description) } : TOO_LARGE_WORDS;
+  if (reason === 'restored') return { title: words ? uiText('Some words weren’t saved') : uiText('Not saved'), description: told(RESTORED_WORDS) };
   if (reason === 'locked') return { title: words ? uiText('Some words weren’t saved') : uiText('Not saved'), description: words ? told(uiFormat`“${words}” wasn’t saved. ${LOCKED_WORDS}`) : LOCKED_WORDS };
   return { title: uiText('Some words weren’t saved'), description: told(uiFormat`“${words}” couldn’t be saved: the text it went into had changed.`) };
 }

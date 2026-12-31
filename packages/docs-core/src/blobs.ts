@@ -47,6 +47,27 @@ export function imageInfo(bytes: Uint8Array): ImageInfo | null {
   return null;
 }
 
+/** Whether a GIF has a second frame, so it moves where a page is shown and stops where it is printed. */
+export function isAnimatedGif(bytes: Uint8Array): boolean {
+  if (imageInfo(bytes)?.mime !== 'image/gif') return false;
+  /** The bytes of the colour table the flags tell of. */
+  const colours = (flags = 0) => (flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0);
+  let at = 13 + colours(bytes[10]);
+  let frames = 0;
+  while (at < bytes.length) {
+    const kind = bytes[at];
+    if (kind === 0x2c) {
+      if (++frames > 1) return true;
+      at += 11 + colours(bytes[at + 9]);
+    } else if (kind === 0x21) at += 2;
+    else return false;
+    // Its data: runs of bytes, each with its length before it, up to an empty one.
+    while (bytes[at]) at += 1 + bytes[at]!;
+    at++;
+  }
+  return false;
+}
+
 function jpegSize(bytes: Uint8Array, view: DataView): { width?: number; height?: number } {
   let at = 2;
   while (at + 9 < bytes.length) {

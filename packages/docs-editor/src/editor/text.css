@@ -870,7 +870,7 @@
   }
 
   .doc-text :is(.tableWrapper[data-fit] > table, table[data-fit]) > tbody > tr > :is(td, th) {
-    min-width: max(var(--fit-min, 0px), clamp(48px, calc(var(--fit-chars, 0) * 0.42ch + 21px), 144px));
+    min-width: max(var(--fit-min, 0px), clamp(48px, calc(var(--fit-chars, 0) * 0.42ch + 21px), var(--fit-cap, 144px)));
   }
 
   .doc-text .tableWrapper[data-fit-lock] > table:where(:not([data-natural])) > tbody > tr > :is(td, th) {
@@ -888,6 +888,27 @@
 
   .doc-text :is(.tableWrapper:is([data-fit], [data-fit-lock]) > table, table[data-fit]) > tbody > tr > [data-fit-cell="words"] > p {
     overflow-wrap: break-word;
+  }
+
+  /*
+   * On a page too narrow for the table (tables/tighten.ts), its columns are drawn in before it scrolls: each may be less
+   * wide (`narrow`), and then less still, with short cells of more than one word folded between them (`fold`).
+   */
+  .doc-text .tableWrapper[data-tight="narrow"] > table {
+    --fit-cap: 96px;
+  }
+
+  .doc-text .tableWrapper[data-tight="fold"] > table {
+    --fit-cap: 80px;
+  }
+
+  .doc-text .tableWrapper[data-tight="fold"]:is([data-fit], [data-fit-lock]) > table > tbody > tr > [data-fit-cell="short"][data-fit-folds] > p {
+    white-space: inherit;
+    overflow-wrap: break-word;
+  }
+
+  .doc-text .tableWrapper[data-tight="fold"][data-fit-lock] > table > tbody > tr > [data-fit-cell="short"][data-fit-folds] {
+    max-width: var(--fit-lock, 42ch);
   }
 }
 
@@ -973,6 +994,9 @@
 }
 .doc-text .doc-dropdown[data-color="pencil"] {
   --chip: #b45309;
+}
+.doc-text .doc-dropdown[data-color="orange"] {
+  --chip: #ea580c;
 }
 .doc-text .doc-dropdown[data-color="poppy"] {
   --chip: #dc2626;

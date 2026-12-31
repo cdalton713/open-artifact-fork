@@ -7,8 +7,11 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { Plugin, PluginKey, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { create } from 'zustand';
+import { serverGone } from '../app/online.ts';
 import { maybeSession } from '../app/session.ts';
 import { isSuggestionMark } from '../editor/schema.ts';
+import { isCutOff } from '../offline/connection.ts';
+import { NEEDS_CONNECTION } from '../offline/words.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 
 const BLANK_RE = /\[blank(?::\s*([^\]]{1,80}))?\]/gi;
@@ -123,6 +126,10 @@ export async function lookupBlank(view: EditorView, blank: BlankMatch, rect: { l
     });
     return;
   }
+  if (isCutOff()) {
+    useBlanks.setState({ active: { blank, rect, loading: false, values: [], error: NEEDS_CONNECTION } });
+    return;
+  }
   useBlanks.setState({ active: { blank, rect, loading: true, values: [], error: '' } });
   const request = useBlanks.getState().active;
   announce(uiText('Looking it up\u2026'));
@@ -156,14 +163,14 @@ export async function lookupBlank(view: EditorView, blank: BlankMatch, rect: { l
     const current = useBlanks.getState().active;
     if (current !== request || view.isDestroyed || !view.editable || suggestingNow()) return;
     useBlanks.setState({
-      active: { blank, rect, loading: false, values: [], error: uiText('Couldn\u2019t look up values right now.') },
+      active: { blank, rect, loading: false, values: [], error: serverGone() ? NEEDS_CONNECTION : uiText('Couldn\u2019t look up values right now.') },
     });
   }
 }
 
 export async function fillAllBlanks(view: EditorView): Promise<void> {
   const sample = maybeSession()?.sample;
-  if (!sample || !view.editable || suggestingNow()) return;
+  if (!sample || !view.editable || suggestingNow() || isCutOff()) return;
   const blanks = findBlanks(view.state.doc);
   if (!blanks.length) {
     announce(uiText('No blanks in this tab'));

@@ -10,6 +10,7 @@ import { hostedVideoLine, hostedVideoOf, type HostedVideo } from './hosted-video
 import { mediaLabel } from './chip-text.ts';
 import { drawsAsFormula } from './inline-math.ts';
 import { CONTENTS_PER_FILE, contentsGrouped, contentsOf, headingLabels, isContents } from './contents.ts';
+import { artifactHref, artifactLink, withLive } from './live-link.ts';
 import { type Atom, type Block, HIGHLIGHT_COLORS, type Inline, isAtom, isFormulaMarks, type Marks, sameMarks, TEXT_COLORS, textColorOf, walk } from './model.ts';
 import type { DocFont } from './styles.ts';
 import { type DocTheme, resolveDocTheme, THEME_FILLS, THEME_INKS, themeSwatches } from './theme.ts';
@@ -374,9 +375,11 @@ function appendText(out: Segment[], text: string, marks: Marks | undefined): voi
  */
 export function safeHref(href: string | undefined): string | undefined {
   const value = href?.trim();
+  if (value?.startsWith('open-artifact')) return artifactHref(value);
   if (!value || !/^(https?:|mailto:|tel:)/i.test(value)) return undefined;
   try {
-    return new URL(value).href;
+    const { href } = new URL(value);
+    return artifactLink(href, href)?.live ? withLive(href, null) : href;
   } catch {
     return undefined;
   }

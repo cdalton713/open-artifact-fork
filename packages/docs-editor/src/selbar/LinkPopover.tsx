@@ -7,6 +7,7 @@ import type { EditorView } from 'prosemirror-view';
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef } from 'react';
 import { useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
+import { artifactPage } from '../embeds/artifacts.ts';
 import { schema } from '../editor/schema.ts';
 import { docHeadings, findPlace, parseDocHref } from './fragments.ts';
 import { LinkForm } from './LinkForm.tsx';
@@ -37,6 +38,7 @@ function LinkCard({ view, pop }: { view: EditorView; pop: LinkPop }): ReactNode 
   const place = useMemo(() => parseDocHref(pop.href), [pop.href]);
   const tabChipId = place?.tab && !place.block && !place.slug ? place.tab : null;
   const shareable = shareableHref(pop.href);
+  const address = artifactPage(pop.href) ?? pop.href;
   const canEdit = view.editable;
 
   useEffect(() => {
@@ -60,12 +62,12 @@ function LinkCard({ view, pop }: { view: EditorView; pop: LinkPop }): ReactNode 
     <div ref={root} className="flex items-center gap-0.5" onKeyDown={event => moveAlongRow(event, root.current)}>
       <button
         type="button"
-        title={pop.href}
+        title={address}
         onClick={follow}
         className="group flex h-7 min-w-0 max-w-[260px] items-center gap-1 rounded-[8px] px-2 text-left text-[13px] outline-none hover:bg-chrome-hover focus-visible:outline-2 focus-visible:outline-chrome-focus"
       >
         {docName !== null ? <Hash className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={1.75} /> : <ArrowRight className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={1.75} />}
-        <span className="truncate group-hover:underline">{docName ?? shortLink(pop.href)}</span>
+        <span className="truncate group-hover:underline">{docName ?? shortLink(address)}</span>
       </button>
       <ChromeDivider />
       <TipGroup>

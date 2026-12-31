@@ -45,12 +45,33 @@ export function passageOf({ doc, selection }: EditorState, insert: boolean): Pas
   return { doc, lines, before: doc.textBetween(0, from, '\n', ' ').slice(-1200), after: doc.textBetween(to, doc.content.size, '\n', ' ').slice(0, 800) };
 }
 
-/** A single undo step, separate from typing on both sides. */
+/** Takes a line of the passage out: its paragraph with it when it was all of it, and the list item that held only that. */
+function dropLine(tr: Transaction, { from, to }: Line): void {
+  const $at = tr.doc.resolve(from);
+  let depth = $at.depth;
+  if (from === $at.start() && to === $at.end()) {
+    while (depth > 1 && $at.node(depth - 1).childCount === 1 && !$at.node(depth - 1).type.spec.isolating) depth--;
+    const index = $at.index(depth - 1);
+    if ($at.node(depth - 1).canReplace(index, index + 1)) {
+      tr.delete($at.before(depth), $at.after(depth));
+      return;
+    }
+  }
+  // The space before words taken from a paragraph's end goes too.
+  const space = to === $at.end() ? ($at.parent.textBetween(0, $at.parentOffset, undefined, '\ufffc').match(/\s+$/)?.[0].length ?? 0) : 0;
+  tr.delete(from - space, to);
+}
+
+/** A single undo step, separate from typing on both sides. An empty replacement takes its line out. */
 export function applyWording(state: EditorState, passage: Passage, replacements: readonly string[]): Transaction | null {
   if (state.doc !== passage.doc || passage.lines.length !== replacements.length) return null;
   const tr = closeHistory(state.tr);
   for (let i = replacements.length - 1; i >= 0; i--) {
     const line = passage.lines[i]!;
+    if (replacements[i] === '') {
+      dropLine(tr, line);
+      continue;
+    }
     let text = replacements[i]!.trim();
     if (!text || /[\r\n]/.test(text)) return null;
     if (line.from === line.to) {
@@ -66,7 +87,7 @@ export function applyWording(state: EditorState, passage: Passage, replacements:
   }
   if (!tr.docChanged) return null;
   const end = tr.mapping.map(passage.lines.at(-1)!.to, 1);
-  return tr.setSelection(TextSelection.create(tr.doc, end)).scrollIntoView();
+  return tr.setSelection(TextSelection.near(tr.doc.resolve(end), -1)).scrollIntoView();
 }
 
 function cleanListItemText(raw: string): string {

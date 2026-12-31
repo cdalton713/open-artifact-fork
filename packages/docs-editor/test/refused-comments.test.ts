@@ -3,7 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { ArtifactError } from '@openartifactsai/runtime';
 import { copyRefused, dismissRefused, refusalAdvice, refusalReason, showRefused, suggestionReplyAdvice, useRefused } from '../src/comments/refused.ts';
 import { TEXT_GONE, TargetGone } from '../src/comments/target.ts';
-import { keepReplyDraft, takeReplyDraft } from '../src/suggest/reply.ts';
+import { keepReplyDraft, noteOutcome, outcomeOf, replyTooLate, replyTooLateSaid, takeReplyDraft } from '../src/suggest/reply.ts';
 
 const draftOf = (id: number) => useRefused.getState().drafts.find(draft => draft.id === id);
 
@@ -81,10 +81,30 @@ describe('a comment the server refused', () => {
 describe('a reply on a suggestion the server refused', () => {
   beforeEach(() => useRefused.setState({ drafts: [] }));
 
-  it('says where the words are: back in the box, kept for the suggestion, or only in the note', () => {
+  it('says where the words are: back in the box, or kept for the suggestion', () => {
     assert.match(suggestionReplyAdvice('box'), /^Your words are back in the reply box\. You can try again, or copy them and reload the page\.$/);
     assert.match(suggestionReplyAdvice('card'), /kept until you reload or leave this page\. To find them, open the suggestion again\.$/);
-    assert.equal(suggestionReplyAdvice('gone'), 'Copy your words to keep them.');
+  });
+
+  it('says how the suggestion went once a reply can’t be sent from it, as far as the page knows', () => {
+    assert.equal(replyTooLate('accepted'), 'This suggestion was accepted; a reply can no longer be sent from here.');
+    assert.equal(replyTooLate('rejected'), 'This suggestion was rejected; a reply can no longer be sent from here.');
+    assert.equal(replyTooLate('decided'), 'This suggestion was accepted or rejected; a reply can no longer be sent from here.');
+    assert.equal(replyTooLate('other'), 'A reply can no longer be sent from here.');
+    assert.equal(replyTooLateSaid('rejected'), 'This suggestion is no longer pending. This suggestion was rejected; a reply can no longer be sent from here.');
+    assert.equal(replyTooLateSaid('other'), 'This suggestion is no longer pending. A reply can no longer be sent from here.');
+  });
+
+  it('keeps how a suggestion went until it is open again, and reads it from its other talks when the page wasn’t told', () => {
+    noteOutcome(['sg_1', 'sg_2'], 'accepted');
+    assert.equal(outcomeOf('sg_1'), 'accepted');
+    noteOutcome(['sg_1'], 'decided');
+    assert.equal(outcomeOf('sg_1'), 'decided');
+    assert.equal(outcomeOf('sg_1', ['rejected']), 'rejected');
+    noteOutcome(['sg_1', 'sg_2'], null);
+    assert.equal(outcomeOf('sg_2'), 'other');
+    assert.equal(outcomeOf('sg_2', ['closed', 'accepted']), 'accepted');
+    assert.equal(outcomeOf('sg_2', ['withdrawn']), 'other');
   });
 
   it('shows that advice in place of the one for its reason', () => {

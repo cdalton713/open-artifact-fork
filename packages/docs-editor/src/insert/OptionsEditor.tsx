@@ -4,7 +4,8 @@ import { Button, cn, isComposingKey } from '@openartifactsai/ui';
 import { uiText } from '@openartifactsai/ui/language';
 import { ArrowLeft, GripVertical, Plus, Trash2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { COLOR_VALUES, DROPDOWN_COLORS, type Draft, type DraftOption, type DropdownColor, addDraftOption, moveDraftOption, shownPlace } from './dropdown-model.ts';
+import { type Draft, type DraftOption, addDraftOption, moveDraftOption, shownPlace } from './dropdown-model.ts';
+import { COLOR_VALUES, DROPDOWN_COLORS, type DropdownColor, optionColors } from './option-colors.ts';
 
 /** What each colour is called; the option keeps the English name. */
 const COLOR_NAMES: Record<DropdownColor, () => string> = {
@@ -13,6 +14,7 @@ const COLOR_NAMES: Record<DropdownColor, () => string> = {
   mineral: () => uiText('mineral'),
   olive: () => uiText('olive'),
   pencil: () => uiText('pencil'),
+  orange: () => uiText('orange'),
   poppy: () => uiText('poppy'),
   fig: () => uiText('fig'),
   plum: () => uiText('plum'),
@@ -57,6 +59,7 @@ export function OptionsEditor({ initial, submitLabel, busyLabel, failedLabel, on
     .map((option, index) => ({ option, index }))
     .filter(row => !row.option.disabled)
     .toSorted((a, b) => a.option.order - b.option.order || a.index - b.index);
+  const colors = optionColors(draft.options);
   const edit = (index: number, patch: Partial<DraftOption>) => setDraft(current => ({ ...current, options: current.options.map((option, at) => (at === index ? { ...option, ...patch } : option)) }));
   const remove = (index: number) => setDraft(current => ({ ...current, options: current.options.filter((_, at) => at !== index) }));
   const add = () => {
@@ -137,7 +140,7 @@ export function OptionsEditor({ initial, submitLabel, busyLabel, failedLabel, on
                 className="grid size-7 shrink-0 place-items-center rounded-[6px] hover:bg-chrome-hover"
                 onClick={() => setColoring(coloring === index ? null : index)}
               >
-                <span className="block size-3 rounded-full" style={{ background: COLOR_VALUES[option.color] }} />
+                <span className="block size-3 rounded-full" style={{ background: COLOR_VALUES[colors[index]!] }} />
               </button>
               <input
                 className={cn('h-7 min-w-0 flex-1 rounded-[6px] bg-transparent px-1.5 outline-none placeholder:text-chrome-muted focus-visible:bg-chrome-hover', option.disabled && 'text-chrome-muted line-through')}
@@ -174,11 +177,12 @@ export function OptionsEditor({ initial, submitLabel, busyLabel, failedLabel, on
               <SwatchRow
                 label={uiText('Pick color')}
                 swatches={SWATCHES}
-                current={option.color}
+                current={colors[index]!}
                 size={14}
                 className="flex-wrap pb-1 pl-9"
                 onPick={name => {
-                  edit(index, { color: name as DraftOption['color'] });
+                  const picked = DROPDOWN_COLORS.find(color => color === name) ?? null;
+                  edit(index, { color: picked === option.color ? null : picked });
                   setColoring(null);
                 }}
               />

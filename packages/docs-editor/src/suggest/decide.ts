@@ -15,10 +15,14 @@ import { refreshOpenSuggestions, useOpenSuggestions } from './model.ts';
 import { markDecidedHere } from './focused-card.ts';
 import { firstPosOf } from './positions.ts';
 import { editSerialOf } from './plugin.ts';
-import { getSuggest, setSuggest, showNotice, type Verdict } from './store.ts';
+import { getSuggest, type LastDecision, setSuggest, showNotice, type Verdict } from './store.ts';
 import { joinSentences } from './summary.ts';
 import { reviewVisuals } from '../visuals/review.ts';
-import { closeTalks, reopenTalks } from './talks.ts';
+import { noteOutcome } from './reply.ts';
+import { clashCard, useClashes } from '../offline/clashes.ts';
+import { isCutOff } from '../offline/connection.ts';
+import { onRejoined } from '../sync/tab-sync.ts';
+import { closeTalks, noteDecision, reopenTalks } from './talks.ts';
 
 type Json = Record<string, unknown>;
 
@@ -90,6 +94,23 @@ function decidedLine(verdict: Verdict, count: number, many: boolean): string {
   return count === 0 ? SAID[verdict].none : SAID[verdict].count(count);
 }
 
+/** What is said of a choice between two versions, and of any made while the server can't be reached. */
+export const CHOSEN = {
+  mine: { online: uiText('Kept your version'), apart: uiText('Kept your version on this device') },
+  other: { online: uiText('Kept the other version'), apart: uiText('Kept the other version on this device') },
+  accepted: uiText('Accepted on this device'),
+  rejected: uiText('Will reject when this doc reconnects.'),
+} as const;
+
+function choiceLine(verdict: Verdict, versions: boolean, apart: boolean): string | null {
+  if (versions) return CHOSEN[verdict === 'accept' ? 'mine' : 'other'][apart ? 'apart' : 'online'];
+  if (!apart) return null;
+  return verdict === 'accept' ? CHOSEN.accepted : CHOSEN.rejected;
+}
+
+/** Decisions taken back before they went out, by the list of their suggestions. */
+const takenBack = new WeakSet<readonly string[]>();
+
 const needsLook = (count: number): string => (count === 1 ? uiText('1 needs a look') : uiFormat`${count} need a look`);
 /** Two parts of an outcome, each a sentence. */
 const bothSentences = (first: string, second: string): string => uiFormat`${first}. ${second}.`;
@@ -121,7 +142,8 @@ export const NOTHING_OPEN = uiText('Nothing changed \u2014 that suggestion had a
 export async function decide(tab: string, ids: readonly string[], verdict: Verdict): Promise<void> {
   if (!getDocs().writable || getSuggest().busy || !ids.length) return;
   const many = ids.length > 1;
-  if (many) {
+  const cutOff = isCutOff();
+  if (many && !cutOff) {
     setSuggest({ busy: true });
     showNotice(RUNNING[verdict]);
   }
@@ -161,21 +183,24 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     markDecidedHere(taken);
     // The doc answers which of them it no longer had open: someone else decided them first.
     const unopened = new Set<string>();
-    const off = docClient().onAnswer((answered, answer) => {
-      if (answered === tab) for (const id of nothingOpenIn(answer)) if (taken.includes(id)) unopened.add(id);
-    });
+    const meets = (ids: readonly string[]) => ids.forEach(id => taken.includes(id) && unopened.add(id));
+    const offs = [docClient().onAnswer((answered, answer) => answered === tab && meets(nothingOpenIn(answer))), onRejoined((found, met) => met === tab && meets(found.undecided))];
+    const versions = !many && !!clashCard(shadow, taken[0]!, useClashes.getState().known[taken[0]!])?.versions;
     open.sync.write(taken.map(id => ({ op: 'decide', suggestId: id, verdict, asOf: suggestionAsOf(shadow.blocks, id) })));
+    noteDecision(taken, verdict);
     setSuggest({ last: { tab, ids: taken, verdict, editSerial }, hoveredCard: null, hoveredText: null });
     setDocs({ focusedSuggestion: next });
     refreshOpenSuggestions();
-    const line = decidedLine(verdict, taken.length, many);
+    const line = (many ? null : choiceLine(verdict, versions, cutOff)) ?? decidedLine(verdict, taken.length, many);
     const notes = [apart ? KEPT_APART : null, written].filter(note => note !== null);
     const said = held.size ? ITEM_LEAD_HELD : notes.length ? notes.reduce(joinSentences) : null;
-    const told = said ? uiFormat`${line}. ${said}` : line;
+    const told = said ? (line.endsWith('.') ? joinSentences(line, said) : uiFormat`${line}. ${said}`) : line;
     showNotice(told, !said);
     announce(told);
-    await open.sync.settled().finally(off);
-    if (unopened.size === taken.length) {
+    await open.sync.settled().finally(() => offs.forEach(off => off()));
+    if (takenBack.has(taken)) return;
+    noteOutcome([...unopened], 'decided');
+    if (unopened.size === taken.length && !cutOff) {
       if (getSuggest().last?.ids === taken) setSuggest({ last: null });
       showNotice(NOTHING_OPEN);
       announce(NOTHING_OPEN);
@@ -184,10 +209,16 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
     }
     // A suggestion that changed meanwhile is refused and stays open.
     const left = new Set(proposalIds(open.sync.shadow.blocks));
+    noteOutcome(taken.filter(id => left.has(id)), null);
     const done = taken.filter(id => !left.has(id) && !unopened.has(id));
     void closeTalks(done, verdict);
     if (done.some(id => crops.has(id))) toast.add({ title: CROP_ACCEPTED });
     const stillOpen = taken.filter(id => left.has(id)).length;
+    if (cutOff) {
+      // What came of choices made apart is told once for all of them (offline/index.ts).
+      if (done.length < taken.length && getSuggest().last?.ids === taken) setSuggest({ last: null });
+      return;
+    }
     if (!stillOpen) return;
     if (!done.length) {
       if (getSuggest().last?.ids === taken) setSuggest({ last: null });
@@ -196,7 +227,7 @@ export async function decide(tab: string, ids: readonly string[], verdict: Verdi
   } catch (error) {
     showNotice(error instanceof Error ? SAID[verdict].couldNotBecause(error.message) : SAID[verdict].couldNot);
   } finally {
-    if (many) setSuggest({ busy: false });
+    if (many && !cutOff) setSuggest({ busy: false });
   }
 }
 
@@ -235,6 +266,30 @@ function undoneIn(answer: Json, ids: ReadonlySet<string>): Undone[] {
   return found;
 }
 
+const backWords = (count: number): string => (count === 1 ? uiText('1 suggestion is back') : uiFormat`${count} suggestions are back`);
+
+/** Takes back a decision that still waits for the server: it never goes out. False when it can't be stopped here. */
+function takeBackHere(last: LastDecision, byKeys: boolean): boolean {
+  const sync = docClient().openTabOf(last.tab)?.sync;
+  const isOpen = () => proposalIds(sync!.shadow.blocks).filter(id => last.ids.includes(id));
+  if (!sync?.takeBack(op => op.op === 'decide' && last.ids.includes(String(op.suggestId)))) return false;
+  takenBack.add(last.ids);
+  setSuggest({ last: null });
+  refreshOpenSuggestions();
+  const back = isOpen();
+  // If someone else decides it next, that is how it ended.
+  noteOutcome(back, null);
+  if (byKeys) keepForRedo(last.tab, back, last.verdict);
+  sayKeys(backWords(back.length));
+  if (back[0] && useEditor.getState().tab === last.tab) setDocs({ focusedSuggestion: back[0] });
+  // It may have reached the server though no answer came: then it stands.
+  void sync.settled().then(() => {
+    const again = getSuggest().last?.ids.some(id => last.ids.includes(id));
+    if (!again && isOpen().length < back.length) sayKeys(DECISION_NOT_UNDONE);
+  });
+  return true;
+}
+
 /** Takes the last decision back: its suggestions open again where nothing was written over them since. */
 export async function undoLastDecision(byKeys = false): Promise<void> {
   const last = getSuggest().last;
@@ -243,6 +298,7 @@ export async function undoLastDecision(byKeys = false): Promise<void> {
     if (byKeys) sayKeys(NOT_MADE.rights);
     return;
   }
+  if (isCutOff() && takeBackHere(last, byKeys)) return;
   setSuggest({ busy: true, restoring: true, last: null });
   showNotice(uiText('Undoing…'));
   const ids = new Set(last.ids);
@@ -267,7 +323,7 @@ export async function undoLastDecision(byKeys = false): Promise<void> {
     const { stays } = SAID[last.verdict];
     let line: string;
     const back = reopened.length;
-    const backLine = back === 1 ? uiText('1 suggestion is back') : uiFormat`${back} suggestions are back`;
+    const backLine = backWords(back);
     const stopped = outcomes.some(item => item.why === 'all_written_since');
     if (back === count) line = backLine;
     else if (back) {

@@ -458,6 +458,8 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
       at.searchParams.set('doc_link_base', shell.origin + shell.pathname);
       const tab = shell.searchParams.get('tab');
       if (tab) at.searchParams.set('tab', tab);
+      // A doc in a card that may be edited is told so: it leaves its bars, the keyboard and the scrolling to the page around it.
+      if (embedded && shell.searchParams.get('open_artifacts_card') === 'edit') at.searchParams.set('open_artifacts_card', 'edit');
       at.hash = shell.hash;
     }
     if (boot.type === 'sheets') at.hash = sheetPageFragment(shell.hash);

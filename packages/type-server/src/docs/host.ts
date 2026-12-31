@@ -6,6 +6,7 @@ import {
   type ChipLookup,
   type DateStyle,
   type DocState,
+  type OfflineSpan,
   type Writer,
   DecisionJournal,
   ErasedJournal,
@@ -18,6 +19,7 @@ import {
   isAtom,
   isChipKind,
   isText,
+  offlineSpan,
   proposalIds,
   startedBlank,
   suggestionAsOf,
@@ -351,7 +353,7 @@ export class DocHost {
       .filter((id) => !ids || ids.has(id))
       .map((id) => {
         const info = doc.suggestions?.[id];
-        const name = info?.via === 'agent' ? undefined : this.people.nameOf(info?.by);
+        const name = this.people.nameOf(info?.by);
         return { id, by: info?.by ?? '', at: info?.at ?? '', ...(name ? { name } : {}), ...(info?.via ? { via: info.via } : {}), mine: !!info?.by && info.by === me, asOf: suggestionAsOf(doc.blocks, id) };
       });
   }
@@ -372,13 +374,18 @@ export class DocHost {
 
   private historyNow(tab: string): DocHistoryResponse {
     const tabId = this.tabOf(tab);
-    const versions = [...(this.store.history(tabId)?.versions ?? [])].reverse().map((version) => ({
-      rev: version.rev,
-      by: version.by,
-      ...(version.by === 'human' ? { user: version.user, ...(this.people.nameOf(version.user) ? { name: this.people.nameOf(version.user) } : {}) } : {}),
-      at: version.at,
-      ...(version.restoredFrom !== undefined ? { restoredFrom: version.restoredFrom } : {}),
-    }));
+    const versions = [...(this.store.history(tabId)?.versions ?? [])].reverse().map((version) => {
+      const name = version.by === 'system' ? undefined : this.people.nameOf(version.user);
+      return {
+        rev: version.rev,
+        by: version.by,
+        // An agent's version carries who it worked for.
+        ...(version.by === 'system' ? {} : { user: version.user, ...(name ? { name } : {}) }),
+        at: version.at,
+        ...(version.restoredFrom !== undefined ? { restoredFrom: version.restoredFrom } : {}),
+        ...(version.typedOffline ? { typedOffline: version.typedOffline } : {}),
+      };
+    });
     return { tab: tabId, rev: this.store.doc(tabId).rev, versions };
   }
 
@@ -463,8 +470,9 @@ export class DocHost {
     const id = typeof member.ref?.id === 'string' ? member.ref.id : '';
     const payload = isRecord(member.payload) ? member.payload : {};
     if (member.verb === 'read' && object === 'node' && member.engine !== 'widget') return this.readNode(id, payload, viewer);
-    // The deleted tabs (`payload.kind: 'deleted'`) are for those who can restore them.
-    if (member.verb === 'read' && object === 'project' && payload.kind === 'deleted' && !canEdit(viewer.role)) return deny('not_writer', 'Only editors can see and restore deleted tabs.');
+    // The deleted tabs (`payload.kind: 'deleted'`), and who brought one back (`'restored'`), are for those who can restore them.
+    const ofDeleted = payload.kind === 'deleted' || payload.kind === 'restored';
+    if (member.verb === 'read' && object === 'project' && ofDeleted && !canEdit(viewer.role)) return deny('not_writer', 'Only editors can see and restore deleted tabs.');
     // The doc's files, and taking one nothing uses out for everyone.
     if (member.verb === 'read' && object === 'project' && payload.kind === 'files')
       return {
@@ -483,7 +491,7 @@ export class DocHost {
       this.options.emit({ kind: 'project', project: this.projectNow() });
       return { verdict: 'allow' } as DocCallAnswer;
     }
-    if (member.verb === 'read' && object === 'project' && payload.kind !== 'deleted') return { verdict: 'allow', value: this.projectNow() as unknown as DocJsonObject };
+    if (member.verb === 'read' && object === 'project' && !ofDeleted) return { verdict: 'allow', value: this.projectNow() as unknown as DocJsonObject };
     if (member.verb === 'update' && object === 'node' && member.engine !== 'widget') return this.writeNode(id, payload, request.sess, client, viewer, opId);
     if (!canEdit(viewer.role) && member.verb !== 'read') return deny('not_writer', 'This link cannot edit the doc.');
     const session = this.sessionFor(request.sess, client, viewer) ?? (member.verb === 'read' ? { sess: 'read', next: 0 } : null);
@@ -561,6 +569,7 @@ export class DocHost {
     if (lock) return deny('locked', LOCKED_WORDS, { data: { lockedBy: lock.by, lockedAt: lock.at } as unknown as DocJsonObject });
     const doc = this.store.doc(tabId);
     const startNext = session.next;
+    const typedOffline = offlineSpan(payload.typedOffline);
     // `strict`: the write is meant for the tab at `ifRev` and no other (the page making the tab match what it shows).
     if (payload.strict === true && payload.ifRev !== doc.rev)
       return deny('guard_mismatch', `the tab changed since: it is at rev ${doc.rev}, not ${String(payload.ifRev)}`, { data: { rev: doc.rev } });
@@ -584,7 +593,7 @@ export class DocHost {
       if (deciding) this.store.begin();
       try {
         if (deciding) changedDrawing = decideVisuals(this.store.manifest.visuals, tabId, result.results, result.doc.blocks);
-        this.store.putDoc(tabId, result.doc, { by: 'human', user: viewer.id, sess: session.sess });
+        this.store.putDoc(tabId, result.doc, { by: 'human', user: viewer.id, sess: session.sess, ...(typedOffline ? { typedOffline } : {}) });
         if (deciding) this.store.commit();
       } catch (error) {
         if (deciding) this.store.rollback();
@@ -603,7 +612,8 @@ export class DocHost {
     for (const [suggestId, info] of Object.entries(result.erased)) this.erased.put(tabId, suggestId, info);
     for (const op of result.results) if (op.revived) this.erased.drop(tabId, op.revived);
     const rev = result.doc.rev;
-    if (result.changed) this.announce({ tabs: [tabId], project: changedDrawing }, { by: 'person', except: client, sess: session.sess, ...(opId ? { opId } : {}) });
+    if (result.changed)
+      this.announce({ tabs: [tabId], project: changedDrawing }, { by: 'person', except: client, sess: session.sess, ...(opId ? { opId } : {}), ...(typedOffline ? { typedOffline } : {}) });
     const decided = result.results.find((op) => op.decided)?.decided;
     const found = result.results.find((op) => op.undecided)?.undecided;
     const undecided = found ? { ...found, rev } : undefined;
@@ -654,7 +664,7 @@ export class DocHost {
   }
 
   /** Tells the open pages what changed (an import, an agent's call, a restore, a page's write). */
-  announce(changes: Changes, source: { by: 'person' | 'agent'; except?: string; sess?: string; opId?: string; touched?: Map<string, string[]>; base?: number; withdrawn?: string[] }): void {
+  announce(changes: Changes, source: { by: 'person' | 'agent'; except?: string; sess?: string; opId?: string; touched?: Map<string, string[]>; base?: number; withdrawn?: string[]; typedOffline?: OfflineSpan }): void {
     for (const tabId of changes.tabs ?? []) {
       let rev: number;
       try {
@@ -674,6 +684,7 @@ export class DocHost {
           ...(blocks?.length ? { blocks } : {}),
           ...(source.base !== undefined ? { base: source.base } : {}),
           ...(source.withdrawn?.length ? { withdrawn: source.withdrawn } : {}),
+          ...(source.typedOffline ? { typedOffline: source.typedOffline } : {}),
         },
         source.except,
       );

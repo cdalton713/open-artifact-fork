@@ -8,6 +8,7 @@ import { ChevronDown, Lock, MessageSquare } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { CallDenied, docClient } from '../app/doc-client.ts';
 import { getDocs, setDocs, useDocs } from '../app/store.ts';
+import { heldOffline } from '../offline/held.ts';
 import { DocMenu } from './DocMenu.tsx';
 import { setTopBar, useTopBar } from './store.ts';
 import { cleanDocName } from './words.ts';
@@ -29,6 +30,7 @@ export async function renameDoc(name: string, { quiet = false }: { quiet?: boole
   const clean = cleanDocName(name);
   if (!clean) return 'failed';
   if (clean === project.name) return 'done';
+  if (!quiet && heldOffline()) return 'failed';
   const before = project.name;
   setDocs({ project: { ...project, name: clean } });
   try {

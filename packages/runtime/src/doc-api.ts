@@ -32,7 +32,7 @@ export const DOC_API = {
   restore: '_api/doc/restore',
   /** `POST` a file's bytes (`?name=`, optional `&tabName=`) → {@link DocImportResponse}. */
   importFile: '_api/doc/import',
-  /** `GET ?format=&tab=&paper=` → the file's bytes. */
+  /** `GET ?format=&tab=&paper=&pictures=` → the file's bytes. */
   exportFile: '_api/doc/export',
 } as const;
 
@@ -124,7 +124,7 @@ export interface DocReadRequest {
 export interface DocSuggestion {
   id: string;
   by: string;
-  /** The name `by` goes by, when the doc knows it (not for the agent's). */
+  /** The name `by` goes by, when the doc knows it; for one the agent laid, who it was for. */
   name?: string;
   at: string;
   /** `agent`: the agent laid it. */
@@ -189,6 +189,8 @@ export interface DocTabFrame {
   base?: number;
   /** The suggestions an agent's write withdrew. */
   withdrawn?: string[];
+  /** When the first and the last of the write's edits were made (ms), for edits made offline and saved later. */
+  typedOffline?: [number, number];
 }
 
 /** The doc's name, tabs or display record changed. */
@@ -220,13 +222,15 @@ export interface DocVersion {
   rev: number;
   /** `human`: a person on the page; `agent`: the agent; `system`: from before the history began. */
   by: 'human' | 'agent' | 'system';
-  /** The person's id. */
+  /** The id of the person, or of the one the agent worked for. */
   user?: string;
   /** The name that person goes by, when the doc knows it. */
   name?: string;
   at: string;
   /** A restore: the rev it brought back. */
   restoredFrom?: number;
+  /** When the first and the last of its edits were made (ms), for edits made offline and saved later. */
+  typedOffline?: [number, number];
 }
 
 export interface DocHistoryResponse {

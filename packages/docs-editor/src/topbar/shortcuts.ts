@@ -182,13 +182,20 @@ export const ZOOM_ROWS: readonly ShortcutRow[] = [
   { label: uiText('Reset zoom'), keys: ['Mod-0'] },
 ];
 
-/** The sheet's groups; `zoomKeys`: the zoom keys zoom the page, so they are listed after Find and replace. Pure. */
-export function shortcutGroups(zoomKeys: boolean): readonly ShortcutGroup[] {
-  if (!zoomKeys) return SHORTCUT_GROUPS;
-  return SHORTCUT_GROUPS.map(group => {
-    const at = group.rows.findIndex(row => row.label === uiText('Find and replace'));
-    return at < 0 ? group : { ...group, rows: [...group.rows.slice(0, at + 1), ...ZOOM_ROWS, ...group.rows.slice(at + 1)] };
+/** Alt+C, which types a letter on Apple platforms. */
+const LIST_KEY_ROW: ShortcutRow = { label: uiText('Open or close the list of comments'), keys: ['Alt-c'] };
+
+function withRowsAfter(groups: readonly ShortcutGroup[], label: string, added: readonly ShortcutRow[]): readonly ShortcutGroup[] {
+  return groups.map(group => {
+    const at = group.rows.findIndex(row => row.label === label);
+    return at < 0 ? group : { ...group, rows: [...group.rows.slice(0, at + 1), ...added, ...group.rows.slice(at + 1)] };
   });
+}
+
+/** The sheet's groups; `zoomKeys`: the zoom keys zoom the page, so they are listed after Find and replace. Pure. */
+export function shortcutGroups(zoomKeys: boolean, apple: boolean): readonly ShortcutGroup[] {
+  const groups = zoomKeys ? withRowsAfter(SHORTCUT_GROUPS, uiText('Find and replace'), ZOOM_ROWS) : SHORTCUT_GROUPS;
+  return apple ? groups : withRowsAfter(groups, uiText('Start a comment, or open the comment at the cursor'), [LIST_KEY_ROW]);
 }
 
 /** "Mod-Alt-1" as the platform writes it: "⌘⌥1" on Apple platforms, "Ctrl+Alt+1" elsewhere. */

@@ -148,6 +148,17 @@ describe('a doc as an article', () => {
     assert.equal(openingHeading([p('Mine')]), '');
   });
 
+  it('has the link in the place of an artifact shown in the doc, and its words alone for one on this computer', () => {
+    const { html } = make([
+      p(words('Q3 deck', { link: 'https://example.com/a/art_q3deck0000001?live=640x360#one' })),
+      p(words('Budget', { link: 'open-artifacts://artifact/art_budget0000001?live=1' })),
+    ]);
+    assert.match(html, /<a href="https:\/\/example\.com\/a\/art_q3deck0000001#one"[^>]*>/);
+    assert.equal((html.match(/<a /g) ?? []).length, 1);
+    assert.match(textOf(html), /Q3 deck[\s\S]*Budget/);
+    assert.doesNotMatch(html, /live=|<iframe/);
+  });
+
   it('numbers links at the end when the service takes them out, each address once', () => {
     const link = (text: string, href: string) => words(text, { link: href });
     const { html } = make(

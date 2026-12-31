@@ -51,6 +51,32 @@
   color: #252525;
   border-radius: 4px;
 }
+.doc-visual-failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--doc-line);
+  border-radius: 8px;
+  line-height: 1.45;
+}
+.doc-visual-failure-title { color: var(--doc-fg); }
+.doc-visual-failure-reason { overflow-wrap: anywhere; }
+.doc-visual-failure button {
+  margin-top: 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--doc-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--doc-fg);
+  font: inherit;
+  font-size: .9286em;
+  cursor: pointer;
+}
+.doc-visual-failure button:hover { background: var(--doc-hover); }
+.doc-visual-failure button:focus-visible { outline: 2px solid var(--doc-accent); outline-offset: 1px; }
+@media print { .doc-visual-failure button { display: none; } }
 /*
  * Parts of a drawing: a ring follows the one the pointer is on and the one picked (a browser's outline on a shape is a
  * hard box, and cannot be rounded), with its words above the pointer.

@@ -6,10 +6,12 @@ import { toast } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { CallDenied, docClient } from '../app/doc-client.ts';
 import { session } from '../app/session.ts';
+import { linkNotCopied, writeText } from '../selbar/copy-link.ts';
 import { docLinkBase } from '../selbar/navigate.ts';
 import { showTab } from '../app/start.ts';
 import { returnToKeptScroll } from '../app/tab-scroll.ts';
-import { getDocs, orderedTabs } from '../app/store.ts';
+import { getDocs, orderedTabs, useDocs } from '../app/store.ts';
+import { heldOffline } from '../offline/held.ts';
 import { closeCommentList } from '../comments/list-view.ts';
 import { deleteMembers, duplicateMembers, mintedTab, moveMember, newTabMembers, renameMember } from './members.ts';
 import { expandRow, getTabsUi, setTabsUi } from './state.ts';
@@ -30,7 +32,7 @@ function wordsOf(error: unknown, fallback: string): string {
 
 /** Runs one tab write at a time; a failure is shown under the list and as a toast. */
 async function write<T>(fallback: string, run: () => Promise<T>): Promise<T | null> {
-  if (getTabsUi().busy) return null;
+  if (getTabsUi().busy || heldOffline()) return null;
   setTabsUi({ busy: true, error: null });
   try {
     return await run();
@@ -61,11 +63,32 @@ export async function createTab(parent?: string, rename = true): Promise<string 
   });
 }
 
+/** How long a new name may show before the doc lists it. */
+const LISTING_WAIT_MS = 5000;
+
+/** Shows a tab's new name until the doc lists it; answers how to put the listed one back. */
+function showNewName(id: string, name: string): () => void {
+  setTabsUi(state => ({ newNames: { ...state.newNames, [id]: name } }));
+  const done = () => {
+    stop();
+    clearTimeout(timer);
+    if (getTabsUi().newNames[id] !== name) return;
+    const { [id]: _listed, ...rest } = getTabsUi().newNames;
+    setTabsUi({ newNames: rest });
+  };
+  const stop = useDocs.subscribe(() => {
+    if (files().find(file => file.id === id)?.name === name) done();
+  });
+  const timer = setTimeout(done, LISTING_WAIT_MS);
+  return done;
+}
+
 export async function renameTab(id: string, name: string): Promise<void> {
   const file = files().find(item => item.id === id);
   const trimmed = name.trim();
-  if (!file || !trimmed || trimmed === file.name) return;
-  await write(uiText('Couldn’t rename the tab.'), () => send([renameMember(id, trimmed)]));
+  if (!file || !trimmed || trimmed === (getTabsUi().newNames[id] ?? file.name)) return;
+  const undo = showNewName(id, trimmed);
+  if (!(await write(uiText('Couldn’t rename the tab.'), () => send([renameMember(id, trimmed)])))) undo();
 }
 
 /** A copy of the tab right after it, which opens. */
@@ -159,21 +182,20 @@ export function tabLink(id: string): string {
 
 export async function copyTabLink(id: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(tabLink(id));
+    await writeText(tabLink(id));
     toast.add({ title: uiText('Link copied'), type: 'success' });
-  } catch {
-    toast.add({ title: uiText('Couldn’t copy the link'), description: tabLink(id), type: 'error' });
+  } catch (error) {
+    toast.add({ title: linkNotCopied(error), description: tabLink(id), type: 'error' });
   }
 }
 
 /** Shows a tab from the list; the open tab clicked again keeps its place. Another tab closes the comments list. */
 export function openTab(id: string): void {
   setTabsUi({ error: null });
-  if (id !== getDocs().activeTab) {
-    closeCommentList();
-    returnToKeptScroll(id);
-  }
-  showTab(id);
+  const other = id !== getDocs().activeTab;
+  if (!showTab(id) || !other) return;
+  closeCommentList();
+  returnToKeptScroll(id);
 }
 
 /** Moves to the next (`1`) or previous (`-1`) tab in list order, wrapping around. */
@@ -185,6 +207,6 @@ export function stepOpenTab(delta: 1 | -1): boolean {
   const next = ordered[(at < 0 ? 0 : at + delta + ordered.length) % ordered.length];
   if (!next || next.id === active) return false;
   openTab(next.id);
-  announce(next.name);
+  if (getDocs().activeTab === next.id) announce(next.name);
   return true;
 }

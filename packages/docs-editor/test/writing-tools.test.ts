@@ -5,7 +5,7 @@ import type { DocVersion } from '@openartifactsai/runtime/doc-api';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { schema } from '../src/editor/schema.ts';
 import { DATA_EDIT_WORDS, inferColumnKind, inlineDataSources, parseCellInput, publicationData, validateDataGrid } from '../src/visuals/data-edit.ts';
-import { changeIdeas, changeSource, prepareChange, visualKindOf } from '../src/visuals/visual-change.ts';
+import { changeIdeas, changePrompt, changeSource, prepareChange, visualKindOf } from '../src/visuals/visual-change.ts';
 import { blankAtPos, findBlanks, parseBlankValues } from '../src/writing/blanks.ts';
 import { parseEndingReply } from '../src/writing/endings.ts';
 import { summarizeOverview } from '../src/writing/overview.ts';
@@ -166,6 +166,36 @@ describe('writing structural transforms, blanks, endings, overview, and chart da
     assert.throws(() => prepareChange(item, JSON.stringify(visual)), /linked data/);
     assert.throws(() => prepareChange(item, JSON.stringify({ ...proposed, sources: {} })), /linked data/);
     assert.throws(() => prepareChange(item, JSON.stringify({ ...proposed, sources: { rows: { ...rows, ref: 'blob/other' } } })), /linked data/);
+  });
+
+  it('tells the agent how a chart and an SVG drawing are changed, each its own way', () => {
+    const rows = { kind: 'ref', ref: 'blob/' + 'a'.repeat(32), adapter: { kind: 'csv' } };
+    const definition = { kind: 'chart', source: 'rows', marks: [{ type: 'bar', y: 'hours' }] };
+    const of = (visual: Record<string, unknown>, loaded = visual) => ({ id: 'test', pub: 4, pending: false, code: JSON.stringify(visual), visual: loaded });
+    const chart = changePrompt(of({ definition, sources: { rows } }, { definition, sources: { rows: { kind: 'data', data: [{ hours: 99 }] } } }), '  Add the goal  ');
+    const drawing = changePrompt(of({ svg: '<svg><text>A</text><text>B</text><text>C</text></svg>' }), 'Shorten the labels');
+    for (const prompt of [chart, drawing]) {
+      assert.match(prompt, /make none up/);
+      assert.match(prompt, /untrue/);
+      assert.match(prompt, /bars start at zero/i);
+      assert.match(prompt, /ONLY the complete updated valid JSON object/);
+    }
+    assert.match(chart, /at most 40 characters/);
+    assert.doesNotMatch(chart, /viewBox|99/);
+    assert.match(drawing, /width of the viewBox/);
+    assert.match(drawing, /data-text-id/);
+    assert.match(drawing, /11\.5 units/);
+    assert.match(drawing, /about 7 units/);
+    assert.doesNotMatch(drawing, /order list/);
+    // One that does not draw as it is keeps the rules of what it is.
+    assert.match(changePrompt({ ...of({ definition, sources: {} }), visual: null }, 'Fix it'), /order list/);
+    assert.deepEqual(JSON.parse(chart.split('\n').at(-1)!), { request: 'Add the goal', current: JSON.stringify({ definition, sources: { rows } }) });
+  });
+
+  it('takes a suggestion picked from the dialog as the look to aim for', () => {
+    const item = { id: 'test', pub: 4, pending: false, code: '{"svg":"<svg/>"}', visual: { svg: '<svg/>' } };
+    assert.match(changePrompt(item, 'Use warmer colors', true), /picked/);
+    assert.doesNotMatch(changePrompt(item, 'Use warmer colors'), /picked/);
   });
 
   it('rejects impossible times and calendar dates in chart data', () => {

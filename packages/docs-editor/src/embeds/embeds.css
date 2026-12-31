@@ -1,0 +1,167 @@
+/* Artifacts shown in the page stand over the room their paragraphs leave; only their boxes take the pointer. */
+.live-embeds {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+  user-select: none;
+}
+
+.live-embed {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--doc-line);
+  border-radius: 8px;
+}
+
+.live-embed[hidden] {
+  display: none;
+}
+
+.live-embed iframe {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: var(--doc-page);
+}
+
+/* As big as in its box, so that it says the height it has there; not drawn, and still not off the screen, where it would wait. */
+.live-embed iframe[data-starting] {
+  position: fixed;
+  top: 0;
+  left: 0;
+  border: 1px solid transparent;
+  width: inherit;
+  height: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.live-embeds[data-passive] iframe {
+  pointer-events: none;
+}
+
+.live-embed-missing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--doc-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.live-embed-missing a {
+  color: var(--doc-accent);
+  font-weight: 600;
+}
+
+/* The handles straddle the edges; what is seen of them is a short bar. */
+[data-live-handle] {
+  position: absolute;
+  z-index: 1;
+  outline: none;
+  touch-action: none;
+}
+
+[data-live-handle="width"] {
+  inset-block: 8px;
+  right: -8px;
+  width: 15px;
+  cursor: ew-resize;
+}
+
+[data-live-handle="height"] {
+  inset-inline: 8px;
+  bottom: -8px;
+  height: 15px;
+  cursor: ns-resize;
+}
+
+[data-live-handle="both"] {
+  right: -8px;
+  bottom: -8px;
+  width: 20px;
+  height: 20px;
+  cursor: nwse-resize;
+}
+
+:is([data-live-handle="width"], [data-live-handle="height"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  border: 1px solid var(--doc-faint);
+  border-radius: 99px;
+  background: var(--doc-page);
+  opacity: 0;
+}
+
+[data-live-handle="width"]::before {
+  width: 8px;
+  height: min(36px, 100%);
+}
+
+[data-live-handle="height"]::before {
+  width: min(36px, 100%);
+  height: 8px;
+}
+
+.live-embed:hover [data-live-handle]::before,
+[data-live-handle]:is(:focus-visible, [data-dragging])::before {
+  opacity: 1;
+}
+
+[data-live-handle]:is(:focus-visible, [data-dragging])::before {
+  border-color: var(--doc-accent);
+}
+
+@media (pointer: coarse) {
+  [data-live-handle]::before {
+    opacity: 1;
+  }
+}
+
+/* Its words are drawn, not written: they are no part of the text around them. */
+.live-embed-offer {
+  margin-inline-start: 8px;
+  border: 0;
+  border-radius: 4px;
+  padding: 0;
+  background: none;
+  color: var(--doc-accent);
+  font: inherit;
+  font-size: 0.8em;
+  cursor: pointer;
+  user-select: none;
+}
+
+.live-embed-offer[hidden] {
+  display: none;
+}
+
+.live-embed-offer::after {
+  content: attr(aria-label);
+}
+
+.live-embed-offer:hover {
+  text-decoration: underline;
+}
+
+.live-embed-offer:focus-visible {
+  outline: 2px solid var(--doc-accent);
+  outline-offset: 2px;
+}
+
+@media print {
+  .live-embeds,
+  .live-embed-offer {
+    display: none;
+  }
+}

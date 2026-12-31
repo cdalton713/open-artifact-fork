@@ -11,6 +11,10 @@ export const AUTO_COLUMN = 48;
 export const FULL_LINE = 99;
 /** A chip in the text (a mention, a date, a dropdown) counts as this many characters. */
 export const CHIP_CHARS = 7;
+/** At most this many pixels to a character, for telling the words a column surely holds from those to measure. */
+const WIDEST_CHAR = 11;
+/** A cell's padding and border, left and right. */
+const CELL_PADDING = 21;
 
 /** How a cell's text wraps: `short` never, `words` only between words, `null` anywhere. */
 export type CellWrap = 'short' | 'words' | null;
@@ -24,6 +28,13 @@ export interface CellFit {
 }
 
 const length = (text: string): number => Array.from(text).length;
+
+/** Chinese, Japanese and Korean: a line may end after any of their characters. */
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+/** The other scripts written without spaces, whose words only the browser can tell apart. */
+const UNSPACED = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+/** Letters joined by hyphens, with the quotes and punctuation around them. */
+const COMPOUND = /^["“(]?[\p{L}'’]+(?:-[\p{L}'’]+)+["”).,;:!?]*$/u;
 
 /** The longest line of a cell, in characters, up to {@link FULL_LINE}. */
 export function longestLine(cell: PMNode): number {
@@ -45,9 +56,67 @@ export function longestLine(cell: PMNode): number {
   return Math.min(longest, FULL_LINE);
 }
 
-/** The longest word of a cell, in characters. */
+/** The longest word of a cell, in characters. A long compound (`state-of-the-art…`) counts by its parts: it breaks at its hyphens. */
 export function longestWord(cell: PMNode): number {
-  return cell.textBetween(0, cell.content.size, ' ', ' ').split(/\s+/).reduce((most, word) => Math.max(most, length(word)), 0);
+  const text = cell.textBetween(0, cell.content.size, ' ', ' ');
+  const lengthOf = CJK.test(text) ? length : wordLength;
+  return text.split(/\s+/).reduce((most, word) => Math.max(most, lengthOf(word)), 0);
+}
+
+function wordLength(word: string): number {
+  const long = length(word);
+  if (long <= SHORT_WORD || !COMPOUND.test(word) || /\p{Script=Hebrew}/u.test(word)) return long;
+  return Math.max(...word.split(/(?<=-)/).map(length));
+}
+
+/** Whether a short cell may still be folded between its words where the page is too narrow for the table: words, no figures. */
+export function foldsShort(text: string): boolean {
+  return /\S\s+\S/.test(text) && !/\p{N}/u.test(text) && !CJK.test(text);
+}
+
+/** How far a table's columns are drawn in: `narrow` lets each be less wide, `fold` less still, with short cells folded. */
+export type Tightness = 'narrow' | 'fold';
+
+/** Pages narrower than this draw a table in before they scroll it; wider ones only beside a gutter of comment markers. */
+export const PHONE_PAGE = 600;
+
+/** What a page may try, in order, before a table too wide for it scrolls. */
+export function tightenings(page: number, side: PageSide): readonly Tightness[] {
+  if (page < PHONE_PAGE) return ['narrow', 'fold'];
+  return side === 'icons' ? ['narrow'] : [];
+}
+
+/** Whether a table's cells hold paragraphs and lists alone: no picture, code or other block. */
+export function plainTable(table: PMNode): boolean {
+  let plain = true;
+  table.descendants(node => {
+    if (!node.type.spec.tableRole) plain &&= ['paragraph', 'list', 'listItem'].includes(node.type.name);
+    return plain && !node.isTextblock;
+  });
+  return plain;
+}
+
+/**
+ * The first of `steps` that makes the table fit; null when it fits as it is, or not even with the last. A table that is
+ * not {@link plainTable} takes the first step alone, and keeps it when it scrolls all the same.
+ */
+export function tightenUntil(steps: readonly Tightness[], plain: boolean, fits: (step: Tightness | null) => boolean): Tightness | null {
+  if (!steps.length || fits(null)) return null;
+  return plain ? (steps.find(fits) ?? null) : steps[0]!;
+}
+
+/** The parts of a text that a column `width` pixels wide may be too narrow for: words, up to where a line can end. */
+export function wideWords(text: string, width: number): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  for (const { 0: word, index } of text.matchAll(/\S+/g)) {
+    if (CJK.test(word) || UNSPACED.test(word)) continue;
+    let from = index;
+    for (const part of word.split(/(?<=[-–—…?/])/)) {
+      if (length(part) * WIDEST_CHAR + CELL_PADDING > width) out.push({ from, to: from + part.length });
+      from += part.length;
+    }
+  }
+  return out;
 }
 
 /** How a cell wraps, from its longest line, its longest word (asked only when needed), and whether it spans columns. */
@@ -96,6 +165,8 @@ export interface FittedCell {
   left: number;
   right: number;
   wrap: CellWrap;
+  /** A short cell that may be folded between its words ({@link foldsShort}). */
+  folds: boolean;
   style: string;
 }
 
@@ -113,7 +184,7 @@ export function fitTable(table: PMNode): FittedCell[] {
     if (!cell) continue;
     const { left, right } = map.findCell(offset);
     const fit = cellFit(cell, widths.slice(left, right));
-    out.push({ offset, size: cell.nodeSize, left, right, wrap: fit.wrap, style: fitStyle(fit) });
+    out.push({ offset, size: cell.nodeSize, left, right, wrap: fit.wrap, folds: fit.wrap === 'short' && foldsShort(cell.textContent), style: fitStyle(fit) });
   }
   return out;
 }

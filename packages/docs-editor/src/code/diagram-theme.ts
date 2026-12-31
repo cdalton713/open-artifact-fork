@@ -87,6 +87,8 @@ const RADIUS = 8;
 const LINE = 1.25;
 /** Marks on lines other than arrowheads are drawn at this share of the renderer's size (diagram-finish.ts), with lines as thick as the rest. */
 export const MARK_SCALE = 0.7;
+/** Words on the mode's colours, and on a ground the source gives that the mode's own ink cannot be read on. */
+const ON_COLOUR: Readonly<Record<DiagramMode, string>> = { light: '#ffffff', dark: '#0b0b0b' };
 /** The renderer numbers its sections over twelve classes; the page has eight colours for them. */
 const SECTIONS = 12;
 
@@ -121,6 +123,7 @@ export function diagramSheet(mode: DiagramMode, type: DiagramType): string {
   const words = { color: c.ink, fill: c.ink };
   const state = '&[aria-roledescription=stateDiagram]';
   const er = '&[aria-roledescription=er]';
+  const own = `.diagram-on-${mode === 'dark' ? 'pale' : 'deep'}`;
   return [
     rule('&,text,.label,.nodeLabel,.edgeLabel,.cluster-label,.messageText,.noteText,.labelText,.loopText,.actor,foreignObject div', { 'font-family': type.family }),
     // Boxes
@@ -210,13 +213,16 @@ export function diagramSheet(mode: DiagramMode, type: DiagramType): string {
     rule('circle.face', { fill: c.box, stroke: c.inkSecondary }),
     rule('circle.face+g>circle,path.mouth', { fill: c.inkSecondary, stroke: c.inkSecondary }),
     rule('line.mouth', { stroke: c.inkSecondary }),
+    // Words on a ground the source colours; there, a colour it gives the words too stays
+    rule([`${own} .label`, `${own} .nodeLabel`, `${own} text`], { color: ON_COLOUR[mode], fill: ON_COLOUR[mode] }),
+    rule([`${own} .nodeLabel :is(p,span)`, `${own} tspan`], { color: 'inherit', fill: 'inherit' }),
   ].join('');
 }
 
 /** Colours the renderer works out others from, or writes into the drawing itself. */
 export function diagramVariables(mode: DiagramMode, type: DiagramType): Record<string, unknown> {
   const c = coloursOf(mode, true);
-  const onSeries = mode === 'dark' ? '#0b0b0b' : '#ffffff';
+  const onSeries = ON_COLOUR[mode];
   const series = (at: number) => c.series[at % c.series.length]!;
   const numbered: Record<string, string> = {};
   for (let at = 0; at < 12; at++) {

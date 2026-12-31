@@ -20,10 +20,11 @@ import {
 import { Button, cn, isComposingKey } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Check, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useDisplay } from '../app/store.ts';
 import { currentView } from '../editor/format.ts';
 import { fontCss } from '../editor/schema.ts';
+import { useHeldReason } from '../offline/held.ts';
 import { fontName } from '../page/font-lists.ts';
 import { ensureWebFontLoaded } from '../page/web-fonts.ts';
 import {
@@ -148,6 +149,10 @@ function StyleNumber({ label, value, min, max, step, onCommit }: {
 export function ThemePanel(): ReactNode {
   const display = useDisplay();
   const dark = useDarkMode();
+  const held = useHeldReason();
+  const heldId = useId();
+  /** On what changes the doc's theme: its presses are answered with a note while the server is out of reach. */
+  const waits = held ? { 'aria-disabled': true, 'aria-describedby': heldId } : {};
   const customThemes = useThemeUi(state => state.customThemes);
   const defaultThemeId = useThemeUi(state => state.defaultThemeId);
   const [section, setSection] = useState<ThemeSection>('presets');
@@ -269,7 +274,7 @@ export function ThemePanel(): ReactNode {
 
       {section === 'presets' ? (
         <>
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={uiText('Built-in themes')}>
+          <div className={cn('grid grid-cols-2 gap-2', held && 'opacity-50')} role="radiogroup" aria-label={uiText('Built-in themes')} {...waits}>
             {BUILT_IN_THEMES.map(preset => {
               const selected = resolved.id === preset.id;
               const palette = dark ? preset.dark : preset.colors;
@@ -310,7 +315,7 @@ export function ThemePanel(): ReactNode {
           ) : edited ? (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-chrome-line pt-2.5">
               <span className="w-full truncate text-xs text-chrome-muted">{uiFormat`${themeName(resolved)} \u00b7 Edited in this Doc`}</span>
-              <Button size="sm" variant="secondary" onClick={() => {
+              <Button size="sm" variant="secondary" disabled={!!held} onClick={() => {
                 if (savedTheme) void applyDocTheme(savedTheme);
                 else if (preset) pickBuiltIn(preset);
               }}>
@@ -335,13 +340,15 @@ export function ThemePanel(): ReactNode {
               />
               {uiText('Use for new Docs')}
             </label>
-            <Button size="sm" variant="secondary" disabled={customThemes.length >= MAX_CUSTOM_THEMES} onClick={() => setShowSave(value => !value)}>
-              <Plus className="size-3.5" />
-              {uiText('Save as new theme')}
-            </Button>
+            {held ? null : (
+              <Button size="sm" variant="secondary" disabled={customThemes.length >= MAX_CUSTOM_THEMES} onClick={() => setShowSave(value => !value)}>
+                <Plus className="size-3.5" />
+                {uiText('Save as new theme')}
+              </Button>
+            )}
           </div>
 
-          {showSave ? (
+          {showSave && !held ? (
             <div className="flex gap-1.5 rounded-[10px] border border-chrome-line bg-chrome-hover/40 p-2">
               <input
                 type="text"
@@ -376,7 +383,8 @@ export function ThemePanel(): ReactNode {
                   >
                     <button
                       type="button"
-                      className="min-w-0 flex-1 truncate text-left text-[12px] font-medium text-chrome-fg"
+                      {...waits}
+                      className="min-w-0 flex-1 truncate text-left text-[12px] font-medium text-chrome-fg aria-disabled:opacity-50"
                       onClick={() => void applyDocTheme(item, uiFormat`Theme changed to ${themeName(item)}`)}
                     >
                       {item.name}
@@ -398,7 +406,7 @@ export function ThemePanel(): ReactNode {
       ) : null}
 
       {section === 'colors' ? (
-        <div className="flex flex-col gap-3">
+        <div className={cn('flex flex-col gap-3', held && 'opacity-50')} role="group" aria-label={uiText('Colors')} {...waits}>
           <div>
             <div className="mb-1.5 text-[12px] font-medium text-chrome-fg">{uiText('Page background')}</div>
             <div className="grid grid-cols-4 gap-1.5">
@@ -450,7 +458,7 @@ export function ThemePanel(): ReactNode {
       ) : null}
 
       {section === 'styles' ? (
-        <div className="flex flex-col gap-3">
+        <div className={cn('flex flex-col gap-3', held && 'opacity-50')} role="group" aria-label={uiText('Typography')} {...waits}>
           <div className="flex flex-wrap gap-1">
             {primaryStyles.map(key => (
               <button
@@ -627,6 +635,12 @@ export function ThemePanel(): ReactNode {
             </Button>
           </div>
         </div>
+      ) : null}
+
+      {held ? (
+        <p id={heldId} role="status" className="border-t border-chrome-line pt-2.5 text-[12px] text-chrome-muted" data-testid="theme-held">
+          {held}
+        </p>
       ) : null}
     </div>
   );

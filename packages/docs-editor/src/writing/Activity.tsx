@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { docClient } from '../app/doc-client.ts';
 import { maybeSession } from '../app/session.ts';
 import { getDocs } from '../app/store.ts';
-import { revealThread } from '../comments/actions.ts';
+import { revealThread } from '../comments/reveal.ts';
 import { docComments, myName, useThreads } from '../comments/store.ts';
 import { compareVersions } from '../history/compare.ts';
 import { loadVersion } from '../history/data.ts';

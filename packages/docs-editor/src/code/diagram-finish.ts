@@ -1,8 +1,9 @@
 /**
- * What is changed in a diagram once the renderer has drawn it: people in a sequence get a tile with a figure, decisions
- * and ends of a flow are marked for the sheet (diagram-theme.ts), arrowheads are redrawn small and even, and a pie's
- * names go where the whole pie still fits a narrow page.
+ * What is changed in a diagram once the renderer has drawn it: people in a sequence get a tile with a figure, decisions,
+ * ends of a flow and grounds the source colours are marked for the sheet (diagram-theme.ts), arrowheads are redrawn small
+ * and even, and a pie's names go where the whole pie still fits a narrow page.
  */
+import { relativeLuminance, toRgba } from '@openartifactsai/ui/color';
 import { groupMessages } from './diagram-parts.ts';
 import { MARK_SCALE } from './diagram-theme.ts';
 
@@ -96,6 +97,27 @@ function markShapes(svg: Element): void {
   }
 }
 
+/** Where black words and white ones read equally well: a ground this light or lighter wants dark words. */
+const PALE_FROM = 0.179;
+/** A ground more see-through than this is read against what is under it. */
+const SOLID_FROM = 0.9;
+
+/** Whether a colour the source gives a ground is light or dark; null for one that is see-through or cannot be read. */
+export function groundShade({ fill, opacity, fillOpacity }: Pick<CSSStyleDeclaration, 'fill' | 'opacity' | 'fillOpacity'>): 'pale' | 'deep' | null {
+  const colour = opacity || fillOpacity ? null : toRgba(fill);
+  if (!colour || colour.a < SOLID_FROM) return null;
+  return relativeLuminance(colour) < PALE_FROM ? 'deep' : 'pale';
+}
+
+function markGrounds(svg: Element): void {
+  for (const part of svg.querySelectorAll('g.node, g.cluster')) {
+    const ground = [...part.children].find(child => (part.classList.contains('node') ? child.classList.contains('label-container') : child.localName === 'rect'));
+    const shape = ground?.localName === 'g' ? ground.firstElementChild : ground;
+    const shade = shape instanceof SVGElement && groundShade(shape.style);
+    if (shade) part.classList.add(`diagram-on-${shade}`);
+  }
+}
+
 const ARROW = /-(?:(?:point|barb)(?<side>Start|End)|arrowhead)(?:-margin)?(?:_\w*)?$/;
 const HEAD_LENGTH = 7;
 const HEAD_HEIGHT = 6;
@@ -178,6 +200,7 @@ export function finishDiagram(svg: SVGSVGElement): void {
   groupMessages(svg);
   drawPeople(svg);
   markShapes(svg);
+  markGrounds(svg);
   drawMarks(svg);
   fitPie(svg);
 }

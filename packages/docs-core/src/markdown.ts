@@ -8,14 +8,16 @@
  * paragraph, an embed), inside text an inline one (date, mention, dropdown, a link to a tab).
  */
 import { BLOB_REF } from './blobs.ts';
+import { mediaLabel } from './chip-text.ts';
 import { type IdSource, textToInline } from './content.ts';
 import { isContents } from './contents.ts';
-import { embedText, type ExportSource, listStart, spanOf } from './export-source.ts';
+import { embedOf, embedText, type ExportSource, listStart, spanOf } from './export-source.ts';
 import { footnoteAtomKey, footnoteKeyFrom, footnoteNumbers, noteKeyOf } from './footnotes.ts';
 import { hostedVideoAttrs, hostedVideoOf, videoStills, youtubeLinkOf } from './hosted-video.ts';
 import { drawsAsFormula, type DollarSpan, formulaAt } from './inline-math.ts';
 import { fencedCode, type LinePiece, markdownLine } from './markdown-line.ts';
 import { type Atom, type Block, footnoteKeyOf, type Inline, type Marks, isAtom, isFormulaMarks, newBlock, textColorOf } from './model.ts';
+import { fitTableRow, isLoneLine, type NumberedLine, numberedRuns, onlySigns, type PastedInto, starsEscaped, startsOver, underscoresStay } from './pasted-text.ts';
 
 export type Chip = Record<string, unknown> & { type: string };
 export type Chips = Record<string, Chip>;
@@ -40,6 +42,12 @@ export interface MarkdownContext {
   lenient?: boolean;
   /** `$…$` stays as it is written, for the page to turn into formulas in a step of its own. */
   keepDollars?: boolean;
+  /** Plain text someone pastes, and where it goes in: names, dates and stray bars in it stay what they are (pasted-text.ts). */
+  pasted?: PastedInto;
+  /** The footnotes a paste holds the notes of: any other `[^1]` in it is words. */
+  noted?: ReadonlySet<string>;
+  /** Pasted into a table's cell, where a `>` and a line of dashes stay words. */
+  inCell?: boolean;
   /** What `![alt](src)` shows, as a `media` atom's attrs; null leaves it a link. A `blob/<id>` needs none of this. */
   image?: (alt: string, src: string) => Record<string, unknown> | null;
   /** The type of the stored file a `blob/<id>` names, so a video written back as `![…](blob/…)` stays a video. */
@@ -171,6 +179,8 @@ const decodeEntities = (text: string) =>
   });
 /** The inline HTML a markdown file is likely to hold, as its mark. */
 const HTML_MARKS: Record<string, keyof Marks> = { b: 'bold', strong: 'bold', i: 'italic', em: 'italic', s: 'strike', del: 'strike', strike: 'strike', code: 'code' };
+/** An address a pasted link may lead to; the brackets of `list[0](x)` are code. */
+const LEADS_OUT = /^(?:#|[a-z][a-z\d+.-]*:|blob\/|file\/)/i;
 const BARE_URL = /^https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/;
 
 // ---- blocks ----------------------------------------------------------------------------------------------------
@@ -180,6 +190,7 @@ interface Line {
   indent: number;
 }
 
+const blank = (line: Line | undefined): boolean => !line || line.text.trim() === '';
 const expandTabs = (line: string) => line.replace(/^\t+/, tabs => '    '.repeat(tabs.length));
 const indentOf = (line: string) => /^ */.exec(line)![0].length;
 const LIST_ITEM = /^( *)([-*+]|\d{1,9}[.)])( +|$)(.*)$/;
@@ -201,6 +212,12 @@ const FIGCAPTION_CLOSE = /<\/figcaption>\s*$/i;
 const NOTE = /^ {0,3}\[\^([^\]\s]+)\]:[ \t]?(.*)$/;
 const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/;
 
+/** Whether a table starts at `index`: a row of cells over the row of dashes. */
+function startsTable(lines: Line[], index: number): boolean {
+  const rule = lines[index + 1]?.text;
+  return lines[index]!.text.includes('|') && !!rule?.includes('-') && TABLE_SEP.test(rule);
+}
+
 export function parseMarkdown(markdown: string, ids: IdSource, chips: Chips = {}, context: MarkdownContext = {}): Block[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n').map(expandTabs).map(text => ({ text, indent: indentOf(text) }));
   let labels: FootnoteLabels;
@@ -211,6 +228,7 @@ export function parseMarkdown(markdown: string, ids: IdSource, chips: Chips = {}
   } else {
     labels = new FootnoteLabels(context.footnoteKeys);
   }
+  if (context.pasted) context = { ...context, noted: scanFootnoteLabels(lines).notes };
   return new BlockParser(ids, chips, context, labels).blocks(lines);
 }
 
@@ -230,6 +248,12 @@ export function parseMarkdownInline(markdown: string, ids: IdSource, chips: Chip
   return new InlineParser(ids, chips, context, labels).parse(text);
 }
 
+/** A numbered line of a paste, with the lines that go with it. */
+interface PastedItem extends NumberedLine {
+  sign: string;
+  lines: Line[];
+}
+
 class BlockParser {
   private ids: IdSource;
   private chips: Chips;
@@ -237,6 +261,12 @@ class BlockParser {
   /** The lists made of toggles, so the next toggle joins the one just before it. */
   private toggleLists = new WeakSet<Block>();
   private labels: FootnoteLabels;
+  /** Whether what a paste starts with is behind. */
+  private landed = false;
+  /** Of a paste: the number of each list line in it, empty for a bullet. */
+  private listLines?: string[];
+  /** Of a paste: whether it is one line, which a number in front makes no list. */
+  private loneLine = false;
   constructor(ids: IdSource, chips: Chips, context: MarkdownContext, labels: FootnoteLabels) {
     this.ids = ids;
     this.chips = chips;
@@ -245,7 +275,22 @@ class BlockParser {
   }
 
   private inline(text: string): Inline[] {
+    if (this.context.pasted) text = text.split('\n').map(starsEscaped).join('\n');
     return new InlineParser(this.ids, this.chips, this.context, this.labels).parse(text);
+  }
+
+  /** A list's line. A paste's `*` on a line of its own is a character. */
+  private item(text: string): RegExpExecArray | null {
+    const found = LIST_ITEM.exec(text);
+    return found && this.context.pasted && text.endsWith(found[2]!) ? null : found;
+  }
+
+  private quote(text: string): RegExpExecArray | null {
+    return this.context.inCell ? null : QUOTE.exec(text);
+  }
+
+  private rule(text: string): boolean {
+    return !this.context.inCell && HR.test(text);
   }
 
   /** A footnote's note: its first line's words, and the lines indented under it (blank lines part its paragraphs). */
@@ -263,7 +308,7 @@ class BlockParser {
         paragraphs.push([]);
         continue;
       }
-      if (line.indent < 4 && (NOTE.test(line.text) || FENCE.test(line.text) || HR.test(line.text) || HEADING.test(line.text) || QUOTE.test(line.text) || LIST_ITEM.test(line.text) || FIGURE_OPEN.test(line.text)))
+      if (line.indent < 4 && (NOTE.test(line.text) || FENCE.test(line.text) || this.rule(line.text) || HEADING.test(line.text) || this.quote(line.text) || this.item(line.text) || FIGURE_OPEN.test(line.text)))
         break;
       paragraphs.at(-1)!.push(line.text.trim());
       index++;
@@ -274,14 +319,18 @@ class BlockParser {
 
   private paragraph(text: string, attrs?: Record<string, unknown>): Block {
     const block = newBlock('paragraph', this.ids.take(), attrs);
-    block.inline = this.inline(text);
+    block.inline = this.inline(this.context.pasted ? text.replace(/[ \t]+/g, ' ') : text);
     return block;
   }
 
-  blocks(lines: Line[]): Block[] {
+  /** With `opensOnWords` the first line is only words, whatever it looks like: `- 3. März` is no list in a list. */
+  blocks(lines: Line[], opensOnWords = false): Block[] {
     const out: Block[] = [];
-    let index = 0;
-    const blank = (line: Line | undefined) => !line || line.text.trim() === '';
+    if (this.context.pasted && !this.listLines) {
+      this.listLines = lines.flatMap(line => this.item(line.text)?.[2] ?? []).map(sign => sign.replace(/\D/g, ''));
+      this.loneLine = isLoneLine(lines.map(line => line.text));
+    }
+    let index = opensOnWords && !blank(lines[0]) ? this.words(lines, 0, out) : 0;
     while (index < lines.length) {
       const line = lines[index]!;
       const text = line.text;
@@ -327,7 +376,7 @@ class BlockParser {
         out.push(block);
         continue;
       }
-      if (HR.test(text)) {
+      if (this.rule(text)) {
         out.push(newBlock('horizontalRule', this.ids.take()));
         index++;
         continue;
@@ -338,11 +387,11 @@ class BlockParser {
         index++;
         continue;
       }
-      if (QUOTE.test(text)) {
+      if (this.quote(text)) {
         const inner: Line[] = [];
-        while (index < lines.length && !blank(lines[index]) && (QUOTE.test(lines[index]!.text) || inner.length)) {
-          const quoted = QUOTE.exec(lines[index]!.text);
-          if (!quoted && (LIST_ITEM.test(lines[index]!.text) || HEADING.test(lines[index]!.text) || FENCE.test(lines[index]!.text))) break;
+        while (index < lines.length && !blank(lines[index]) && (this.quote(lines[index]!.text) || (inner.length && !this.context.pasted))) {
+          const quoted = this.quote(lines[index]!.text);
+          if (!quoted && (this.item(lines[index]!.text) || HEADING.test(lines[index]!.text) || FENCE.test(lines[index]!.text))) break;
           const body = quoted ? quoted[1]! : lines[index]!.text;
           inner.push({ text: body, indent: indentOf(body) });
           index++;
@@ -353,47 +402,54 @@ class BlockParser {
         out.push(quote);
         continue;
       }
-      if (text.includes('|') && index + 1 < lines.length && TABLE_SEP.test(lines[index + 1]!.text) && lines[index + 1]!.text.includes('-')) {
+      if (startsTable(lines, index)) {
         const rows: string[][] = [splitRow(text)];
+        const columns = this.context.pasted && splitRow(lines[index + 1]!.text).every(cell => cell.includes('---')) ? rows[0]!.length : undefined;
         const aligns = splitRow(lines[index + 1]!.text).map(cell => (/^:-+:$/.test(cell) ? 'center' : /^-+:$/.test(cell) ? 'right' : undefined));
         index += 2;
         while (index < lines.length && !blank(lines[index]) && lines[index]!.text.includes('|')) {
-          rows.push(splitRow(lines[index]!.text));
+          rows.push(splitRow(lines[index]!.text, columns));
           index++;
         }
         out.push(this.table(rows, aligns));
         continue;
       }
-      const item = LIST_ITEM.exec(text);
+      const item = this.item(text);
       if (item) {
         const consumed = this.list(lines, index, out);
         index = consumed;
         continue;
       }
-      // A paragraph: lines until a blank line or another block starts.
-      const body: string[] = [text.trim()];
-      index++;
-      while (index < lines.length) {
-        const next = lines[index]!;
-        if (
-          blank(next) ||
-          FENCE.test(next.text) ||
-          HR.test(next.text) ||
-          HEADING.test(next.text) ||
-          QUOTE.test(next.text) ||
-          LIST_ITEM.test(next.text) ||
-          CHIP_LINE.test(next.text) ||
-          DETAILS_OPEN.test(next.text) ||
-          FIGURE_OPEN.test(next.text) ||
-          NOTE.test(next.text)
-        )
-          break;
-        body.push(next.text.replace(/^ +/, ''));
-        index++;
-      }
-      out.push(this.paragraph(joinLines(body)));
+      index = this.words(lines, index, out);
     }
     return out;
+  }
+
+  /** A paragraph: lines until a blank line or another block starts. */
+  private words(lines: Line[], start: number, out: Block[]): number {
+    const body = [lines[start]!.text.trim()];
+    let index = start + 1;
+    while (index < lines.length) {
+      const next = lines[index]!;
+      if (
+        blank(next) ||
+        FENCE.test(next.text) ||
+        this.rule(next.text) ||
+        HEADING.test(next.text) ||
+        this.quote(next.text) ||
+        this.item(next.text) ||
+        CHIP_LINE.test(next.text) ||
+        DETAILS_OPEN.test(next.text) ||
+        FIGURE_OPEN.test(next.text) ||
+        NOTE.test(next.text) ||
+        (this.context.pasted && startsTable(lines, index))
+      )
+        break;
+      body.push(next.text.replace(/^ +/, ''));
+      index++;
+    }
+    out.push(this.paragraph(joinLines(body)));
+    return index;
   }
 
   /** A `<details>` up to its own `</details>`: one toggle, its summary the first line and the rest its body. */
@@ -519,19 +575,21 @@ class BlockParser {
   }
 
   private list(lines: Line[], start: number, out: Block[]): number {
-    const first = LIST_ITEM.exec(lines[start]!.text)!;
+    const first = this.item(lines[start]!.text)!;
     const baseIndent = first[1]!.length;
     const ordered = /\d/.test(first[2]!);
-    const task = /^\[[ xX]\]( |$)/.test(first[4] ?? '');
+    const task = !this.context.pasted && /^\[[ xX]\]( |$)/.test(first[4] ?? '');
     const kind = task ? 'check' : ordered ? 'ordered' : 'bullet';
     const startNumber = ordered ? Number.parseInt(first[2]!, 10) : 1;
     const list = newBlock('list', this.ids.take(), { kind, ...(ordered && startNumber !== 1 ? { start: startNumber } : {}) });
+    const pasted = this.context.pasted && kind === 'ordered' ? { into: this.into(out), items: [] as PastedItem[] } : null;
     let index = start;
     while (index < lines.length) {
-      const match = LIST_ITEM.exec(lines[index]!.text);
+      const match = this.item(lines[index]!.text);
       if (!match || match[1]!.length !== baseIndent) break;
       const sameKind = /\d/.test(match[2]!) === ordered;
       if (!sameKind) break;
+      if (pasted?.items.length && lines[index - 1]!.text.trim() === '' && startsOver(pasted.items, match[2]!.slice(0, -1))) break;
       let content = match[4] ?? '';
       const contentIndent = match[1]!.length + match[2]!.length + Math.max(1, Math.min(match[3]!.length, 4));
       let checked: boolean | undefined;
@@ -541,6 +599,7 @@ class BlockParser {
         content = box[2] ?? '';
       }
       const itemLines: Line[] = [{ text: content, indent: 0 }];
+      pasted?.items.push({ number: match[2]!.slice(0, -1), words: content, sign: match[2]!, lines: itemLines });
       index++;
       // Continuation: indented lines (nested lists, more paragraphs), and lazy lines of the first paragraph.
       let sawBlank = false;
@@ -562,11 +621,12 @@ class BlockParser {
         }
         if (
           !sawBlank &&
-          !LIST_ITEM.test(next.text) &&
+          !this.context.pasted &&
+          !this.item(next.text) &&
           !HEADING.test(next.text) &&
           !FENCE.test(next.text) &&
-          !QUOTE.test(next.text) &&
-          !HR.test(next.text) &&
+          !this.quote(next.text) &&
+          !this.rule(next.text) &&
           !CHIP_LINE.test(next.text) &&
           !DETAILS_OPEN.test(next.text) &&
           !FIGURE_OPEN.test(next.text)
@@ -579,7 +639,7 @@ class BlockParser {
       }
       while (itemLines.length && itemLines[itemLines.length - 1]!.text === '') itemLines.pop();
       const listItem = newBlock('listItem', this.ids.take(), kind === 'check' ? { checked: !!checked } : undefined);
-      listItem.children = this.blocks(itemLines);
+      listItem.children = this.blocks(itemLines, !!this.context.pasted);
       // An item starts with a paragraph (the schema): an empty one above an item that opens with a code fence or a quote.
       if (listItem.children[0]?.type !== 'paragraph') listItem.children.unshift(newBlock('paragraph', this.ids.take()));
       list.children!.push(listItem);
@@ -587,7 +647,7 @@ class BlockParser {
       if (index < lines.length && lines[index]!.text.trim() === '') {
         let peek = index;
         while (peek < lines.length && lines[peek]!.text.trim() === '') peek++;
-        const again = peek < lines.length ? LIST_ITEM.exec(lines[peek]!.text) : null;
+        const again = peek < lines.length ? this.item(lines[peek]!.text) : null;
         if (again && again[1]!.length === baseIndent && /\d/.test(again[2]!) === ordered) index = peek;
       }
     }
@@ -595,8 +655,29 @@ class BlockParser {
     const last = out[out.length - 1];
     const afterToggle = last?.type === 'list' && last.attrs?.kind === 'bullet' && last.children?.at(-1)?.attrs?.toggle === true;
     if (afterToggle && kind === 'bullet' && start > 0 && lines[start - 1]!.text.trim() !== '') last.children!.push(...list.children!);
+    else if (pasted) out.push(...this.pastedLists(list, pasted));
     else out.push(list);
     return index;
+  }
+
+  /** Where a list goes in: only what a paste starts with joins the line it lands in. */
+  private into(out: Block[]): PastedInto {
+    const into = out.length === 0 && !this.landed ? this.context.pasted! : 'line';
+    this.landed = true;
+    return into;
+  }
+
+  /** The lists a pasted numbered list makes: several where its numbers start again, only lines where they are no count. */
+  private pastedLists(list: Block, { into, items }: { into: PastedInto; items: PastedItem[] }): Block[] {
+    const all = list.children!;
+    const starts = this.loneLine ? null : numberedRuns(items, into, new Set(this.listLines));
+    if (starts)
+      return starts.map((from, run) => {
+        const part = run === 0 ? list : newBlock('list', this.ids.take(), { kind: 'ordered' });
+        part.children = all.slice(from, starts[run + 1]);
+        return part;
+      });
+    return items.flatMap(({ sign, words, lines }) => [this.paragraph(`${sign} ${words}`), ...this.blocks(lines.slice(1))]);
   }
 
   private table(rows: string[][], aligns: Array<string | undefined>): Block {
@@ -665,36 +746,39 @@ function dedent(lines: Line[]): Line[] {
   });
 }
 
-function splitRow(line: string): string[] {
-  let text = line.trim();
-  if (text.startsWith('|')) text = text.slice(1);
-  if (text.endsWith('|') && !text.endsWith('\\|')) text = text.slice(0, -1);
-  const cells: string[] = [];
-  let current = '';
+/** Where the bars of a row part its cells: not the escaped ones, nor those in code and formulas. */
+function rowBars(text: string): number[] {
+  const bars: number[] = [];
   let code = false;
   for (let index = 0; index < text.length; index++) {
     const ch = text[index]!;
     if (ch === '\\' && text[index + 1] === '|') {
-      current += '|';
       index++;
       continue;
     }
     const formula = ch === '$' && !code ? writtenFormulaAt(text, index) : null;
     if (formula) {
-      current += text.slice(index, formula.to).replaceAll('\\|', '|');
       index = formula.to - 1;
       continue;
     }
     if (ch === '`') code = !code;
-    if (ch === '|' && !code) {
-      cells.push(current.trim());
-      current = '';
-      continue;
-    }
-    current += ch;
+    if (ch === '|' && !code) bars.push(index);
   }
-  cells.push(current.trim());
-  return cells;
+  return bars;
+}
+
+/** A row's cells: with `columns`, no more than those, the bars beyond them words of the last cell. */
+function splitRow(line: string, columns?: number): string[] {
+  let text = line.trim();
+  if (text.startsWith('|')) text = text.slice(1);
+  if (text.endsWith('|') && !text.endsWith('\\|')) text = text.slice(0, -1);
+  let bars = rowBars(text);
+  if (columns !== undefined && bars.length >= columns) {
+    text = fitTableRow(text, columns, bars);
+    bars = rowBars(text);
+  }
+  const cells = [-1, ...bars].map((bar, index) => text.slice(bar + 1, bars[index]).replaceAll('\\|', '|').trim());
+  return columns === undefined ? cells : cells.slice(0, columns);
 }
 
 /** Paragraph lines: a soft break is a space; a trailing backslash or two spaces is a hard break (kept as "\n"). */
@@ -782,7 +866,7 @@ class InlineParser {
         continue;
       }
       const reference = ch === '[' ? FOOTNOTE_REF.exec(rest) : null;
-      if (reference) {
+      if (reference && (!this.context.pasted || this.context.noted?.has(reference[1]!))) {
         flush();
         this.out.push({ id: this.ids.take(), atom: 'footnote', attrs: { footnote: this.labels.key(reference[1]!) } });
         index += reference[0].length;
@@ -809,7 +893,7 @@ class InlineParser {
       }
       if (ch === '[' || (ch === '!' && text[index + 1] === '[')) {
         const link = parseLink(text, ch === '!' ? index + 1 : index);
-        if (link) {
+        if (link && (!this.context.pasted || LEADS_OUT.test(link.href))) {
           flush();
           const attrs = ch === '!' ? this.imageAttrs(link.label, link.href) : linkedStill(link.label, link.href);
           if (attrs) this.out.push({ id: this.ids.take(), atom: 'media', attrs, ...(marks ? { marks: { ...marks } } : {}) });
@@ -843,7 +927,7 @@ class InlineParser {
             continue;
           }
         }
-        const auto = /^<((?:https?|mailto):[^\s>]+)>/.exec(rest);
+        const auto = /^<((?:https?|mailto|open-artifacts?):[^\s>]+)>/.exec(rest);
         if (auto) {
           flush();
           this.text(auto[1]!, { ...(marks ?? {}), link: auto[1]! });
@@ -867,9 +951,15 @@ class InlineParser {
           continue;
         }
       }
-      const delimiter = /^(\*\*|__|~~|==|\*|_)/.exec(rest)?.[1];
+      const delimiter = (this.context.pasted ? /^(\*\*|__|~~|\*|_)/ : /^(\*\*|__|~~|==|\*|_)/).exec(rest)?.[1];
       if (delimiter) {
         const close = findClose(text, index, delimiter);
+        const kept = close > 0 && this.context.pasted && delimiter.startsWith('_') ? underscoresKept(text, index, close, delimiter) : 0;
+        if (kept) {
+          plain += rest.slice(0, kept);
+          index += kept;
+          continue;
+        }
         if (close > 0) {
           flush();
           const inner = text.slice(index + delimiter.length, close);
@@ -973,6 +1063,15 @@ function linkedStill(label: string, href: string): Record<string, unknown> | nul
   return hostedVideoAttrs(video.url, unescapeMarkdown(picture.label));
 }
 
+/** How many characters of a paste's `_words_` stay as they are: a name's underscores, a run of signs. 0 when they slant the words. */
+function underscoresKept(text: string, open: number, close: number, delimiter: string): number {
+  const words = text.slice(open + delimiter.length, close);
+  if ((open > 0 && !/\s/.test(text[open - 1]!)) || onlySigns(words) || underscoresStay(words, text.slice(close + delimiter.length), delimiter === '__')) return delimiter.length;
+  const inner = words.replace(/`[^`]*`|\\./g, held => ' '.repeat(held.length)).indexOf('_');
+  if (inner < 0) return 0;
+  return delimiter === '__' ? delimiter.length : delimiter.length + inner + 1;
+}
+
 /** The closing delimiter: same run, not right after whitespace, and (for * and _) not inside a word for _. */
 function findClose(text: string, open: number, delimiter: string): number {
   const after = text[open + delimiter.length];
@@ -1039,8 +1138,17 @@ export interface ExportContext extends Pick<ExportSource, 'visual'> {
   contents?: (block: Block) => string | null;
   /** For a file: a YouTube video as its still picture linked to it, which any reader of markdown shows. Without it, `![title](its link)`. */
   stills?: boolean;
+  /**
+   * For a file with its pictures beside it: where an uploaded picture is, or null to write its words instead. Without
+   * it, `blob/<id>`.
+   */
+  picture?: (item: Atom) => string | null;
+  /** For a file with its pictures beside it: where a chart's picture is, or null to write its name and caption alone. */
+  drawing?: (block: Block) => string | null;
   /** The footnotes' numbers by key (footnoteNumbers), worked out once for the whole tab. */
   footnotes?: ReadonlyMap<number, number>;
+  /** In a table's cell, whose words begin no list and no heading. */
+  inCell?: boolean;
   /**
    * For a site, whose own reader of Markdown makes a page of it. Without it, the Markdown is for this file to read back.
    * With it there is no HTML in it, as many sites drop that, and it reads back in any reader of CommonMark and GFM.
@@ -1062,6 +1170,19 @@ export interface SiteMarkdown {
   /** Told of each merged cell: a table in Markdown has none, and its words go into the first of those it covers. */
   onMerged: () => void;
 }
+
+/** What the start of a line of words would be read as: a heading, an item or a rule. */
+const READ_AS_SIGN = [/^([ \t]*)(#{1,6}(?!\S))/, /^([ \t]*)([-+](?!\S))/, /^([ \t]*)(-(?=[- \t]*-[- \t]*$))/, /^([ \t]*\d{1,9})([.)](?!\S))/];
+
+/** The lines of a paragraph, each of which reads back as words. */
+const asWords = (text: string): string =>
+  text
+    .split('\n')
+    .map(line => READ_AS_SIGN.reduce((words, sign) => words.replace(sign, '$1\\$2'), line))
+    .join('\n');
+
+/** A heading is one line, and number signs at its end are its own. */
+const asHeading = (text: string): string => text.replaceAll('\\\n', ' ').replace(/( |^)(#+)(?=\s*$)/, '$1\\$2');
 
 const escapeMarkdown = (text: string) => text.replace(/([\\`*_[\]<>|~=])/g, '\\$1');
 const unescapeMarkdown = (text: string) => text.replace(/\\([\\`*_[\]<>|~=$])/g, '$1');
@@ -1143,6 +1264,9 @@ function wrapMarks(text: string, marks: Marks | undefined, context: ExportContex
   return lead + out + trail;
 }
 
+const oneLine = (text: string) => escapeMarkdown(text.replace(/\s+/g, ' '));
+const pictureWords = (attrs: Record<string, unknown>) => oneLine(mediaLabel(attrs));
+
 function atomToMarkdown(item: Atom, context: ExportContext): string {
   const attrs = item.attrs ?? {};
   switch (item.atom) {
@@ -1168,6 +1292,10 @@ function atomToMarkdown(item: Atom, context: ExportContext): string {
         const title = escapeMarkdown(video.title);
         return context.stills ? `[![${title}](${videoStills(video.id)[1]})](${video.url})` : `![${title}](${video.url})`;
       }
+      if (context.picture && typeof attrs.blob === 'string') {
+        const file = context.picture(item);
+        return file === null ? pictureWords(attrs) : `![${oneLine(String(attrs.alt ?? attrs.name ?? ''))}](${file})`;
+      }
       return `![${String(attrs.alt ?? '')}](${String(attrs.blob ?? (typeof attrs.src === 'string' ? attrs.src : attrs.url) ?? '')})`;
     }
     case 'footnote': {
@@ -1190,6 +1318,8 @@ export function shownWords(inline: Inline[], context: ExportContext): string {
           return attrs.ref ? String(context.refs?.[String(attrs.ref)] ?? attrs.label ?? attrs.ref) : atomToMarkdown(item, context);
         case 'dropdown':
           return atomToMarkdown(item, context);
+        case 'media':
+          return context.picture && typeof attrs.blob === 'string' && context.picture(item) === null ? mediaLabel(attrs) : '';
         default:
           return '';
       }
@@ -1217,7 +1347,7 @@ export function blocksToMarkdown(blocks: Block[], context: ExportContext = {}): 
       // A note's later paragraphs are indented under its first.
       const text = inlineToMarkdown(block.inline ?? [], shared);
       const previous = index > 0 ? noteKeyOf(blocks[index - 1]!) : null;
-      return previous === key ? text.replace(/^/gm, '    ') : `[^${footnotes.get(key) ?? key}]: ${text}`;
+      return previous === key ? asWords(text).replace(/^/gm, '    ') : `[^${footnotes.get(key) ?? key}]: ${asWords(text)}`;
     })
     .filter(text => text !== null)
     .join('\n\n');
@@ -1228,7 +1358,8 @@ function blockToMarkdown(block: Block, context: ExportContext): string | null {
   switch (block.type) {
     case 'paragraph': {
       const text = inlineToMarkdown(block.inline ?? [], context);
-      return attrs.heading ? `${'#'.repeat(Number(attrs.heading))} ${text}` : text;
+      if (attrs.heading) return `${'#'.repeat(Number(attrs.heading))} ${asHeading(text)}`;
+      return context.inCell ? text : asWords(text);
     }
     case 'codeBlock': {
       if (context.contents && isContents(block)) return context.contents(block);
@@ -1241,8 +1372,14 @@ function blockToMarkdown(block: Block, context: ExportContext): string | null {
     case 'pending':
       return `<!-- pending: ${String(attrs.intent ?? '')} -->`;
     case 'embed': {
+      const file = context.drawing?.(block);
+      if (file) {
+        const { drawing, caption } = embedOf(block, context);
+        const picture = `![${oneLine(drawing?.title ?? '')}](${file})`;
+        return caption && caption !== drawing?.title ? `${picture}\n\n_${oneLine(caption)}_` : picture;
+      }
       const words = embedText(block, context);
-      if (words) return `_${escapeMarkdown(words.replace(/\s+/g, ' '))}_`;
+      if (words) return `_${oneLine(words)}_`;
       const safe = typeof attrs.ref === 'string' && /^[\w./-]+$/.test(attrs.ref) && !attrs.ref.includes('--');
       return safe ? `<!-- embed ${attrs.ref} -->` : '<!-- embed -->';
     }
@@ -1268,7 +1405,8 @@ function blockToMarkdown(block: Block, context: ExportContext): string | null {
         .join('\n');
     }
     case 'table': {
-      const rows = (block.children ?? []).map(row => (row.children ?? []).map(cell => blocksToMarkdown(cell.children ?? [], context).replace(/\n+/g, ' ').replace(/\|/g, '\\|')));
+      const inCell = { ...context, inCell: true };
+      const rows = (block.children ?? []).map(row => (row.children ?? []).map(cell => blocksToMarkdown(cell.children ?? [], inCell).replace(/\n+/g, ' ').replace(/\|/g, '\\|')));
       if (!rows.length) return '';
       const width = Math.max(...rows.map(row => row.length));
       const line = (cells: string[]) => `| ${Array.from({ length: width }, (_, index) => cells[index] ?? '').join(' | ')} |`;

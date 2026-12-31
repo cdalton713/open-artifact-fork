@@ -7,11 +7,13 @@ import { Button } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { ChevronDown, ChevronUp, Eye, History, Loader2 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ForWhom } from '../app/ForWhom.tsx';
 import { useDocs } from '../app/store.ts';
 import { type Comparison, compareVersions, stepChange } from './compare.ts';
 import { type CompareState, type CompareTarget, againstLabel, changesLabel, compareStatus, compareTarget, isBlankDoc } from './compare-target.ts';
 import { canRestoreVersions, clearPreview, loadVersion, setCompare, setCompareBase } from './data.ts';
-import { fullTime, whenLabel, whoOf } from './groups.ts';
+import { fullTime, madeFor, whenLabel, whoOf } from './groups.ts';
+import { useHeldReason } from '../offline/held.ts';
 import { type Preview, setHistory, useVersionHistory, versionKey } from './store.ts';
 import { VersionSuggestions } from './VersionSuggestions.tsx';
 import { VersionText } from './VersionText.tsx';
@@ -136,10 +138,12 @@ function PreviewBar({ preview, target, status }: { preview: Preview; target: Com
   const me = useDocs(state => state.me);
   const writable = useDocs(state => state.writable);
   const busy = useVersionHistory(state => state.busy);
+  const held = useHeldReason();
   const compare = useVersionHistory(state => state.compare);
   const version = useVersionHistory(state => state.versions?.find(item => item.rev === preview.rev) ?? null);
   const when = whenLabel(preview.at);
   const title = preview.current ? uiText('Current version') : preview.count > 1 ? uiFormat`Newest of ${preview.count} versions · ${when}` : when;
+  const asker = version ? madeFor([version], me) : null;
   const restorable = writable && !preview.current && canRestoreVersions();
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-2" data-testid="version-bar">
@@ -149,14 +153,25 @@ function PreviewBar({ preview, target, status }: { preview: Preview; target: Com
           {title}
         </div>
         <div className="truncate text-[11px] text-chrome-muted" data-testid="version-status">
-          {[version ? whoOf(version, me) : null, uiText('Read-only'), status].filter(Boolean).join(' · ')}
+          {version ? whoOf(version, me) : null}
+          {asker ? (
+            <>
+              {' '}
+              <ForWhom name={asker} />
+            </>
+          ) : null}
+          {[version ? '' : null, uiText('Read-only'), status].filter(part => part !== null).join(' · ')}
         </div>
       </div>
       {compare ? <CompareMenu preview={preview} target={target} /> : null}
       <TipButton tip={compare ? uiText('Hide changes') : uiText('Show changes')} square pressed={compare} aria-label={uiText('Show changes')} onClick={() => setCompare(!compare)} data-testid="versionbar-changes">
         <Eye className="size-4" />
       </TipButton>
-      {restorable ? (
+      {restorable && held ? (
+        <TipButton tip={held} disabled aria-label={uiText('Restore this version')} data-testid="version-restore">
+          {uiText('Restore this version')}
+        </TipButton>
+      ) : restorable ? (
         <Button size="sm" variant="primary" disabled={busy !== null} onClick={() => setHistory({ confirmRestore: true })} data-testid="version-restore">
           {busy === 'restoring' ? uiText('Restoring…') : uiText('Restore this version')}
         </Button>

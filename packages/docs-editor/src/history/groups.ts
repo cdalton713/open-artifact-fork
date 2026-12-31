@@ -1,15 +1,15 @@
 /**
  * The history list's rows: a tab's versions (newest first) folded into what the panel shows. The newest version is the
- * current row; a restore stands alone; otherwise consecutive versions by the same author on the same day fold into one
- * row that opens to show them.
+ * current row; a restore stands alone, and so do edits made offline and the version before them; otherwise consecutive
+ * versions by the same author on the same day fold into one row that opens to show them.
  */
 import { FIRST_REV, MAX_VERSIONS } from '@openartifactsai/docs-core';
 import type { DocVersion } from '@openartifactsai/runtime/doc-api';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
-import { nameOfPerson } from '../app/people.ts';
+import { askerName, nameOfPerson } from '../app/people.ts';
 import { dateLocale } from '../i18n/dates.ts';
 
-export type RowKind = 'current' | 'single' | 'restore' | 'group';
+export type RowKind = 'current' | 'single' | 'restore' | 'offline' | 'group';
 
 export interface VersionRow {
   kind: RowKind;
@@ -25,6 +25,9 @@ export const authorKey = (version: DocVersion): string => (version.by === 'human
 
 const isRestore = (version: DocVersion) => version.restoredFrom !== undefined;
 
+/** Whether a version is edits made offline, or the last one before them (`after` is the one that came next). */
+const isOfflineStop = (version: DocVersion, after: DocVersion | undefined) => !!(version.typedOffline ?? after?.typedOffline);
+
 /** Folds versions (newest first) into rows; `dayOf` names the day a time falls on (a key, e.g. `2026-11-18`). */
 export function foldVersions(versions: readonly DocVersion[], dayOf: (at: string) => string): VersionRow[] {
   const rows: VersionRow[] = [];
@@ -36,6 +39,10 @@ export function foldVersions(versions: readonly DocVersion[], dayOf: (at: string
     }
     if (isRestore(version)) {
       rows.push({ kind: 'restore', key: `r${version.rev}`, versions: [version], day });
+      return;
+    }
+    if (isOfflineStop(version, versions[index - 1])) {
+      rows.push({ kind: 'offline', key: `r${version.rev}`, versions: [version], day });
       return;
     }
     const last = rows[rows.length - 1];
@@ -85,6 +92,13 @@ export function whoOf(version: DocVersion, me: Person | null): string {
   return version.name || nameOfPerson(version.user) || (version.user.includes('@') ? version.user : uiText('Someone'));
 }
 
+/** Who the agent made a row's versions for, by name; `null` when they are not the agent's, were made for several people, or for the person looking. */
+export function madeFor(versions: readonly DocVersion[], me: Person | null): string | null {
+  const [first] = versions;
+  if (!first || !versions.every(version => version.by === 'agent' && version.user === first.user)) return null;
+  return askerName(first.user, first.name || nameOfPerson(first.user), me);
+}
+
 export const versionsLabel = (count: number) => (count === 1 ? uiFormat`${count} version` : uiFormat`${count} versions`);
 
 /** The local calendar day of a time, as a key. */
@@ -130,4 +144,14 @@ export function restoredLabel(version: DocVersion, versions: readonly DocVersion
   if (version.restoredFrom === undefined) return null;
   const source = versions.find(item => item.rev === version.restoredFrom);
   return source ? uiFormat`Restored from ${whenLabel(source.at, now, locale)}` : uiFormat`Restored from rev ${version.restoredFrom}`;
+}
+
+/** What the row of edits made offline says, and the row of the version just before them. */
+export function offlineLabel(version: DocVersion, versions: readonly DocVersion[], locale: string | undefined = dateLocale()): string | null {
+  if (version.typedOffline) {
+    const when = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).formatRange(...version.typedOffline);
+    return uiFormat`Edited offline ${when}`;
+  }
+  const after = versions[versions.findIndex(item => item.rev === version.rev) - 1];
+  return after?.typedOffline ? uiText('Before offline edits') : null;
 }

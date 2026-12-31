@@ -1,5 +1,5 @@
 /** The calls the tab list makes on the doc, as members of one call each. */
-import { type DiskDoc, committed, docFromDisk, docToJson } from '@openartifactsai/docs-core';
+import { type Block, type DiskDoc, committed, docFromDisk, docToJson } from '@openartifactsai/docs-core';
 import type { DocFile, DocJsonObject, DocMember } from '@openartifactsai/runtime/doc-api';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { type DeletePlan, type PlacementPatch, type TabPlacement, cleanTabName, copyPlacement, displayNames, newTabName, newTabPlacement, placementPatch, tabTree } from './tree.ts';
@@ -46,6 +46,12 @@ export function duplicateMembers(files: readonly DocFile[], id: string, source: 
       { verb: 'create', object: 'node', payload: { parent: { object: 'file', id: `$lid:${NEW_TAB}` }, doc, copyDrawingsFrom: id } },
     ],
   };
+}
+
+/** A new tab named `name`, last at the top level, that holds `blocks`. */
+export function filledTabMembers(files: readonly DocFile[], name: string, blocks: Block[]): DocMember[] {
+  const doc = docToJson({ rev: 1, blocks }) as DocJsonObject;
+  return [...birth(name, newTabPlacement(files)), ...(blocks.length ? [{ verb: 'create' as const, object: 'node' as const, payload: { parent: { object: 'file', id: `$lid:${NEW_TAB}` }, doc } }] : [])];
 }
 
 export const renameMember = (id: string, name: string): DocMember => projectPatch([{ op: 'set', path: ['tabs', id, 'name'], value: name }]);

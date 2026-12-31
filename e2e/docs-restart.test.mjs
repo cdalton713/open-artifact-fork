@@ -60,6 +60,8 @@ async function clickFramed(page, element) {
 /** The frame's address, without what is added to it. */
 const FRAME = "document.querySelector('iframe')?.src.split('?')[0].split('#')[0]";
 const BANNER = "document.querySelector('[data-testid=\"save-banner\"]')";
+/** The mark by the doc's name that says the edits are kept in the browser. */
+const KEPT = "document.querySelector('[data-testid=\"offline-pill\"]')?.dataset.face === 'kept' || undefined";
 
 describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, () => {
   const ctx = {};
@@ -162,7 +164,7 @@ describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, 
       if (whileDown) {
         await place();
         await page.type(` ${typed}`);
-        assert.ok(await until(() => framed(page, `${BANNER}?.dataset.kind === 'unsaved' || undefined`), 10000), 'the page did not say its edits wait');
+        assert.ok(await until(() => framed(page, KEPT), 10000), 'the page did not say its edits wait');
       }
       await startDaemon();
       if (!whileDown) {
@@ -214,7 +216,7 @@ describe('a doc open in the Shell while the daemon restarts', { skip: skip() }, 
       await stopDaemon();
       if (whileDown) {
         await type();
-        assert.ok(await until(() => framed(page, `${BANNER}?.dataset.kind === 'unsaved' || undefined`), 10000), 'the page did not say its edits wait');
+        assert.ok(await until(() => framed(page, KEPT), 10000), 'the page did not say its edits wait');
         // Long enough for its retries to wait several seconds each.
         await sleep(6000);
       }

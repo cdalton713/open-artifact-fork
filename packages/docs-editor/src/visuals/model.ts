@@ -65,11 +65,13 @@ export interface Publication {
   drawing?: { svg: string; title: string };
   pending: boolean;
   description?: string;
+  /** Why it cannot be drawn, for those who get its code. */
+  error?: string;
 }
 
 export function publication(id: string, answer: Json): Publication {
   if (answer.id !== id || typeof answer.pub !== 'number' || !Number.isSafeInteger(answer.pub) || answer.pub < 0) throw new Error('Unknown widget.');
-  const { code, visual, drawing, description } = answer;
+  const { code, visual, drawing, description, error } = answer;
   return {
     id,
     pub: answer.pub,
@@ -77,6 +79,7 @@ export function publication(id: string, answer: Json): Publication {
     ...(typeof code === 'string' ? { code } : {}),
     ...(record(visual) ? { visual } : {}),
     ...(typeof description === 'string' ? { description } : {}),
+    ...(typeof error === 'string' ? { error } : {}),
     ...(record(drawing) && typeof drawing.svg === 'string' && typeof drawing.title === 'string' ? { drawing: { svg: drawing.svg, title: drawing.title } } : {}),
   };
 }

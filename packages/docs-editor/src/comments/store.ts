@@ -14,12 +14,16 @@ import { type DocAnchor, anchorLocation, parseAnchor, serializeAnchor } from './
 import { docAnnotate } from './doc-annotate.ts';
 import { docPlace } from './doc-space.ts';
 import { AGENT_KEY, type MentionCandidate } from './mentions.ts';
+import type { OutboxEntry } from './outbox.ts';
 
 /** The pseudo thread id of the composer's words, while a new thread is written. */
 export const NEW_THREAD = '__new';
 
 /** The pseudo thread ids of unsent comments set aside start with this, then the draft's key. */
 export const ASIDE = '__aside:';
+
+/** The pseudo thread ids of new comments kept until the server can be reached start with this, then the entry's id. */
+export const KEPT = '__kept:';
 
 /** Which threads the list shows; `mine`: the open ones the viewer wrote in or is @mentioned in. */
 export type CommentFilter = 'open' | 'mine' | 'resolved' | 'all';
@@ -87,6 +91,8 @@ export interface CommentUiState {
   composer: Composer | null;
   /** Unsent comments set aside, oldest first. */
   asides: AsideDraft[];
+  /** What was written, and done to comments, while the server couldn't be reached, oldest first. */
+  kept: readonly OutboxEntry[];
   /** Counts each new comment opened (or set aside one opened again): its box takes the focus each time. */
   composerOpened: number;
   /** The message whose text is being changed. */
@@ -107,6 +113,7 @@ export interface CommentUiState {
 export const useCommentUi = create<CommentUiState>(() => ({
   composer: null,
   asides: [],
+  kept: [],
   composerOpened: 0,
   editing: null,
   filter: 'open',

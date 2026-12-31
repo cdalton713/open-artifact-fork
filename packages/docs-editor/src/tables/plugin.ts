@@ -11,10 +11,11 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { type EditorState, Plugin, PluginKey, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection, TableMap, cellAround, columnResizingPluginKey } from 'prosemirror-tables';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
-import { type PageSide, columnWidths, fitTable, tableLead, tableLimit, tableRoom, tableShift } from './fit.ts';
+import { TABLE_LEAD, columnWidths, fitTable, plainTable, tableLead, tableLimit, tableRoom, tableShift } from './fit.ts';
 import { type CellTarget, caretIn, cellSelectionHas, refOf, repeatTableInsert, selectionCell, targetOf } from './table-menu.ts';
 import { type MoveKind, type RowSpan, THEMED_CELL_FILLS, isHexColor } from './table-ops.ts';
 import { openContextMenu, pagePoint } from './store.ts';
+import { brokenWord, pageSide, tighten } from './tighten.ts';
 import { atTextWidth, contentWidth, drawnWidths, tableZoom } from './widths.ts';
 
 /** The widths a table's columns keep while the caret is in it. */
@@ -39,7 +40,7 @@ function tableDecorations(doc: PMNode, lock: Lock | null): DecorationSet {
     // A table across the whole page keeps its columns' share of it; it isn't fitted to its words.
     const full = node.attrs.align === 'full';
     const locked = !full && lock?.pos === pos ? lock.widths : null;
-    if (!full) decorations.push(Decoration.node(pos, pos + node.nodeSize, locked ? { 'data-fit-lock': 'cursor' } : { 'data-fit': '' }));
+    if (!full) decorations.push(Decoration.node(pos, pos + node.nodeSize, locked ? { 'data-fit-lock': 'cursor' } : { 'data-fit': plainTable(node) ? '' : 'mixed' }));
     const fits = new Map(full ? [] : fitTable(node).map(cell => [cell.offset, cell]));
     const map = TableMap.get(node);
     const seen = new Set<number>();
@@ -57,7 +58,7 @@ function tableDecorations(doc: PMNode, lock: Lock | null): DecorationSet {
         .filter(Boolean)
         .join('; ');
       const ink = fill && !THEMED_CELL_FILLS.has(fill) ? (lightTextOn(fill) ? 'light' : 'dark') : null;
-      const attrs = { ...(style ? { style } : {}), ...(fit?.wrap ? { 'data-fit-cell': fit.wrap } : {}), ...(ink ? { 'data-fill-ink': ink } : {}) };
+      const attrs = { ...(style ? { style } : {}), ...(fit?.wrap ? { 'data-fit-cell': fit.wrap } : {}), ...(fit?.folds ? { 'data-fit-folds': '' } : {}), ...(ink ? { 'data-fill-ink': ink } : {}) };
       const at = pos + 1 + offset;
       if (Object.keys(attrs).length) decorations.push(Decoration.node(at, at + cell.nodeSize, attrs));
     }
@@ -127,22 +128,22 @@ function roomTracker(view: EditorView): () => void {
   const measure = () => {
     const text = view.dom.getBoundingClientRect();
     const box = scroller.getBoundingClientRect();
-    const column = scroller.dataset.marginColumn;
-    const side: PageSide = column === 'rail' || column === 'icons' ? column : 'none';
     // The text may be drawn zoomed: measured on screen, set in the text's own pixels.
     const zoom = view.dom.offsetWidth > 0 ? text.width / view.dom.offsetWidth : 1;
     const room = tableRoom(
       { left: text.left + view.dom.clientLeft * zoom, width: view.dom.clientWidth * zoom },
       { left: box.left + scroller.clientLeft, contentWidth: scroller.clientWidth, paddingRight: Number.parseFloat(getComputedStyle(scroller).paddingRight) || 0 },
-      side,
+      pageSide(scroller),
     );
     const lead = tableLead({ left: text.left + view.dom.clientLeft * zoom }, { left: box.left + scroller.clientLeft });
+    // On a phone the margin is no room for a table: drawn into it, its first column would be cut off.
+    const margin = text.left + view.dom.clientLeft * zoom - box.left - scroller.clientLeft;
     const own = (px: number) => `${Math.floor(px / zoom)}px`;
     const values = {
       '--table-room': own(room),
       '--table-left': own(lead),
       '--table-text': own(view.dom.clientWidth * zoom),
-      '--table-limit': `${tableLimit(Math.floor(room / zoom), Math.floor(lead / zoom))}px`,
+      '--table-limit': `${tableLimit(Math.floor(room / zoom), margin < TABLE_LEAD ? 0 : Math.floor(lead / zoom))}px`,
     };
     for (const [name, value] of Object.entries(values))
       if (holder.style.getPropertyValue(name) !== value) holder.style.setProperty(name, value);
@@ -172,6 +173,14 @@ function roomTracker(view: EditorView): () => void {
 function clipTracker(view: EditorView): { sync(): void; destroy(): void } {
   if (typeof ResizeObserver === 'undefined') return { sync() {}, destroy() {} };
   const watched = new Set<HTMLElement>();
+  /** Tables whose size changed, to draw in or let out before the next paint. */
+  const resized = new Set<HTMLElement>();
+  let frame = 0;
+  const settle = () => {
+    frame = 0;
+    for (const wrapper of resized) if (watched.has(wrapper)) tighten(view, wrapper);
+    resized.clear();
+  };
   const check = (wrapper: HTMLElement) => {
     const table = wrapper.querySelector<HTMLTableElement>(':scope > table');
     if (table && wrapper.parentElement === view.dom && !table.dataset.align) {
@@ -194,8 +203,11 @@ function clipTracker(view: EditorView): { sync(): void; destroy(): void } {
   const resize = new ResizeObserver(entries => {
     for (const entry of entries) {
       const wrapper = (entry.target as HTMLElement).closest<HTMLElement>('.tableWrapper');
-      if (wrapper && watched.has(wrapper)) check(wrapper);
+      if (!wrapper || !watched.has(wrapper)) continue;
+      check(wrapper);
+      resized.add(wrapper);
     }
+    if (resized.size) frame ||= requestAnimationFrame(settle);
   });
   const forget = (wrapper: HTMLElement) => {
     wrapper.removeEventListener('scroll', onScroll);
@@ -214,6 +226,7 @@ function clipTracker(view: EditorView): { sync(): void; destroy(): void } {
       resize.observe(wrapper);
       const table = wrapper.querySelector(':scope > table');
       if (table) resize.observe(table);
+      tighten(view, wrapper);
       check(wrapper);
     }
   };
@@ -223,20 +236,27 @@ function clipTracker(view: EditorView): { sync(): void; destroy(): void } {
     destroy() {
       for (const wrapper of [...watched]) forget(wrapper);
       resize.disconnect();
+      cancelAnimationFrame(frame);
     },
   };
 }
 
 /**
  * Keeps a table's columns while the caret is in it and it fills the text or its room, so typing does not move them: they
- * are measured as drawn and held; let go when the caret leaves, a column is dragged, or the room changes (and then
- * measured again).
+ * are measured as drawn and held; let go when the caret leaves, a column is dragged, the room changes, or a word typed
+ * at the caret is too long for its column (and then measured again).
  */
 function lockKeeper(view: EditorView): { update(): void; destroy(): void } {
   let watching: HTMLElement | null = null;
   let watchedWidth = 0;
+  /** The text for which the columns were last let go to make room for a word. */
+  let madeRoomIn: PMNode | null = null;
   const release = () => {
-    if (key.getState(view.state)?.lock) view.dispatch(view.state.tr.setMeta(key, { lock: null }).setMeta('addToHistory', false));
+    const lock = key.getState(view.state)?.lock;
+    if (!lock) return;
+    const wrapper = tableDOM(view, lock.pos)?.wrapper;
+    view.dispatch(view.state.tr.setMeta(key, { lock: null }).setMeta('addToHistory', false));
+    if (wrapper?.isConnected) tighten(view, wrapper);
   };
   const resize =
     typeof ResizeObserver === 'undefined'
@@ -267,7 +287,12 @@ function lockKeeper(view: EditorView): { update(): void; destroy(): void } {
       return release();
     }
     const drawn = tableDOM(view, table.pos);
-    if (lock?.pos === table.pos) return watch(drawn?.wrapper ?? null);
+    if (lock?.pos === table.pos) {
+      if (madeRoomIn === view.state.doc || !brokenWord(view, table.pos, lock.widths)) return watch(drawn?.wrapper ?? null);
+      madeRoomIn = view.state.doc;
+      return release();
+    }
+    if (drawn) tighten(view, drawn.wrapper);
     const fills = drawn && (atTextWidth(view, drawn.table) || drawn.table.getBoundingClientRect().width / tableZoom(view) >= contentWidth(drawn.wrapper) - 1.5);
     if (!fills) {
       watch(null);

@@ -32,9 +32,15 @@ export interface PictureView extends ImageTarget {
   made: boolean;
 }
 
+/** The alt text box: the picture it is open on, the alt text that has, and where words typed and not saved are kept. */
+export interface AltTextBox extends ImageTarget {
+  text: string;
+  draftKey: string | null;
+}
+
 interface ImagesState {
   crop: CropSession | null;
-  alt: (ImageTarget & { text: string }) | null;
+  alt: AltTextBox | null;
   view: PictureView | null;
   /** The video link dialog: for the video `target`, or for a new one at the caret of `tab`. */
   link: { tab: string; target: ImageTarget | null; url: string } | null;

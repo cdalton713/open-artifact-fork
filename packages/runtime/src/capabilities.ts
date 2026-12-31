@@ -715,6 +715,8 @@ export interface CommentReplyOptions extends CommentEditOptions {
   assignee?: string | null;
   /** Marks drawn with the reply, and their picture (see {@link CommentCreate.annotation}). */
   annotation?: CommentAnnotationInput;
+  /** As {@link CommentCreate.key}. */
+  key?: string;
 }
 
 /** The files of an annotated message's picture that {@link CommentsCapability.asset} reads. */
@@ -772,6 +774,12 @@ export interface CommentCreate {
    * with its stored {@link CommentAnnotation}. `text` may be empty when there are marks.
    */
   annotation?: CommentAnnotationInput;
+  /**
+   * Of the page's making, the same each time it asks for this comment (it heard no answer, say): a host that saved it
+   * already answers with the thread as it is now instead of saving it again. Hosts keep keys for a while only, and an
+   * older one knows none: then it is saved again.
+   */
+  key?: string;
 }
 
 /** Options of {@link CommentsCapability.move}. */
@@ -952,6 +960,12 @@ export interface DocExportQuery {
   /** One tab (default: every tab). */
   tab?: string;
   paper?: DocPaper;
+  /**
+   * Markdown only. True: the doc's pictures come with it, as a zip of the `.md` and an `images` folder when there are
+   * any; false: the text alone, with a picture's words in its place. Unsaid, the text names pictures by the doc's own
+   * addresses.
+   */
+  pictures?: boolean;
 }
 
 /** An exported file. */

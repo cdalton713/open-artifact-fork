@@ -276,7 +276,7 @@ class Runner {
     let ack: MemberAck;
     switch (`${verb} ${object}`) {
       case 'read project':
-        ack = { value: payload.kind === 'deleted' ? (payload.id === undefined ? { deleted: this.store.deletedTabs() as unknown as Json[] } : this.deletedTab(payload.id)) : this.projectValue() };
+        ack = { value: this.readProject(payload) };
         break;
       case 'read file':
         ack = { value: this.fileValue(this.tabId(id)) };
@@ -457,6 +457,7 @@ class Runner {
       ...authorOf(version),
       at: version.at,
       ...(version.restoredFrom !== undefined ? { restoredFrom: version.restoredFrom } : {}),
+      ...(version.typedOffline ? { typedOffline: version.typedOffline } : {}),
     }));
     return { rev: doc.rev, tab: tabId, versions };
   }
@@ -490,11 +491,18 @@ class Runner {
     return { enums, names: { [this.user.id]: this.user.name }, refs, visual: publishedVisuals(this.store) };
   }
 
+  private readProject(payload: Json): Json {
+    if (payload.kind === 'deleted') return payload.id === undefined ? { deleted: this.store.deletedTabs() as unknown as Json[] } : this.deletedTab(payload.id, payload.since);
+    if (this.fromPage && payload.kind === 'restored') return { restored: isId(payload.id) ? (this.store.manifest.restored?.[payload.id] ?? null) : null };
+    return this.projectValue();
+  }
+
   /**
    * A deleted tab's content, read-only (`read project` with payload `{kind: 'deleted', id}`): the page gets the tab as it
-   * was deleted (`doc`, in the file format, open suggestions left out), the agent its markdown.
+   * was deleted (`doc`, in the file format, open suggestions left out), the agent its markdown. A page that names a rev
+   * (`since`) hears whether its person wrote in the tab after it from anywhere but that page.
    */
-  deletedTab(id: unknown): Json {
+  deletedTab(id: unknown, since?: unknown): Json {
     if (!isId(id)) throw new CallRefusal('bad_ref', 'id names a deleted tab (read the project with payload {kind: "deleted"} for the list)', {}, 400);
     let doc: DocState;
     try {
@@ -505,7 +513,8 @@ class Runner {
       throw error;
     }
     const name = this.store.manifest.deleted?.[id]?.name ?? null;
-    const content: Json = this.fromPage ? { doc: docToDisk(doc) as unknown as Json } : { markdown: blocksToMarkdown(doc.blocks, this.markdownContext()) };
+    const wrote = (rev: number) => !!this.store.history(id)?.versions.some(version => version.rev > rev && version.user === this.user.id && version.sess !== this.session.sess);
+    const content: Json = this.fromPage ? { doc: docToDisk(doc) as unknown as Json, ...(typeof since === 'number' ? { wroteElsewhere: wrote(since) } : {}) } : { markdown: blocksToMarkdown(doc.blocks, this.markdownContext()) };
     return { id, name, rev: doc.rev, ...content };
   }
 
@@ -570,7 +579,7 @@ class Runner {
   }
 
   createFile(payload: Json): Json {
-    if (payload.undelete !== undefined) return this.undeleteFile(payload.undelete);
+    if (payload.undelete !== undefined) return this.undeleteFile(payload.undelete, this.fromPage && payload.offlineEdits === true);
     if (payload.copyOf !== undefined) return this.copyDeletedFile(payload.copyOf);
     const value = isRecord(payload.value) ? payload.value : payload;
     const birthName = value.birthName ?? value.name;
@@ -740,12 +749,13 @@ class Runner {
   /**
    * A deleted tab back (`{undelete: <tab id>}`, an id from a `read project` of kind `deleted`): with its name, body,
    * history and the comments on it, at its old place or after the last tab; the subtabs deleted with it come too.
+   * `offlineEdits`: a page brings it back for what its person wrote in it offline.
    */
-  undeleteFile(id: unknown): Json {
+  undeleteFile(id: unknown, offlineEdits = false): Json {
     if (!isId(id)) throw new CallRefusal('bad_ref', 'undelete names a deleted tab by its id (read the project with payload {kind: "deleted"} for the list)', {}, 400);
     let result: UndeleteResult;
     try {
-      result = this.store.undeleteTab(id);
+      result = this.store.undeleteTab(id, offlineEdits ? { id: this.user.id, name: this.user.name } : undefined);
     } catch (error) {
       if (error instanceof StoreError && error.code === 'TAB_EXISTS') throw new CallRefusal('already_restored', 'That tab has already been restored.', { minted: id });
       if (error instanceof StoreError && error.code === 'NOT_DELETED') throw new CallRefusal('absent', `no deleted tab ${id}; read the project with payload {kind: "deleted"} for the list`, {}, 404);
@@ -1184,13 +1194,14 @@ function removeDoc(root: string): void {
 /**
  * The doc, or one tab, as a markdown file. A link inside the doc goes to its heading by the name GitHub gives it in the
  * file (`#risks`, the second `#risks-1`); one to a tab, to the heading the tab opens with. A link to anything else (a
- * paragraph, a tab not in the file) keeps its words without the link.
+ * paragraph, a tab not in the file) keeps its words without the link. `pictures`: where the file's pictures are, when it
+ * has them beside it.
  */
-export function exportMarkdown(store: DocStore, user: DocPerson, tabKey?: string): string {
+export function exportMarkdown(store: DocStore, user: DocPerson, tabKey?: string, pictures?: Pick<ExportContext, 'picture' | 'drawing'>): string {
   const runner = new Runner(store, user, { sess: 'export', next: 0 });
   const ids = tabKey ? [runner.tabId(tabKey)] : store.tabIds();
   const tabs = ids.map(id => ({ id, blocks: committed(store.doc(id)).blocks }));
-  const context = runner.markdownContext();
+  const context = { ...runner.markdownContext(), ...pictures };
   const names = new Map<string, string>();
   const unique = uniqueSlugs();
   for (const tab of tabs) {

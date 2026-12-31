@@ -3,10 +3,11 @@ import { create } from 'zustand';
 import { maybeSession } from '../app/session.ts';
 import { getDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
+import { heldOffline } from '../offline/held.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 import { closeRightPanel, useThemeUi } from '../theme/store.ts';
 import { passageOf, type Passage } from './passage.ts';
-import { isEditTask, type Tool } from './requests.ts';
+import { asksAgent, isEditTask, type Tool } from './requests.ts';
 
 export interface Work {
   id: number;
@@ -33,6 +34,7 @@ export function openWork(tool: Tool): void {
       ? (passageOf(view.state, false) ?? passageOf(view.state, true))
       : passageOf(view.state, insertOnly)
     : null;
+  if (asksAgent(tool) && heldOffline()) return;
   closeRightPanel();
   useWork.setState({ current: { id: ++serial, tab, tool, passage, doc: view.state.doc } });
 }

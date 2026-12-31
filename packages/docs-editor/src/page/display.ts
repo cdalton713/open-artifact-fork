@@ -5,6 +5,7 @@
 import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
 import { type DocDisplay, displayOf, getDocs, setDocs } from '../app/store.ts';
+import { heldOffline } from '../offline/held.ts';
 import { displayJson, displayMember } from './display-member.ts';
 import { uiText } from '@openartifactsai/ui/language';
 
@@ -36,6 +37,7 @@ export async function writeDisplay<K extends keyof DocDisplay>(key: K, value: Do
   if (!project || !writable) return false;
   const before = displayOf(project.display)[key];
   if (before === value || (key === 'theme' && JSON.stringify(before) === JSON.stringify(value))) return true;
+  if (heldOffline()) return false;
   const mine = ++serial;
   pending.set(key, mine);
   showChoice(key, value);

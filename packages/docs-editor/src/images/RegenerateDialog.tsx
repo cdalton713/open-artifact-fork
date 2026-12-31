@@ -4,6 +4,7 @@ import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { type ReactNode, useEffect, useState } from 'react';
 import { agentName } from '../comments/store.ts';
 import { findTarget } from './actions.ts';
+import { heldOffline } from '../offline/held.ts';
 import { regenerate, useRegenerate } from './regenerate.ts';
 
 export function RegenerateDialog(): ReactNode {
@@ -19,7 +20,7 @@ export function RegenerateDialog(): ReactNode {
     if (target) findTarget(target)?.view.focus();
   };
   const go = async () => {
-    if (!open || busy || !prompt.trim()) return;
+    if (!open || busy || !prompt.trim() || heldOffline()) return;
     useRegenerate.setState({ busy: true });
     const done = await regenerate(open.target, open.offer, prompt);
     useRegenerate.setState({ busy: false, ...(done ? { open: null } : {}) });

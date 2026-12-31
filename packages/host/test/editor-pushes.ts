@@ -73,7 +73,7 @@ export const EDITOR_PUSHES: PushCase[] = [
     },
   },
   {
-    what: 'a tab they deleted in a doc is deleted by them',
+    what: 'a tab they deleted in a doc is deleted by them, and one they brought back is brought back by them',
     async run(host) {
       const { site } = await pair(host, DOC);
       await site.bob.share('editor');
@@ -86,7 +86,13 @@ export const EDITOR_PUSHES: PushCase[] = [
         { path: 'doc/tabs/.deleted/gone.json', if_match: null, content: now[main]! },
       ];
       ok(await push(site.bob, asPerson(writes)));
-      assert.deepEqual(json((await site.files())['doc/doc.json']).deleted.gone, { ...gone, by: { id: site.bob.id, name: 'Bob' } });
+      const then = (await site.files())['doc/doc.json'];
+      assert.deepEqual(json(then).deleted.gone, { ...gone, by: { id: site.bob.id, name: 'Bob' } });
+
+      const [tab] = Object.keys(manifest.tabs) as [string];
+      const back = { at: '2026-06-02T00:00:00.000Z', by: { id: 'local', name: 'Somebody' } };
+      ok(await push(site.bob, asPerson([{ path: 'doc/doc.json', if_match: etag(then), content: b64(JSON.stringify({ ...json(then), restored: { [tab]: back } })) }])));
+      assert.deepEqual(json((await site.files())['doc/doc.json']).restored, { [tab]: { ...back, by: { id: site.bob.id, name: 'Bob' } } });
     },
   },
   {

@@ -97,6 +97,8 @@ export interface Manifest {
   display?: Record<string, unknown>;
   /** Deleted tabs that can be restored, by id: their content waits in tabs/.deleted/. */
   deleted?: Record<string, DeletedTab>;
+  /** Tabs brought back for the edits someone had made in them offline, until they are deleted again. */
+  restored?: Record<string, RestoredTab>;
   /** Set while an owner has locked the doc: nobody can change it (only a lock or unlock gets through) until it is unlocked. */
   locked?: DocLock;
 }
@@ -147,6 +149,12 @@ export interface DeletedBy {
   id: string;
   name: string;
   agent?: true;
+}
+
+/** Who brought a tab back, for whoever deleted it to be told. */
+export interface RestoredTab {
+  by: DeletedBy;
+  at: string;
 }
 
 /** What the doc remembers of a deleted tab, so a restore can put it back where it was. */
@@ -1019,6 +1027,10 @@ export class DocStore {
       group,
     };
     delete this.manifest.tabs[id];
+    if (this.manifest.restored?.[id]) {
+      delete this.manifest.restored[id];
+      if (!Object.keys(this.manifest.restored).length) delete this.manifest.restored;
+    }
     this.docs.delete(id);
     for (const child of subtabs) delete this.manifest.tabs[child]!.subtabOf;
     const file = path.join(this.root, TABS_DIR, `${id}.json`);
@@ -1109,8 +1121,9 @@ export class DocStore {
    * Brings a deleted tab back with the same id, body and history, so the comments on it hang where they did: at its
    * old place (under its tab, when that is still there), or after the last tab when that is gone or not known. The
    * subtabs deleted with it come back under it, and those moved up a level by its delete go back under it.
+   * `editsOf`: whose offline edits it comes back for, when that is why.
    */
-  undeleteTab(id: string): UndeleteResult {
+  undeleteTab(id: string, editsOf?: DeletedBy): UndeleteResult {
     if (this.manifest.tabs[id]) throw new StoreError('TAB_EXISTS', `Tab ${id} is not deleted (it was restored already).`);
     const bin = this.binFile(id);
     let disk: DiskDoc;
@@ -1123,6 +1136,7 @@ export class DocStore {
     }
     const restored: string[] = [];
     const returnedTo = this.putBack(id, restored);
+    if (editsOf) (this.manifest.restored ??= {})[id] = { by: editsOf, at: new Date().toISOString() };
     this.touch();
     return { id, name: this.tab(id).name, returnedTo, restored };
   }

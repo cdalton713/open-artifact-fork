@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { alongNodes } from '../src/code/arrival.ts';
-import { arrowAnchor, isDiamond, isPill, numbersIn } from '../src/code/diagram-finish.ts';
+import { arrowAnchor, groundShade, isDiamond, isPill, numbersIn } from '../src/code/diagram-finish.ts';
 import { type HeldLabel, heldAgain, labelInWhole, labelInstead } from '../src/code/diagram-hold.ts';
+import { type DiagramMode, diagramSheet, diagramType } from '../src/code/diagram-theme.ts';
 import { type Span, isLinkLabel, placeOfLabel, placeOfPart, placesOfName } from '../src/code/diagram-source.ts';
 import { wholeCommands, withGroups, wordsApart } from '../src/code/formula-marks.ts';
 import { diagramError, markedRange, placeOf, shortReport } from '../src/code/render-error.ts';
@@ -145,5 +146,41 @@ describe('finishing a drawn diagram', () => {
     assert.deepEqual([across({ x: 100, y: 0 }), across({ x: 300, y: 0 })], [0.5, 1]);
     const down = alongNodes([{ x: 100, y: 10 }, { x: 100, y: 90 }], box);
     assert.equal(down({ x: 0, y: 25 }), 0.25);
+  });
+});
+
+describe('words on a ground the source colours', () => {
+  const ground = (fill: string, more: { opacity?: string; fillOpacity?: string } = {}) => groundShade({ fill, opacity: '', fillOpacity: '', ...more });
+
+  it('tells a light ground from a dark one', () => {
+    for (const light of ['#ffffff', '#ffff00', '#c0c0c0', 'gold', 'rgb(255, 255, 0)', 'hsl(60 100% 50%)']) assert.equal(ground(light), 'pale', light);
+    for (const dark of ['#1a1a1a', '#0b3d2e', 'navy', 'rgb(26, 26, 26)']) assert.equal(ground(dark), 'deep', dark);
+  });
+
+  it('puts the words that read better on a middle gray', () => {
+    assert.equal(ground('#808080'), 'pale');
+    assert.equal(ground('#757575'), 'deep');
+    assert.equal(ground('#767676'), 'pale');
+  });
+
+  it('leaves alone a ground that shows what is under it, or that it cannot read', () => {
+    for (const fill of ['', 'none', 'url(#dots)', 'var(--accent)', 'transparent', 'rgba(0, 0, 0, 0.85)']) assert.equal(ground(fill), null, fill);
+    assert.equal(ground('rgba(0, 0, 0, 0.9)'), 'deep');
+    assert.equal(ground('#1a1a1a', { opacity: '0.5' }), null);
+    assert.equal(ground('#1a1a1a', { fillOpacity: '1' }), null);
+  });
+
+  it('changes the words only where the page’s own would not be read, after every other rule for them', () => {
+    const sheet = (mode: DiagramMode) => diagramSheet(mode, diagramType({ size: 16, lead: 24, weight: 400, family: 'Inter' }));
+    const [light, dark] = [sheet('light'), sheet('dark')];
+    assert.match(light, /\.diagram-on-deep .*\{color:#ffffff;fill:#ffffff\}/);
+    assert.ok(!light.includes('diagram-on-pale'));
+    assert.match(dark, /\.diagram-on-pale .*\{color:#0b0b0b;fill:#0b0b0b\}/);
+    assert.ok(!dark.includes('diagram-on-deep'));
+    for (const css of [light, dark]) {
+      assert.ok(css.indexOf('.diagram-on-') > css.lastIndexOf('.cluster-label'));
+      // On such a ground a colour the source gives the words is not covered by the sheet's.
+      assert.match(css, /\.diagram-on-\w+ \.nodeLabel :is\(p,span\)[^}]*\{color:inherit/);
+    }
   });
 });

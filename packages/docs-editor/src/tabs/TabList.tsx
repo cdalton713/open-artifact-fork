@@ -13,7 +13,7 @@ import { jumpToHeading, type OutlineHeading, useCurrentHeading, useOutline } fro
 import { TabEdge } from './TabEdge.tsx';
 import type { EdgeRow } from './edge.ts';
 import { NewTabButton, TabsError } from './TabExtras.tsx';
-import { expandRow, setTabsUi, useTabsUi } from './state.ts';
+import { expandRow, setTabsUi, useTabFiles, useTabsUi } from './state.ts';
 import { TabRenameInput } from './TabRenameInput.tsx';
 import { TabRowMenu } from './TabRowMenu.tsx';
 import { canMove, displayNames, type DropZone, dropMove, flatten, type FlatTab, type TabNode, tabTree } from './tree.ts';
@@ -72,7 +72,7 @@ function visibleRows(tree: readonly TabNode[], isOpen: (node: TabNode) => boolea
 
 export function TabList({ variant, onOpened, className }: TabListProps): ReactNode {
   const changed = useChangedTabs(state => state.tabs);
-  const files = useDocs(state => state.project?.files);
+  const files = useTabFiles();
   const activeTab = useDocs(state => state.activeTab);
   const writable = useDocs(state => state.writable);
   const compact = variant === 'menu';

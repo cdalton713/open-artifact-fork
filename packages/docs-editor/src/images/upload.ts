@@ -17,6 +17,7 @@ import { dropPlace } from './place.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 import { showNotice } from '../suggest/store.ts';
 import { REFUSALS, UPLOADED } from '../suggest/typing.ts';
+import { heldOffline } from '../offline/held.ts';
 
 const { nodes } = schema;
 
@@ -166,6 +167,7 @@ export function addImageFiles(view: EditorView, files: readonly File[], at?: num
     toast.add({ title: uiText('You can’t add images to this doc') });
     return false;
   }
+  if (heldOffline()) return true;
   // In Suggesting, only what the person uploads with the file picker goes in, as a suggestion of theirs, where the
   // caret is in a line; pasted or dropped files are refused.
   const suggesting = suggestingNow();
@@ -272,7 +274,7 @@ export async function pickImage(kind: MediaKind = 'image'): Promise<void> {
     return;
   }
   const view = currentView();
-  if (!view) return;
+  if (!view || heldOffline()) return;
   const tab = useEditor.getState().tab;
   const files = await chooseFiles(true, kind);
   const live = tab ? viewOf(tab) : null;
@@ -285,7 +287,7 @@ export async function pickImage(kind: MediaKind = 'image'): Promise<void> {
 export async function replaceImage(pos: number): Promise<void> {
   const view = currentView();
   const tab = useEditor.getState().tab;
-  if (!view || !tab || !canAddImages()) return;
+  if (!view || !tab || !canAddImages() || heldOffline()) return;
   const before = view.state.doc.nodeAt(pos);
   if (before?.type !== nodes.media) return;
   const noun = isVideoType(before.attrs.mime) ? 'video' : 'image';

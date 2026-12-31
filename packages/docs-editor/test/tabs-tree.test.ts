@@ -13,6 +13,7 @@ import {
   newTabPlacement,
   stepMove,
   tabTree,
+  withNewNames,
 } from '../src/tabs/tree.ts';
 import { orderedTabs } from '../src/app/store.ts';
 
@@ -52,6 +53,13 @@ describe('the tab tree', () => {
       ['c', 'Tab 3'],
       ['d', 'Notes'],
     ]);
+  });
+
+  it('shows a name still on its way to the server, and leaves the other tabs as they are', () => {
+    const shown = withNewNames(DOC, { b: 'Aims', gone: 'Nobody' });
+    assert.deepEqual(shown.map(item => item.name), ['Plan', 'Aims', '', 'Notes']);
+    assert.equal(shown[0], DOC[0]);
+    assert.equal(withNewNames(DOC, {}), DOC);
   });
 
   it('breaks a tie between equal keys by id, as the rest of the page does', () => {

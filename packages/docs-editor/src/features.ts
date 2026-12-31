@@ -1,5 +1,6 @@
 /** Loads every feature of the page, each of which fills its slots and answers its keys. */
 import './selbar/index.ts';
+import './typing/index.ts';
 import './history/index.ts';
 import './presence/index.ts';
 import './tabs/index.ts';
@@ -13,12 +14,14 @@ import './comments/index.ts';
 import './tables/index.ts';
 import './formula/index.ts';
 import './code/index.ts';
+import './paste/index.ts';
 import './suggest/index.ts';
 import './layouts/index.ts';
 import './callout/index.ts';
 import './dots/index.ts';
-import './paste/index.ts';
+import './embeds/index.ts';
 import './saving/index.ts';
+import './offline/index.ts';
 import './ask/index.ts';
 import './writing/index.ts';
 import './theme/index.ts';

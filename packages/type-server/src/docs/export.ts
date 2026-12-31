@@ -9,6 +9,7 @@ import { publishedVisuals } from './export-visuals.ts';
 import { type DocPerson, exportMarkdown } from './calls.ts';
 import { DOCX_MIME, renderDocx } from './docx.ts';
 import { drawnInChrome } from './draw.ts';
+import { markdownPictures, zipWithPictures } from './markdown-pictures.ts';
 import { printHtml, renderPdf } from './print.ts';
 import { stillsOf } from './stills.ts';
 import { type DocStore, StoreError } from './store.ts';
@@ -42,6 +43,11 @@ export interface ExportRequest {
   /** A tab by id, content node or name; the whole doc when absent. */
   tab?: string | undefined;
   paper?: Paper | undefined;
+  /**
+   * Markdown to save outside the doc: with its pictures in files beside it, a zip when there are any (true), or with
+   * their words alone (false). Absent: the text as the doc's folder reads it, each picture its `blob/<id>`.
+   */
+  pictures?: boolean | undefined;
 }
 
 export interface ExportFile {
@@ -115,7 +121,12 @@ export async function exportFile(store: DocStore, person: DocPerson, request: Ex
   const { format } = request;
   const name = `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim() || 'Untitled'}.${EXTENSION[format]}`;
   const done = (bytes: Buffer, notes: ExportNote[], pages?: number): ExportFile => ({ format, name, mime: MIME[format], bytes, notes, ...(pages ? { pages } : {}) });
-  if (format === 'markdown') return done(Buffer.from(exportMarkdown(store, person, tabId), 'utf8'), []);
+  if (format === 'markdown') {
+    if (request.pictures === undefined) return done(Buffer.from(exportMarkdown(store, person, tabId), 'utf8'), []);
+    const { files, places, notes } = await markdownPictures(sourceOf(store, person, tabId, defaultPaper(), title, false), request.pictures, allowBrowser);
+    const text = Buffer.from(exportMarkdown(store, person, tabId, places), 'utf8');
+    return files.size ? { format, name: `${path.basename(name, '.md')}.zip`, mime: 'application/zip', bytes: await zipWithPictures(name, text, files), notes } : done(text, notes);
+  }
   // Plain text numbers its own footnotes, `[n]`, rather than raising digits as a page does.
   if (format === 'text') return done(Buffer.from(plainTextFile(sourceOf(store, person, tabId, request.paper ?? defaultPaper(), title, false)), 'utf8'), []);
   const source = sourceOf(store, person, tabId, request.paper ?? defaultPaper(), title);

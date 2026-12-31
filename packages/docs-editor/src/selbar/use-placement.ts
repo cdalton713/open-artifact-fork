@@ -1,9 +1,9 @@
 /** Keeps a floating element of the page's layer beside a range of the text, through scrolling and resizing. */
 import type { EditorView } from 'prosemirror-view';
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { visibleRoom, watchVisibleRoom } from '../app/keyboard.ts';
 import { drawnBox } from '../code/code-view.ts';
-import { type Box, type Placement, SYSTEM_MENU_ROOM, intersect, placeBeside } from './placement.ts';
+import { type BarStand, type Box, type Placement, SYSTEM_MENU_ROOM, intersect, placeBeside, standsStill } from './placement.ts';
 import type { TextRange } from './watch.ts';
 
 /** The range's box on screen: one line's span, or the text's full width when it wraps. */
@@ -36,7 +36,8 @@ const sameSpot = (a: LayerPlacement | null, b: LayerPlacement | null) =>
 /**
  * Where `element` goes in `.doc-page` (its offset parent) to sit over the range, or below it when there's no room in
  * the visible part of the scroll area; null while it can't be placed (the range is out of sight). A toolbar on a touch
- * screen leaves room for the system's own menu between it and the range.
+ * screen leaves room for the system's own menu between it and the range. A toolbar stands still while its selection
+ * grows (`standsStill`).
  */
 export function useLayerPlacement(
   view: EditorView | null,
@@ -46,6 +47,9 @@ export function useLayerPlacement(
   kind: 'toolbar' | 'touch-toolbar' | 'link' = 'link',
 ): LayerPlacement | null {
   const [placement, setPlacement] = useState<LayerPlacement | null>(null);
+  /** Where the toolbar stands, from the first frame it is drawn in. */
+  const stand = useRef<BarStand | null>(null);
+  const standFrame = useRef(0);
   const from = range?.from ?? -1;
   const to = range?.to ?? -1;
 
@@ -75,10 +79,21 @@ export function useLayerPlacement(
       bounds.right = across.right;
     }
     const size = { width: node.offsetWidth, height: node.offsetHeight };
+    // In the page's own coordinates, which scrolling leaves alone.
+    const over: Box = { left: target.left - pageBox.left, right: target.right - pageBox.left, top: target.top - pageBox.top, bottom: target.bottom - pageBox.top };
+    const room = [bounds.left - pageBox.left, bounds.right - pageBox.left] as const;
+    const kept = stand.current && standsStill(stand.current, over, size.width, room) ? stand.current.left : undefined;
     const placed =
       kind === 'link'
         ? placeBeside(target, size, bounds)
-        : placeBeside(target, size, bounds, 10, topCards(node.ownerDocument), kind === 'touch-toolbar' ? SYSTEM_MENU_ROOM : 0);
+        : placeBeside(target, size, bounds, 10, topCards(node.ownerDocument), kind === 'touch-toolbar' ? SYSTEM_MENU_ROOM : 0, kept === undefined ? undefined : kept + pageBox.left);
+    cancelAnimationFrame(standFrame.current);
+    if (kind !== 'link' && placed && kept === undefined && size.width > 0) {
+      const now: BarStand = { target: over, left: placed.left - pageBox.left, width: size.width, room };
+      standFrame.current = requestAnimationFrame(() => {
+        stand.current = now;
+      });
+    }
     const next = placed ? { left: placed.left - pageBox.left, top: placed.top - pageBox.top, below: placed.below, maxWidth } : null;
     setPlacement(before => (sameSpot(before, next) ? before : next));
   }, [view, from, to, element, kind]);

@@ -174,6 +174,27 @@ test('a deleted tab restored on one side is back, with what was written in it', 
   assert.deepEqual([names(store), words(store.doc(second)), store.deletedTabs()], [['Tab 1', 'Notes', 'Budget'], ['Some good notes.'], []]);
 });
 
+test('who brought a tab back for their offline edits is no question to anyone', () => {
+  const { base: _base, mine, site, second } = copies();
+  for (const { store } of [mine, site]) store.deleteTab(second, owner);
+  const base = filesOf(mine.root);
+  writeFileSync(join(docDirOf(site.root), 'doc.json'), base.get('doc/doc.json')!);
+  site.store.sync();
+  mine.store.undeleteTab(second, owner);
+  site.store.undeleteTab(second, { id: 'guest-ed', name: 'Ed' });
+  const both = join3(base, mine, site);
+  assert.deepEqual(both.conflicts, []);
+  assert.equal(opened(both).manifest.restored![second]!.by.id, 'guest-ed');
+  // Deleted again there: the record goes with the tab.
+  const again = filesOf(site.root);
+  writeFileSync(join(docDirOf(mine.root), 'doc.json'), again.get('doc/doc.json')!);
+  mine.store.sync();
+  site.store.deleteTab(second, owner);
+  mine.store.renameTab(mine.store.tabIds()[0]!, 'First');
+  const gone = join3(again, mine, site);
+  assert.deepEqual([gone.conflicts, opened(gone).manifest.restored], [[], undefined]);
+});
+
 test('a doc keeps a tab when the two sides together deleted them all', () => {
   const { base, mine, site } = copies();
   const [first, second, third] = mine.store.tabIds();

@@ -42,6 +42,49 @@ export interface TabMerge {
   conflicts: TabConflict[];
 }
 
+/** Words both sides changed while they were apart, or one side changed and the other took away. */
+export interface WordClash {
+  block: string;
+  /** What each side has there: whole words, with what stayed of them. Empty: that side took them away. */
+  mine: Inline[];
+  site: Inline[];
+  /** The item of the joined tab the place comes after (`null`: it starts the block). */
+  after: string | null;
+}
+
+/** A block the site deleted and this side wrote in. */
+export interface LineClash {
+  /** As this side has it. */
+  block: Block;
+  /** The container of the joined tab it stood in (`null`: the tab itself), and the block there it came after. */
+  parent: string | null;
+  after: string | null;
+}
+
+/** What this side wrote in a cell the joined tab doesn't have. */
+export interface Aside {
+  /** The table the cell was in. */
+  table: string;
+  /** The words, as a block of their own. */
+  block: Block;
+  /** What the site deleted around them, when that can be told. */
+  gone: string | null;
+}
+
+/** Two versions edited apart by people who come back to one doc: the site's version stands at each clash. */
+export interface ApartMerge {
+  doc: DocState;
+  words: WordClash[];
+  lines: LineClash[];
+  /** The blocks this side deleted and the site wrote in, as they stay. */
+  kept: Block[];
+  aside: Aside[];
+  /** The tables both sides gave other cells that can't be joined: their cells are the site's. */
+  reshaped: string[];
+  /** What this side wrote where the site wrote the same: the site's stands for both. */
+  matched: string[];
+}
+
 /** The conflict of a tab that can only be taken whole from one side. */
 export const WHOLE_TAB = '';
 
@@ -226,6 +269,19 @@ export function mergeTab(base: DocState | null, mine: DocState, site: DocState, 
   return { doc: { ...joined.doc, rev: above }, conflicts: joined.conflicts };
 }
 
+/**
+ * Joins what one page wrote while it could not reach the doc (`mine`) with the doc as it is now (`site`). The join is
+ * {@link mergeTab}'s; the difference is that whole words are compared, so "1200" and "150" for one "100" is a clash,
+ * and that nobody is asked: the site's version stands and each clash says what this side has. `null`: the tab can't be
+ * joined.
+ */
+export function mergeApart(base: DocState, mine: DocState, site: DocState): ApartMerge | null {
+  const whole = (doc: DocState): ApartMerge => ({ doc: clone(doc), words: [], lines: [], kept: [], aside: [], reshaped: [], matched: [] });
+  if (sameValue(contentOf(mine), contentOf(site)) || sameValue(contentOf(base), contentOf(mine))) return whole(site);
+  if (sameValue(contentOf(base), contentOf(site))) return whole(mine);
+  return new ApartJoin({ base, mine, site }).runApart();
+}
+
 type Versions = Record<'base' | MergeSide, DocState>;
 
 /** Whether every row of a table has the same number of cells, none of them merged. */
@@ -238,6 +294,14 @@ const gridOf = (table: Block, other: Block): unknown[] => {
   const rows = new Set(other.children!.map((row) => row.id));
   return table.children!.filter((row) => rows.has(row.id)).map((row) => [row.id, row.children!.map((cell) => [cell.id, Number(cell.attrs?.colspan) || 1, Number(cell.attrs?.rowspan) || 1])]);
 };
+
+/** Whether two versions of a table have other cells than it had, in a way that can't be told column by column. */
+function gridsClash(was: Block, here: Block, there: Block): boolean {
+  if (sameValue(was, here) || sameValue(was, there) || sameValue(here, there)) return false;
+  const has = (table: Block, row: Block) => table.children!.some(({ id }) => id === row.id);
+  if ([was, here, there].every(isRegular) && was.children!.some((row) => has(here, row) && has(there, row))) return false;
+  return ![here, there].every((table) => sameValue(gridOf(table, was), gridOf(was, table)));
+}
 
 /** The base and the `other` side with this version of a table. `null` when words the other side wrote would have no place. */
 function withTable(versions: Versions, table: Block, other: MergeSide, known: ReadonlySet<string>): Versions | null {
@@ -277,10 +341,7 @@ function takeWholeTables(
     if (was.type !== 'table') continue;
     const here = blockIn(mine, was.id);
     const there = blockIn(site, was.id);
-    if (!here || !there || sameValue(was, here) || sameValue(was, there) || sameValue(here, there)) continue;
-    const has = (table: Block, row: Block) => table.children!.some(({ id }) => id === row.id);
-    if ([was, here, there].every(isRegular) && was.children!.some((row) => has(here, row) && has(there, row))) continue;
-    if ([here, there].every((table) => sameValue(gridOf(table, was), gridOf(was, table)))) continue;
+    if (!here || !there || !gridsClash(was, here, there)) continue;
     const taken = answers.get(was.id) ?? 'mine';
     if (!answers.has(was.id)) conflicts.push({ id: was.id, kind: 'changed', label: labelOf(here), fields: ['columns'] });
     // Either answer must be possible, so that one is all a person is asked.
@@ -290,6 +351,65 @@ function takeWholeTables(
     versions = taken === 'mine' ? ways.mine : ways.site;
   }
   return { ...versions, conflicts };
+}
+
+/**
+ * The versions with one side's rows and cells in a table. Each still has its own words in the lines that all of them have
+ * and whose words are in no other line anywhere, so what was written there is joined as in the rest of the tab.
+ */
+function withCellsOf(versions: Versions, table: string, side: MergeSide): Versions {
+  const names = ['base', 'mine', 'site'] as const;
+  const lines = { base: textLines(versions.base), mine: textLines(versions.mine), site: textLines(versions.site) };
+  const homes = names.map((name) => new Map([...lines[name].values()].flatMap(({ id, inline }) => inline!.map((item) => [item.id, id] as const))));
+  const taken = blockIn(versions[side], table)!;
+  const inside = [...walk([taken])].map(({ block }) => block);
+  const joined = (line: string): boolean => names.every((name) => lines[name].get(line)?.inline!.every(({ id }) => homes.every((home) => (home.get(id) ?? line) === line)));
+  const shared = new Set(inside.filter((block) => isText(block) && joined(block.id)).map(({ id }) => id));
+  const placed = new Set(inside.flatMap(({ id, inline }) => [id, ...(shared.has(id) ? [] : (inline ?? []).map((item) => item.id))]));
+  const only = (blocks: readonly Block[], drop: ReadonlySet<string>, put: (block: Block) => Block | null = () => null): Block[] =>
+    blocks.flatMap((block) => {
+      const own = put(block);
+      if (own) return [own];
+      if (drop.has(block.id)) return [];
+      return [{ ...block, ...(block.children ? { children: only(block.children, drop, put) } : {}), ...(block.inline ? { inline: block.inline.filter(({ id }) => !drop.has(id)) } : {}) }];
+    });
+  const next = { ...versions };
+  for (const name of names) {
+    const filled = (block: Block): Block => (shared.has(block.id) ? lines[name].get(block.id)! : { ...block, ...(block.children ? { children: block.children.map(filled) } : {}) });
+    next[name] = { ...versions[name], blocks: only(versions[name].blocks, placed, (block) => (block.id === table ? filled(taken) : null)) };
+  }
+  // What the other side had moved into its table stands where it was: neither side deleted it.
+  const other = side === 'mine' ? 'site' : 'mine';
+  const stands = new Set(next[other].blocks.flatMap(subtreeIds));
+  next.base = { ...next.base, blocks: only(next.base.blocks, new Set(subtreeIds(blockIn(versions[other], table)!).filter((id) => !stands.has(id)))) };
+  return clone(next);
+}
+
+const textLines = (doc: DocState): Map<string, Block> => new Map([...walk(doc.blocks)].flatMap(({ block }) => (isText(block) ? [[block.id, block] as const] : [])));
+
+/**
+ * Tables whose cells clash ({@link gridsClash}), when nobody is asked: this side's cells, if the site only wrote words that
+ * have a place in them, or else the site's (`reshaped`).
+ */
+function settleTables(versions: Versions): Versions & { reshaped: string[] } {
+  const reshaped: string[] = [];
+  let next = versions;
+  const bare = ({ children: _children, ...self }: Block): unknown => self;
+  for (const { block: was } of walk(versions.base.blocks)) {
+    const [here, there] = [blockIn(next.mine, was.id), blockIn(next.site, was.id)];
+    if (was.type !== 'table' || !here || !there || !gridsClash(was, here, there)) continue;
+    const had = new Map([...walk([was])].map(({ block }) => [block.id, block] as const));
+    const wrote = [...walk([there])].map(({ block }) => block).filter((block) => !had.has(block.id) || !sameValue(bare(block), bare(had.get(block.id)!)));
+    const sameGrid = sameValue(was.children!.map(({ id }) => id), there.children!.map(({ id }) => id)) && sameValue(gridOf(there, was), gridOf(was, there));
+    const own = sameGrid ? withCellsOf(next, was.id, 'mine') : null;
+    const standing = new Map(own ? [...walk(own.site.blocks)].map(({ block }) => [block.id, block] as const) : []);
+    if (own && wrote.every((block) => standing.has(block.id) && sameValue(bare(block), bare(standing.get(block.id)!)))) next = own;
+    else {
+      next = withCellsOf(next, was.id, 'site');
+      reshaped.push(was.id);
+    }
+  }
+  return { ...next, reshaped };
 }
 
 interface GoneColumn {
@@ -310,16 +430,16 @@ interface Rewording {
 }
 
 class TabJoin {
-  private readonly base: Version;
-  private readonly mine: Version;
-  private readonly site: Version;
+  protected readonly base: Version;
+  protected readonly mine: Version;
+  protected readonly site: Version;
   private readonly answers: ReadonlyMap<string, MergeSide>;
   private readonly conflicts = new Map<string, TabConflict>();
   /** What the result has: from both sides, or whose alone. */
-  private readonly alive = new Map<string, 'both' | MergeSide>();
+  protected readonly alive = new Map<string, 'both' | MergeSide>();
   /** Each text block's items in the result. */
   private readonly words = new Map<string, string[]>();
-  private readonly columns: GoneColumn[] = [];
+  protected readonly columns: GoneColumn[] = [];
   /** The same columns, by the cells they had. */
   private readonly goneColumns = new Map<string, GoneColumn>();
   /** Where each token stands in the joined line. */
@@ -346,12 +466,12 @@ class TabJoin {
     return { doc, conflicts: [...this.conflicts.values()] };
   }
 
-  private of(side: MergeSide): Version {
+  protected of(side: MergeSide): Version {
     return side === 'mine' ? this.mine : this.site;
   }
 
   /** Notes a conflict that has no answer; answers whose version the result takes. */
-  private decide(conflict: TabConflict): MergeSide {
+  protected decide(conflict: TabConflict): MergeSide {
     const answer = this.answers.get(conflict.id);
     if (answer) return answer;
     const noted = this.conflicts.get(conflict.id);
@@ -453,7 +573,7 @@ class TabJoin {
   }
 
   /** A column that was written in after the other side took it away is back whole or gone whole, new rows included. */
-  private settleGoneColumns(): void {
+  protected settleGoneColumns(): void {
     const { alive } = this;
     for (const { table, keeper, old, added, written } of this.columns) {
       const kept = this.of(keeper);
@@ -492,7 +612,7 @@ class TabJoin {
   }
 
   /** The words of one side stay, and what the other did at that place is undone: words it alone took away come back. */
-  private settleRewordings(): void {
+  protected settleRewordings(): void {
     const { mine, site, alive } = this;
     const there = new Map<string, Rewording>();
     for (const rewording of this.rewordingsOf('site')) for (const id of rewording.gone) there.set(id, rewording);
@@ -753,27 +873,40 @@ class TabJoin {
   // ---- tables ----
 
   /** Rows one side added get the columns the other added, and lose those it took away. `null`: the rows do not line up. */
-  private settleGrid(table: Block): Block | null {
+  protected settleGrid(table: Block): Block | null {
     const { base, mine, site } = this;
     if (this.alive.get(table.id) !== 'both' || !base.entries.has(table.id)) return table;
     const grid = (version: Version) => (version.children.get(table.id) ?? []).map((row) => [row, version.children.get(row) ?? []] as const);
     const [was, here, there] = [grid(base), grid(mine), grid(site)];
     if (sameValue(was, here) || sameValue(was, there)) return table;
-    const reference = was.map(([row]) => row).find((row) => [mine, site].every((version) => version.entries.get(row)?.parent === table.id));
+    const reference = this.referenceRow(table.id);
     const widthsChanged = [here, there].some((rows) => rows.some(([row, cells]) => base.children.has(row) && !sameValue(base.children.get(row), cells)));
     if (!widthsChanged) return table;
     if (!reference) return null;
     const columns = table.children!.find((row) => row.id === reference)?.children?.map((cell) => cell.id) ?? [];
     for (const row of table.children!) {
-      const owner = mine.entries.has(row.id) && !site.entries.has(row.id) ? mine : site.entries.has(row.id) && !mine.entries.has(row.id) ? site : null;
-      if (!owner) continue;
-      const lined = owner.children.get(reference)!;
-      const own = owner.children.get(row.id)!;
-      if (own.length !== lined.length) return null;
-      const cells = new Map(row.children!.map((cell) => [cell.id, cell]));
-      row.children = columns.map((column) => cells.get(own[lined.indexOf(column)] ?? '') ?? emptyCell(row.id, column));
+      const cells = this.cellsUnder(columns, reference, row);
+      if (!cells) return null;
+      row.children = cells;
     }
     return new Set(table.children!.map((row) => row.children!.length)).size > 1 ? null : table;
+  }
+
+  /** The first row of a table all versions have. */
+  protected referenceRow(table: string): string | undefined {
+    return this.base.children.get(table)!.find((row) => [this.mine, this.site].every((version) => version.entries.get(row)?.parent === table));
+  }
+
+  /** The cells of a row under these columns, which are named by the reference row's cells. `null`: it has others there. */
+  protected cellsUnder(columns: readonly string[], reference: string, row: Block): Block[] | null {
+    const { mine, site } = this;
+    const owner = mine.entries.has(row.id) && !site.entries.has(row.id) ? mine : site.entries.has(row.id) && !mine.entries.has(row.id) ? site : null;
+    if (!owner) return row.children!;
+    const lined = owner.children.get(reference)!;
+    const own = owner.children.get(row.id)!;
+    if (own.length !== lined.length) return null;
+    const cells = new Map(row.children!.map((cell) => [cell.id, cell]));
+    return columns.map((column) => cells.get(own[lined.indexOf(column)] ?? '') ?? emptyCell(row.id, column));
   }
 
   // ---- what spans the tab ----
@@ -833,4 +966,268 @@ function emptyCell(row: string, column: string): Block {
   for (const ch of `${row}/${column}`) hash = Math.imul(hash ^ ch.codePointAt(0)!, 16777619) >>> 0;
   const name = `m${hash.toString(36).padStart(9, '0')}`;
   return { id: `${name}.0`, type: 'cell', children: [{ id: `${name}.1`, type: 'paragraph', inline: [] }] };
+}
+
+/** Written without spaces: a character of theirs is a word of its own. */
+const UNSPACED_SCRIPTS = ['Han', 'Hiragana', 'Katakana', 'Thai', 'Lao', 'Khmer', 'Myanmar'];
+const UNSPACED = new RegExp(`[${UNSPACED_SCRIPTS.map((script) => `\\p{Script=${script}}`).join('')}]`, 'u');
+const LETTER = /[\p{L}\p{M}\p{N}_]/u;
+
+/** For each item of a line, the number of the word it is in (-1: a space, a sign, a chip or a suggested letter). */
+function wordsIn(items: readonly Inline[]): number[] {
+  const chars = items.map((item) => (isAtom(item) || item.suggest ? '' : item.ch));
+  const letter = (ch: string | undefined): boolean => !!ch && LETTER.test(ch);
+  const digit = (ch: string | undefined): boolean => !!ch && /\p{N}/u.test(ch);
+  const spaced = (ch: string): boolean => !UNSPACED.test(ch);
+  let word = -1;
+  let open = false;
+  return chars.map((ch, index) => {
+    const [before, next] = [chars[index - 1], chars[index + 1]];
+    const inside = (/[.,]/.test(ch) && digit(before) && digit(next)) || (/['’]/.test(ch) && letter(before) && letter(next));
+    if (!letter(ch) && !inside) {
+      open = false;
+      return -1;
+    }
+    if (!open || !spaced(ch)) word++;
+    open = spaced(ch);
+    return word;
+  });
+}
+
+/** One place of a line a side changed, as the range of the starting line's items it stands for. */
+interface Change {
+  from: number;
+  to: number;
+}
+
+/** A line as one side has it, read against the line both started from. */
+class ChangedLine {
+  readonly items: Inline[];
+  readonly changes: Change[] = [];
+  private readonly words: number[];
+  /** Where each kept item of the starting line stands now. */
+  private readonly now = new Map<number, number>();
+
+  constructor(was: readonly Inline[], items: Inline[]) {
+    this.items = items;
+    this.words = wordsIn(items);
+    const wasWords = wordsIn(was);
+    const at = new Map(was.map(({ id }, index) => [id, index] as const));
+    const moved = movedIn(was.map(({ id }) => id), items.map(({ id }) => id));
+    items.forEach(({ id }, index) => {
+      if (at.has(id) && !moved.has(id)) this.now.set(at.get(id)!, index);
+    });
+    const joined = (words: readonly number[], index: number): boolean => index > 0 && index < words.length && words[index] !== -1 && words[index] === words[index - 1];
+    const widen = (from: number, to: number, start: number, end: number): void => {
+      let [first, last] = [from, to];
+      if (joined(wasWords, from) || (from > 0 && joined(this.words, start))) do first--; while (joined(wasWords, first));
+      if (joined(wasWords, to) || (to < was.length && joined(this.words, end))) do last++; while (joined(wasWords, last));
+      // Words put next to words that stay as they are change nothing.
+      if (first < last) this.changes.push({ from: first, to: last });
+    };
+    let from = 0;
+    let start = 0;
+    for (const [index, place] of [...this.now, [was.length, items.length] as const]) {
+      if (index > from || place > start) widen(from, index, start, place);
+      from = index + 1;
+      start = place + 1;
+    }
+  }
+
+  /** Where this side's version of a range of the starting line begins and ends. */
+  over({ from, to }: Change): [start: number, end: number] {
+    let start = 0;
+    let end = this.items.length;
+    const [first, last] = [this.now.get(from), this.now.get(to - 1)];
+    if (first !== undefined) for (start = first; start > 0 && this.words[start] !== -1 && this.words[start] === this.words[start - 1]; ) start--;
+    else for (const [index, place] of this.now) if (index < from) start = place + 1;
+    if (last !== undefined) for (end = last + 1; end < this.items.length && this.words[end] !== -1 && this.words[end] === this.words[end - 1]; ) end++;
+    else for (const [index, place] of [...this.now].reverse()) if (index >= to) end = place;
+    return [start, end];
+  }
+}
+
+const isBlank = (item: Inline): boolean => !isAtom(item) && !item.ch.trim();
+
+class ApartJoin extends TabJoin {
+  /** The versions as they came, before their tables were given the same cells. */
+  private readonly was: Versions;
+  private readonly reshaped: string[];
+  /** What the base or the site had, whatever became of it. */
+  private readonly theirs: ReadonlySet<string>;
+  private readonly reworded: Array<Omit<WordClash, 'after'> & { start: number }> = [];
+  private readonly matched: string[] = [];
+  private readonly removed: string[] = [];
+  private readonly rewritten: string[] = [];
+
+  constructor(was: Versions) {
+    const { reshaped, ...versions } = settleTables(was);
+    super(versions.base, versions.mine, versions.site, new Map(), []);
+    this.was = was;
+    this.reshaped = reshaped;
+    this.theirs = new Set([was.base, was.site].flatMap(({ blocks }) => blocks.flatMap(subtreeIds)));
+  }
+
+  runApart(): ApartMerge | null {
+    const joined = this.run();
+    if (!joined) return null;
+    const { doc } = joined;
+    const { mine, site, alive, reshaped, matched } = this;
+    const stands = new Map([...walk(doc.blocks)].map(({ block, parent }) => [block.id, parent?.id ?? ROOT] as const));
+    const words = this.reworded.flatMap(({ start, ...clash }) => {
+      if (!stands.has(clash.block)) return [];
+      const before = site.children.get(clash.block)!.slice(0, start).reverse();
+      return [{ ...clash, after: before.find((id) => alive.has(id)) ?? null }];
+    });
+    const lines = this.removed.flatMap((id): LineClash[] => {
+      const own = mine.entries.get(id)!.parent;
+      const parent = own !== ROOT && stands.has(own) ? own : ROOT;
+      let inside = id;
+      while (mine.entries.get(inside)!.parent !== parent && mine.entries.get(inside)!.parent !== ROOT) inside = mine.entries.get(inside)!.parent;
+      const beside = mine.children.get(parent)!;
+      const before = beside.slice(0, Math.max(beside.indexOf(inside), 0)).reverse();
+      const block = this.linedUp(clone(blockIn(mine.doc, id)!), blockIn(doc, parent));
+      return block ? [{ block, parent: parent || null, after: before.find((other) => stands.get(other) === parent) ?? null }] : [];
+    });
+    const kept = [...this.rewritten, ...reshaped.flatMap((table) => this.cellBack(table) ?? [])].flatMap((id) => blockIn(doc, id) ?? []);
+    return { doc: { ...doc, rev: site.doc.rev }, words, lines, kept, aside: this.wordsAside(doc, lines), reshaped, matched };
+  }
+
+  private isOwn(id: string): boolean {
+    return !this.theirs.has(id);
+  }
+
+  /** A row that comes back, with the cells its table has now. `null`: what this side wrote in it was in cells that are gone. */
+  private linedUp(row: Block, table: Block | undefined): Block | null {
+    const reference = row.type === 'tableRow' && table && isRegular(table) ? this.referenceRow(table.id) : undefined;
+    const cells = reference && this.fitted(row, reference, table!);
+    if (!cells) return row;
+    const wrote = (block: Block) => subtreeIds(block).some((id) => this.isOwn(id));
+    const had = wrote(row);
+    row.children = cells;
+    return had && !wrote({ ...row, children: cells.filter(({ id }) => this.mine.entries.has(id)) }) ? null : row;
+  }
+
+  private fitted(row: Block, reference: string, table: Block): Block[] | null {
+    const columns = table.children!.find(({ id }) => id === reference)!.children!.map(({ id }) => id);
+    const heads = row.children!.every(({ attrs }) => attrs?.header);
+    const had = new Set(row.children!.map(({ id }) => id));
+    return this.cellsUnder(columns, reference, row)?.map((cell) => (heads && !had.has(cell.id) ? { ...cell, attrs: { header: true } } : cell)) ?? null;
+  }
+
+  protected override settleGrid(table: Block): Block | null {
+    const { base, mine, site } = this;
+    if (this.alive.get(table.id) !== 'both' || !base.entries.has(table.id) || ![base, mine, site].every(({ doc }) => isRegular(blockIn(doc, table.id)!))) return table;
+    const reference = this.referenceRow(table.id);
+    if (!reference) return table;
+    const rows = table.children!.map((row) => this.fitted(row, reference, table));
+    if (rows.some((cells) => !cells)) return null;
+    table.children!.forEach((row, index) => (row.children = rows[index]!));
+    return table;
+  }
+
+  /** A column the site deleted is gone. One this side deleted is back only for what the site wrote in it. */
+  protected override settleGoneColumns(): void {
+    const { base, site } = this;
+    const isAdded = ({ id }: { id: string }) => !base.entries.has(id);
+    // A letter, a chip, or a block that is no place for others: losing it would lose something.
+    const wroteIn = (cell: string) => [...walk([blockIn(site.doc, cell)!])].some(({ block }) => (isText(block) ? block.inline!.some((item) => isAdded(item) && !isBlank(item)) : isAdded(block) && !isContainer(block)));
+    for (const column of this.columns) {
+      const written = column.keeper === 'site' ? [...column.old, ...column.added].filter(wroteIn) : [];
+      column.written = written.length > 0;
+      if (column.written && !written.some((cell) => this.rewritten.includes(site.entries.get(cell)!.parent))) this.rewritten.push(written[0]!);
+    }
+    super.settleGoneColumns();
+  }
+
+  /** The first cell of a reshaped table this side had deleted, before all one the site wrote in. */
+  private cellBack(table: string): string | undefined {
+    const mine = new Set(this.was.mine.blocks.flatMap(subtreeIds));
+    const cells = [...walk([blockIn(this.was.base, table)!])].filter(({ block }) => block.type === 'cell' && blockText(block).trim() && !subtreeIds(block).some((id) => mine.has(id)));
+    const there = new Map([...walk(this.was.site.blocks)].map(({ block }) => [block.id, block] as const));
+    return (cells.find(({ block }) => there.has(block.id) && !sameValue(there.get(block.id), block)) ?? cells.find(({ block }) => there.has(block.id)))?.block.id;
+  }
+
+  /** What this side wrote in cells that are gone, line by line. */
+  private wordsAside(doc: DocState, lines: readonly LineClash[]): Aside[] {
+    const told = new Set([...doc.blocks.flatMap(subtreeIds), ...lines.flatMap(({ block }) => subtreeIds(block)), ...this.reworded.flatMap(({ mine }) => mine.map(({ id }) => id)), ...this.matched]);
+    const isLost = (id: string) => this.isOwn(id) && !told.has(id);
+    const tables = [...walk(this.was.mine.blocks)].filter(({ block }) => block.type === 'table' && told.has(block.id));
+    return tables.flatMap(({ block: table }) =>
+      table.children!.flatMap((row) => row.children!).flatMap((cell) => {
+        const gone = this.isOwn(cell.id) ? this.columns.find(({ keeper, added }) => keeper === 'mine' && added.includes(cell.id))?.old[0] : cell.id;
+        const known = gone !== undefined && !this.site.entries.has(gone) ? gone : null;
+        return [...walk(cell.children!)].flatMap(({ block }) => {
+          const own = ownPart(block, isLost);
+          return own ? [{ table: table.id, block: this.isOwn(block.id) ? own : { id: own.id, type: 'paragraph' as const, ...(own.inline ? { inline: own.inline } : {}) }, gone: known }] : [];
+        });
+      }),
+    );
+  }
+
+  protected override decide(conflict: TabConflict): MergeSide {
+    if (conflict.kind === 'deleted-there') this.removed.push(conflict.id);
+    else if (conflict.kind === 'deleted-here') this.rewritten.push(conflict.id);
+    return conflict.kind === 'changed' && !conflict.fields?.includes('columns') ? 'mine' : 'site';
+  }
+
+  /** Words of one line both sides changed: the site's stand. */
+  protected override settleRewordings(): void {
+    const { base, mine, site } = this;
+    for (const { block: was } of walk(base.doc.blocks)) {
+      if (!isText(was) || !mine.entries.has(was.id) || !site.entries.has(was.id)) continue;
+      const line = (version: Version): Inline[] => version.children.get(was.id)!.map((id) => version.entries.get(id)!.self as unknown as Inline);
+      const here = new ChangedLine(was.inline!, line(mine));
+      const there = new ChangedLine(was.inline!, line(site));
+      for (const place of meeting(here.changes, there.changes)) this.settleWords(was, place, here, there);
+    }
+  }
+
+  private settleWords(was: Block, place: Change, here: ChangedLine, there: ChangedLine): void {
+    const { mine, site, alive } = this;
+    const gone = was.inline!.slice(place.from, place.to);
+    // What went to another line with its words is there, not reworded; a suggestion says itself what it changes.
+    if ([mine, site].some(({ entries }) => gone.some(({ id }) => entries.has(id) && entries.get(id)!.parent !== was.id))) return;
+    const [start, end] = here.over(place);
+    const [startThere, endThere] = there.over(place);
+    const [ours, theirs] = [here.items.slice(start, end), there.items.slice(startThere, endThere)];
+    if ([...gone, ...ours, ...theirs].some(({ suggest }) => suggest) || (!ours.length && !theirs.length)) return;
+    for (const { id } of ours) if (!site.entries.has(id)) alive.delete(id);
+    for (const { id } of gone) if (site.entries.has(id)) alive.set(id, mine.entries.has(id) ? 'both' : 'site');
+    const said = (items: readonly Inline[]): unknown => items.map((item) => ({ ...item, id: '' }));
+    if (!sameValue(said(ours), said(theirs))) this.reworded.push({ block: was.id, mine: clone(ours), site: clone(theirs), start: startThere });
+    else this.matched.push(...ours.map(({ id }) => id));
+  }
+}
+
+/** The part of a line that passes `take`, in whole words, with a space where others stood between. A block without words passes whole. */
+function ownPart(line: Block, take: (id: string) => boolean): Block | null {
+  if (!isText(line)) return !isContainer(line) && take(line.id) ? clone(line) : null;
+  const words = wordsIn(line.inline!);
+  const taken = new Set(line.inline!.flatMap(({ id }, index) => (take(id) ? [words[index]!] : [])));
+  const inline: Inline[] = [];
+  let last = -1;
+  line.inline!.forEach((item, index) => {
+    if (!take(item.id) && (words[index] === -1 || !taken.has(words[index]!))) return;
+    if (inline.length && last !== index - 1 && !isBlank(inline.at(-1)!) && !isBlank(item)) inline.push({ id: `${item.id}~`, ch: ' ' });
+    inline.push(clone(item));
+    last = index;
+  });
+  while (inline.length && isBlank(inline[0]!)) inline.shift();
+  while (inline.length && isBlank(inline.at(-1)!)) inline.pop();
+  return inline.length ? { ...clone({ ...line, inline: [] }), inline } : null;
+}
+
+/** The ranges where changes of both lists meet, each as wide as all the changes that touch there. */
+function meeting(ours: readonly Change[], theirs: readonly Change[]): Change[] {
+  const out: Array<Change & { sides: Set<number> }> = [];
+  const all = [ours, theirs].flatMap((changes, side) => changes.map((change) => ({ ...change, side }))).sort((a, b) => a.from - b.from || a.to - b.to);
+  for (const { from, to, side } of all) {
+    const last = out.at(-1);
+    if (last && from < last.to) {
+      last.to = Math.max(last.to, to);
+      last.sides.add(side);
+    } else out.push({ from, to, sides: new Set([side]) });
+  }
+  return out.filter(({ sides }) => sides.size === 2).map(({ from, to }) => ({ from, to }));
 }

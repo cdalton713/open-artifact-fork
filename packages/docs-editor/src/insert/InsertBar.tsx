@@ -3,7 +3,7 @@
  * More with the doc's word count, the doc's fonts and the page's width.
  */
 import { announce } from '@openartifactsai/editor-kit';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ToolButton } from '@openartifactsai/editor-kit/react';
+import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, TipButton, ToolButton } from '@openartifactsai/editor-kit/react';
 import { uiText } from '@openartifactsai/ui/language';
 import { ChevronDown, Images, List, MoreHorizontal, Plus, Table2 } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
@@ -14,6 +14,7 @@ import { writeDisplay } from '../page/display.ts';
 import { FontStylesSubmenu } from '../page/FontControl.tsx';
 import { WordCount } from '../topbar/DocMenu.tsx';
 import { formatChord } from '../selbar/chords.ts';
+import { useHeldReason } from '../offline/held.ts';
 import { ItemIcon } from './icons.tsx';
 import { useCanPickImage } from './image.ts';
 import { canWrite } from './plugin.ts';
@@ -52,6 +53,7 @@ export function InsertBar(): ReactNode {
   const view = useEditor(state => state.view);
   const inTable = useEditor(state => (state.state ? slashPlace(state.state).inTable : false));
   const canImage = useCanPickImage();
+  const held = useHeldReason();
   const media = useFitting(MEDIA, canImage);
   const lists = useFitting(LISTS, canImage);
   const blocks = useFitting(BLOCKS, canImage);
@@ -60,7 +62,7 @@ export function InsertBar(): ReactNode {
   return (
     <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label={uiText('Insert')}>
       <ToolButton size="md" tipSide="top" label={uiText('Table')} icon={<Table2 />} disabled={off || inTable} onClick={() => runItem(itemById('table'))} />
-      {canImage ? <BarMenu label={uiText('Media')} icon={<Images className="size-4" strokeWidth={1.5} />} testId="doc-foot-media" groups={media} off={off} /> : null}
+      {canImage ? <BarMenu label={uiText('Media')} icon={<Images className="size-4" strokeWidth={1.5} />} testId="doc-foot-media" groups={media} off={off} held={held} /> : null}
       <BarMenu label={uiText('List')} icon={<List className="size-4" strokeWidth={1.5} />} testId="doc-foot-list" groups={lists} off={off} />
       <BarMenu label={uiText('Insert')} shortcut="/" icon={<Plus className="size-4" strokeWidth={1.5} />} testId="doc-foot-insert" groups={blocks} off={off} />
       <ChromeMenu
@@ -83,20 +85,24 @@ export function InsertBar(): ReactNode {
 }
 
 /** A foot bar button with a caret that opens a menu of blocks, a line between groups; off when none fits here. */
-function BarMenu({ label, icon, shortcut, testId, groups, off }: { label: string; icon: ReactNode; shortcut?: string; testId: string; groups: SlashItem[][]; off: boolean }): ReactNode {
+function BarMenu({ label, icon, shortcut, testId, groups, off, held }: { label: string; icon: ReactNode; shortcut?: string; testId: string; groups: SlashItem[][]; off: boolean; held?: string }): ReactNode {
   const none = groups.length === 0;
+  const why = off ? undefined : (held ?? (none ? uiText('Not available at the cursor') : undefined));
+  const face = {
+    'aria-label': label,
+    'data-testid': testId,
+    className: 'gap-0 pl-1.5 pr-0.5',
+    children: (
+      <>
+        {icon}
+        <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={1.5} />
+      </>
+    ),
+  };
+  // A menu's button that is off gets no pointer, so its tip would never show.
+  if (why) return <TipButton tip={why} side="top" disabled aria-haspopup="menu" {...face} />;
   return (
-    <ChromeMenu
-      side="top"
-      align="center"
-      tip={{ label: none && !off ? uiText('Not available at the cursor') : label, shortcut, side: 'top' }}
-      trigger={
-        <ChromeButton aria-label={label} disabled={off || none} data-testid={testId} className="gap-0 pl-1.5 pr-0.5">
-          {icon}
-          <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={1.5} />
-        </ChromeButton>
-      }
-    >
+    <ChromeMenu side="top" align="center" tip={{ label, shortcut, side: 'top' }} trigger={<ChromeButton disabled={off} {...face} />}>
       {groups.map((group, index) => (
         <Fragment key={group[0]!.id}>
           {index > 0 ? <ChromeMenuSeparator /> : null}

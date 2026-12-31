@@ -13,7 +13,7 @@ import { Button, cn } from '@openartifactsai/ui';
 import { useDeck } from '../../state/deck.ts';
 import { useCommentCounts, useOutline, usePeersBySlide } from '../../state/outline.ts';
 import { useView } from '../../state/view.ts';
-import { contains, insetBox, SHOW_MATCH_EVENT } from '../../lib/reveal.ts';
+import { contains, insetBox, revealInList, SHOW_MATCH_EVENT } from '../../lib/reveal.ts';
 import { addSlide, canChange } from '../../services/commands.ts';
 import { useElementSize } from '../../render/SlideView.tsx';
 import { useSlideDrag } from '../useSlideDrag.ts';
@@ -62,7 +62,9 @@ export function GridView(): ReactNode {
   const [revealed, setRevealed] = useState(false);
   useLayoutEffect(() => {
     if (revealed || !size || !current) return;
-    scroller.current?.querySelector<HTMLElement>(`[data-slide-id="${CSS.escape(current)}"]`)?.scrollIntoView({ block: 'center' });
+    const list = scroller.current;
+    const tile = list?.querySelector(`[data-slide-id="${CSS.escape(current)}"]`);
+    if (list && tile) revealInList(list, tile, 'middle');
     setRevealed(true);
   }, [revealed, size, current]);
 
@@ -71,7 +73,7 @@ export function GridView(): ReactNode {
     const show = (): void => {
       const list = scroller.current;
       const tile = list?.querySelector(`[data-slide-id="${CSS.escape(useView.getState().current ?? '')}"]`);
-      if (list && tile && !contains(insetBox(list.getBoundingClientRect(), { top: CHROME_TOP }), tile.getBoundingClientRect(), 1)) tile.scrollIntoView({ block: 'center' });
+      if (list && tile && !contains(insetBox(list.getBoundingClientRect(), { top: CHROME_TOP }), tile.getBoundingClientRect(), 1)) revealInList(list, tile, 'middle');
     };
     window.addEventListener(SHOW_MATCH_EVENT, show);
     return () => window.removeEventListener(SHOW_MATCH_EVENT, show);

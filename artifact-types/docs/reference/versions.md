@@ -10,7 +10,8 @@ Restore. The newest 500 versions of each tab are kept. (`open-artifacts history`
 doc's versions are per tab, below.)
 
 - `read <root> <tab> --history` → the versions, newest first: `rev`, `by`, `user` (for a person), `at`,
-  `restoredFrom` (a restore).
+  `restoredFrom` (a restore), `typedOffline` (what someone typed while their page was cut off is a version of its
+  own; `at` says when it was saved, and this when its first and last edits were made, in milliseconds).
 - `read <root> <tab> --at <rev>` → the full view of the tab at the newest version at or before that rev, with who
   made it and `latest`, the rev now. Older than the history: `no_history`, with the oldest kept.
 - `{"tab": …, "ifRev": <the rev now>, "ops": [{"op": "restore", "rev": N}]}` puts the whole tab back as it stood at

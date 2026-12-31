@@ -3,8 +3,9 @@
  * delete, copy a link; and open a thread where it is. Messages that @mention the agent are addressed to it and hand it
  * the thread.
  */
-import type { CommentAnnotationInput, CommentReplyOptions, CommentThread, JsonRecord } from '@openartifactsai/runtime';
-import { type AppliedTarget, COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, agentTargetOf, announce, applyAgentTarget, commentTextBytes, dropAgentTarget } from '@openartifactsai/editor-kit';
+import { proposalParts } from '@openartifactsai/docs-core';
+import type { CommentAnnotationInput, CommentThread, JsonRecord } from '@openartifactsai/runtime';
+import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, agentTargetOf, announce, applyAgentTarget, commentTextBytes, dropAgentTarget } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { uiText } from '@openartifactsai/ui/language';
 import { type EditorState, NodeSelection } from 'prosemirror-state';
@@ -14,23 +15,29 @@ import { CellSelection } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
 import { docClient, maybeDocClient } from '../app/doc-client.ts';
 import { maybeSession } from '../app/session.ts';
-import { showTab } from '../app/start.ts';
-import { getDocs, setDocs, useDocs } from '../app/store.ts';
-import { drawnThreadBox } from '../code/code-view.ts';
+import { getDocs, setDocs } from '../app/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
+import { holdKeysFor } from '../editor/held-keys.ts';
+import { isCutOff } from '../offline/connection.ts';
+import { NEEDS_CONNECTION } from '../offline/words.ts';
 import { rangesOf as suggestionRanges } from '../suggest/positions.ts';
-import { type SuggestionReplyTarget, keepReplyDraft, takeReplyDraft } from '../suggest/reply.ts';
+import { type SuggestionReplyTarget, keepReplyDraft, replyTooLate, takeReplyDraft } from '../suggest/reply.ts';
+import { outcomeOfSuggestion } from '../suggest/talks.ts';
 import { commentCells, mixesCellsAndText } from '../tables/comment-cells.ts';
-import { type DocAnchor, anchorLocation, cellsDetail, cellsLabel, parseAnchor, quoteDetail, quoteLabel, withoutPlace } from './anchor.ts';
+import { type DocAnchor, anchorLocation, cellsDetail, cellsLabel, quoteDetail, quoteLabel, withoutPlace } from './anchor.ts';
 import { blockIdAt, idsOfRange, rangeOfBlock, rangeOfIds, textUnits, unitRange } from './anchor-map.ts';
 import { assignText, assigneeOf, assignedLabel } from './assign.ts';
-import { judgeComment, replyWakes } from './judge.ts';
+import { quotedWords } from './earlier-version.ts';
+import { type SendParts, handOver } from './hand-over.ts';
+import { replyWakes } from './judge.ts';
+import { WILL_POST, keepAct, keepWords, openForReply, replyOptions } from './kept.ts';
 import { AGENT_KEY, mentionsIn } from './mentions.ts';
-import { CommentOutbox, type OutboxEntry, type OutboxItem, indexedDbOutboxStore, isNetworkError, outboxText } from './outbox.ts';
-import { rangesOf } from './plugin.ts';
+import { type OutboxItem, isNetworkError, newId } from './outbox.ts';
+import { alreadySaying } from './posting.ts';
 import { type SuggestionReplyPlace, refusalReason, showRefused, suggestionReplyAdvice } from './refused.ts';
+import { revealThread } from './reveal.ts';
 import { docsSelectionSnapshot, sendParts, tabWhere } from './send-parts.ts';
-import { TargetGone, goneTarget } from './target.ts';
+import { goneTarget } from './target.ts';
 import { docPlace } from './doc-space.ts';
 import {
   type Composer,
@@ -48,7 +55,9 @@ import {
   threadById,
   useCommentUi,
 } from './store.ts';
+import { linkNotCopied, writeText } from '../selbar/copy-link.ts';
 import { docLinkBase } from '../selbar/navigate.ts';
+import { type ThreadAct, seenWith } from './thread-acts.ts';
 import { commentLink, isOwn, reactedByMe } from './threads.ts';
 
 const failed = (title: string) => (error: unknown) => {
@@ -77,8 +86,6 @@ function addressees(text: string, name = agentName()): string[] {
   const { peers } = useCommentUi.getState();
   return mentionsIn(text, mentionCandidates(threads, peers, myName(), canAskAgent() ? { name } : null));
 }
-
-type SendParts = ReturnType<typeof sendParts>;
 
 /** What a new thread's send to the agent shows: the words typed, and what the thread is on (its tab, when several). */
 function newThreadParts(typed: string, composer: Composer): SendParts {
@@ -223,6 +230,7 @@ function openComposer(composer: Picked): boolean {
   setComposerAside();
   dropAgentTarget('new');
   setCommentUi(state => ({ composer, composerOpened: state.composerOpened + 1, activePlace: null, editing: null }));
+  holdKeysFor('comment');
   return true;
 }
 
@@ -337,58 +345,14 @@ export async function commentOnSuggestion(target: SuggestionReplyTarget): Promis
   return openComposer({ ...composer, suggestion: target.suggestId, text: takeReplyDraft(tab, target.suggestId) ?? '' });
 }
 
-/** Where a refused reply's words are, for the composer Reply on a suggestion opened. */
-function suggestionReplyPlace(composer: Composer & { suggestion: string }): SuggestionReplyPlace {
-  if (useCommentUi.getState().composer?.suggestion === composer.suggestion) return 'box';
+/** Where a refused reply's words are, for the composer Reply on a suggestion opened; `null`: the suggestion is gone. */
+function suggestionReplyPlace(composer: Composer & { suggestion: string }): SuggestionReplyPlace | null {
   const tab = composer.anchor.tab;
   const view = currentView();
   // On another tab now: the suggestion is taken to be there still (its card can be opened again).
   const there = !tab || !view || useEditor.getState().tab !== tab || suggestionRanges(view.state.doc, composer.suggestion).length > 0;
-  return there ? 'card' : 'gone';
-}
-
-/**
- * Hands a thread to the agent when its newest message is addressed to it, or (judge.ts) when it is a reply going on
- * a talk with the agent, unasked. `edited`: the message was changed, not written. `quiet`: the person unchecked
- * "Send to agent", so only an @mention hands it over. `target`: whom the artifact was just handed to for it.
- */
-async function handOver(thread: CommentThread, to: readonly string[], edited = false, quiet = false, parts?: SendParts, target: AppliedTarget | null = null): Promise<void> {
-  if (!canAskAgent()) return;
-  const { choice } = judgeComment({ thread, to, edited });
-  // "Send to agent" unchecked on a reply: it stays with people, unless it @mentions the agent.
-  if (quiet && choice !== 'asked') return;
-  if (choice === 'asked') await docComments.sendToAgent(thread.id, parts, target);
-  // A reply going on a talk with the agent reaches it unasked: no "Sent" notice, and a host that refuses it is no error.
-  else if (choice === 'wake') await capability()?.sendToAgent(thread.id, { unasked: true }).then(putThread, () => undefined);
-}
-
-// ---- comments kept while the server can't be reached -------------------------------------------------------------
-
-const outbox = new CommentOutbox({ store: indexedDbOutboxStore() });
-
-/** Whose kept comments are whose: the doc and the viewer. */
-function outboxScope(): string | null {
-  const doc = getDocs().project?.id;
-  const viewer = maybeSession()?.viewer.id;
-  return doc && viewer ? `${doc}|${viewer}` : null;
-}
-
-/** Posts a kept comment, as if it had just been written. */
-async function sendKept(entry: OutboxEntry): Promise<void> {
-  const comments = capability();
-  if (!comments) throw new TypeError('comments are not connected yet');
-  if (entry.kind === 'create') {
-    const gone = await goneOnPosting(parseAnchor(entry.input.anchor));
-    if (gone) throw new TargetGone(gone);
-    const thread = await comments.create(entry.input);
-    putThread(thread);
-    await handOver(thread, entry.input.to ?? [], false, false, entry.parts).catch(() => undefined);
-    return;
-  }
-  let thread = await comments.reply(entry.threadId, entry.text, replyOptions(entry.to ?? [], entry.assignee ?? null));
-  if (thread.status === 'resolved') thread = await comments.setResolved(entry.threadId, false);
-  putThread(thread);
-  await handOver(thread, entry.to ?? [], false, entry.quiet === true, entry.parts).catch(() => undefined);
+  if (!there) return null;
+  return useCommentUi.getState().composer?.suggestion === composer.suggestion ? 'box' : 'card';
 }
 
 /**
@@ -399,49 +363,36 @@ async function sendKept(entry: OutboxEntry): Promise<void> {
 async function goneOnPosting(anchor: DocAnchor): Promise<string | null> {
   const client = maybeDocClient();
   if (!client) return null;
-  await client.settledWithin();
+  if (!isCutOff()) await client.settledWithin();
   const open = anchor.tab ? client.openTabOf(anchor.tab) : null;
-  return open ? goneTarget(anchor, open.binding.doc, open.binding.shadow) : null;
+  if (!open) return null;
+  // A reply on a suggestion goes with the suggestion, also when the words it was on stay.
+  const suggestion = anchor.talk?.suggestion;
+  if (suggestion && !proposalParts(open.binding.shadow.blocks, suggestion).length) return replyTooLate(outcomeOfSuggestion(suggestion));
+  return goneTarget(anchor, open.binding.doc, open.binding.shadow);
 }
 
-const outboxHandlers = {
-  scope: outboxScope,
-  send: sendKept,
-  refused: (entry: OutboxEntry, error: unknown) => {
-    const made = entry.kind === 'create';
-    const title = made ? uiText('A comment that waited to be sent could not be saved') : uiText('A reply that waited to be sent could not be saved');
-    showRefused(title, outboxText(entry), made ? 'comment' : 'reply', error);
-  },
-};
-
-let outboxStarted = false;
-
-/** Starts sending kept comments once the page knows its doc and viewer and has its comments. */
-function startOutbox(): boolean {
-  if (outboxStarted) return true;
-  if (!capability() || !outboxScope()) return false;
-  outboxStarted = true;
-  void outbox.start(outboxHandlers);
-  return true;
+/** What tells the message about to be written from the person's others that say the same. */
+function sameWords(body: string): { known?: string[] } {
+  const known = alreadySaying(docComments.store.getState().threads, body, myName());
+  return known.length ? { known } : {};
 }
 
-/** A comment the connection failed is kept and sent later; answers whether it was. */
-async function keepForLater(error: unknown, item: OutboxItem): Promise<boolean> {
-  if (!isNetworkError(error) || !startOutbox()) return false;
-  const kept = await outbox.keep(item).catch(() => null);
-  if (!kept) return false;
+/**
+ * Keeps a comment or a reply to send later; answers whether it is kept. `error`: what sending it now failed with, when
+ * the page had not known yet that the server can't be reached.
+ */
+async function keepForLater(item: Exclude<OutboxItem, { kind: 'act' }>, error?: unknown): Promise<boolean> {
+  if ((error !== undefined && !isNetworkError(error)) || !(await keepWords(item, error !== undefined))) return false;
+  if (error === undefined) {
+    announce(WILL_POST);
+    return true;
+  }
   toast.add({
     title: uiText('Couldn’t reach the server'),
     description: item.kind === 'create' ? uiText('Your comment is kept and will be sent when the connection is back.') : uiText('Your reply is kept and will be sent when the connection is back.'),
   });
   return true;
-}
-
-// What an earlier page kept goes out once this page has its doc.
-if (typeof window !== 'undefined' && !startOutbox()) {
-  const stop = useDocs.subscribe(() => {
-    if (startOutbox()) stop();
-  });
 }
 
 /** Marks posted with a new thread: the annotation (with its picture) and the marks in words for the agent. */
@@ -465,18 +416,21 @@ export async function createThread(text: string, composer: Composer | null = use
   const name = agentName(draft);
   const body = send && canAskAgent() ? toAgent(typed, name).trim() : typed;
   if (refusedAsTooLong(body)) return false;
+  // Started as a reply on a suggestion's card: the thread keeps which one, to say later how it went.
+  const anchor = composer.suggestion ? { ...composer.anchor, talk: { suggestion: composer.suggestion } } : composer.anchor;
   // The words stay in the box: the person can copy them, and comment on other text.
-  const gone = await goneOnPosting(composer.anchor);
+  const gone = await goneOnPosting(anchor);
   if (gone) {
     toast.add({ title: uiText('Couldn’t post comment'), description: gone });
     return false;
   }
-  const target = send && canAskAgent() && draft && agentTargetOf(draft) ? await applyAgentTarget(draft) : null;
+  const chosen = send && canAskAgent() && draft ? agentTargetOf(draft) : null;
+  // The server can't be reached: whom it goes to is kept with it.
+  const apart = isCutOff();
+  const target = chosen && draft && !apart ? await applyAgentTarget(draft) : null;
   if (target === false) return false;
   const to = addressees(body, name);
   const parts = newThreadParts(typed, composer);
-  // Started as a reply on a suggestion's card: the thread keeps which one, to say later how it went.
-  const anchor = composer.suggestion ? { ...composer.anchor, talk: { suggestion: composer.suggestion } } : composer.anchor;
   const detail = [composer.detail, marked ? marks?.detail : undefined].filter((part): part is string => !!part).join('\n');
   const place = docPlace(composer.anchor, composer.quote);
   const input = {
@@ -488,25 +442,34 @@ export async function createThread(text: string, composer: Composer | null = use
     ...(to.length ? { to } : {}),
     ...(assign ? { assignee: assign } : {}),
     ...(marked ? { annotation: marks!.annotation } : {}),
+    key: newId(),
   };
-  try {
-    const thread = await comments.create(input);
-    putThread(thread);
+  const same = sameWords(body);
+  const open = composer.anchor.tab ? maybeDocClient()?.openTabOf(composer.anchor.tab) : null;
+  const quoted = composer.anchor.kind === 'words' && open ? quotedWords(open.binding.shadow, composer.anchor.range) : null;
+  const kept = async (error?: unknown): Promise<boolean> => {
+    if (!(await keepForLater({ kind: 'create', input, parts, ...same, ...(quoted ? { quoted } : {}), ...(chosen ? { target: chosen } : {}) }, error))) return false;
+    if (draft) dropAgentTarget(draft);
     if (useCommentUi.getState().composer === composer) setCommentUi({ composer: null });
-    setActive(thread.id);
-    await handOver(thread, to, false, false, parts, target);
-    if (assign) announce(assignedLabel(assign, myName()));
     return true;
+  };
+  if (apart && (await kept())) return true;
+  let thread: CommentThread;
+  try {
+    thread = await comments.create(input);
   } catch (error) {
-    if (await keepForLater(error, { kind: 'create', input, parts })) {
-      if (useCommentUi.getState().composer === composer) setCommentUi({ composer: null });
-      return true;
-    }
+    if (await kept(error)) return true;
     if (isNetworkError(error)) failed(uiText('The comment could not be saved'))(error);
     else if (composer.suggestion && refusalReason(error) === 'other') refusedSuggestionReply({ ...composer, suggestion: composer.suggestion }, text.trim(), error);
     else showRefused(uiText('The comment could not be saved'), text.trim(), 'comment', error);
     return false;
   }
+  putThread(thread);
+  if (useCommentUi.getState().composer === composer) setCommentUi({ composer: null });
+  setActive(thread.id);
+  await handOver(thread, to, false, false, parts, target);
+  if (assign) announce(assignedLabel(assign, myName()));
+  return true;
 }
 
 /** A reply on a suggestion the server refused: its words go back where it can find them, and the note says where. */
@@ -516,7 +479,7 @@ function refusedSuggestionReply(composer: Composer & { suggestion: string }, tex
   // Its box opened again meanwhile, still empty: the words go back in.
   if (place === 'box' && open && !open.text.trim()) setCommentUi({ composer: { ...open, text } });
   if (place === 'card' && composer.anchor.tab) keepReplyDraft(composer.anchor.tab, composer.suggestion, text);
-  showRefused(uiText('The reply could not be saved'), text, 'reply', error, suggestionReplyAdvice(place));
+  showRefused(uiText('The reply could not be saved'), text, 'reply', error, place ? suggestionReplyAdvice(place) : replyTooLate(outcomeOfSuggestion(composer.suggestion)));
 }
 
 /** Asks the agent about the selection (a picture, words): a thread on it, sent to the agent. False when it could not go. */
@@ -552,40 +515,43 @@ export async function reply(threadId: string, text: string, send?: boolean, assi
   const name = agentName(send === true ? draft : undefined);
   const body = send === true && canAskAgent() ? toAgent(typed, name) : typed;
   if (refusedAsTooLong(body)) return false;
-  const target = send === true && canAskAgent() && agentTargetOf(draft) ? await applyAgentTarget(draft) : null;
+  const chosen = send === true && canAskAgent() ? agentTargetOf(draft) : null;
+  const apart = isCutOff();
+  const target = chosen && !apart ? await applyAgentTarget(draft) : null;
   if (target === false) return false;
   const quiet = send === false;
   const to = addressees(body, name);
   const parts = sendParts(typed);
-  try {
-    let thread = await comments.reply(threadId, body, replyOptions(to, assign));
-    if (thread.status === 'resolved') thread = await comments.setResolved(threadId, false);
-    putThread(thread);
+  const key = newId();
+  const same = sameWords(body);
+  const sent = () =>
     docComments.store.setState(state => {
       const { [threadId]: _sent, ...replies } = state.replies;
       return { replies };
     });
-    await handOver(thread, to, false, quiet, parts, target);
-    if (assign) announce(assignedLabel(assign, myName()));
+  const kept = async (error?: unknown): Promise<boolean> => {
+    const item = { kind: 'reply' as const, threadId, text: body, key, parts, ...same, ...(to.length ? { to } : {}), ...(assign ? { assignee: assign } : {}), ...(quiet ? { quiet } : {}), ...(chosen ? { target: chosen } : {}) };
+    if (!(await keepForLater(item, error))) return false;
+    dropAgentTarget(draft);
+    sent();
     return true;
+  };
+  if (apart && (await kept())) return true;
+  let posted: CommentThread;
+  try {
+    posted = await comments.reply(threadId, body, replyOptions(to, assign, key));
   } catch (error) {
-    if (await keepForLater(error, { kind: 'reply', threadId, text: body, parts, ...(to.length ? { to } : {}), ...(assign ? { assignee: assign } : {}), ...(quiet ? { quiet } : {}) })) {
-      docComments.store.setState(state => {
-        const { [threadId]: _kept, ...replies } = state.replies;
-        return { replies };
-      });
-      return true;
-    }
+    if (await kept(error)) return true;
     if (isNetworkError(error)) failed(uiText('The reply could not be saved'))(error);
     else showRefused(uiText('The reply could not be saved'), text.trim(), 'reply', error);
     return false;
   }
-}
-
-/** What a reply carries besides its text: who it asks, and whom it assigns the thread to. */
-function replyOptions(to: readonly string[], assignee: string | null): CommentReplyOptions | undefined {
-  if (!to.length && !assignee) return undefined;
-  return { ...(to.length ? { to: [...to] } : {}), ...(assignee ? { assignee } : {}) };
+  putThread(posted);
+  sent();
+  const thread = await openForReply(comments, posted, { to, quiet, parts, ...(chosen ? { target: chosen } : {}) });
+  if (thread) await handOver(thread, to, false, quiet, parts, target);
+  if (assign) announce(assignedLabel(assign, myName()));
+  return true;
 }
 
 /**
@@ -596,6 +562,10 @@ export async function assignThread(thread: CommentThread, name: string | null): 
   const comments = capability();
   const current = assigneeOf(thread);
   if (!comments || name === current) return false;
+  if (isCutOff()) {
+    toast.add({ title: NEEDS_CONNECTION, type: 'info' });
+    return false;
+  }
   try {
     putThread(await comments.reply(thread.id, assignText(name, current), name === null ? { assignee: null } : { to: [name], assignee: name }));
     announce(name === null ? uiText('Comment unassigned') : assignedLabel(name, myName()));
@@ -606,56 +576,82 @@ export async function assignThread(thread: CommentThread, name: string | null): 
   }
 }
 
-export async function editMessage(threadId: string, messageId: string, text: string): Promise<boolean> {
+/** Does something to a thread, or keeps it for when the server can be reached again; answers whether either went. */
+async function actOn(threadId: string, act: ThreadAct, title: string, run: (comments: NonNullable<ReturnType<typeof capability>>) => Promise<void>, text = ''): Promise<boolean> {
   const comments = capability();
-  const body = bodyOf(text);
-  if (!comments || !body || refusedAsTooLong(body)) return false;
-  const to = addressees(body);
+  const thread = threadById(threadId);
+  if (!comments || !thread) return false;
+  if (isCutOff() && (await keepAct(thread, act, text))) return true;
   try {
-    const thread = await comments.edit(threadId, messageId, body, to.length ? { to } : undefined);
-    putThread(thread);
-    setCommentUi({ editing: null });
-    if (thread.messages.at(-1)?.id === messageId) await handOver(thread, to, true);
+    await run(comments);
     return true;
   } catch (error) {
-    failed(uiText('The comment could not be changed'))(error);
+    if (isNetworkError(error) && (await keepAct(thread, act, text))) return true;
+    failed(title)(error);
     return false;
   }
 }
 
+export async function editMessage(threadId: string, messageId: string, text: string): Promise<boolean> {
+  const body = bodyOf(text);
+  if (!body || refusedAsTooLong(body)) return false;
+  const to = addressees(body);
+  const was = threadById(threadId)?.messages.find(message => message.id === messageId)?.text ?? '';
+  let sent: CommentThread | null = null;
+  const went = await actOn(
+    threadId,
+    { does: 'edit', message: messageId, was, ...(to.length ? { to } : {}) },
+    uiText('The comment could not be changed'),
+    async comments => putThread((sent = await comments.edit(threadId, messageId, body, to.length ? { to } : undefined))),
+    body,
+  );
+  if (!went) return false;
+  setCommentUi({ editing: null });
+  if (sent && isNewest(sent, messageId)) await handOver(sent, to, true);
+  return true;
+}
+
+const isNewest = (thread: CommentThread, message: string): boolean => thread.messages.at(-1)?.id === message;
+
 /** Adds the viewer's reaction to a message, or takes it back. */
 export async function toggleReaction(threadId: string, messageId: string, emoji: string): Promise<void> {
-  const comments = capability();
   const message = threadById(threadId)?.messages.find(item => item.id === messageId);
-  if (!comments || !message || !canComment()) return;
+  if (!message || !canComment()) return;
   const mine = message.reactions?.some(reaction => reaction.emoji === emoji && reactedByMe(reaction, myName())) ?? false;
-  try {
-    putThread(await comments.react(threadId, messageId, emoji, !mine));
-  } catch (error) {
-    failed(uiText('The reaction could not be saved'))(error);
-  }
+  await actOn(threadId, { does: 'react', message: messageId, emoji, on: !mine }, uiText('The reaction could not be saved'), async comments => putThread(await comments.react(threadId, messageId, emoji, !mine)));
 }
 
 /** Deletes a whole thread (`messageId` left out) or one of its messages. */
 export async function remove(threadId: string, messageId?: string): Promise<void> {
-  const comments = capability();
   const thread = threadById(threadId);
-  if (!comments || !thread || !docComments.canRemove(thread)) return;
-  try {
+  if (!thread || !docComments.canRemove(thread)) return;
+  await actOn(threadId, { does: 'delete', ...(messageId ? { message: messageId } : {}), seen: seenWith(thread, messageId) }, uiText('The comment could not be deleted'), async comments => {
     await comments.remove(threadId, messageId);
     if (!messageId) {
       docComments.store.setState(state => ({ threads: state.threads.filter(thread => thread.id !== threadId), active: state.active === threadId ? null : state.active }));
-    } else {
-      const thread = threadById(threadId);
-      if (thread) putThread({ ...thread, messages: thread.messages.filter(message => message.id !== messageId) });
+      return;
     }
-  } catch (error) {
-    failed(uiText('The comment could not be deleted'))(error);
-  }
+    const thread = threadById(threadId);
+    if (thread) putThread({ ...thread, messages: thread.messages.filter(message => message.id !== messageId) });
+  });
 }
 
-export function resolve(threadId: string, resolved: boolean): Promise<void> {
-  return docComments.resolve(threadId, resolved);
+export async function resolve(threadId: string, resolved: boolean): Promise<void> {
+  const thread = threadById(threadId);
+  if (!thread || !docComments.canResolve(thread) || (thread.status === 'resolved') === resolved) return;
+  const act: ThreadAct = { does: 'resolve', resolved, seen: thread.messages.map(message => message.id) };
+  const title = resolved ? uiText('Couldn’t resolve the comment thread. Try again.') : uiText('Couldn’t reopen the comment thread. Try again.');
+  const show = (status: CommentThread['status']) => {
+    const now = threadById(threadId);
+    if (now) putThread({ ...now, status });
+  };
+  const { active, showResolved } = docComments.store.getState();
+  const closes = resolved && active === threadId && !showResolved;
+  show(resolved ? 'resolved' : 'open');
+  if (closes) setActive(null);
+  if (await actOn(threadId, act, title, async comments => putThread(await comments.setResolved(threadId, resolved)))) return;
+  show(thread.status);
+  if (closes && docComments.store.getState().active === null && !useCommentUi.getState().composer) setActive(threadId);
 }
 
 /**
@@ -679,10 +675,10 @@ export async function pressReactionThread(thread: CommentThread): Promise<void> 
 export async function copyLink(thread: CommentThread): Promise<void> {
   const tab = docComments.anchorOf(thread).tab;
   try {
-    await navigator.clipboard.writeText(commentLink(docLinkBase().href, thread.id, tab));
+    await writeText(commentLink(docLinkBase().href, thread.id, tab));
     toast.add({ title: uiText('Link copied'), type: 'success' });
-  } catch {
-    toast.add({ title: uiText('Couldn’t copy the link') });
+  } catch (error) {
+    toast.add({ title: linkNotCopied(error), type: 'error' });
   }
 }
 
@@ -725,57 +721,10 @@ export function sayCommentKeptOff(id: string, cut: boolean): void {
   });
 }
 
-function scrollElement(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-doc-scroll]');
-}
-
-/** Scrolls the open tab to a thread's words (a third of the way down the page). */
-export function scrollToThread(id: string): boolean {
-  const view = currentView();
-  const scroller = scrollElement();
-  if (!view || !scroller) return false;
-  const range = rangesOf(view.state, id)[0];
-  if (!range) return false;
-  let top: number;
-  try {
-    top = drawnThreadBox(view, id, range.from)?.top ?? view.coordsAtPos(Math.min(range.from + (range.kind === 'words' ? 0 : 1), view.state.doc.content.size)).top;
-  } catch {
-    return false;
-  }
-  const box = scroller.getBoundingClientRect();
-  const target = top - box.top + scroller.scrollTop - scroller.clientHeight / 3;
-  scroller.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
-  return true;
-}
-
-/** Waits until the shown editor is `tab`'s and its marks are found (or a few seconds pass). */
-function editorReady(tab: string): Promise<boolean> {
-  const ready = () => useEditor.getState().tab === tab && !!useEditor.getState().view && useCommentUi.getState().placed.tab === tab;
-  if (ready()) return Promise.resolve(true);
-  return new Promise(resolveReady => {
-    const stops: Array<() => void> = [];
-    const done = (value: boolean) => {
-      for (const stop of stops) stop();
-      resolveReady(value);
-    };
-    const check = () => ready() && done(true);
-    stops.push(useEditor.subscribe(check), useCommentUi.subscribe(check));
-    const timer = setTimeout(() => done(false), 5000);
-    stops.push(() => clearTimeout(timer));
-  });
-}
-
-/** Opens a thread where it is: its tab shown, its words scrolled to, its card open. */
-export async function revealThread(thread: CommentThread): Promise<void> {
-  const tab = docComments.anchorOf(thread).tab;
-  if (getDocs().comments === 'hidden') setDocs({ comments: 'margin' });
-  if (tab && getDocs().project?.files.some(file => file.id === tab)) {
-    showTab(tab);
-    await editorReady(tab);
-  }
-  setActive(thread.id);
-  // The card opened: the marks are drawn for it before the scroll measures them.
-  requestAnimationFrame(() => requestAnimationFrame(() => scrollToThread(thread.id)));
+/** Closes the composer before it came up: a reply it opened with is set aside. */
+export function giveUpComposer(): void {
+  setComposerAside();
+  cancelComposer();
 }
 
 /** Drops the composer's thread. */

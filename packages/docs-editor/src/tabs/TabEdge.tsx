@@ -20,6 +20,8 @@ export function TabEdge({ rows, held, open, setOpen, children }: Props): ReactNo
   const returning = useRef<Animation | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const pointer = useRef<number | null>(null);
+  /** Where on the screen the mouse was when the marks came under it: null once it has moved there, undefined while it is elsewhere. */
+  const arrived = useRef<{ x: number; y: number } | null | undefined>(undefined);
   const [height, setHeight] = useState(0);
   const layout = edgeLayout(rows, height, writable);
   const cancel = () => {
@@ -35,8 +37,16 @@ export function TabEdge({ rows, held, open, setOpen, children }: Props): ReactNo
     const full = { transform: 'none', opacity: 1 };
     return node.animate(closing ? [full, rest] : [rest, full], { duration: 200, easing: 'cubic-bezier(.32,.72,0,1)' });
   };
+  // The page may bring the marks under a mouse that lies still: they open only for one that moves. React tells of no
+  // enter when what the mouse was over went away, so its first move there counts as one.
   const show = (event: PointerEvent) => {
-    if (event.pointerType !== 'mouse' || event.buttons) return;
+    if (event.pointerType !== 'mouse') return;
+    if (event.type === 'pointerenter' || arrived.current === undefined) arrived.current = { x: event.screenX, y: event.screenY };
+    const from = arrived.current;
+    if (!from) return;
+    if (!event.movementX && !event.movementY && event.screenX === from.x && event.screenY === from.y) return;
+    if (event.buttons) return;
+    arrived.current = null;
     cancel();
     if (open) return;
     const box = event.currentTarget.getBoundingClientRect();
@@ -44,6 +54,7 @@ export function TabEdge({ rows, held, open, setOpen, children }: Props): ReactNo
     timer.current = window.setTimeout(() => setOpen(true), 60);
   };
   const leave = (event: PointerEvent) => {
+    arrived.current = undefined;
     cancel();
     if (event.pointerType !== 'mouse' || held || !open) return;
     timer.current = window.setTimeout(() => {
@@ -67,6 +78,7 @@ export function TabEdge({ rows, held, open, setOpen, children }: Props): ReactNo
   }, []);
   useLayoutEffect(() => {
     if (suppressed) {
+      arrived.current = undefined;
       cancel();
       setOpen(false);
     }
@@ -114,7 +126,7 @@ export function TabEdge({ rows, held, open, setOpen, children }: Props): ReactNo
       {!suppressed && !open && (
         <button type="button" tabIndex={-1} aria-hidden="true" data-testid="edge-lines-door"
           className="pointer-events-auto absolute left-1.5 w-[26px] cursor-default" style={{ height: layout.height }}
-          onPointerEnter={show} onMouseDown={event => event.preventDefault()}
+          onPointerEnter={show} onPointerMove={show} onMouseDown={event => event.preventDefault()}
           onClick={() => { cancel(); pointer.current = null; setOpen(true); }}>
           {layout.marks.map(({ width, y, opacity, current, changed }, i) => opacity > 0 && (
             <span key={i} data-edge-line={current ? 'current' : ''} className="absolute left-2 h-0.5 rounded-full"

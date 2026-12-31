@@ -20,15 +20,18 @@ import { useEditor } from '../editor/format.ts';
 import { uiSense } from '../i18n/sense.ts';
 import { type ColumnCard, newestFocus, setColumnMode, useMarginColumn } from '../margin/column.ts';
 import { marginFloor } from '../margin/floor.ts';
+import { useLift } from '../margin/use-lift.ts';
 import { type MarkerRow, markerRows, stackCards } from '../margin/stack.ts';
 import { CommentList } from './CommentList.tsx';
 import { cancelComposer } from './actions.ts';
 import { AsideCard } from './AsideCard.tsx';
+import { KeptCard } from './KeptCard.tsx';
 import { NewThreadCard } from './NewThreadCard.tsx';
+import { type KeptComment, keptComments } from './outbox.ts';
 import { useOverOpenMarks } from './marks.ts';
 import { useAnyUnread } from './reads.ts';
 import { type MarkedRange, liveRanges, rangesOf } from './plugin.ts';
-import { ASIDE, type AsideDraft, type Hold, NEW_THREAD, docComments, reopenAside, setActive, useCommentUi, useThreads } from './store.ts';
+import { ASIDE, type AsideDraft, type Hold, KEPT, NEW_THREAD, docComments, reopenAside, setActive, useCommentUi, useThreads } from './store.ts';
 import { ReactionChip, ThreadCard } from './ThreadCard.tsx';
 import { isReactionThread } from './threads.ts';
 import { markerSaid } from '../suggest/line-markers.ts';
@@ -101,6 +104,7 @@ interface MarginItem {
   thread: CommentThread | null;
   card?: ColumnCard;
   aside?: AsideDraft;
+  kept?: KeptComment;
 }
 
 function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
@@ -108,6 +112,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
   const active = useThreads(state => state.active);
   const composer = useCommentUi(state => state.composer);
   const asides = useCommentUi(state => state.asides);
+  const kept = useCommentUi(state => state.kept);
   const activePlace = useCommentUi(state => state.activePlace);
   const holds = useCommentUi(state => (state.placed.tab === tab ? state.placed.holds : null));
   const editor = useEditor(useShallow(state => ({ view: state.view, state: state.state, tab: state.tab })));
@@ -130,9 +135,10 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     }
     if (composer && composer.anchor.tab === tab) out.push({ id: NEW_THREAD, thread: null });
     for (const aside of asides) if (aside.composer.anchor.tab === tab) out.push({ id: `${ASIDE}${aside.key}`, thread: null, aside });
+    for (const { id, entry, anchor } of keptComments(kept)) if (anchor.tab === tab) out.push({ id: `${KEPT}${id}`, thread: null, kept: entry });
     for (const feed of Object.values(feeds)) for (const card of feed.cards) out.push({ id: card.id, thread: null, card });
     return out;
-  }, [ready, threads, holds, active, composer, asides, tab, feeds]);
+  }, [ready, threads, holds, active, composer, asides, kept, tab, feeds]);
 
   const layer = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLDivElement>());
@@ -141,6 +147,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
   const [markers, setMarkers] = useState<readonly MarkerRow[]>([]);
   const [tick, setTick] = useState(0);
   const placed = useRef<ReadonlySet<string>>(new Set());
+  const lines = useRef<ReadonlyMap<string, number>>(new Map());
   const bump = useCallback(() => setTick(value => value + 1), []);
 
   // The cards' heights, as they render and change.
@@ -218,6 +225,12 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     id => present.has(id),
   );
 
+  const { lifted, onClickCapture } = useLift(ready ? present : null, focus, {
+    cards: () => (room ? [...lines.current].map(([id, line]) => ({ id, line, top: tops.get(id) ?? line, height: heights.current.get(id) ?? 0 })) : []),
+    element: id => cards.current.get(id),
+    sight: page => ({ top: page.scrollTop, height: page.clientHeight }),
+  });
+
   useLayoutEffect(() => {
     const page = scroller();
     const view = editor.view;
@@ -228,13 +241,14 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     const anchored = items.map(item => {
       const range = item.card ? undefined : rangesOf(editor.state, item.id)[0];
       const top = item.card ? item.card.anchor(page) : range ? rangeTop(view, range, page) : null;
-      return { id: item.id, top: top ?? fallback, height: heights.current.get(item.id) ?? 0 };
+      return { id: item.id, top: top ?? fallback, height: heights.current.get(item.id) ?? 0, lift: lifted?.id === item.id ? lifted.by : 0 };
     });
     anchored.sort((a, b) => a.top - b.top);
+    lines.current = new Map(anchored.map(item => [item.id, item.top]));
     let next: Map<string, number>;
     const reactions = new Set(items.flatMap(item => (item.thread && isReactionThread(item.thread) ? [item.id] : [])));
     if (room) {
-      next = stackCards(anchored, focus, marginFloor(page));
+      next = stackCards(anchored, lifted?.id ?? focus, marginFloor(page));
       setMarkers(before => (before.length ? [] : before));
     } else {
       const rows = markerRows(anchored.filter(item => item.id !== NEW_THREAD));
@@ -243,7 +257,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
       setMarkers(before => (JSON.stringify(before) === JSON.stringify(rows) ? before : rows));
     }
     setTops(before => (before.size === next.size && [...next].every(([id, top]) => before.get(id) === top) ? before : next));
-  }, [items, editor.state, editor.view, ready, focus, tick, room]);
+  }, [items, editor.state, editor.view, ready, focus, lifted, tick, room]);
 
   // Cards placed before move to their new places; a card placed for the first time appears where it belongs.
   useEffect(() => {
@@ -286,7 +300,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     if (item?.card) item.card.select(open);
     else if (item?.aside) {
       if (open) reopenAside(item.aside.key);
-    } else if (item?.thread) setActive(open ? id : null);
+    } else if (item?.thread || item?.kept) setActive(open ? id : null);
   };
   // A marker opens the first of its cards, then the next; on its only card, open, it closes it. A reaction is pressed
   // where it shows.
@@ -316,7 +330,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
       data-margin=""
       onWheel={onWheel}
     >
-      <div ref={layer} className="absolute inset-x-0 top-0">
+      <div ref={layer} className="absolute inset-x-0 top-0" onClickCapture={onClickCapture}>
         {room ? null : markers.map(row => <Marker key={row.ids.join(' ')} row={row} items={byId} open={focus} onChoose={choose} />)}
         {shown.map(item => {
           const top = tops.get(item.id);
@@ -336,6 +350,8 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
                 <MarginCard thread={item.thread} hold={holds?.[item.id]} open={open} place={activePlace} />
               ) : item.aside ? (
                 <AsideCard aside={item.aside} />
+              ) : item.kept ? (
+                <KeptCard entry={item.kept} />
               ) : (
                 <NewThreadCard />
               )}
@@ -354,10 +370,10 @@ function Marker({ row, items, open, onChoose }: { row: MarkerRow; items: Readonl
     return thread && isReactionThread(thread) ? [thread] : [];
   });
   const ids = row.ids.filter(id => !reactions.some(thread => thread.id === id));
-  const comments = ids.filter(id => items.get(id)?.thread).length;
+  const comments = ids.filter(id => items.get(id)?.thread || items.get(id)?.kept).length;
   const others = ids.reduce((sum, id) => {
     const item = items.get(id);
-    return item?.thread ? sum : sum + (item?.card?.count ?? 1);
+    return item?.thread || item?.kept ? sum : sum + (item?.card?.count ?? 1);
   }, 0);
   const commentsSaid = comments === 0 ? '' : comments === 1 ? uiText('1 comment') : uiFormat`${comments} comments`;
   const othersSaid = others === 0 ? '' : others === 1 ? uiText('1 suggestion') : uiFormat`${others} suggestions`;

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MAX_VERSIONS } from '@openartifactsai/docs-core';
 import type { DocVersion } from '@openartifactsai/runtime/doc-api';
-import { learnNames } from '../src/app/people.ts';
-import { compareBase, dayKey, dayLabel, foldVersions, restoredLabel, versionBefore, versionsLabel, whenLabel, whoOf } from '../src/history/groups.ts';
+import { askerName, learnNames } from '../src/app/people.ts';
+import { compareBase, dayKey, dayLabel, foldVersions, madeFor, offlineLabel, restoredLabel, versionBefore, versionsLabel, whenLabel, whoOf } from '../src/history/groups.ts';
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute).toISOString();
 
@@ -40,6 +40,13 @@ describe('history rows', () => {
       person(5, 'ana', at(18, 8)),
     ];
     assert.deepEqual(shape(versions), ['current:9', 'single:8', 'restore:7', 'group:6,5']);
+  });
+
+  it('keeps edits made offline, and the version before them, in rows of their own', () => {
+    const offline = { ...person(6, 'ana', at(18, 12)), typedOffline: [1, 2] as [number, number] };
+    const versions = [person(8, 'ana', at(18, 13)), person(7, 'ana', at(18, 12, 30)), offline, person(5, 'ana', at(18, 9)), person(4, 'ana', at(18, 8)), person(3, 'ana', at(18, 7))];
+    assert.deepEqual(shape(versions), ['current:8', 'single:7', 'offline:6', 'offline:5', 'group:4,3']);
+    assert.deepEqual(shape(versions.slice(2)), ['current:6', 'offline:5', 'group:4,3']);
   });
 
   it('breaks a run at the day', () => {
@@ -92,6 +99,28 @@ describe('history words', () => {
     assert.equal(versionsLabel(1), '1 version');
   });
 
+  it('names who the agent made versions for, unless that is the person looking', () => {
+    const me = { id: 'u_ana', name: 'Ana' };
+    const forBen = { ...agent(4, at(18, 2)), user: 'u_ben', name: 'Ben Okri' };
+    assert.equal(madeFor([forBen], me), 'Ben Okri');
+    assert.equal(madeFor([forBen, { ...forBen, rev: 3 }], me), 'Ben Okri');
+    assert.equal(madeFor([forBen, { ...forBen, rev: 3, user: 'u_cleo', name: 'Cleo' }], me), null, 'a row of versions made for several people');
+    assert.equal(madeFor([{ ...forBen, user: 'u_ana', name: 'Ana' }], me), null);
+    assert.equal(madeFor([{ ...person(4, 'u_ben', at(18, 2)), name: 'Ben Okri' }], me), null, 'a person’s own version');
+    assert.equal(madeFor([agent(4, at(18, 2))], me), null);
+    assert.equal(madeFor([forBen], null), null, 'who is looking is not known yet');
+  });
+
+  it('gives no odd name to an owner who never gave one, or to the same person under another id', () => {
+    const me = { id: 'owner', name: 'You' };
+    assert.equal(askerName('owner', 'You', me), null);
+    assert.equal(askerName('owner', 'You', { id: 'g_1', name: 'Guest' }), null);
+    assert.equal(askerName('owner', undefined, { id: 'g_1', name: 'Guest' }), null);
+    assert.equal(askerName('u_7', 'Ana', { id: 'owner', name: 'Ana' }), null);
+    assert.equal(askerName('u_7', ' Ben \n Okri ', me), 'Ben Okri');
+    assert.equal(askerName('u_7', 'x'.repeat(200), me)?.length, 80);
+  });
+
   it('labels days relative to today', () => {
     const now = new Date(2026, 10, 18, 15);
     assert.equal(dayLabel(at(18, 9), now), 'Today');
@@ -115,5 +144,12 @@ describe('history words', () => {
     assert.match(restoredLabel(versions[0]!, versions, now)!, /^Restored from Today at /);
     assert.equal(restoredLabel({ ...versions[0]!, restoredFrom: 99 }, versions, now), 'Restored from rev 99');
     assert.equal(restoredLabel(versions[1]!, versions, now), null);
+  });
+
+  it('say when edits were made offline, and which version came before them', () => {
+    const typedOffline: [number, number] = [Date.parse(at(18, 9, 5)), Date.parse(at(18, 9, 40))];
+    const versions: DocVersion[] = [person(4, 'ana', at(18, 13)), { ...person(3, 'ana', at(18, 12)), typedOffline }, agent(2, at(18, 8))];
+    const said = versions.map(version => offlineLabel(version, versions, 'en-US')?.replace(/[\u2009\u202f]/g, ' '));
+    assert.deepEqual(said, [undefined, 'Edited offline Nov 18, 9:05 – 9:40 AM', 'Before offline edits']);
   });
 });

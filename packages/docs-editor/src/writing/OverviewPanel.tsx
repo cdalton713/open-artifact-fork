@@ -7,10 +7,11 @@ import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { CheckCircle2, LoaderCircle, MessageSquare, Sparkles, Users } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { maybeSession } from '../app/session.ts';
-import { revealThread } from '../comments/actions.ts';
+import { revealThread } from '../comments/reveal.ts';
 import { docComments, myName, useThreads } from '../comments/store.ts';
 import { loadHistory } from '../history/data.ts';
 import { useVersionHistory } from '../history/store.ts';
+import { useHeldReason } from '../offline/held.ts';
 import {
   readOverviewPrefs,
   summarizeOverview,
@@ -32,6 +33,7 @@ export function OverviewPanel({ tab }: { tab: string }): ReactNode {
   const since = lastVisit(tab);
   const pending = useRef<AbortController | null>(null);
   const canSample = !!maybeSession()?.sample;
+  const held = useHeldReason();
 
   useEffect(() => {
     void loadHistory(tab);
@@ -52,7 +54,7 @@ export function OverviewPanel({ tab }: { tab: string }): ReactNode {
 
   const runRecap = async () => {
     const sample = maybeSession()?.sample;
-    if (!sample || !since || pending.current) return;
+    if (!sample || !since || pending.current || held) return;
     setRecapBusy(true);
     setRecapError('');
     const ctrl = new AbortController();
@@ -125,7 +127,7 @@ export function OverviewPanel({ tab }: { tab: string }): ReactNode {
               <Sparkles className="size-3.5 text-chrome-accent" />
               {uiText('Recap changes')}
             </h3>
-            <Button size="sm" disabled={recapBusy} onClick={() => void runRecap()}>
+            <Button size="sm" disabled={recapBusy || !!held} onClick={() => void runRecap()}>
               {recapBusy ? (
                 <>
                   <LoaderCircle className="mr-1 size-3.5 animate-spin" />
@@ -138,7 +140,7 @@ export function OverviewPanel({ tab }: { tab: string }): ReactNode {
               )}
             </Button>
           </div>
-          {recapError ? <p className="text-xs text-danger" role="alert">{recapError}</p> : null}
+          {held ? <p className="text-xs text-chrome-muted" role="status">{held}</p> : recapError ? <p className="text-xs text-danger" role="alert">{recapError}</p> : null}
           {recap && recap.length > 0 ? (
             <ul className="list-disc space-y-1 pl-4 text-xs text-chrome-fg">
               {recap.map((line, i) => (

@@ -44,7 +44,7 @@ function TypeaheadPanel({ view, state, trigger }: { view: EditorView; state: Edi
       ref={ref}
       role="listbox"
       aria-label={LABELS[trigger.kind]}
-      className={cn(PLACED, 'max-h-80 overflow-y-auto rounded-[12px] bg-chrome p-1.5 text-[14px] leading-5 text-chrome-fg shadow-chrome-popup', trigger.kind === 'emoji' ? 'w-56' : 'w-64')}
+      className={cn(PLACED, 'overflow-y-auto rounded-[12px] bg-chrome p-1.5 text-[14px] leading-5 text-chrome-fg shadow-chrome-popup forced-colors:border', trigger.kind === 'emoji' ? 'max-h-96 w-72' : 'max-h-80 w-64')}
       onMouseDown={event => event.preventDefault()}
     >
       {options.length ? (
@@ -75,7 +75,7 @@ function OptionRow({ option, active, onHover, onPick }: { option: MenuOption; ac
       onMouseMove={onHover}
       onClick={onPick}
     >
-      <span className="flex size-5 shrink-0 items-center justify-center text-chrome-muted" aria-hidden="true">
+      <span className="flex h-5 min-w-5 shrink-0 items-center justify-center text-chrome-muted" aria-hidden="true">
         {option.glyph ? <span className="text-[16px] leading-none">{option.glyph}</span> : option.icon ? <ItemIcon icon={option.icon} /> : null}
       </span>
       <span className={cn('min-w-0 flex-1 truncate', option.glyph && 'text-chrome-muted')}>{option.label}</span>

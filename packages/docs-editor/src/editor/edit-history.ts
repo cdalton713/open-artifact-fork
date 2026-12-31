@@ -1,6 +1,6 @@
 /** Keep the local undo stack from deleting a collaborator's replacement. */
 import { history, isHistoryTransaction, redo as redoStep, undo as undoStep } from 'prosemirror-history';
-import type { Node } from 'prosemirror-model';
+import type { Fragment, Node } from 'prosemirror-model';
 import { type Command, type EditorState, Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { ReplaceStep, type Step, type StepMap } from 'prosemirror-transform';
 import { uiText } from '@openartifactsai/ui/language';
@@ -43,7 +43,8 @@ interface Stacks {
 }
 
 interface Memory {
-  expected: WeakMap<Step, string>;
+  /** What a step must still find to take out: the words it put in, or null for blocks it moved, whatever they say now. */
+  expected: WeakMap<Step, string | null>;
   say: (text: string) => void;
 }
 
@@ -80,11 +81,22 @@ function removing(doc: Node, step: Step): string | undefined {
   return doc.textBetween(step.from, step.to, '', '\uFFFC');
 }
 
+const blocksIn = (content: Fragment) => (content.firstChild?.isBlock ? content.textBetween(0, content.size, '\n', '\uFFFC') : null);
+
+/** Whether a step takes out whole blocks that another of the same edit puts back: the edit moved them. */
+function takesMoved(doc: Node, step: Step, steps: readonly Step[]): boolean {
+  if (!(step instanceof ReplaceStep) || step.slice.size || step.to > doc.content.size) return false;
+  const { content, openStart, openEnd } = doc.slice(step.from, step.to);
+  const blocks = openStart || openEnd ? null : blocksIn(content);
+  return !!blocks && steps.some(other => other instanceof ReplaceStep && !other.slice.openStart && blocksIn(other.slice.content) === blocks);
+}
+
 function remember(branch: Branch, doc: Node, memory: Memory): void {
   if (!branch.eventCount) return;
-  for (const step of top(branch).steps) {
+  const { steps } = top(branch);
+  for (const step of steps) {
     if (memory.expected.has(step)) break;
-    const words = removing(doc, step);
+    const words = removing(doc, step) ?? (takesMoved(doc, step, steps) ? null : undefined);
     if (words !== undefined) memory.expected.set(step, words);
     const earlier = step.apply(doc).doc;
     if (!earlier) break;
@@ -111,7 +123,9 @@ function replay(redo: boolean): Command {
         const expected = record.expected.get(step);
         if (expected === undefined) return false;
         if (steps.length !== proposed.steps.length) return true;
-        return removing(proposed.docs[index]!, proposed.steps[index]!) !== expected;
+        const now = proposed.steps[index]!;
+        if (expected === null) return now instanceof ReplaceStep && now.from === now.to;
+        return removing(proposed.docs[index]!, now) !== expected;
       });
       if (!unsafe && !proposed.doc.eq(state.doc)) {
         dispatch(proposed);

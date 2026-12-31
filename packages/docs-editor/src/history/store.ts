@@ -50,6 +50,8 @@ export interface HistoryState {
   suggested: Record<string, DocState>;
   /** A version that could not be read, by `<tab>:<rev>`. */
   docErrors: Record<string, string>;
+  /** A version to pick once the tab's versions are read. */
+  asked: { tab: string; rev: number } | null;
   busy: Busy;
   confirmRestore: boolean;
 }
@@ -68,6 +70,7 @@ export const useVersionHistory = create<HistoryState>(() => ({
   docs: {},
   suggested: {},
   docErrors: {},
+  asked: null,
   busy: null,
   confirmRestore: false,
 }));

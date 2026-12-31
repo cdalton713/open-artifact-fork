@@ -96,6 +96,11 @@ const isUntitled = (name: string | undefined) => {
   return trimmed === '' || trimmed === 'Untitled';
 };
 
+/** The tabs with the names in `names` in place of their own. */
+export function withNewNames(files: DocFile[], names: Readonly<Record<string, string>>): DocFile[] {
+  return files.some(file => file.id in names) ? files.map(file => (file.id in names ? { ...file, name: names[file.id]! } : file)) : files;
+}
+
 /** What each tab is called in the list: its name, or "Tab <n>" (its place in the list) while it has none. */
 export function displayNames(nodes: readonly TabNode[]): Map<string, string> {
   const names = new Map<string, string>();

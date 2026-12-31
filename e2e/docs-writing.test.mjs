@@ -238,6 +238,8 @@ it('Docs reviews the tab, shows variants only to the owner and keeps a chosen ed
   })()`);
   assert.deepEqual(size, [0, 0, 0]);
   await page.cdp('Emulation.clearDeviceMetricsOverride');
+  // The page inside is laid out again a moment later: a press at the phone's place would land beside the dialog and close it.
+  assert.ok(await page.waitFor("innerWidth > 390 && document.querySelector('[data-testid=change-visual-dialog]')", 5000));
   await button('Rename to Shipments');
   const preview = `${quick}?.querySelector('img')?.naturalWidth > 0`;
   assert.ok(await page.waitFor(preview, 8000), await read(page, 'document.body.innerText'));
@@ -251,4 +253,30 @@ it('Docs reviews the tab, shows variants only to the owner and keeps a chosen ed
   await click(page, "[...document.querySelectorAll('[data-toast] button')].find(b => b.textContent.trim() === 'Undo')");
   assert.ok(await page.waitFor(`${visual}?.textContent.includes('Delivery')`, 8000), await read(page, 'document.body.innerText'));
   assert.deepEqual(page.problems, []);
+
+  // Without a connection the agent can't be asked: its commands are off and say why, and Space on an empty line says it too.
+  const asked = fake.requests.length;
+  await page.cdpFrames('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await click(page, paragraph);
+  await page.press('End');
+  await page.cdp('Input.insertText', { text: ' More.' });
+  assert.ok(await page.waitFor(`document.querySelector('[data-testid="offline-pill"]')?.dataset.face === 'kept'`, 12000), await read(page, 'document.body.innerText'));
+  await page.press('Enter');
+  await page.press(' ');
+  assert.ok(await page.waitFor("[...document.querySelectorAll('[data-toast]')].some(e => e.textContent.includes('This needs a connection.'))", 5000));
+  assert.equal(await read(page, `!!${panel}`), false);
+  await click(page, `document.querySelector('[data-testid="doc-foot-more"]')`);
+  await click(page, `[...document.querySelectorAll('[role=menuitem][aria-haspopup=menu]')].find(item => item.textContent.trim() === 'Review')`);
+  const state = label =>
+    read(
+      page,
+      `(() => {
+        const item = [...document.querySelectorAll('[role^=menuitem]:not([aria-haspopup=menu])')].find(e => e.textContent.trim() === ${JSON.stringify(label)});
+        return item && { off: item.matches('[data-disabled], [aria-disabled="true"]'), why: document.getElementById(item.getAttribute('aria-describedby'))?.textContent ?? '' };
+      })()`,
+    );
+  assert.ok(await until(() => state('Agent summary')));
+  assert.deepEqual(await state('Agent summary'), { off: true, why: 'This needs a connection.' });
+  assert.deepEqual(await state('Overview'), { off: false, why: '' });
+  assert.equal(fake.requests.length, asked);
 });

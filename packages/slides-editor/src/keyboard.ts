@@ -105,7 +105,7 @@ import { slideMoveKey } from './lib/slide-order-key.ts';
 import { isApplePlatform, isTextField } from '@openartifactsai/editor-kit';
 import { flushSync } from 'react-dom';
 import { acceptsLabel, isLocked, nodeAt, pinnedRectOf } from '@openartifactsai/slides-core';
-import { REVEAL_FOCUS_EVENT, ZOOM_SELECTION_EVENT, ZOOM_STEP_EVENT } from './lib/reveal.ts';
+import { REVEAL_FOCUS_EVENT, revealInList, ZOOM_SELECTION_EVENT, ZOOM_STEP_EVENT } from './lib/reveal.ts';
 import { isComposingKey, shortcutLetter } from '@openartifactsai/ui';
 import { hasModalDialog, hasOpenOverlay } from './lib/open-overlay.ts';
 import { focusStage } from './lib/focus-landing.ts';
@@ -362,7 +362,11 @@ export function installKeyboard(): () => void {
         event.preventDefault();
         if (move === 'earlier' || move === 'later') nudgeSlides(move === 'earlier' ? -1 : 1);
         else moveSlidesToEdge(move);
-        requestAnimationFrame(() => document.querySelector('[data-open-artifacts-thumbs] [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+        requestAnimationFrame(() => {
+          const thumb = document.querySelector('[data-open-artifacts-thumbs] [aria-current]');
+          const list = thumb?.closest('[data-open-artifacts-thumbs]');
+          if (list && thumb) revealInList(list, thumb);
+        });
         return;
       }
       if (!event.shiftKey && (command === 'b' || command === 'i' || command === 'u') && editing && onStage && !slidesRegion && hasSelectedText()) {

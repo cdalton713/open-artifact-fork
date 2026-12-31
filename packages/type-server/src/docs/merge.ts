@@ -58,13 +58,15 @@ class DocJoin extends FilesJoin {
   // ---- the manifest and the tabs ----
 
   private joinDoc(was: Manifest, here: Manifest, there: Manifest): void {
-    const { tabs: _tabs, deleted: _deleted, enums: _enums, visuals: _visuals, head: _head, updated: _updated, ...rest } = was;
+    const { tabs: _tabs, deleted: _deleted, restored: _restored, enums: _enums, visuals: _visuals, head: _head, updated: _updated, ...rest } = was;
     const own = (manifest: Manifest) => {
-      const { tabs: _t, deleted: _d, enums: _e, visuals: _v, head: _h, updated: _u, ...fields } = manifest;
+      const { tabs: _t, deleted: _d, restored: _r, enums: _e, visuals: _v, head: _h, updated: _u, ...fields } = manifest;
       return fields;
     };
     const fields = joinFields(rest, own(here), own(there), (path) => this.decide({ path: `${MANIFEST}#${path}`, kind: 'changed', label: here.name, fields: [path] })) as Omit<Manifest, 'tabs' | 'enums' | 'head' | 'updated'>;
     const { tabs, deleted } = this.joinTabs(was, here, there);
+    // Who brought a tab back is told, not asked about. A record one side took away went with a delete there.
+    const restored = Object.fromEntries(Object.entries({ ...here.restored, ...there.restored }).filter(([id]) => tabs[id] && !(was.restored?.[id] && !(here.restored?.[id] && there.restored?.[id]))));
     const enums = this.joinById('enums', was.enums, here.enums, there.enums, (list) => list.name, (id, list, ours, theirs) => ({
       ...list,
       options: [ours.options, theirs.options].some((options) => sameValue(options, was.enums?.[id]?.options)) ? list.options : this.joinOptions(id, was.enums?.[id]?.options ?? [], ours.options, theirs.options),
@@ -84,6 +86,7 @@ class DocJoin extends FilesJoin {
       enums,
       ...(Object.keys(visuals).length || there.visuals || here.visuals ? { visuals } : {}),
       ...(Object.keys(deleted).length ? { deleted } : {}),
+      ...(Object.keys(restored).length ? { restored } : {}),
     };
     // `head` counts the writes of the whole doc: a doc that is neither side's gets the next one.
     const isDocOf = (files: StoreFiles, manifest: Manifest): boolean => {

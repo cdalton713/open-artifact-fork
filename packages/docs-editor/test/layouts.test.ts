@@ -4,7 +4,7 @@ import { EditorState } from 'prosemirror-state';
 import { calloutKind } from '../src/callout/callout.ts';
 import { schema } from '../src/editor/schema.ts';
 import { LAYOUTS, applyLayout, bodyIsEmpty, layoutById, layoutDate, layoutHintDecorations } from '../src/layouts/layouts.ts';
-import { looksLikeMarkdown, markdownSlice } from '../src/paste/paste.ts';
+import { markdownSlice } from '../src/paste/paste.ts';
 
 const { nodes } = schema;
 const p = (text?: string, heading?: number) => nodes.paragraph!.create(heading ? { heading } : null, text ? schema.text(text) : null);
@@ -76,14 +76,6 @@ describe('callouts', () => {
 });
 
 describe('pasting markdown', () => {
-  it('knows Markdown from plain lines', () => {
-    assert.equal(looksLikeMarkdown('# Title\n\nText'), true);
-    assert.equal(looksLikeMarkdown('- one\n- two'), true);
-    assert.equal(looksLikeMarkdown('see **this**'), true);
-    assert.equal(looksLikeMarkdown('just a sentence'), false);
-    assert.equal(looksLikeMarkdown('- one line'), false);
-  });
-
   it('turns it into blocks', () => {
     const slice = markdownSlice('## Plan\n\n- one\n- two\n\n> ℹ️ Heads up')!;
     const types: string[] = [];

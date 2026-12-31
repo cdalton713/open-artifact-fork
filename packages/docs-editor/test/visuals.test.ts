@@ -7,6 +7,7 @@ import { anchorLocation, parseAnchor, serializeAnchor } from '../src/comments/an
 import { pmDocOf } from '../src/editor/binding.ts';
 import { diffPage } from '../src/sync/diff.ts';
 import type { PageNode } from '../src/sync/page.ts';
+import { drawingFailure } from '../src/visuals/drawing-failure.ts';
 import { proposedVisuals, publication, visibleSource, visualId, visualPart, visualPartName } from '../src/visuals/model.ts';
 import { widgetNoun, widgetPictureName } from '../src/visuals/noun.ts';
 
@@ -73,6 +74,37 @@ describe('drawings in a doc', () => {
     const updated = result.doc.blocks[0]!.children![0]!.children![0]!;
     assert.equal(updated.attrs?.align, undefined);
     assert.equal(updated.children![0]!.attrs?.align, 'right');
+  });
+});
+
+describe('a drawing that cannot be drawn', () => {
+  const chart = JSON.stringify({ definition: { kind: 'chart' }, sources: {} });
+  const answer = { id: 'week', pub: 3, code: chart, visual: null, error: 'Row 1 has no column "refunds".' };
+
+  it('says why, as its author is told, and gives its code', () => {
+    assert.deepEqual(drawingFailure(publication('week', answer), new Error('No published chart.')), {
+      title: 'A chart couldn’t be drawn.',
+      reason: 'Row 1 has no column "refunds".',
+      code: chart,
+    });
+  });
+
+  it('says what went wrong here when only this page could not draw it', () => {
+    const { error: _error, ...drawnElsewhere } = answer;
+    const item = publication('week', { ...drawnElsewhere, visual: { definition: { kind: 'chart' } } });
+    assert.equal(drawingFailure(item, new Error('Bar data must stay finite.')).reason, 'Bar data must stay finite.');
+    assert.equal(drawingFailure(publication('week', drawnElsewhere), new Error('No published chart.')).reason, '');
+  });
+
+  it('is a widget when its code is not a chart’s, or cannot be read', () => {
+    for (const code of ['{"svg":"<svg"}', '{"nodes":', '[]', undefined]) {
+      const failure = drawingFailure(publication('week', { ...answer, code }), new Error());
+      assert.deepEqual([failure.title, failure.code], ['A widget couldn’t be shown.', code ?? null]);
+    }
+  });
+
+  it('gives a reader who gets neither the reason nor the code just the line', () => {
+    assert.deepEqual(drawingFailure(null, new Error('This drawing cannot be shown.')), { title: 'A widget couldn’t be shown.', reason: '', code: null });
   });
 });
 

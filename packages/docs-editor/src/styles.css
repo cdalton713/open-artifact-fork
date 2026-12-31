@@ -1,6 +1,7 @@
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
 @import "./editor/text.css";
+@import "./editor/forced-colors.css";
 @import "./tabs/tabs.css";
 @source "./";
 

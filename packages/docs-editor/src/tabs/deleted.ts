@@ -18,6 +18,9 @@ export interface DeletedTab {
   subtabs: DeletedTab[];
 }
 
+/** The tabs of a list, and those listed under them. */
+export const withSubtabs = (tabs: readonly DeletedTab[]): DeletedTab[] => tabs.flatMap(tab => [tab, ...withSubtabs(tab.subtabs)]);
+
 export const DELETED_TABS_WORDS = {
   title: uiText('Deleted tabs'),
   list: uiText('Deleted tab list'),

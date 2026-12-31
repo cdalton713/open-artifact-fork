@@ -133,6 +133,9 @@ export class CodeBlockView implements NodeView {
     this.commented = hasComments(inner);
     this.dom = part('code-block', true);
     this.contentDOM = document.createElement('code');
+    // Code is no prose: nothing corrects it or starts its lines with a capital.
+    for (const name of ['autocorrect', 'autocapitalize']) this.contentDOM.setAttribute(name, 'off');
+    this.contentDOM.spellcheck = false;
     this.pre.append(this.contentDOM);
     this.source.append(this.sourceHead, this.pre);
     this.dom.append(this.bar, this.pane, this.source, this.errorBar);
@@ -525,7 +528,8 @@ export class CodeBlockView implements NodeView {
   }
 
   ignoreMutation(mutation: ViewMutationRecord): boolean {
-    return !this.contentDOM.contains(mutation.target);
+    // Chrome takes the text's own element out with its last letter: that is the text's change too.
+    return this.dom.contains(this.contentDOM) && !this.contentDOM.contains(mutation.target);
   }
 
   destroy(): void {

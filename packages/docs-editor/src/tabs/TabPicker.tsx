@@ -9,7 +9,7 @@ import { useDisplay, useDocs } from '../app/store.ts';
 import { writeDisplay } from '../page/display.ts';
 import { NewTabButton, TabsError } from './TabExtras.tsx';
 import { CHANGED_DOT, TAB_CHANGED_WORDS, useSomeTabChanged } from './changed.ts';
-import { setTabsUi, useTabsUi } from './state.ts';
+import { setTabsUi, useTabFiles, useTabsUi } from './state.ts';
 import { TabList } from './TabList.tsx';
 import { useTabsFitOnPage, useTabsLayout } from './TabsFrame.tsx';
 import { displayNames, tabTree } from './tree.ts';
@@ -19,7 +19,7 @@ const PANEL_MIN = 224;
 const PANEL_MAX = 480;
 
 export function TabPicker(): ReactNode {
-  const files = useDocs(state => state.project?.files);
+  const files = useTabFiles();
   const activeTab = useDocs(state => state.activeTab);
   const writable = useDocs(state => state.writable);
   const phone = useMedia(PHONE_QUERY);

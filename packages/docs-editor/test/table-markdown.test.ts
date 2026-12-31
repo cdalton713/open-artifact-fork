@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Node as PMNode } from 'prosemirror-model';
 import { schema } from '../src/editor/schema.ts';
+import { markdownSlice } from '../src/paste/paste.ts';
 import { tableMarkdown } from '../src/tables/table-markdown.ts';
 
 const cell = (content: string | PMNode[], attrs = {}) => schema.node('cell', attrs, schema.node('paragraph', null, typeof content === 'string' ? schema.text(content) : content));
@@ -41,5 +42,15 @@ describe('copying a table as Markdown', () => {
     const next = schema.text('wood', [schema.mark('textColor', { color: 'red' }), schema.mark('bold')]);
     assert.equal(markdown(row(cell([old, added, next]))), '| **Redwood** |\n| --- |');
     assert.equal(markdown(row(cell([added]))), null);
+  });
+
+  it('pastes back cell for cell, its pipes where they were', () => {
+    const code = (text: string) => schema.text(text, [schema.mark('code')]);
+    const formula = schema.text('|x|', [schema.mark('code', { language: 'latex' })]);
+    const link = schema.text('t|u', [schema.mark('link', { href: 'https://z.co/a|b' })]);
+    const table = [row(cell('A|B'), cell('C')), row(cell([code('x|y')]), cell([link, schema.text(' (p|q)')])), row(cell([formula]), cell('p | q | r'))];
+    const words = (rows: readonly PMNode[]) => rows.map(one => one.content.content.map(node => node.textContent));
+    const back = markdownSlice(markdown(...table)!)!.content.firstChild!;
+    assert.deepEqual(words(back.content.content), [['A|B', 'C'], ['x|y', 't|u (p|q)'], ['$|x|$', 'p | q | r']]);
   });
 });

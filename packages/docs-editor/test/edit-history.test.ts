@@ -71,3 +71,52 @@ test('redo leaves a replacement of restored words alone', () => {
   assert.deepEqual(page.depths, [0, 0]);
   assert.deepEqual(page.notices, [HISTORY_WORDS.redo]);
 });
+
+function setupBlocks(...texts: string[]) {
+  const notices: string[] = [];
+  const { doc, paragraph } = schema.nodes;
+  let state = EditorState.create({ doc: doc!.create(null, texts.map((text, n) => paragraph!.create({ bid: `b${n}` }, schema.text(text)))), plugins: editHistory(text => notices.push(text)) });
+  const start = (index: number) => {
+    let at = 0;
+    for (let n = 0; n < index; n++) at += state.doc.child(n).nodeSize;
+    return at;
+  };
+  const dispatch = (tr: Transaction) => { state = state.apply(tr); };
+  /** Moves a block before another, with the id a drop gives it. */
+  const moved = (from: number, to: number, bid: string) => {
+    const block = state.doc.child(from);
+    const tr = state.tr.delete(start(from), start(from + 1));
+    return tr.insert(tr.mapping.map(start(to)), paragraph!.create({ bid }, block.content));
+  };
+  return {
+    notices,
+    get texts() { return state.doc.children.map(block => block.textContent); },
+    move(from: number, to: number) { dispatch(moved(from, to, 'mine')); },
+    remoteMove(from: number, to: number) { dispatch(moved(from, to, 'theirs').setMeta('addToHistory', false)); },
+    remoteType(index: number, text: string) { dispatch(state.tr.insertText(text, start(index) + 1).setMeta('addToHistory', false)); },
+    undo() { return undo(state, dispatch); },
+    redo() { return redo(state, dispatch); },
+  };
+}
+
+test('undo puts a moved block back once, around what was typed elsewhere', () => {
+  const page = setupBlocks('One', 'Two', 'Three');
+  page.move(0, 3);
+  page.remoteType(0, 'New ');
+  assert.deepEqual(page.texts, ['New Two', 'Three', 'One']);
+  assert.ok(page.undo());
+  assert.deepEqual(page.texts, ['One', 'New Two', 'Three']);
+  assert.ok(page.redo());
+  assert.deepEqual(page.texts, ['New Two', 'Three', 'One']);
+  assert.deepEqual(page.notices, []);
+});
+
+test('a moved block that someone moved on stays where they put it, once', () => {
+  const page = setupBlocks('One', 'Two', 'Three');
+  page.move(0, 3);
+  page.remoteMove(2, 1);
+  assert.ok(page.undo());
+  assert.deepEqual(page.texts, ['Two', 'One', 'Three']);
+  assert.deepEqual(page.notices, [HISTORY_WORDS.rewritten]);
+  assert.equal(page.redo(), false);
+});

@@ -9,7 +9,8 @@ import { authorColors, COMMENT_TEXT_MAX, MOD } from '@openartifactsai/editor-kit
 import { cn, isComposingKey } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { ArrowUp, Bot } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { focusBoxField } from '../editor/held-keys.ts';
 import { dateLocale } from '../i18n/dates.ts';
 import { TargetName, TargetNote } from './AgentTarget.tsx';
 import { type MentionCandidate, insertMention, matchCandidates, mentionQuery } from './mentions.ts';
@@ -57,6 +58,8 @@ export interface ComposerProps {
   submitLabel: string;
   busy?: boolean;
   autoFocus?: boolean;
+  /** The box the comment keys open: with the focus it takes what was typed before it was up. */
+  takesHeldKeys?: boolean;
   /** Buttons only while it has focus or text (a reply box under a thread). */
   compact?: boolean;
   /** Omitted when no agent can take comments: no checkbox. */
@@ -67,6 +70,8 @@ export interface ComposerProps {
   allowEmpty?: boolean;
   /** Without words it can still hand its thread to a session chosen for it (a reply on an open thread). */
   allowPassOn?: boolean;
+  /** Why it can't be sent any more, shown under the field; the words can still be read, changed and copied. */
+  blocked?: string;
   /** Shown under the field, over the buttons: the marks that go with the comment. */
   extra?: ReactNode;
 }
@@ -75,8 +80,9 @@ const MAX_HEIGHT = 240;
 /** From here on the composer counts what is left. */
 const COUNT_FROM = COMMENT_TEXT_MAX - 500;
 
-export function Composer({ value, onChange, onSubmit, onCancel, label, placeholder, submitLabel, busy = false, autoFocus = false, compact = false, sendBox, assignBox, allowEmpty = false, allowPassOn = false, extra }: ComposerProps): ReactNode {
+export function Composer({ value, onChange, onSubmit, onCancel, label, placeholder, submitLabel, busy = false, autoFocus = false, takesHeldKeys = false, compact = false, sendBox, assignBox, allowEmpty = false, allowPassOn = false, blocked, extra }: ComposerProps): ReactNode {
   const field = useRef<HTMLTextAreaElement>(null);
+  const blockedId = useId();
   const tagRef = useRef<HTMLSpanElement>(null);
   const tagged = !!sendBox?.tag && sendBox.checked && !sendBox.locked && !sendBox.editorsOnly;
   const [tagWidth, setTagWidth] = useState(0);
@@ -92,24 +98,15 @@ export function Composer({ value, onChange, onSubmit, onCancel, label, placehold
   const matches = query && query.start !== dismissed ? matchCandidates(candidates, query.query) : [];
   const listOpen = matches.length > 0;
 
-  // A card is hidden until it has its place, and a hidden field takes no focus, so this tries for a few frames.
+  // A card is hidden until it has its place.
   useEffect(() => {
-    if (!autoFocus) return;
-    let frame = 0;
-    let tries = 0;
-    const take = () => {
-      const element = field.current;
-      if (!element) return;
-      element.focus({ preventScroll: true });
-      if (document.activeElement === element) {
-        element.setSelectionRange(element.value.length, element.value.length);
-        return;
-      }
-      if (++tries < 20) frame = requestAnimationFrame(take);
-    };
-    take();
-    return () => cancelAnimationFrame(frame);
-  }, [autoFocus]);
+    if (!autoFocus) return undefined;
+    return focusBoxField(
+      takesHeldKeys ? 'comment' : null,
+      () => field.current,
+      element => element.setSelectionRange(element.value.length, element.value.length),
+    );
+  }, [autoFocus, takesHeldKeys]);
 
   useLayoutEffect(() => {
     const element = field.current;
@@ -146,7 +143,7 @@ export function Composer({ value, onChange, onSubmit, onCancel, label, placehold
   // A thread goes to a session just chosen as it is: the reply may have no words.
   const empty = !value.trim() && !allowEmpty && !(allowPassOn && chosen && sendBox?.checked);
   const submit = () => {
-    if (busy || empty || over) return;
+    if (busy || empty || over || blocked) return;
     onSubmit(value);
   };
 
@@ -206,6 +203,7 @@ export function Composer({ value, onChange, onSubmit, onCancel, label, placehold
         value={value}
         rows={1}
         disabled={busy}
+        aria-describedby={blocked ? blockedId : undefined}
         onChange={event => {
           onChange(event.target.value);
           setCaret(event.target.selectionStart);
@@ -244,6 +242,11 @@ export function Composer({ value, onChange, onSubmit, onCancel, label, placehold
           ))}
         </ul>
       ) : null}
+      {blocked ? (
+        <div id={blockedId} className="mt-1.5 text-[12px] text-chrome-muted" data-comment-blocked="">
+          {blocked}
+        </div>
+      ) : null}
       {extra}
       {showButtons ? (
         <div className="mt-1.5 flex items-center justify-end gap-1">
@@ -262,7 +265,7 @@ export function Composer({ value, onChange, onSubmit, onCancel, label, placehold
             <ChromeButton
               square
               aria-label={submitLabel}
-              disabled={busy || empty || over}
+              disabled={busy || empty || over || !!blocked}
               onMouseDown={event => event.preventDefault()}
               onClick={submit}
               className="h-6 w-6 rounded-full bg-chrome-accent text-white hover:bg-chrome-accent hover:brightness-110"

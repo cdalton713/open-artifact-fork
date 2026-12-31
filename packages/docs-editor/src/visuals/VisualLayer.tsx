@@ -18,6 +18,8 @@ import { useEditor } from '../editor/format.ts';
 import { IMAGE_ALIGNS } from '../images/actions.ts';
 import { IMAGE_SIZES, type ImageSize, sizeOf } from '../images/geometry.ts';
 import { type MediaBox, useMediaBox } from '../images/useMediaBox.ts';
+import { useHeldReason } from '../offline/held.ts';
+import { OnlineButton } from '../offline/OnlineButton.tsx';
 import { useProposedEdits } from '../suggest/mode.ts';
 import { FROM_BLOCK_MENU } from '../suggest/whole-blocks.ts';
 import { AnchoredMenu } from '../tables/AnchoredMenu.tsx';
@@ -269,6 +271,7 @@ function Toolbar({ drawing, view, selected, box }: { drawing: VisualView; view: 
   const actions = useSelectionActions(each => each.actions);
   const ownsSource = editing && maybeSession()?.viewer.role === 'owner';
   const canSample = !!maybeSession()?.sample;
+  const held = useHeldReason();
   const changeLabel = changeButtonLabel(visualKindOf(item?.visual));
   const noun = widgetNoun(item?.visual);
   const { data } = selected.node.attrs;
@@ -349,14 +352,14 @@ function Toolbar({ drawing, view, selected, box }: { drawing: VisualView; view: 
         ) : (
           <>
             {ownsSource && item != null && hasInlineData && (
-              <TipButton square tip={uiText('Edit data')} aria-label={uiText('Edit data')} data-testid="visual-edit-data" onClick={() => setEditData(item)}>
+              <OnlineButton held={held} square tip={uiText('Edit data')} aria-label={uiText('Edit data')} data-testid="visual-edit-data" onClick={() => setEditData(item)}>
                 <Table2 className="size-4" />
-              </TipButton>
+              </OnlineButton>
             )}
             {ownsSource && item?.code && item.visual != null && canSample && (
-              <TipButton square tip={changeLabel} aria-label={changeLabel} data-testid="visual-change" onClick={() => setChange(item)}>
+              <OnlineButton held={held} square tip={changeLabel} aria-label={changeLabel} data-testid="visual-change" onClick={() => setChange(item)}>
                 <Sparkles className="size-4 text-chrome-accent" />
-              </TipButton>
+              </OnlineButton>
             )}
             {canComment() && <TipButton square tip={uiText('Comment')} aria-label={uiText('Comment')} onClick={() => void commentOnSelection()}><MessageSquare className="size-4" /></TipButton>}
             <ChromeMenu

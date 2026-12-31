@@ -38,6 +38,9 @@ the colours of the page's menu). An empty fenced `toc` block is a table of conte
 (A table of contents, below). Inside a line (a `chars` or `find` target, or `side` `start`/`end` of a text
 block) it must be one paragraph's worth of inline text. Plain `text` as blocks is one paragraph a line.
 
+In Markdown you read, a line of words that would make a heading, a list item or a rule has a backslash before its sign
+(`\# 3 is still open`, `2027\. A good year`). Keep the backslash when you write the line back.
+
 ## Formulas
 
 LaTeX between dollar signs is a formula, drawn in its line by the page and in Word, PDF and HTML exports:

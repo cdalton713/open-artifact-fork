@@ -5,14 +5,26 @@ import { ChromeButton, ChromeMenuItem, PanelEdge, TipButton, ToolButton, usePane
 import { cn } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Palette, Redo2, Undo2, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { useDocs } from '../app/store.ts';
+import { currentView } from '../editor/format.ts';
 import { FormatPanel } from './FormatPanel.tsx';
 import { closeRightPanel, openRightPanel, redoThemeChange, themeName, toggleRightPanel, undoThemeChange, useResolvedDocTheme, useThemeUi } from './store.ts';
 import { ThemePanel } from './ThemePanel.tsx';
 
 const MIN_WIDTH = 264;
 const MAX_WIDTH = 440;
+
+/** What a click leaves the keyboard in: a field, or the button of a menu that is open. */
+const KEEPS_KEYBOARD = 'input, select, textarea, [aria-haspopup][aria-expanded="true"]';
+
+/** After a click among the themes the keyboard goes back to the text, so that what is typed next lands there. */
+function backToText(event: MouseEvent): void {
+  const view = currentView();
+  const touch = event.nativeEvent instanceof PointerEvent && event.nativeEvent.pointerType === 'touch';
+  if (!event.detail || touch || !view?.editable || !view.state.selection.empty) return;
+  if (!document.activeElement?.matches(KEEPS_KEYBOARD)) view.focus();
+}
 
 export function RightPanel(): ReactNode {
   const panel = useThemeUi(state => state.panel);
@@ -27,6 +39,7 @@ export function RightPanel(): ReactNode {
       aria-label={panel === 'theme' ? uiText('Theme') : uiText('Format')}
       data-testid="doc-right-panel"
       style={{ width: sizing.width }}
+      onClick={panel === 'theme' ? backToText : undefined}
       className="relative flex h-full max-w-full shrink-0 flex-col border-l border-chrome-line bg-chrome text-chrome-fg max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-40 max-lg:shadow-chrome-popup"
     >
       <PanelEdge

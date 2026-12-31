@@ -1,10 +1,11 @@
-/** The toolbar at the foot of the page, for someone who may edit: fonts, inserts, More, and asking the agent. Not on a phone. */
+/** The toolbar at the foot of the page, for someone who may edit: fonts, inserts, More, and asking the agent. Not on a phone, nor inside another artifact. */
 import { getToolbarKeyTarget, isTextField } from '@openartifactsai/editor-kit';
 import { Card } from '@openartifactsai/editor-kit/react';
 import { isComposingKey } from '@openartifactsai/ui';
 import { type KeyboardEvent, type ReactNode } from 'react';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { slotViews } from '../app/slots.ts';
+import { inCard } from '../app/embedded.ts';
 import { useDocs } from '../app/store.ts';
 import { docComments } from '../comments/store.ts';
 import { useSelbarSignals } from '../selbar/watch.ts';
@@ -18,7 +19,7 @@ export function useFootShown(): boolean {
   const writable = useDocs(state => state.writable);
   const ready = useDocs(state => state.phase.kind === 'ready');
   const phone = useMedia(PHONE_QUERY);
-  return writable && ready && !phone && slotViews('foot').length > 0;
+  return writable && ready && !phone && !inCard && slotViews('foot').length > 0;
 }
 
 /** The arrow keys, Home and End move between the toolbar's buttons. */

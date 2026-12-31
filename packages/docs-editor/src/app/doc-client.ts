@@ -6,14 +6,20 @@ import type { DocState, Session as WriteSession } from '@openartifactsai/docs-co
 import { type DocCapability, isArtifactError } from '@openartifactsai/runtime';
 import type { DocCallAnswer, DocEnum, DocFile, DocFrame, DocMember, DocProject, DocSessionResponse } from '@openartifactsai/runtime/doc-api';
 import { announce } from '@openartifactsai/editor-kit';
+import { newSuggestionId } from '../suggest/mode.ts';
 import { showNotice } from '../suggest/store.ts';
 import { TabBinding } from '../editor/binding.ts';
 import { type DocTransport, type ShadowCause, TabSync } from '../sync/tab-sync.ts';
+import type { LeftEdits } from '../sync/left-behind.ts';
+import type { TabWal } from '../sync/wal.ts';
 import { type OwnRun, type PutBack, ownRuns, putBackOps, takenRuns } from '../sync/kept-text.ts';
 import { learnNames } from './people.ts';
+import { surface } from './embedded.ts';
 import { getDocs, orderedTabs, setDocs, useDocs } from './store.ts';
 import { markTabChanged } from '../tabs/changed.ts';
 import { uiText } from '@openartifactsai/ui/language';
+import { isNetworkError } from '../comments/outbox.ts';
+import { NEEDS_CONNECTION } from '../offline/words.ts';
 
 type Json = Record<string, unknown>;
 
@@ -34,6 +40,38 @@ const withdrawnListeners = new Set<(ids: readonly string[]) => void>();
 export function onAgentWithdrew(listener: (ids: readonly string[]) => void): () => void {
   withdrawnListeners.add(listener);
   return () => withdrawnListeners.delete(listener);
+}
+
+/** A tab the doc no longer has, while edits made in it had not reached the server. */
+export interface LostTab {
+  id: string;
+  edits: LeftEdits[];
+  /** When the last of them was made. */
+  at: number;
+  /** They waited for a server that could not be reached. */
+  offline: boolean;
+  /** The rev of the tab the page knew. */
+  rev: number;
+  /** The log that keeps them, still open. */
+  wal: TabWal | null;
+  /** It was the tab the page showed. */
+  shown: boolean;
+}
+
+const lateListeners = new Set<(tab: string, madeAt: number, wroteAt: number) => void>();
+
+/** Hears of others' edits made offline and saved now: when the first was made, and when this page last wrote in the tab (0: never). */
+export function onLateEdits(listener: (tab: string, madeAt: number, wroteAt: number) => void): () => void {
+  lateListeners.add(listener);
+  return () => lateListeners.delete(listener);
+}
+
+const lostTabListeners = new Set<(tab: LostTab) => void>();
+
+/** Hears of tabs someone else deleted while edits made in them waited. */
+export function onLostTab(listener: (tab: LostTab) => void): () => void {
+  lostTabListeners.add(listener);
+  return () => lostTabListeners.delete(listener);
 }
 
 /** Words the person typed this recently are ones an agent's write may not have seen. */
@@ -71,6 +109,8 @@ export class DocClient {
   private renewing: Promise<boolean> | null = null;
   private checkingGone: Promise<boolean> | null = null;
   private probe: ReturnType<typeof setTimeout> | null = null;
+  /** The tabs this page deleted itself. */
+  private readonly deletedHere = new Set<string>();
   /** Every session this page has written under. */
   private readonly sessions = new Set<string>();
   /** Whether this page wrote the character or block with that id. */
@@ -113,6 +153,11 @@ export class DocClient {
     return this.open.get(id) ?? null;
   }
 
+  /** Every open tab's sync. */
+  syncs(): TabSync[] {
+    return [...this.open.values()].map(tab => tab.sync);
+  }
+
   onShadow(listener: ShadowListener): () => void {
     this.shadowListeners.add(listener);
     return () => this.shadowListeners.delete(listener);
@@ -129,10 +174,17 @@ export class DocClient {
     return () => this.answerListeners.delete(listener);
   }
 
-  /** A call on the doc itself (its name, tabs, dropdown lists). Rejects with the refusal's words when it is denied. */
+  /** A call on the doc itself (its name, tabs, dropdown lists). Rejects with the refusal's words when it is denied, and a TypeError when it can't be reached. */
   async call(request: { member: DocMember } | { batch: DocMember[] }): Promise<Json> {
-    const answer = await this.doc.call({ sess: this.writer.sess, opId: `${this.writer.sess}.p${++this.calls}`, ...request });
+    const deletes = ('batch' in request ? request.batch : [request.member]).flatMap(({ verb, ref }) => (verb === 'delete' && ref?.object === 'file' ? [ref.id] : []));
+    for (const tab of deletes) this.deletedHere.add(tab);
+    const notDeleted = () => deletes.forEach(tab => this.deletedHere.delete(tab));
+    const answer = await this.doc.call({ sess: this.writer.sess, opId: `${this.writer.sess}.p${++this.calls}`, ...request }).catch((error: unknown) => {
+      notDeleted();
+      throw isNetworkError(error) ? new TypeError(NEEDS_CONNECTION, { cause: error }) : error;
+    });
     if (answer.verdict === 'deny') {
+      notDeleted();
       if (answer.reason === 'not_your_session' && (await this.renew())) return this.call(request);
       throw new CallDenied(answer.reason, answer.detail);
     }
@@ -178,6 +230,7 @@ export class DocClient {
         node: file.content.id,
         session: this.writer,
         transport,
+        newSuggestion: newSuggestionId,
         events: {
           shadow: (doc, cause) => {
             binding?.showShadow(doc);
@@ -233,6 +286,7 @@ export class DocClient {
           if (runs.length) this.watched.set(frame.tab, [...(this.watched.get(frame.tab) ?? []), ...runs]);
         }
         open?.sync.heard(frame);
+        if (open && frame.typedOffline) for (const listener of lateListeners) listener(frame.tab, frame.typedOffline[0], open.sync.landedLast);
         return;
       }
       case 'project':
@@ -358,8 +412,9 @@ export class DocClient {
 
   private adopt(answer: DocSessionResponse): void {
     learnNames(answer.people);
-    this.mayWrite = answer.writable && answer.sess !== null;
-    setDocs({ me: answer.me, commentable: answer.commentable });
+    const reading = surface === 'read';
+    this.mayWrite = answer.writable && answer.sess !== null && !reading;
+    setDocs({ me: answer.me, commentable: answer.commentable && !reading });
     this.setProject(answer.project);
   }
 
@@ -379,18 +434,24 @@ export class DocClient {
     const live = new Set(files.map(file => file.id));
     setDocs(state => ({
       project: next,
-      saving: Object.fromEntries(Object.entries(state.saving).filter(([tab]) => live.has(tab))),
       suggestions: Object.fromEntries(Object.entries(state.suggestions).filter(([tab]) => live.has(tab))),
       ...(stillThere ? {} : { activeTab: files[0]?.id ?? null }),
     }));
     this.applyWritable();
     for (const [id, tab] of this.open) {
-      if (files.some(file => file.id === id)) continue;
-      tab.sync.stop();
+      if (live.has(id)) continue;
+      const left = tab.sync.leave();
       tab.binding.detach();
       this.open.delete(id);
       this.opening.delete(id);
+      if (left.edits.length && !this.deletedHere.has(id) && lostTabListeners.size) for (const listener of lostTabListeners) listener({ id, shown: id === active, ...left });
+      else {
+        if (this.deletedHere.has(id)) left.wal?.forget();
+        left.wal?.close();
+      }
     }
+    // Once they are left: a tab that is left says that it stopped, which must not wait for the tab to come back.
+    setDocs(state => ({ saving: Object.fromEntries(Object.entries(state.saving).filter(([tab]) => live.has(tab))) }));
   }
 
   private setEnums(enums: DocEnum[]): void {

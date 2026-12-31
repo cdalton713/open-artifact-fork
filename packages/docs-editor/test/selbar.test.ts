@@ -4,9 +4,9 @@ import { EditorState, TextSelection } from 'prosemirror-state';
 import { readFormat } from '../src/editor/format.ts';
 import { schema } from '../src/editor/schema.ts';
 import { formatChord } from '../src/selbar/chords.ts';
-import { docHeadings, findPlace, headingHref, matchTargets, parseDocHref, tabHref } from '../src/selbar/fragments.ts';
-import { checkHref, hrefProblem, normalizeHref, shortLink, webLinkParts } from '../src/selbar/link-url.ts';
-import { placeBeside, scrollClear } from '../src/selbar/placement.ts';
+import { docHeadings, findPlace, headingHref, matchTargets, parseDocHref, placeThere, tabHref } from '../src/selbar/fragments.ts';
+import { checkHref, hrefProblem, isAllowedHref, normalizeHref, shortLink, webLinkParts } from '../src/selbar/link-url.ts';
+import { type BarStand, placeBeside, scrollClear, standsStill } from '../src/selbar/placement.ts';
 
 const { nodes } = schema;
 const heading = (level: number, text: string, bid: string) => nodes.paragraph!.create({ heading: level, bid }, text ? schema.text(text) : null);
@@ -76,6 +76,21 @@ describe('placement', () => {
     // Out of sight is about the words, not the room next to them.
     assert.equal(placeBeside({ ...word, top: 820, bottom: 840 }, size, bounds, 10, [], 64), null);
   });
+
+  it('stands still while the selection grows or stays under it, and moves for another room, another place or another width', () => {
+    const room = [8, 992] as const;
+    const stand: BarStand = { target: { left: 400, right: 460, top: 300, bottom: 320 }, left: 230, width: 400, room };
+    const at = (left: number, right: number, top = 300, bottom = 320) => ({ left, right, top, bottom });
+    assert.equal(standsStill(stand, at(400, 520), 400, room), true, 'a word more');
+    assert.equal(standsStill(stand, at(400, 900), 400, room), true, 'to the end of the line');
+    assert.equal(standsStill(stand, at(100, 900, 300, 345), 400, room), true, 'down a line');
+    assert.equal(standsStill(stand, at(700, 760), 400, room), false, 'another word, away from the bar');
+    assert.equal(standsStill(stand, at(400, 520), 519, room), true, 'a few buttons more');
+    assert.equal(standsStill(stand, at(400, 520), 520, room), false, 'a bar as wide as this is another one');
+    assert.equal(standsStill(stand, at(400, 520), 400, [8, 700]), false, 'a panel opened');
+    assert.deepEqual(placeBeside(at(400, 900), { width: 400, height: 40 }, { left: 8, right: 992, top: 0, bottom: 800 }, 10, [], 0, 230), { left: 230, top: 250, below: false });
+    assert.equal(placeBeside(at(400, 900), { width: 400, height: 40 }, { left: 8, right: 600, top: 0, bottom: 800 }, 10, [], 0, 230)?.left, 200, 'still in the room');
+  });
   it('scrolls the end of a selection clear of the docked toolbar, and no further', () => {
     const view = { top: 50, bottom: 800 };
     assert.equal(scrollClear({ top: 200, bottom: 220 }, 400, view), 0);
@@ -104,6 +119,16 @@ describe('typed links', () => {
   it('keeps places in the doc and paths', () => {
     assert.equal(normalizeHref('#ab12.3~intro'), '#ab12.3~intro');
     assert.equal(normalizeHref('/docs/a b'), '/docs/a%20b');
+  });
+  it('takes the address of an artifact, and no other of its scheme', () => {
+    for (const href of ['open-artifacts://artifact/art_0123456789ab', 'open-artifacts://artifact/art_0123456789ab?live=420x300#slide-2']) {
+      assert.equal(normalizeHref(` ${href} `), href);
+      assert.equal(isAllowedHref(href), true);
+    }
+    for (const other of ['open-artifacts://type/slides', 'open-artifacts://artifact/art_0123456789ab#a%22b']) {
+      assert.equal(normalizeHref(other), null);
+      assert.equal(isAllowedHref(other), false);
+    }
   });
   it('finds the one address in a pasted sentence', () => {
     assert.equal(normalizeHref('see https://example.com/x.'), 'https://example.com/x');
@@ -198,6 +223,22 @@ describe('places in the doc', () => {
     assert.equal(findPlace(doc, { block: 'aa.2' }), doc.child(0).nodeSize);
     assert.equal(findPlace(doc, { block: 'gone.9', slug: 'getting-started' }), 0);
     assert.equal(findPlace(doc, { slug: 'nothing' }), null);
+  });
+
+  it('says whether the place an address names is there, once its tab shows', () => {
+    const tab = 'aaaaaaaa-0001';
+    const other = 'aaaaaaaa-0002';
+    const doc = nodes.doc!.create(null, [heading(1, 'Getting started', 'aa.1'), para('Words', 'aa.2')]);
+    const at = (href: string, shown: { tab: string; doc: typeof doc } | null = { tab, doc }) => placeThere(href, [tab, other], shown);
+    assert.equal(at('#getting-started'), true);
+    assert.equal(at(`#${tab}.aa.2`), true);
+    assert.equal(at('#nothing'), false);
+    assert.equal(at('#nothing', null), null, 'the text is not there yet');
+    assert.equal(at(`#${other}.nothing`), null, 'another tab shows');
+    assert.equal(at(`#${other}`, null), true);
+    assert.equal(at('#aaaaaaaa-0003'), false);
+    assert.equal(at('#suggestion~abc'), null);
+    assert.equal(at(''), null);
   });
   it('matches what is typed after # or /', () => {
     const headings = docHeadings(doc);

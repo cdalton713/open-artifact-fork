@@ -5,6 +5,7 @@
  */
 import { ExportNotes, isSourceNote, noteLeft } from '@openartifactsai/docs-core';
 import { assertMayExport, mayExportHere, saveFile } from '@openartifactsai/editor-kit';
+import type { DocExportedFile } from '@openartifactsai/runtime';
 import type { DocExportFormat, DocPaper } from '@openartifactsai/runtime/doc-api';
 import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
@@ -12,15 +13,23 @@ import { session } from '../app/session.ts';
 import { getDocs, useDocs } from '../app/store.ts';
 import { drawnHere } from './drawn-export.ts';
 import { type ExportScope, askExportScope, hasSeveralTabs } from './export-scope.ts';
+import { saveMarkdown } from './markdown-export.ts';
 import { getTopBar, setTopBar } from './store.ts';
-import { allTabsFailure, COULDNT_PRINT, couldntTitle, defaultPaper, EXPORT_THIS_TAB, type ExportNoteLike, exportedTitle, exportFailure, fileTypeText, notesText, otherNotes, PRINT_CANT, PRINT_LOADING, PRINTING, printToPdfWords } from './words.ts';
+import { allTabsFailure, COULDNT_PRINT, couldntTitle, defaultPaper, EXPORT_THIS_TAB, type ExportNoteLike, exportedTitle, exportFailure, fileTypeText, leftOutText, notesText, otherNotes, PRINT_CANT, PRINT_LOADING, PRINTING, printToPdfWords, SAVE_SINGLE_FILE, stillGifText, zippedText } from './words.ts';
 import { uiText, uiFormat } from '@openartifactsai/ui/language';
 
 export interface ExportChoice {
   format: DocExportFormat;
   scope: ExportScope;
+  /** The tab of scope `tab`, when it may no longer be the open one. */
+  tab?: string;
   paper?: DocPaper;
+  /** Markdown takes its pictures along in a zip; false: the text as one file. */
+  pictures?: boolean;
 }
+
+/** How long a notice with something to press stays, ms. */
+const TIME_TO_PRESS = 8000;
 
 /** Which menu item an export is: its format and paper. */
 export const exportKey = (choice: Pick<ExportChoice, 'format' | 'paper'>) => `${choice.format}:${choice.paper ?? ''}`;
@@ -109,11 +118,22 @@ export function readyToExport(tab: string | undefined): Promise<boolean> {
 /** Whether the person may start an export here: the owner, or anyone on a host that decides (`mayExportHere`). */
 export const mayExportDoc = (): boolean => mayExportHere(session().viewer.role, session().downloads);
 
+type MadeFile = Omit<DocExportedFile, 'notes'> & { notes: readonly ExportNoteLike[] };
+
+/** The print page with the code and formulas its host left undrawn, drawn here; what still isn't is in its notes. */
+async function drawnPage(file: MadeFile): Promise<MadeFile> {
+  const { notes } = file;
+  if (!notes.some(note => isSourceNote(note.what))) return file;
+  const html = await drawnHere(new TextDecoder().decode(new Uint8Array(file.bytes)));
+  const left = new ExportNotes();
+  noteLeft(html, left);
+  return { ...file, bytes: new TextEncoder().encode(html), notes: [...notes.filter(note => !isSourceNote(note.what)), ...left.list()] };
+}
+
 export async function exportDoc(choice: ExportChoice): Promise<boolean> {
   if (getTopBar().exporting || !mayExportDoc()) return false;
-  const { activeTab } = getDocs();
-  if (choice.scope === 'tab' && !activeTab) return false;
-  const tab = choice.scope === 'tab' && activeTab ? activeTab : undefined;
+  const tab = choice.scope === 'tab' ? (choice.tab ?? getDocs().activeTab ?? undefined) : undefined;
+  if (choice.scope === 'tab' && !tab) return false;
   setTopBar({ exporting: exportKey(choice) });
   try {
     const { doc, downloads } = session();
@@ -129,19 +149,21 @@ export async function exportDoc(choice: ExportChoice): Promise<boolean> {
       toast.add({ title: couldntTitle(choice.format), description: exportFailure(choice.format, choice.scope, 'no_print') });
       return false;
     }
-    const file = await doc.exportFile({ format: choice.format, ...(tab ? { tab } : {}), ...(choice.paper ? { paper: choice.paper } : {}) });
-    let notes = file.notes as readonly ExportNoteLike[];
-    let content: BlobPart = new Uint8Array(file.bytes);
-    if (choice.format === 'html' && notes.some(note => isSourceNote(note.what))) {
-      content = await drawnHere(new TextDecoder().decode(content));
-      const left = new ExportNotes();
-      noteLeft(content, left);
-      notes = [...notes.filter(note => !isSourceNote(note.what)), ...left.list()];
-    }
-    const saved = await saveFile(downloads, file.name, new Blob([content], { type: file.mime }));
+    const make = async (pictures?: boolean): Promise<MadeFile> => {
+      const file = await doc.exportFile({ format: choice.format, ...(tab ? { tab } : {}), ...(choice.paper ? { paper: choice.paper } : {}), ...(pictures === undefined ? {} : { pictures }) });
+      return choice.format === 'html' ? drawnPage(file) : file;
+    };
+    const save = (file: MadeFile) => saveFile(downloads, file.name, new Blob([new Uint8Array(file.bytes)], { type: file.mime }));
+    const saveOnly = async (file: MadeFile) => ({ file, saved: await save(file), zipped: 0 });
+    const { file, saved, zipped } = choice.format === 'markdown' ? await saveMarkdown(make, save, choice.pictures) : await saveOnly(await make());
+    const { notes } = file;
     const where = saved.to === 'host' && saved.savedTo ? uiFormat`Saved to ${saved.savedTo}.` : undefined;
-    const said = [fileTypeText(notes), notesText(otherNotes(notes)), where].filter(Boolean);
-    toast.add({ title: exportedTitle(choice.format, notes), description: said.length ? said.reduce((all, sentence) => uiFormat`${all} ${sentence}`) : undefined });
+    const said = [leftOutText(notes), fileTypeText(notes), stillGifText(notes), notesText(otherNotes(notes)), zipped ? zippedText(zipped) : undefined, where].filter(Boolean);
+    toast.add({
+      title: exportedTitle(choice.format, notes),
+      description: said.length ? said.reduce((all, sentence) => uiFormat`${all} ${sentence}`) : undefined,
+      ...(zipped ? { timeout: TIME_TO_PRESS, actionProps: { children: SAVE_SINGLE_FILE, onClick: () => void exportDoc({ ...choice, ...(tab ? { tab } : {}), pictures: false }) } } : {}),
+    });
     return true;
   } catch (error) {
     const code = codeOf(error);

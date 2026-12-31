@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { Node as PMNode } from 'prosemirror-model';
 import { schema } from '../src/editor/schema.ts';
-import { LEFT_GUTTER, SIDE_GUTTER, TABLE_LEAD, cellFit, columnWidths, fitStyle, fitTable, longestLine, longestWord, measureColumns, scaleColumns, snapWidth, tableLead, tableLimit, tableRoom, tableShift, widthAtEdge } from '../src/tables/fit.ts';
+import { LEFT_GUTTER, SIDE_GUTTER, TABLE_LEAD, type Tightness, cellFit, columnWidths, fitStyle, fitTable, foldsShort, longestLine, longestWord, measureColumns, scaleColumns, snapWidth, tableLead, tableLimit, tableRoom, tableShift, plainTable, tightenUntil, tightenings, wideWords, widthAtEdge } from '../src/tables/fit.ts';
 import { resizeColumn } from '../src/tables/full-resize.ts';
 
 const cell = (text: string, attrs: Record<string, unknown> = {}) => schema.nodes.cell!.create(attrs, schema.nodes.paragraph!.create(null, text ? schema.text(text) : null));
@@ -25,6 +26,20 @@ describe('a table fitting the page', () => {
     assert.equal(longestWord(lines), 5);
     assert.equal(longestLine(cell('x'.repeat(300))), 99);
     assert.equal(longestLine(cell('表格默认')), 4);
+  });
+
+  it('counts a long compound by its parts, for it breaks at its hyphens', () => {
+    assert.equal(longestWord(cell('Cross-functional-dependencies')), 12);
+    assert.equal(cellFit(cell('A Cross-functional-dependencies list'), [0]).wrap, 'words');
+    assert.equal(longestWord(cell('(state-of-the-artisanal-work).')), 10);
+    // Up to 20 characters a compound is one word; a path, a number or a word without hyphens is one however long.
+    assert.equal(longestWord(cell('state-of-the-art')), 16);
+    assert.equal(longestWord(cell('packages/docs-editor/src')), 24);
+    assert.equal(longestWord(cell('2026-12-30-2027-01-05')), 21);
+    assert.equal(longestWord(cell('internationalizationally')), 24);
+    // Beside Chinese the whole compound counts, as it does in Hebrew.
+    assert.equal(longestWord(cell('依赖 cross-functional-dependencies')), 29);
+    assert.equal(longestWord(cell('בית-ספר-לאמנויות-הבמה')), 21);
   });
 
   it('keeps the set widths of its columns as the least, with 48 px for each other', () => {
@@ -139,6 +154,62 @@ describe('the widths a table keeps while the caret is in it', () => {
 
   it('measures nothing when a cell is not drawn', () => {
     assert.equal(measureColumns([{ left: 0, right: 1, width: null }], 1), null);
+  });
+});
+
+describe('a table drawn in on a page too narrow for it', () => {
+  it('folds short cells of several words, but no figures, dates or Chinese', () => {
+    assert.ok(foldsShort('Ask legal'));
+    assert.ok(foldsShort('Very low'));
+    for (const text of ['Slides', 'May 4', '12 000', 'Q3 plan', '负责 人', ' Done ', '']) assert.equal(foldsShort(text), false, text);
+    const table = schema.nodes.table!.create(null, [row(cell('Ask legal'), cell('May 4'), cell('A line of more words'))]);
+    assert.deepEqual(fitTable(table).map(({ wrap, folds }) => [wrap, folds]), [['short', true], ['short', false], ['words', false]]);
+  });
+
+  it('is tried twice on pages below 600 px, and once on wider ones beside comment markers', () => {
+    assert.deepEqual(tightenings(599, 'none'), ['narrow', 'fold']);
+    assert.deepEqual(tightenings(390, 'icons'), ['narrow', 'fold']);
+    assert.deepEqual(tightenings(600, 'none'), []);
+    assert.deepEqual(tightenings(600, 'icons'), ['narrow']);
+    assert.deepEqual(tightenings(900, 'icons'), ['narrow']);
+    assert.deepEqual(tightenings(900, 'rail'), []);
+  });
+
+  it('goes no further than it takes to fit, and not at all when nothing fits it', () => {
+    const steps: Tightness[] = ['narrow', 'fold'];
+    const widths = { asIs: 640, narrow: 580, fold: 500 };
+    const within = (room: number) => tightenUntil(steps, true, step => widths[step ?? 'asIs'] <= room);
+    assert.deepEqual([640, 600, 550, 400].map(within), [null, 'narrow', 'fold', null]);
+    assert.equal(tightenUntil([], true, () => assert.fail('a wide page measures nothing')), null);
+  });
+
+  it('is tried once on a table with a picture, code or a quote in a cell, and kept when that is not enough', () => {
+    const steps: Tightness[] = ['narrow', 'fold'];
+    const within = (room: number) => tightenUntil(steps, false, step => (step ? 580 : 640) <= room);
+    assert.deepEqual([640, 600, 400].map(within), [null, 'narrow', 'narrow']);
+    const { table, cell: box, codeBlock, blockquote, paragraph, list, listItem, figure } = schema.nodes;
+    const holds = (inside: PMNode) => plainTable(table!.create(null, [row(cell('a'), box!.create(null, inside))]));
+    assert.ok(holds(paragraph!.create(null, schema.text('Text'))));
+    assert.ok(holds(list!.create(null, listItem!.create(null, paragraph!.create()))));
+    assert.equal(holds(codeBlock!.create(null, schema.text('let a'))), false);
+    assert.equal(holds(blockquote!.create(null, paragraph!.create())), false);
+    assert.equal(holds(figure!.createAndFill()!), false);
+  });
+});
+
+describe('a column too narrow for a word typed in it', () => {
+  const words = (text: string, width: number) => wideWords(text, width).map(({ from, to }) => text.slice(from, to));
+
+  it('measures the words that may not fit, by their parts where a line can end', () => {
+    assert.deepEqual(words('An internationalization plan', 120), ['internationalization']);
+    assert.deepEqual(words('An internationalization plan', 300), []);
+    assert.deepEqual(words('cross-functional-dependencies', 130), ['functional-', 'dependencies']);
+    assert.deepEqual(words('docs/internationalization?', 120), ['internationalization?']);
+    assert.deepEqual(words('', 48), []);
+  });
+
+  it('leaves scripts written without spaces to the browser', () => {
+    assert.deepEqual(words('国际化国际化国际化国际化 ภาษาไทยภาษาไทยภาษาไทย', 60), []);
   });
 });
 

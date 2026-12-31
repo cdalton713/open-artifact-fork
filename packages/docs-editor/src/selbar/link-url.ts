@@ -1,4 +1,5 @@
 /** What a typed link becomes, and how a link is shown. */
+import { artifactLink } from '@openartifactsai/docs-core';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 
 // Control, zero-width and bidi characters, which never belong in a link.
@@ -58,12 +59,14 @@ function addressInText(text: string): string | null {
 
 /**
  * The link a typed or pasted text means, or null when it isn't one: an address (a bare `example.com` gets `https://`,
- * a bare email `mailto:`), a `tel:` number, a path on this site (`/…`) or a place in the doc (`#…`).
+ * a bare email `mailto:`), an artifact's `open-artifacts:` address, a `tel:` number, a path on this site (`/…`) or a
+ * place in the doc (`#…`).
  */
 export function normalizeHref(input: string): string | null {
   if (input.length > 8192) return null;
   const text = tidy(input);
   if (!text) return null;
+  if (artifactLink(text)) return text;
   if (text.startsWith('#')) return /\s/.test(text) || text.length < 2 ? null : text;
   if (text.startsWith('//')) return null;
   if (text.startsWith('/')) return text.replace(/\s/g, space => encodeURIComponent(space));
@@ -77,6 +80,18 @@ export function normalizeHref(input: string): string | null {
   if (/^[a-z][a-z0-9+-]*:/i.test(text) || /\s/.test(text)) return null;
   if (EMAIL.test(text)) return `mailto:${text}`;
   return checkedAddress(`https://${text}`, true);
+}
+
+/** The address in a paste: an `<a href>` of pasted HTML first, else the plain text. */
+export function pastedHref(data: DataTransfer): string | null {
+  const html = data.getData('text/html');
+  if (html && html.length <= 1_000_000 && typeof DOMParser !== 'undefined') {
+    const anchor = new DOMParser().parseFromString(html, 'text/html').querySelector('a[href]');
+    const href = anchor ? normalizeHref(anchor.getAttribute('href') ?? '') : null;
+    if (href) return href;
+  }
+  const text = data.getData('text/plain');
+  return text ? normalizeHref(text) : null;
 }
 
 const encoder = new TextEncoder();
@@ -99,13 +114,13 @@ function webAddressBytes(text: string): number | null {
 }
 
 /**
- * Whether a link mark may carry `href` onto the page: a web, mail or phone address, a place in the doc (`#…`) or a
- * path on this site (`/…`, not `//`). Anything else (`javascript:`, `data:`, …) is drawn as words, never as a link.
+ * Whether a link mark may carry `href` onto the page: a web, mail or phone address, an artifact's, a place in the doc
+ * (`#…`) or a path on this site (`/…`, not `//`). Anything else (`javascript:`, `data:`, …) is drawn as words, never as a link.
  */
 export function isAllowedHref(href: unknown): href is string {
   if (typeof href !== 'string' || href.length > MAX_LENGTH) return false;
   const text = tidy(href);
-  return /^(?:https?|mailto|tel):/i.test(text) || text.startsWith('#') || (text.startsWith('/') && !text.startsWith('//'));
+  return /^(?:https?|mailto|tel):/i.test(text) || text.startsWith('#') || (text.startsWith('/') && !text.startsWith('//')) || artifactLink(text) !== null;
 }
 
 export type HrefCheck = { href: string } | { problem: 'not_link' } | { problem: 'too_long'; limit: number };

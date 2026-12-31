@@ -50,11 +50,10 @@ export function refusalAdvice(reason: RefusalReason, kind: RefusedKind): string 
 }
 
 /**
- * Where the words of a refused reply on a suggestion's card are now: back in its box (still open), kept for the card
- * (the box was closed, the suggestion is still there: Reply on it again brings them back), or nowhere but the note
- * (the suggestion is gone).
+ * Where the words of a refused reply on an open suggestion are now: back in its box (still open), or kept for the
+ * card (the box was closed: Reply on it again brings them back).
  */
-export type SuggestionReplyPlace = 'box' | 'card' | 'gone';
+export type SuggestionReplyPlace = 'box' | 'card';
 
 /** What to do about a refused reply on a suggestion, by where its words are. */
 export function suggestionReplyAdvice(place: SuggestionReplyPlace): string {
@@ -63,8 +62,6 @@ export function suggestionReplyAdvice(place: SuggestionReplyPlace): string {
       return uiText('Your words are back in the reply box. You can try again, or copy them and reload the page.');
     case 'card':
       return uiText('Your words are kept until you reload or leave this page. To find them, open the suggestion again.');
-    case 'gone':
-      return uiText('Copy your words to keep them.');
   }
 }
 

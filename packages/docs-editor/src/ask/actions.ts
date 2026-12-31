@@ -8,6 +8,7 @@ import { blockIdAt, idsOfRange } from '../comments/anchor-map.ts';
 import { askRefusedAsTooLong, createThread } from '../comments/actions.ts';
 import { type Composer, agentName, canAskAgent, canComment } from '../comments/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
+import { heldOffline } from '../offline/held.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 import { type AskEntry, agentChip, askOnChip, chipInsertion, chipThread, emptyDocSpot, lineText, lineWords, offersAsk } from './ask.ts';
 import { askSpotOf, setAskSpot } from './spot.ts';
@@ -85,7 +86,7 @@ export async function sendAsk(entry: AskEntry): Promise<void> {
   const text = getAsk().drafts[entry].trim();
   const view = currentView();
   const tab = useEditor.getState().tab;
-  if (!text || !view || !tab || getAsk().sending || !canAskInText()) return;
+  if (!text || !view || !tab || getAsk().sending || !canAskInText() || heldOffline()) return;
   // Its comment is over the comment limit: said, and the draft stays; no chip goes in.
   if (askRefusedAsTooLong(text)) return;
   setAsk({ sending: entry });

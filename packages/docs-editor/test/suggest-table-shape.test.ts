@@ -190,6 +190,7 @@ describe('Suggesting rows moved or sorted, and a column moved', () => {
     pages.push(page);
     return page;
   };
+  const md = (page: Page) => blocksToMarkdown(page.sync.shadow.blocks);
   const tableCommand = (change: (table: PMNode) => PMNode[] | null, sorted = false, column?: number) => (state: EditorState, dispatch: (tr: Transaction) => void) => {
     let pos = -1;
     state.doc.forEach((node, offset) => {
@@ -220,6 +221,27 @@ describe('Suggesting rows moved or sorted, and a column moved', () => {
     const said = await accept(page, planOf(page, new Set(), 'b', tableCommand(table => rowsWithRowMoved(table, 1, 3))));
     assert.equal(said, 'Move row');
     assert.equal(blocksToMarkdown(page.sync.shadow.blocks), '| Name | N |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| d | 4 |\n| c | 3 |');
+  });
+
+  it('a moved row or column taken back after it was accepted stands once, and turned down, where it was', async () => {
+    const page = await open('move-back');
+    const before = md(page);
+    const moves = [(table: PMNode) => rowsWithRowMoved(table, 1, 3), (table: PMNode) => rowsWithColumnMoved(table, 1, 0)];
+    for (const move of moves) {
+      const plan = planOf(page, new Set(), 'b', tableCommand(move));
+      await accept(page, plan);
+      const id = plan?.kind === 'write' ? plan.id : '';
+      const accepted = md(page);
+      assert.notEqual(accepted, before);
+      page.sync.write([{ op: 'undecide', suggestId: id }]);
+      await doc.settle(page);
+      page.sync.reconnected();
+      await doc.settle(page);
+      assert.deepEqual(proposalIds(page.sync.shadow.blocks), [id]);
+      page.sync.write([{ op: 'decide', suggestId: id, verdict: 'reject' }]);
+      await doc.settle(page);
+      assert.equal(md(page), before);
+    }
   });
 
   it('rows sorted wait as Sort rows', async () => {

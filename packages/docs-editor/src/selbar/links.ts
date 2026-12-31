@@ -5,12 +5,16 @@ import { uiText } from '@openartifactsai/ui/language';
 import type { EditorView } from 'prosemirror-view';
 import { create } from 'zustand';
 import { cellSelected, linkAt, removeLink, selectedMedia, setLink } from '../editor/commands.ts';
+import { getDocs } from '../app/store.ts';
 import { currentView } from '../editor/format.ts';
+import { holdKeysFor } from '../editor/held-keys.ts';
+import { artifactPage } from '../embeds/artifacts.ts';
 import { schema } from '../editor/schema.ts';
+import { linkDraftKey, linkDrafts } from '../editor/unsaved-drafts.ts';
 import { boxText, planLinkCommit } from './link-commit.ts';
-import { parseDocHref } from './fragments.ts';
-import { docLinkUrl, followDocLink } from './navigate.ts';
-import { stripInvisible, webLinkParts } from './link-url.ts';
+import { docLinkUrl, followDocLink, hashInDoc } from './navigate.ts';
+import { pastedHref, stripInvisible, webLinkParts } from './link-url.ts';
+import { linkNotCopied, writeText } from './copy-link.ts';
 import { type TextRange, linkRange, setLinkRange } from './watch.ts';
 
 export interface LinkPop {
@@ -28,6 +32,8 @@ export interface LinkPop {
   changed: number;
   /** Opened from the keyboard, so the card takes the focus. */
   byKey: boolean;
+  /** Where an address typed here and not saved is kept ({@link linkDrafts}); null when it is not. */
+  draftKey: string | null;
 }
 
 export const useLinkPop = create<{ pop: LinkPop | null }>(() => ({ pop: null }));
@@ -53,23 +59,40 @@ export function linkAround(doc: PMNode, pos: number): (TextRange & { href: strin
   return found;
 }
 
-function open(view: EditorView, range: TextRange, pop: Omit<LinkPop, 'text' | 'textFixed' | 'empty' | 'changed'>): void {
+function open(view: EditorView, range: TextRange, pop: Omit<LinkPop, 'text' | 'textFixed' | 'empty' | 'changed' | 'draftKey'>): void {
   setLinkRange(view, range);
-  useLinkPop.setState({ pop: { ...pop, ...boxText(view.state.doc, range), empty: range.from === range.to, changed: 0 } });
+  const shown = boxText(view.state.doc, range);
+  const $from = view.state.doc.resolve(range.from);
+  const place = { from: $from.parentOffset, to: $from.parentOffset + range.to - range.from, href: pop.href, text: shown.text };
+  const draftKey = linkDraftKey({ doc: getDocs().project?.id, block: $from.parent.attrs.bid as string | null, ...place });
+  show({ ...pop, ...shown, empty: range.from === range.to, changed: 0, draftKey });
 }
 
+function show(pop: LinkPop): void {
+  useLinkPop.setState({ pop });
+  // The address is what is typed first, unless the link has no words yet.
+  if (pop.mode === 'edit') holdKeysFor('link', pop.text || pop.textFixed ? pastedHref : undefined);
+}
+
+/**
+ * `refocus`: the person is done with the box (saved, removed the link, Cancel, Escape). A click elsewhere is not that: an address half typed waits for the box to open again.
+ * A box that closes with the focus on one of its buttons (its link was opened, or is gone from the text) leaves it to the text.
+ */
 export function closeLink(options: { refocus?: boolean } = {}): void {
-  if (!useLinkPop.getState().pop) return;
+  const pop = useLinkPop.getState().pop;
+  if (!pop) return;
+  if (options.refocus && pop.mode === 'edit') linkDrafts.drop(pop.draftKey);
+  const focused = document.activeElement?.closest('[data-link-box] button') != null;
   useLinkPop.setState({ pop: null });
   const view = currentView();
   if (!view) return;
   if (linkRange(view)) setLinkRange(view, null);
-  if (options.refocus && view.editable) view.focus();
+  if ((options.refocus || focused) && view.editable) view.focus();
 }
 
 export function editLink(): void {
   const pop = useLinkPop.getState().pop;
-  if (pop) useLinkPop.setState({ pop: { ...pop, mode: 'edit' } });
+  if (pop) show({ ...pop, mode: 'edit' });
 }
 
 /** Mod-k: the box on the link at the cursor or the selection, or for a new link. */
@@ -101,10 +124,15 @@ export function startLinkEdit(): boolean {
   return true;
 }
 
-/** Opens a link: one inside the doc goes there, a web or mail address opens in a new window. */
+/** Opens a link: one inside the doc goes there, an artifact and a web or mail address open in a new window. */
 export function openHref(href: string): void {
   const clean = stripInvisible(href).trim();
   if (followDocLink(clean)) return;
+  const artifact = artifactPage(clean);
+  if (artifact) {
+    window.open(artifact, '_blank', 'noopener,noreferrer');
+    return;
+  }
   if (clean.startsWith('/') && !clean.startsWith('//')) {
     window.open(new URL(clean, location.origin).href, '_blank', 'noopener,noreferrer');
     return;
@@ -121,16 +149,19 @@ export function openHref(href: string): void {
 export function shareableHref(href: string): string | null {
   const clean = stripInvisible(href).trim();
   if (clean.startsWith('#')) return docLinkUrl(clean);
+  const artifact = artifactPage(clean);
+  if (artifact) return artifact;
   if (clean.startsWith('/') && !clean.startsWith('//')) return new URL(clean, location.origin).href;
   return webLinkParts(clean)?.open ?? (/^(mailto|tel):/i.test(clean) ? clean : null);
 }
 
-export async function copyText(text: string, done = uiText('Link copied')): Promise<void> {
+/** Copies a link, or other text that says `done` once copied. */
+export async function copyText(text: string, done?: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(text);
-    toast.add({ title: done, type: 'success' });
-  } catch {
-    toast.add({ title: uiText("Couldn't copy to the clipboard") });
+    await writeText(text);
+    toast.add({ title: done ?? uiText('Link copied'), type: 'success' });
+  } catch (error) {
+    toast.add(done === undefined ? { title: linkNotCopied(error), type: 'error' } : { title: uiText("Couldn't copy to the clipboard") });
   }
 }
 
@@ -179,7 +210,7 @@ export function handleReadLinkClick(view: EditorView, event: MouseEvent, inDoc: 
   // Never let the page follow it itself: that takes the doc away.
   event.preventDefault();
   const dragged = !(view.dom.ownerDocument.getSelection()?.isCollapsed ?? true);
-  if (event.button === 0 && !dragged && (inDoc || !parseDocHref(stripInvisible(href).trim()))) openHref(href);
+  if (event.button === 0 && !dragged && (inDoc || hashInDoc(stripInvisible(href).trim()) === null)) openHref(href);
   return true;
 }
 

@@ -35,6 +35,8 @@ export function HistoryPanel(): ReactNode {
 function HistoryAside({ tab }: { tab: string }): ReactNode {
   useHistoryFollowsTab(tab);
   const [shown, setShown] = useState<PanelTab>('history');
+  const asked = useVersionHistory(state => state.asked !== null);
+  if (asked && shown !== 'history') setShown('history');
   const pick = (next: PanelTab) => {
     if (next !== 'history') clearPreview();
     setShown(next);

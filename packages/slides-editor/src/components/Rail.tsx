@@ -16,6 +16,7 @@ import { AlertTriangle, EyeOff, MessageCircle } from 'lucide-react';
 import { cn } from '@openartifactsai/ui';
 import { markMoreEdges } from '@openartifactsai/editor-kit';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@openartifactsai/slides-core';
+import { revealInList } from '../lib/reveal.ts';
 import { useDeck } from '../state/deck.ts';
 import { useCommentCounts, useOrder, usePeersBySlide } from '../state/outline.ts';
 import { useView } from '../state/view.ts';
@@ -236,7 +237,9 @@ export function Rail({ bottom = false, card }: RailProps): ReactNode {
   }, [bottom]);
 
   useLayoutEffect(() => {
-    if (!drag && current) scroller.current?.querySelector<HTMLElement>(`[data-slide-id="${CSS.escape(current)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const list = scroller.current;
+    const thumb = !drag && current ? list?.querySelector(`[data-slide-id="${CSS.escape(current)}"]`) : null;
+    if (list && thumb) revealInList(list, thumb);
   }, [bottom ? null : width, current, bottom, drag]);
 
   // The strip as it was last seen, and the width asked for then: a new width keeps what is looked at in place.

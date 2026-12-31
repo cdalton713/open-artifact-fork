@@ -145,6 +145,11 @@ export function guardFrameFocus(options: FrameFocusOptions<HTMLIFrameElement>): 
   };
 
   window.addEventListener('blur', lookSoon, { signal });
+  // Until the person does something here, the page around this one may have the focus, and a frame takes it from there
+  // without a word to this window. A frame speaks as it starts, though.
+  window.addEventListener('message', ({ source }) => {
+    if (source !== window && source !== window.parent && navigator.userActivation?.hasBeenActive === false) lookSoon();
+  }, { signal });
   document.addEventListener('focusin', ({ target }) => {
     if (target instanceof HTMLElement && !frameOf(target)) last = target;
     lookSoon();

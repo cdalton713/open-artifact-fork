@@ -2,37 +2,18 @@ import {
   SLIDE_HEIGHT, SLIDE_WIDTH, cardLink, countSlideEmbeds, isUnderlined, nodeAt, pinNode,
   type ArtifactCard, type BoxNode, type NodePath, type Rect, type Slide, type SlideNode, type TextNode,
 } from '@openartifactsai/slides-core';
-import { canEditInCard } from '@openartifactsai/editor-kit/card-in-use';
+import { linkedFrame, type CardHost } from '@openartifactsai/editor-kit/linked-frame';
 import type { LinkedArtifact } from '@openartifactsai/runtime';
 import { CARD_SIZE, isStandardFace, reshapeCard } from './card-face.ts';
 import { FRAME_SIZES, fillsSlide } from './card-place.ts';
 
-const supported = new Set(['slides', 'docs', 'data', 'sheets', 'design', 'motion', 'whiteboard']);
-
-/** Whether an artifact of this type can be shown live; one the host has not told the type of may be. */
-export const showsLive = (type: string | undefined): boolean => type === undefined || supported.has(type);
-
-export interface CardHost { origin: string; self: string; nested: boolean; editable: boolean }
+export { showsLive, type CardHost } from '@openartifactsai/editor-kit/linked-frame';
 
 /** A host-resolved link can be opened in its own window. A live preview
  * points back to that host, carries only a validated place and starts read-only. */
 export function cardDestination(card: ArtifactCard, host: CardHost | undefined, info?: LinkedArtifact) {
   const address = cardLink(card.href);
-  if (!address || !host || !info || host.self === address.id) return;
-  let page: URL;
-  try {
-    page = new URL('/a/' + address.id, host.origin);
-    if (!/^https?:$/.test(page.protocol) || page.origin !== host.origin) return;
-  } catch { return; }
-  page.hash = address.hash;
-  const href = page.href;
-  if (host.nested || !showsLive(info.type)) return { href };
-  page.searchParams.set('toolbar', '0');
-  page.searchParams.set('ask', '0');
-  const editable = card.live === 'edit' && host.editable && canEditInCard(info.type, address.hash);
-  page.searchParams.set('open_artifacts_card', editable ? 'edit' : 'read');
-  if (!page.hash && !editable && (info.type === 'slides' || info.type === 'data')) page.hash = '#view-inline';
-  return { href, frame: page.href, editable };
+  return address && host && info ? linkedFrame(address, host, info.type, card.live === 'edit') : undefined;
 }
 
 export function previewAllowed(slide: Slide): boolean {

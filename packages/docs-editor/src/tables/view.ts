@@ -8,7 +8,10 @@ import { FULL_WIDTH } from './table-ops.ts';
 /** The least a column with no width counts as on a table across the page. */
 const OPEN_COLUMN = 160;
 
-/** A table drawn by the editor, whose wrapper the table plugin may mark as cut off (`data-clip`) without the editor reading it again. */
+/** What the table plugin marks on a table's wrapper: where it is cut off, and how far its columns are drawn in. */
+const PLUGIN_MARKS = ['data-clip', 'data-tight'];
+
+/** A table drawn by the editor, whose wrapper the table plugin may mark ({@link PLUGIN_MARKS}) without the editor reading it again. */
 export class FitTableView extends TableView {
   constructor(node: PMNode, defaultCellMinWidth: number) {
     super(node, defaultCellMinWidth);
@@ -22,7 +25,7 @@ export class FitTableView extends TableView {
   }
 
   override ignoreMutation(record: ViewMutationRecord): boolean {
-    return (record.type === 'attributes' && record.target === this.dom && record.attributeName === 'data-clip') || super.ignoreMutation(record);
+    return (record.type === 'attributes' && record.target === this.dom && PLUGIN_MARKS.includes(record.attributeName ?? '')) || super.ignoreMutation(record);
   }
 
   /**

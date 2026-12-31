@@ -9,10 +9,11 @@ import { provideSelectionAction } from '../app/selection-actions.ts';
 import { fillSlot } from '../app/slots.ts';
 import { addEditorExtension } from '../editor/DocEditor.tsx';
 import { useEditor } from '../editor/format.ts';
+import { provideBoxWithKeys } from '../editor/held-keys.ts';
 import { HeadingLink } from './HeadingLink.tsx';
 import './heading-link.css';
 import { LinkPopover } from './LinkPopover.tsx';
-import { closeLink, handleLinkClick, openLinkAtCursor, startLinkEdit } from './links.ts';
+import { closeLink, handleLinkClick, openLinkAtCursor, startLinkEdit, useLinkPop } from './links.ts';
 import { followAddressOnce } from './navigate.ts';
 import { copyPlaceLink } from './place-link.ts';
 import { washPlugin } from './place-wash.ts';
@@ -25,6 +26,10 @@ addEditorExtension({ plugins: () => [watchPlugin({ onLinkClick: handleLinkClick 
 fillSlot('layer', 'selection-toolbar', SelectionToolbar, 10);
 fillSlot('layer', 'link-box', LinkPopover, 11);
 fillSlot('layer', 'heading-link', HeadingLink, 9);
+
+const editingLink = (): boolean => useLinkPop.getState().pop?.mode === 'edit';
+
+provideBoxWithKeys('link', { open: () => startLinkEdit() && editingLink(), close: closeLink, coming: editingLink });
 
 provideAction('link', startLinkEdit);
 provideAction('openLink', openLinkAtCursor);

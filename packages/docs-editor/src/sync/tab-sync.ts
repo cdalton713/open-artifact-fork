@@ -10,15 +10,19 @@
  *
  * Every group of ops is also kept in the write-ahead log (wal.ts) until the server has it. When the tab opens, what an
  * earlier page left there goes out first, under the `opId` it went out with before (the server answers a call it
- * already landed instead of landing it twice). A call that can't reach the server is tried again after a wait that
- * doubles from 250 ms up to 30 s (backoff.ts), or at once when the connection comes back.
+ * already landed instead of landing it twice). When the server can't be reached it is tried again after a wait that
+ * doubles from 250 ms up to 30 s (backoff.ts), or at once when the connection comes back. The tab is read before
+ * anything goes out then, and what waited is joined with what others wrote meanwhile (apart.ts).
  */
-import { type DocState, Refusal, type Session, applyOps, docFromDisk, type DiskDoc, splitId, walk } from '@openartifactsai/docs-core';
+import { type DocState, Refusal, type Session, applyOps, docFromDisk, docToDisk, type DiskDoc, proposalIds, splitId, subtreeIds, suggestionAsOf, walk } from '@openartifactsai/docs-core';
 import type { DocCallAnswer, DocMember, DocSuggestion, DocTabFrame, DocTabResponse } from '@openartifactsai/runtime/doc-api';
+import { type Clash, type KeptWords, type OwnParagraph, rejoin } from './apart.ts';
 import { Backoff, BACKOFF_BASE_MS } from './backoff.ts';
 import { type PageDiff, type TopWindow, diffPage, diffTop, withErased } from './diff.ts';
 import { erasedIn, forgetErased } from './erased.ts';
 import { type PageNode, docToPage } from './page.ts';
+import type { LeftEdits } from './left-behind.ts';
+import type { ToCheck } from './to-check.ts';
 import { type TabWal, browserTabWal } from './wal.ts';
 
 type Json = Record<string, unknown>;
@@ -50,6 +54,22 @@ export type SyncStatus = 'saved' | 'saving' | 'syncing' | 'unsaved' | 'reconnect
 /** Why the shadow changed under the editor. */
 export type ShadowCause = 'remote' | 'refused' | 'local';
 
+/** What came of joining the edits a page made while the server could not be reached with what others wrote meanwhile. */
+export interface Rejoin {
+  /** The rev the page's edits were made on, and the one they were laid on. */
+  from: number;
+  to: number;
+  clashes: Clash[];
+  /** What the page deleted that stays, for someone else wrote in it. */
+  kept: KeptWords[];
+  /** What the page wrote in a cell that is gone, where it stands now. */
+  aside: OwnParagraph[];
+  /** What was joined and may not read right. */
+  toCheck: ToCheck[];
+  /** The suggestions whose decision was let go because they changed or were decided meanwhile. */
+  undecided: string[];
+}
+
 export interface TabSyncEvents {
   /** The editor shows this doc (it already shows every edit it made itself). */
   shadow(doc: DocState, cause: ShadowCause): void;
@@ -63,6 +83,8 @@ export interface TabSyncEvents {
    * handler the words go to {@link onUnsavedWords}.
    */
   unsaved?(words: string, reason?: string): void;
+  /** Edits made while the server could not be reached met others' in one place. Without this handler {@link onRejoined} hears it. */
+  rejoined?(found: Rejoin): void;
   /** An undo or redo couldn't be saved: the page halted, showing what it shows, and {@link TabSync.rescue} may restore it. */
   undoLost?(): void;
 }
@@ -76,6 +98,8 @@ export interface TabSyncOptions {
   events: TabSyncEvents;
   /** The first wait before a call that could not reach the server is sent again, in ms; it doubles, up to 30 s. */
   retryMs?: number;
+  /** Names the suggestions the page makes of its own edits (left out: a random id). */
+  newSuggestion?: () => string;
   /** The write-ahead log; left out, the page's IndexedDB log (none without IndexedDB). `null`: no log. */
   wal?: TabWal | null;
 }
@@ -87,6 +111,9 @@ const MADE_KEPT_MS = 10 * 60_000;
 
 /** How long edits may wait for the server before the page says they aren't saved. */
 export const UNSAVED_AFTER_MS = 4000;
+
+/** How late edits reach the server for the history to say when they were made. */
+export const LATE_MS = 60_000;
 
 /** How long a call waits for its ops to be in the write-ahead log. */
 const WAL_WAIT_MS = 500;
@@ -104,12 +131,21 @@ interface Pending {
   seq?: number;
   /** When it was made (ms). */
   at: number;
+  /** When an earlier page made it, if one did. */
+  madeAt?: number;
   /** Left by an earlier page: it goes out under this call's `opId`, so the server lands it once. */
   opId?: string;
   /** Left by an earlier page that had sent it: it may have landed already. */
   landed?: boolean;
+  /** It went out and no answer came: it may have landed already. */
+  unanswered?: boolean;
+  /** Left by an earlier page: what it was made on, on the first of a run made on it. */
+  base?: { doc: DocState; rev: number };
+  recovered?: boolean;
   /** Made by an undo or redo. */
   undo?: boolean;
+  /** Made by the page, to mend what edits joined with others' left. */
+  mends?: boolean;
 }
 
 /** Refusals no retry gets past: what was sent is dropped at once. */
@@ -120,15 +156,43 @@ export type RescueOutcome = 'restored' | 'changed_since' | 'refused' | 'not_seen
 
 // ---- dropped words, for whoever shows them -------------------------------------------------------------------------
 
-const unsavedListeners = new Set<(words: string, tab: string, reason?: string) => void>();
+type HearsUnsaved = (words: string, tab: string, reason: string | undefined, since: number) => void;
+
+const unsavedListeners = new Set<HearsUnsaved>();
 
 /**
  * Hears the words of edits a tab dropped (when its sync has no `unsaved` handler). `reason` is the server's, when a
- * refusal no retry gets past dropped them (`locked`, `doc_too_large`); `words` may then be empty.
+ * refusal no retry gets past dropped them (`locked`, `doc_too_large`); `words` is empty when they added none, and
+ * `since` the rev the page had when it made them.
  */
-export function onUnsavedWords(listener: (words: string, tab: string, reason?: string) => void): () => void {
+export function onUnsavedWords(listener: HearsUnsaved): () => void {
   unsavedListeners.add(listener);
   return () => unsavedListeners.delete(listener);
+}
+
+const rejoinedListeners = new Set<(found: Rejoin, tab: string) => void>();
+
+/** Hears of edits that met others' in one place while the server could not be reached (when a sync has no `rejoined` handler). */
+export function onRejoined(listener: (found: Rejoin, tab: string) => void): () => void {
+  rejoinedListeners.add(listener);
+  return () => rejoinedListeners.delete(listener);
+}
+
+/** The tab read again after the page may have missed writes: as it was read last, as the page showed it, as it is. */
+export interface CaughtUp {
+  before: DocState;
+  shown: DocState;
+  after: DocState;
+  /** The rev of `before`. */
+  from: number;
+}
+
+const caughtUpListeners = new Set<(found: CaughtUp, tab: string) => void>();
+
+/** Hears of a tab read again after a while without the server. */
+export function onCaughtUp(listener: (found: CaughtUp, tab: string) => void): () => void {
+  caughtUpListeners.add(listener);
+  return () => caughtUpListeners.delete(listener);
 }
 
 const undoLostListeners = new Set<(sync: TabSync) => void>();
@@ -247,6 +311,20 @@ export class TabSync {
   private sending: { opId: string; items: Pending[]; replay: boolean } | null = null;
   private reading = false;
   private stale = false;
+  /** The server could not be reached: what waits is joined with the tab once it is read. */
+  private apart = false;
+  /** Others' writes may have been missed since the tab was read. */
+  private missed = false;
+  /** When the first and the last of the late edits going out now were made, until everything is out. */
+  private late: [from: number, to: number] | null = null;
+  /** When the server last took an edit of this page's. */
+  private landed = 0;
+  /** The tab as the server last had it, to the page's knowledge, and the page's ops it took since. */
+  private base: { doc: DocState; rev: number };
+  private taken: Json[][] = [];
+  /** The log entry that keeps {@link base}. */
+  private basedOn: number | null = null;
+  private readonly newSuggestion: () => string;
   private stopped = false;
   private denials = 0;
   private dropped: Pending[] = [];
@@ -274,7 +352,32 @@ export class TabSync {
 
   /** What waits to be saved outlives the page: it is in the write-ahead log, or nothing waits. */
   get keepsEdits(): boolean {
-    return this.wal !== null || !this.hasLocalChanges;
+    return !this.hasLocalChanges || (this.wal !== null && !this.wal.trouble);
+  }
+
+  /** What is typed now goes in the write-ahead log. */
+  get canKeep(): boolean {
+    return this.wal !== null && !this.wal.trouble;
+  }
+
+  /** The log has no room for more edits. */
+  get deviceFull(): boolean {
+    return this.wal?.trouble === 'full';
+  }
+
+  /** Since when the oldest edit that isn't saved waits, or `null`. */
+  get waitsSince(): number | null {
+    return this.queued[0]?.at ?? this.recovered?.[0]?.at ?? null;
+  }
+
+  /** When the server last took an edit of this page's (ms); 0: it has taken none. */
+  get landedLast(): number {
+    return this.landed;
+  }
+
+  /** The last call or read did not reach the server. */
+  get unreached(): boolean {
+    return this.offline;
   }
 
   /** Resolves once the edits made so far are in the write-ahead log (or after a while), so a reload finds them. */
@@ -308,12 +411,27 @@ export class TabSync {
     this.backoff = new Backoff(options.retryMs ?? BACKOFF_BASE_MS);
     this.current = docFromDisk(tab.doc as unknown as DiskDoc);
     this.rev = tab.rev;
+    this.base = { doc: this.current, rev: tab.rev };
+    this.newSuggestion = options.newSuggestion ?? (() => `sg_${nonce()}`);
     // A reader (the page names its session so) writes nothing: it keeps no log and sends nothing left over either.
     const reader = this.session.sess === 'reader';
     this.wal = options.wal === undefined ? (reader ? null : safeWal(this.tab, this.session.sess)) : options.wal;
+    this.passIdsOf(this.current);
     this.events.suggestions?.(tab.suggestions);
     this.forgetOnline = listenOnline(() => this.tryNow());
     if (this.wal && !reader) void this.recover();
+  }
+
+  /**
+   * The server gives ids of this page's session too, to a tab the page has made (a copy of one). Ids the page went on
+   * to use again would name two characters of the tab, and what is typed would land beside the other one.
+   */
+  private passIdsOf(doc: DocState): void {
+    const { sess } = this.session;
+    for (const id of doc.blocks.flatMap(subtreeIds)) {
+      const parts = splitId(id);
+      if (parts?.sess === sess && parts.n >= this.session.next) this.session.next = parts.n + 1;
+    }
   }
 
   /** Whether this page made `id` and it reached the server after rev `rev` (or hasn't yet). */
@@ -405,12 +523,40 @@ export class TabSync {
 
   /** Ops the page writes itself (a decision on a suggestion): the editor is shown what they make. */
   write(ops: Json[]): DocState {
-    const { doc } = applyOps(this.current, ops, this.session, { erased: erasedIn(this.tab) });
+    const { doc, results } = applyOps(this.current, ops, this.session, { erased: erasedIn(this.tab) });
     this.current = doc;
-    this.enqueue(ops);
+    // An insert laid again on the tab as read later has to make the same parts, not more of them.
+    this.enqueue(ops.map((op, index) => (op.op === 'insert' && op.ids === undefined && results[index]!.minted ? { ...op, ids: results[index]!.minted } : op)));
     this.events.shadow(doc, 'local');
     this.pump();
     return doc;
+  }
+
+  /**
+   * Takes back writes of the page's own that still wait ({@link write}; `these`: their ops), with what was made since
+   * left as it is. Answers false, and changes nothing, when they are on their way or something made since needs them.
+   * One that went out without an answer is taken back too: the tab is read before anything goes out again.
+   */
+  takeBack(these: (op: Json) => boolean): boolean {
+    const taken = this.queued.filter(item => item.ops.every(these));
+    if (!taken.length || this.recovered || this.queued.some(item => item.recovered || this.sending?.items.includes(item))) return false;
+    const left = this.queued.filter(item => !taken.includes(item));
+    let doc = this.madeOn();
+    if (!doc) return false;
+    try {
+      for (const item of left) doc = applyOps(doc, item.ops, this.session, { erased: erasedIn(this.tab) }).doc;
+    } catch (error) {
+      if (error instanceof Refusal) return false;
+      throw error;
+    }
+    this.queued = left;
+    this.wal?.done(seqsOf(taken));
+    this.basedOn = null;
+    if (this.offline) this.keepBase();
+    this.current = doc;
+    this.events.shadow(doc, 'local');
+    this.pump();
+    return true;
   }
 
   /** A frame of someone else's write to this tab. */
@@ -421,14 +567,15 @@ export class TabSync {
     this.pump();
   }
 
-  /** The event stream came back after a gap: whatever was written meanwhile is read, and a waiting call goes now. */
   /** The server answers again: what waits for a retry goes now, and the waits start over. */
   retryNow(): void {
     this.tryNow();
   }
 
+  /** The event stream came back after a gap: whatever was written meanwhile is read, and a waiting call goes now. */
   reconnected(): void {
     this.stale = true;
+    this.missed = true;
     if (this.retry) this.tryNow();
     else this.pump();
   }
@@ -448,6 +595,20 @@ export class TabSync {
     if (!held) this.pump();
   }
 
+  /**
+   * The tab is no longer in the doc: nothing more goes out. What waited, whether for a server out of reach, the rev of
+   * the tab the page knew, and the log that keeps the edits (still open).
+   */
+  leave(): { edits: LeftEdits[]; at: number; offline: boolean; rev: number; wal: TabWal | null } {
+    const waited = [...(this.recovered ?? []), ...(this.halted ? [] : this.queued)];
+    if (waited.length) this.keepBase();
+    const own = waited.some(item => !item.recovered) ? this.madeOn() : null;
+    const { wal } = this;
+    this.wal = null;
+    this.stop();
+    return { edits: waited.map(({ ops, base, recovered }) => ({ base: recovered ? (base?.doc ?? null) : own, ops })), at: waited.length ? madeAt(waited.at(-1)!) : 0, offline: this.apart, rev: this.rev, wal };
+  }
+
   stop(): void {
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry.timer);
@@ -465,6 +626,7 @@ export class TabSync {
    */
   closed(): void {
     if (this.stopped) return;
+    this.keepBase();
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry.timer);
     this.retry = null;
@@ -497,6 +659,36 @@ export class TabSync {
     for (const id of idsOfOps(ops)) this.madeAt.set(id, now);
     const seq = this.wal?.append(ops);
     this.queued.push({ ops, at: Date.now(), ...(seq !== undefined ? { seq } : {}), ...(undo ? { undo: true } : {}) });
+    if (this.offline) this.keepBase();
+  }
+
+  /** The tab the page's own waiting edits were made on. */
+  private madeOn(): DocState | null {
+    if (!this.taken.length) return this.base.doc;
+    try {
+      const doc = this.taken.reduce((doc, ops) => applyOps(doc, ops, this.session, { erased: erasedIn(this.tab) }).doc, this.base.doc);
+      this.base = { doc, rev: this.base.rev };
+      this.taken = [];
+      return doc;
+    } catch (error) {
+      if (error instanceof Refusal) return null;
+      throw error;
+    }
+  }
+
+  /** Keeps that in the log, for the page that sends the edits if this one is closed first. */
+  private keepBase(): void {
+    const first = this.queued.find(item => !item.recovered)?.seq;
+    if (!this.wal || first === undefined || first === this.basedOn) return;
+    const doc = this.madeOn();
+    if (!doc) return;
+    this.basedOn = first;
+    this.wal.based(first, docToDisk({ ...doc, rev: this.base.rev }));
+  }
+
+  /** Sends what a page closed since left of this tab, if the page has nothing of its own under way. Resolves once it is taken over. */
+  async takeLeft(): Promise<void> {
+    if (this.wal && !this.stopped && !this.offline && !this.busy) await this.recover();
   }
 
   /** Takes what an earlier page left of this tab: it goes out before anything else waiting. */
@@ -504,7 +696,17 @@ export class TabSync {
     const entries = await this.wal!.recover();
     if (!entries.length || this.stopped) return;
     const now = Date.now();
-    this.recovered = entries.map(entry => ({ ops: entry.ops, seq: entry.seq, at: now, ...(entry.opId ? { opId: entry.opId } : {}), ...(entry.sent ? { landed: true } : {}) }));
+    this.recovered = entries.map(entry => ({
+      ops: entry.ops,
+      seq: entry.seq,
+      at: now,
+      madeAt: entry.at,
+      recovered: true,
+      ...(entry.opId ? { opId: entry.opId } : {}),
+      ...(entry.sent ? { landed: true } : {}),
+      ...(entry.base ? { base: { doc: docFromDisk(entry.base), rev: entry.base.rev } } : {}),
+    }));
+    if (entries.some(({ base }) => base)) this.apart = true;
     this.stale = true;
     this.pump();
   }
@@ -552,8 +754,11 @@ export class TabSync {
       void this.reread();
       return;
     }
+    // Nothing goes out unread after a while apart: it waits for the input method too.
+    if (this.apart && this.stale) return this.refresh();
     if (!this.queued.length) {
       if (this.stale) return this.refresh();
+      this.late = null;
       this.refresh();
       const waiters = this.waiters.splice(0);
       for (const done of waiters) done();
@@ -566,22 +771,34 @@ export class TabSync {
     const items = this.queued.slice(0, count);
     const opId = first.opId ?? `${this.session.sess}.${this.opBase}.w${++this.calls}`;
     this.wal?.sent(seqsOf(items), opId);
-    this.sending = { opId, items, replay: first.opId !== undefined };
+    this.sending = { opId, items, replay: first.opId !== undefined && !first.unanswered };
     this.refresh();
-    void this.send(opId, items.flatMap(item => item.ops));
+    void this.send(opId, items.flatMap(item => item.ops), this.lateness(items));
   }
 
-  private async send(opId: string, ops: Json[]): Promise<void> {
+  /** When the first and the last of the edits going out were made, if they go out long after. */
+  private lateness(items: readonly Pending[]): [from: number, to: number] | null {
+    const times = items.filter(item => !item.mends).map(madeAt);
+    if (times.length && (this.late || Date.now() - Math.min(...times) >= LATE_MS)) {
+      this.late = [Math.min(...times, ...(this.late ?? [])), Math.max(...times, ...(this.late ?? []))];
+    }
+    return this.late;
+  }
+
+  private async send(opId: string, ops: Json[], typedOffline: [from: number, to: number] | null): Promise<void> {
     if (this.wal) await this.wal.flushed(WAL_WAIT_MS);
     if (this.stopped) return;
-    const member: DocMember = { verb: 'update', ref: { object: 'node', id: this.node }, payload: { ops } as DocMember['payload'] };
+    const member: DocMember = { verb: 'update', ref: { object: 'node', id: this.node }, payload: { ops, ...(typedOffline ? { typedOffline } : {}) } as DocMember['payload'] };
     let answer: DocCallAnswer & Json;
     try {
       answer = (await this.transport.call({ sess: this.session.sess, opId, member })) as DocCallAnswer & Json;
     } catch (error) {
       if (await this.gone(error)) return this.closed();
-      // Unreachable: the same call again later (its opId makes a second landing a replay).
-      this.unreachable(() => void this.send(opId, ops));
+      // Unreachable: the tab is read once it isn't, and the same call goes again (its opId makes a second landing a replay).
+      for (const item of this.sending!.items) Object.assign(item, { opId, unanswered: true });
+      this.sending = null;
+      this.stale = true;
+      this.unreachable(() => this.pump());
       return;
     }
     this.reachable();
@@ -590,14 +807,21 @@ export class TabSync {
     if (answer.verdict === 'allow') {
       this.denials = 0;
       this.renewed = false;
+      this.landed = Date.now();
       this.queued.splice(0, sent.items.length);
       this.wal?.done(seqsOf(sent.items));
+      this.taken.push(ops);
+      if (!this.queued.length && !this.recovered) {
+        this.base = { doc: this.current, rev: this.base.rev };
+        this.taken = [];
+      }
       const rev = typeof answer.rev === 'number' ? answer.rev : undefined;
       if (rev !== undefined) for (const id of idsOfOps(sent.items.flatMap(item => item.ops))) this.landedAt.set(id, rev);
       if (rev !== undefined) {
         // A rev past ours plus this write: someone else wrote in between.
         if (rev > this.rev + (answer.noop || answer.replayed ? 0 : 1)) this.stale = true;
         this.rev = Math.max(this.rev, rev);
+        if (!this.stale) this.base.rev = this.rev;
       }
       // What an earlier page sent is read back rather than taken from an answer the page didn't ask for.
       if (sent.replay) this.stale = true;
@@ -608,6 +832,8 @@ export class TabSync {
       const results = Array.isArray(answer.results) ? (answer.results as Array<{ revived?: unknown; notRevived?: unknown }>) : [];
       for (const result of results) for (const id of [result.revived, result.notRevived]) if (typeof id === 'string') forgetErased(this.tab, id);
       if (results.some(result => typeof result.revived === 'string' || typeof result.notRevived === 'string')) this.stale = true;
+      const undecided = sent.items.some(asked) && Array.isArray(answer.notices) ? (answer.notices as Json[]).flatMap(({ code, suggestId }) => (code === 'nothing_open' ? [String(suggestId)] : [])) : [];
+      if (undecided.length) this.tellRejoined({ from: this.base.rev, to: this.rev, clashes: [], kept: [], aside: [], toCheck: [], undecided });
       if (!sent.replay) this.events.answered?.(answer, ops);
     } else if (answer.reason === 'not_your_session' && this.transport.renew && !this.renewed) {
       // Ids already minted under the old session still land: they are taken as given.
@@ -652,6 +878,9 @@ export class TabSync {
     if (this.stopped) return;
     const wait = this.backoff.fail();
     this.offline = true;
+    this.apart = true;
+    this.missed = true;
+    this.keepBase();
     this.refresh();
     if (this.retry) clearTimeout(this.retry.timer);
     this.retry = { timer: setTimeout(() => this.runRetry(), wait), run: again };
@@ -709,11 +938,25 @@ export class TabSync {
       this.unreachable(() => this.pump());
       return;
     }
-    this.reachable();
     this.reading = false;
+    // Closed meanwhile: what waits is another page's by now, and is not written back to the log.
+    if (this.stopped) return this.tellDropped([], this.terminal ?? undefined);
+    this.reachable();
     const shown = this.current;
     const saved = docFromDisk(tab.doc as unknown as DiskDoc);
-    const refused = this.rebase(saved);
+    this.passIdsOf(saved);
+    const caught = this.missed && tab.rev > this.base.rev ? { before: this.madeOn() ?? this.base.doc, shown, after: saved, from: this.base.rev } : null;
+    this.missed = false;
+    const refused = (this.apart && this.rejoin(saved, tab.rev)) || this.rebase(saved);
+    this.apart = false;
+    const since = this.base.rev;
+    for (const item of this.queued) {
+      delete item.base;
+      delete item.recovered;
+    }
+    this.base = { doc: saved, rev: tab.rev };
+    this.taken = [];
+    this.basedOn = null;
     const lost = [...this.dropped.splice(0), ...refused];
     const terminal = this.terminal;
     this.terminal = null;
@@ -721,7 +964,8 @@ export class TabSync {
     this.events.suggestions?.(tab.suggestions);
     if (!dropped && !terminal && lost.some(item => item.undo && !item.landed)) return this.halt(shown, saved, tab.rev);
     this.events.shadow(this.current, lost.length || dropped ? 'refused' : 'remote');
-    this.tellDropped(lost, terminal ?? undefined);
+    this.tellDropped(lost, terminal ?? undefined, since);
+    if (caught) for (const listener of caughtUpListeners) listener(caught, this.tab);
     this.pump();
   }
 
@@ -749,12 +993,78 @@ export class TabSync {
    * Says which words of dropped edits weren't saved (edits an earlier page may have landed say nothing). Dropped by a
    * refusal no retry gets past, it says so even without words.
    */
-  private tellDropped(lost: readonly Pending[], reason?: string): void {
+  private tellDropped(lost: readonly Pending[], reason?: string, since = this.base.rev): void {
     const all = [...this.dropped.splice(0), ...lost].filter(item => !item.landed);
     const words = textOfOps(all.flatMap(item => item.ops));
-    if (!words && !reason) return;
-    if (this.events.unsaved) this.events.unsaved(words, reason);
-    else for (const listener of unsavedListeners) listener(words, this.tab, reason);
+    if (!all.length && !reason) return;
+    if (!this.events.unsaved) for (const listener of unsavedListeners) listener(words, this.tab, reason, since);
+    else if (words || reason) this.events.unsaved(words, reason);
+  }
+
+  /**
+   * Joins what waited with the tab as read; answers what found no place (and is dropped), or `null` when there is no
+   * telling what others changed meanwhile.
+   */
+  private rejoin(doc: DocState, rev: number): Pending[] | null {
+    const runs: Array<{ base: DocState | null; rev: number; items: Pending[] }> = [];
+    for (const item of this.queued) {
+      const last = runs.at(-1);
+      if (item.base) runs.push({ base: item.base.doc, rev: item.base.rev, items: [item] });
+      else if (last && last.items[0]!.recovered === item.recovered) last.items.push(item);
+      else runs.push({ base: item.recovered ? null : this.madeOn(), rev: this.base.rev, items: [item] });
+    }
+    const found: Rejoin = { from: Math.min(rev, ...runs.map(run => run.rev)), to: rev, clashes: [], kept: [], aside: [], toCheck: [], undecided: [] };
+    let next = doc;
+    let repaired: Json[] = [];
+    const lost: Pending[] = [];
+    const left: Array<{ item: Pending; ops: Json[] }> = [];
+    for (const { base, items } of runs) {
+      if (!base) return null;
+      const now = next;
+      // One that went out and is no longer open may be this very choice: the server says so when it is sent again.
+      const stale = items.filter(item => {
+        const met = item.ops.flatMap(op => (op.op === 'decide' ? metElsewhere(String(op.suggestId), base, now) ?? [] : []));
+        return met.includes('changed') || (met.includes('gone') && !asked(item));
+      });
+      found.undecided.push(...stale.flatMap(item => item.ops.flatMap(op => (op.op === 'decide' ? [String(op.suggestId)] : []))));
+      this.wal?.done(seqsOf(stale));
+      const steps = items.filter(item => !stale.includes(item));
+      const joined = rejoin(base, now, steps.map(item => ({ ops: item.ops, landed: asked(item) && madeAlready(now, item.ops) })), this.session, erasedIn(this.tab), this.newSuggestion);
+      if (!joined) return null;
+      next = joined.doc;
+      found.clashes.push(...joined.clashes);
+      found.kept.push(...joined.kept);
+      found.aside.push(...joined.aside);
+      found.toCheck.push(...joined.toCheck);
+      repaired = [...repaired, ...joined.repair];
+      steps.forEach((item, index) => {
+        if (joined.unplaced.size && idsOfOps(item.ops).some(id => joined.unplaced.has(id))) lost.push(item);
+        left.push({ item, ops: joined.steps[index]! });
+      });
+    }
+    const gone = left.filter(({ ops }) => !ops.length).map(({ item }) => item);
+    const going = left.filter(({ ops }) => ops.length);
+    this.wal?.done(seqsOf(gone));
+    this.wal?.relaid(going.flatMap(({ item, ops }) => (item.seq === undefined ? [] : [{ seq: item.seq, ops: sameOps(item.ops, ops) ? item.ops : ops }])));
+    const lostCopies = lost.map(item => ({ ...item }));
+    this.queued = going.map(({ item, ops }) => {
+      const { base: _base, recovered: _recovered, ...kept } = item;
+      // Laid anew in one call with what mends it, so nobody sees one without the other.
+      if (repaired.length && !(asked(item) && ops.some(({ op }) => op === 'decide'))) return { ops, at: kept.at, ...(kept.madeAt !== undefined ? { madeAt: kept.madeAt } : {}), ...(kept.seq !== undefined ? { seq: kept.seq } : {}), ...(kept.undo ? { undo: true } : {}) };
+      return { ...kept, ops };
+    });
+    if (repaired.length) {
+      this.enqueue(repaired);
+      this.queued.at(-1)!.mends = true;
+    }
+    this.current = next;
+    if ([found.clashes, found.kept, found.aside, found.toCheck, found.undecided].some(list => list.length)) this.tellRejoined(found);
+    return lostCopies;
+  }
+
+  private tellRejoined(found: Rejoin): void {
+    if (this.events.rejoined) this.events.rejoined(found);
+    else for (const listener of rejoinedListeners) listener(found, this.tab);
   }
 
   /** Lays the queued ops on the tab as read; answers those refused (and dropped). */
@@ -764,7 +1074,7 @@ export class TabSync {
     const kept: Pending[] = [];
     for (const item of this.queued) {
       // Left by an earlier page that sent it, and the tab has what it made: it landed then.
-      if (item.landed && madeAlready(next, item.ops)) {
+      if (asked(item) && madeAlready(next, item.ops)) {
         this.wal?.done(seqsOf([item]));
         continue;
       }
@@ -773,7 +1083,8 @@ export class TabSync {
         kept.push(item);
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        refused.push(item);
+        // Refused for it landed: what it takes away is gone.
+        refused.push(item.unanswered && !idsOfOps(item.ops).length ? { ...item, landed: true } : item);
       }
     }
     this.wal?.done(seqsOf(refused));
@@ -782,6 +1093,21 @@ export class TabSync {
     return refused;
   }
 }
+
+const sameOps = (a: readonly Json[], b: readonly Json[]): boolean => a.length === b.length && a.every((op, index) => op === b[index]);
+
+/** What became, by the time of `now`, of a suggestion open in `was`; `null`: nothing. */
+function metElsewhere(id: string, was: DocState, now: DocState): 'changed' | 'gone' | null {
+  if (!proposalIds(was.blocks).includes(id)) return null;
+  if (!proposalIds(now.blocks).includes(id)) return 'gone';
+  return suggestionAsOf(was.blocks, id) === suggestionAsOf(now.blocks, id) ? null : 'changed';
+}
+
+/** When the person made it. */
+const madeAt = (item: Pending): number => item.madeAt ?? item.at;
+
+/** Whether a call carrying it went out before: it may have landed. */
+const asked = (item: Pending): boolean => !!(item.landed || item.unanswered);
 
 const seqsOf = (items: readonly Pending[]): number[] => items.flatMap(item => (item.seq === undefined ? [] : [item.seq]));
 

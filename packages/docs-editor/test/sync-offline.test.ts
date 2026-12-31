@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import type { DocHistoryResponse } from '@openartifactsai/runtime/doc-api';
 import { type PageNode, docToPage } from '../src/sync/page.ts';
 import { Backoff, backoffDelay } from '../src/sync/backoff.ts';
 import { type SyncStatus, textOfOps, wordsOfOps } from '../src/sync/tab-sync.ts';
@@ -55,7 +56,7 @@ describe('the write-ahead log', () => {
       entry('mine', 1, now - 300),
       entry('stale', 1, now - WAL_MAX_AGE_MS - 1),
     ];
-    const { take, drop } = claimPlan(entries, 'mine', new Set(['open']), now);
+    const { take, drop, tooOld } = claimPlan(entries, 'mine', new Set(['open']), now);
     assert.deepEqual(
       take.map(item => [item.ops[0]!.n, item.opId, item.sent ?? false, item.life, item.seq]),
       [
@@ -68,6 +69,9 @@ describe('the write-ahead log', () => {
     );
     // Taken: every entry of a closed page, the too old one too; the open page's and the claimer's own stay.
     assert.deepEqual(drop.map(key => `${key[2]}${key[3]}`).sort(), ['early1', 'early2', 'early3', 'early4', 'late1', 'stale1']);
+    // The person is told of what was let go for its age; words already in a tab of their own are not lost.
+    assert.equal(tooOld, now - WAL_MAX_AGE_MS - 1);
+    assert.equal(claimPlan([entry('stale', 1, 0, { aside: true }), entry('late', 1, now)], 'mine', new Set(), now).tooOld, null);
   });
 
   it('keeps ops until they land, notes the call that carries them, and hands what is left to the next page', async () => {
@@ -362,5 +366,59 @@ describe('a tab’s edits outlive a page that could not send them', () => {
     await doc.settle(a);
     assert.deepEqual(words, ['Lost words']);
     await Promise.all([a.stop(), b.stop()]);
+  });
+});
+
+describe('edits that come late', () => {
+  let doc: DocServer;
+  before(async () => {
+    doc = await startDocServer('# Notes\n\nThe first line.\n\nThe second line.');
+  });
+  after(() => doc.stop());
+
+  const typeEnd = (page: PageNode, block: number, text: string) => {
+    const paragraph = page.content![block]!;
+    (paragraph.content ??= []).push({ type: 'text', text });
+  };
+
+  it('says when edits were made that come more than a minute late, in the history and to the other pages', async () => {
+    const versions = async () => (await doc.post<DocHistoryResponse>('_api/doc/history', { tab: doc.tab })).versions;
+    const leave = async (words: string, madeAt: number) => {
+      const store = memoryWalStore();
+      const a = await doc.open('page-a', {
+        wal: sess => new TabWal({ store, doc: 'd', tab: doc.tab, life: `${sess}~a` }),
+        transport: base => ({ call: async () => Promise.reject(new TypeError('fetch failed')), read: base.read }),
+      });
+      const page = docToPage(a.sync.shadow);
+      typeEnd(page, 2, words);
+      a.sync.editPage(page);
+      await until(() => store.all().some(item => item.sent));
+      await a.stop();
+      await store.put(store.all().map(item => ({ ...item, at: madeAt })));
+      const b = await doc.open('page-b', { wal: sess => new TabWal({ store, doc: 'd', tab: doc.tab, life: `${sess}~b` }) });
+      await until(() => store.all().length === 0);
+      await doc.settle(b);
+      return b;
+    };
+    const heard: Array<[number, number] | undefined> = [];
+    const other = await doc.open('other', { onFrame: frame => heard.push(frame.typedOffline) });
+
+    const soon = await leave(' Soon.', Date.now() - 50_000);
+    assert.equal((await versions())[0]!.typedOffline, undefined);
+    assert.equal(soon.sync.landedLast > 0, true);
+    await soon.stop();
+
+    const madeAt = Date.now() - 2 * 3_600_000;
+    const late = await leave(' Late.', madeAt);
+    assert.deepEqual((await versions())[0]!.typedOffline, [madeAt, madeAt]);
+    const page = docToPage(late.sync.shadow);
+    typeEnd(page, 1, ' Now.');
+    late.sync.editPage(page);
+    await doc.settle(late, other);
+    const [now, before] = await versions();
+    assert.deepEqual([now!.typedOffline, before!.typedOffline], [undefined, [madeAt, madeAt]]);
+    assert.deepEqual(heard, [undefined, [madeAt, madeAt], undefined]);
+    await late.stop();
+    await other.stop();
   });
 });

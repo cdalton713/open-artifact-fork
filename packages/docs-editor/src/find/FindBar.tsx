@@ -148,6 +148,7 @@ function FindCard(): ReactNode {
         ref={card}
         role="search"
         data-testid="find-in-doc-seat"
+        data-ui-keyboard-lift=""
         aria-label={writable ? uiText('Find and replace') : uiText('Find')}
         className="absolute right-4 top-3 z-30 flex max-h-[calc(100%-1.5rem)] w-[min(24rem,calc(100vw-2rem))] flex-col items-stretch gap-1.5 overflow-y-auto p-2"
         onKeyDown={onKeyDown}
@@ -160,6 +161,7 @@ function FindCard(): ReactNode {
               ref={findField}
               id="doc-find-query"
               type="text"
+              enterKeyHint="go"
               spellCheck={false}
               autoComplete="off"
               maxLength={MAX_QUERY}
@@ -169,7 +171,7 @@ function FindCard(): ReactNode {
               className={`${FIELD} ${status ? 'pr-16' : ''}`}
               onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
-                if (event.key !== 'Enter' || isComposingKey(event.nativeEvent) || event.metaKey || event.ctrlKey || event.altKey) return;
+                if (event.key !== 'Enter' || isComposingKey(event.nativeEvent, 'search') || event.metaKey || event.ctrlKey || event.altKey) return;
                 event.preventDefault();
                 step(event.shiftKey ? -1 : 1);
               }}
@@ -211,6 +213,7 @@ function FindCard(): ReactNode {
               ref={replaceField}
               id="doc-find-replacement"
               type="text"
+              enterKeyHint="go"
               spellCheck={false}
               autoComplete="off"
               value={replacement}
@@ -219,7 +222,7 @@ function FindCard(): ReactNode {
               className={`${FIELD} flex-1`}
               onChange={event => setReplacement(event.target.value)}
               onKeyDown={event => {
-                if (event.key !== 'Enter' || isComposingKey(event.nativeEvent) || event.repeat || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+                if (event.key !== 'Enter' || isComposingKey(event.nativeEvent, 'search') || event.repeat || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
                 event.preventDefault();
                 if (!offOne) replaceFromBar(false);
               }}

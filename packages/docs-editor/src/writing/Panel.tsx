@@ -3,17 +3,21 @@ import { announce } from '@openartifactsai/editor-kit';
 import { ChromeButton } from '@openartifactsai/editor-kit/react';
 import { Button, isComposingKey } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
-import { LoaderCircle, Sparkles, X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { closeHistory } from 'prosemirror-history';
 import { TextSelection } from 'prosemirror-state';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { docClient } from '../app/doc-client.ts';
+import { serverGone } from '../app/online.ts';
 import { maybeSession } from '../app/session.ts';
 import { getDocs, useDocs } from '../app/store.ts';
 import { commentOnSelection } from '../comments/actions.ts';
 import { canComment, setCommentUi } from '../comments/store.ts';
 import { pmDocOf } from '../editor/binding.ts';
 import { currentView, useEditor } from '../editor/format.ts';
+import { isCutOff } from '../offline/connection.ts';
+import { heldOffline, useHeldReason } from '../offline/held.ts';
+import { NEEDS_CONNECTION } from '../offline/words.ts';
 import { suggestingNow, useProposedEdits } from '../suggest/mode.ts';
 import { Activity } from './Activity.tsx';
 import { OverviewPanel } from './OverviewPanel.tsx';
@@ -24,10 +28,12 @@ import {
   type Answer,
   CATEGORIES,
   CATEGORY_LABELS,
+  HELPLINES,
   isEditTask,
   isStructuralTask,
   LABELS,
   type Material,
+  NOTHING_TO_FIX,
   PROGRESS_LABELS,
   READER_LABELS,
   READERS,
@@ -35,6 +41,7 @@ import {
   type Task,
   UNFINISHED,
 } from './requests.ts';
+import { ProgressRow } from './ProgressRow.tsx';
 import { closeWork, type Work, useWork } from './store.ts';
 
 const CHANGED = uiText('These words have changed since you asked. Select them again.');
@@ -106,6 +113,7 @@ function Request({ work, task }: { work: Work; task: Task }): ReactNode {
   const changed = useEditor(state => state.state?.doc !== doc || state.tab !== tab);
   const suggesting = useProposedEdits();
   const writable = useDocs(state => state.writable && !state.outdated && state.saving[tab] !== 'stopped');
+  const held = useHeldReason();
   const edit = isEditTask(task);
   const blocked = edit && (!writable || suggesting);
   useEffect(() => {
@@ -117,6 +125,7 @@ function Request({ work, task }: { work: Work; task: Task }): ReactNode {
   if (edit && !passage) return <p role="alert">{uiText('Choose plain text without chips, mixed formatting or open suggestions.')}</p>;
 
   const run = async () => {
+    if (heldOffline()) return;
     const sample = maybeSession()?.sample;
     const sync = docClient().openTabOf(tab)?.sync;
     if (!sample || !sync || call.current || currentView()?.state.doc !== doc || getDocs().activeTab !== tab) return;
@@ -127,6 +136,7 @@ function Request({ work, task }: { work: Work; task: Task }): ReactNode {
       source = { tab: page.textBetween(0, page.content.size, '\n', ' ') };
     }
     if (source.tab !== undefined && !source.tab.trim()) return setError(uiText('Write something first'));
+    if (isCutOff()) return setError(NEEDS_CONNECTION);
     if (task === 'review') Object.assign(source, { reader, categories });
     if (request.trim() || asked) {
       source.request = request.trim() || asked;
@@ -143,9 +153,9 @@ function Request({ work, task }: { work: Work; task: Task }): ReactNode {
       setSelectedVariant(0);
       setAsked(source.request ?? '');
       setRequest('');
-      announce(uiText('Agent finished'));
+      announce('say' in result ? result.say || uiText('Support') : uiText('Agent finished'));
     } catch (failure) {
-      if (!controller.signal.aborted) setError(requestFailure(failure));
+      if (!controller.signal.aborted) setError(serverGone() ? NEEDS_CONNECTION : requestFailure(failure));
     } finally {
       if (call.current === controller) {
         call.current = null;
@@ -304,13 +314,19 @@ function Request({ work, task }: { work: Work; task: Task }): ReactNode {
                 onClick={() => setSelectedVariant(index)}
               >
                 {title && <h3 className="font-semibold">{title}</h3>}
-                {lines.map((line, at) => (
-                  <p key={at} dir="auto">
-                    {line}
-                  </p>
-                ))}
+                {lines.map((line, at) =>
+                  line ? (
+                    <p key={at} dir="auto">
+                      {line}
+                    </p>
+                  ) : (
+                    <p key={at} dir="auto" className="text-chrome-muted">
+                      <del>{passage?.lines[at]?.text}</del>
+                    </p>
+                  ),
+                )}
                 {same ? (
-                  <p className="text-chrome-muted">{task === 'spell' ? uiText('That\u2019s spelled right.') : uiText('No change')}</p>
+                  <p className="text-chrome-muted">{task === 'spell' ? NOTHING_TO_FIX : uiText('No change')}</p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
                     <Button variant="primary" onClick={() => apply(lines)}>
@@ -325,6 +341,19 @@ function Request({ work, task }: { work: Work; task: Task }): ReactNode {
             );
           })}
         </div>
+      )}
+      {answer && !busy && 'say' in answer && (
+        <section className="space-y-2 rounded-lg border border-chrome-line p-3" data-writing-said={answer.care ? 'care' : 'say'}>
+          {answer.care && <h3 className="font-semibold">{uiText('Support')}</h3>}
+          {answer.say && <p dir="auto">{answer.say}</p>}
+          {answer.care ? (
+            <a href={`https://${HELPLINES}`} target="_blank" rel="noopener noreferrer" className="text-chrome-accent underline underline-offset-2">
+              {HELPLINES}
+            </a>
+          ) : (
+            <p className="text-chrome-muted">{uiText('Nothing was changed.')}</p>
+          )}
+        </section>
       )}
       {answer && !busy && 'notes' in answer && (
         <>
@@ -365,20 +394,15 @@ function Request({ work, task }: { work: Work; task: Task }): ReactNode {
           })}
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {held && !busy ? <p role="status">{held}</p> : error && <p role="alert">{error}</p>}
       {busy ? (
-        <div className="flex items-center gap-2" role="status">
-          <LoaderCircle className="size-4 animate-spin" />
-          <span className="flex-1">{PROGRESS_LABELS[task]}</span>
-          <Button
-            onClick={() => {
-              call.current?.abort();
-              setError(UNFINISHED);
-            }}
-          >
-            {uiText('Stop')}
-          </Button>
-        </div>
+        <ProgressRow
+          words={PROGRESS_LABELS[task]}
+          onStop={() => {
+            call.current?.abort();
+            setError(UNFINISHED);
+          }}
+        />
       ) : (
         <form
           className="flex flex-col gap-2"
@@ -402,7 +426,7 @@ function Request({ work, task }: { work: Work; task: Task }): ReactNode {
               : uiText('Your model receives the text of this tab. Other readers only see changes you keep.')}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" type="submit" disabled={(!categories.length && task === 'review') || (task === 'change' && !request.trim() && !answer)}>
+            <Button variant="primary" type="submit" disabled={!!held || (!categories.length && task === 'review') || (task === 'change' && !request.trim() && !answer)}>
               {action}
             </Button>
             <Button variant="ghost" onClick={() => closeWork()}>

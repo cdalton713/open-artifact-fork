@@ -14,6 +14,7 @@ import { useEditor } from '../editor/format.ts';
 import { chipWordsOnPage } from '../find/controller.ts';
 import { mayLock, setLocked } from '../saving/lock.ts';
 import { LOCK_MENU_WORDS } from '../saving/words.ts';
+import { useHeldReason } from '../offline/held.ts';
 import { toggleShortcuts } from './ShortcutsDialog.tsx';
 import { setTopBar } from './store.ts';
 import { countEditor, countLines } from './word-count.ts';
@@ -56,6 +57,7 @@ export function DocMenu({ trigger }: { trigger: ReactElement<Record<string, unkn
   const locked = useDocs(state => !!state.project?.locked);
   const hasComments = !!maybeSession()?.comments;
   const lockable = mayLock();
+  const held = useHeldReason();
   return (
     <ChromeMenu align="start" trigger={trigger}>
       {hasComments ? (
@@ -80,13 +82,15 @@ export function DocMenu({ trigger }: { trigger: ReactElement<Record<string, unkn
       </ChromeMenuItem>
       {writable || lockable ? <ChromeMenuSeparator /> : null}
       {writable ? (
-        <ChromeMenuItem icon={<Pencil className={ICON} strokeWidth={1.5} />} onSelect={() => setTopBar({ renaming: true })}>
+        <ChromeMenuItem icon={<Pencil className={ICON} strokeWidth={1.5} />} disabled={!!held} reason={held} onSelect={() => setTopBar({ renaming: true })}>
           {uiText('Rename')}
         </ChromeMenuItem>
       ) : null}
       {lockable ? (
         <ChromeMenuItem
           icon={locked ? <LockOpen className={ICON} strokeWidth={1.5} /> : <Lock className={ICON} strokeWidth={1.5} />}
+          disabled={!!held}
+          reason={held}
           onSelect={() => void setLocked(!locked)}
         >
           {locked ? LOCK_MENU_WORDS.unlock : LOCK_MENU_WORDS.lock}

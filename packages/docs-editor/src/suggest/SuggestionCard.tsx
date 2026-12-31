@@ -6,7 +6,7 @@ import { getToolbarKeyTarget } from '@openartifactsai/editor-kit';
 import { copyText } from '../selbar/links.ts';
 import { docLinkUrl } from '../selbar/navigate.ts';
 import { ChromeMenu, ChromeMenuItem, TipButton, TipGroup, timeAgo } from '@openartifactsai/editor-kit/react';
-import { ConfirmDialog, cn } from '@openartifactsai/ui';
+import { Button, ConfirmDialog, cn } from '@openartifactsai/ui';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Bot, Check, ChevronDown, ChevronUp, Link2, MessageSquareReply, MoreHorizontal, Trash2, Undo2, User, X } from 'lucide-react';
 import { type CSSProperties, forwardRef, type KeyboardEvent, type MouseEvent, type ReactNode, useState } from 'react';
@@ -14,12 +14,16 @@ import { useDocs } from '../app/store.ts';
 import { dateLocale } from '../i18n/dates.ts';
 import { currentView } from '../editor/format.ts';
 import { decide, decideAll, revealSuggestion, stepSuggestion } from './decide.ts';
-import type { SuggestionCard as CardModel } from './model.ts';
 import { FOCUSED_CARD_WORDS, useChangedCard } from './focused-card.ts';
 import { useSuggestionReply } from './reply.ts';
 import { setSuggest, useSuggest, type Verdict } from './store.ts';
-import { decisionLabel, gapBetween, sentenceText, type Sentence } from './summary.ts';
-import { nameOfPerson } from '../app/people.ts';
+import { decisionLabel, gapBetween, joinSentences, sentenceText, type Sentence } from './summary.ts';
+import { ForWhom } from '../app/ForWhom.tsx';
+import { askerName, nameOfPerson, usePeopleNames } from '../app/people.ts';
+import { type ClashCard, clashCard, clashSaid, useClashes } from '../offline/clashes.ts';
+import { useHeldReason } from '../offline/held.ts';
+import { suggestedAt, useLateEdits } from '../offline/late-edits.ts';
+import { type SuggestionCard as CardModel, useOpenSuggestions } from './model.ts';
 
 const ICON = { className: 'size-4', strokeWidth: 1.75 } as const;
 
@@ -61,11 +65,15 @@ function author(card: CardModel, me: { id: string; name: string } | null): strin
 /** Who made a suggestion, with their avatar, and when. */
 export function CardByline({ card }: { card: CardModel }): ReactNode {
   const me = useDocs(state => state.me);
+  const name = usePeopleNames(state => state.names[card.by]);
+  const asker = card.agent && !card.mine ? askerName(card.by, name, me) : null;
+  const at = useLateEdits(state => (card.at ? suggestedAt(card.by, card.at, state.by) : ''));
   return (
     <span className="flex min-w-0 flex-1 flex-col leading-4">
       <span className="truncate text-[13px] font-medium">{author(card, me)}</span>
-      <span className="truncate text-[12px] text-chrome-muted" title={card.at ? new Date(card.at).toLocaleString(dateLocale()) : undefined}>
-        {[card.agent && card.mine ? uiText('for you') : '', card.at ? timeAgo(card.at) : ''].filter(Boolean).join(' · ')}
+      <span className="truncate text-[12px] text-chrome-muted" title={at ? new Date(at).toLocaleString(dateLocale()) : undefined}>
+        {asker ? <ForWhom name={asker} /> : card.agent && card.mine ? uiText('for you') : null}
+        {at ? `${asker || (card.agent && card.mine) ? ' · ' : ''}${timeAgo(at)}` : null}
       </span>
     </span>
   );
@@ -94,6 +102,22 @@ function moveInActions(event: KeyboardEvent<HTMLDivElement>): void {
   buttons[target]!.focus();
 }
 
+/** The two versions of a place both wrote in, or why a line is offered again. */
+function ClashView({ clash: { why, versions } }: { clash: ClashCard }): ReactNode {
+  if (!versions) return why ? <p className="text-[13px] leading-5 text-chrome-muted">{why}</p> : null;
+  return (
+    <div className="flex flex-col gap-1.5 text-[13px] leading-5 [overflow-wrap:anywhere]">
+      {versions.around ? <p dir="auto" className="text-chrome-muted">{versions.around}</p> : null}
+      {versions.list.map(({ label, text }) => (
+        <div key={label} data-testid="clash-version">
+          <div className="text-[12px] leading-4 text-chrome-muted">{label}</div>
+          <div dir="auto">{text}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export interface SuggestionCardProps {
   card: CardModel;
   tab: string;
@@ -115,8 +139,11 @@ export const SuggestionCardView = forwardRef<HTMLDivElement, SuggestionCardProps
   const commentable = useDocs(state => state.commentable);
   const busy = useSuggest(state => state.busy);
   const reply = useSuggestionReply(state => state.handler);
-  const text = sentenceText(card.sentence);
   const withdraws = card.mine && !card.agent;
+  const record = useClashes(state => state.known[card.id]);
+  const shadow = useOpenSuggestions(state => state.shadow);
+  const clash = withdraws && shadow ? clashCard(shadow, card.id, record) : null;
+  const text = clash?.versions ? clashSaid(clash) : clash?.why ? joinSentences(clash.why, sentenceText(card.sentence)) : sentenceText(card.sentence);
   const shown = selected || floating;
   const changed = useChangedCard(state => state.id === card.id);
 
@@ -185,10 +212,12 @@ export const SuggestionCardView = forwardRef<HTMLDivElement, SuggestionCardProps
               onKeyDown={moveInActions}
               className={cn('flex items-center gap-0.5 transition-opacity', !shown && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')}
             >
-              <TipButton square tip={uiText('Accept suggestion')} aria-label={decisionLabel('Accept', card.sentence)} disabled={busy} onClick={run('accept')}>
-                <Check {...ICON} />
-              </TipButton>
-              {withdraws ? (
+              {clash ? null : (
+                <TipButton square tip={uiText('Accept suggestion')} aria-label={decisionLabel('Accept', card.sentence)} disabled={busy} onClick={run('accept')}>
+                  <Check {...ICON} />
+                </TipButton>
+              )}
+              {clash ? null : withdraws ? (
                 <TipButton square tip={uiText('Withdraw suggestion')} aria-label={uiText('Withdraw suggestion')} disabled={busy} onClick={run('withdraw')}>
                   <Undo2 {...ICON} />
                 </TipButton>
@@ -207,7 +236,18 @@ export const SuggestionCardView = forwardRef<HTMLDivElement, SuggestionCardProps
           </TipButton>
         ) : null}
       </div>
-      <SentenceView sentence={card.sentence} />
+      {clash?.why || clash?.versions ? <ClashView clash={clash} /> : null}
+      {clash?.versions ? null : <SentenceView sentence={card.sentence} />}
+      {clash && writable ? (
+        <div className="-ml-0.5 flex flex-wrap gap-1.5" data-clash-choice={clash.versions ? '' : undefined}>
+          <Button size="sm" data-testid="clash-accept" disabled={busy} onClick={run('accept')}>
+            {clash.accept}
+          </Button>
+          <Button size="sm" data-testid="clash-leave" disabled={busy} onClick={run('withdraw')}>
+            {clash.leave}
+          </Button>
+        </div>
+      ) : null}
       {changed ? (
         <div className="text-[13px] text-chrome-muted" data-testid="suggestion-changed-line">
           {FOCUSED_CARD_WORDS.changed}
@@ -249,6 +289,7 @@ export const SuggestionCardView = forwardRef<HTMLDivElement, SuggestionCardProps
 
 function AllMenu({ total, tab, id, own }: { total: number; tab: string; id: string; own: boolean }): ReactNode {
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const held = useHeldReason();
   return (
     <>
       <ChromeMenu
@@ -275,10 +316,10 @@ function AllMenu({ total, tab, id, own }: { total: number; tab: string; id: stri
         ) : null}
         {total > 1 ? (
           <>
-            <ChromeMenuItem icon={<Check {...ICON} />} onSelect={() => void decideAll('accept')}>
+            <ChromeMenuItem icon={<Check {...ICON} />} disabled={!!held} reason={held} onSelect={() => void decideAll('accept')}>
               {uiFormat`Accept all ${total}`}
             </ChromeMenuItem>
-            <ChromeMenuItem icon={<X {...ICON} />} onSelect={() => void decideAll('reject')}>
+            <ChromeMenuItem icon={<X {...ICON} />} disabled={!!held} reason={held} onSelect={() => void decideAll('reject')}>
               {uiFormat`Reject all ${total}`}
             </ChromeMenuItem>
           </>

@@ -13,9 +13,11 @@
 import { uiText } from '@openartifactsai/ui/language';
 import { type Block, type DocState, type Inline, type Proposal, findBlock, isText, suggestionAsOf, walk } from '@openartifactsai/docs-core';
 import type { Node as PMNode, ResolvedPos, Slice } from 'prosemirror-model';
-import type { EditorState, Transaction } from 'prosemirror-state';
+import { type EditorState, Selection, type Transaction } from 'prosemirror-state';
+import { cellAround } from 'prosemirror-tables';
 import { AddMarkStep, RemoveMarkStep, ReplaceStep, Transform } from 'prosemirror-transform';
 import { liveKind } from '../code/languages.ts';
+import { crossesCells } from '../editor/across-cells.ts';
 import { isSuggestionMark, schema } from '../editor/schema.ts';
 import { beginsWithFormula, withoutFormula } from '../formula/formulas.ts';
 
@@ -99,7 +101,7 @@ export function itemCount(content: readonly Json[]): number {
 }
 
 /** A text block of the editor's doc, with the model's block it shows. */
-interface TextPlace {
+export interface TextPlace {
   node: PMNode;
   /** Position of the block's content start. */
   start: number;
@@ -109,7 +111,7 @@ interface TextPlace {
   $pos: ResolvedPos;
 }
 
-function textPlace(ctx: PlanContext, pos: number): TextPlace | null {
+export function textPlace(ctx: PlanContext, pos: number): TextPlace | null {
   const $pos = ctx.state.doc.resolve(pos);
   const node = $pos.parent;
   const bid = node.attrs.bid;
@@ -140,13 +142,13 @@ export function itemIndexAt(node: PMNode, offset: number): number {
 const index = (place: TextPlace, pos: number) => itemIndexAt(place.node, pos - place.start);
 
 /** A proposal the person may add to, else null. */
-const ownOf = (ctx: PlanContext, proposal: Proposal | undefined) => (proposal && ctx.mine(proposal.id) ? proposal.id : null);
+export const ownOf = (ctx: PlanContext, proposal: Proposal | undefined) => (proposal && ctx.mine(proposal.id) ? proposal.id : null);
 
 /** The block's own suggestion, when it is an addition (or a join) of the person's. */
-const ownBlock = (ctx: PlanContext, block: Block) => (block.suggest?.op === 'ins' || block.suggest?.op === 'join' ? ownOf(ctx, block.suggest) : null);
+export const ownBlock = (ctx: PlanContext, block: Block) => (block.suggest?.op === 'ins' || block.suggest?.op === 'join' ? ownOf(ctx, block.suggest) : null);
 
 /** An item of someone else's suggestion among `items`. */
-const foreign = (ctx: PlanContext, items: readonly Inline[]) => items.some(item => item.suggest && !ctx.mine(item.suggest.id));
+export const foreign = (ctx: PlanContext, items: readonly Inline[]) => items.some(item => item.suggest && !ctx.mine(item.suggest.id));
 
 /** Words may join the person's own proposed deletion. A change across blocks or a change of shape may not. */
 const ownDeletion = (ctx: PlanContext, block: Block) => block.suggest?.op === 'del' ? ownOf(ctx, block.suggest) : null;
@@ -161,11 +163,11 @@ export function hasTextInDeletion(part: Block): boolean {
   return false;
 }
 
-const closedBlock = (ctx: PlanContext, block: Block) => !!block.suggest && !ownBlock(ctx, block);
+export const closedBlock = (ctx: PlanContext, block: Block) => !!block.suggest && !ownBlock(ctx, block);
 
 /**
  * Inline content (typed or pasted words, a line break) going in at `from`..`to` of one text block: added, and the
- * words it goes over struck.
+ * words it goes over struck after it.
  */
 export function planInsert(ctx: PlanContext, from: number, to: number, content: Json[]): Plan | null {
   const place = textPlace(ctx, from);
@@ -195,11 +197,11 @@ export function planInsert(ctx: PlanContext, from: number, to: number, content: 
   const source = { as: 'inline', from: { kind: 'inline', content } };
   const made = { ids: { from: ids[0], count }, with: source, suggest: id };
   let op: Json;
-  if (b > a) op = { op: 'replace', target: chars(inline[a]!.id, inline[b - 1]!.id), ...made };
-  else if (a > 0) op = { op: 'insert', target: chars(inline[a - 1]!.id), side: 'after', ...made };
+  if (a > 0) op = { op: 'insert', target: chars(inline[a - 1]!.id), side: 'after', ...made };
   else if (inline.length) op = { op: 'insert', target: chars(inline[0]!.id), side: 'before', ...made };
   else op = { op: 'insert', target: blocks(block.id), side: 'start', ...made };
-  return { kind: 'write', ops: [op], id, caret: { bid: block.id, after: ids[count - 1]! } };
+  const struck: Json[] = b > a ? [{ op: 'delete', target: chars(inline[a]!.id, inline[b - 1]!.id), suggest: id }] : [];
+  return { kind: 'write', ops: [op, ...struck], id, caret: { bid: block.id, after: ids[count - 1]! } };
 }
 
 /**
@@ -213,14 +215,14 @@ export function planRemove(ctx: PlanContext, from: number, to: number, dir: -1 |
 }
 
 /** A text block a range runs over, with the items of it inside the range. */
-interface TextSpan {
+export interface TextSpan {
   place: TextPlace;
   a: number;
   b: number;
 }
 
 /** The text blocks `from`..`to` runs over, and whether anything else (a picture, a rule) is in it too. */
-function textSpans(ctx: PlanContext, from: number, to: number): { spans: TextSpan[]; other: boolean } {
+export function textSpans(ctx: PlanContext, from: number, to: number): { spans: TextSpan[]; other: boolean } {
   const spans: TextSpan[] = [];
   let other = false;
   ctx.state.doc.nodesBetween(from, to, (node, pos) => {
@@ -301,6 +303,17 @@ export function planDeleteChar(ctx: PlanContext, pos: number, dir: -1 | 1): Plan
 }
 
 /**
+ * At the edge of a cell there is no break to take out. Backspace in front of the words under a table puts the caret in
+ * its last cell; any other key there does nothing. Undefined where no cell begins or ends.
+ */
+function pastTable(ctx: PlanContext, { $pos, start, node }: TextPlace, dir: -1 | 1): Plan | null | undefined {
+  const above = Selection.findFrom(ctx.state.doc.resolve($pos.before()), -1, true);
+  if (!above || !crossesCells({ $from: above.$to, $to: ctx.state.doc.resolve(start) })) return undefined;
+  const place = dir < 0 && node.type !== schema.nodes.codeBlock && $pos.node(-1).type !== schema.nodes.blockquote && !cellAround($pos) ? textPlace(ctx, above.to) : null;
+  return place && { kind: 'move', caret: { bid: place.block.id, after: place.block.inline!.at(-1)?.id ?? null } };
+}
+
+/**
  * Backspace at a text block's start, or Delete at the end of the one before: an empty block the person suggested goes;
  * else the break between the two is suggested to go (planJoin).
  */
@@ -315,6 +328,8 @@ function planEdge(ctx: PlanContext, place: TextPlace, dir: -1 | 1): Plan | null 
     if (!found) return refuse(REFUSALS.notYet);
     target = found;
   } else if (place.start <= 1 && place.depth === 1) return null;
+  const across = pastTable(ctx, target, dir);
+  if (across !== undefined) return across;
   const holder = target.$pos.node(target.depth - 1);
   const setting = holder.type === schema.nodes.listItem && typeof holder.attrs.suggestOp === 'string' && holder.attrs.suggestOp.startsWith('set:') ? (holder.attrs.suggestId as string) : null;
   if (setting && !ctx.mine(setting) && !target.block.inline!.length) return refuse(REFUSALS.settingRides);

@@ -1,5 +1,9 @@
 /** What the tab list is doing: which tab is being renamed or deleted, what is folded, and a write in flight. */
+import type { DocFile } from '@openartifactsai/runtime/doc-api';
+import { useMemo } from 'react';
 import { create } from 'zustand';
+import { useDocs } from '../app/store.ts';
+import { withNewNames } from './tree.ts';
 
 export interface Renaming {
   id: string;
@@ -10,6 +14,8 @@ export interface TabsUiState {
   /** The tab picker's list is open. */
   pickerOpen: boolean;
   renaming: Renaming | null;
+  /** Names just typed, by tab, until the doc lists them. */
+  newNames: Record<string, string>;
   /** The tab whose delete is being confirmed. */
   deleting: string | null;
   /** The list of deleted tabs (to restore one) is open. */
@@ -29,6 +35,7 @@ export interface TabsUiState {
 export const useTabsUi = create<TabsUiState>(() => ({
   pickerOpen: false,
   renaming: null,
+  newNames: {},
   deleting: null,
   deletedOpen: false,
   secondTab: null,
@@ -40,6 +47,13 @@ export const useTabsUi = create<TabsUiState>(() => ({
 
 export const setTabsUi = useTabsUi.setState;
 export const getTabsUi = useTabsUi.getState;
+
+/** The doc's tabs, a name just typed standing in for the one it replaces. */
+export function useTabFiles(): DocFile[] | undefined {
+  const files = useDocs(state => state.project?.files);
+  const newNames = useTabsUi(state => state.newNames);
+  return useMemo(() => files && withNewNames(files, newNames), [files, newNames]);
+}
 
 /** Opens a row so its subtabs show. */
 export const expandRow = (id: string) => setTabsUi(state => (state.expanded[id] === false ? { expanded: { ...state.expanded, [id]: true } } : state));

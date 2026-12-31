@@ -8,14 +8,17 @@ import { CircleCheck, CircleDashed, UserRound } from 'lucide-react';
 import { Fragment, type ReactNode, type Ref, type RefCallback, useCallback, useEffect, useState } from 'react';
 import { assignableIn, mentionsAgent, pressReactionThread, reply, replyGoesToAgent } from './actions.ts';
 import { TargetWaiting } from './AgentTarget.tsx';
-import { shownLabel } from './anchor.ts';
+import { onWholeBlock, shownLabel } from './anchor.ts';
 import { type AssignStep, assignNoteText, assignSteps, assignedLabel } from './assign.ts';
 import { Composer, EDITORS_ONLY_SEND_BOX, Initial, type SendBoxSpec, useAssignBox } from './Composer.tsx';
+import { EARLIER_VERSION } from './earlier-version.ts';
+import { KeptReplies } from './KeptCard.tsx';
 import { Message } from './Message.tsx';
 import { annotate } from './marks.ts';
 import { MarksAttachment, MarksThumb } from './MarksPicture.tsx';
 import { commentDate, commentTime } from './time.ts';
 import { seen, useUnread } from './reads.ts';
+import { revealThread } from './reveal.ts';
 import { type Hold, agentName, agentNeedsEditAccess, canAskAgent, canComment, docComments, myName, setActive, useCommentUi } from './store.ts';
 import { isOwn, reactionCount, resolvedWords } from './threads.ts';
 import { unreadIsReply } from './unread.ts';
@@ -56,7 +59,34 @@ function Quote({ thread, hold }: { thread: CommentThread; hold: Hold | undefined
         <span className="font-medium">{uiText('was on:')}</span> <span className="line-through">{threadLabel(thread)}</span>
       </div>
     );
+  if (thread.messages[0]?.text.startsWith(EARLIER_VERSION))
+    return (
+      <div className="mb-2 truncate text-[12px] text-chrome-muted" title={threadLabel(thread)} data-testid="was-on-line">
+        <span className="font-medium">{uiText('was on:')}</span> {threadLabel(thread)}
+      </div>
+    );
   return <div className="mb-2 line-clamp-2 border-l-2 border-chrome-muted/50 pl-2 text-[12px] text-chrome-muted">{threadLabel(thread)}</div>;
+}
+
+/** The block a thread is on, by name: a press scrolls the text to it (and opens its tab). */
+function BlockName({ thread }: { thread: CommentThread }): ReactNode {
+  return (
+    <div className="mb-2 flex border-l-2 border-chrome-muted/50 pl-2 text-[12px]">
+      <Tip label={uiText('Show this block in the document')} side="top">
+        <button
+          type="button"
+          data-thread-block=""
+          className="min-w-0 cursor-pointer truncate font-medium text-chrome-fg outline-none hover:underline focus-visible:underline"
+          onClick={event => {
+            event.stopPropagation();
+            void revealThread(thread);
+          }}
+        >
+          {threadLabel(thread)}
+        </button>
+      </Tip>
+    </div>
+  );
 }
 
 /** Where the agent is with the thread, under its messages, and the session it works in (its title, model and effort). */
@@ -258,6 +288,7 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
   const root = rootStep.message;
   const me = myName();
   const resolved = thread.status === 'resolved';
+  const onBlock = hold !== 'detached' && !!thread.label && onWholeBlock(docComments.anchorOf(thread), thread.label);
   const shown = open ? steps : [];
   const replies = steps.filter(step => !step.note).length;
   const assignee = (steps.at(-1) ?? rootStep).after;
@@ -316,7 +347,7 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
     >
       {news ? <span aria-hidden="true" data-unread-dot="" className="absolute top-2 left-2 size-1.5 rounded-full bg-chrome-accent" /> : null}
       {inList && tabName ? <div className="mb-1 truncate text-[11px] font-medium uppercase tracking-wide text-chrome-muted">{tabName}</div> : null}
-      {inList || hold === 'detached' ? <Quote thread={thread} hold={hold} /> : null}
+      {onBlock ? <BlockName thread={thread} /> : inList || hold === 'detached' || root.text.startsWith(EARLIER_VERSION) ? <Quote thread={thread} hold={hold} /> : null}
       {resolved ? (
         <div className="mb-2 flex items-center gap-1 text-[12px] text-chrome-muted">
           <CircleCheck className="size-3.5 text-chrome-accent" />
@@ -365,6 +396,7 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
           <AgentProgress thread={thread} />
         </div>
       ) : null}
+      {open ? <KeptReplies thread={thread.id} /> : null}
       {open && canComment() ? <ReplyBox thread={thread} /> : null}
     </div>
   );

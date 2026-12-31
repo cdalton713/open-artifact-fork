@@ -1,7 +1,7 @@
 /**
  * "See the whole table": once in this browser, when a table of the text is cut off on the right while the page has
  * plenty of room beside the text, a tip over the table's corner offers to stretch it across the page. It waits while
- * the person is busy and gives up after a while; typing in the doc puts it away for the rest of the visit.
+ * the person is busy and gives up after a while; their first change to the doc puts it away for the rest of the visit.
  */
 import { ChromePopover } from '@openartifactsai/editor-kit/react';
 import { Button, toast } from '@openartifactsai/ui';
@@ -11,6 +11,7 @@ import type { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useEditor } from '../editor/format.ts';
 import { isTable } from '../editor/schema.ts';
+import { onPersonEdit } from '../page/person-edits.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 import { type TableHost, layTable } from './table-look.ts';
 
@@ -43,6 +44,9 @@ function markShown(): void {
     // Shown again in a later page, at most.
   }
 }
+
+/** The person has changed a doc in this visit: the tip is not for them. */
+let edited = false;
 
 interface CutTable {
   pos: number;
@@ -102,7 +106,6 @@ export function TableTip(): ReactNode {
     if (!view || !scroller || shownBefore()) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let typedAt = 0;
-    let typed = false;
     let shown = false;
     const busy = () =>
       document.visibilityState !== 'visible' ||
@@ -111,7 +114,7 @@ export function TableTip(): ReactNode {
     const consider = (tries = TRIES) => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (shown || typed || shownBefore() || view.isDestroyed) return;
+        if (shown || edited || shownBefore() || view.isDestroyed) return;
         const found = cutTable(view);
         if (!found) return;
         if (busy()) {
@@ -125,9 +128,12 @@ export function TableTip(): ReactNode {
     };
     const onKey = () => {
       typedAt = Date.now();
-      typed = true;
-      setCut(null);
     };
+    const stopEdits = onPersonEdit(() => {
+      if (edited) return;
+      edited = true;
+      setCut(null);
+    });
     const onMove = () => consider();
     consider();
     scroller.addEventListener('scroll', onMove, { passive: true });
@@ -135,6 +141,7 @@ export function TableTip(): ReactNode {
     view.dom.addEventListener('keydown', onKey);
     return () => {
       clearTimeout(timer);
+      stopEdits();
       scroller.removeEventListener('scroll', onMove);
       window.removeEventListener('resize', onMove);
       view.dom.removeEventListener('keydown', onKey);

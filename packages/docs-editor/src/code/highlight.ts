@@ -4,6 +4,7 @@
  */
 import type { HLJSApi, LanguageFn } from 'highlight.js';
 import { DETECTED, detectLanguage } from './detect-language.ts';
+import { countedGrammar, piecesAllowed, piecesIn, withinBudget } from './highlight-budget.ts';
 
 export interface TokenRange {
   from: number;
@@ -16,6 +17,8 @@ export interface Highlighted {
   ranges: TokenRange[];
   /** The grammar auto-detection chose (null when the block names its language, or nothing fit). */
   detected: string | null;
+  /** Set when the text takes too long to highlight, or makes too many pieces, and so has no colours. */
+  tooMuch?: true;
 }
 
 type GrammarModule = { default: LanguageFn };
@@ -35,6 +38,25 @@ async function python(): Promise<GrammarModule> {
   };
 }
 
+/** A link's text ends at the first place it can: trying every later one as well is what makes a run of open brackets slow. */
+async function markdown(): Promise<GrammarModule> {
+  const { default: grammar } = await import('highlight.js/lib/languages/markdown');
+  return {
+    default: hljs => {
+      const language = grammar(hljs);
+      for (const mode of language.contains) {
+        if (typeof mode !== 'object' || !mode.returnBegin) continue;
+        for (const link of mode.variants ?? []) {
+          const begin = link.begin instanceof RegExp ? link.begin.source : String(link.begin);
+          const [, text, target] = /^\\\[(.+)(\.\*\?\\[\])])$/.exec(begin) ?? [];
+          if (text && target) link.begin = String.raw`\[(?=(${text}))\1${target}`;
+        }
+      }
+      return language;
+    },
+  };
+}
+
 const typescript = () => import('highlight.js/lib/languages/typescript');
 const xml = () => import('highlight.js/lib/languages/xml');
 
@@ -47,7 +69,7 @@ const LOADERS: Readonly<Record<string, () => Promise<GrammarModule>>> = {
   json: () => import('highlight.js/lib/languages/json'),
   latex: () => import('highlight.js/lib/languages/latex'),
   lean: () => import('./lean-grammar.ts'),
-  markdown: () => import('highlight.js/lib/languages/markdown'),
+  markdown,
   python,
   sql: () => import('highlight.js/lib/languages/sql'),
   typescript,
@@ -57,7 +79,7 @@ const LOADERS: Readonly<Record<string, () => Promise<GrammarModule>>> = {
 
 /** Languages written inside others: scripts and styles in a page, markup in a script or a note. */
 const HOLDS: Readonly<Record<string, readonly string[]>> = {
-  html: ['css', 'javascript'],
+  html: ['css', 'javascript', 'xml'],
   javascript: ['css', 'xml'],
   markdown: ['css', 'javascript', 'xml'],
   typescript: ['css', 'javascript', 'xml'],
@@ -111,7 +133,7 @@ function loadOne(grammar: string): Promise<boolean> {
   if (!pending) {
     pending = Promise.all([loadCore(), loader()])
       .then(([hljs, module]) => {
-        hljs.registerLanguage(grammar, module.default);
+        hljs.registerLanguage(grammar, countedGrammar(module.default));
         loaded.add(grammar);
         return true;
       })
@@ -127,15 +149,23 @@ export async function loadGrammar(grammar: string): Promise<boolean> {
   return (await Promise.all(needed(grammar).map(loadOne))).every(Boolean);
 }
 
+/** `code` in a loaded grammar: without colours when that takes too long, or makes too many pieces. */
+function inGrammar(hljs: HLJSApi, code: string, language: string, detected: string | null): Highlighted {
+  const html = withinBudget(code.length, () => {
+    const { value, errorRaised } = hljs.highlight(code, { language, ignoreIllegals: true });
+    return errorRaised ? null : value;
+  });
+  if (html === null || piecesIn(html) > piecesAllowed(code.length)) return { ranges: [], detected, tooMuch: true };
+  return { ranges: htmlToRanges(html), detected };
+}
+
 /** Highlights `code` with a loaded grammar (or by detection, for `auto`); null when the grammar isn't loaded. */
 export function highlight(code: string, grammar: string): Highlighted | null {
   if (!core || !grammarReady(grammar)) return null;
   if (!code) return { ranges: [], detected: null };
-  if (grammar === 'auto') {
-    const detected = detector && detectLanguage(code, detector);
-    return { ranges: detected ? htmlToRanges(core.highlight(code, { language: detected, ignoreIllegals: true }).value) : [], detected };
-  }
-  return { ranges: htmlToRanges(core.highlight(code, { language: grammar, ignoreIllegals: true }).value), detected: null };
+  if (grammar !== 'auto') return inGrammar(core, code, grammar, null);
+  const detected = detector && detectLanguage(code, detector);
+  return detected ? inGrammar(core, code, detected, detected) : { ranges: [], detected };
 }
 
 const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#x27': "'", '#39': "'" };

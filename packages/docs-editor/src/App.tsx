@@ -1,6 +1,6 @@
 /** The Docs page: the top bar, the open tab's text on its page with the cards over it and the toolbar at its foot, and the panels beside it. */
 import { isDeviceFont, themeCssVars, themeTypographyCss } from '@openartifactsai/docs-core';
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editorActions } from './app/actions.ts';
 import { useDisplay, useDocs } from './app/store.ts';
 import { FOOT_ROOM, FootBar, useFootShown } from './chrome/FootBar.tsx';
@@ -26,7 +26,7 @@ import { uiText } from '@openartifactsai/ui/language';
 
 export function App(): ReactNode {
   const phase = useDocs(state => state.phase);
-  if (phase.kind === 'opening') return <div className="grid h-full place-items-center text-sm text-chrome-muted">{uiText('Opening…')}</div>;
+  if (phase.kind === 'opening') return <Opening />;
   if (phase.kind === 'failed')
     return (
       <div className="grid h-full place-items-center p-6 text-center">
@@ -37,6 +37,22 @@ export function App(): ReactNode {
       </div>
     );
   return <DocShell />;
+}
+
+/** How long the page has been opening when it says that this may take a moment. */
+const SLOW_MS = 8000;
+
+function Opening(): ReactNode {
+  const [slow, setSlow] = useState(() => performance.now() >= SLOW_MS);
+  useEffect(() => {
+    const timer = setTimeout(setSlow, SLOW_MS - performance.now(), true);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div role="status" className="grid h-full place-items-center p-6 text-center text-sm text-chrome-muted">
+      {slow ? uiText('Still loading. This may take a moment on slower connections.') : uiText('Opening…')}
+    </div>
+  );
 }
 
 function DocShell(): ReactNode {

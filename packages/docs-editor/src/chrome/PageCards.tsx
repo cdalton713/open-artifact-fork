@@ -1,10 +1,13 @@
 /**
  * The cards at the top of the page, over the text: the tabs at the left, and at the right how the page shows (the mode,
- * the zoom). On a phone the mode sits at the foot of the page instead, and the tabs are in PageBar.tsx.
+ * the zoom). On a phone the mode sits at the foot of the page instead, and the tabs are in PageBar.tsx. Inside another
+ * artifact the cards show only while the keyboard is on them.
  */
 import { Card, ChromeDivider } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { uiText } from '@openartifactsai/ui/language';
 import { type ReactNode } from 'react';
+import { inCard } from '../app/embedded.ts';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocShell } from '../app/shell.ts';
 import { slotViews } from '../app/slots.ts';
@@ -16,15 +19,16 @@ import { DocTitle } from '../topbar/DocTitle.tsx';
 import { useTopBar } from '../topbar/store.ts';
 import { Slot } from './Slot.tsx';
 
-const TABS = ['tabs-picker'];
+const TABS = ['tabs-picker', 'offline'];
 const MODE = 'suggest-mode';
+const AWAY = 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 has-[[data-popup-open]]:opacity-100';
 
-/** Over the page's top left corner, above the tabs when they show beside the text. */
+/** Over the page's top left corner, above the tabs when they show beside the text; beside it, that the page is offline. */
 export function TabsCard(): ReactNode {
   const phone = useMedia(PHONE_QUERY);
   if (phone) return null;
   return (
-    <div className="absolute left-2 top-[3px] z-30 flex max-w-[calc(100%-12rem)] empty:hidden" data-doc-page-card="tabs">
+    <div className={cn('absolute left-2 top-[3px] z-30 flex max-w-[calc(100%-12rem)] empty:hidden', inCard && AWAY)} data-doc-page-card="tabs">
       <Slot name="pageBar" only={TABS} />
     </div>
   );
@@ -40,7 +44,7 @@ export function ViewCard(): ReactNode {
     .map(({ key }) => key)
     .filter(key => !TABS.includes(key) && key !== MODE);
   return (
-    <div className="absolute right-2 top-[3px] z-30 flex items-center gap-0.5 empty:hidden" data-doc-page-card="view">
+    <div className={cn('absolute right-2 top-[3px] z-30 flex items-center gap-0.5 empty:hidden', inCard && AWAY)} data-doc-page-card="view">
       {/* Rename from the Shell's menu edits the name here; the rest of the doc's bar is the Shell's. */}
       {framed && renaming ? <DocTitle /> : null}
       <Slot name="pageBar" only={[MODE]} />
@@ -57,7 +61,7 @@ export function usePhoneModeShown(): boolean {
   const ready = useDocs(state => state.phase.kind === 'ready');
   const previewing = useVersionPreviewing();
   const marking = docComments.store(state => state.on);
-  return phone && writable && ready && !previewing && !marking;
+  return phone && !inCard && writable && ready && !previewing && !marking;
 }
 
 /** On a phone, over the page's bottom right corner, in reach of the thumb: Editing, Suggesting or Viewing. */

@@ -18,6 +18,10 @@ export interface SpellingIssue {
   canAddToDictionary: boolean;
 }
 
+/** What passing over an issue remembers: the word itself, or for a slip the rule and its words. */
+export const passKey = ({ canAddToDictionary, rule, word }: Pick<SpellingIssue, 'canAddToDictionary' | 'rule' | 'word'>): string =>
+  canAddToDictionary ? word.toLowerCase() : `${rule}:${word.toLowerCase()}`;
+
 const URL_RE = /\b(?:https?:\/\/|www\.|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})\S*/gi;
 const VOWEL_SOUND_CONSONANTS = /^(?:hour|hours|hourly|honest|honestly|honesty|honor|honors|honorable|honour|honourable|heir|heirs|heiress|herb|herbs)\b/i;
 const CONSONANT_SOUND_VOWELS = /^(?:uni(?:t|ts|ted|form|verse|versity|que|on|ons|lateral|corn)|use(?:d|r|rs|ful|less|s)?|usual|usually|euro(?:pe|pean|s)?|one|once|utensil|utility|utilities|eulogy|euphemism|ukulele)\b/i;
@@ -187,32 +191,33 @@ export function analyzeText(
   return issues;
 }
 
-/** Collects all spelling and mechanical issues across editable textblocks in a ProseMirror document. */
-export function analyzeDoc(
-  doc: PMNode,
-  ignored: ReadonlySet<string>,
-  dictionary: ReadonlySet<string>,
-): SpellingIssue[] {
-  const out: SpellingIssue[] = [];
+/** The words of one paragraph, heading or cell; `from`: where they start in the doc. */
+export interface TextBlock {
+  from: number;
+  text: string;
+}
+
+/**
+ * The blocks a check reads. Code, links, chips and open suggestions are masked with U+FFFC, so a place in the text is
+ * the same place in the doc.
+ */
+export function textBlocks(doc: PMNode): TextBlock[] {
+  const out: TextBlock[] = [];
   doc.descendants((node, pos) => {
     if (node.type.spec.code || node.attrs.suggestId) return false;
     if (!node.isTextblock) return true;
-    // Build plain text for the textblock while masking code/link/suggestion runs with U+FFFC
-    // so character indices align 1:1 with ProseMirror offsets (`pos + 1 + offset`).
     let text = '';
-    const blockStart = pos + 1;
     node.forEach(child => {
-      if (!child.isText) {
-        text += '\ufffc'.repeat(child.nodeSize);
-        return;
-      }
-      const skipMarks = child.marks.some(m => isSuggestionMark(m) || m.type.name === 'code' || m.type.name === 'link');
-      const chunk = child.text ?? '';
-      text += skipMarks ? '\ufffc'.repeat(chunk.length) : chunk;
+      const masked = !child.isText || child.marks.some(mark => isSuggestionMark(mark) || mark.type.name === 'code' || mark.type.name === 'link');
+      text += masked ? '\ufffc'.repeat(child.nodeSize) : (child.text ?? '');
     });
-    const found = analyzeText(text, blockStart, ignored, dictionary);
-    for (const issue of found) out.push(issue);
+    out.push({ from: pos + 1, text });
     return false;
   });
   return out;
+}
+
+/** Collects all spelling and mechanical issues across editable textblocks in a ProseMirror document. */
+export function analyzeDoc(doc: PMNode, ignored: ReadonlySet<string>, dictionary: ReadonlySet<string>): SpellingIssue[] {
+  return textBlocks(doc).flatMap(block => analyzeText(block.text, block.from, ignored, dictionary));
 }

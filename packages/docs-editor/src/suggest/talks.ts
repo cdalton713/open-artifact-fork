@@ -3,6 +3,7 @@
  * rejected or withdrawn, the thread says so, and by whom; taking the decision back takes that away again.
  */
 import { proposalParts } from '@openartifactsai/docs-core';
+import type { CommentThread } from '@openartifactsai/runtime';
 import type { DocAnchor, TalkGone } from '../comments/anchor.ts';
 import { PLAIN, closedTalkLine, withTalkClosed } from './talk-line.ts';
 import { agentName, docComments } from '../comments/store.ts';
@@ -10,9 +11,12 @@ import { onAgentWithdrew } from '../app/doc-client.ts';
 import { usePeopleNames } from '../app/people.ts';
 import { getDocs, useDocs } from '../app/store.ts';
 import { useOpenSuggestions } from './model.ts';
+import { type ReplyOutcome, noteOutcome, outcomeOf, useOutcomes } from './reply.ts';
 import type { Verdict } from './store.ts';
 
 const GONE_OF: Record<Verdict, TalkGone> = { accept: 'accepted', reject: 'rejected', withdraw: 'withdrawn' };
+
+const OUTCOME_OF: Record<Verdict, ReplyOutcome> = { accept: 'accepted', reject: 'rejected', withdraw: 'other' };
 
 /**
  * What a talk on a suggestion says about it, or null while it is pending: how it went and by whom, as the page that
@@ -31,6 +35,27 @@ export function useClosedTalkLine(anchor: DocAnchor): string | null {
   return pending === false ? PLAIN.closed : null;
 }
 
+const talksOn = (threads: readonly CommentThread[], suggestion: string): TalkGone[] =>
+  threads.flatMap(thread => {
+    const { talk } = docComments.anchorOf(thread);
+    return talk?.suggestion === suggestion && talk.closed ? [talk.closed.gone] : [];
+  });
+
+/** How a suggestion that is no longer open ended, from what this page did and what its talks say. */
+export const outcomeOfSuggestion = (suggestion: string): ReplyOutcome => outcomeOf(suggestion, talksOn(docComments.store.getState().threads, suggestion));
+
+/** How the suggestion a reply is being written on ended, or null while it is open (or the reply is on none). */
+export function useReplyOutcome(composer: { anchor: DocAnchor; suggestion?: string } | null): ReplyOutcome | null {
+  const suggestion = composer?.suggestion;
+  const gone = useOpenSuggestions(state => !!suggestion && !!state.shadow && state.tab === composer?.anchor.tab && proposalParts(state.shadow.blocks, suggestion).length === 0);
+  useOutcomes(state => (suggestion ? state.of[suggestion] : undefined));
+  const threads = docComments.store(state => state.threads);
+  return gone && suggestion ? outcomeOf(suggestion, talksOn(threads, suggestion)) : null;
+}
+
+/** Remembers a decision on its way, for a reply being written on one of its suggestions. */
+export const noteDecision = (ids: readonly string[], verdict: Verdict): void => noteOutcome(ids, OUTCOME_OF[verdict]);
+
 /** Who withdrew a talk's suggestion when the agent did: its name is read when the line is shown. */
 const AGENT = 'agent';
 
@@ -45,12 +70,21 @@ async function markTalks(ids: readonly string[], gone: TalkGone | null, by = get
 }
 
 /** The talks on suggestions this page just decided say how they went. */
-export const closeTalks = (ids: readonly string[], verdict: Verdict): Promise<void> => markTalks(ids, GONE_OF[verdict]);
+export function closeTalks(ids: readonly string[], verdict: Verdict): Promise<void> {
+  noteDecision(ids, verdict);
+  return markTalks(ids, GONE_OF[verdict]);
+}
 
 /** The talks on suggestions open again (their decision taken back) are open talks again. */
-export const reopenTalks = (ids: readonly string[]): Promise<void> => markTalks(ids, null);
+export function reopenTalks(ids: readonly string[]): Promise<void> {
+  noteOutcome(ids, null);
+  return markTalks(ids, null);
+}
 
 /** The talks on suggestions the agent withdrew say so. */
 export function watchAgentWithdrawals(): () => void {
-  return onAgentWithdrew(ids => void markTalks(ids, 'withdrawn', AGENT));
+  return onAgentWithdrew(ids => {
+    noteOutcome(ids, 'other');
+    void markTalks(ids, 'withdrawn', AGENT);
+  });
 }

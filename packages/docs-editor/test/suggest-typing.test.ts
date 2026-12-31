@@ -1,100 +1,14 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { type DiskDoc, type DocState, isAtom, isBreak, proposalIds, Refusal, type Session } from '@openartifactsai/docs-core';
+import { type DiskDoc, isAtom, isBreak, proposalIds, Refusal } from '@openartifactsai/docs-core';
 import type { DocSessionResponse, DocTabResponse } from '@openartifactsai/runtime/doc-api';
 import { Slice } from 'prosemirror-model';
-import { EditorState } from 'prosemirror-state';
-import { pmDocOf, posOfIdPlace } from '../src/editor/binding.ts';
 import { schema } from '../src/editor/schema.ts';
-import {
-  type Plan,
-  type PlanContext,
-  REFUSALS,
-  flattenSlice,
-  intentOf,
-  planDeleteChar,
-  planEnter,
-  planFormat,
-  planInsert,
-  planRemove,
-  textContent,
-} from '../src/suggest/typing.ts';
-import { type DocServer, type Page, startDocServer, texts } from './harness.ts';
+import { REFUSALS, flattenSlice, intentOf, planDeleteChar, planEnter, planFormat, planInsert, planRemove, textContent } from '../src/suggest/typing.ts';
+import { type DocServer, startDocServer, texts } from './harness.ts';
+import { marked, Typist } from './typist.ts';
 
 // Suggesting mode's edits, worked out against the tab and written by a page: what the server keeps, and whose it is.
-
-let fresh = 0;
-
-/** The editor over a page's tab: its state, and the caret a plan leaves. */
-class Typist {
-  readonly page: Page;
-  readonly started = new Set<string>();
-  caret = 0;
-  constructor(page: Page) {
-    this.page = page;
-  }
-  get shadow(): DocState {
-    return this.page.sync.shadow;
-  }
-  get state(): EditorState {
-    return EditorState.create({ doc: pmDocOf(this.shadow) });
-  }
-  get ctx(): PlanContext {
-    const session = (this.page.sync as unknown as { session: Session }).session;
-    return {
-      state: this.state,
-      shadow: this.shadow,
-      mine: id => this.started.has(id),
-      take: count => Array.from({ length: count }, (_, index) => `${session.sess}.${session.next + index}`),
-      fresh: () => {
-        const id = `sg_test${++fresh}`;
-        this.started.add(id);
-        return id;
-      },
-    };
-  }
-  /** Position in text block `index` (top-level, or the first text block inside it) at `offset`. */
-  at(index: number, offset = 0): number {
-    const doc = this.state.doc;
-    let pos = 0;
-    for (let i = 0; i < index; i++) pos += doc.child(i).nodeSize;
-    let inner = pos + 1;
-    while (!doc.resolve(inner).parent.isTextblock) inner++;
-    return inner + offset;
-  }
-  run(plan: Plan | null): Plan | null {
-    assert.ok(plan);
-    if (plan.kind === 'write') this.page.sync.write(plan.ops);
-    if (plan.kind !== 'refuse') {
-      const caret = plan.caret;
-      const pos = 'bid' in caret ? posOfIdPlace(this.state.doc, this.shadow, caret) : 'stay' in caret ? this.caret : caret.near;
-      assert.notEqual(pos, null, 'the caret has a place');
-      this.caret = pos!;
-    }
-    return plan;
-  }
-  type(text: string): Plan | null {
-    let last: Plan | null = null;
-    for (const ch of text) last = this.run(planInsert(this.ctx, this.caret, this.caret, textContent(ch)));
-    return last;
-  }
-}
-
-/** The block's text with additions in [] and struck words in {}. */
-function marked(doc: DocState, index: number): string {
-  let out = '';
-  let open = '';
-  for (const item of doc.blocks[index]!.inline ?? []) {
-    const op = item.suggest?.op ?? '';
-    if (op !== open) {
-      out += open === 'ins' ? ']' : open === 'del' ? '}' : '';
-      out += op === 'ins' ? '[' : op === 'del' ? '{' : '';
-      open = op;
-    }
-    out += isAtom(item) ? '¶' : item.ch;
-  }
-  return out + (open === 'ins' ? ']' : open === 'del' ? '}' : '');
-}
 
 describe('Suggesting mode’s edits', () => {
   let doc: DocServer;

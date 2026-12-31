@@ -14,6 +14,7 @@ import { uiFormat } from '../i18n/locale.ts';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { announce } from '@openartifactsai/editor-kit';
 import { followThumbnails, thumbnailBand } from './thumbnail-gesture.ts';
+import { revealInList } from '../lib/reveal.ts';
 import { pickSlide, sweepPick, type SlidePick } from '../lib/slide-pick.ts';
 import { useView } from '../state/view.ts';
 import { setClipboardRegion } from '../services/clipboard.ts';
@@ -31,7 +32,9 @@ export function applySlidePick(next: SlidePick, reveal = false): void {
   view.selectSlides(next.ids, next.anchor);
   if (reveal) {
     const index = order().indexOf(next.current);
-    document.querySelector<HTMLElement>(`[data-open-artifacts-thumbs] [data-slide-index="${index}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const thumb = document.querySelector(`[data-open-artifacts-thumbs] [data-slide-index="${index}"]`);
+    const list = thumb?.closest('[data-open-artifacts-thumbs]');
+    if (list && thumb) revealInList(list, thumb);
   }
 }
 

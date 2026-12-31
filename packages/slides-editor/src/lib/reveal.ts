@@ -120,3 +120,16 @@ export function revealOffset(view: Box, target: Box, margin: Offset | number = 0
     y: axisOffset(view.top, view.bottom, target.top, target.bottom, m.y),
   };
 }
+
+/**
+ * Scrolls `list`, and nothing around it, just enough for `item` to show, or to have it in the middle. `scrollIntoView`
+ * scrolls everything around the list too: in a deck shown in another artifact, that takes the page around it to the deck.
+ */
+export function revealInList(list: Element, item: Element, place: 'nearest' | 'middle' = 'nearest'): void {
+  const { scrollMarginTop, scrollMarginBottom } = getComputedStyle(item);
+  const target = insetBox(item.getBoundingClientRect(), { top: -parseFloat(scrollMarginTop), bottom: -parseFloat(scrollMarginBottom) });
+  const view = list.getBoundingClientRect();
+  const { x, y } = revealOffset(view, target);
+  const top = place === 'middle' ? (target.top + target.bottom - view.top - view.bottom) / 2 : y;
+  if (x || top) list.scrollBy({ left: x, top, behavior: 'instant' });
+}

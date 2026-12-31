@@ -24,7 +24,7 @@ function DraftNote({ draft }: { draft: RefusedDraft }): ReactNode {
       <CircleAlert className="mt-0.5 size-4 flex-none text-danger" aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="font-medium">{draft.title}</p>
-        <p className="text-chrome-muted">{draft.detail}</p>
+        {draft.detail ? <p className="text-chrome-muted">{draft.detail}</p> : null}
         <p>{draft.advice}</p>
         {draft.copy === 'manual' ? (
           <>

@@ -489,6 +489,20 @@ describe('the page diff', () => {
     assert.deepEqual(result.ops.map(op => op.op), ['split']);
     assert.equal((result.ops[0]!.ids as string[]).length, 2);
   });
+
+  it('a quote that held only a list holds its line once the list is off, and the list again', () => {
+    const empty: DocState = { rev: 0, blocks: [{ id: 's0.0', type: 'paragraph', inline: [] }] };
+    const shadow = applyOps(empty, [{ op: 'replace', target: { kind: 'blocks', ids: ['s0.0'] }, with: { as: 'markdown', from: { kind: 'inline', content: '> - words' } } }], { sess: 's0', next: 1 }).doc;
+    const inList = docToPage(shadow);
+    const plain = copy(inList);
+    plain.content![0]!.content = plain.content![0]!.content![0]!.content![0]!.content!;
+    const off = diffPage(shadow, plain, { sess: 'p1', next: 0 });
+    assert.equal(off.replaced, false);
+    assert.deepEqual(docToPage(off.shadow), plain);
+    const again = diffPage(off.shadow, inList, { sess: 'p1', next: off.ops.length });
+    const [quote] = again.shadow.blocks;
+    assert.deepEqual([quote!.children![0]!.type, quote!.children![0]!.children![0]!.children![0]!.id], ['list', off.shadow.blocks[0]!.children![0]!.id]);
+  });
 });
 
 export type { Json };

@@ -9,10 +9,12 @@ import type { Block, DocState } from '@openartifactsai/docs-core';
 import { isHistoryTransaction } from 'prosemirror-history';
 import type { Node as PMNode } from 'prosemirror-model';
 import { Selection, TextSelection, type Transaction } from 'prosemirror-state';
+import { CellSelection } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
 import { DiffError, type IdFix, type TopWindow } from '../sync/diff.ts';
 import { type PageNode, docToPage } from '../sync/page.ts';
 import type { TabSync } from '../sync/tab-sync.ts';
+import { pickCells, pickedCells } from './across-cells.ts';
 import { schema } from './schema.ts';
 
 /** The meta key of transactions the binding makes itself (patches and id fixes): they are not edits. */
@@ -325,6 +327,7 @@ export class TabBinding {
 }
 
 function carrySelection(doc: PMNode, shadow: DocState, was: Selection, mapped: Selection, anchor: IdPlace | null, head: IdPlace | null): Selection | null {
+  if (was instanceof CellSelection) return pickCells(doc, pickedCells(was));
   if (!(was instanceof TextSelection)) return null;
   const a = anchor ? posOfIdPlace(doc, shadow, anchor) : null;
   const h = head ? posOfIdPlace(doc, shadow, head) : null;

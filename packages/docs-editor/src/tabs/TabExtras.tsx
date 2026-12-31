@@ -3,6 +3,7 @@ import { cn } from '@openartifactsai/ui';
 import { uiText } from '@openartifactsai/ui/language';
 import { Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useHeldReason } from '../offline/held.ts';
 import { createTab } from './actions.ts';
 import { useTabsUi } from './state.ts';
 
@@ -14,10 +15,13 @@ export function TabsError(): ReactNode {
 
 export function NewTabButton({ compact = false }: { compact?: boolean }): ReactNode {
   const busy = useTabsUi(state => state.busy);
+  const held = useHeldReason();
   return (
     <ChromeButton
-      className={cn('relative w-full justify-start text-chrome-muted hover:text-chrome-fg', compact ? 'pl-[26px]' : 'h-8 pl-[29px]')}
-      aria-disabled={busy || undefined}
+      className={cn('relative w-full justify-start text-chrome-muted hover:text-chrome-fg aria-disabled:opacity-50', compact ? 'pl-[26px]' : 'h-8 pl-[29px]')}
+      aria-disabled={busy || !!held || undefined}
+      aria-description={held}
+      title={held}
       onClick={() => void createTab()}
     >
       {!compact && <Plus className="absolute left-[7px] size-4" strokeWidth={1.75} />}

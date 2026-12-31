@@ -8,6 +8,8 @@ import { closeCommentList } from '../comments/list-view.ts';
 import { setCommentMode } from '../comments/marks.ts';
 import { tabNews, useReads } from '../comments/reads.ts';
 import { useEditor } from '../editor/format.ts';
+import { pillFacts, useConnection } from '../offline/connection.ts';
+import { pillDetails } from '../offline/words.ts';
 import { shellPeers } from '../presence/people.ts';
 import { usePresence } from '../presence/presence.ts';
 import { mayLock, setLocked } from '../saving/lock.ts';
@@ -65,14 +67,18 @@ export function startDocShell(): void {
     const { available, threads, on } = docComments.store.getState();
     const states = Object.values(saving);
     const dirty = states.includes('unsaved') || states.includes('stopped');
+    const offline = pillFacts(useConnection.getState(), getDocs().commentable);
+    // Edits kept in this browser wait: leaving the page loses none of them.
+    const waiting = offline?.face === 'kept' && offline.waits && !states.includes('stopped') ? offline : null;
     const presence = usePresence.getState();
     bridge.setShellReport({
       title: project?.name,
       // The button turns comment mode on and off (comment, or draw marks to comment with); the list is in its menu.
       comments: { available, on, open: comments === 'all', count: openCount(threads), pageButton: false, unread: comments !== 'all' && tabNews(activeTab), annotate: true, ...(useVersionHistory.getState().preview ? { blocked: 'older_version' as const } : {}) },
       share: true, history: true, exports: formats().length > 0, formats: formats(), hasContent: !!project?.files.length,
-      saved: dirty ? 'unsaved' : states.includes('reconnecting') ? 'reconnecting' : states.includes('saving') || states.includes('syncing') ? 'saving' : !writable ? 'readonly' : 'saved',
-      leaveLosesWork: dirty || states.includes('saving'),
+      ...(waiting ? { savedWhy: pillDetails(waiting).join(' ') } : {}),
+      saved: waiting ? 'waiting' : dirty ? 'unsaved' : states.includes('reconnecting') ? 'reconnecting' : states.includes('saving') || states.includes('syncing') ? 'saving' : !writable ? 'readonly' : 'saved',
+      leaveLosesWork: !waiting && (dirty || states.includes('saving')),
       actions: [
         { id: 'open_find' },
         { id: 'open_page_list' },
@@ -137,6 +143,7 @@ export function startDocShell(): void {
   bridge.startShell();
   report();
   useDocs.subscribe(report);
+  useConnection.subscribe(report);
   docComments.store.subscribe(report);
   useReads.subscribe(report);
   useEditor.subscribe(report);

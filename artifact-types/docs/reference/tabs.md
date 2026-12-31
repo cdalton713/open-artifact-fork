@@ -119,6 +119,8 @@ The chip that shows a list's option in the text (`SKILL.md`, Chips):
 - `{"verb": "update", "ref": {"object": "enum", "id": "<list id>"}, "payload": {"kind": "value", "value": {"name",
   "options"}}}` writes it whole. A dropdown chip names its option by position, so leave each option where it is:
   rename it in place, `"disabled": true` hides it from the picker (chips on it stay), and new ones go at the end;
-  fewer options is refused (`enum_shrinks`). `order` sets where an option shows in the picker; `color` is one of
-  `gray`, `sky`, `mineral`, `olive`, `pencil`, `poppy`, `fig`, `plum`. People add and edit options from a chip's
-  picker too, so read the list right before you write it.
+  fewer options is refused (`enum_shrinks`). `order` sets where an option shows in the picker. Leave `color` out
+  unless the person asks for one: an option without it is coloured by its name beside the others (Done green, Blocked
+  red, 🟠 orange, Pass green once the list has Fail). It is one of `gray`, `sky`, `mineral`, `olive`, `pencil`,
+  `orange`, `poppy`, `fig`, `plum`, or a plain name such as `green` or `red`. People add and edit options from a
+  chip's picker too, so read the list right before you write it.

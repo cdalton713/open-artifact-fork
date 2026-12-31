@@ -49,19 +49,23 @@ function transferError(error: unknown): unknown {
   return error;
 }
 
-/** The request a query names: `format` (markdown, docx, pdf, html or text; markdown when absent), `tab`, `paper`. */
+/**
+ * The request a query names: `format` (markdown, docx, pdf, html or text; markdown when absent), `tab`, `paper`, and
+ * `pictures` for markdown (1: in files beside it; 0: their words alone).
+ */
 function exportRequestOf(query: URLSearchParams): ExportRequest {
   const format = query.get('format') ?? 'markdown';
   const paper = query.get('paper') ?? undefined;
   if (!isExportFormat(format)) throw new DocTransferError(400, 'bad_format', `No export as ${format}.`);
   if (paper !== undefined && !isPaper(paper)) throw new DocTransferError(400, 'bad_paper', `No paper called ${paper}: a4 or letter.`);
   const tab = query.get('tab') ?? undefined;
-  return { format, ...(tab ? { tab } : {}), ...(paper ? { paper } : {}) };
+  const pictures = query.get('pictures');
+  return { format, ...(tab ? { tab } : {}), ...(paper ? { paper } : {}), ...(pictures === '1' || pictures === '0' ? { pictures: pictures === '1' } : {}) };
 }
 
 /**
- * The doc, or one tab of it, as a file. `query` is the export route's (`format`, `tab` by id or name, `paper`), or the
- * request itself.
+ * The doc, or one tab of it, as a file. `query` is the export route's (`format`, `tab` by id or name, `paper`, `pictures`),
+ * or the request itself.
  */
 export async function exportDocFile(store: DocStore, owner: DocPerson, query: URLSearchParams | ExportRequest, allowBrowser = true): Promise<DocExportFile> {
   const request = query instanceof URLSearchParams ? exportRequestOf(query) : query;

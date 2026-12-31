@@ -437,13 +437,14 @@ describePart(1, TYPE, { skip: skip() }, () => {
       await clickOn(page, exportRow('Word'));
       await clickInEditor(page, `[...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Export all tabs')`);
       assert.ok(await until(() => saved('.docx').length === 1), `no .docx in ${dir}: ${saved('')}`);
-      // Markdown asks nothing: it is the open tab.
+      // Markdown asks nothing: it is the open tab, its picture beside the text in a zip.
       await clickOn(page, buttonNamed('Artifact options'));
       await clickOn(page, buttonNamed('Export'));
       await clickOn(page, exportRow('Markdown'));
-      assert.ok(await until(() => saved('.md').length > 0), `no .md in ${dir}: ${saved('')}`);
-      const file = saved('.md')[0];
-      assert.match(fs.readFileSync(path.join(dir, file), 'utf8'), /None yet, \*\*so far/);
+      assert.ok(await until(() => saved('.zip').length > 0), `no .zip in ${dir}: ${saved('')}`);
+      const markdown = execFileSync('unzip', ['-p', path.join(dir, saved('.zip')[0]), '*.md'], { encoding: 'utf8' });
+      assert.match(markdown, /None yet, \*\*so far/);
+      assert.match(markdown, /!\[Review diagram\]\(images\/image-[0-9a-f]{16}\.png\)/);
       // Plain text is the open tab too, its words with no markup.
       await pickExport(page, 'Text');
       assert.ok(await until(() => saved('.txt').length > 0), `no .txt in ${dir}: ${saved('')}`);
@@ -2682,7 +2683,7 @@ describe(`${TYPE} in Chrome: wide tables and folded sections (part ${PART} of 3)
           left: side('61').map(text => text.textContent),
           right: side('702').map(text => text.textContent),
           rows: side('702').map((text, i) => Math.round(box(text).top - box(side('61')[i]).top)),
-          bubbles: [...svg.querySelectorAll('circle:has(+ text)')].map(circle => ({ circle: box(circle), name: box(circle.nextElementSibling), words: circle.nextElementSibling.textContent })),
+          bubbles: [...svg.querySelectorAll('text[data-column="name"]')].map(name => ({ circle: box(svg.querySelector('circle[data-row="' + name.dataset.row + '"]')), name: box(name), words: name.textContent })),
         };
       });
     })()`;

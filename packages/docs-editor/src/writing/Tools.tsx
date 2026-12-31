@@ -8,7 +8,9 @@ import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { maybeSession } from '../app/session.ts';
 import { useDocs } from '../app/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
+import { useHeldReason } from '../offline/held.ts';
 import type { MenuHold } from '../selbar/FormatControls.tsx';
+import { checkSpelling } from '../spelling/review.ts';
 import { useProposedEdits } from '../suggest/mode.ts';
 import { fillAllBlanks, findBlanks } from './blanks.ts';
 import { setEndingsEnabled, useEndings } from './endings.ts';
@@ -43,20 +45,21 @@ function item(tool: Tool, reason?: string): ReactNode {
 }
 
 function SelectionItems(): ReactNode {
+  const held = useHeldReason();
   return (
     <>
-      {item('clear')}
-      {item('spell')}
-      {item('short')}
-      {item('versions')}
-      {item('steel')}
+      {item('clear', held)}
+      {item('spell', held)}
+      {item('short', held)}
+      {item('versions', held)}
+      {item('steel', held)}
       <ChromeMenuSeparator />
-      {item('tasks')}
-      {item('table')}
-      {item('bullets')}
-      {item('paragraph')}
+      {item('tasks', held)}
+      {item('table', held)}
+      {item('bullets', held)}
+      {item('paragraph', held)}
       <ChromeMenuSeparator />
-      {item('change')}
+      {item('change', held)}
     </>
   );
 }
@@ -99,6 +102,7 @@ export function ReviewSubmenu(): ReactNode {
   const selection = state?.selection;
   const writable = useDocs(hold => hold.writable);
   const suggesting = useProposedEdits();
+  const held = useHeldReason();
   if (!ready || !maybeSession()?.sample) return null;
   const passage =
     writable &&
@@ -108,11 +112,11 @@ export function ReviewSubmenu(): ReactNode {
     !selection.$from.parent.type.spec.code &&
     !selection.$to.parent.type.spec.code;
   const blankCount = state ? findBlanks(state.doc).length : 0;
-  const draftReason = suggesting
+  const draftReason = held ?? (suggesting
     ? uiText('Switch to Editing to draft with Agent')
     : writable && selection?.empty
       ? undefined
-      : uiText('Put the cursor in an editable paragraph');
+      : uiText('Put the cursor in an editable paragraph'));
   return (
     <ChromeSubmenu label={uiText('Review')} icon={<BookOpenCheck className="size-4" strokeWidth={1.5} />}>
       {passage && (
@@ -123,20 +127,31 @@ export function ReviewSubmenu(): ReactNode {
         </>
       )}
       <ChromeMenuLabel>{uiText('This tab')}</ChromeMenuLabel>
-      {item('review')}
-      {item('facts')}
-      {item('second')}
-      {item('summary')}
+      {item('review', held)}
+      {writable ? (
+        <ChromeMenuItem
+          disabled={suggesting || !!held}
+          reason={held ?? (suggesting ? uiText('Switch to Editing to change the text.') : undefined)}
+          onSelect={() => void checkSpelling()}
+        >
+          {uiText('Fix spelling and grammar')}
+        </ChromeMenuItem>
+      ) : null}
+      {item('facts', held)}
+      {item('second', held)}
+      {item('summary', held)}
       <ChromeMenuSeparator />
       {item('overview')}
       {item('catchUp')}
       {item('turn')}
       <ChromeMenuSeparator />
-      {item('continue', suggesting ? uiText('Switch to Editing to continue writing') : writable && selection?.empty ? undefined : uiText('Put the cursor in an editable paragraph'))}
+      {item('continue', held ?? (suggesting ? uiText('Switch to Editing to continue writing') : writable && selection?.empty ? undefined : uiText('Put the cursor in an editable paragraph')))}
       {item('plan', draftReason)}
       {item('brainstorm', draftReason)}
       {writable && !suggesting && blankCount > 0 ? (
         <ChromeMenuItem
+          disabled={!!held}
+          reason={held}
           onSelect={() => {
             const view = currentView();
             if (view) void fillAllBlanks(view);

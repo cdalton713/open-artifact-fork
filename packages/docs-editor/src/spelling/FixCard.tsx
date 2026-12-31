@@ -2,13 +2,14 @@
 import { announce } from '@openartifactsai/editor-kit';
 import { Card, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { Button, isComposingKey } from '@openartifactsai/ui';
-import { BookPlus, CheckCheck, EyeOff, SpellCheck, Undo2, X } from 'lucide-react';
+import { BookPlus, CheckCheck, EyeOff, ListChecks, SpellCheck, Undo2, X } from 'lucide-react';
 import { undo } from '../editor/edit-history.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 import { type ReactNode, useEffect } from 'react';
 import { currentView } from '../editor/format.ts';
 import { useDocs } from '../app/store.ts';
-import { applyAllQuickFixes, applySpellingFix, spellingIssuesOf } from './plugin.ts';
+import { applyAllQuickFixes, applySpellingFix, fixesMade, spellingIssuesOf } from './plugin.ts';
+import { showTypos } from './review.ts';
 import { addToDictionary, closeFixCard, ignoreIssue, setBatchCount, setSpellingEnabled, useSpelling } from './store.ts';
 import { uiText, uiFormat } from '@openartifactsai/ui/language';
 
@@ -137,6 +138,17 @@ export function SpellingFixCard(): ReactNode {
                 {uiFormat`Fix all (${totalIssues})`}
               </button>
             ) : null}
+            {totalIssues > 1 ? (
+              <button
+                type="button"
+                data-testid="spelling-review-all"
+                className="flex items-center gap-1.5 rounded-md px-2 py-1 text-left text-chrome-accent hover:bg-chrome-hover"
+                onClick={showTypos}
+              >
+                <ListChecks className="size-3.5" />
+                {uiFormat`Review all (${totalIssues})`}
+              </button>
+            ) : null}
           </div>
         </Card>
       ) : null}
@@ -146,7 +158,7 @@ export function SpellingFixCard(): ReactNode {
           data-testid="spelling-batch-notice"
           className="fixed bottom-16 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-chrome-line bg-chrome px-3 py-1.5 text-xs text-chrome-fg shadow-chrome-popup"
         >
-          <span>{batchCount === 1 ? uiText('1 quick fix made') : uiFormat`${batchCount} quick fixes made`}</span>
+          <span>{fixesMade(batchCount)}</span>
           <Button
             size="sm"
             variant="ghost"

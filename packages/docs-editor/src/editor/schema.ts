@@ -243,6 +243,7 @@ const nodes: Record<string, NodeSpec> = {
     group: 'inline',
     inline: true,
     selectable: false,
+    linebreakReplacement: true,
     parseDOM: [{ tag: 'br' }],
     toDOM: (): DOMOutputSpec => ['br'],
   },

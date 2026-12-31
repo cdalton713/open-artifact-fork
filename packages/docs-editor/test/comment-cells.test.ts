@@ -4,7 +4,7 @@ import { type DocState, applyOps } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import { CellSelection, TableMap } from 'prosemirror-tables';
 import { rangeOfBlock } from '../src/comments/anchor-map.ts';
-import { CELLS_MAX, anchorLocation, cellsDetail, cellsLabel, cellsPlace, parseAnchor, serializeAnchor, shownLabel } from '../src/comments/anchor.ts';
+import { CELLS_MAX, anchorLocation, cellsDetail, cellsLabel, cellsPlace, onWholeBlock, parseAnchor, serializeAnchor, shownLabel } from '../src/comments/anchor.ts';
 import { pmDocOf } from '../src/editor/binding.ts';
 import { commentCells, mixesCellsAndText } from '../src/tables/comment-cells.ts';
 
@@ -123,6 +123,17 @@ describe('a selection that mixes cells and text', () => {
   it('is fine within one cell or outside tables', () => {
     assert.equal(mixesCellsAndText(doc, textPos(doc, 'North'), textPos(doc, 'North') + 5), false);
     assert.equal(mixesCellsAndText(doc, textPos(doc, 'Before'), textPos(doc, 'Before') + 6), false);
+  });
+});
+
+describe('a thread on a whole block', () => {
+  it('is one on a block, a part of a drawing or all of a table, not on words or some cells', () => {
+    assert.equal(onWholeBlock({ kind: 'block', tab: 't', block: 'b' }, 'Chart'), true);
+    assert.equal(onWholeBlock({ kind: 'cells', tab: 't', table: 'b', cells: ['c1', 'c2'] }, 'Table'), true);
+    assert.equal(onWholeBlock({ kind: 'cells', tab: 't', table: 'b', cells: ['c1'] }, 'Table \u00b7 Region column'), false);
+    assert.equal(onWholeBlock({ kind: 'cell', tab: 't', cell: 'c1' }, 'Table cell'), false);
+    assert.equal(onWholeBlock({ kind: 'words', tab: 't', range: ['a', 'b'], places: [] }, 'Table'), false);
+    assert.equal(onWholeBlock({ kind: 'doc', tab: 't' }, 'Whole document'), false);
   });
 });
 

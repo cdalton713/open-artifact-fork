@@ -63,6 +63,7 @@ import { ANNOTATION_LIMITS, type WakeSender } from '@openartifactsai/protocol';
 import { DB_DIR, DbStore, docPathsOf, docSha256, splitPath } from '@openartifactsai/server-sdk/db';
 import { clearAsking, countEdits, resetEdits } from './agent.ts';
 import { HttpError, readJson, send, sendJson } from './http.ts';
+import { PostedComments } from './posted-comments.ts';
 
 /** Largest JSON body of a page's db write batch. */
 const MAX_WRITE_BODY = 64 * 1024 * 1024;
@@ -119,6 +120,8 @@ export interface DbHostOptions {
   watch?: 'poll' | 'events';
   /** How comment writes are locked (`CommentStore`): `file` (default) across processes, `process` within this one. */
   commentLock?: CommentLock;
+  /** The comments pages already posted, for an owner that outlives this host. */
+  posted?: PostedComments;
   /**
    * The agent works on this computer (not a hosted server): what it reads of a comment names a picture by its absolute
    * path. Default true; a hosted server names it under the artifact folder.
@@ -341,6 +344,7 @@ export class DbHost {
   readonly db: DbStore;
   readonly comments: CommentStore;
   private readonly options: DbHostOptions;
+  private readonly posted: PostedComments;
   /** Document path → canonical JSON as last seen on disk (or written by us). */
   private readonly known = new Map<string, string>();
   /** `comments.json` text as last seen or written. */
@@ -360,6 +364,7 @@ export class DbHost {
     this.root = options.root;
     this.db = new DbStore(options.root, { imports: options.workspace });
     this.comments = new CommentStore(options.root, { lock: options.commentLock ?? 'file' });
+    this.posted = options.posted ?? new PostedComments();
   }
 
   /* ---- watching ---------------------------------------------------------- */
@@ -661,6 +666,17 @@ export class DbHost {
     return guarded(() => this.comments.find(this.comments.load(), id));
   }
 
+  /** Saves a page's comment and tells the pages; one its page asks for again (the same `key`) is answered as it is now. */
+  private async postOnce(key: unknown, as: DbGuest | undefined, save: () => Thread): Promise<Thread> {
+    let saved: Thread | undefined;
+    const id = await this.posted.once(`${this.root}\0${as?.id ?? as?.name ?? ''}`, key, async () => {
+      saved = await this.writeComment(save);
+      this.commentsChanged();
+      return saved.id;
+    });
+    return saved ?? this.threadById(id);
+  }
+
   /**
    * `send`: marks the thread for the agent and hands it over. `unasked` (a reply that does not ask the agent, in a
    * thread it took part in) keeps the thread's status: the agent may leave it.
@@ -746,7 +762,7 @@ export class DbHost {
         postOnly();
         const { input } = await readJson<Partial<CommentCreateRequest>>(req, MAX_ANNOTATED_COMMENT_BODY);
         if (!isPlain(input) || typeof input.anchor !== 'string') throw new HttpError(400, 'invalid', 'input {anchor, label, text} is required.');
-        const thread = await this.writeComment(() =>
+        const thread = await this.postOnce(input.key, as, () =>
           this.comments.create({
             anchor: input.anchor,
             label: input.label,
@@ -759,17 +775,17 @@ export class DbHost {
             ...(input.annotation !== undefined ? { annotation: input.annotation } : {}),
           }),
         );
-        this.commentsChanged();
         sendJson(res, 200, { thread: pageThread(thread) } satisfies CommentThreadResponse);
         return true;
       }
       case API.commentsReply: {
         postOnly();
         const body = await readJson<Partial<CommentReplyRequest>>(req, MAX_ANNOTATED_COMMENT_BODY);
-        const { thread } = await this.writeComment(() =>
-          this.comments.addMessage(body.threadId, this.viewer(as?.name), body.text, { to: body.to, assignee: body.assignee, ...(body.annotation !== undefined ? { annotation: body.annotation } : {}) }),
+        const thread = await this.postOnce(
+          body.key,
+          as,
+          () => this.comments.addMessage(body.threadId, this.viewer(as?.name), body.text, { to: body.to, assignee: body.assignee, ...(body.annotation !== undefined ? { annotation: body.annotation } : {}) }).thread,
         );
-        this.commentsChanged();
         sendJson(res, 200, { thread: pageThread(thread) } satisfies CommentThreadResponse);
         return true;
       }

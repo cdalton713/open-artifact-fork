@@ -9,6 +9,7 @@ import { getDocs, useDocs } from '../app/store.ts';
 import { isVideoType, storedDims } from '../images/geometry.ts';
 import { type HostedPlayer, hostedPlayer, type PlayFailure } from '../images/hosted-player.ts';
 import { playerTakes, type VideoPlayer, videoPlayer } from '../images/video-player.ts';
+import { type DropdownColor, optionColors } from '../insert/option-colors.ts';
 import { schema } from './schema.ts';
 import { uiText } from '@openartifactsai/ui/language';
 import { dateLocale } from '../i18n/dates.ts';
@@ -26,12 +27,12 @@ export function formatDate(ts: unknown): string {
   return shownDate(ts, { locale: dateLocale() }) || uiText('Date');
 }
 
-/** A dropdown chip's option: its name and color, or null when the list or option is gone. */
-export function dropdownOption(enumId: unknown, index: unknown): { name: string; color: string | null } | null {
+/** A dropdown chip's option: its name and the colour it is drawn in, or null when the list or option is gone. */
+export function dropdownOption(enumId: unknown, index: unknown): { name: string; color: DropdownColor } | null {
   const list = getDocs().project?.enums.find(item => item.id === enumId);
   if (!list || typeof index !== 'number') return null;
   const option = list.options[index];
-  return option ? { name: option.name, color: option.color ?? null } : null;
+  return option ? { name: option.name, color: optionColors(list.options)[index]! } : null;
 }
 
 /** What the chips in this doc name, as the page knows it now. */

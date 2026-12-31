@@ -77,6 +77,8 @@ export function exportedTitle(format: DocExportFormat, notes: readonly ExportNot
   return missing ? uiFormat`Exported as ${name} without ${missing}` : uiFormat`Exported as ${name}`;
 }
 
+const countOf = (notes: readonly ExportNoteLike[], pattern: RegExp) => notes.reduce((sum, note) => sum + (pattern.test(note.what ?? note.message ?? '') ? (note.count ?? 1) : 0), 0);
+
 /** Pictures a file came without because their file type couldn't be carried over (a WebP in Word, say). */
 const UNCONVERTED = /^image \(could not be converted\)/;
 
@@ -85,7 +87,7 @@ const UNCONVERTED = /^image \(could not be converted\)/;
  * every missing picture, else how many of them it was.
  */
 export function fileTypeText(notes: readonly ExportNoteLike[] = []): string | undefined {
-  const unconverted = notes.reduce((sum, note) => sum + (UNCONVERTED.test(note.what ?? note.message ?? '') ? (note.count ?? 1) : 0), 0);
+  const unconverted = countOf(notes, UNCONVERTED);
   if (!unconverted) return undefined;
   const { images, charts } = without(notes);
   if (unconverted === images + charts) {
@@ -98,9 +100,32 @@ export function fileTypeText(notes: readonly ExportNoteLike[] = []): string | un
     : uiFormat`The file types of ${unconverted} images couldn't be exported. You can use PNG or JPEG images instead.`;
 }
 
-/** The notes the title doesn't already say. */
+/** Pictures and charts a file came without because it could not be made with them, or the person wanted one file. */
+const LEFT_OUT = /^(image|embed snapshot) \(left out so the file could be made\)/;
+
+/** That pictures were left out for the file's sake: of all the missing ones, or of how many of them. */
+export function leftOutText(notes: readonly ExportNoteLike[] = []): string | undefined {
+  const left = countOf(notes, LEFT_OUT);
+  if (!left) return undefined;
+  const { images, charts } = without(notes);
+  if (left === images + charts) return left === 1 ? uiText('It was left out so the export could finish.') : uiText('They were left out so the export could finish.');
+  return left === 1 ? uiText('1 image was left out so the export could finish.') : uiFormat`${left} images were left out so the export could finish.`;
+}
+
+/** Moving pictures in a file whose pages don't move. */
+export function stillGifText(notes: readonly ExportNoteLike[] = []): string | undefined {
+  const stills = countOf(notes, /^gif\b/);
+  if (!stills) return undefined;
+  return stills === 1 ? uiText('1 GIF was exported as a still image.') : uiFormat`${stills} GIFs were exported as still images.`;
+}
+
+/** Why Markdown came as a zip of `files` files. */
+export const zippedText = (files: number): string => uiFormat`Saved as ${files} files in a ZIP file because a single file would leave out some images or charts.`;
+export const SAVE_SINGLE_FILE = uiText('Save a single file');
+
+/** The notes that have no words of their own above. */
 export function otherNotes(notes: readonly ExportNoteLike[] = []): ExportNoteLike[] {
-  return notes.filter(note => !/^(image|embed)\b/.test(note.what ?? note.message ?? ''));
+  return notes.filter(note => !/^(image|embed|gif)\b/.test(note.what ?? note.message ?? ''));
 }
 
 export const couldntTitle = (format: DocExportFormat) => uiFormat`Couldn’t export as ${TITLE_NAMES[format]}`;

@@ -8,11 +8,11 @@ import { create } from 'zustand';
 /** Puts the chosen picture files in at the view's caret. */
 export type ImagePicker = (files: File[], view: EditorView) => void;
 
-const useImagePickerStore = create<{ picker: ImagePicker | null; videoLink: (() => void) | null }>(() => ({ picker: null, videoLink: null }));
+const useImagePickerStore = create<{ picker: ImagePicker | null; held: () => boolean; videoLink: (() => void) | null }>(() => ({ picker: null, held: () => false, videoLink: null }));
 
-/** Sets (or, with null, clears) what the Image item hands its chosen files to. */
-export function setImagePicker(picker: ImagePicker | null): void {
-  useImagePickerStore.setState({ picker });
+/** Sets (or, with null, clears) what the Image item hands its chosen files to; none are asked for while `held` answers true. */
+export function setImagePicker(picker: ImagePicker | null, held: () => boolean = () => false): void {
+  useImagePickerStore.setState({ picker, held });
 }
 
 /** Sets (or, with null, clears) what opens the dialog that adds a video by its link. */
@@ -32,8 +32,8 @@ const ACCEPT = { image: 'image/*', video: 'video/mp4,video/webm', media: 'image/
 
 /** Opens the file picker for pictures (or videos); what is chosen is put in at the caret. */
 export function chooseImage(view: EditorView, kind: keyof typeof ACCEPT = 'image'): void {
-  const picker = useImagePickerStore.getState().picker;
-  if (!picker) return;
+  const { picker, held } = useImagePickerStore.getState();
+  if (!picker || held()) return;
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = ACCEPT[kind];

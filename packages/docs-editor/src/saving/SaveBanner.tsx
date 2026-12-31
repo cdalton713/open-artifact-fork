@@ -1,8 +1,9 @@
 /**
- * The banner over the text when saving is in trouble: offline, edits waiting too long, stopped, or a page its server
- * no longer has open (it restarted, or closed the doc). Once saving has stopped the text can't be edited any more (what
- * is typed would be lost); the banner offers to copy the page and to reload, and, when an undo or redo that couldn't be
- * saved stopped it, to save what the page shows.
+ * The banner over the text when saving is in trouble: offline or edits waiting too long while nothing keeps them
+ * (offline/OfflinePill.tsx tells of the ones this browser keeps), stopped, or a page its server no longer has open (it
+ * restarted, or closed the doc). Once saving has stopped the text can't be edited any more (what is typed would be
+ * lost); the banner offers to copy the page and to reload, and, when an undo or redo that couldn't be saved stopped it,
+ * to save what the page shows.
  * A page that is out of date offers a reload, which saves what waits when this browser kept it. Under it, after a reload that came before all edits were saved, a word to check that nothing is missing; and under
  * that, words the tab could not save, kept for the person to copy back in (KeptWordsTray.tsx).
  */
@@ -12,6 +13,8 @@ import { type ReactNode, useState } from 'react';
 import { maybeDocClient } from '../app/doc-client.ts';
 import { useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
+import { useConnection } from '../offline/connection.ts';
+import { unkeptWords } from '../offline/words.ts';
 import { mayLock, setLocked } from './lock.ts';
 import { KeptWordsTray } from './KeptWordsTray.tsx';
 import { ReloadNotice } from './ReloadNotice.tsx';
@@ -89,7 +92,10 @@ function SaveStateBanner(): ReactNode {
   const status = useDocs(state => (state.activeTab ? state.saving[state.activeTab] : undefined));
   const outdated = useDocs(state => state.outdated);
   const [reloading, setReloading] = useState(false);
-  const kind = bannerFor(status, outdated);
+  const kept = useConnection(state => state.kept);
+  const unkept = useConnection(state => state.link.face === 'unkept');
+  const deviceFull = useConnection(state => state.deviceFull);
+  const kind = bannerFor(status, outdated, kept);
   if (!kind) return null;
   const halted = kind === 'stopped' ? activeSync() : null;
   const savable = !!halted?.needsRescue;
@@ -108,7 +114,7 @@ function SaveStateBanner(): ReactNode {
       >
         <Icon className="mt-0.5 size-4 flex-none" aria-hidden />
         <div className="flex flex-col gap-2">
-          <p>{savable ? STOPPED_SAVABLE_WORDS : BANNER_WORDS[kind]}</p>
+          <p>{savable ? STOPPED_SAVABLE_WORDS : unkept && (kind === 'offline' || kind === 'unsaved') ? unkeptWords(deviceFull) : BANNER_WORDS[kind]}</p>
           {kind === 'outdated' ? (
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="primary" onClick={() => void reloadPage()}>

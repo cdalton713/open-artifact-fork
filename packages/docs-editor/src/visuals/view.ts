@@ -14,8 +14,9 @@ import { currentView } from '../editor/format.ts';
 import { blockDropped } from '../history/preview-doc.ts';
 import { sizeOf } from '../images/geometry.ts';
 import { suggestingNow } from '../suggest/mode.ts';
+import { type DrawingFailure, drawingFailure } from './drawing-failure.ts';
 import { readVisual } from './review.ts';
-import { type Publication, type VisualPart, isWide, record, visualId, visualPart, visualPartName } from './model.ts';
+import { type Publication, type VisualPart, isWide, visualId, visualPart, visualPartName } from './model.ts';
 
 interface Drawing {
   title: string;
@@ -159,6 +160,45 @@ function draw(item: Publication): SVGSVGElement | HTMLImageElement {
   return document.importNode(root, true);
 }
 
+async function copyCode(code: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(code);
+    toast.add({ title: uiText('Code copied'), type: 'success' });
+  } catch {
+    toast.add({ title: uiText("Couldn't copy to the clipboard") });
+  }
+}
+
+/** Stands in for a drawing that could not be drawn. */
+function failureCard({ title, reason, code }: DrawingFailure): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'doc-visual-failure';
+  const line = (words: string, className: string) => {
+    const made = document.createElement('div');
+    made.className = className;
+    made.textContent = words;
+    return made;
+  };
+  card.append(line(title, 'doc-visual-failure-title'));
+  if (reason) card.append(line(reason, 'doc-visual-failure-reason'));
+  if (code !== null) {
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = uiText('Copy code');
+    // The press has to focus the page, or the browser refuses it the clipboard: the drawing's own handler would keep the focus where it is.
+    copy.onmousedown = event => event.stopPropagation();
+    copy.onclick = event => {
+      event.stopPropagation();
+      void copyCode(code);
+    };
+    card.append(copy);
+  }
+  return card;
+}
+
+/** The code each drawing was last said to have failed with: every change of the doc reads it again. */
+const saidToFail = new Map<string, string | null>();
+
 /** How wide a drawing is drawn at its own size: its view box's width, or a picture's own width. */
 function naturalWidth(content: SVGSVGElement | HTMLImageElement): number {
   if (content instanceof HTMLImageElement) return content.naturalWidth || 0;
@@ -201,6 +241,7 @@ export class VisualView implements NodeView {
   private readonly stop: () => void;
   private node: PMNode;
   private request = 0;
+  private failed: { said: string; card: HTMLElement } | null = null;
   private readonly deletedPreview: boolean;
   private readonly version?: { tab: string; atRev: number };
 
@@ -504,6 +545,7 @@ export class VisualView implements NodeView {
         return;
       }
       const content = draw(item);
+      saidToFail.delete(id);
       this.frame.replaceChildren(content);
       this.hovered = null;
       this.tip.hidden = true;
@@ -512,13 +554,25 @@ export class VisualView implements NodeView {
       const title = content instanceof HTMLImageElement ? content.alt : content.getAttribute('aria-label');
       this.store.setState({ title: title || uiText('Widget'), item });
       this.choose(findPart(this.frame, this.store.getState().part));
-    } catch {
+    } catch (stopped) {
       if (request !== this.request) return;
-      this.frame.textContent = record(item?.visual) && item.visual.definition ? uiText('A chart couldn’t be drawn.') : uiText('A widget couldn’t be shown.');
+      this.showFailure(id, drawingFailure(item, stopped));
       this.store.setState({ title: uiText('Widget'), item, part: undefined, label: undefined });
     } finally {
       if (request === this.request) this.frame.removeAttribute('aria-busy');
     }
+  }
+
+  /** Says a failure once, and leaves its card alone while nothing about it changes: its button may have the focus. */
+  private showFailure(id: string, failure: DrawingFailure): void {
+    const said = JSON.stringify(failure);
+    if (this.failed?.said !== said || !this.frame.contains(this.failed.card)) {
+      this.failed = { said, card: failureCard(failure) };
+      this.frame.replaceChildren(this.failed.card);
+    }
+    if (this.version || saidToFail.get(id) === failure.code) return;
+    saidToFail.set(id, failure.code);
+    announce(failure.title);
   }
 
   update(node: PMNode): boolean {
@@ -586,7 +640,7 @@ export class VisualView implements NodeView {
   ignoreMutation(): boolean { return true; }
 
   stopEvent(event: Event): boolean {
-    return event.target === this.caption || event.target === this.words || event.type === 'mousedown' || event.type === 'click';
+    return event.target === this.caption || event.target === this.words || (event.target instanceof HTMLButtonElement && this.frame.contains(event.target)) || event.type === 'mousedown' || event.type === 'click';
   }
 
   selectNode(): void { this.dom.classList.add('doc-selected'); }

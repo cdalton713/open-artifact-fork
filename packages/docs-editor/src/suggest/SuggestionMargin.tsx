@@ -12,6 +12,7 @@ import { useEditor } from '../editor/format.ts';
 import { useMarginColumn } from '../margin/column.ts';
 import { marginFloor } from '../margin/floor.ts';
 import { stackCards } from '../margin/stack.ts';
+import { useLift } from '../margin/use-lift.ts';
 import { type FoldedGroup, foldedGroupId, shownWords } from './folded.ts';
 import { FoldedSuggestionsCard } from './FoldedSuggestionsCard.tsx';
 import { CARD_OFFSET, CARD_WIDTH, marginFits } from './layout.ts';
@@ -170,14 +171,22 @@ function BesideText(): ReactNode {
   };
 
   const active = useStackFocus();
+  const drawn = useRef<ReadonlyMap<string, number>>(new Map());
+  const ids = useMemo(() => new Set(cards.map(card => card.id)), [cards]);
+  const { lifted, onClickCapture } = useLift(ids, active, {
+    cards: () => [...(measured?.anchors ?? [])].map(([id, line]) => ({ id, line, top: drawn.current.get(id) ?? line, height: heights.get(id) ?? GUESS_HEIGHT })).sort((a, b) => a.line - b.line),
+    element: id => observed.current.get(id),
+    sight: scroller => ({ top: scroller.getBoundingClientRect().top - (view?.dom.closest('.doc-page')?.getBoundingClientRect().top ?? 0), height: scroller.clientHeight }),
+  });
   const placed = useMemo(() => {
     if (!measured) return { cards: [], groups: [] };
     const sized = (id: string) => {
       const top = measured.anchors.get(id);
-      return top === undefined ? [] : [{ id, top, height: heights.get(id) ?? GUESS_HEIGHT }];
+      return top === undefined ? [] : [{ id, top, height: heights.get(id) ?? GUESS_HEIGHT, lift: lifted?.id === id ? lifted.by : 0 }];
     };
     const items = [...cards.flatMap(card => sized(card.id)), ...folded.flatMap(group => sized(foldedGroupId(group.heading)))];
-    const tops = stackCards(items, active && measured.anchors.has(active) ? active : null, measured.floor);
+    const tops = stackCards(items, lifted?.id ?? (active && measured.anchors.has(active) ? active : null), measured.floor);
+    drawn.current = tops;
     return {
       cards: cards.flatMap((card, index) => {
         const top = tops.get(card.id);
@@ -189,13 +198,13 @@ function BesideText(): ReactNode {
         return top === undefined ? [] : [{ group, id, top }];
       }),
     };
-  }, [cards, folded, measured, heights, active]);
+  }, [cards, folded, measured, heights, active, lifted]);
 
   if (tab && !fits && measured) return <LineMarkers anchors={new Map(cards.flatMap(card => (measured.anchors.has(card.id) ? [[card.id, measured.anchors.get(card.id)!] as const] : [])))} right={measured.left - CARD_OFFSET} />;
   if (!tab || !fits || !measured || !(placed.cards.length || placed.groups.length)) return null;
   const at = (top: number) => ({ left: measured.left, top, width: CARD_WIDTH, transition: 'top 150ms ease-out' });
   return (
-    <div className="pointer-events-none absolute inset-0 z-20" data-suggest-margin="">
+    <div className="pointer-events-none absolute inset-0 z-20" data-suggest-margin="" onClickCapture={onClickCapture}>
       {placed.cards.map(({ card, index, top }) => (
         <SuggestionCardView
           key={card.id}

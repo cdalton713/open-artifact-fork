@@ -546,6 +546,7 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
             ...(options?.to?.length ? { to: options.to } : {}),
             ...(options?.assignee !== undefined ? { assignee: options.assignee } : {}),
             ...(options?.annotation ? { annotation: options.annotation } : {}),
+            ...(options?.key ? { key: options.key } : {}),
           } satisfies CommentReplyRequest),
         edit: (threadId, messageId, text, options) =>
           thread(API.commentsEdit, { threadId, messageId, text, ...(options?.to ? { to: options.to } : {}) } satisfies CommentEditRequest),
@@ -588,20 +589,30 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
         exportFile: async (query) => {
           let response: Response;
           try {
-            response = await request(url(DOC_API.exportFile, { format: query.format, ...(query.tab ? { tab: query.tab } : {}), ...(query.paper ? { paper: query.paper } : {}) }), { cache: 'no-store' });
+            response = await request(
+              url(DOC_API.exportFile, {
+                format: query.format,
+                ...(query.tab ? { tab: query.tab } : {}),
+                ...(query.paper ? { paper: query.paper } : {}),
+                ...(query.pictures === undefined ? {} : { pictures: query.pictures ? '1' : '0' }),
+              }),
+              { cache: 'no-store' },
+            );
           } catch (error) {
             throw new ArtifactError('unavailable', error instanceof Error ? error.message : String(error));
           }
           if (!response.ok) throw await toError(response);
+          const mime = response.headers.get('content-type') ?? 'application/octet-stream';
           const disposition = response.headers.get('content-disposition') ?? '';
-          const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1] ?? '') || `doc.${query.format === 'markdown' ? 'md' : query.format}`;
+          const extension = mime === 'application/zip' ? 'zip' : query.format === 'markdown' ? 'md' : query.format;
+          const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1] ?? '') || `doc.${extension}`;
           let notes: DocExportedNotes = [];
           try {
             notes = JSON.parse(decodeURIComponent(response.headers.get('x-doc-export-notes') ?? '%5B%5D')) as DocExportedNotes;
           } catch {
             /* no notes */
           }
-          return { name, mime: response.headers.get('content-type') ?? 'application/octet-stream', bytes: new Uint8Array(await response.arrayBuffer()), notes };
+          return { name, mime, bytes: new Uint8Array(await response.arrayBuffer()), notes };
         },
         onFrame: (listener) => subscribe('doc', listener),
       };

@@ -8,9 +8,11 @@ import type { Attrs, Node as PMNode } from 'prosemirror-model';
 import { type Command, NodeSelection, Selection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { selectedMedia } from '../editor/commands.ts';
+import { getDocs } from '../app/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { cropOf, mediaSrc } from '../editor/node-views.ts';
 import { schema } from '../editor/schema.ts';
+import { altDraftKey } from '../editor/unsaved-drafts.ts';
 import { ALT_MAX, type CropRect, FULL_CROP, type ImageSize, cleanAlt, imageFileName, pixelDims, sameCrop, showsVideo, sizeLabel, storedCrop, storedDims, videoFileName, widthAfterCrop } from './geometry.ts';
 import { type ImageTarget, getImages, setImages } from './store.ts';
 import { upload } from './upload.ts';
@@ -128,7 +130,9 @@ export function deleteImage(target: ImageTarget): void {
 export function openAltText(target: ImageTarget): void {
   const found = findTarget(target);
   if (!found) return;
-  setImages({ alt: { ...target, text: typeof found.node.attrs.alt === 'string' ? found.node.attrs.alt.slice(0, ALT_MAX) : '' } });
+  const text = typeof found.node.attrs.alt === 'string' ? found.node.attrs.alt.slice(0, ALT_MAX) : '';
+  const block = found.view.state.doc.resolve(found.pos).parent.attrs.bid as string | null;
+  setImages({ alt: { ...target, text, draftKey: altDraftKey({ doc: getDocs().project?.id, block, picture: target.blob, alt: text }) } });
 }
 
 /** Saves alt text; false when there was nothing to save. */

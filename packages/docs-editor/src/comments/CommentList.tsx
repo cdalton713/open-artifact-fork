@@ -10,12 +10,16 @@ import { ListFilter, X } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
-import { revealThread } from './actions.ts';
+import { revealThread } from './reveal.ts';
 import { closeCommentList } from './list-view.ts';
 import { useOpenSuggestions } from '../suggest/model.ts';
 import { setSuggest, useSuggest } from '../suggest/store.ts';
+import { showsTypos, useReview } from '../spelling/review.ts';
+import { hasTypoRows, TyposSection, useTypos } from '../spelling/TyposSection.tsx';
 import { AsideCard } from './AsideCard.tsx';
+import { KeptCard } from './KeptCard.tsx';
 import { NewThreadCard } from './NewThreadCard.tsx';
+import { keptComments } from './outbox.ts';
 import { lookedAt, useNewestOnTab } from './reads.ts';
 import { type CommentFilter, type CommentScope, docComments, myName, setCommentUi, useCommentUi, useThreads } from './store.ts';
 import { ReactionChip, ThreadCard } from './ThreadCard.tsx';
@@ -74,6 +78,8 @@ export function CommentList(): ReactNode {
   const activeTab = useDocs(state => state.activeTab);
   const writing = useCommentUi(state => !!state.composer && state.composer.anchor.tab === activeTab);
   const asides = useCommentUi(state => state.asides);
+  const waiting = useCommentUi(state => state.kept);
+  const kept = useMemo(() => keptComments(waiting), [waiting]);
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (writing && list.current) list.current.scrollTop = 0;
@@ -112,6 +118,9 @@ export function CommentList(): ReactNode {
     allTabs,
   );
   const several = groups.length > 1;
+  const typos = useTypos();
+  const review = useReview();
+  const withTypos = typos && showsTypos(filter) && hasTypoRows(typos, review) ? typos : null;
   const panel = usePanelWidth('docs.comments.width', LIST_WIDTH, LIST_MIN, LIST_MAX);
   const phone = useMedia(PHONE_QUERY, false);
   // Escape closes the list when nothing in it is open or being written; whether it may is decided before the cards
@@ -132,9 +141,11 @@ export function CommentList(): ReactNode {
 
   return (
     <aside
-      className="relative flex max-w-[max(20rem,calc(100vw-24rem))] flex-none flex-col border-l border-chrome-line bg-chrome text-chrome-fg"
+      className="relative flex max-w-[max(20rem,calc(100vw-24rem))] flex-none flex-col border-l border-chrome-line bg-chrome text-chrome-fg outline-none"
       style={phone ? { width: '100%', maxWidth: 'none' } : { width: panel.width }}
       aria-label={uiText('Comments')}
+      data-comments-list=""
+      tabIndex={-1}
       onKeyDownCapture={weighEscape}
       onKeyDown={escape}
     >
@@ -205,7 +216,11 @@ export function CommentList(): ReactNode {
         {asides.map(aside => (
           <AsideCard key={aside.key} aside={aside} flat />
         ))}
-        {groups.length === 0 && !writing && !asides.length ? (
+        {withTypos && <TyposSection typos={withTypos} />}
+        {kept.map(({ id, entry }) => (
+          <KeptCard key={id} entry={entry} flat />
+        ))}
+        {groups.length === 0 && !writing && !asides.length && !withTypos && !kept.length ? (
           <div className="py-10 text-center text-[13px] text-chrome-muted">{EMPTY_FILTER[filter]}</div>
         ) : (
           groups.map(group => (

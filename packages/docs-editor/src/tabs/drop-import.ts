@@ -2,14 +2,16 @@
  * A Markdown, text, Word or PDF file dropped on the doc becomes a new tab, as "Import file…" makes one (same upload,
  * same toasts). Dropped on the text, the editor's drop goes here first: pictures in the same drop go on to the picture
  * upload, and a drop of pictures alone is left to it. Dropped anywhere else on the page, the window takes it, so the
- * browser does not leave the doc to show the file. Only editors import. Text dragged from another web page is rejected
- * with a hint to copy and paste instead.
+ * browser does not leave the doc to show the file. A folder stands for the files in it. Only editors import. Text
+ * dragged from another web page is rejected with a hint to copy and paste instead.
  */
 import { isComposingKey, toast } from '@openartifactsai/ui';
 import { uiText } from '@openartifactsai/ui/language';
 import { Plugin } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
 import { createElement, type ReactNode, useEffect, useState } from 'react';
 import { getDocs } from '../app/store.ts';
+import { filesInFolders } from '../images/dropped-folder.ts';
 import { addImageFiles, filesOf } from '../images/upload.ts';
 import { stepOpenTab } from './actions.ts';
 import { importFiles, isImportable } from './import-file.ts';
@@ -32,21 +34,31 @@ export function isWebPageTextDrop(data: DataTransfer | null | undefined): boolea
   return false;
 }
 
+const sayUnreadable = () => toast.add({ title: uiText('Couldn\u2019t read the dropped files \u2014 nothing was uploaded.') });
+
+/** Files dropped on the text at a place on the screen: tabs from those the doc imports, pictures there from the rest. */
+function takeFiles(view: EditorView, files: readonly File[], place: { left: number; top: number }): void {
+  const rest = files.filter(file => !isImportable(file));
+  if (rest.length) addImageFiles(view, rest, view.posAtCoords(place)?.pos ?? view.state.selection.to);
+  void importFiles(files);
+}
+
 /** The editor's side: a drop on the text with files to import, or web-page text dropped from outside. */
 export function dropImportPlugin(): Plugin {
   return new Plugin({
     props: {
       handleDrop(view, event, _slice, moved) {
         if (moved || view.dragging || !canImport()) return false;
+        const place = { left: event.clientX, top: event.clientY };
+        const inFolders = filesInFolders(event.dataTransfer);
+        if (inFolders) {
+          event.preventDefault();
+          void inFolders.then(files => (files.length ? !view.isDestroyed && takeFiles(view, files, place) : sayUnreadable()));
+          return true;
+        }
         const files = filesOf(event.dataTransfer);
-        const imported = files.filter(isImportable);
-        if (imported.length) {
-          const rest = files.filter(file => !isImportable(file));
-          if (rest.length) {
-            const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
-            addImageFiles(view, rest, at ? at.pos : view.state.selection.to);
-          }
-          void importFiles(imported);
+        if (files.some(isImportable)) {
+          takeFiles(view, files, place);
           return true;
         }
         if (isWebPageTextDrop(event.dataTransfer)) {
@@ -64,9 +76,13 @@ function handleDroppedFiles(event: DragEvent): void {
   if (event.defaultPrevented || !hasFiles(event.dataTransfer)) return;
   event.preventDefault();
   if (!canImport()) return;
-  const files = filesOf(event.dataTransfer);
-  const imported = files.filter(isImportable);
-  if (imported.length) void importFiles(imported);
+  const inFolders = filesInFolders(event.dataTransfer);
+  if (inFolders) void inFolders.then(files => (files.length ? importDropped(files) : sayUnreadable()));
+  else importDropped(filesOf(event.dataTransfer));
+}
+
+function importDropped(files: readonly File[]): void {
+  if (files.some(isImportable)) void importFiles(files);
   else if (files.length)
     toast.add({
       title: files.every(file => file.type.startsWith('image/'))

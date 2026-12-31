@@ -15,7 +15,8 @@ import {
   type VisualTable,
   type VisualTone,
 } from './visual-definition.ts';
-import { textWidth } from './text-width.ts';
+import { sansWidth, textWidth } from './text-width.ts';
+import { clearOfNext, clearOfShortBars, layNames, NAME_LINE, NAME_SIZE, onBars, type Box, type ValueLabel } from './visual-labels.ts';
 import { escapeSvg as esc, type RenderedVisual } from './visual-svg.ts';
 
 const INK = '#23272d';
@@ -38,10 +39,19 @@ const textId = (id: string) => ` data-text-id="${id}"`;
 const attribute = (name: string, value: string) => ` ${name}="${esc(value)}"`;
 const label = (x: number, y: number, value: string, anchor = 'start', size = 13, fill = INK, attrs = '') =>
   `<text x="${num(x)}" y="${num(y)}" text-anchor="${anchor}" font-size="${size}" fill="${fill}"${attrs}>${esc(value)}</text>`;
+/** A name under its slot. On more than one line it is still one label, that reads and is picked as a whole. */
+const nameUnder = (x: number, y: number, lines: string[], attrs: string) =>
+  lines.length > 1
+    ? `<text text-anchor="middle" font-size="${NAME_SIZE}" fill="${MUTED}"${attrs}>${lines.map((line, i) => `<tspan x="${num(x)}" y="${num(y + i * NAME_LINE)}">${esc(line)}</tspan>`).join(' ')}</text>`
+    : label(x, y, lines[0] ?? '', 'middle', NAME_SIZE, MUTED, attrs);
+/** A name that climbs to its slot, and ends there. */
+const nameSlanted = (x: number, y: number, name: string, attrs: string) => label(x, y, name, 'end', NAME_SIZE, MUTED, `${attrs} transform="rotate(-45 ${num(x)} ${num(y)})"`);
 const rect = (x: number, y: number, w: number, h: number, color: string, attrs = '') =>
   `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" fill="${color}"${attrs}/>`;
 const line = (x: number, y: number, x2: number, y2: number, stroke: string, attrs = '') =>
   `<line x1="${num(x)}" y1="${num(y)}" x2="${num(x2)}" y2="${num(y2)}" stroke="${stroke}"${attrs}/>`;
+/** How wide a name or a value on a chart is, in pixels. */
+const nameWidth = (s: string) => sansWidth(s) * NAME_SIZE;
 /** How wide a label is at a font size, in pixels. */
 const labelWidth = (s: string, size: number) => textWidth(s, size, 7);
 /** One line of at most `pixels`, its end replaced with … when it is longer. */
@@ -617,6 +627,28 @@ function table(def: VisualTable, get: (key?: string) => Datum[]) {
   return { body: out.toString(), height: top + rows.length * rowHeight };
 }
 
+/** The words at a mark: where they would stand, and how they are drawn that far from there. */
+interface Caption {
+  label: ValueLabel;
+  draw: (dx: number, dy: number) => string;
+}
+
+/** The words of a panel's marks, drawn over all of its marks once each has its place. */
+function overMarks(captions: Caption[], bars: Box[], whiskers: Box[], vertices: { x: number; y: number }[], frame: Box): string[] {
+  const from = captions.map(caption => caption.label);
+  const boxes = clearOfShortBars(from, [...bars, ...whiskers], frame);
+  const grounds = onBars(
+    from.map((label, i) => ({ ...label, box: boxes[i]! })),
+    bars,
+    vertices,
+  );
+  return captions.map(({ label, draw }, i) => {
+    const { left, right, top, bottom } = boxes[i]!;
+    const ground = grounds[i] ? rect(left, top + 1, right - left, bottom - top, '#fff', ' rx="3" pointer-events="none"') : '';
+    return ground + draw(left - label.box.left, top - label.box.top);
+  });
+}
+
 function chart(def: VisualChart, get: (key?: string) => Datum[]) {
   const x = def.axes.x[0];
   const ys = def.axes.y ?? [{}];
@@ -665,11 +697,25 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
   const rowHeight = panelHeight + 84;
   const height = offset + Math.ceil(panels.length / wrap) * rowHeight - 20;
   check(height <= 7200, 'Use fewer rows or panels.');
+  const shown = names.map(name => formatted(name, x.format));
+  const across = w / names.length;
+  const besides = wrap > 1 ? panelWidth : Infinity;
+  // Dates and numbers say what is between two of them, so an axis of those may skip some; names have to be there.
+  const named =
+    band && !horizontal && !x.side && names.length > 2 && !shown.every(words => /\p{Nd}/u.test(words))
+      ? layNames(shown, {
+          step: across,
+          next: besides - (names.length - 1) * across,
+          before: inset + across / 2,
+          spare: panelHeight - Math.max((panelHeight * 2) / 3, tileKeys.length * 24),
+          width: nameWidth,
+        })
+      : null;
   for (const [panel, name] of panels.entries()) {
     const left = (panel % wrap) * panelWidth + inset;
     const top = offset + Math.floor(panel / wrap) * rowHeight;
     const right = left + w;
-    const bottom = top + panelHeight;
+    const bottom = top + panelHeight - (named?.height ?? 0);
     const h = bottom - top;
     const scales: Scale[] = [];
     for (const [i, axis] of ys.entries()) {
@@ -695,21 +741,31 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
     out.push(`<g data-anchor="panel-${panel}" data-backdrop="">`);
     if (facet) out.push(label(left, top - 22 - (ys.some(a => a.title) ? 20 : 0) - (x.side ? 30 : 0), fit(name, w), 'start', 13, INK, attribute('data-anchor', `panel-${panel}-name`)));
     const tickCount = Math.max(1, Math.floor((horizontal ? h : w) / (horizontal ? 22 : 70)));
-    if (band || x.type === 'time') {
+    const cellOf = (name: string) => {
+      const entry = categoryRow.get(name);
+      return entry ? location(entry, x.column) : '';
+    };
+    const toNext = (panel + 1) % wrap && panel + 1 < panels.length ? besides : Infinity;
+    if (named)
+      names.forEach((name, i) => {
+        const lines = named.lines?.[i];
+        out.push(lines ? nameUnder(along(i), bottom + 21, lines, cellOf(name)) : nameSlanted(along(i) + 4, bottom + 14, shown[i]!, cellOf(name)));
+      });
+    else if (band || x.type === 'time') {
       const step = Math.ceil(names.length / tickCount);
-      for (let i = 0; i < names.length; i += step) {
-        const at = along(band ? i : instant(names[i]!));
-        const entry = categoryRow.get(names[i]!);
-        const cell = entry ? location(entry, x.column) : '';
-        const display = formatted(names[i]!, x.format);
+      const room = horizontal ? 114 : Math.max(40, span * step - 6);
+      const listed = names.flatMap((name, i) => (i % step ? [] : [{ name, at: along(band ? i : instant(name)), words: fit(shown[i]!, room, 12) }]));
+      for (const { name, at, words } of band || horizontal || x.side ? listed : clearOfNext(listed, toNext, nameWidth))
         out.push(
           horizontal
-            ? label(left - 8, at + 4, fit(display, 114, 12), 'end', 12, MUTED, cell)
-            : label(at, x.side ? top - 9 : bottom + 21, fit(display, Math.max(40, span * step - 6), 12), 'middle', 12, MUTED, cell),
+            ? label(left - 8, at + 4, words, 'end', 12, MUTED, cellOf(name))
+            : label(at, x.side ? top - 9 : bottom + 21, words, 'middle', 12, MUTED, cellOf(name)),
         );
-      }
-    } else for (const tick of xScale!.ticks) out.push(label(along(tick), x.side ? top - 9 : bottom + 21, formatted(tick, x.format), 'middle', 12, MUTED));
-    if (x.title) out.push(label((right + left) / 2, bottom + 44, x.title, 'middle', 13, INK, !panel ? textId('x-title') : ''));
+    } else {
+      const ticks = xScale!.ticks.map(tick => ({ at: along(tick), words: formatted(tick, x.format) }));
+      for (const { at, words } of clearOfNext(ticks, x.side ? Infinity : toNext, nameWidth)) out.push(label(at, x.side ? top - 9 : bottom + 21, words, 'middle', 12, MUTED));
+    }
+    if (x.title) out.push(label((right + left) / 2, top + panelHeight + 44, x.title, 'middle', 13, INK, !panel ? textId('x-title') : ''));
     ys.forEach((axis, i) => {
       if (axis.title)
         out.push(
@@ -719,15 +775,18 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
         tileKeys.forEach((key, j) => out.push(label(left - 7, top + (h * (j + 0.5)) / tileKeys.length + 4, fit(key, 116, 12), 'end', 12, MUTED)));
         return;
       }
-      for (const tick of scales[i]!.ticks) {
-        const pos = up(tick, i);
-        const words = formatted(tick, axis.format);
-        if (!i) out.push(horizontal ? line(pos, top, pos, bottom, RULE) : line(left, pos, right, pos, RULE));
-        out.push(
-          horizontal ? label(pos, bottom + 21, words, 'middle', 12, MUTED) : label(i ? right + 7 : left - 7, pos + 4, words, i ? 'start' : 'end', 12, MUTED),
-        );
+      const ticks = scales[i]!.ticks.map(tick => ({ at: up(tick, i), words: formatted(tick, axis.format) }));
+      const said = new Set(horizontal ? clearOfNext(ticks, toNext, nameWidth) : ticks);
+      for (const tick of ticks) {
+        const { at, words } = tick;
+        if (!i) out.push(horizontal ? line(at, top, at, bottom, RULE) : line(left, at, right, at, RULE));
+        if (said.has(tick)) out.push(horizontal ? label(at, bottom + 21, words, 'middle', 12, MUTED) : label(i ? right + 7 : left - 7, at + 4, words, i ? 'start' : 'end', 12, MUTED));
       }
     });
+    const captions: Caption[] = [];
+    const drawnBars: Box[] = [];
+    const whiskers: Box[] = [];
+    const vertices: { x: number; y: number }[] = [];
     for (const { item, d, columns, values } of ranges) {
       const vertical = (item.axis === 'x') !== horizontal;
       const [a, b] = values.map(v => (item.axis === 'x' ? along(v) : up(v)));
@@ -741,8 +800,13 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
           size = Math.abs(a! - b);
         out.push(rect(vertical ? lo : left, vertical ? top : lo, vertical ? size : w, vertical ? h : size, MUTED, attr + said + ' opacity="0.12"'));
       }
-      if (item.labels)
-        out.push(label(vertical ? a! + 5 : right, vertical ? top + 15 : a! - 6, notes(d, item.labels), vertical ? 'start' : 'end', 12, MUTED, attr));
+      if (item.labels) {
+        const words = notes(d, item.labels);
+        const [at, baseline] = vertical ? [a! + 5, top + 15] : [right, a! - 6];
+        out.push(label(at, baseline, words, vertical ? 'start' : 'end', 12, MUTED, attr));
+        const wide = nameWidth(words) + 1;
+        captions.push({ label: { box: { left: vertical ? at - 1 : at - wide, right: vertical ? at + wide : at + 1, top: baseline - 12, bottom: baseline } }, draw: () => '' });
+      }
     }
     for (const { mark, points, col, axis, start, radius, colors, styles } of prepared) {
       const bar = (span * 0.77) / Math.max(1, bars);
@@ -766,21 +830,13 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
           const edge = Math.min(base, b);
           const length = Math.abs(base - b);
           const style = mark.hatch ? styles.indexOf(category(d, mark.hatch.by)) : 0;
-          out.push(
-            rect(
-              horizontal ? edge : a - bar / 2,
-              horizontal ? a - bar / 2 : edge,
-              horizontal ? length : bar,
-              horizontal ? bar : length,
-              fill,
-              attr + (style ? ` fill-opacity="${style === 1 ? 0.62 : 0.33}" stroke="${fill}"` : ''),
-            ),
-          );
+          const x0 = horizontal ? edge : a - bar / 2,
+            y0 = horizontal ? a - bar / 2 : edge;
+          const rw = horizontal ? length : bar,
+            rh = horizontal ? bar : length;
+          drawnBars.push({ left: x0, right: x0 + rw, top: y0, bottom: y0 + rh });
+          out.push(rect(x0, y0, rw, rh, fill, attr + (style ? ` fill-opacity="${style === 1 ? 0.62 : 0.33}" stroke="${fill}"` : '')));
           if (style && length > 1) {
-            const x0 = horizontal ? edge : a - bar / 2,
-              y0 = horizontal ? a - bar / 2 : edge;
-            const rw = horizontal ? length : bar,
-              rh = horizontal ? bar : length;
             for (let dx = 0; dx < rw + rh; dx += 8) {
               const x1 = Math.max(0, dx - rh),
                 x2 = Math.min(rw, dx);
@@ -799,34 +855,49 @@ function chart(def: VisualChart, get: (key?: string) => Datum[]) {
             const style = mark.dash ? styles.indexOf(category(d, mark.dash.by)) : 0;
             out.push(line(px, py, a, b, fill, attr + ' stroke-width="2"' + (style ? ` stroke-dasharray="${style === 1 ? '6 3' : '2 3'}"` : '')));
           }
-          out.push(`<circle cx="${num(horizontal ? b : a)}" cy="${num(horizontal ? a : b)}" r="${num(r)}" fill="${fill}"${attr}/>`);
+          const vertex = { x: horizontal ? b : a, y: horizontal ? a : b };
+          vertices.push(vertex);
+          out.push(`<circle cx="${num(vertex.x)}" cy="${num(vertex.y)}" r="${num(r)}" fill="${fill}"${attr}/>`);
         }
         if (p.whisker) {
-          const [lo, hi] = p.whisker.map(v => up(v, axis));
+          const [lo, hi] = p.whisker.map(v => up(v, axis)).sort((a, b) => a - b);
+          whiskers.push(horizontal ? { left: lo!, right: hi!, top: a, bottom: a } : { left: a, right: a, top: lo!, bottom: hi! });
           out.push(line(horizontal ? lo! : a, horizontal ? a : lo!, horizontal ? hi! : a, horizontal ? a : hi!, INK, attr));
         }
-        for (const [i, l] of (mark.labels ?? []).entries()) {
-          const c = l.kind === 'text' ? key : l.column;
-          const ink = l.kind === 'column' ? color(d, c, l.tone) : INK;
-          const words = notes(d, [l], c === key ? ys[axis]?.format : undefined);
-          // Past the end of its whisker, which would otherwise be drawn through it.
-          const ends = p.whisker ? [b, ...p.whisker.map(v => up(v, axis))] : [b];
-          const end = horizontal ? Math.max(...ends) : Math.min(...ends);
-          out.push(
-            label(
-              horizontal ? end + Math.max(6, r + 4) : a,
-              horizontal ? a + 4 + 14 * i : mark.type === 'tile' ? b + 4 : end - Math.max(8, r + 4) - 14 * i,
-              words,
-              horizontal ? 'start' : 'middle',
-              12,
-              ink,
-              location(d, c),
-            ),
-          );
-        }
         prev = p;
+        if (!mark.labels?.length) continue;
+        // Past the end of its whisker, which would otherwise be drawn through it.
+        const ends = p.whisker ? [b, ...p.whisker.map(v => up(v, axis))] : [b];
+        const end = horizontal ? Math.max(...ends) : Math.min(...ends);
+        const gap = Math.max(horizontal ? 6 : 8, r + 4);
+        const said = mark.labels.map((l, i) => {
+          const c = l.kind === 'text' ? key : l.column;
+          return {
+            words: notes(d, [l], c === key ? ys[axis]?.format : undefined),
+            x: horizontal ? end + gap : a,
+            y: horizontal ? a + 4 + 14 * i : mark.type === 'tile' ? b + 4 : end - gap - 14 * i,
+            ink: l.kind === 'column' ? color(d, c, l.tone) : INK,
+            attrs: location(d, c),
+          };
+        });
+        const wide = Math.max(...said.map(item => nameWidth(item.words)));
+        const baselines = said.map(item => item.y);
+        captions.push({
+          label: {
+            box: {
+              left: (horizontal ? end + gap : a - wide / 2) - 1,
+              right: (horizontal ? end + gap + wide : a + wide / 2) + 1,
+              top: Math.min(...baselines) - 12,
+              bottom: Math.max(...baselines),
+            },
+            bar: mark.type === 'bar' && !mark.stack && !p.whisker ? { end, base, gap, lying: horizontal } : undefined,
+            onLine: mark.type === 'line' || mark.type === 'area' || mark.type === 'point',
+          },
+          draw: (dx, dy) => said.map(item => label(item.x + dx, item.y + dy, item.words, horizontal ? 'start' : 'middle', 12, item.ink, item.attrs)).join(''),
+        });
       }
     }
+    out.push(...overMarks(captions, drawnBars, whiskers, vertices, { left, right, top, bottom }));
     out.push('</g>');
   }
   return { body: out.toString(), height };

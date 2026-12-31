@@ -6,6 +6,7 @@ import { focusAnnotateToolbar } from '@openartifactsai/editor-kit';
 import type { EditorView } from 'prosemirror-view';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { uiText } from '@openartifactsai/ui/language';
+import { inCard } from '../app/embedded.ts';
 
 /** The page's bars: the toolbar at its foot (or a phone's bar), else the cards at its top. */
 const PAGE_BARS = [`[role="toolbar"][aria-label="${uiText('Page')}"]`, '[data-doc-page-card]'];
@@ -52,10 +53,14 @@ function cursorBar(doc: Document): HTMLElement | null {
 /** What Escape leaves the text alone for: a bar over the text, a menu, a list of choices or a dialog. */
 const OVER_TEXT = [...COVERING_BARS, '[role="menu"]', '[role="listbox"]', '[role="dialog"]', '[role="alertdialog"]'].join(', ');
 
-/** Escape in the text, with nothing over it: the keyboard goes to the page's bar. */
+/** Escape in the text, with nothing over it: the keyboard goes to the page's bar. Inside another artifact it only leaves the text, and the next Escape goes back to that page. */
 export function leaveText(view: EditorView): boolean {
   const doc = view.dom.ownerDocument;
   if ([...doc.querySelectorAll<HTMLElement>(OVER_TEXT)].some(shown)) return false;
+  if (inCard) {
+    view.dom.blur();
+    return true;
+  }
   return focusPageBar(doc);
 }
 
@@ -83,7 +88,8 @@ export function focusKeys(view: EditorView): () => void {
     if (isComposingKey(event)) return;
     const target = event.target instanceof Node ? event.target : null;
     const inText = !!target && view.dom.contains(target);
-    if (!isBarKey(event)) return;
+    // F6 goes to a notification while one shows.
+    if (!isBarKey(event) || (event.key === 'F6' && doc.querySelector('[data-toast]:not([data-ending-style])'))) return;
     if (inText) {
       if (focusFirstControl(cursorBar(doc)) || focusPageBar(doc)) event.preventDefault();
       return;

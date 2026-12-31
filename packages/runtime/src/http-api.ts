@@ -377,6 +377,8 @@ export interface CommentReplyRequest {
   assignee?: string | null;
   /** Marks drawn with the reply, and their picture (as {@link CommentCreate}'s `annotation`). */
   annotation?: CommentAnnotationInput;
+  /** As {@link CommentCreate}'s `key`. */
+  key?: string;
 }
 
 /** `GET _api/comments/asset` query: the thread, the message and the file (`marked.png` or `thumb.webp`). */

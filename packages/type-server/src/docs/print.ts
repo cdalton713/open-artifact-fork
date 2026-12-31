@@ -30,7 +30,10 @@ import {
   headingNumbersOf,
   headingOf,
   hexColor,
+  imageOf,
   type Inline,
+  isAnimatedGif,
+  isAtom,
   isContents,
   isDeviceFont,
   isDocFont,
@@ -56,6 +59,7 @@ import {
   storedBlockStyle,
   themePrintCss,
   toDrawHtml,
+  walk,
   webFontBySlug,
 } from '@openartifactsai/docs-core';
 import { findChrome, launchChrome, oneAtATime, within } from './chrome.ts';
@@ -408,6 +412,16 @@ function pageHtml(source: ExportSource, body: string): string {
 `;
 }
 
+/** A page of paper shows one frame of a moving picture. */
+function noteStoppedGifs(source: ExportSource, notes: ExportNotes): void {
+  for (const { block } of source.tabs.flatMap(tab => [...walk(tab.blocks)])) {
+    for (const item of block.inline ?? []) {
+      const image = isAtom(item) && item.atom === 'media' ? imageOf(item, source) : null;
+      if (image && isAnimatedGif(image.bytes)) notes.add('kept_as_text', 'gif (one frame of it)');
+    }
+  }
+}
+
 const headerStyle = `font: 7pt ${KIND_FACES.sans.replaceAll('"', "'")}; color: #7a7a75; width: 100%; padding: 0 ${MARGIN_MM.x}mm;`;
 
 /** The PDF of the page: tagged, with an outline from its headings, the title above each page and its number below. */
@@ -420,6 +434,7 @@ export async function renderPdf(source: ExportSource): Promise<{ bytes: Buffer; 
   }
   const notes = new ExportNotes();
   const undrawn = printHtml(source, notes);
+  noteStoppedGifs(source, notes);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifacts-docs-print-'));
   const file = path.join(dir, 'doc.html');
   const paper = PAPER_INCHES[source.paper];

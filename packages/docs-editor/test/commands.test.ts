@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, NodeSelection, type Selection, TextSelection } from 'prosemirror-state';
-import { bodyToTitle, lineBelowPlaceholder, outdentListItem, titleToBody } from '../src/editor/commands.ts';
+import { bodyToTitle, emptyHeadingToText, lineBelowPlaceholder, outdentListItem, titleToBody } from '../src/editor/commands.ts';
 import { schema } from '../src/editor/schema.ts';
 
 const { nodes } = schema;
@@ -84,5 +84,25 @@ describe('Shift-Tab in a nested list', () => {
     const free = n.doc!.create(null, [n.list!.create({ kind: 'bullet' }, [n.listItem!.create(null, [p('a'), n.list!.create({ kind: 'bullet' }, [n.listItem!.create(null, [p('x')])])])])]);
     assert.equal(outdentListItem(EditorState.create({ doc: free, selection: at(free, 'x') }), () => (changed = true)), true);
     assert.equal(changed, true, 'an item nothing holds is lifted');
+  });
+});
+
+describe('Backspace in an empty heading', () => {
+  const back = (d: PMNode, pos: number) => run(emptyHeadingToText, at(d, all => TextSelection.create(all, pos)));
+
+  it('keeps the line as plain text, the caret in it', () => {
+    for (const level of [1, 2, 6]) {
+      const next = back(doc(para('Plan', 1), para('', level), para('Body')), 7)!;
+      assert.deepEqual(next.doc.toJSON(), doc(para('Plan', 1), para(), para('Body')).toJSON());
+      assert.equal(next.selection.from, 7);
+    }
+    assert.equal(back(doc(para('', 1)), 1)!.doc.firstChild!.attrs.heading, null);
+  });
+
+  it('leaves headings with words, plain lines, indented ones and those in a quote to the other keys', () => {
+    assert.equal(back(doc(para('Plan', 2)), 1), null);
+    assert.equal(back(doc(para('Plan'), para()), 7), null);
+    assert.equal(back(doc(nodes.paragraph!.create({ heading: 2, indent: 36 })), 1), null);
+    assert.equal(back(doc(nodes.blockquote!.create(null, para('', 2))), 2), null);
   });
 });

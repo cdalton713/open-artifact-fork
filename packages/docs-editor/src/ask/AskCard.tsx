@@ -8,6 +8,8 @@ import { useRefused } from '../comments/refused.ts';
 import { useCommentUi } from '../comments/store.ts';
 import { useEditor } from '../editor/format.ts';
 import { bodyIsEmpty } from '../layouts/layouts.ts';
+import { useHeldReason } from '../offline/held.ts';
+import { OnlineButton } from '../offline/OnlineButton.tsx';
 import { useProposedEdits } from '../suggest/mode.ts';
 import { ASK_PLACEHOLDER, ASK_STARTERS, type AskEntry } from './ask.ts';
 import { canAskInText, closeAsk, sendAsk } from './actions.ts';
@@ -25,6 +27,8 @@ export function useAskOffered(): boolean {
 function AskField({ entry, field, onEscape }: { entry: AskEntry; field: RefObject<HTMLInputElement | null>; onEscape?: () => void }): ReactNode {
   const text = useAsk(state => state.drafts[entry]);
   const sending = useAsk(state => state.sending === entry);
+  const held = useHeldReason();
+  const words = uiText('Send to Agent');
   return (
     <>
       <Sparkles className="size-4 flex-none text-chrome-accent" aria-hidden />
@@ -52,16 +56,19 @@ function AskField({ entry, field, onEscape }: { entry: AskEntry; field: RefObjec
           <X className="size-3.5" />
         </ChromeButton>
       ) : null}
-      <ChromeButton
+      <OnlineButton
+        held={text.trim() ? held : undefined}
         square
-        aria-label={uiText('Send to Agent')}
+        tip={words}
+        side="top"
+        aria-label={words}
         disabled={!text.trim() || sending}
         onMouseDown={event => event.preventDefault()}
         onClick={() => void sendAsk(entry)}
         className="h-6 w-6 rounded-full bg-chrome-accent text-white hover:bg-chrome-accent hover:brightness-110"
       >
         {sending ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" strokeWidth={2.25} />}
-      </ChromeButton>
+      </OnlineButton>
     </>
   );
 }

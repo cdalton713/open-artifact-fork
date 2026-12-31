@@ -1,0 +1,44 @@
+/*
+ * A high contrast mode takes the page's own colours away, and with them the washes behind words. What they mark is
+ * marked in the system's colours instead.
+ */
+@media screen and (forced-colors: active) {
+  .doc-text :where(mark, .doc-suggest-fmt[data-fmt-highlight], .doc-comment-anchor, .doc-comment-cell, .doc-comment-block, .doc-find-match, .doc-place-wash) {
+    background: Mark !important;
+    color: MarkText !important;
+    text-decoration-color: MarkText;
+  }
+
+  /* Chips, formulas and pictures among marked words are read as they are elsewhere. */
+  .doc-text :is(mark, .doc-comment-anchor) :is(.doc-chip, .doc-formula, .doc-media) {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .doc-text :is(mark, .doc-comment-anchor) :is(.doc-find-match, .doc-place-wash) {
+    outline: 1px solid MarkText;
+    outline-offset: -2px;
+  }
+
+  .doc-text .doc-find-match.doc-find-current {
+    outline: 2px solid Highlight;
+    outline-offset: 0;
+  }
+
+  .doc-text .selectedCell::after {
+    border: 2px solid Highlight;
+  }
+
+  ::highlight(drawn-selected) {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  ::highlight(drawn-comment),
+  ::highlight(drawn-comment-light),
+  ::highlight(drawn-comment-active),
+  ::highlight(source-pointed) {
+    background-color: Mark;
+    color: MarkText;
+  }
+}

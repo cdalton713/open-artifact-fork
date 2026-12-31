@@ -176,6 +176,8 @@ describe('HTTPS owner library', { skip }, () => {
   const lock = '!!document.querySelector("input[name=code]")';
   const signedOut = "!!document.querySelector('[data-page-ended=signed-out] [data-page-sign-in]')";
   const words = "[...document.querySelectorAll('.doc-text p')].find(p => p.textContent.includes('before the restart'))";
+  /** Which face the mark by the doc's name shows: `kept` while its edits are only in this browser. */
+  const mark = "document.querySelector('[data-testid=offline-pill]')?.dataset.face";
   // What a page logs while the daemon is away and while it is signed out.
   const expected = { ignore: [/Failed to fetch|net::ERR_|status of 40[134]|EventSource|favicon\.ico/] };
   /** A doc with a line to type after, and what of it is on disk. */
@@ -221,7 +223,7 @@ describe('HTTPS owner library', { skip }, () => {
 
       await restart();
       await typeAtEnd(doc, ' Typed on the phone.');
-      assert.ok(await doc.waitFor("document.querySelector('[data-testid=save-banner]')?.dataset.kind === 'unsaved'", 10000), await report(doc));
+      assert.ok(await doc.waitFor(`${mark} === 'kept'`, 10000), await report(doc));
 
       assert.ok(await doc.waitFor(signedOut, 20000), await report(doc));
       // The library's own tab, which held the event stream for both, becomes the sign-in page once the person looks at it.
@@ -233,7 +235,7 @@ describe('HTTPS owner library', { skip }, () => {
       assert.ok(await home.waitFor("document.body.innerText.includes('Trip notes')", 15000), await report(home));
       await goTo(doc);
       assert.ok(await until(async () => (await notes.saved()).includes('Typed on the phone.'), 40000), `not saved: ${await report(doc)}`);
-      assert.ok(await doc.waitFor(`!!document.querySelector('.doc-text')?.isContentEditable && !document.querySelector('[data-testid=save-banner]')`, 10000), await report(doc));
+      assert.ok(await doc.waitFor(`!!document.querySelector('.doc-text')?.isContentEditable && !['kept', 'offline'].includes(${mark})`, 10000), await report(doc));
       assert.equal(await doc.evaluate(signedOut), false, 'the line is gone');
     } finally {
       await chrome.close();

@@ -62,20 +62,22 @@ function letters(value: number): string {
   return out;
 }
 
+/** A number as a list's numbering writes it: letters, roman numerals, or the number itself. */
+export function numberIn(numbering: unknown, value: number): string {
+  if (numbering === 'a') return letters(value);
+  if (numbering === 'A') return letters(value).toUpperCase();
+  if (numbering === 'i') return roman(value);
+  if (numbering === 'I') return roman(value).toUpperCase();
+  return String(value);
+}
+
 /** What starts an item of the list: `•`, `☐`/`☑`, or its number in the list's numbering. */
 function marker(list: Block, item: Block, index: number): string {
   const kind = list.attrs?.kind;
   if (kind === 'check') return item.attrs?.checked === true ? '☑' : '☐';
   if (kind !== 'ordered') return '•';
   const start = Number(list.attrs?.start);
-  const at = (Number.isInteger(start) && start > 0 ? start : 1) + index;
-  switch (list.attrs?.numbering) {
-    case 'a': return `${letters(at)}.`;
-    case 'A': return `${letters(at).toUpperCase()}.`;
-    case 'i': return `${roman(at)}.`;
-    case 'I': return `${roman(at).toUpperCase()}.`;
-    default: return `${at}.`;
-  }
+  return `${numberIn(list.attrs?.numbering, (Number.isInteger(start) && start > 0 ? start : 1) + index)}.`;
 }
 
 /** Each line of `text` after the first moved in by `indent`. */

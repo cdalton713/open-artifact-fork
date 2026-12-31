@@ -97,6 +97,7 @@ import { applyStore, isStoreAction, runStoreAction, storeTakes, type StoreTarget
 import { isHistoryAction, keptVersion, runHistoryAction, writeVersionCopy, type HistoryTarget } from './history-agent.ts';
 import { findChrome, snapshotPage, snapshotPageAndRead, snapshotPreview, type SnapshotRequest } from './snapshot.ts';
 import { readPageFile } from './page-files.ts';
+import { PostedComments } from './posted-comments.ts';
 import { previewData } from './preview-data.ts';
 import { placeAt, previewPlaces } from './preview-pages.ts';
 import { deckSlide, previewSlide } from './preview-slides.ts';
@@ -901,6 +902,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
   const idleCloseMs = Math.max(0, hosting?.idleCloseMs ?? 0);
   /** How comment writes are locked: a lock file another process honours, or within this one (`eventsMode`). */
   const commentLock = eventsMode ? 'process' : 'file';
+  /** Kept over an artifact closed and opened again. */
+  const posted = new PostedComments();
   /** A request's address; before `listen()` (an embedder calling `internal` or `handle`) against a placeholder base. */
   const requestUrl = (req: IncomingMessage): URL => new URL(req.url ?? '/', baseUrl || 'http://localhost/');
 
@@ -1119,6 +1122,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       viewerName: ownerOf(artifact.id).name,
       ...(eventsMode ? { watch: 'events' as const } : {}),
       commentLock,
+      posted,
       localAgent: !hosting,
       emit: (name, payload, except) => emit(artifact, name, payload, except),
       onExternal: (paths) => {

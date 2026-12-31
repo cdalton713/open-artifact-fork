@@ -12,23 +12,30 @@
 import { uiText } from '@openartifactsai/ui/language';
 import { planBlockSettings } from './block-settings.ts';
 import { planTableShape } from './table-shape.ts';
+import { planFill } from './fill-cells.ts';
+import { planPaste } from './paste-blocks.ts';
 import { FROM_BLOCK_MENU, planBlockDelete } from './whole-blocks.ts';
 import { type DocState, Refusal, proposalIds, walk } from '@openartifactsai/docs-core';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { announce, isApplePlatform as isApple } from '@openartifactsai/editor-kit';
-import { Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
+import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
+import { CellSelection } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
 import { type OpenTab, docClient } from '../app/doc-client.ts';
 import { getDocs } from '../app/store.ts';
 import { clipAtFormulas } from '../formula/formulas.ts';
 import { isSyncedTransaction, pmDocOf, posOfIdPlace } from '../editor/binding.ts';
+import { type PickedCells, crossesCells, pickCells, pickedCells } from '../editor/across-cells.ts';
 import { FOOTNOTE_WORDS, freshFootnoteKey, notePlace, setFootnoteSuggester } from '../editor/footnotes.ts';
 import { useEditor } from '../editor/format.ts';
 import { schema } from '../editor/schema.ts';
+import { addressBefore } from '../editor/typed-links.ts';
+import { type PeerSelection, selectionPlaces } from '../presence/places.ts';
 import { decide, redoDecisionByKeys, undoDecisionByKeys, undoLastDecision } from './decide.ts';
 import { MODE_WORDS, mineIn, newSuggestionId, suggestingNow, useSuggestMode, writeSuggestion } from './mode.ts';
 import { markDecidedHere } from './focused-card.ts';
 import { getSuggest, setSuggest, showNotice } from './store.ts';
+import { planAcross } from './strike-across.ts';
 import { closeTalks } from './talks.ts';
 import {
   type Caret,
@@ -85,6 +92,8 @@ const recent = new Map<string, Undoable[]>();
 /** The suggestion Undo withdrew last, which Redo brings back. */
 let withdrawn: { tab: string; id: string } | null = null;
 let undoing = false;
+/** What was selected when typing, a key or a paste began a suggestion, by its id: Undo selects it again. */
+const begunAt = new Map<string, PeerSelection | PickedCells>();
 
 export const FORMAT_REJECTED_OTHERS = uiText('Your formatting change rejected other people\u2019s suggestions in the selection. Undo brings them back one at a time.');
 
@@ -141,6 +150,9 @@ async function undoSuggestion(open: OpenTab): Promise<void> {
     announce(UNDO_SHARED);
     return;
   }
+  const { view } = useEditor.getState();
+  const place = begunAt.get(id);
+  if (view && place && openOf(view) === open && getDocs().writable && !getSuggest().busy) selectAgain(view, open, place);
   undoing = true;
   await decide(open.id, [id], 'withdraw').finally(() => {
     undoing = false;
@@ -173,6 +185,21 @@ export function openOf(view: EditorView): OpenTab | null {
   return docClient().openTabOf(tab);
 }
 
+function select(view: EditorView, selection: Selection): void {
+  view.dispatch(view.state.tr.setSelection(selection).setMeta(MINE, true).setMeta('addToHistory', false).scrollIntoView());
+}
+
+function selectAgain(view: EditorView, open: OpenTab, stood: PeerSelection | PickedCells): void {
+  const { doc } = view.state;
+  if ('anchorCell' in stood) {
+    const cells = pickCells(doc, stood);
+    if (cells) select(view, cells);
+    return;
+  }
+  const [from, to] = [stood.anchor, stood.head].map(place => posOfIdPlace(doc, open.binding.shadow, place));
+  if (to != null) select(view, TextSelection.create(doc, from ?? to, to));
+}
+
 function placeCaret(view: EditorView, open: OpenTab, caret: Caret): void {
   // A format change moves no text: the selection is where the person left it.
   if ('stay' in caret) return;
@@ -182,8 +209,7 @@ function placeCaret(view: EditorView, open: OpenTab, caret: Caret): void {
     const pos = posOfIdPlace(doc, open.binding.shadow, caret);
     if (pos !== null) selection = TextSelection.create(doc, pos);
   } else selection = Selection.near(doc.resolve(Math.max(0, Math.min(caret.near, doc.content.size))), caret.bias);
-  if (!selection) return;
-  view.dispatch(view.state.tr.setSelection(selection).setMeta(MINE, true).setMeta('addToHistory', false).scrollIntoView());
+  if (selection) select(view, selection);
 }
 
 /** Writes a plan: its ops to the tab's sync (the editor is shown them), then the caret. False when nothing was written. */
@@ -221,6 +247,27 @@ export function runPlan(view: EditorView, open: OpenTab, plan: Plan | null): boo
   return true;
 }
 
+/** {@link runPlan} for what the person does at the caret. */
+function runAtCaret(view: EditorView, open: OpenTab, plan: Plan | null): boolean {
+  const { doc, selection } = view.state;
+  const stood = selection instanceof CellSelection ? pickedCells(selection) : selectionPlaces(doc, open.binding.shadow, selection).sel;
+  if (!runPlan(view, open, plan)) return false;
+  if (stood && plan?.kind === 'write' && !begunAt.has(plan.id)) {
+    begunAt.set(plan.id, stood);
+    if (begunAt.size > 50) begunAt.delete(begunAt.keys().next().value!);
+  }
+  return true;
+}
+
+/** An address the person has just finished suggesting, `https://` and all, becomes its own link. `end` is where it ends. */
+function linkEnded(view: EditorView, open: OpenTab, end: number): void {
+  const found = addressBefore(view.state, end, true);
+  const added = found && view.state.doc.nodeAt(found.from)?.marks.find(mark => mark.type === schema.marks.suggestIns);
+  const ctx = contextOf(view.state, open);
+  if (!added || !ctx.mine(String(added.attrs.suggestId))) return;
+  runPlan(view, open, planFormat(ctx, [[found.from, found.to]], [{ type: 'link', attrs: { href: found.href } }], []));
+}
+
 // ---- the keys ----------------------------------------------------------------------------------------------------
 
 /** The text of a block before (`dir` -1) or after the caret, a chip as one character. */
@@ -229,10 +276,15 @@ function besideCaret(state: EditorState, dir: -1 | 1): string {
   return dir < 0 ? state.doc.textBetween($head.start(), $head.pos, undefined, '￼') : state.doc.textBetween($head.pos, $head.end(), undefined, '￼');
 }
 
+/** A selection struck, `dir` saying which end the caret goes to. */
+const planTakeOut = (ctx: PlanContext, selection: Selection, dir: -1 | 1): Plan | null => planAcross(ctx, selection, dir) ?? planRemove(ctx, selection.from, selection.to, dir);
+
 function deletePlan(state: EditorState, ctx: PlanContext, event: KeyboardEvent, dir: -1 | 1): Plan | null {
   const { selection } = state;
-  if (!(selection instanceof TextSelection)) return { kind: 'refuse', why: REFUSALS.notYet };
-  if (!selection.empty) return planRemove(ctx, selection.from, selection.to, dir);
+  if (!(selection instanceof TextSelection || selection instanceof CellSelection)) return { kind: 'refuse', why: REFUSALS.notYet };
+  const table = selection instanceof CellSelection && selection.isRowSelection() && selection.isColSelection() ? selection.$anchorCell : null;
+  if (table) return planBlockDelete(ctx, table.before(-1), table.after(-1), true);
+  if (!selection.empty) return planTakeOut(ctx, selection, dir);
   const apple = isApple();
   const line = apple ? event.metaKey : false;
   const word = apple ? event.altKey : event.ctrlKey;
@@ -278,20 +330,31 @@ function handleKey(view: EditorView, event: KeyboardEvent): boolean {
     return true;
   }
   if (key === 'Backspace' || key === 'Delete') {
-    runPlan(view, open, deletePlan(state, contextOf(state, open), event, key === 'Backspace' ? -1 : 1));
+    runAtCaret(view, open, deletePlan(state, contextOf(state, open), event, key === 'Backspace' ? -1 : 1));
     return true;
   }
   if (key === 'Enter' && !mod && !event.altKey) {
     const { selection } = state;
-    if (!(selection instanceof TextSelection) || !selection.empty) {
+    const ctx = contextOf(state, open);
+    if (!selection.empty && crossesCells(selection)) {
+      runAtCaret(view, open, planAcross(ctx, selection, -1));
+      return true;
+    }
+    if (!(selection instanceof TextSelection) || (event.shiftKey && !selection.empty)) {
       said(REFUSALS.notYet);
       return true;
     }
-    const ctx = contextOf(state, open);
-    if (event.shiftKey) {
-      const code = selection.$head.parent.type === schema.nodes.codeBlock;
-      runPlan(view, open, planInsert(ctx, selection.head, selection.head, code ? textContent('\n') : [{ type: 'hardBreak' }]));
-    } else runPlan(view, open, planEnter(ctx, selection.head));
+    if (!selection.empty) {
+      const { $from, $to } = selection;
+      const struck = runAtCaret(view, open, planTakeOut(ctx, selection, 1));
+      // Words of one line are struck and it breaks after them.
+      if (struck && $from.sameParent($to)) runAtCaret(view, open, planEnter(contextOf(view.state, open), view.state.selection.head));
+      return true;
+    }
+    const { head, $head } = selection;
+    const code = $head.parent.type === schema.nodes.codeBlock;
+    const broken = event.shiftKey ? planInsert(ctx, head, head, code ? textContent('\n') : [{ type: 'hardBreak' }]) : planEnter(ctx, head);
+    if (runAtCaret(view, open, broken)) linkEnded(view, open, head);
     return true;
   }
   return false;
@@ -360,10 +423,12 @@ function letThrough(tr: Transaction, state: EditorState): boolean {
   if (!view || view.state !== state || view.composing || composing) return true;
   const open = openOf(view);
   if (!open) return true;
+  const cut = tr.getMeta('uiEvent') === 'cut' && !(state.selection instanceof NodeSelection) ? planTakeOut(contextOf(state, open), state.selection, -1) : null;
   const intent = intentOf(tr);
-  const shaped = intent.kind === 'refuse' ? (planSettings(contextOf(state, open), tr) ?? planBlockSettings(contextOf(state, open), tr) ?? planTableShape(contextOf(state, open), tr) ?? planShape(contextOf(state, open), tr)) : null;
+  const shaped = !cut && intent.kind === 'refuse' ? (planSettings(contextOf(state, open), tr) ?? planBlockSettings(contextOf(state, open), tr) ?? planTableShape(contextOf(state, open), tr) ?? planShape(contextOf(state, open), tr)) : null;
   let plan: Plan | null;
-  if (shaped) plan = shaped;
+  if (cut) plan = cut;
+  else if (shaped) plan = shaped;
   else if (intent.kind === 'refuse') plan = { kind: 'refuse', why: intent.why };
   else {
     const ctx = contextOf(state, open);
@@ -382,7 +447,8 @@ function letThrough(tr: Transaction, state: EditorState): boolean {
       if (plan?.kind !== 'refuse') said(REFUSALS.changed);
       return;
     }
-    runPlan(view, open, plan);
+    if (cut) runAtCaret(view, open, plan);
+    else runPlan(view, open, plan);
   });
   return false;
 }
@@ -434,7 +500,12 @@ export function suggestingPlugin(): Plugin {
         if (!open) return false;
         const state = view.state;
         const code = state.doc.resolve(from).parent.type === schema.nodes.codeBlock;
-        runPlan(view, open, planInsert(contextOf(state, open), from, to, textContent(code ? text : text.replace(/\r?\n/g, ' '), code ? [] : marksAt(state, from, to))));
+        const ctx = contextOf(state, open);
+        const words = textContent(code ? text : text.replace(/\r?\n/g, ' '), code ? [] : marksAt(state, from, to));
+        const across = planAcross(ctx, state.selection, 1, (one, at) => planInsert(one, at, at, words));
+        const written = runAtCaret(view, open, across ?? planInsert(ctx, from, to, words));
+        const spaces = /\s*$/.exec(text)![0].length;
+        if (written && spaces) linkEnded(view, open, view.state.selection.head - spaces);
         return true;
       },
       handleKeyDown: handleKey,
@@ -444,12 +515,19 @@ export function suggestingPlugin(): Plugin {
         if (!open) return false;
         const state = view.state;
         const { from, to } = state.selection;
+        const ctx = contextOf(state, open);
         const flat = flattenSlice(slice, state.selection.$from.parent.type === schema.nodes.codeBlock);
+        const across = planFill(ctx, state.selection, slice) ?? planAcross(ctx, state.selection, 1, (one, at) => planPaste(one, at, at, slice) ?? planInsert(one, at, at, flat.content));
+        const blocks = across ?? planPaste(ctx, from, to, slice);
+        if (blocks) {
+          if (runAtCaret(view, open, blocks)) pasteSuggested?.(view, from);
+          return true;
+        }
         if (!flat.content.length) {
           said(flat.leftOut ? REFUSALS.uploads : REFUSALS.notYet);
           return true;
         }
-        if (runPlan(view, open, planInsert(contextOf(state, open), from, to, flat.content))) {
+        if (runAtCaret(view, open, planInsert(ctx, from, to, flat.content))) {
           if (flat.leftOut) said(REFUSALS.uploadsLeftOut);
           else if (flat.joined) said(REFUSALS.flattened);
           pasteSuggested?.(view, Math.max(0, view.state.selection.head - flat.content.reduce((size, node) => size + (node.type === 'text' ? String(node.text).length : 1), 0)));
@@ -468,7 +546,8 @@ export function suggestingPlugin(): Plugin {
           if (!open) return false;
           // Words the input method writes over are struck first; it then writes at the caret.
           const { selection } = view.state;
-          if (!selection.empty) runPlan(view, open, planRemove(contextOf(view.state, open), selection.from, selection.to, 1));
+          const dir = selection instanceof CellSelection || crossesCells(selection) ? -1 : 1;
+          if (!selection.empty) runAtCaret(view, open, planTakeOut(contextOf(view.state, open), selection, dir));
           composing = true;
           return false;
         },

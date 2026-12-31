@@ -1369,15 +1369,23 @@ class Writer {
     const destination = to.target.kind === 'root' ? null : this.targetBlocks(to.target)[0]!;
     if (destination && moving.some(block => block === destination.block || subtreeIds(block).includes(destination.block.id)))
       throw new Refusal('bad_target', 'cannot move a block next to or into itself');
+    const left: Array<Block | null> = [];
     for (const block of moving) {
       const place = findBlock(this.doc, block.id)!;
       place.siblings.splice(place.index, 1);
-      this.prune(place.parent);
+      left.push(place.parent);
     }
+    this.land(moving, destination, side);
+    // Only now: a block may come out of a list to stand in the quote that held nothing else.
+    for (const parent of left) this.prune(parent);
+    return true;
+  }
+
+  private land(moving: Block[], destination: BlockPlace | null, side: string): void {
     if (!destination) {
       if (side === 'start') this.doc.blocks.unshift(...moving);
       else this.doc.blocks.push(...moving);
-      return true;
+      return;
     }
     const anchor = findBlock(this.doc, destination.block.id)!;
     if (side === 'start' || side === 'end') {
@@ -1390,7 +1398,6 @@ class Writer {
       const fitted = anchor.parent ? this.fitChildren(anchor.parent, moving) : moving;
       anchor.siblings.splice(anchor.index + (side === 'before' ? 0 : 1), 0, ...fitted);
     }
-    return true;
   }
 
   // -- suggestions --

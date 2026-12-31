@@ -12,9 +12,9 @@ import { docClient } from '../app/doc-client.ts';
 import { useDocs } from '../app/store.ts';
 import { type DocAnchor, anchorRanges, serializeAnchor, withPlace } from './anchor.ts';
 import { idsOfRange, rangeOfBlock, rangeOfIds, textUnits, unitRange, unitsCovering } from './anchor-map.ts';
-import { isNetworkError } from './outbox.ts';
+import { isNetworkError, keptComments } from './outbox.ts';
 import { isReactionThread } from './threads.ts';
-import { ASIDE, type Hold, NEW_THREAD, canComment, docComments, setActive, setCommentUi, threadById, useCommentUi } from './store.ts';
+import { ASIDE, type Hold, KEPT, NEW_THREAD, canComment, docComments, setActive, setCommentUi, threadById, useCommentUi } from './store.ts';
 
 /** One marked range of a thread (or of the composer, {@link NEW_THREAD}). */
 export interface MarkedRange {
@@ -137,8 +137,8 @@ function recordCopy(view: EditorView, cut: boolean): void {
   clip = { tab: state.tab, text: units.text, hits, cut };
 }
 
-/** Marks of comments not posted yet: the composer's, and those set aside. */
-export const isDraft = (id: string): boolean => id === NEW_THREAD || id.startsWith(ASIDE);
+/** Marks of comments not posted yet: the composer's, those set aside, and those that wait for the connection. */
+export const isDraft = (id: string): boolean => id === NEW_THREAD || id.startsWith(ASIDE) || id.startsWith(KEPT);
 
 /** The threads that hang on a tab (and the words of comments being written), as the margin shows them. */
 function anchorsOf(tab: string): Array<{ id: string; anchor: DocAnchor; visible: boolean; light?: boolean }> {
@@ -148,9 +148,10 @@ function anchorsOf(tab: string): Array<{ id: string; anchor: DocAnchor; visible:
     const anchor = docComments.anchorOf(thread);
     if (anchor.tab === tab) out.push({ id: thread.id, anchor, visible: thread.status === 'open' || thread.id === active, light: isReactionThread(thread) });
   }
-  const { composer, asides } = useCommentUi.getState();
+  const { composer, asides, kept } = useCommentUi.getState();
   if (composer && composer.anchor.tab === tab) out.push({ id: NEW_THREAD, anchor: composer.anchor, visible: true });
   for (const aside of asides) if (aside.composer.anchor.tab === tab) out.push({ id: `${ASIDE}${aside.key}`, anchor: aside.composer.anchor, visible: true });
+  for (const { id, anchor } of keptComments(kept)) if (anchor.tab === tab) out.push({ id: `${KEPT}${id}`, anchor, visible: true });
   return out;
 }
 
@@ -174,7 +175,7 @@ class CommentsView {
     const tab = this.tab;
     if (tab) queueMicrotask(() => !this.destroyed && view.dispatch(view.state.tr.setMeta(commentsKey, { type: 'tab', tab } satisfies CommentsMeta)));
     this.stops.push(docComments.store.subscribe((next, before) => (next.threads !== before.threads || next.active !== before.active) && this.schedule()));
-    this.stops.push(useCommentUi.subscribe((next, before) => (next.composer !== before.composer || next.asides !== before.asides) && this.schedule()));
+    this.stops.push(useCommentUi.subscribe((next, before) => (next.composer !== before.composer || next.asides !== before.asides || next.kept !== before.kept) && this.schedule()));
     this.stops.push(useDocs.subscribe((next, before) => next.comments !== before.comments && this.schedule()));
     try {
       this.stops.push(docClient().onShadow(shadowTab => shadowTab === this.tab && this.schedule()));

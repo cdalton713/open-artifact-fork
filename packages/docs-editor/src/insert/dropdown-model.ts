@@ -5,31 +5,7 @@
 import type { DocEnum, DocEnumOption } from '@openartifactsai/runtime/doc-api';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { uiSense } from '../i18n/sense.ts';
-
-export const DROPDOWN_COLORS = ['gray', 'sky', 'mineral', 'olive', 'pencil', 'poppy', 'fig', 'plum'] as const;
-
-export type DropdownColor = (typeof DROPDOWN_COLORS)[number];
-
-/** How each colour is drawn (the same as the chips in the text). */
-export const COLOR_VALUES: Record<DropdownColor, string> = {
-  gray: '#6b7280',
-  sky: '#0284c7',
-  mineral: '#0f766e',
-  olive: '#4d7c0f',
-  pencil: '#b45309',
-  poppy: '#dc2626',
-  fig: '#be185d',
-  plum: '#7c3aed',
-};
-
-export const isDropdownColor = (value: unknown): value is DropdownColor => typeof value === 'string' && (DROPDOWN_COLORS as readonly string[]).includes(value);
-
-/** The colour a new option at this position gets: the palette without gray, in turn. */
-export const defaultColor = (index: number): DropdownColor => DROPDOWN_COLORS[1 + (index % (DROPDOWN_COLORS.length - 1))]!;
-
-/** The colour an option is drawn in: its own, else the one its position gives. */
-export const colorOf = (option: { color?: string | null } | undefined, index: number): DropdownColor =>
-  isDropdownColor(option?.color) ? option.color : defaultColor(index);
+import { type DropdownColor, colorNamed, optionColors } from './option-colors.ts';
 
 export interface TemplateOption {
   name: string;
@@ -49,7 +25,7 @@ export const DROPDOWN_TEMPLATES: readonly DropdownTemplate[] = [
     english: 'Status',
     options: [
       { name: uiText('Not started'), color: 'gray' },
-      { name: uiText('In progress'), color: 'pencil' },
+      { name: uiText('In progress'), color: 'sky' },
       { name: uiText('Blocked'), color: 'poppy' },
       { name: uiSense('Done', 'state'), color: 'olive' },
     ],
@@ -58,7 +34,7 @@ export const DROPDOWN_TEMPLATES: readonly DropdownTemplate[] = [
     name: uiText('Priority'),
     english: 'Priority',
     options: [
-      { name: uiText('Low'), color: 'sky' },
+      { name: uiText('Low'), color: 'mineral' },
       { name: uiSense('Medium', 'priority'), color: 'pencil' },
       { name: uiText('High'), color: 'poppy' },
     ],
@@ -75,7 +51,7 @@ export const DROPDOWN_TEMPLATES: readonly DropdownTemplate[] = [
     name: uiText('Approval'),
     english: 'Approval',
     options: [
-      { name: uiText('Pending'), color: 'pencil' },
+      { name: uiText('Pending'), color: 'plum' },
       { name: uiText('Approved'), color: 'olive' },
       { name: uiText('Rejected'), color: 'poppy' },
     ],
@@ -94,9 +70,9 @@ export const DROPDOWN_TEMPLATES: readonly DropdownTemplate[] = [
     english: 'Size',
     options: [
       { name: 'S', color: 'sky' },
-      { name: 'M', color: 'mineral' },
-      { name: 'L', color: 'pencil' },
-      { name: 'XL', color: 'plum' },
+      { name: 'M', color: 'orange' },
+      { name: 'L', color: 'mineral' },
+      { name: 'XL', color: 'pencil' },
     ],
   },
 ];
@@ -160,7 +136,7 @@ export function withOption(list: DocEnum, name: string): { name: string; options
     return { name: list.name, options: list.options.map((option, at) => (at === retired ? { ...option, name, order, disabled: false } : option)), index: retired };
   }
   const index = list.options.length;
-  return { name: list.name, options: [...list.options, { name, order, disabled: false, color: defaultColor(index) }], index };
+  return { name: list.name, options: [...list.options, { name, order, disabled: false }], index };
 }
 
 /** The one option a save retired, when exactly one was: the save can then be undone from its toast. */
@@ -183,7 +159,8 @@ export interface DraftOption {
   name: string;
   order: number;
   disabled: boolean;
-  color: DropdownColor;
+  /** The colour it was given; null while its name and the others decide. */
+  color: DropdownColor | null;
   /** Already in the list: it can be retired, not removed. */
   saved: boolean;
 }
@@ -196,15 +173,15 @@ export interface Draft {
 export function draftOf(list: DocEnum): Draft {
   return {
     name: list.name,
-    options: list.options.map((option, index) => ({ name: option.name, order: option.order, disabled: option.disabled, color: colorOf(option, index), saved: true })),
+    options: list.options.map(option => ({ name: option.name, order: option.order, disabled: option.disabled, color: colorNamed(option.color), saved: true })),
   };
 }
 
-export const emptyDraft = (): Draft => ({ name: '', options: [{ name: '', order: 0, disabled: false, color: defaultColor(0), saved: false }] });
+export const emptyDraft = (): Draft => ({ name: '', options: [{ name: '', order: 0, disabled: false, color: null, saved: false }] });
 
 export function addDraftOption(draft: Draft): Draft {
   const order = draft.options.reduce((max, option) => Math.max(max, option.order), -1) + 1;
-  return { ...draft, options: [...draft.options, { name: '', order, disabled: false, color: defaultColor(draft.options.length), saved: false }] };
+  return { ...draft, options: [...draft.options, { name: '', order, disabled: false, color: null, saved: false }] };
 }
 
 /** Moves the option at `index` (a position) to `to` in the shown order; every option's order is renumbered. */
@@ -228,14 +205,15 @@ export const shownPlace = (draft: Draft, index: number): number =>
 
 /**
  * The list a finished draft saves: saved options keep their places (an emptied name keeps the old one), new ones
- * without a name are dropped.
+ * without a name are dropped. A new option is saved in the colour it was shown in.
  */
 export function finishDraft(draft: Draft, before: DocEnum | null): { name: string; options: DocEnumOption[] } {
   const options: DocEnumOption[] = [];
+  const colors = optionColors(draft.options);
   draft.options.forEach((option, index) => {
     const name = option.name.trim().slice(0, 120);
-    if (option.saved) options.push({ name: name || before?.options[index]?.name || uiFormat`Option ${index + 1}`, order: option.order, disabled: option.disabled, color: option.color });
-    else if (name) options.push({ name, order: option.order, disabled: false, color: option.color });
+    if (option.saved) options.push({ name: name || before?.options[index]?.name || uiFormat`Option ${index + 1}`, order: option.order, disabled: option.disabled, ...(option.color ? { color: option.color } : {}) });
+    else if (name) options.push({ name, order: option.order, disabled: false, color: colors[index]! });
   });
   return { name: draft.name.trim().slice(0, 120) || before?.name || '', options };
 }

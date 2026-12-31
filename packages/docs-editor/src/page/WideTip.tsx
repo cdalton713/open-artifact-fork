@@ -1,7 +1,7 @@
 /**
  * "Need more room?": once in this browser, when the window has room for a wider page (on opening a wide window, or when
- * it grows), a tip by the zoom button offers to make the page wide. It waits while the person is busy (typing, a menu or
- * dialog open) and gives up after a few tries.
+ * it grows), a tip by the zoom button offers to make the page wide. It waits while the person is busy (a menu or dialog
+ * open, the keyboard in a field) and gives up after a few tries, or once they change the doc.
  */
 import { announce } from '@openartifactsai/editor-kit';
 import { ChromePopover } from '@openartifactsai/editor-kit/react';
@@ -10,6 +10,7 @@ import { X } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { displayOf, getDocs, useDisplay } from '../app/store.ts';
 import { writeDisplay } from './display.ts';
+import { onPersonEdit } from './person-edits.ts';
 import { GREW, TRIES, WAIT, type WideTipTrigger, wideTipDue } from './wide-tip.ts';
 import { useZoom } from './zoom.ts';
 import { uiText } from '@openartifactsai/ui/language';
@@ -74,7 +75,12 @@ export function WideTip({ editable }: { editable: boolean }): ReactNode {
       }, 300);
     };
     window.addEventListener('resize', onResize);
+    const stopEdits = onPersonEdit(() => {
+      clearTimeout(timer);
+      setOpen(false);
+    });
     return () => {
+      stopEdits();
       clearTimeout(timer);
       clearTimeout(settle);
       window.removeEventListener('resize', onResize);

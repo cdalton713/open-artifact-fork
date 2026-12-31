@@ -5,6 +5,7 @@ import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Plus, Trash2 } from 'lucide-react';
 import { type ReactNode, useMemo, useState } from 'react';
 import { CallDenied, docClient } from '../app/doc-client.ts';
+import { heldOffline } from '../offline/held.ts';
 import {
   DATA_EDIT_WORDS,
   type DataRow,
@@ -77,7 +78,7 @@ export function EditDataDialog({
   };
 
   const save = async () => {
-    if (!writable || busy) return;
+    if (!writable || busy || heldOffline()) return;
     const changes: { source: string; rows: DataRow[] }[] = [];
     for (const [index, source] of sources.entries()) {
       const rows = drafts[index]!;

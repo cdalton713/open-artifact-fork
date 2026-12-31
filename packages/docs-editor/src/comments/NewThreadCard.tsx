@@ -1,15 +1,20 @@
 /** The card of a thread being written: the words it will hang on (what the cells are, on several), and its text box. */
-import { annotateWord } from '@openartifactsai/editor-kit';
+import { annotateWord, announce } from '@openartifactsai/editor-kit';
 import { ChromeButton, useAgentTarget } from '@openartifactsai/editor-kit/react';
 import { ConfirmDialog } from '@openartifactsai/ui';
 import { uiText } from '@openartifactsai/ui/language';
 import { PenLine } from 'lucide-react';
-import { type ReactNode, type Ref, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useState } from 'react';
+import { type ReplyOutcome, replyTooLate, replyTooLateSaid } from '../suggest/reply.ts';
+import { useReplyOutcome } from '../suggest/talks.ts';
 import { assignableIn, cancelComposer, createThread, mentionsAgent } from './actions.ts';
 import { shownLabel } from './anchor.ts';
 import { Composer, EDITORS_ONLY_SEND_BOX, type SendBoxSpec, useAssignBox } from './Composer.tsx';
 import { annotate, keepMarking, marksWaiting, postWithMarks } from './marks.ts';
 import { agentName, agentNeedsEditAccess, canAskAgent, rememberSend, rememberedSend, setCommentUi, useCommentUi } from './store.ts';
+
+/** Long enough for "Suggestion accepted" to be read, and for the server to say how it went. */
+const SAID_AFTER = 1200;
 
 /** "Add marks" (with marks, "Marks · 3") at the right of the card's header: it hides the composer and takes up the pen. */
 function MarkButton(): ReactNode {
@@ -51,6 +56,19 @@ function PictureLine(): ReactNode {
   );
 }
 
+/** Reads out, once per box, that the suggestion being answered is no longer open: after the decision's own line. */
+function useSaidOnce(ended: ReplyOutcome | null, opened: number): void {
+  const [said, setSaid] = useState<number | null>(null);
+  useEffect(() => {
+    if (!ended || said === opened) return;
+    const timer = setTimeout(() => {
+      setSaid(opened);
+      announce(replyTooLateSaid(ended));
+    }, SAID_AFTER);
+    return () => clearTimeout(timer);
+  }, [ended, said, opened]);
+}
+
 /** `flat`: a row of the comments list rather than a card beside the text. */
 export function NewThreadCard({ cardRef, flat = false }: { cardRef?: Ref<HTMLDivElement>; flat?: boolean }): ReactNode {
   const composer = useCommentUi(state => state.composer);
@@ -65,6 +83,8 @@ export function NewThreadCard({ cardRef, flat = false }: { cardRef?: Ref<HTMLDiv
   // The marks waiting change what the composer may send.
   annotate.store(state => state.history);
   const picturing = annotate.store(state => state.picture.status === 'busy');
+  const ended = useReplyOutcome(composer);
+  useSaidOnce(ended, opened);
   if (!composer) return null;
   const marked = marksWaiting();
   const setText = (text: string) => {
@@ -103,6 +123,7 @@ export function NewThreadCard({ cardRef, flat = false }: { cardRef?: Ref<HTMLDiv
       <Composer
         key={opened}
         autoFocus
+        takesHeldKeys
         label={uiText('Add a comment')}
         placeholder={canAskAgent() ? uiText('Comment, or @ to mention someone or the agent') : uiText('Comment, or @ to mention someone')}
         submitLabel={uiText('Comment')}
@@ -112,6 +133,7 @@ export function NewThreadCard({ cardRef, flat = false }: { cardRef?: Ref<HTMLDiv
         sendBox={sendBox}
         assignBox={assignBox?.spec}
         allowEmpty={marked}
+        blocked={ended ? replyTooLate(ended) : undefined}
         extra={<PictureLine />}
         onSubmit={text => {
           const current = useCommentUi.getState().composer;

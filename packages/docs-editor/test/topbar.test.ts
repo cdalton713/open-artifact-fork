@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { SHORTCUT_GROUPS, keyLabel, shortcutGroups } from '../src/topbar/shortcuts.ts';
-import { allTabsFailure, cleanDocName, defaultPaper, exportedTitle, exportFailure, fileTypeText, notesText, otherNotes, printToPdfWords } from '../src/topbar/words.ts';
+import { allTabsFailure, cleanDocName, defaultPaper, exportedTitle, exportFailure, fileTypeText, leftOutText, notesText, otherNotes, printToPdfWords, stillGifText, zippedText } from '../src/topbar/words.ts';
 
 describe('key labels', () => {
   it('writes chords the platform’s way', () => {
@@ -17,11 +17,18 @@ describe('key labels', () => {
   });
 
   it('lists the zoom keys after Find and replace only while they zoom the page', () => {
-    const general = (zoomKeys: boolean) => shortcutGroups(zoomKeys)[0]!.rows.map(row => row.label);
+    const general = (zoomKeys: boolean) => shortcutGroups(zoomKeys, true)[0]!.rows.map(row => row.label);
     assert.ok(!general(false).includes('Zoom in'));
     const labels = general(true);
     const at = labels.indexOf('Find and replace');
     assert.deepEqual(labels.slice(at + 1, at + 4), ['Zoom in', 'Zoom out', 'Reset zoom']);
+  });
+
+  it('lists Alt+C for the comments only where it types no letter', () => {
+    const comments = (apple: boolean) => shortcutGroups(false, apple).find(group => group.title === 'Comments')!.rows;
+    const row = comments(false).find(each => each.label === 'Open or close the list of comments');
+    assert.equal(row && keyLabel(row.keys[0]!, false), 'Alt+C');
+    assert.equal(comments(false).length, comments(true).length + 1);
   });
 
   it('lists each shortcut once per group, with keys', () => {
@@ -87,6 +94,27 @@ describe('export words', () => {
     assert.equal(fileTypeText([webp(2)]), "Their file types couldn't be exported. You can use PNG or JPEG images instead.");
     assert.equal(fileTypeText([webp(1), lost]), "The file type of 1 image couldn't be exported. You can use a PNG or JPEG image instead.");
     assert.equal(fileTypeText([webp(3), lost]), "The file types of 3 images couldn't be exported. You can use PNG or JPEG images instead.");
+  });
+  it('says when pictures were left out so the file could be made', () => {
+    const left = (count: number, of = 'image') => ({ code: 'kept_as_text', what: `${of} (left out so the file could be made)`, count });
+    const lost = { code: 'kept_as_text', what: 'image (not available here)', count: 1 };
+    assert.equal(leftOutText([lost]), undefined);
+    assert.equal(leftOutText([left(1)]), 'It was left out so the export could finish.');
+    assert.equal(leftOutText([left(1), left(1, 'embed snapshot')]), 'They were left out so the export could finish.');
+    assert.equal(leftOutText([left(1), lost]), '1 image was left out so the export could finish.');
+    assert.equal(leftOutText([left(2), lost]), '2 images were left out so the export could finish.');
+    assert.equal(exportedTitle('markdown', [left(2)]), 'Exported as Markdown without 2 images');
+  });
+  it('says when a moving picture stopped moving, apart from the pictures that are missing', () => {
+    const gif = (count: number) => ({ code: 'kept_as_text', what: 'gif (one frame of it)', count });
+    assert.equal(stillGifText([]), undefined);
+    assert.equal(stillGifText([gif(1)]), '1 GIF was exported as a still image.');
+    assert.equal(stillGifText([gif(3)]), '3 GIFs were exported as still images.');
+    assert.equal(exportedTitle('pdf', [gif(1)]), 'Exported as a PDF');
+    assert.deepEqual(otherNotes([gif(1)]), []);
+  });
+  it('says why the file is a zip, by how many files it holds', () => {
+    assert.equal(zippedText(3), 'Saved as 3 files in a ZIP file because a single file would leave out some images or charts.');
   });
   it('says why an export failed by its code', () => {
     assert.match(exportFailure('pdf', 'tab', 'no_chrome'), /Chrome/);

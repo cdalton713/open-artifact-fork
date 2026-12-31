@@ -6,9 +6,10 @@
  *
  * Every write to a tab lands in a version. The agent's writes make one version per CLI call. A person's typing on the
  * page joins their open version until they pause or it grows long, so one burst of edits is one version (the page
- * then groups versions by author and day itself). The newest version is the tab as it is now: its snapshot is written
- * only when the next version starts. A tab that had content before it had any history gets a first version for that
- * content, by no one in particular (`system`, which the page shows as auto-save).
+ * then groups versions by author and day itself). What they made while the page was offline is a version of its own.
+ * The newest version is the tab as it is now: its snapshot is written only when the next version starts. A tab that
+ * had content before it had any history gets a first version for that content, by no one in particular (`system`,
+ * which the page shows as auto-save).
  *
  * The store does the file writes (so a transaction that fails puts them back); this module decides what to write.
  */
@@ -26,6 +27,19 @@ export const MAX_VERSIONS = 500;
 
 export type Author = 'human' | 'agent' | 'system';
 
+/** When the first and the last of some offline edits were made (ms). */
+export type OfflineSpan = [from: number, to: number];
+
+/** The last time a `Date` holds. */
+const LAST_TIME = 8.64e15;
+
+/** `value` as a span of offline edits, when it is one. */
+export function offlineSpan(value: unknown): OfflineSpan | undefined {
+  if (!Array.isArray(value) || value.length !== 2 || !value.every(at => Number.isFinite(at) && Math.abs(at) <= LAST_TIME)) return undefined;
+  const [from, to] = value as OfflineSpan;
+  return from <= to ? [from, to] : undefined;
+}
+
 /** Who is writing: the page (a person) or the CLI (the agent, acting for the local user). */
 export interface Writer {
   by: 'human' | 'agent';
@@ -37,6 +51,8 @@ export interface Writer {
   call?: string;
   /** A restore: the rev it brought back. */
   restoredFrom?: number;
+  /** Made while the page could not reach its server, and saved later. */
+  typedOffline?: OfflineSpan;
 }
 
 export interface Version {
@@ -52,6 +68,7 @@ export interface Version {
   sess?: string;
   call?: string;
   restoredFrom?: number;
+  typedOffline?: OfflineSpan;
 }
 
 export interface HistoryIndex {
@@ -95,6 +112,8 @@ export function recordWrite(index: HistoryIndex | null, before: DocState, before
     !!last &&
     writer.restoredFrom === undefined &&
     last.restoredFrom === undefined &&
+    // Edits made offline are a version of their own, however many calls save them.
+    !writer.typedOffline === !last.typedOffline &&
     last.by === writer.by &&
     last.user === writer.user &&
     (writer.by === 'agent'
@@ -104,6 +123,9 @@ export function recordWrite(index: HistoryIndex | null, before: DocState, before
   if (joins) {
     last!.rev = after.rev;
     last!.at = iso;
+    if (writer.typedOffline && last!.typedOffline) {
+      last!.typedOffline = [Math.min(last!.typedOffline[0], writer.typedOffline[0]), Math.max(last!.typedOffline[1], writer.typedOffline[1])];
+    }
   } else {
     // The open version closes: its state is `before`, kept from now on.
     if (last) write.set(last.rev, before);
@@ -117,6 +139,7 @@ export function recordWrite(index: HistoryIndex | null, before: DocState, before
       sess: writer.sess,
       ...(writer.call !== undefined ? { call: writer.call } : {}),
       ...(writer.restoredFrom !== undefined ? { restoredFrom: writer.restoredFrom } : {}),
+      ...(writer.typedOffline ? { typedOffline: writer.typedOffline } : {}),
     });
   }
 

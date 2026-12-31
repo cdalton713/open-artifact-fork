@@ -27,14 +27,40 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
  */
 export const SYSTEM_MENU_ROOM = 64;
 
+/** Where a bar was first put, over what, and how wide it was. */
+export interface BarStand {
+  target: Box;
+  left: number;
+  width: number;
+  /** The sides of the room it had. */
+  room: readonly [number, number];
+}
+
+/** A bar whose width changes by this much is placed anew. */
+const WIDTH_SLOP = 120;
+
+/**
+ * Whether a bar that stands at `stand` keeps its left side while the selection is now at `target`: it does while the
+ * selection only grows, or its middle is still under the bar, so that the buttons don't slide away with every word.
+ */
+export function standsStill(stand: BarStand, target: Box, width: number, room: readonly [number, number]): boolean {
+  if (stand.room[0] !== room[0] || stand.room[1] !== room[1] || Math.abs(stand.width - width) >= WIDTH_SLOP) return false;
+  const was = stand.target;
+  if (Math.abs(was.left - target.left) < 1 && Math.abs(was.right - target.right) < 24) return true;
+  if (Math.abs(target.left + target.right - 2 * stand.left - width) < width) return true;
+  if (target.top > was.top || target.bottom < was.bottom) return false;
+  return target.bottom - target.top > was.bottom - was.top + 2 || (target.left <= was.left && target.right >= was.right);
+}
+
 /**
  * Centres `size` over `target`, `gap` away and `clear` more for what else shows next to the target, kept inside
- * `bounds` (all in one coordinate space). Null when the target is out of the bounds altogether.
+ * `bounds` (all in one coordinate space). Null when the target is out of the bounds altogether. A bar that stands still
+ * has its left side in `kept`.
  */
-export function placeBeside(target: Box, size: Size, bounds: Box, gap = 8, topCards: readonly Box[] = [], clear = 0): Placement | null {
+export function placeBeside(target: Box, size: Size, bounds: Box, gap = 8, topCards: readonly Box[] = [], clear = 0, kept?: number): Placement | null {
   if (target.bottom < bounds.top || target.top > bounds.bottom) return null;
   const centre = (target.left + target.right) / 2;
-  const left = clamp(centre - size.width / 2, bounds.left, bounds.right - size.width);
+  const left = clamp(kept ?? centre - size.width / 2, bounds.left, bounds.right - size.width);
   // The tabs and zoom cards only occupy the corners. Use the space between them when the bar fits.
   let ceiling = bounds.top;
   for (const card of topCards) {

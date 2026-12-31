@@ -7,6 +7,7 @@ import { Plugin, PluginKey, TextSelection } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { create } from 'zustand';
 import { maybeSession } from '../app/session.ts';
+import { isCutOff } from '../offline/connection.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 
 const ENDINGS_KEY = 'oa-docs.endings.enabled';
@@ -115,7 +116,7 @@ export function endingsPlugin(): Plugin<GhostSuggestion | null> {
         clear();
         if (!useEndings.getState().enabled || !view.editable || view.composing || suggestingNow()) return;
         const sample = maybeSession()?.sample;
-        if (!sample) return;
+        if (!sample || isCutOff()) return;
         const { selection, doc } = view.state;
         if (!(selection instanceof TextSelection) || !selection.empty) return;
         const { $from } = selection;

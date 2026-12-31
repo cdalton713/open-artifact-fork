@@ -228,7 +228,7 @@ export const makePlainBullets: Command = (state, dispatch) => {
 };
 
 /** Sets a list's kind, and its items' check boxes to match. */
-function setListKind(tr: Transaction, pos: number, kind: ListKind): void {
+export function setListKind(tr: Transaction, pos: number, kind: ListKind): void {
   const list = tr.doc.nodeAt(pos);
   if (!list) return;
   tr.setNodeMarkup(pos, undefined, { ...list.attrs, kind, start: kind === 'ordered' ? list.attrs.start : null });
@@ -239,9 +239,13 @@ function setListKind(tr: Transaction, pos: number, kind: ListKind): void {
   });
 }
 
+/** Marks an edit that picked a list's kind by a button or its keys. */
+export const LIST_PICKED = 'listPicked';
+
 /** A list of this kind: made, changed to it, or (when the cursor is in one already) taken away. */
 export function toggleList(kind: ListKind): Command {
-  return (state, dispatch) => {
+  return (state, send) => {
+    const dispatch = send && ((tr: Transaction) => send(tr.setMeta(LIST_PICKED, true)));
     const around = listAround(state.selection.$from);
     if (around) {
       if (kind === 'bullet' && around.node.attrs.kind === kind && makePlainBullets(state, dispatch)) return true;
@@ -361,9 +365,13 @@ export const bodyToTitle: Command = (state, dispatch) => {
 };
 
 export const toggleQuote: Command = (state, dispatch) => {
-  const { $from } = state.selection;
-  for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === nodes.blockquote) return lift(state, dispatch);
-  return wrapIn(nodes.blockquote!)(state, dispatch);
+  const { $from, $to } = state.selection;
+  if (!Array.from({ length: $from.depth }, (_, i) => $from.node(i + 1)).some(node => node.type === nodes.blockquote)) return wrapIn(nodes.blockquote!)(state, dispatch);
+  const quoted = $from.blockRange($to, node => node.type === nodes.blockquote);
+  const depth = quoted && liftTarget(quoted);
+  if (!quoted || typeof depth !== 'number') return lift(state, dispatch);
+  dispatch?.(state.tr.lift(quoted, depth).scrollIntoView());
+  return true;
 };
 
 export const toggleCodeBlock: Command = (state, dispatch) =>
@@ -385,6 +393,14 @@ export const emptyCodeToText: Command = (state, dispatch) => {
     dispatch(tr.scrollIntoView());
   }
   return true;
+};
+
+/** Backspace in a heading with nothing in it, outside lists, quotes and cells: the line stays, as plain text. */
+export const emptyHeadingToText: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  const { attrs, content } = $from.parent;
+  if (!empty || $from.depth !== 1 || content.size || !attrs.heading || attrs.indent || attrs.suggestId) return false;
+  return setBlockStyle('paragraph')(state, dispatch);
 };
 
 /** Leaves a code block for a new paragraph after it. */

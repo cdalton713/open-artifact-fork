@@ -33,7 +33,7 @@ Use this form for a visual whose positions come from numbers or dates. Keep sour
 }
 ```
 
-Start with the decision the reader has to make. Give the finding in the title (40 characters maximum) and qualify it in `note` if needed. Keep each source rectangular and use the same units along an axis. Prepare any totals, ratios, sorting and filters in the data. The chart reads literal column names. The visual accepts up to 5,000 rows across its sources and up to 128 columns per row. Use strings, finite numbers, booleans or nulls. A null measure leaves a gap.
+Start with the decision the reader has to make. Give the finding in the title (40 characters maximum) and qualify it in `note` if needed. Keep each source rectangular and use the same units along an axis. Prepare any totals, ratios, sorting and filters in the data. The chart reads literal column names. The visual accepts up to 5,000 rows across its sources and up to 128 columns per row. Use strings, finite numbers, booleans or nulls. A null measure leaves a gap in a line on a `band` axis, or on a `time` axis with a `period`; on other axes the line joins the values on either side.
 
 ## Scales and series
 

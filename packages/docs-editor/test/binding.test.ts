@@ -3,7 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { history, undo } from 'prosemirror-history';
 import { splitBlock } from 'prosemirror-commands';
 import { EditorState, type Plugin, TextSelection, type Transaction } from 'prosemirror-state';
-import { tableEditing } from 'prosemirror-tables';
+import { CellSelection, tableEditing } from 'prosemirror-tables';
 import { type BoundView, TabBinding } from '../src/editor/binding.ts';
 import { checkBoxes } from '../src/editor/plugins.ts';
 import { schema } from '../src/editor/schema.ts';
@@ -193,6 +193,19 @@ describe('an editor view kept in step with its tab', () => {
     const last = b.view.state.doc.lastChild!;
     assert.equal(last.type.name, 'table');
     assert.equal(last.textContent, 'AB12');
+    // Cells picked here stay picked while the other page writes in each of them.
+    const cells = (state: EditorState) => {
+      const found: number[] = [];
+      state.doc.descendants((node, at) => void (node.type.name === 'cell' && found.push(at)));
+      return found;
+    };
+    b.run(state => state.tr.setSelection(CellSelection.create(state.doc, cells(state)[1]!, cells(state)[2]!)));
+    a.run(state => cells(state).reverse().reduce((tr, at) => tr.insertText('new ', at + 2), state.tr));
+    await settle(a, b);
+    assert.equal(b.view.state.doc.lastChild!.textContent, 'new Anew Bnew 1new 2');
+    const { selection } = b.view.state;
+    assert.ok(selection instanceof CellSelection);
+    assert.deepEqual([selection.$anchorCell.pos, selection.$headCell.pos], [cells(b.view.state)[1], cells(b.view.state)[2]]);
     await Promise.all([a.stop(), b.stop()]);
   });
 

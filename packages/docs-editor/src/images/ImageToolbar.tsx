@@ -24,6 +24,7 @@ import { IMAGE_SIZES, showsVideo, sizeOf } from './geometry.ts';
 import { type ImageTarget, getImages, setImages, useImages } from './store.ts';
 import { canAddImages, replaceImage } from './upload.ts';
 import { openVideoLink } from './video-link.ts';
+import { useHeldReason } from '../offline/held.ts';
 import { openRegenerate, useRegenerateOffer } from './regenerate.ts';
 import type { MediaBox } from './useMediaBox.ts';
 
@@ -218,6 +219,7 @@ function PictureMenuItems({ target, writable }: { target: ImageTarget; writable:
   const hosted = hostedVideoOf(node?.attrs);
   const hasHiddenCrop = !video && !suggesting && !!cropOf(node?.attrs.crop);
   // A generated picture (one with a provenance record) can be made again; an ordinary photo gets nothing new.
+  const held = useHeldReason();
   const regenerate = useRegenerateOffer(writable && !video && !suggesting ? node?.attrs.blob : null);
   return (
     <>
@@ -257,7 +259,7 @@ function PictureMenuItems({ target, writable }: { target: ImageTarget; writable:
             </ChromeMenuItem>
           )}
           {regenerate ? (
-            <ChromeMenuItem icon={<Sparkles className="size-4" />} onSelect={() => openRegenerate(target, regenerate)}>
+            <ChromeMenuItem icon={<Sparkles className="size-4" />} disabled={!!held} reason={held} onSelect={() => openRegenerate(target, regenerate)}>
               {uiText('Regenerate image…')}
             </ChromeMenuItem>
           ) : null}

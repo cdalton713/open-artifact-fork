@@ -5,11 +5,13 @@ import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { LoaderCircle, Sparkles, X } from 'lucide-react';
 import { type ReactNode, useEffect } from 'react';
 import { currentView } from '../editor/format.ts';
+import { useHeldReason } from '../offline/held.ts';
 import { closeBlankCard, fillAllBlanks, fillBlankWith, findBlanks, keepBlankAsText, useBlanks } from './blanks.ts';
 
 export function BlanksCard(): ReactNode {
   const active = useBlanks(state => state.active);
   const fillingAll = useBlanks(state => state.fillingAll);
+  const held = useHeldReason();
 
   useEffect(() => {
     if (!active) return;
@@ -94,7 +96,8 @@ export function BlanksCard(): ReactNode {
         {totalBlanks > 1 ? (
           <button
             type="button"
-            disabled={fillingAll}
+            disabled={fillingAll || !!held}
+            title={held}
             className="rounded px-1.5 py-1 text-chrome-accent hover:bg-chrome-hover disabled:opacity-50"
             onClick={() => void fillAllBlanks(view)}
           >

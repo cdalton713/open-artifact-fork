@@ -7,28 +7,18 @@ import { uiText } from '@openartifactsai/ui/language';
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { orderedTabs, useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
+import { focusBoxField } from '../editor/held-keys.ts';
+import { linkDrafts } from '../editor/unsaved-drafts.ts';
 import { type DocHeading, type DocTab, docHeadings, headingHref, matchTargets, tabHref } from './fragments.ts';
 import { closeLink, commitLink, type LinkPop, unlink } from './links.ts';
 import { suggestingNow } from '../suggest/mode.ts';
-import { checkHref, hrefProblem, normalizeHref, stripInvisible } from './link-url.ts';
+import { checkHref, hrefProblem, pastedHref, stripInvisible } from './link-url.ts';
 import { placeExists } from './navigate.ts';
 
 type Target = { kind: 'heading'; heading: DocHeading } | { kind: 'tab'; tab: DocTab };
 
 const LISTING = /^[/#]/;
 const LOOKS_LIKE_URL = /^(?:https?:\/\/|mailto:|tel:|www\.|[^\s/]+\.[a-z]{2,}(?:[/:?#]|$))/i;
-
-/** The address in a paste: an `<a href>` of pasted HTML first, else the plain text. */
-function pastedHref(data: DataTransfer): string | null {
-  const html = data.getData('text/html');
-  if (html && html.length <= 1_000_000 && typeof DOMParser !== 'undefined') {
-    const anchor = new DOMParser().parseFromString(html, 'text/html').querySelector('a[href]');
-    const href = anchor ? normalizeHref(anchor.getAttribute('href') ?? '') : null;
-    if (href) return href;
-  }
-  const text = data.getData('text/plain');
-  return text ? normalizeHref(text) : null;
-}
 
 function useTargets(view: EditorView): { headings: DocHeading[]; tabs: DocTab[] } {
   const files = useDocs(state => state.project?.files);
@@ -51,23 +41,13 @@ export function LinkForm({ view, pop, shown }: { view: EditorView; pop: LinkPop;
   const textRef = useRef<HTMLInputElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(pop.text);
-  const [url, setUrl] = useState(stripInvisible(pop.href));
+  const [draft] = useState(() => linkDrafts.get(pop.draftKey));
+  const [url, setUrl] = useState(draft?.address ?? stripInvisible(pop.href));
   const [invalid, setInvalid] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(draft?.pasted ?? false);
   const [keyed, setKeyed] = useState(-1);
   const [hovered, setHovered] = useState(-1);
   const all = useTargets(view);
-
-  const focusedFor = useRef<string | null>(null);
-  useEffect(() => {
-    // Once per box (and again when its words change), not each time it scrolls back into sight.
-    const key = `${pop.text}\u0000${pop.textFixed ? 1 : 0}`;
-    if (!shown || focusedFor.current === key) return;
-    focusedFor.current = key;
-    const field = pop.text || pop.textFixed ? urlRef.current : textRef.current;
-    field?.focus();
-    if (field === urlRef.current) urlRef.current?.select();
-  }, [pop.text, pop.textFixed, shown]);
 
   useEffect(() => {
     if (!pop.changed) return;
@@ -121,13 +101,32 @@ export function LinkForm({ view, pop, shown }: { view: EditorView; pop: LinkPop;
     commitLink(checked.href, text);
   };
 
-  const onUrl = (next: string) => {
+  const onUrl = (next: string, pasted = false) => {
+    if (next.trim() && next !== stripInvisible(pop.href)) linkDrafts.keep(pop.draftKey, { address: next, pasted });
+    else linkDrafts.drop(pop.draftKey);
     setUrl(next);
     setInvalid(null);
-    setDismissed(false);
+    setDismissed(pasted);
     setKeyed(-1);
     setHovered(-1);
   };
+
+  const focusedFor = useRef<string | null>(null);
+  useEffect(() => {
+    // Once per box (and again when its words change), not each time it scrolls back into sight.
+    const key = `${pop.text}\u0000${pop.textFixed ? 1 : 0}`;
+    if (!shown || focusedFor.current === key) return undefined;
+    const address = !!pop.text || pop.textFixed;
+    return focusBoxField(
+      'link',
+      () => (address ? urlRef : textRef).current,
+      field => {
+        focusedFor.current = key;
+        if (address) field.select();
+      },
+      held => onUrl(held, true),
+    );
+  }, [pop.text, pop.textFixed, shown]);
 
   const onEnter = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || isComposingKey(event.nativeEvent)) return;
@@ -155,8 +154,7 @@ export function LinkForm({ view, pop, shown }: { view: EditorView; pop: LinkPop;
     const href = pastedHref(event.clipboardData);
     if (!href) return;
     event.preventDefault();
-    onUrl(href);
-    setDismissed(true);
+    onUrl(href, true);
   };
 
   const placeholder = offersTargets

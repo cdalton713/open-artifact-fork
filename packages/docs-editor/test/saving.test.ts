@@ -11,6 +11,10 @@ describe('save banner', () => {
     assert.equal(bannerFor('reconnecting'), 'offline');
     assert.equal(bannerFor('unsaved'), 'unsaved');
     assert.equal(bannerFor('stopped'), 'stopped');
+    // Kept in this browser: the mark by the tabs says so.
+    assert.equal(bannerFor('reconnecting', null, true), null);
+    assert.equal(bannerFor('unsaved', null, true), null);
+    assert.equal(bannerFor('stopped', null, true), 'stopped');
   });
   it('says a page its server no longer has open is out of date, whatever its tab says', () => {
     assert.equal(bannerFor('saved', { kept: true }), 'outdated');

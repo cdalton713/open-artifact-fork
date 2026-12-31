@@ -137,8 +137,7 @@ function keepFocus(field: RefObject<HTMLInputElement | null>, ms = 400): void {
 
 /** Opens a tab from the list: its first match is shown, and the find field keeps the keyboard. */
 function jumpTo(tab: string, findField: RefObject<HTMLInputElement | null>): void {
-  setFindBar({ firstOnOpen: true });
-  showTab(tab);
+  if (showTab(tab)) setFindBar({ firstOnOpen: true });
   keepFocus(findField);
 }
 

@@ -101,6 +101,24 @@ Use the same engine and ref with `open-artifacts update <root> <call>` or the ho
 - `draft-edit` starts from the current draft, falling back to the published text. Give up to 64 replacements. Each quote must match once. Use adjacent `prefix` and `suffix` in the quote to distinguish repeated text. The result stays staged until `publish`. A broken draft leaves the live drawing intact. If someone edits a label meanwhile, reconcile that edit with your draft before redrawing.
 - A redraw or creation can take `code` as JSON text in place of `visual`, up to 512 KiB. A valid redraw publishes at once. An invalid one becomes a draft whose errors you can inspect.
 
+## Change only what was asked
+
+- Leave the rest of the drawing as you found it: rows and their order, source and column names, wording, `data-text-id` and `data-anchor` values, hover titles, the width of the `viewBox` and the mark types. Comments and label edits are tied to them.
+- Every figure, name and date has to come from the drawing, the request or the text of the doc. When the change needs data that none of them holds, ask for it. Compute totals, shares and differences from the rows.
+- Read the title, the note and the caption again after the change, and correct whatever has stopped being true.
+- Bars start at zero. For a colour the person names in an SVG drawing, take the nearest one a chart uses: blue `#2867be`, teal `#427c72`, purple `#855ea5`, orange `#b66b27`, red `#b94b69`, olive `#616d37`, light blue `#427fa0`, brown `#88534b`. Grey `#555f70` suits what should step back. Keep green `#137455` and red `#b43a39` for good and bad.
+- In an SVG drawing no words may touch a mark, a line or other words, and nothing may pass the edge of the `viewBox`. Make it taller to gain room. Text takes 11.5 units or more and a `fill` of its own. At size 13 count 7 units for a Latin letter and 13 for a Chinese, Japanese or Korean one, and start a new `tspan` line before the words run out of room. Put the label of a reference line where no mark passes.
+
+## Names, values and gaps on a chart
+
+The chart places its own labels, so give it whole names and plain numbers.
+
+- With three or more categories along the x axis, a name wider than its slot wraps to as many as three lines. When three are not enough, all the names slant and the plot gives up some height. Names that all hold a digit (`Q1`, `2026-05`), slots narrower than a line of text, and names that would take over a third of the plot are thinned out instead, and some go unlabelled. In those cases choose shorter names, fewer categories or `"orient":"horizontal"`.
+- A short bar below zero would show through its own value, so that value moves past the end of the bar, or above its base when there is no room there. A line’s value that lands on a bar gets a white backing. A chart with more than 500 value labels leaves them all where they fall, so label the few that matter.
+- On a `band` axis, or a `time` axis with a `period`, a null leaves a gap in a line. Where several rows of a series share an x value, one of them having a number is enough to carry the line on. Any other x axis joins the values on either side of a null, so give dates a `period` when the reader has to see that one is missing.
+- A Mermaid node or group that sets its own `fill` gets dark or light words to suit that fill, in either theme, so write no `color` of your own.
+- When a visual cannot be drawn, the page says why in its place and offers `Copy code`, which copies the stored JSON. If the person pastes that text to you, find the node it belongs to, correct it and publish.
+
 ## Propose a drawing
 
 Read `reference/suggestions.md` first. In the placement batch put `"suggest":true` beside `ops` on the update. Use inline data. To propose a replacement, create a new widget in the same batch, then replace just the existing embed by block id with a new embed pointing to it. Retain the caption, alignment and width as needed. The answer reports `proposed_not_created`. The person can review the source and decide. Until acceptance the embed shows a placeholder, the document keeps the previous picture and a screenshot of the proposed one is unavailable.

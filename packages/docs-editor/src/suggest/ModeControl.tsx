@@ -7,6 +7,7 @@ import { type ReactNode, useEffect } from 'react';
 import { useDocs } from '../app/store.ts';
 import { useCommentUi } from '../comments/store.ts';
 import { useEditor } from '../editor/format.ts';
+import { useHeldReason } from '../offline/held.ts';
 import { decide, decideAll } from './decide.ts';
 import { allLabel, type DecideChoice, decideChoices, WHOSE_WORDS } from './decide-choices.ts';
 import { suggestionsIn } from './positions.ts';
@@ -35,8 +36,9 @@ export function SuggestModeControl(): ReactNode {
   const busy = useSuggest(state => state.busy);
   const restoring = useSuggest(state => state.restoring);
   const agent = useCommentUi(state => (state.agent?.busy ? state.agent.name || uiText('Agent') : null));
+  const away = useHeldReason();
   // Deciding everything waits while the agent may still be writing suggestions, and while an undo puts some back.
-  const held = agent ? uiFormat`Available when ${agent} finishes responding` : restoring ? uiText('Available when your undo finishes') : undefined;
+  const held = away ?? (agent ? uiFormat`Available when ${agent} finishes responding` : restoring ? uiText('Available when your undo finishes') : undefined);
   // Someone who can't edit has nothing to switch: a commenter's page writes no suggestions.
   if (!writable || !ready) return null;
   const label = viewing ? MODE_WORDS.viewing : suggesting ? MODE_WORDS.suggesting : MODE_WORDS.editing;

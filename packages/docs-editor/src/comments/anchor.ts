@@ -238,6 +238,9 @@ function shownCellsLabel(label: string): string {
   return named[2] === 'column' ? uiFormat`Table · ${named[1]} column` : uiFormat`Table · ${named[1]} row`;
 }
 
+/** Whether a thread is on a whole block, or a part of a drawing, rather than on words: its card names it and leads to it. */
+export const onWholeBlock = (anchor: DocAnchor, label: string): boolean => anchor.kind === 'block' || (anchor.kind === 'cells' && label === cellsLabel({ kind: 'table' }));
+
 /**
  * A thread's label as the viewer reads it. What is stored stays English (the agent reads it, and each viewer has their
  * own language): only the fixed words are said in the viewer's, never words quoted from the doc.

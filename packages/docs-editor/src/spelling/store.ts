@@ -1,6 +1,6 @@
 /** Persisted settings and UI state for client-side spelling & quick fixes. */
 import { create } from 'zustand';
-import type { SpellingIssue } from './rules.ts';
+import { passKey, type SpellingIssue } from './rules.ts';
 
 const ENABLED_KEY = 'oa-docs.spelling.enabled';
 const DICTIONARY_KEY = 'oa-docs.spelling.dictionary';
@@ -74,10 +74,11 @@ export function addToDictionary(word: string): void {
 }
 
 export function ignoreIssue(issue: SpellingIssue): void {
-  const key = issue.canAddToDictionary ? issue.word.toLowerCase() : `${issue.rule}:${issue.word.toLowerCase()}`;
-  const next = new Set(useSpelling.getState().ignored);
-  next.add(key);
-  useSpelling.setState(state => ({ ignored: next, active: null, version: state.version + 1 }));
+  setIgnored(new Set([...useSpelling.getState().ignored, passKey(issue)]));
+}
+
+export function setIgnored(ignored: Set<string>): void {
+  useSpelling.setState(state => ({ ignored, active: null, version: state.version + 1 }));
 }
 
 export function clearIgnored(): void {

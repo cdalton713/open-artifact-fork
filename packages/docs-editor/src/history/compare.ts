@@ -7,15 +7,17 @@
  * suggestion.
  *
  * Blocks are matched by id (versions and restores keep them). A text block's words are compared by their content,
- * since a block written whole gets new character ids. Blocks between matched ones that were replaced are paired up
- * when both hold text and share most of it, so a reworded paragraph reads as its changed words, not as a deleted and an
- * added one; one list, table, quote, code block or embed dropped where one of another kind went in reads as replaced by
- * it. A block both versions hold in another order is a move.
+ * since a block written whole gets new character ids. Blocks between matched ones are paired up by what
+ * they say (`pairing.ts`), so a reworded paragraph reads as its changed words, not as a deleted and an added one; a
+ * text written anew reads as the old one replaced by the new; one list, table, quote, code block or embed dropped where
+ * one of another kind went in reads as replaced by it. A block both versions hold in another order is a move.
  */
 import { type Block, type DocState, type Inline, type Marks, isAtom, isContents, isContentsLanguage, isText } from '@openartifactsai/docs-core';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { uiSense } from '../i18n/sense.ts';
 import { clauses, valueWord } from '../suggest/summary.ts';
+import { pairBlocks, writtenAnew } from './pairing.ts';
+import { type Token, UNSPACED, diffSequences, isSpace, tokensOf } from './tokens.ts';
 
 export type ChangeOp = 'ins' | 'del';
 
@@ -50,14 +52,20 @@ export interface Comparison extends DocState {
 /** Change ids and part keys start with this (a real suggestion id can't hold a colon). */
 export const CHANGE_PREFIX = 'vh:';
 
-/** Character comparisons larger than this are shown as the whole text replaced. */
-const MAX_CELLS = 400_000;
-
 /** `before` → `after`: the doc to draw and its changes, in document order. */
 export function compareVersions(before: DocState, after: DocState): Comparison {
-  const changes = new Changes();
+  const held = idsIn(before.blocks);
+  const changes = new Changes(new Set([...idsIn(after.blocks)].filter(id => held.has(id))));
   const blocks = mergeBlocks(before.blocks, after.blocks, changes);
   return { rev: after.rev, blocks, changes: changes.list, parts: changes.parts };
+}
+
+function idsIn(blocks: readonly Block[], ids = new Set<string>()): Set<string> {
+  for (const block of blocks) {
+    ids.add(block.id);
+    if (block.children) idsIn(block.children, ids);
+  }
+  return ids;
 }
 
 /** True when the comparison shows any change. */
@@ -86,6 +94,12 @@ class Changes {
   /** Moves being compared inside: what changes within them is summed up in the move. */
   private within: Array<{ id: string; summaries: string[] }> = [];
   private moves = new Map<string, { id: string; own: VersionChange | null }>();
+  /** The ids of the blocks both versions have. */
+  readonly known: ReadonlySet<string>;
+
+  constructor(known: ReadonlySet<string>) {
+    this.known = known;
+  }
 
   change(kind: ChangeKind, summary: string): string {
     const outer = this.within[this.within.length - 1];
@@ -172,7 +186,7 @@ function movedBlocks(before: readonly Block[], after: readonly Block[], anchors:
 
 const comparable = (old: Block, fresh: Block) => (isText(old) && isText(fresh)) || old.type === fresh.type;
 
-/** Blocks replaced between two matched ones: moves kept apart, the rest paired by position when both hold text. */
+/** Blocks between two matched ones: those one block became another in are compared, the rest dropped, added or moved. */
 function mergeRun(
   gone: readonly Block[],
   added: readonly Block[],
@@ -182,42 +196,30 @@ function mergeRun(
   landed: Map<string, Block>,
 ): Block[] {
   const out: Block[] = [];
-  const pair = replacedPair(gone, added, moved);
-  const drop = (block: Block) => (block === pair?.old ? replacedBlock(block, 'del', pair, changes) : droppedBlock(block, changes));
-  const add = (block: Block) => (block === pair?.fresh ? replacedBlock(block, 'ins', pair, changes) : addedBlock(block, changes));
-  const paired = (block: Block) => block === pair?.old || block === pair?.fresh;
   let g = 0;
   let a = 0;
-  while (g < gone.length || a < added.length) {
-    const old = gone[g];
-    const fresh = added[a];
-    if (old && moved.has(old.id)) {
-      changes.move(old.id);
-      ghosts.set(old, old.id);
-      out.push(old);
-      g++;
-      continue;
+  for (const [oi, nj] of [...pairBlocks(gone, added, changes.known), [gone.length, added.length] as const]) {
+    const dropped = gone.slice(g, oi);
+    const put = added.slice(a, nj);
+    const pair = replacedPair(dropped, put, changes.known);
+    for (const old of dropped) {
+      if (moved.has(old.id)) {
+        changes.move(old.id);
+        ghosts.set(old, old.id);
+        out.push(old);
+      } else out.push(old === pair?.old ? replacedBlock(old, 'del', pair, changes) : droppedBlock(old, changes));
     }
-    if (fresh && moved.has(fresh.id)) {
-      const block = movedBlock(moved.get(fresh.id)!, fresh, changes);
-      landed.set(fresh.id, block);
-      out.push(block);
-      a++;
-      continue;
+    for (const fresh of put) {
+      const from = moved.get(fresh.id);
+      if (from) {
+        const block = movedBlock(from, fresh, changes);
+        landed.set(fresh.id, block);
+        out.push(block);
+      } else out.push(fresh === pair?.fresh ? replacedBlock(fresh, 'ins', pair, changes) : addedBlock(fresh, changes));
     }
-    if (old && fresh) {
-      const merged = isText(old) && isText(fresh) && !paired(old) && !paired(fresh) ? mergeText(old, fresh, true, changes) : null;
-      if (merged) out.push(merged);
-      else out.push(drop(old), add(fresh));
-      g++;
-      a++;
-    } else if (old) {
-      out.push(drop(old));
-      g++;
-    } else if (fresh) {
-      out.push(add(fresh));
-      a++;
-    }
+    if (oi < gone.length && nj < added.length) out.push(...matchBlock(gone[oi]!, added[nj]!, changes));
+    g = oi + 1;
+    a = nj + 1;
   }
   return out;
 }
@@ -236,9 +238,9 @@ interface ReplacedPair {
  * The one block of those kinds a run dropped and the one it added, when there is exactly one of each and they are of
  * different kinds. Two with the same words (a list made a quote) are left as dropped and added.
  */
-function replacedPair(gone: readonly Block[], added: readonly Block[], moved: ReadonlyMap<string, Block>): ReplacedPair | null {
-  const olds = gone.filter(block => REPLACEABLE.has(block.type) && !moved.has(block.id));
-  const freshes = added.filter(block => REPLACEABLE.has(block.type) && !moved.has(block.id));
+function replacedPair(gone: readonly Block[], added: readonly Block[], known: ReadonlySet<string>): ReplacedPair | null {
+  const olds = gone.filter(block => REPLACEABLE.has(block.type) && !known.has(block.id));
+  const freshes = added.filter(block => REPLACEABLE.has(block.type) && !known.has(block.id));
   if (olds.length !== 1 || freshes.length !== 1) return null;
   const [old, fresh] = [olds[0]!, freshes[0]!];
   if (old.type === fresh.type) return null;
@@ -259,6 +261,7 @@ function blockNoun(block: Block): string {
   if (block.type === 'table') return uiText('table');
   if (block.type === 'blockquote') return uiText('quote');
   if (block.type === 'embed') return uiText('embed');
+  if (block.type === 'paragraph') return uiText('paragraph');
   return uiText('block');
 }
 
@@ -266,15 +269,20 @@ function blockNoun(block: Block): string {
 function replacedBlock(block: Block, op: ChangeOp, pair: ReplacedPair, changes: Changes): Block {
   const now = blockNoun(pair.fresh);
   const summary = uiFormat`${nodeLabel(pair.old)} replaced with ${now}`;
-  // The first of the two drawn makes the change: the dropped one drawn first has the new one below it.
-  const below = pair.id === undefined;
+  // What a run dropped is drawn before what it added, so the new one is below.
   pair.id ??= changes.change('replace', summary);
-  const words = op === 'del' ? (below ? uiFormat`Replaced by the ${now} below` : uiFormat`Replaced by the ${now} above`) : summary;
-  return marked(block, op, changes.part(pair.id, op, words, op === 'del'));
+  return marked(block, op, changes.part(pair.id, op, op === 'del' ? uiFormat`Replaced by the ${now} below` : summary, op === 'del'));
+}
+
+/** A text written anew: struck out whole, with the new one after it, as one change. */
+function replacedText(old: Block, fresh: Block, changes: Changes): Block[] {
+  const summary = old.type === fresh.type ? uiFormat`${nodeLabel(fresh)} replaced` : uiFormat`${nodeLabel(old)} replaced with ${blockNoun(fresh)}`;
+  const id = changes.change('replace', summary);
+  return [marked(old, 'del', changes.part(id, 'del', summary)), marked(fresh, 'ins', changes.part(id, 'ins', summary))];
 }
 
 function movedBlock(old: Block, fresh: Block, changes: Changes): Block {
-  const [block] = changes.inMove(fresh.id, () => matchBlock(old, fresh, changes));
+  const [block] = changes.inMove(fresh.id, () => (isText(old) && isText(fresh) ? [mergeText(old, fresh, wordDiff(old, fresh), changes)] : matchBlock(old, fresh, changes)));
   const id = changes.move(fresh.id);
   return { ...block!, suggest: { id: changes.part(id, 'move', summaryOf(changes, id)), op: 'ins' } };
 }
@@ -292,7 +300,10 @@ function ghostOf(old: Block, id: string, down: boolean, changes: Changes): Block
 }
 
 function matchBlock(old: Block, fresh: Block, changes: Changes): Block[] {
-  if (isText(old) && isText(fresh)) return [mergeText(old, fresh, false, changes)!];
+  if (isText(old) && isText(fresh)) {
+    const diff = wordDiff(old, fresh);
+    return diff.anew ? replacedText(old, fresh, changes) : [mergeText(old, fresh, diff, changes)];
+  }
   if (old.children && fresh.children && old.type === fresh.type) {
     const key = blockChange(old, fresh, changes);
     return [{ ...fresh, ...(key ? { suggest: { id: key, op: 'ins' as const } } : {}), children: mergeBlocks(old.children, fresh.children, changes) }];
@@ -341,14 +352,24 @@ const tagged = <T extends Inline>(item: T, key: string, op: ChangeOp): T => ({ .
 
 // ---- text ----------------------------------------------------------------------------------------------------------
 
-type ItemStep = { op: 'same'; a: number; b: number } | { op: 'del'; a: number } | { op: 'ins'; b: number };
+type KeptItem = { op: 'same'; a: number; b: number };
+type ItemStep = KeptItem | { op: 'del'; a: number } | { op: 'ins'; b: number };
 
-/** A text block's words compared; `null` when `similar` is asked for and the two share less than half their text. */
-function mergeText(old: Block, fresh: Block, similar: boolean, changes: Changes): Block | null {
+/** The change at step `k`: it runs on over the kept items it `crosses` to what changed after them. */
+function changeAt(steps: readonly ItemStep[], k: number, crosses: (step: KeptItem) => boolean): ItemStep[] {
+  let end = k;
+  for (let m = k; m < steps.length; m++) {
+    const step = steps[m]!;
+    if (step.op !== 'same') end = m + 1;
+    else if (!crosses(step)) break;
+  }
+  return steps.slice(k, end);
+}
+
+/** A text block's words compared, one step of `diff` after another. */
+function mergeText(old: Block, fresh: Block, { steps }: WordDiff, changes: Changes): Block {
   const a = old.inline ?? [];
   const b = fresh.inline ?? [];
-  const steps = itemSteps(a, b);
-  if (similar && steps.filter(step => step.op === 'same').length * 2 < Math.max(a.length, b.length)) return null;
   const head = blockChange(old, fresh, changes);
   const listed = changes.list.length;
   const items: Inline[] = [];
@@ -366,19 +387,8 @@ function mergeText(old: Block, fresh: Block, similar: boolean, changes: Changes)
       for (let next = steps[k]; next?.op === 'same' && marksSummary(a[next.a]!.marks, b[next.b]!.marks) === delta; next = steps[++k]) items.push(tagged(b[next.b]!, key, 'ins'));
       continue;
     }
-    // One change runs on over the spaces between changed words ("on Friday" → "Monday" is one replacement).
-    const run: ItemStep[] = [];
-    while (k < steps.length) {
-      if (steps[k]!.op !== 'same') {
-        run.push(steps[k++]!);
-        continue;
-      }
-      let m = k;
-      for (let gap = steps[m]; gap?.op === 'same' && isSpace(b[gap.b]!) && !marksSummary(a[gap.a]!.marks, b[gap.b]!.marks); gap = steps[++m]);
-      if (m === k || m >= steps.length || steps[m]!.op === 'same') break;
-      run.push(...steps.slice(k, m));
-      k = m;
-    }
+    const run = changeAt(steps, k, ({ a: x, b: y }) => isSpace(b[y]!) && !marksSummary(a[x]!.marks, b[y]!.marks));
+    k += run.length;
     const gone = run.flatMap(item => (item.op === 'del' ? [a[item.a]!] : []));
     const put = run.flatMap(item => (item.op === 'ins' ? [b[item.b]!] : []));
     const kind: ChangeKind = gone.length && put.length ? 'replace' : put.length ? 'ins' : 'del';
@@ -386,12 +396,6 @@ function mergeText(old: Block, fresh: Block, similar: boolean, changes: Changes)
     const id = changes.change(kind, summary);
     const delKey = gone.length ? changes.part(id, 'del', summary) : '';
     const insKey = put.length ? changes.part(id, 'ins', summary) : '';
-    if (kind === 'replace' && run.some(item => item.op === 'same')) {
-      // A replacement over spaces reads as the old words, then the new ones.
-      for (const item of run) if (item.op !== 'ins') items.push(tagged(a[item.a]!, delKey, 'del'));
-      for (const item of run) if (item.op !== 'del') items.push(tagged(b[item.b]!, insKey, 'ins'));
-      continue;
-    }
     for (const item of run) items.push(item.op === 'same' ? b[item.b]! : item.op === 'del' ? tagged(a[item.a]!, delKey, 'del') : tagged(b[item.b]!, insKey, 'ins'));
   }
   const firstChange = changes.list.length > listed ? changes.list[listed]!.id : null;
@@ -410,64 +414,139 @@ export function textSummary(kind: ChangeKind, items: readonly Inline[]): string 
   return kind === 'replace' ? uiFormat`${what} replaced` : kind === 'ins' ? uiFormat`${what} added` : uiFormat`${what} deleted`;
 }
 
-/** Words (letters and digits), each CJK character, each other character and each atom: what text is compared by. */
-interface Token {
-  key: string;
-  from: number;
-  to: number;
+interface WordDiff {
+  /** Over the items of both. */
+  steps: ItemStep[];
+  /** So little is left of the old words that the text was written anew. */
+  anew: boolean;
 }
 
-const WORD = /[\p{L}\p{M}\p{N}_]/u;
-const isSpace = (item: Inline) => !isAtom(item) && /^\s$/u.test(item.ch);
-const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-
-export function tokensOf(items: readonly Inline[]): Token[] {
-  const tokens: Token[] = [];
-  let word: Token | null = null;
-  items.forEach((item, index) => {
-    if (isAtom(item)) {
-      word = null;
-      tokens.push({ key: `a${item.atom}${JSON.stringify(item.attrs ?? {})}`, from: index, to: index + 1 });
-      return;
-    }
-    if (WORD.test(item.ch) && !CJK.test(item.ch)) {
-      if (word) {
-        word.key += item.ch;
-        word.to = index + 1;
-      } else {
-        word = { key: `w${item.ch}`, from: index, to: index + 1 };
-        tokens.push(word);
-      }
-      return;
-    }
-    word = null;
-    tokens.push({ key: `c${item.ch}`, from: index, to: index + 1 });
-  });
-  return tokens;
-}
-
-/** The two texts compared word by word, as steps over their items. */
-function itemSteps(a: readonly Inline[], b: readonly Inline[]): ItemStep[] {
+/** Two texts compared word by word: the words first, then the spaces between them, which any two texts share. */
+function wordDiff(old: Block, fresh: Block): WordDiff {
+  const a = old.inline ?? [];
+  const b = fresh.inline ?? [];
   const ta = tokensOf(a);
   const tb = tokensOf(b);
+  const keys = (tokens: readonly Token[]) => tokens.map(token => token.key);
+  const words = (tokens: readonly Token[], items: readonly Inline[]) => tokens.flatMap((token, at) => (isSpace(items[token.from]!) ? [] : [at]));
+  const was = words(ta, a);
+  const now = words(tb, b);
+  const found: ItemStep[] = [];
+  const between = (x: number, i: number, y: number, j: number) => {
+    const [gone, put] = [ta.slice(x, i), tb.slice(y, j)];
+    for (const step of diffSequences(keys(gone), keys(put))) found.push(...itemSteps(step.op === 'ins' ? undefined : gone[step.a], step.op === 'del' ? undefined : put[step.b]));
+  };
+  let x = 0;
+  let y = 0;
+  for (const step of diffSequences(keys(was.map(at => ta[at]!)), keys(now.map(at => tb[at]!)))) {
+    if (step.op !== 'same') continue;
+    const [i, j] = [was[step.a]!, now[step.b]!];
+    between(x, i, y, j);
+    found.push(...itemSteps(ta[i], tb[j]));
+    [x, y] = [i + 1, j + 1];
+  }
+  between(x, ta.length, y, tb.length);
+  const starts: Starts = { a: new Set(ta.map(token => token.from)), b: new Set(tb.map(token => token.from)) };
+  const steps = wholeChanges(found, a, b, starts);
+  return { steps, anew: isAnew(steps, a, b, starts) };
+}
+
+/** Where the words of both texts start. */
+interface Starts {
+  a: ReadonlySet<number>;
+  b: ReadonlySet<number>;
+}
+
+/** Whether so little of a text is left that it was written anew, by its words and what is kept of a word. */
+function isAnew(steps: readonly ItemStep[], a: readonly Inline[], b: readonly Inline[], starts: Starts): boolean {
+  const pieces = steps.filter((step, index) => {
+    const starting = step.op !== steps[index - 1]?.op || (step.op !== 'ins' && starts.a.has(step.a)) || (step.op !== 'del' && starts.b.has(step.b));
+    return starting && !isSpace(step.op === 'del' ? a[step.a]! : b[step.b]!);
+  });
+  const without = (op: ItemStep['op']) => pieces.filter(step => step.op !== op).length;
+  const kept = pieces.length - without('same');
+  return writtenAnew(without('ins'), without('del'), kept);
+}
+
+/** The items of a word both texts have, or one of them. */
+function itemSteps(was: Token | undefined, now: Token | undefined): ItemStep[] {
+  const steps: ItemStep[] = [];
+  if (was && now) for (let n = 0; n < was.to - was.from; n++) steps.push({ op: 'same', a: was.from + n, b: now.from + n });
+  else if (was) for (let n = was.from; n < was.to; n++) steps.push({ op: 'del', a: n });
+  else if (now) for (let n = now.from; n < now.to; n++) steps.push({ op: 'ins', b: n });
+  return steps;
+}
+
+/**
+ * The steps with each change whole: what it took out, then what it put in, the spaces between two changed words with
+ * them ("on Friday" → "Monday" is one replacement). What both sides of a change say after all is kept.
+ */
+function wholeChanges(steps: readonly ItemStep[], a: readonly Inline[], b: readonly Inline[], starts: Starts): ItemStep[] {
   const out: ItemStep[] = [];
-  for (const step of diffSequences(
-    ta.map(token => token.key),
-    tb.map(token => token.key),
-  )) {
-    if (step.op === 'same') {
-      const x = ta[step.a]!;
-      const y = tb[step.b]!;
-      for (let n = 0; n < x.to - x.from; n++) out.push({ op: 'same', a: x.from + n, b: y.from + n });
-    } else if (step.op === 'del') {
-      const x = ta[step.a]!;
-      for (let n = x.from; n < x.to; n++) out.push({ op: 'del', a: n });
-    } else {
-      const y = tb[step.b]!;
-      for (let n = y.from; n < y.to; n++) out.push({ op: 'ins', b: n });
+  for (let k = 0; k < steps.length; ) {
+    if (steps[k]!.op === 'same') {
+      out.push(steps[k++]!);
+      continue;
     }
+    const run = changeAt(steps, k, step => isSpace(b[step.b]!));
+    k += run.length;
+    const gone = run.flatMap(each => (each.op === 'ins' ? [] : [each.a]));
+    const put = run.flatMap(each => (each.op === 'del' ? [] : [each.b]));
+    const was = gone.map(at => a[at]!);
+    const now = put.map(at => b[at]!);
+    if (was.some(isAtom) || now.some(isAtom)) {
+      out.push(...aroundAtoms(gone, put, a, b));
+      continue;
+    }
+    const { head, tail } = sharedEnds(was, now, (x, y) => (x === gone.length || starts.a.has(gone[x]!)) && (y === put.length || starts.b.has(put[y]!)));
+    const both = (x: number, y: number): ItemStep => ({ op: 'same', a: gone[x]!, b: put[y]! });
+    for (let n = 0; n < head; n++) out.push(both(n, n));
+    for (const at of gone.slice(head, gone.length - tail)) out.push({ op: 'del', a: at });
+    for (const at of put.slice(head, put.length - tail)) out.push({ op: 'ins', b: at });
+    for (let n = tail; n > 0; n--) out.push(both(gone.length - n, put.length - n));
   }
   return out;
+}
+
+const said = (items: readonly Inline[]) => items.map(item => (isAtom(item) ? '' : item.ch)).join('');
+
+/**
+ * How many characters two texts begin and end with alike: spaces they begin with, for spaces alone, and up to where a
+ * word starts in both (`edge`) in scripts that leave no space between words, where the text around decides what is a word.
+ */
+function sharedEnds(was: readonly Inline[], now: readonly Inline[], edge: (x: number, y: number) => boolean): { head: number; tail: number } {
+  const spaces = was.every(isSpace) && now.every(isSpace);
+  if (!spaces && !UNSPACED.test(said(was))) return { head: 0, tail: 0 };
+  const same = (x: number, y: number) => said([was[x]!]) === said([now[y]!]);
+  const most = Math.min(was.length, now.length);
+  let head = 0;
+  while (head < most && same(head, head)) head++;
+  if (spaces) return { head, tail: 0 };
+  while (head && !edge(head, head)) head--;
+  let tail = 0;
+  while (tail < most - head && same(was.length - 1 - tail, now.length - 1 - tail)) tail++;
+  while (tail && !edge(was.length - tail, now.length - tail)) tail--;
+  return { head, tail };
+}
+
+/** A change with atoms in it: the words stay when they are the same on both sides. */
+function aroundAtoms(gone: readonly number[], put: readonly number[], a: readonly Inline[], b: readonly Inline[]): ItemStep[] {
+  const words = said(gone.map(at => a[at]!));
+  if (!words || words !== said(put.map(at => b[at]!))) return [...gone.map(at => ({ op: 'del' as const, a: at })), ...put.map(at => ({ op: 'ins' as const, b: at }))];
+  const steps: ItemStep[] = [];
+  const left = [...put];
+  const takeAtoms = () => {
+    while (left.length && isAtom(b[left[0]!]!)) steps.push({ op: 'ins', b: left.shift()! });
+  };
+  for (const at of gone) {
+    if (isAtom(a[at]!)) steps.push({ op: 'del', a: at });
+    else {
+      takeAtoms();
+      steps.push({ op: 'same', a: at, b: left.shift()! });
+    }
+  }
+  takeAtoms();
+  return steps;
 }
 
 // ---- words for changes ---------------------------------------------------------------------------------------------
@@ -783,46 +862,4 @@ function longestIncreasing(pairs: ReadonlyArray<readonly [number, number]>): Arr
   const out: Array<readonly [number, number]> = [];
   for (let index = tails.length ? tails[tails.length - 1]! : -1; index >= 0; index = back[index]!) out.push(pairs[index]!);
   return out.reverse();
-}
-
-export type DiffStep = { op: 'same'; a: number; b: number } | { op: 'del'; a: number } | { op: 'ins'; b: number };
-
-/** The steps from `a` to `b` keeping their longest common subsequence; deletions come before insertions at a change. */
-export function diffSequences(a: readonly string[], b: readonly string[]): DiffStep[] {
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) head++;
-  let tail = 0;
-  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-  const steps: DiffStep[] = [];
-  for (let k = 0; k < head; k++) steps.push({ op: 'same', a: k, b: k });
-  const midA = a.length - head - tail;
-  const midB = b.length - head - tail;
-  if (midA * midB > MAX_CELLS) {
-    for (let k = 0; k < midA; k++) steps.push({ op: 'del', a: head + k });
-    for (let k = 0; k < midB; k++) steps.push({ op: 'ins', b: head + k });
-  } else {
-    // lengths[x][y]: the common subsequence of a[head + x…] and b[head + y…].
-    const width = midB + 1;
-    const lengths = new Uint32Array((midA + 1) * width);
-    for (let x = midA - 1; x >= 0; x--)
-      for (let y = midB - 1; y >= 0; y--)
-        lengths[x * width + y] = a[head + x] === b[head + y] ? lengths[(x + 1) * width + y + 1]! + 1 : Math.max(lengths[(x + 1) * width + y]!, lengths[x * width + y + 1]!);
-    let x = 0;
-    let y = 0;
-    const pendingIns: DiffStep[] = [];
-    const flush = () => steps.push(...pendingIns.splice(0));
-    while (x < midA || y < midB) {
-      if (x < midA && y < midB && a[head + x] === b[head + y]) {
-        flush();
-        steps.push({ op: 'same', a: head + x++, b: head + y++ });
-      } else if (y < midB && (x === midA || lengths[x * width + y + 1]! >= lengths[(x + 1) * width + y]!)) {
-        pendingIns.push({ op: 'ins', b: head + y++ });
-      } else {
-        steps.push({ op: 'del', a: head + x++ });
-      }
-    }
-    flush();
-  }
-  for (let k = 0; k < tail; k++) steps.push({ op: 'same', a: a.length - tail + k, b: b.length - tail + k });
-  return steps;
 }

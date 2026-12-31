@@ -1,5 +1,5 @@
 /** The top bar's comments button: how many threads are open, and the list of every thread. */
-import { openCount } from '@openartifactsai/editor-kit';
+import { isApplePlatform, openCount } from '@openartifactsai/editor-kit';
 import { ChromeButton, Tip } from '@openartifactsai/editor-kit/react';
 import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { MessageSquare } from 'lucide-react';
@@ -24,7 +24,7 @@ export function CommentsButton(): ReactNode {
   if (!available) return null;
   const label = count ? uiFormat`Comments, ${count} open` : uiText('Comments');
   return (
-    <Tip label={earlier ? CANT_COMMENT_EARLIER : news ? uiFormat`${label}, new activity` : uiText('Comments')} side="bottom">
+    <Tip label={earlier ? CANT_COMMENT_EARLIER : news ? uiFormat`${label}, new activity` : uiText('Comments')} shortcut={earlier || isApplePlatform() ? undefined : 'Alt+C'} side="bottom">
       <ChromeButton
         size="lg"
         disabled={earlier}

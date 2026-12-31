@@ -6,6 +6,8 @@ import { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { clipboardWords } from '../editor/node-views.ts';
 import { editorNodeViews } from '../editor/DocEditor.tsx';
+import { type LiveLayer, liveLayer } from '../embeds/layer.ts';
+import { liveRoomsPlugin, READ_TEXT } from '../embeds/plugin.ts';
 import { readFormulasPlugin } from '../formula/plugin.ts';
 import { readTablesPlugin } from '../tables/plugin.ts';
 import { type Comparison, compareVersions } from './compare.ts';
@@ -24,7 +26,7 @@ interface VersionTextProps {
   missWords?: string;
   /** Hears the view each time its text is drawn, before it is seen, and `null` once it goes. */
   onDraw?: (view: EditorView | null) => void;
-  /** The text is the doc as it stands, so its links to places in the doc are followed. */
+  /** The text is the doc as it stands: its links to places in the doc are followed, and artifacts show in it. */
   followsDoc?: boolean;
 }
 
@@ -33,6 +35,7 @@ export const VERSION_IMAGE_MISS = uiText('Image isn’t available for this versi
 export function VersionText({ doc, base = null, active = null, missWords = VERSION_IMAGE_MISS, onDraw, followsDoc = false }: VersionTextProps): ReactNode {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const layer = useRef<LiveLayer | null>(null);
   const drawn = useMemo(() => {
     try {
       return previewDocOf(base ? compareVersions(base, doc) : doc);
@@ -40,7 +43,7 @@ export function VersionText({ doc, base = null, active = null, missWords = VERSI
       return previewDocOf(doc);
     }
   }, [doc, base]);
-  const stateOf = () => EditorState.create({ doc: drawn.doc, plugins: [readTablesPlugin(), changesPlugin(drawn.changes, active), ...(base ? [] : [readFormulasPlugin()])] });
+  const stateOf = () => EditorState.create({ doc: drawn.doc, plugins: [readTablesPlugin(), changesPlugin(drawn.changes, active), ...(base ? [] : [readFormulasPlugin()]), ...(followsDoc ? [liveRoomsPlugin()] : [])] });
 
   useLayoutEffect(() => {
     if (!host.current) return;
@@ -54,8 +57,11 @@ export function VersionText({ doc, base = null, active = null, missWords = VERSI
       handleDOMEvents: { click: (view, event) => handleReadLinkClick(view, event, followsDoc) },
     });
     view.current = editor;
+    if (followsDoc) layer.current = liveLayer(editor, READ_TEXT);
     return () => {
       onDraw?.(null);
+      layer.current?.destroy();
+      layer.current = null;
       editor.destroy();
       view.current = null;
     };
@@ -65,6 +71,7 @@ export function VersionText({ doc, base = null, active = null, missWords = VERSI
   useLayoutEffect(() => {
     if (!view.current) return;
     view.current.updateState(stateOf());
+    layer.current?.update();
     onDraw?.(view.current);
   }, [drawn, active]);
 

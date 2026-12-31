@@ -23,7 +23,7 @@ export function jumpTo(person: Pick<Person, 'id' | 'tab'>): void {
   pending?.();
   const tab = person.tab;
   if (!tab || !getDocs().project?.files.some(file => file.id === tab)) return;
-  showTab(tab);
+  if (!showTab(tab)) return;
   const until = Date.now() + WAIT_MS;
   let frame = 0;
   const look = (): void => {

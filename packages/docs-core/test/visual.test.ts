@@ -516,6 +516,172 @@ describe('drawings in a document', () => {
     assert.equal(circles(plain)[0]![1] - named(plain)[0]!.y, 8);
   });
 
+  describe('the names along a chart’s x axis', () => {
+    const named = (names: string[], changes: Partial<VisualChart> = {}, marks: VisualMark[] = [bar]) =>
+      renderVisual(graph(marks, { axes: { x: [{ type: 'band', column: 'week', title: 'Week' }] }, ...changes }, names.map((week, i) => ({ week, amount: 10 * (i + 1), region: 'All' }))));
+    /** The words of each name, line by line, or the angle of a slanted one. */
+    const axis = (svg: string) =>
+      [...svg.matchAll(/<text [^>]*data-column="week"[^>]*>.*?<\/text>/g)].map(([all]) => {
+        const lines = [...all.matchAll(/<tspan [^>]*>([^<]*)</g)].map(m => m[1]);
+        return lines.length ? lines.join('/') : (/rotate\(([-\d]+)/.exec(all)?.[1] ?? '') + />([^<]*)</.exec(all)![1];
+      });
+    /** Where the plot ends: its lowest grid line. */
+    const floor = (svg: string) => Math.max(...[...svg.matchAll(/<line x1="68" y1="([^"]+)"/g)].map(m => Number(m[1])));
+    const LONG = ['North America', 'South America', 'Western Europe', 'Eastern Europe', 'Middle East', 'Southeast Asia', 'Central Asia', 'Australia and Oceania'];
+
+    it('break between words where they are long, and the plot gives them the height', () => {
+      const plain = named(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
+      const long = named(LONG);
+      assert.deepEqual(axis(long.svg), ['North/America', 'South/America', 'Western/Europe', 'Eastern/Europe', 'Middle East', 'Southeast/Asia', 'Central Asia', 'Australia and/Oceania']);
+      assert.equal(floor(plain.svg) - floor(long.svg), 15);
+      assert.equal(long.height, plain.height);
+      const title = (svg: string) => words(svg).find(w => w.text === 'Week')!.y;
+      assert.equal(title(long.svg), title(plain.svg));
+      // A name on two lines is still one label, that reads as a whole.
+      assert.match(long.svg, /<text [^>]*data-row="0">(?:<tspan [^>]*>\w+<\/tspan> ?){2}<\/text>/);
+      assert.equal(/<text [^>]*data-row="0">(.*?)<\/text>/.exec(long.svg)![1]!.replace(/<[^>]+>/g, ''), 'North America');
+    });
+
+    it('are slanted where a word does not fit, and cut nowhere', () => {
+      const sectors = ['Internationalization', 'Telecommunications', 'Pharmaceuticals', 'Manufacturing', 'Entertainment', 'Transportation', 'Semiconductors', 'Biotechnology', 'Construction', 'Agriculture', 'Hospitality'];
+      const { svg, height } = named(sectors);
+      assert.deepEqual(axis(svg), sectors.map(name => '-45' + name));
+      assert.equal(height, named(['A', 'B', 'C']).height);
+      assert.ok(floor(named(['A', 'B', 'C']).svg) - floor(svg) <= 80);
+      const channels = ['搜索引擎广告投放', '老用户口碑推荐', '线下行业活动', '合作伙伴导流', '内容营销与公众号', '短视频平台投放', '应用商店自然流量', '邮件与短信召回', '社群与直播活动'];
+      assert.deepEqual(axis(named(channels).svg), channels.map(name => '-45' + name));
+    });
+
+    it('all show where short ones have room for it', () => {
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      assert.deepEqual(axis(named(months).svg), months);
+      const dates = months.map((_, i) => `2026-${String(i + 1).padStart(2, '0')}-01`);
+      const period = { type: 'time' as const, column: 'week', period: 'month' as const, format: { kind: 'time' as const, spec: '%b' } };
+      assert.deepEqual(axis(named(dates, { axes: { x: [period] } }).svg), months);
+      // Dates and numbers may still skip some.
+      assert.deepEqual(axis(named(dates, { axes: { x: [{ ...period, format: { kind: 'time', spec: '%b %Y' } }] } }).svg), ['Jan 2026', 'Mar 2026', 'May 2026', 'Jul 2026', 'Sep 2026', 'Nov 2026']);
+    });
+
+    it('are left out as before where a slot is too narrow, for two of them, and on an axis along the top or the side', () => {
+      const many = Array.from({ length: 48 }, (_, i) => `Shop ${'ABCDEFGH'[i % 8]}${'abcdef'[Math.floor(i / 8)]}`);
+      const { svg } = named(many);
+      assert.equal(axis(svg).length, 8);
+      assert.equal(floor(svg), floor(named(['A', 'B', 'C']).svg));
+      const cut = 'A name that takes much more than half of the width of the chart it is on';
+      assert.match(axis(named([cut, 'B']).svg)[0]!, /^A name that takes .*…$/);
+      assert.match(axis(named(LONG, { axes: { x: [{ type: 'band', column: 'week', side: 'before' }] } }).svg)[0]!, /^North Am.*…$/);
+      assert.deepEqual(axis(named(LONG, { orient: 'horizontal' }).svg).slice(0, 2), ['North America', 'South America']);
+    });
+
+    it('leave a tile grid its rows', () => {
+      const rows = LONG.flatMap(week => Array.from({ length: 12 }, (_, i) => ({ week, region: `R${i}`, amount: i + 1 })));
+      const { svg } = renderVisual(graph([{ type: 'tile', y: 'region', shade: 'amount' }], { axes: { x: [{ type: 'band', column: 'week' }] } }, rows));
+      assert.match(axis(svg)[0]!, /^North/);
+      assert.ok(!svg.includes('<tspan'), 'twelve rows of 24 px have no height to give');
+    });
+
+    it('stay apart from those of the chart beside it, whose first tick a last one gives way to', () => {
+      const rows = ['Free', 'Team'].flatMap(region => LONG.slice(0, 4).map((week, i) => ({ week, region, amount: 10 + i })));
+      const pair: Partial<VisualChart> = { columns: [{ by: 'region' }] };
+      const { svg } = renderVisual(graph([bar], { ...pair, axes: { x: [{ type: 'band', column: 'week' }] } }, rows));
+      assert.deepEqual(axis(svg), Array(2).fill(['North/America', 'South/America', 'Western/Europe', 'Eastern/Europe']).flat());
+      const times = ['Free', 'Team'].flatMap(region => ['2026-01-03', '2026-02-11'].map(when => ({ when, region, amount: 4 })));
+      const ticksOf = (wrap: number) =>
+        words(renderVisual(graph([{ type: 'point', y: 'amount' }], { ...pair, wrap, axes: { x: [{ type: 'time', column: 'when', format: { kind: 'time', spec: '%Y-%m-%d %H:%M:%S' } }] } }, times)).svg)
+          .filter(w => w.anchor === 'middle' && w.text.startsWith('2026-'))
+          .map(w => w.text.slice(5, 10));
+      assert.deepEqual(ticksOf(2), ['01-03', '01-03', '02-11']);
+      assert.deepEqual(ticksOf(1), ['01-03', '02-11', '01-03', '02-11'], 'nothing is to the right of either');
+    });
+  });
+
+  describe('the values at the marks', () => {
+    const value = (column: string) => [{ kind: 'column' as const, column }];
+    const boxes = (svg: string) => [...svg.matchAll(/<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)" fill="#2867be"/g)].map(m => m.slice(1).map(Number) as [number, number, number, number]);
+    const said = (svg: string, texts: string[]) => texts.map(text => words(svg).find(w => w.text === text && w.anchor !== 'end')!);
+
+    it('a short bar that goes down or left has its value past its end', () => {
+      const rows = [62, -7, 40, -3, -9, -60].map((amount, i) => ({ week: 'ABCDEF'[i]!, amount }));
+      const upright = renderVisual(graph([{ ...bar, labels: value('amount') }], {}, rows)).svg;
+      const [up, short, , slight, , long] = boxes(upright);
+      const [a, b, c, d] = said(upright, ['62', '-7', '-3', '-60']);
+      assert.equal(a!.y, up![1] - 8);
+      assert.equal(b!.y, Number((short![1] + short![3] + 8 + 12).toFixed(2)));
+      assert.ok(c!.y < slight![1] + slight![3], 'one that hardly shows keeps its value over the line');
+      assert.ok(d!.y > long![1] && d!.y < long![1] + long![3], 'a long one holds it');
+      const sideways = renderVisual(graph([{ ...bar, labels: value('amount') }], { orient: 'horizontal' }, rows)).svg;
+      const west = said(sideways, ['-3'])[0]!;
+      assert.ok(west.x + 12 < boxes(sideways)[3]![0], 'it ends left of the bar');
+    });
+
+    it('a line’s value on a bar has a ground of its own, and every value is drawn over the marks', () => {
+      const rows = [
+        { week: 'A', amount: 80, actual: 45 },
+        { week: 'B', amount: 30, actual: 50 },
+        { week: 'C', amount: 90, actual: 55 },
+      ];
+      const { svg } = renderVisual(graph([bar, { type: 'line', y: 'actual', labels: value('actual') }], {}, rows));
+      const grounds = [...svg.matchAll(/<rect [^>]*fill="#fff" rx="3" pointer-events="none"\/><text [^>]*>([^<]*)</g)].map(m => m[1]);
+      assert.deepEqual(grounds, ['45', '55']);
+      assert.ok(svg.lastIndexOf('<circle') < svg.indexOf('>45</text>'));
+      assert.ok(!renderVisual(graph([{ type: 'line', y: 'actual', labels: value('actual') }], {}, rows)).svg.includes('rx="3"'));
+      // The words of a reference line are in the way of a ground, as any others are.
+      const goal: Partial<VisualChart> = { annotations: [{ kind: 'rule', axis: 'y', value: 'goal', labels: [{ kind: 'text', text: 'A goal that is said at some length, all the way over the last bar' }] }] };
+      const under = renderVisual(graph([bar, { type: 'line', y: 'actual', labels: value('actual') }], goal, rows.map(row => ({ ...row, goal: 56 })))).svg;
+      assert.equal((under.match(/rx="3"/g) ?? []).length, 1);
+    });
+  });
+
+  describe('a line through missing values', () => {
+    /** The pieces a line is drawn in, each as the values it joins. */
+    const joined = (svg: string, points: [number, string][]) =>
+      [...svg.matchAll(/<line x1="([^"]+)" y1="[^"]+" x2="([^"]+)"[^>]*stroke-width="2"/g)].map(m => m.slice(1, 3).map(x => points.find(p => Math.abs(p[0] - Number(x)) < 0.01)![1]).join('–'));
+    const dots = (svg: string) => [...svg.matchAll(/<circle cx="([^"]+)"[^>]*aria-label="[^"]*?([\d.]+)"/g)].map(m => [Number(m[1]), m[2]!] as [number, string]);
+
+    it('breaks at a date without any value, and not at one that has a value in another row', () => {
+      const rows = [
+        { date: '1', amount: 10 },
+        { date: '2', amount: null },
+        { date: '2', amount: 20 },
+        { date: '3', amount: null },
+        { date: '4', amount: 30 },
+      ];
+      for (const type of ['line', 'area'] as const) {
+        const { svg } = renderVisual(graph([{ type, y: 'amount' }], { axes: { x: [{ type: 'band', column: 'date' }] } }, rows));
+        assert.deepEqual(dots(svg).map(dot => dot[1]), ['10', '20', '30']);
+        assert.deepEqual(joined(svg, dots(svg)), ['10–20']);
+        assert.equal((svg.match(/<polygon /g) ?? []).length, type === 'area' ? 1 : 0);
+      }
+    });
+
+    it('breaks along dates that have a period, and joins what is on either side along dates and numbers without slots', () => {
+      const along: [NonNullable<VisualChart['axes']>['x'][0], (n: number) => string | number, string[]][] = [
+        [{ type: 'time', column: 'at', period: 'day' }, n => `2026-01-0${n}`, ['10–20']],
+        [{ type: 'time', column: 'at' }, n => `2026-01-0${n}`, ['10–20', '20–30']],
+        [{ type: 'linear', column: 'at' }, n => n, ['10–20', '20–30']],
+      ];
+      const values: [number, number | null][] = [[1, 10], [2, null], [2, 20], [3, null], [4, 30]];
+      for (const [x, at, pieces] of along) {
+        const { svg } = renderVisual(graph([{ type: 'line', y: 'amount' }], { axes: { x: [x] } }, values.map(([n, amount]) => ({ at: at(n), amount }))));
+        assert.deepEqual(joined(svg, dots(svg)), pieces, JSON.stringify(x));
+      }
+    });
+
+    it('breaks only the series that has none there', () => {
+      const rows = [
+        { date: '1', amount: 11, region: 'East' },
+        { date: '1', amount: 21, region: 'West' },
+        { date: '2', amount: null, region: 'East' },
+        { date: '2', amount: 22, region: 'West' },
+        { date: '3', amount: 13, region: 'East' },
+        { date: '3', amount: 23, region: 'West' },
+      ];
+      const { svg } = renderVisual(graph([{ type: 'line', y: 'amount', group: { by: 'region' } }], { axes: { x: [{ type: 'band', column: 'date' }] } }, rows));
+      const west = dots(svg).filter(dot => dot[1].startsWith('2'));
+      assert.deepEqual(joined(svg, west), ['21–22', '22–23']);
+    });
+  });
+
   it('says each mark as the axes write it: where it is, its series and its value', () => {
     const said = (svg: string) => [...svg.matchAll(/aria-label="([^"]*)"/g)].slice(1).map(m => m[1]!);
     const month = { type: 'time' as const, column: 'week', period: 'month' as const, format: { kind: 'time' as const, spec: '%b' } };

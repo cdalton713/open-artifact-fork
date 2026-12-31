@@ -9,26 +9,29 @@ import { assignThread, copyLink, editMessage, remove, removePlace, reply, resolv
 import { TargetAction } from './AgentTarget.tsx';
 import { assignCandidates, assigneeOf } from './assign.ts';
 import { Composer, Initial, useMentionCandidates } from './Composer.tsx';
-import { hasMarkdown, inlineOnly, parseCommentMarkdown } from './markdown.ts';
+import { useKeptEdit } from './kept.ts';
+import { inlineOnly, parseCommentMarkdown } from './markdown.ts';
 import { MarkdownBlocks, MarkdownInline, MentionChip } from './markdown-view.tsx';
 import { splitMentions } from './mentions.ts';
 import { ReactionButton, ReactionPills } from './Reactions.tsx';
 import { canAskAgent, canComment, docComments, myName, setCommentUi, useCommentUi } from './store.ts';
 import { canEditMessage, isReactionThread } from './threads.ts';
 import { commentDate, commentTime } from './time.ts';
+import { WaitingNote } from './WaitingNote.tsx';
 
 /**
  * The text of a message: its Markdown drawn (marks, links, lists, quotes, code) and its @mentions marked; past a few
- * lines it folds behind "Show more". A comment too big or too deep for Markdown shows as plain text.
+ * lines it folds behind "Show more". A comment too big or too deep for Markdown shows as plain text. `typed`: a person
+ * wrote it, so its spaces and empty lines show too.
  */
-export function MessageText({ text, lines = 6 }: { text: string; lines?: number }): ReactNode {
+export function MessageText({ text, typed, lines = 6 }: { text: string; typed: boolean; lines?: number }): ReactNode {
   const candidates = useMentionCandidates();
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
   const names = candidates.map(candidate => candidate.name);
   const namesKey = names.join('\n');
-  const blocks = useMemo(() => (hasMarkdown(text) ? parseCommentMarkdown(text, namesKey ? namesKey.split('\n') : []) : null), [text, namesKey]);
+  const blocks = useMemo(() => parseCommentMarkdown(text, namesKey ? namesKey.split('\n') : [], typed), [text, namesKey, typed]);
   const inline = blocks ? inlineOnly(blocks) : null;
   // Blocks (lists, quotes, code) fold by height; one run of text by lines, with its ellipsis.
   const byHeight = blocks !== null && inline === null;
@@ -40,7 +43,7 @@ export function MessageText({ text, lines = 6 }: { text: string; lines?: number 
   const folded = open ? undefined : byHeight ? { maxHeight: lines * 20, overflow: 'hidden' } : { display: '-webkit-box', WebkitBoxOrient: 'vertical' as const, WebkitLineClamp: lines, overflow: 'hidden' };
   return (
     <div>
-      <div ref={box} className="whitespace-pre-wrap break-words text-[13px] leading-5 text-chrome-fg" data-comment-markdown={blocks ? '' : undefined} style={folded}>
+      <div ref={box} className={cn('break-words text-[13px] leading-5 text-chrome-fg', typed ? 'whitespace-pre-wrap' : 'whitespace-pre-line')} data-comment-markdown={blocks ? '' : undefined} style={folded}>
         {blocks === null ? (
           splitMentions(text, names).map((piece, index) => (piece.mention ? <MentionChip key={index} text={piece.text} /> : piece.text))
         ) : inline ? (
@@ -105,6 +108,7 @@ export interface MessageProps {
 export function Message({ thread, message, root, open, removablePlace }: MessageProps): ReactNode {
   const me = myName();
   const editing = useCommentUi(state => state.editing?.thread === thread.id && state.editing.message === message.id);
+  const editWaits = useKeptEdit(thread.id, message.id);
   const [draft, setDraft] = useState(message.text);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<'delete' | 'discard' | null>(null);
@@ -212,7 +216,10 @@ export function Message({ thread, message, root, open, removablePlace }: Message
             onCancel={() => (draft.trim() !== message.text.trim() ? setConfirm('discard') : stopEditing())}
           />
         ) : (
-          <MessageText text={message.text} lines={open ? 12 : 4} />
+          <>
+            <MessageText text={message.text} typed={!agent} lines={open ? 12 : 4} />
+            {editWaits ? <WaitingNote /> : null}
+          </>
         )}
         <ReactionPills thread={thread.id} message={message} />
       </div>
