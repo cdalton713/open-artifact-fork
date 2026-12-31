@@ -61,7 +61,7 @@ function scanSqlTokens(sql: string, quotes: SqlQuoteMode, withPlaceholders: bool
       kind = 'space';
       end = offset + space.length;
       while (end < length && SQL_WHITESPACE_PATTERN.test(sql[end] as string)) end++;
-    } else if ((char === '-' && sql[offset + 1] === '-') || (char === '#' && quotes !== 'spark')) {
+    } else if ((char === '-' && sql[offset + 1] === '-') || (char === '#' && quotes === 'backslash')) {
       kind = 'comment';
       end = findLineEnd(offset);
     } else if (char === '/' && sql[offset + 1] === '*') {
@@ -96,8 +96,9 @@ function scanSqlTokens(sql: string, quotes: SqlQuoteMode, withPlaceholders: bool
 }
 
 /**
- * SQL split into tokens: spaces, comments (`--`, `#` except Spark, `/* *\/`), quoted strings and names
- * (`open` when unclosed), words, numbers and punctuation. `quotes` says how a quote is escaped inside one.
+ * SQL split into tokens: spaces, comments (`--`, `/* *\/`, and `#` in the backslash dialects alone, since PostgreSQL
+ * has operators that start with it: `#>`, `#>>`, `#-`), quoted strings and names (`open` when unclosed), words,
+ * numbers and punctuation. `quotes` says how a quote is escaped inside one.
  */
 export function tokenizeSql(sql: string, quotes: SqlQuoteMode = 'backslash'): SqlToken[] {
   return scanSqlTokens(sql, quotes, false);

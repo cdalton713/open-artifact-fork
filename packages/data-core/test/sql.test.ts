@@ -56,9 +56,27 @@ describe('SQL tokens', () => {
     assert.equal(tokenizeSql('/* open').at(-1)?.open, true);
   });
 
-  it('keeps # as a comment except in Spark SQL', () => {
+  it('reads # as a comment in the backslash dialects alone', () => {
     assert.equal(tokenizeSql('# c')[0]?.kind, 'comment');
+    assert.equal(tokenizeSql('# c', 'backslash')[0]?.kind, 'comment');
     assert.equal(tokenizeSql('# c', 'spark')[0]?.kind, 'punct');
+    assert.equal(tokenizeSql('# c', 'doubled')[0]?.kind, 'punct');
+  });
+
+  it('reads the PostgreSQL operators that start with # as punctuation', () => {
+    assert.deepEqual(kinds("a #>> '{b,c}' #- d # 1 -- note", 'doubled'), [
+      ['word', 'a'],
+      ['punct', '#'],
+      ['punct', '>'],
+      ['punct', '>'],
+      ['string', "'{b,c}'"],
+      ['punct', '#'],
+      ['punct', '-'],
+      ['word', 'd'],
+      ['punct', '#'],
+      ['number', '1'],
+      ['comment', '-- note'],
+    ]);
   });
 
   it('can read placeholders as tokens', () => {
@@ -98,6 +116,18 @@ describe('SQL literals', () => {
     assert.equal(result.text, "select * from t where r in  ('a', 'b')  and n = '{{n}}' -- {{c}}");
     assert.equal(result.quoted, 'n');
     assert.equal(fillSqlParameters('select {{missing}}', params({})).text, 'select  NULL ');
+  });
+
+  it('fills a placeholder after a PostgreSQL operator that starts with #', () => {
+    const sql = "select payload #>> '{user,name}' from events where org = {{org}}";
+    const placeholders = tokenizeSqlWithPlaceholders(sql, 'doubled').filter((token) => token.kind === 'placeholder');
+    assert.deepEqual(placeholders, [{ kind: 'placeholder', text: '{{org}}' }]);
+    assert.deepEqual(fillSqlParameters(sql, params({ org: 'acme' }), 'doubled'), {
+      text: "select payload #>> '{user,name}' from events where org =  'acme' ",
+      quoted: null,
+    });
+    // Where # does start a comment, what follows it on the line is still left alone.
+    assert.equal(fillSqlParameters('select 1 # {{org}}\n, {{org}}', params({ org: 'acme' }), 'backslash').text, "select 1 # {{org}}\n,  'acme' ");
   });
 
   it('fills a known connector\'s SQL argument with literals', () => {
