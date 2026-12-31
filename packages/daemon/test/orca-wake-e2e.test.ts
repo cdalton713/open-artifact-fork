@@ -26,6 +26,8 @@ describe('an idle agent in an Orca terminal, woken by the daemon', { skip }, () 
   let ranFile: string;
   let stateFile: string;
   let scriptFile: string;
+  let holdFile: string;
+  let id: string;
   let orcaData: string;
 
   const runs = (): Array<{ args: string[]; cwd: string; env: Record<string, string> }> =>
@@ -63,6 +65,7 @@ describe('an idle agent in an Orca terminal, woken by the daemon', { skip }, () 
     ranFile = path.join(root, 'orca-ran.jsonl');
     stateFile = path.join(root, 'orca-agent.json');
     scriptFile = path.join(root, 'orca');
+    holdFile = path.join(root, 'orca-hold');
     fs.writeFileSync(
       scriptFile,
       `#!${process.execPath}\n` +
@@ -72,6 +75,8 @@ describe('an idle agent in an Orca terminal, woken by the daemon', { skip }, () 
         `fs.appendFileSync(${JSON.stringify(ranFile)}, JSON.stringify({ args, cwd: process.cwd(), env }) + '\\n');\n` +
         `const say = (v) => console.log(JSON.stringify(v));\n` +
         `if (args[0] === 'worktree' && args[1] === 'ps') {\n` +
+        // It answers once the test lets it.
+        `  for (let i = 0; i < 1000 && fs.existsSync(${JSON.stringify(holdFile)}); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);\n` +
         `  const agent = JSON.parse(fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8'));\n` +
         `  say({ ok: true, result: { worktrees: [{ path: ${JSON.stringify(workspace)}, agents: [{ paneKey: ${JSON.stringify(PANE)}, address: 'term_e2e', agentType: 'cursor', hasLivePty: true, agentWait: null, ...agent }] }], totalCount: 1, truncated: false } });\n` +
         `} else if (args[0] === 'terminal' && args[1] === 'send') say({ ok: true, result: { send: { accepted: true } } });\n` +
@@ -114,7 +119,7 @@ describe('an idle agent in an Orca terminal, woken by the daemon', { skip }, () 
       await cli(['artifact', JSON.stringify({ action: 'publish', type_url: 'open-artifacts://type/note', title: 'Server notes', open: 'never' }), '--session', 'cursor-e2e', '--harness', 'cursor']),
     );
     assert.equal(made.error, undefined, JSON.stringify(made.error));
-    const id = String(made.url).replace('open-artifacts://artifact/', '');
+    id = String(made.url).replace('open-artifacts://artifact/', '');
     const asked = await api<{ via?: string }>(state, 'artifacts.ask', { id, text: 'Add a closing line' });
     assert.equal(asked.via, 'inbox');
 
@@ -145,5 +150,23 @@ describe('an idle agent in an Orca terminal, woken by the daemon', { skip }, () 
     await sleep(500);
     assert.equal(ps().length, reads, 'Orca is not read any more');
     assert.equal(sends().length, 1);
+  });
+
+  // Issue #244: the inbox was looked at only before `worktree ps` ran.
+  it('(d) a hook takes the request while Orca is asked who is idle: nothing is typed', async () => {
+    const took = () => daemonLog().split('orca wake: cursor:cursor-e2e took its messages').length - 1;
+    const [reads, before] = [ps().length, took()];
+    agentIs('done', 5000);
+    fs.writeFileSync(holdFile, '');
+    try {
+      await api(state, 'artifacts.ask', { id, text: 'Make the heading shorter' });
+      await until(() => ps().length > reads, 10_000);
+      assert.match(JSON.parse(await hook('postToolUse')).additional_context, /Make the heading shorter/);
+    } finally {
+      fs.rmSync(holdFile, { force: true });
+    }
+    await until(() => took() > before, 10_000);
+    assert.equal(sends().length, 1, 'only the line of (b)');
+    assert.equal(ps().length, reads + 1, 'forgotten with that read');
   });
 });

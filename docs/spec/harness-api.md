@@ -198,9 +198,9 @@ The messages that wait stay in the session's inbox: `inbox` is empty, and `waiti
 are about. Answer `wake.deliver` with `failed`, report `session.status`, and attach again when a field changes.
 
 `session.wake` sends the line now because the person asked, whatever the switches say, for a session this connection
-attached with `orca`. It answers `ok: false` with a `reason` when it did not: `empty` (nothing waits), `working`,
-`blocked` or `waiting` (what Orca says the agent does), `gone` (Orca shows no such agent), `unavailable` (no command
-line, or no answer) or `refused`.
+attached with `orca`. It answers `ok: false` with a `reason` when it did not: `empty` (nothing waits, or the agent took
+it while Orca was asked), `working`, `blocked` or `waiting` (what Orca says the agent does), `gone` (Orca shows no such
+agent), `unavailable` (no command line, or no answer) or `refused`.
 
 ## Daemon → adapter
 

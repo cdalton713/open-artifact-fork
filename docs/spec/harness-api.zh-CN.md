@@ -157,7 +157,7 @@
 
 等着的消息留在会话的收件箱里：`inbox` 为空，`waiting` 列出它们属于哪些作品（id）。`wake.deliver` 回答 `failed`，照常上报 `session.status`，字段有变化时重新 attach。
 
-`session.wake` 是用户要求现在就发那一行：不管开关怎么设都发，只限这个连接用 `orca` attach 的会话。没发时回答 `ok: false` 和 `reason`：`empty`（没有消息在等）、`working`、`blocked`、`waiting`（Orca 说 agent 正在做什么）、`gone`（Orca 里没有这个 agent）、`unavailable`（没有命令行，或它没有回答）、`refused`。
+`session.wake` 是用户要求现在就发那一行：不管开关怎么设都发，只限这个连接用 `orca` attach 的会话。没发时回答 `ok: false` 和 `reason`：`empty`（没有消息在等，或在询问 Orca 时已被 agent 取走）、`working`、`blocked`、`waiting`（Orca 说 agent 正在做什么）、`gone`（Orca 里没有这个 agent）、`unavailable`（没有命令行，或它没有回答）、`refused`。
 
 ## daemon → 适配器
 

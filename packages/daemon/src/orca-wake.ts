@@ -21,7 +21,8 @@
  *    sees it waiting at a prompt (`agentWait`): the line could answer a permission prompt, and a working chat would
  *    queue it for a turn with nothing to do. No row for the pane or chat: nothing is sent;
  * 3. sends the line at most once for the messages that came since the last one; forgets the session when its inbox is empty
- *    (it took them), when it left Orca (a hook without a pane or chat), or after 24 hours.
+ *    (it took them; looked at before Orca is read and again just before the line goes), when it left Orca (a hook without
+ *    a pane or chat), or after 24 hours.
  *
  * The line is fixed, never page text: agents with Open Artifacts hooks get the `orca.wakeLine` setting's line (their
  * hook hands them the messages at the start of the turn); the others (`orca`) a line that names the tool call that
@@ -458,6 +459,8 @@ export class OrcaWaker {
     const cwd = this.#cwdOf(target);
     const result = await this.#list(run, cwd);
     if (!result) return { ok: false, reason: 'unavailable' };
+    // Its hook may have taken them while Orca answered.
+    if (this.#options.waiting(target) === 0) return { ok: false, reason: 'empty' };
     const { place, row } = this.#locate(target, orcaAgentRows(result));
     if (!place || !row || this.#another(target, row)) return { ok: false, reason: 'gone' };
     if (row.state !== 'done') return { ok: false, reason: row.state === 'working' || row.state === 'blocked' ? row.state : 'waiting' };
@@ -594,6 +597,11 @@ export class OrcaWaker {
     let changed = false;
     for (const entry of [...this.#pending.values()]) {
       if (this.#stopped) return;
+      // Its hook may have taken them while Orca answered, or while the line for the session before this one went.
+      if (this.#options.waiting(entry.target) === 0) {
+        this.#forget(entry, 'took its messages');
+        continue;
+      }
       const { place, row } = this.#locate(entry.target, rows);
       if (place) entry.place = place;
       const state = row ? String(row.state ?? 'unknown') : 'missing';

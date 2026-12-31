@@ -20,6 +20,7 @@ const workspace = tempDir('open-artifacts-orca-wake-ws-');
 const PANE_A = 'tab-a:0f1e2d3c-4b5a-4968-8776-655443322110';
 const PANE_B = '7d0b6a63-4e9e-4b44-9a3e-2b5c0a1d9e8f:1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d';
 const CHAT = '3540ecf3-47c3-4876-b825-81bf5d6b3595';
+const OTHER_CHAT = '9b1d6c02-5e7f-4d38-a1c4-60f2e8b7d915';
 const START = 1_700_000_000_000;
 
 const ok = (result: unknown): HostRunResult => ({ ok: true, stdout: JSON.stringify({ ok: true, result }) });
@@ -49,6 +50,8 @@ function setup(options: { settings?: OrcaSettings; screen?: boolean; env?: NodeJ
     /** What `worktree ps` answers instead of {@link rows}, when it gives an answer. */
     ps: null as ((args: string[]) => HostRunResult | null) | null,
     send: ok({ send: { accepted: true } }) as HostRunResult,
+    /** What happens while Orca takes a line. */
+    sending: null as ((args: string[]) => void) | null,
   };
   const env: NodeJS.ProcessEnv = options.env ?? { PATH: '/usr/bin:/bin', ORCA_USER_DATA_PATH: '/srv/orca-data' };
   const waker = new OrcaWaker({
@@ -64,6 +67,7 @@ function setup(options: { settings?: OrcaSettings; screen?: boolean; env?: NodeJ
     run: async (command, args, opts) => {
       runs.push({ command, args, ...opts, at: now });
       if (args[0] === 'worktree') return orca.ps?.(args) ?? ok({ worktrees: [{ path: workspace, agents: structuredClone(orca.rows) }], totalCount: 1, truncated: false });
+      orca.sending?.(args);
       return orca.send;
     },
     env,
@@ -207,6 +211,42 @@ test('orca wake: a session that took its messages is forgotten, and nothing is t
   assert.equal(t.waker.pending.size, 0);
   assert.ok(t.lines.includes('orca wake: codex:thread-1 took its messages'), t.lines.join('\n'));
   assert.equal(t.timers.size, 0, 'no more reads');
+});
+
+// Issue #244: the inbox was looked at only before `worktree ps` ran, so an agent whose hook took the last message while
+// Orca answered still got a line, and a turn with nothing to handle.
+test('orca wake: a session that takes its messages while Orca answers gets no line; the others in the same read do', async () => {
+  const t = setup();
+  const [first, second] = [codex('chat-1'), codex('chat-2')];
+  t.chats.set('chat-2', OTHER_CHAT);
+  t.orca.rows = [chatRow({ agentType: 'codex' }), chatRow({ agentType: 'codex', paneKey: `structured-agent-session-${OTHER_CHAT}:1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f`, address: `orca_session_id:${OTHER_CHAT}`, orcaSessionId: OTHER_CHAT })];
+  t.wake(first);
+  t.wake(second);
+  t.orca.ps = () => {
+    t.waiting.delete(sessionKeyOf(first)!);
+    return null;
+  };
+  await t.advance(ORCA_WAKE_TIMING.firstMs);
+  assert.equal(t.ps().length, 1);
+  assert.deepEqual(t.chatSends().map((r) => r.args[3]), [`orca_session_id:${OTHER_CHAT}`]);
+  assert.deepEqual([...t.waker.pending.keys()], [sessionKeyOf(second)], 'the one that took them is forgotten');
+  assert.ok(t.lines.includes('orca wake: codex:chat-1 took its messages'), t.lines.join('\n'));
+  // A message after that: it is woken again.
+  t.orca.ps = null;
+  t.wake(first);
+  await t.advance(ORCA_WAKE_TIMING.firstMs);
+  assert.deepEqual(t.chatSends().map((r) => r.args[3]), [`orca_session_id:${OTHER_CHAT}`, `orca_session_id:${CHAT}`]);
+});
+
+test('orca wake: a session that takes its messages while the line before its own goes gets none', async () => {
+  const t = setup();
+  t.orca.rows = [t.row(), t.row({ paneKey: PANE_B, address: 'term_2' })];
+  t.wake(codex('thread-1'));
+  t.wake(codex('thread-2'));
+  t.orca.sending = () => void t.waiting.delete(sessionKeyOf(codex('thread-2'))!);
+  await t.advance(ORCA_WAKE_TIMING.firstMs);
+  assert.deepEqual(t.sends().map((r) => r.args[3]), ['term_1']);
+  assert.deepEqual([...t.waker.pending.keys()], [sessionKeyOf(codex('thread-1'))]);
 });
 
 test('orca wake: a session that left Orca (its hook named no pane) is forgotten', async () => {
@@ -624,6 +664,21 @@ test('orca wake: asked by the person: sent whatever the switches say, and never 
   assert.deepEqual(await own.waker.wakeNow(codex()), { ok: true });
   await own.advance(60_000);
   assert.equal(own.sends().length, 1, 'the line the person asked for was the one for these messages');
+});
+
+test('orca wake: asked by the person: an agent that takes its messages while Orca answers gets no line, whatever it does by then', async () => {
+  for (const state of ['done', 'working']) {
+    const t = setup();
+    t.orca.rows = [t.row({ state })];
+    t.waiting.set(sessionKeyOf(codex())!, 1);
+    t.orca.ps = () => {
+      t.waiting.clear();
+      return null;
+    };
+    assert.deepEqual(await t.waker.wakeNow(codex()), { ok: false, reason: 'empty' }, state);
+    assert.equal(t.ps().length, 1);
+    assert.equal(t.sends().length, 0);
+  }
 });
 
 test("orca wake: the plugin's command line is used when none is found, never when it is turned off", () => {

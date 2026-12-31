@@ -1923,7 +1923,8 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   that does not know it), finds each pane's row (`paneKey`, else the same UUID leaf; `rowOf`) or chat's (`address`, `paneKey` or `orcaSessionId`; `chatRowOf`), forgets a session whose row shows another kind of agent
   (`agentType`, mapped by `rowHarness` to a harness with a profile, not the session's; not for `orca` sessions), and
   types only when the session's
-  inbox still holds messages (`Inbox.count`; empty: forgotten), wakes came since the last line, the row is `done` with
+  inbox still holds messages (`Inbox.count`, before the read and again just before the line, since its hook may take them
+  while Orca answers; empty: forgotten, or `empty` for `session.wake`), wakes came since the last line, the row is `done` with
   an `address` (a pane's), `hasLivePty` is not false, `agentWait` is null or absent, and it has been done 1.5 s (`stateStartedAt`,
   else when the waker first saw it). It runs `orca terminal send --terminal <address> --text <line> --enter --json`, or
   for a chat `orca agent send --id orca_session_id:<chat> --text <line> --json` (`terminal send` takes only terminals,
