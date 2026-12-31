@@ -158,6 +158,15 @@ text`, `words stacked`, `words touch an edge`, `a picture didn't load` and `an e
 scene. Take them as pointers, not orders: look up that second in the scene's code, and change only what a still or
 the code confirms.
 
+`stills` reads the score too, and prints at most five `sound · …` lines, such as `sound · Check the sustained interval
+at 7.0s between keys and another part.`, `Check the pitch of <effect> against the chord at <t>`, `The final chord
+enters with <t> left to ring`, `Music ends abruptly …` or `Music drops below −30 dB between <t> and <t>`. Each is a
+hint, not a fault, and `check` does not count it. The first is a semitone or a tritone held for 0.4 s or more, the
+second an effect that clashes with the chord under it: read the notes at that second in `score.js`, move one to a note
+of the chord if the clash was not meant, and leave a tension you wrote on purpose. For the others, look at the numbers
+(`levels`, above) and mend only what they confirm, with a small edit to `score.js`. One such line is a fault: `No
+instrument plays <name>` means those notes are silent, so give them a patch that exists.
+
 Asked for more than one moment, `stills` also spends up to five seconds scanning the film for flashing, its cuts and
 short scenes first. When it finds some, the first error is `flashes too fast from <t> s, in scene <id>: more than three
 flashes in one second`. That one is a fault, not a pointer: in that scene, slow what flips between light and dark,

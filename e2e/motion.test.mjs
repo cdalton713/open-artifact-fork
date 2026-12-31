@@ -6389,3 +6389,51 @@ describe('motion narration and caption placement', { skip: skip() || browserSkip
     }
   });
 });
+
+describe(`${TYPE} the first batch its instructions show`, { skip: skip() }, () => {
+  it('is taken as written by a host whose create already made film/meta', T, async () => {
+    const overrides = {
+      OPEN_ARTIFACTS_HOME: tmpDir('motion-batch-daemon'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: tmpDir('motion-batch-state'),
+      OPEN_ARTIFACTS_USER_TYPES: tmpDir('motion-batch-types'),
+      OPEN_ARTIFACTS_BROWSER: 'none',
+    };
+    const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, overrides);
+    let daemon;
+    try {
+      const text = fs.readFileSync(path.join(typePath(TYPE), 'reference', 'rough-cut.md'), 'utf8');
+      const example = /```\n(\{action:"batch"[\s\S]*?)\n```/.exec(text)[1];
+      const { writes } = new Function('url', `return (${example});`)('');
+      const scenes = /```json\n(\{"v":1,"stage":"rough"[\s\S]*?)\n```/.exec(text)[1].replaceAll('"family":"…","or":"…"', '"family":"Inter","or":"Arial"');
+      for (const write of writes) {
+        if (write.doc_id === 'meta') Object.assign(write.data, { title: 'Open day', updatedAt: new Date().toISOString() });
+        if (write.doc_id === 'scenes.json') write.data.text = scenes;
+        if (write.doc_id === 'base.css') write.data.text = ':root { --ink: #17455C }';
+      }
+      const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+      const { api, readDaemon } = await import('../packages/daemon/src/client.ts');
+      daemon = await startDaemon({ port: 0, idleMs: 0, quiet: true, builtinTypesDir: path.dirname(typePath(TYPE)) });
+      const state = await readDaemon();
+      const caller = { harness: 'e2e', session: 'motion-batch', workspace: tmpDir('motion-batch-workspace') };
+      const call = (name, args) => api(state, 'tools.call', { name, arguments: args, caller });
+      const made = await call('Artifact', { action: 'publish', type_url: `open-artifacts://type/${TYPE}`, title: 'Untitled' });
+      assert.equal(made.error, undefined, JSON.stringify(made.error));
+      const root = daemon.store.require(made.url.split('/').at(-1)).root;
+      // Why the example updates film/meta: the film has one before its first batch, and a bare set of it refuses them all.
+      const refused = await call('ArtifactData', { action: 'batch', url: made.url, writes: writes.map((write) => ({ ...write, op: 'set' })) });
+      assert.match(JSON.stringify(refused.error), /set film\/meta: the document exists/);
+      assert.ok(!fs.existsSync(path.join(root, 'db/film/script.json')), 'nothing of a refused batch is written');
+      const sent = await call('ArtifactData', { action: 'batch', url: made.url, writes });
+      assert.equal(sent.error, undefined, JSON.stringify(sent.error));
+      assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'db/film/meta.json'), 'utf8')).title, 'Open day');
+      assert.ok(fs.existsSync(path.join(root, 'db/film/script.json')), 'the rest of the batch is there too');
+    } finally {
+      await daemon?.close();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+});

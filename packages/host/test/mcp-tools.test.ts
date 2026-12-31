@@ -442,6 +442,28 @@ describe('MCP tools', () => {
     assert.equal((scoped.error as { code: string }).code, 'not_granted', 'a token without artifacts.read gets no page');
   });
 
+  it("opens a deck's snapshot address at the slide asked for", async () => {
+    const services = host.services as { types: typeof host.services.types };
+    const types = services.types;
+    services.types = { ...types, get: (id) => (id === 'slides' ? { ...types.get('whiteboard')!, id: 'slides' } : types.get(id)) };
+    try {
+      const deck = await host.artifact(ada, { 'project/deck.json': '{"v":5}' }, { type: 'slides', title: 'Deck' });
+      const snapshot = (args: Record<string, unknown>) => host.tool(adaToken, 'Artifact', { action: 'call', url: `open-artifacts://artifact/${deck.id}`, name: 'snapshot', args });
+      const hash = async (args: Record<string, unknown>) => new URL(String((await snapshot(args)).page_url)).hash;
+      assert.equal(await hash({ slide: 3 }), '#slide-3');
+      assert.equal(await hash({ slide: 'pricing' }), '#slide-~pricing');
+      assert.equal(await hash({}), '');
+      for (const slide of [0, -1, 1.5, '', 'a b', 'x.only', true]) {
+        assert.equal(((await snapshot({ slide })).error as { code: string }).code, 'invalid_argument', JSON.stringify(slide));
+      }
+      const board = await host.artifact(ada);
+      const refused = await host.tool(adaToken, 'Artifact', { action: 'call', url: `open-artifacts://artifact/${board.id}`, name: 'snapshot', args: { slide: 2 } });
+      assert.equal((refused.error as { code: string }).code, 'invalid_argument');
+    } finally {
+      services.types = types;
+    }
+  });
+
   // A snapshot could only show the page as it is now: edits made after an approval showed in the pictures (#191).
   it('hands out a snapshot address of a version, whose token names it and cannot be changed to another', async () => {
     const row = await host.artifact(ada);

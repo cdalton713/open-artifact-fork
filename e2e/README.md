@@ -384,6 +384,12 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - Delete on the first box removes its tag; once saved, → nudges the last box, and it moves on its own `<div class="box">`. Before the fix, it was written as a `<p>` with every style inline and no class.
 - ⌘Z twice, each after its save, undoes the nudge and then the delete: the first box comes back on its own `<div class="box">` and the file is as written. Before the fix, it came back as a `<p>` with every style inline and no class.
 
+**Slides: text in a row, a table row's colour and a picture of one slide** (`slides-8.test.mjs`, small decks of their own, Chrome only)
+
+- Three `flex:1` paragraphs side by side keep their 32px. Text with a height of its own, or in a full column, still shrinks.
+- A `color` on `<tr>` in `deck.css` reaches its cells; without it `check` reports the contrast of the dark words on the dark row.
+- `Artifact call snapshot {slide}` by place and by id returns a picture of that slide alone, and `no_page` for one the deck does not have.
+
 **Slides: catching up after the event stream was down** (`slides.test.mjs`, a two-slide source deck of its own, Chrome only)
 
 - The page's WebSockets are kept, and while the stream is held new ones go to a port nobody listens on. With a box on the first slide selected, the stream is closed; the first slide's title is rewritten on disk, a third slide written and added to `deck.json`. After 1.5 s the stage still shows the old title. Once the stream comes back, the stage shows the new title, the rail three slides, the box is still selected, and nothing was written over the changed file.
@@ -399,6 +405,10 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - `performance.memory.usedJSHeapSize` (Chrome started with `--enable-precise-memory-info`), read every 100 ms from just before Export until the file is saved, must grow by less than a third of the file. This includes the storage behind typed arrays. The encoder releases each canvas readback after encoding and each chunk’s backup frames after the file closes. On macOS, waiting for garbage collection alone let the peak rise by 267 MiB for a 423 MiB movie.
 - After the export, the page's origin private file system holds one folder in `open-artifacts-mov-frames` with at least 90% of the file's bytes: the frames the movie is made of.
 - The page is closed and the film opened again: within 30 s (the editor looks 10 s after it opens) that folder is gone, its page no longer holding its lock.
+
+**Motion: the first batch its instructions show** (`motion.test.mjs`, a daemon of its own, no browser)
+
+- The batch in `reference/rough-cut.md`, its placeholders filled in, is accepted through `ArtifactData` on a film just created, whose `film/meta` the create had written.
 
 **Motion: the toolbar** (`motion.test.mjs`, the "floats the playback and action bars on top" case, Chrome only)
 

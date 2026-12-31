@@ -27,6 +27,7 @@ import {
   type BoxNode,
   type ListNode,
   type Slide,
+  type TableNode,
   type TextNode,
 } from '../src/index.ts';
 
@@ -412,5 +413,28 @@ describe('nested lists in the inline format', () => {
     assert.equal(result.slide.children[0]!.style.margin, '16px');
     assert.equal(result.slide.children[1]!.style.margin, undefined);
     assert.ok(result.diagnostics.some((d) => /margin/.test(d.message)));
+  });
+});
+
+describe("a table row's text in a source deck", () => {
+  const css = '.head { background:#17382F; color:#F6F2E7; font-style:italic } tbody { color:#333333; text-align:right } .own { color:#F2B632 }';
+  const html = '<section id="a"><table><thead><tr class="head"><th>Plan</th><th class="own">Price</th></tr></thead><tbody><tr><td>Household</td><td style="text-align:left">24</td></tr></tbody></table></section>';
+
+  it("reaches the cells from the row and the row group, as in a browser, unless a cell says otherwise", () => {
+    const result = readSourceSlide(html, createSourceDeck(css), { id: 'a', index: 0 });
+    const [head, body] = (result.slide.children[0] as TableNode).rows;
+    assert.deepEqual(head!.cells.map((cell) => [cell.style.color, cell.style['font-style']]), [['#f6f2e7', 'italic'], ['#f2b632', 'italic']]);
+    assert.equal(head!.style.background, '#17382f');
+    assert.deepEqual(body!.cells.map((cell) => [cell.style.color, cell.style['text-align']]), [['#333333', 'right'], ['#333333', 'left']]);
+    assert.deepEqual(result.diagnostics.filter((d) => /does not apply|is not read/.test(d.message)), []);
+  });
+
+  it('is checked against the fill behind it: dark words on a dark row are a contrast finding', () => {
+    const dark = '<section id="a"><table><tr style="background:#17382F"><th>Plan</th></tr><tr><td>Household</td></tr></table></section>';
+    const found = (text: string) => compileSlide(text, { id: 'a' }).diagnostics.filter((d) => /contrast/.test(d.message)).map((d) => d.message);
+    assert.deepEqual(found(dark), ['slide "a": layout: <th> text contrast is 1.6:1 (needs 4.5:1 at 32px)']);
+    assert.deepEqual(found(dark.replace('<th>', '<th style="color:#F6F2E7">')), []);
+    assert.deepEqual(found(dark.replace('<th>Plan', '<th><span style="color:#F6F2E7">Plan</span>')), []);
+    assert.deepEqual(compileSlide(dark, { id: 'a', lints: false }).diagnostics, []);
   });
 });

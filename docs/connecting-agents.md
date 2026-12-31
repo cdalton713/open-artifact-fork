@@ -804,6 +804,7 @@ example a "custom connector" or `mcp add --transport http`), see the app's docum
 
 What it can and cannot do: there is no picture made on the site. `Artifact {action: "call", name: "snapshot"}` answers
 with a read-only page address valid for 5 minutes (`page_url`, 1440×900) for a client that can open pages itself.
+On a deck, `args: {slide}` (a slide's place from 1, or its id) opens it at that slide.
 The page there is read-only, whatever the person's role: nothing done on it is saved, nobody sees the agent there, and
 no other site can frame it.
 

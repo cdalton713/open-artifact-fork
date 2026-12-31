@@ -176,12 +176,13 @@ export async function snapshotPage(chrome: string, request: SnapshotRequest): Pr
 
 /**
  * {@link snapshotPage}, and the value of `request.read` after the picture (undefined without one, or when it failed);
- * with `request.page`, what the camera saw of the page inside the viewer, its pictures as PNGs.
+ * with `request.page`, what the camera saw of the page inside the viewer, its pictures as PNGs. `frameCapture` marks
+ * the page as {@link snapshotPreview} does: an editor leaves out its bars, and slides show one slide alone.
  */
 export async function snapshotPageAndRead(
-  chrome: string, request: SnapshotRequest,
+  chrome: string, request: SnapshotRequest, frameCapture = false,
 ): Promise<{ png: Buffer; read: unknown; inner?: Omit<InnerLook, 'pictures'> & { pictures: Buffer[] } }> {
-  const { data, read, inner } = await capturePage(chrome, request, 'png');
+  const { data, read, inner } = await capturePage(chrome, request, 'png', frameCapture);
   const png = Buffer.from(data, 'base64');
   return inner ? { png, read, inner: { ...inner, pictures: inner.pictures.map((p) => Buffer.from(p, 'base64')) } } : { png, read };
 }

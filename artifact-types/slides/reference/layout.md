@@ -156,7 +156,8 @@ limited to the subset.
   smaller than its text) scales its own text down until it fits, never below 60% of its size or 8px,
   and past that clips. Box by box: neighbours can land on different sizes, a one-line title at the floor
   can lose its descenders. A box in a row or a grid cell is as tall as its row or track and does not
-  shrink. Treat a shrunken slide as a mistake to fix by splitting it. Per element, `data-fit="none"`
+  shrink, unless it has a height of its own. `open-artifacts check` does not draw the slide, so it never reports a
+  shrink: look at the slide. Treat a shrunken slide as a mistake to fix by splitting it. Per element, `data-fit="none"`
   keeps the authored size (text paints past its box) and `data-fit="grow"` keeps a column from
   squeezing that box at all; the default is `shrink`. Content inside a div with `overflow:hidden`
   clips; otherwise text too long for its box paints outside it.

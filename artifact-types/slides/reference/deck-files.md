@@ -152,7 +152,10 @@ to them, and do not edit the files of an installed copy, which pauses it. A file
 
 Use the host's slide emulator if available. Otherwise preview dense diagrams, pinned labels
 and slides the person flags. Open **Check layout** from the zoom menu. Inspect each finding
-on its slide. Check timing in **Present**. Without a preview, link to the slide and name the step to check.
+on its slide. Check timing in **Present**. With no browser of your own, look at one slide at a time:
+`Artifact {action: "call", url, name: "snapshot", args: {slide: 2}}` returns the path of a picture of that slide alone
+(`slide` is its place in the deck from 1, or its id; without it you get the editor on the first slide). Without any
+preview, link to the slide and name the step to check.
 
 ## Changing the deck
 

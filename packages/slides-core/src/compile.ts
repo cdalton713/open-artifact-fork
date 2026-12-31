@@ -1862,6 +1862,7 @@ class SlideCompiler {
         const words = this.takeCellPictures(cell, cellEl, place);
         cell.runs = settleSpaces(this.inline(words, struck ? { look: { 'text-decoration-line': 'line-through' } } : {}, cellEl));
         this.textLimits(cell.runs, cellEl);
+        this.cellLints(cell, row, node, cellEl, place);
         row.cells.push(cell);
         rowVisualCols += cell.colspan ?? 1;
         if (this.options.clipboardTable) {
@@ -1893,6 +1894,18 @@ class SlideCompiler {
     }
     if (node.rows.length === 0) this.warn('an empty <table>', el);
     return node;
+  }
+
+  /** Lints of a cell: its words against the fill behind them (the cell's, its row's, the table's, then what the table lies on). */
+  private cellLints(cell: TableCell, row: TableRow, table: TableNode, el: HtmlElement, place: Place): void {
+    if (!this.lintsOn || !cell.runs.some((run) => run.text.trim() !== '' && run.marks?.color === undefined)) return;
+    const color = rgba(cell.style.color) ?? rgba(table.style.color) ?? place.color;
+    const background = solidBackground(cell.style) ?? solidBackground(row.style) ?? solidBackground(table.style) ?? place.background;
+    if (!color || !background) return;
+    const size = readPx(cell.style['font-size']) ?? readPx(table.style['font-size']) ?? place.fontSize;
+    const ratio = contrastRatio(color, background);
+    const need = size >= 44 ? 3 : 4.5;
+    if (ratio < need) this.lint(`${describe(el)} text contrast is ${ratio.toFixed(1)}:1 (needs ${need}:1 at ${size}px)`, el);
   }
 
   /** A description on one line, within its limit. */

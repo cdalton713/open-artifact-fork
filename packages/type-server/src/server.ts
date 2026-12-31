@@ -95,11 +95,11 @@ import { ARM_RESCAN_MS, DbHost, threadRequestText, toHttpError } from './db-host
 import { HISTORY_AGENT, HistoryHost, personOf } from './history-host.ts';
 import { applyStore, isStoreAction, runStoreAction, storeTakes, type StoreTarget } from './store-sync.ts';
 import { isHistoryAction, keptVersion, runHistoryAction, writeVersionCopy, type HistoryTarget } from './history-agent.ts';
-import { findChrome, snapshotPage, snapshotPreview, type SnapshotRequest } from './snapshot.ts';
+import { findChrome, snapshotPage, snapshotPageAndRead, snapshotPreview, type SnapshotRequest } from './snapshot.ts';
 import { readPageFile } from './page-files.ts';
 import { previewData } from './preview-data.ts';
 import { placeAt, previewPlaces } from './preview-pages.ts';
-import { previewSlide } from './preview-slides.ts';
+import { deckSlide, previewSlide } from './preview-slides.ts';
 import { LanSharing, assertRoleMay, withShim, type ShareChange, type ShareViewFull } from './sharing.ts';
 import { indexedUploads, normalizeSystemIndex } from '@openartifactsai/design-system-core';
 import { sendArchive } from './archive.ts';
@@ -238,6 +238,7 @@ export const SERVER_ACTIONS = [
         width: { type: 'integer', description: 'Viewport width in pixels, 320 to 3840 (default 1440).' },
         height: { type: 'integer', description: 'Viewport height in pixels, 240 to 2160 (default 900).' },
         at: { type: 'integer', description: 'A version number, as Artifact {action: "history"} lists them: the page as that version left it.' },
+        slide: { type: ['integer', 'string'], description: "A deck only: one slide alone, by its place in the deck from 1 or its id. Without it a deck's picture is the editor on its first slide." },
       },
       additionalProperties: false,
     },
@@ -305,6 +306,8 @@ function isPdfImport(name: string, bytes: Uint8Array): boolean {
 const STATUS_TEXT: Record<number, string> = { 400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error' };
 
 const SNAPSHOT_NOTE = 'image is a PNG of the page as headless Chrome draws it now. Look at it with your own image or file tools.';
+/** Added to the note of a `snapshot {slide}`. */
+const SNAPSHOT_SLIDE_NOTE = ' It shows that slide alone, as large as fits the size asked for; position and count say where it is in the deck.';
 /** A local `snapshot {at}`: the copy it takes, unless the picture is done sooner (it is removed then), ms. */
 const SNAPSHOT_COPY_MS = 2 * 60_000;
 /** The note of a local `snapshot {at}`. */
@@ -2819,6 +2822,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     const width = size(args.width, 320, 3840, 1440);
     const height = size(args.height, 240, 2160, 900);
     const at = args.at === undefined ? undefined : keptVersion(root, type, args.at);
+    if (args.slide !== undefined && type !== 'slides') throw new HttpError(400, 'invalid_argument', 'snapshot: slide is for a deck; this artifact is not one.');
     const chrome = findChrome();
     if (!chrome) {
       throw new HttpError(400, 'unsupported', 'snapshot needs Chrome, Chromium or Edge on this computer, and none was found.', {
@@ -2830,8 +2834,20 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     // At a version: a copy as it left it, of this snapshot's own, gone once the picture is taken.
     const shown = at === undefined ? artifact : await openFrozen(artifact.id, root, artifact.title, type, at, Date.now() + SNAPSHOT_COPY_MS, false);
     let png: Buffer;
+    let slide: { id: string; position: number; count: number } | undefined;
     try {
-      png = await withSnapshotPage(shown, (target) => snapshotPage(chrome, { ...target, width, height }));
+      if (args.slide !== undefined) {
+        // One slide alone, as the chat preview draws it: the picture is the slide, as large as fits the size asked for.
+        const one = (slide = await deckSlide(shown.store, args.slide));
+        const taken = await withSnapshotPage(shown, (target) => snapshotPageAndRead(chrome, {
+          ...target, url: `${target.url}#slide-~${one.id}`, width, height, settleMs: 50,
+          ready: "document.documentElement.hasAttribute('data-thumb-ready')",
+          area: "document.querySelector('[data-open-artifacts-thumbnail] > div')?.getBoundingClientRect().toJSON()",
+          read: 'document.documentElement.dataset.thumbPlace',
+        }, true));
+        if (taken.read !== JSON.stringify({ slide: one.id })) throw new HttpError(500, 'failed', 'snapshot: the slide did not draw.');
+        png = taken.png;
+      } else png = await withSnapshotPage(shown, (target) => snapshotPage(chrome, { ...target, width, height }));
     } finally {
       // Gone before the answer: the agent never finds the copy left in the temporary folder.
       if (shown !== artifact) await closeFrozen(shown);
@@ -2844,7 +2860,8 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     const old = (await readdir(dir)).filter((name) => /^snapshot-.*\.png$/.test(name)).sort();
     for (const name of old.slice(0, Math.max(0, old.length - SNAPSHOTS_KEPT))) await rm(files.resolve(join(dir, name), false), { force: true });
     // Named as the folder is (its real path checked above), so it reads as a file of the artifact the agent knows.
-    return { image: join(root, relative(files.root, image)), width, height, bytes: png.length, ...(at !== undefined ? { version: at } : {}), note: at !== undefined ? snapshotAtNote(at) : SNAPSHOT_NOTE };
+    const note = (at !== undefined ? snapshotAtNote(at) : SNAPSHOT_NOTE) + (slide ? SNAPSHOT_SLIDE_NOTE : '');
+    return { image: join(root, relative(files.root, image)), width, height, bytes: png.length, ...(at !== undefined ? { version: at } : {}), ...(slide ? { slide: slide.id, position: slide.position, count: slide.count } : {}), note };
   };
 
   /** The folder a Sheet's or a doc's call names, the artifact open on it here, and its type. */

@@ -75,3 +75,20 @@ export async function previewSlide(store: ArtifactStore, page: number): Promise<
   const title = slideTitle(parse(id, await slideText(store, id, false), order.indexOf(id)));
   return { id, count: pages.length, ...(title ? { title } : {}) };
 }
+
+/**
+ * The slide a `snapshot {slide}` names: a place in the deck's order from 1 (as `#slide-3` counts, skipped slides
+ * included) or a slide id. Answers its id, that place and how many slides the deck has.
+ */
+export async function deckSlide(store: ArtifactStore, slide: unknown): Promise<{ id: string; position: number; count: number }> {
+  const { index } = parseDeckIndex(await optionalText(store, DECK_PATH));
+  const order = resolveOrder(index.order, await slideIds(store));
+  if (typeof slide === 'number' && Number.isSafeInteger(slide) && slide >= 1) {
+    const id = order[slide - 1];
+    if (!id) throw new HttpError(400, 'no_page', `snapshot: no slide ${slide} in a deck of ${order.length}.`);
+    return { id, position: slide, count: order.length };
+  }
+  if (typeof slide === 'string' && order.includes(slide)) return { id: slide, position: order.indexOf(slide) + 1, count: order.length };
+  if (typeof slide === 'string') throw new HttpError(400, 'no_page', 'snapshot: the deck has no slide with that id.', { fix: 'Read project/deck.json: slide is an id in its order, or a place in it from 1.' });
+  throw new HttpError(400, 'invalid_argument', "snapshot: slide is a slide's place in the deck from 1, or its id.");
+}

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
-import { previewSlide } from '../src/preview-slides.ts';
+import { deckSlide, previewSlide } from '../src/preview-slides.ts';
 import { ArtifactStore } from '../src/store.ts';
 
 async function deck(t: TestContext, slides: Record<string, string>, order?: string[]): Promise<ArtifactStore> {
@@ -96,5 +96,20 @@ describe('slide preview', () => {
     await writeFile(join(privateDir, 'private.html'), '<section id="private"><h1>Private</h1></section>');
     await symlink(privateDir, store.resolve('project/slides'), process.platform === 'win32' ? 'junction' : 'dir');
     await assert.rejects(previewSlide(store, 1), { status: 400, code: 'no_page' });
+  });
+});
+
+describe("the slide a snapshot names", () => {
+  it('is a place in the deck from 1, skipped slides counted, or an id', async (t) => {
+    const store = await deck(t, {
+      cover: '<section id="cover"><h1>Cover</h1></section>',
+      skip: '<section id="skip" data-deck-skip><h1>Later</h1></section>',
+      last: '<section id="last"><h1>Last</h1></section>',
+    }, ['cover', 'skip', 'last']);
+    assert.deepEqual(await deckSlide(store, 2), { id: 'skip', position: 2, count: 3 });
+    assert.deepEqual(await deckSlide(store, 'last'), { id: 'last', position: 3, count: 3 });
+    await assert.rejects(deckSlide(store, 4), { status: 400, code: 'no_page' });
+    await assert.rejects(deckSlide(store, 'missing'), { status: 400, code: 'no_page' });
+    for (const bad of [0, 1.5, true, null, ['cover']]) await assert.rejects(deckSlide(store, bad), { status: 400, code: 'invalid_argument' });
   });
 });

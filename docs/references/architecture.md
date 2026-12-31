@@ -762,7 +762,7 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
     open `view_url` plus a checked fragment through `DaemonOptions.browse`, never for the web connector (`chatgpt`).
     Local Chromium renders preview images. The page has `data-frame-capture` on its root from before it starts
     (`snapshotPreview`), and each editor's styles leave its bars, panels and selection out under it. The type server resolves slide numbers
-    in presentation order (`packages/type-server/src/preview-slides.ts`) and the pages of the other types in
+    in presentation order (`packages/type-server/src/preview-slides.ts`; its `deckSlide` finds the one a `snapshot {slide}` names, pictured the same way) and the pages of the other types in
     `preview-pages.ts` (`previewPlaces`: a design's canvas and artboards in reading order, a whiteboard's pages, a film's
     scenes at their middle, tabs), each with the fragment that opens the editor there; a doc with one tab, a design system
     and a page go by the screen (`SnapshotRequest.screen`, at most `PREVIEW_SCREENS`). `since` is the stamp of an earlier

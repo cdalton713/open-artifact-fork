@@ -32,7 +32,9 @@ like. Write normal CSS. How it is read:
 - **The cascade** is the browser's: the sheet, then the element's `style=""`, `!important`, selector
   specificity, source order, and inheritance of the text properties (font, size, weight, style,
   line-height, letter-spacing, colour, alignment, transform). A `body` or `section` rule sets the deck's
-  defaults.
+  defaults. Table rows are the exception: `<tr>`, `<thead>`, `<tbody>` and `<tfoot>` pass on `color`,
+  `font-style`, `text-align` and `white-space` to their cells, and a `<tr>` also takes `font-weight` and
+  `background`. Put a size, a face or spacing on the `<table>`.
 - **Values.** `var(--x, fallback)`, `em`, `rem`, `vw` / `vh` (of the slide), `pt`, `in`, `cm`, `mm`,
   and `calc()`, `min()`, `max()`, `clamp()` of those are worked out to px; `%` stays where the inline
   format takes it. Tag defaults:
@@ -41,7 +43,9 @@ like. Write normal CSS. How it is read:
   browser; the page adds padding and border itself. Margins are kept and add up rather than collapse.
 - **Generated content.** `::before` / `::after` with `content` becomes a line people cannot retype. A
   counter the `<section>` increments is its place in the deck:
-  `section{counter-increment:page}` and `.folio::after{content:counter(page)}` make a page number.
+  `section{counter-increment:page}` and `.folio::after{content:counter(page)}` make a page number on a
+  box: `<div class="folio"></div>`. On a line (`<p>`, a heading) `::before` / `::after` is not read, and
+  `check` says so.
 - **Tags.** Other HTML tags become what the subset has: `header`, `footer`, `figure`, `blockquote`,
   `article`, `nav` and similar are boxes; `h4`–`h6`, `figcaption`, `dt`, `dd`, `pre`, `label` are lines;
   `strong` / `em` are bold / italic; `code`, `mark`, `small`, `sup`, `sub` and other phrases keep their

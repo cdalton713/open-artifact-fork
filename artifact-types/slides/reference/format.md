@@ -18,7 +18,7 @@ what each level means:
 | `warning` | A repair that changes what people see (a negative offset inside a container clamped to 0, an undeclared font, a duplicate id or a misplaced build dropped), a tag the page does not know, or more on the slide than is advised. | The slide opens and can be edited. A repair is written back by the next save; an unknown tag is not drawn, its text usually is, and the file keeps it. Fix the file. |
 | `info` … `dropped` | A property, value or attribute outside the subset (`unsupported`). | Dropped; the slide still opens. It did not apply: rewrite it in the subset. |
 | `info` | An equivalent rewrite (a note): `pt` → `px`, `<strong>` → `<b>`, `class=` ignored, `font` shorthand expanded. | Nothing to do. |
-| `info` `layout: …` | An estimate (a lint): low contrast, a box narrower than its longest word, overlapping pinned text, a long block arrow, a tiny icon, a ruled cell with no side padding. | Treat each as probably real and fix it. |
+| `info` `layout: …` | An estimate (a lint): low contrast (a table cell against its fill too), a box narrower than its longest word, overlapping pinned text, a long block arrow, a tiny icon, a ruled cell with no side padding. | Treat each as probably real and fix it. |
 
 Lints are estimates from your styles: `open-artifacts check` does not render the slide.
 
@@ -264,7 +264,7 @@ hold until set on them).
 - `data-fit="shrink|none|grow"` on a text element, list, text box or table: what happens when its box
   is smaller than its text. `shrink` (the default) scales all its text down by one factor, to 60% of
   its size at most (never under 8px), then clips; `none` keeps the size and overflows; `grow` is never
-  squeezed by its flex parent. See `layout.md`.
+  squeezed by its flex column. An item of a flex row shrinks only when it has a height of its own. See `layout.md`.
 
 ## Containers
 

@@ -376,6 +376,12 @@ const INHERITED = new Set([
   'text-align', 'text-transform', 'text-autospace', 'font-kerning', 'white-space', 'font-variant-numeric', 'visibility',
 ]);
 
+/**
+ * The inherited text declarations a table cell takes whatever the table is, and a row or a row group does not: written
+ * on a `<tr>`, `<thead>`, `<tbody>` or `<tfoot>` they go to the cells under it. (A row keeps `font-weight` itself.)
+ */
+const CELL_INHERITS: ReadonlySet<string> = new Set(['color', 'font-style', 'text-align', 'white-space']);
+
 /** Declarations that draw nothing on a still slide, or are worked out here: dropped without a word. */
 const LIST_MARKER = /^list-style(?:-type|-position)?$/;
 /** What a list's items may give themselves, alike, for the list to carry. */
@@ -1142,24 +1148,30 @@ class SourceReader {
     this.write(`</${el.tag}>`);
   }
 
-  /** A table: rows (row groups unwrapped by the compiler) and cells; a group's flat fill goes to its rows. */
-  private table(el: HtmlElement, element: SourceElement, groupFill?: string): void {
+  /**
+   * A table: rows (row groups unwrapped by the compiler) and cells; a group's flat fill goes to its rows. What a group
+   * or a row says of its text that a cell can carry ({@link CELL_INHERITS}) goes to the cells that say nothing else, as
+   * it would reach them in a browser: `handed` is what the group gave.
+   */
+  private table(el: HtmlElement, element: SourceElement, groupFill?: string, handed: ReadonlyMap<string, string> = new Map()): void {
     for (const [child, sub] of this.elementsOf(el, element)) {
       this.pad(child.start);
       if (child.tag === 'thead' || child.tag === 'tbody' || child.tag === 'tfoot') {
         this.computeElement(sub, attributeValue(child, 'style'));
         const fill = this.groupFill(child, sub);
-        const others = [...sub.own.keys()].filter((n) => n !== 'background' && n !== 'background-color' && !QUIET_DROP.test(n) && !n.startsWith('--'));
+        const others = [...sub.own.keys()].filter((n) => n !== 'background' && n !== 'background-color' && !QUIET_DROP.test(n) && !n.startsWith('--') && !CELL_INHERITS.has(n));
         if (others.length) this.report('unsupported', `<${child.tag}> ${others.join(', ')} is not read; style its rows or cells`, child.start);
         this.write(`<${child.tag}>`);
-        this.table(child, sub, fill);
+        this.table(child, sub, fill, this.handedDown(sub, handed));
         this.write(`</${child.tag}>`);
       } else if (child.tag === 'tr') {
         this.computeElement(sub, attributeValue(child, 'style'));
-        const rowStyle = this.flatStyle(sub);
+        const toCells = this.handedDown(sub, handed);
+        const rowStyle = this.flatStyle(sub).filter(([name]) => !CELL_INHERITS.has(name));
         const cells = this.elementsOf(child, sub).filter(([cell]) => cell.tag === 'td' || cell.tag === 'th').map(([cell, cellEl]) => {
           this.computeElement(cellEl, attributeValue(cell, 'style'));
-          return { cell, cellEl, style: this.flatStyle(cellEl) };
+          const given = [...toCells].filter(([name]) => !cellEl.own.has(name));
+          return { cell, cellEl, style: [...given, ...this.flatStyle(cellEl)] };
         });
         const rowFill = fillOf(rowStyle) ?? groupFill;
         const style = withoutFill(rowStyle);
@@ -1190,6 +1202,17 @@ class SourceReader {
         this.report('unsupported', '<caption> in a table is not read', child.start);
       } else this.write(this.html.slice(child.start, child.end));
     }
+  }
+
+  /** What a row group or a row hands its cells: `from` above it, then its own text declarations a cell can carry. */
+  private handedDown(element: SourceElement, from: ReadonlyMap<string, string>): Map<string, string> {
+    const out = new Map(from);
+    for (const name of CELL_INHERITS) {
+      const value = element.own.get(name);
+      const resolved = value === undefined ? undefined : this.resolve(name, value, element);
+      if (resolved !== undefined) out.set(name, resolved);
+    }
+    return out;
   }
 
   private inlineChildren(el: HtmlElement, element: SourceElement): void {

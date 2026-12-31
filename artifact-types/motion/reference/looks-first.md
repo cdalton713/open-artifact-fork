@@ -73,7 +73,7 @@ Make the film first if it doesn't exist yet. The look files go under `modules/` 
 Don't write `film/script` or `modules/scenes.json` before the pick: either one turns the stage into a film and the looks
 vanish.
 
-1. In one batch, write `film/meta` and `modules/first-looks.json` (`kind` json), sized like the film and in their
+1. In one batch, write `film/meta` (an `update`: creating the film wrote it) and `modules/first-looks.json` (`kind` json), sized like the film and in their
    language, listing six looks with four stills each:
 
    ```json

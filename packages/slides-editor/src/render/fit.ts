@@ -2,7 +2,7 @@
  * Shrink-to-fit for squeezed text.
  *
  * A text element, list, text box or table whose box is smaller than its
- * content (a fixed height, or squeezed by its flex parent) shrinks all of its
+ * content (a fixed height, or squeezed by its flex column) shrinks all of its
  * text by one factor, `--open-artifacts-fit`, down to {@link FIT_FLOOR} (60% of the base
  * size, never under 8px). If the text still does not fit at the floor, the
  * box clips. `data-fit="none"` keeps the size (and overflows); `data-fit="grow"`
@@ -14,6 +14,7 @@
 
 import { useLayoutEffect, useEffect, useRef, type RefObject } from 'react';
 import { FIT_FLOOR, type FitMode } from '@openartifactsai/slides-core';
+import { isRowItem, measuringStyle } from '../lib/fit-measure.ts';
 import { withoutBleeds } from '../services/bleed.ts';
 
 /** The custom property every scaled font size multiplies by. */
@@ -29,6 +30,10 @@ const EPSILON = 0.5;
 /** Bisection steps (precision ≈ 0.4% of the range). */
 const STEPS = 7;
 
+function inRow(el: HTMLElement): boolean {
+  return isRowItem(el.parentElement ? getComputedStyle(el.parentElement) : undefined, getComputedStyle(el).position);
+}
+
 /** Height the element would take with its content laid out freely, at `scale`. */
 export function naturalHeight(el: HTMLElement, scale: number): number {
   if (scale === 1) el.style.removeProperty(FIT_VAR);
@@ -37,12 +42,13 @@ export function naturalHeight(el: HTMLElement, scale: number): number {
     flexGrow: el.style.flexGrow,
     flexShrink: el.style.flexShrink,
     flexBasis: el.style.flexBasis,
+    alignSelf: el.style.alignSelf,
     height: el.style.height,
     minHeight: el.style.minHeight,
     maxHeight: el.style.maxHeight,
     bottom: el.style.bottom,
   };
-  Object.assign(el.style, { flexGrow: '0', flexShrink: '0', flexBasis: 'auto', height: 'auto', minHeight: '0', maxHeight: 'none' });
+  Object.assign(el.style, measuringStyle(inRow(el)));
   // Pinned top and bottom, `height: auto` would still answer the distance between the two edges.
   if (saved.bottom && el.style.top) el.style.bottom = 'auto';
   // Measure the unconstrained line boxes. scrollHeight includes glyph ink
@@ -80,6 +86,8 @@ function fitToBox(el: HTMLElement): { scale: number; clipped: boolean } {
   }
   const available = el.clientHeight;
   if (available <= 0) return { scale: 1, clipped: false };
+  // An item of a row is as tall as the row and does not shrink; only a height of its own squeezes it.
+  if (!el.style.height && !el.style.maxHeight && inRow(el)) return { scale: 1, clipped: false };
   const natural = naturalHeight(el, 1);
   if (natural <= available + EPSILON) {
     el.style.removeProperty(FIT_VAR);

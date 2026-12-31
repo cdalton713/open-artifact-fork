@@ -70,3 +70,16 @@ describe('type skills', () => {
     });
   }
 });
+
+describe('the first batch the motion instructions show', () => {
+  // A `set` of `film/meta`, which creating the film had written, was refused under a host with the whole batch.
+  it('sets no document that creating the film already wrote', async () => {
+    const { scaffoldFilm } = await import('../packages/motion-core/src/scaffold.ts');
+    const text = readFileSync(join(TYPES, 'motion', 'reference', 'rough-cut.md'), 'utf8');
+    const example = /```\n\{action:"batch"[\s\S]*?\n```/.exec(text)?.[0] ?? '';
+    const writes = [...example.matchAll(/\{op:"(\w+)", collection:"(\w+)", doc_id:"([\w.]+)"/g)].map(([, op, collection, id]) => ({ op, path: `${collection}/${id}` }));
+    assert.deepEqual(writes.map((w) => w.path), ['film/meta', 'modules/scenes.json', 'modules/base.css', 'film/script']);
+    const made = Object.keys(scaffoldFilm('A film'));
+    assert.deepEqual(writes.filter((w) => w.op === 'set' && made.includes(w.path)), []);
+  });
+});

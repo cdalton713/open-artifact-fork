@@ -364,6 +364,42 @@ describe('slides shows, live artifacts and saving', { skip: skipFor('slides') ||
     });
   });
 
+  it('keeps the size of text side by side in a row, and shrinks what a height or a column squeezes', async t => {
+    const words = ['We each buy a tool for one job, then store it for years.', 'Neighbours without the money or the space go without.', 'One shared shelf could serve all of us.'];
+    const long = 'Every line of this paragraph has to find room in the box it was given. '.repeat(12);
+    const { page } = await deck(t, {
+      row: `<section id="row" style="display:flex;flex-direction:column;justify-content:space-between;padding:128px"><h1>Side by side</h1><div style="display:flex;gap:96px">${words.map(w => `<p style="flex:1">${w}</p>`).join('')}</div></section>`,
+      tight: `<section id="tight" style="padding:128px"><div style="display:flex;gap:96px"><p style="flex:1;height:200px">${long}</p><p style="flex:1">Short</p></div></section>`,
+      column: `<section id="column" style="display:flex;flex-direction:column;padding:128px"><p style="font-size:60px">${long.repeat(2)}</p></section>`,
+    });
+    const sizes = (id, tag = 'p') => `[...document.querySelectorAll('${EDIT}[data-open-artifacts-slide="${id}"] ${tag}')].map(el => parseFloat(getComputedStyle(el).fontSize))`;
+    const at = async id => {
+      await page.evaluate(`location.hash = '#slide-~${id}'`);
+      assert.ok(await page.waitFor(`${sizes(id)}.length > 0`, 8000), id + ' did not open');
+      await page.evaluate('document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))');
+      return page.evaluate(sizes(id));
+    };
+    assert.deepEqual(await at('row'), [32, 32, 32]);
+    const [squeezed, beside] = await at('tight');
+    assert.ok(squeezed < 32 && squeezed >= 32 * 0.6 - 0.1, `a height of its own: ${squeezed}px`);
+    assert.equal(beside, 32);
+    const [filled] = await at('column');
+    assert.ok(filled < 60, `a full column: ${filled}px`);
+    assert.deepEqual(page.problems, []);
+  });
+
+  it("gives a table row's colour to its cells, and check finds words too close to the row's fill", async t => {
+    const table = '<table><tr class="head"><th>Membership</th><th>Price</th></tr><tr><td>Household</td><td>24</td></tr></table>';
+    const { page, root } = await deck(t, { cost: table }, { css: '.head{background:#17382F;color:#F6F2E7}' });
+    assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('${EDIT} th, ${EDIT} td')].map(el => getComputedStyle(el).color)`), ['rgb(246, 242, 231)', 'rgb(246, 242, 231)', 'rgb(0, 0, 0)', 'rgb(0, 0, 0)']);
+    const contrast = async () => (await run.json(['check', root, '--json'])).findings.map(f => f.message).filter(m => /contrast/.test(m));
+    assert.deepEqual(await contrast(), []);
+    fs.writeFileSync(path.join(root, 'project/deck.css'), '.head{background:#17382F}');
+    const found = await contrast();
+    assert.equal(found.length, 2, JSON.stringify(found));
+    assert.match(found[0], /<th> text contrast is/);
+  });
+
   describe('in the app', () => {
     const STAGE = '[data-open-artifacts-stage]';
     const FRAME = `document.querySelector('${STAGE} iframe[data-open-artifacts-card]')`;
@@ -455,6 +491,25 @@ describe('slides shows, live artifacts and saving', { skip: skipFor('slides') ||
     // The deck names a new slide before its file is written.
     const isWritten = (url, id) => fs.existsSync(path.join(rootOf(url), 'project/slides', id + '.html'));
     const saved = (url, id, what, message) => until(() => isWritten(url, id) && what.test(slideFile(url, id)), 8000).then(ok => assert.ok(ok, `${message}: ${isWritten(url, id) ? slideFile(url, id) : 'no file'}`));
+
+    it('takes a picture of the slide an agent names, by its place or its id', async t => {
+      const snapshot = args => api(state, 'tools.call', { name: 'Artifact', arguments: { action: 'call', url: budget, name: 'snapshot', args }, caller: { harness: 'e2e', session: 'slides-use', workspace: tmpDir('slides-use-workspace') } });
+      const page = await browser.load('about:blank');
+      t.after(() => page.close());
+      const corners = async image => colours(page, fs.readFileSync(image).toString('base64'), [[8, 8], [1912, 8], [8, 1072], [1912, 1072]]);
+      const near = (seen, colour) => seen.every(at => at.every((value, i) => Math.abs(value - colour[i]) <= 3));
+      const second = await snapshot({ slide: 2 });
+      assert.equal(second.error, undefined, JSON.stringify(second.error));
+      assert.deepEqual([second.slide, second.position, second.count], ['blue', 2, 3]);
+      assert.ok(near(await corners(second.image), [0x20, 0x40, 0xd0]), JSON.stringify(await corners(second.image)));
+      const last = await snapshot({ slide: 'green', width: 960, height: 540 });
+      assert.deepEqual([last.slide, last.position], ['green', 3]);
+      assert.ok(near(await corners(last.image), [0x10, 0x70, 0x30]), JSON.stringify(await corners(last.image)));
+      const whole = await snapshot({});
+      assert.equal(whole.slide, undefined);
+      assert.ok(!near(await corners(whole.image), [0xd0, 0x20, 0x20]), 'without slide: the editor, not one slide');
+      for (const slide of [4, 'none']) assert.equal((await snapshot({ slide })).error?.code, 'no_page', String(slide));
+    });
 
     it('puts an artifact found by its title on the slide, live, from the Media menu', async t => {
       const url = await make('Host', { one: text('Beside it', 60) });

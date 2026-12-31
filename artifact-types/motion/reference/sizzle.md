@@ -109,7 +109,7 @@ decides, and on how to look at stills, `look.md` does.
    most, and finish on `belt`. At 117, a chapter takes 2 bars, 4.1 seconds, or 3 bars, 6.15 seconds, only where its line
    needs the time; so 20 seconds makes four chapters and a close of 3.6 seconds, 25 seconds five, and 30 seconds six.
    Once there is already a line every five seconds, the next chapter has none.
-4. **First batch, which is your next write** after the uploads: `film/meta`, `modules/scenes.json` with
+4. **First batch, which is your next write** after the uploads: `film/meta` (an `update`, as in `rough-cut.md`), `modules/scenes.json` with
    `"stage": "rough"`, `base.css`, one `assets/<file>` document per upload, and last `film/script` holding only
    `{"code": "window.CUT = kit.scenes();"}`. No drawing, no `shared.js` and no chapter go in yet. Ahead of it think only
    about step 3's lines and this batch's contents. The shapes of a set and the code of a chapter get worked out in the

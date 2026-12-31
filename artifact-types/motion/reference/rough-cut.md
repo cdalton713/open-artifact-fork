@@ -14,11 +14,15 @@ ArtifactData call; standalone, one `open-artifacts write-db <root> '<writes>'` w
 
 ```
 {action:"batch", url, writes:[
-  {op:"set", collection:"film", doc_id:"meta", data:{"v":1,"title":"…","updatedAt":"<UTC ISO, now>"}},
+  {op:"update", collection:"film", doc_id:"meta", data:{"v":1,"title":"…","updatedAt":"<UTC ISO, now>"}},
   {op:"set", collection:"modules", doc_id:"scenes.json", data:{"kind":"json","text":"…"}},
   {op:"set", collection:"modules", doc_id:"base.css", data:{"kind":"css","text":"…"}},
   {op:"set", collection:"film", doc_id:"script", data:{"code":"window.CUT = kit.scenes();"}}]}
 ```
+
+`film/meta` goes in as `update`, under a host and standalone alike: creating the film wrote it, and under a host a
+`set` of a document that exists without `if_match` is refused, and the whole batch with it. The other three are new in
+a film just made, so `set` takes them as they are.
 
 **`film/meta`**, then **`modules/scenes.json`** (`kind` json):
 
