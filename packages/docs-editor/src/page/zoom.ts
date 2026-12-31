@@ -1,6 +1,6 @@
 /** How big the page is drawn: a step from the zoom menu, or "fit" (the text as wide as the space beside the panels). */
 import { create } from 'zustand';
-import { watchTrackpadZoom } from '@openartifactsai/editor-kit';
+import { blockTrackpadZoom, watchTrackpadZoom } from '@openartifactsai/editor-kit';
 
 export type Zoom = number | 'fit';
 
@@ -63,9 +63,13 @@ export function zoomLabel(zoom: Zoom, fit: number): string {
 
 export const useZoomFactor = (): number => useZoom(state => zoomFactor(state.zoom, state.fit));
 
-/** The cards, foot bar and marks float outside the scrolling text. Leave touch zoom to the device. */
+/** The cards, comments, foot bar and marks float outside the scrolling text. Leave touch zoom to the device. */
 export function watchPagePinches(area: HTMLElement, scroll: HTMLElement): () => void {
-  return watchTrackpadZoom(area, area,
+  const over = (parts: string) => (target: EventTarget | null): boolean =>
+    !useZoom.getState().keysLeft && !matchMedia('(pointer: coarse)').matches && target instanceof Element && !!target.closest(parts);
+  // The comments list stands beside the text: nothing under it zooms, and the browser leaves it alone too.
+  const stopList = blockTrackpadZoom(area, over('[data-comments-list]'));
+  const stopPage = watchTrackpadZoom(area, area,
     event => Math.exp(-event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroll.clientHeight : 1) / 100),
     (factor, _x, y) => {
       const { zoom, fit } = useZoom.getState();
@@ -80,9 +84,12 @@ export function watchPagePinches(area: HTMLElement, scroll: HTMLElement): () => 
       }
       setZoom(Math.round(after * 10000) / 100);
     },
-    target => !useZoom.getState().keysLeft && !matchMedia('(pointer: coarse)').matches &&
-      target instanceof Element && !!target.closest('[data-doc-scroll], [data-doc-page-card], [data-doc-foot], [data-doc-marks], [data-selbar]'),
+    over('[data-doc-scroll], [data-doc-page-card], [data-doc-foot], [data-doc-marks], [data-selbar], [data-margin]'),
   );
+  return () => {
+    stopList();
+    stopPage();
+  };
 }
 
 /** Keeps "fit" worked out while the page's scrolling area changes size; the returned function stops it. */

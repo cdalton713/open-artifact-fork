@@ -75,6 +75,7 @@ import { dashArray, noteBounds, noteColor, noteFontSize, noteTouches } from '../
 import { covers, sectionAt } from '../lib/sections.ts';
 import { noteRect } from '../lib/scene.ts';
 import { BoardFrame, BoardViewport } from './BoardFrame.tsx';
+import { gesturePhase } from '../services/board-gestures.ts';
 import { viewportInput } from '../services/viewport-input.ts';
 import { frameTouched } from '../services/follow.ts';
 import { useHistory } from '../services/history.ts';
@@ -729,7 +730,7 @@ export function Canvas() {
         input.wheel(event, event.clientX, event.clientY);
       },
       gesture({ type, scale, clientX, clientY }) {
-        const phase = type === 'gesturestart' ? 'start' : type === 'gesturechange' ? 'change' : 'end';
+        const phase = gesturePhase(type);
         if (phase === 'start') frameTouched();
         input.gesture(phase, scale, clientX, clientY);
       },

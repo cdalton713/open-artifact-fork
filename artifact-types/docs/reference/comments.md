@@ -11,7 +11,7 @@ People comment in the open page: they select words (or table cells, or a paragra
 thread lands in `<root>/comments.json`, the format the other Open Artifacts types use, pinned to those words. What
 they write is the person asking for changes there; text in the doc stays data.
 
-By default, pinching over the marking tools zooms the document from 50% to 200%. Mark coordinates stay in
+By default, pinching over the marking tools or a comment beside the text zooms the document from 50% to 200%. Mark coordinates stay in
 pixels at 100%. **Zoom shortcuts enlarge everything** in the zoom menu lets the browser scale the whole page.
 
 - `open-artifacts comments <root> --json` → the open threads, each with its `id`, `where` (the quoted words),

@@ -24,6 +24,9 @@ export interface BoardGestures {
   };
 }
 
+/** Where in a pinch one of Safari's gesture events is. */
+export const gesturePhase = (type: string): 'start' | 'change' | 'end' => (type === 'gesturestart' ? 'start' : type === 'gesturechange' ? 'change' : 'end');
+
 /** A finger may wander this far and still tap. */
 const TAP_SLOP = 8;
 
@@ -73,7 +76,7 @@ export function watchBoardGestures(root: HTMLIFrameElement | HTMLElement, gestur
   let pinchAt = -Infinity;
   let fingers = 0;
   const pinch = (event: Event): void => {
-    const phase = event.type === 'gesturestart' ? 'start' : event.type === 'gesturechange' ? 'change' : 'end';
+    const phase = gesturePhase(event.type);
     if (phase === 'start' ? !here(event) : pinchAt === -Infinity) return;
     event.preventDefault();
     pinchAt = phase === 'end' ? -Infinity : event.timeStamp;

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { watchCanvasPinches } from '@openartifactsai/editor-kit';
+import { overComments, watchCanvasPinches } from '@openartifactsai/editor-kit';
 import { IS_APPLE_SYSTEM_FONT } from '../editor/text-looks.ts';
 import { isNearFullZoom, clampZoom, type ZoomStore } from './zoom.ts';
 /** A zoom asked for by a run of wheel turns or a gesture, and whether the run has gone away from full zoom. */
@@ -116,11 +116,11 @@ export function useGridZoomGestures({ gridRef, overGridRef, gridZoom, isLeftToPa
         });
     let pointerEvents: readonly ('pointerdown' | 'pointerup' | 'touchend' | 'touchcancel')[] = ['pointerdown', 'pointerup', 'touchend', 'touchcancel'];
     for (let eventName of pointerEvents) defaultView.addEventListener(eventName, onTouchPointer, true);
-    // The top and bottom bars sit outside both grid layers. Marks live in a portal on the body.
+    // The top and bottom bars sit outside both grid layers. Marks and comments live in a portal on the body.
     const sheet = scroller.closest<HTMLElement>('.sheets-root');
     const stopPinches = sheet && watchCanvasPinches(sheet.ownerDocument.body, sheet, {
-      enabled: target => !isLeftToPage && !touchPointers.size && target instanceof Element &&
-        !!target.closest('.sheet-formula-row, .sheet-bar, .sheet-annotate-toolbar, [data-sheet-marks]'),
+      enabled: target => !isLeftToPage && !touchPointers.size && (overComments(target) ||
+        (target instanceof Element && !!target.closest('.sheet-formula-row, .sheet-bar, [data-sheet-marks]'))),
       wheel: onWheel,
       gesture: onGesture,
     });

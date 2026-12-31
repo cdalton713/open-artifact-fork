@@ -29,7 +29,7 @@ import type { CommentsController } from '../collab/comments.ts';
 import { deepActive, enterToolbar, leaveToolbar, rememberCameFrom } from './toolbar-focus.ts';
 import { f6EntersToolbar, routeToolbarKey } from './toolbar-keys.ts';
 import { isApplePlatform, MOD, SHIFT } from '../keys.ts';
-import { blockTrackpadZoom, passToolbarPinches } from '../wheel-zoom.ts';
+import { blockTrackpadZoom } from '../wheel-zoom.ts';
 import { TOOL_KEYS, type AnnotateController } from './controller.ts';
 import { historyReport } from './model.ts';
 import type { AnnotateShape, AnnotateToolName } from './surface.ts';
@@ -128,8 +128,8 @@ function ToolbarBody<A>({ comments, annotate, fixedPicture }: AnnotateToolbarPro
   const { container, bar, row, layout } = useToolbarLayout(`${drawing}:${history}`);
   const navigate = useToolbarNavigation(bar);
   useEffect(() => {
-    if (!bar.current) return;
-    return fixedPicture ? blockTrackpadZoom(bar.current) : passToolbarPinches(bar.current);
+    // Over anything else the comments layer hands a pinch to the canvas (collab/pinch.ts).
+    return fixedPicture && bar.current ? blockTrackpadZoom(bar.current) : undefined;
   }, [bar, fixedPicture]);
   useF6(bar, comments);
   const [focusInside, setFocusInside] = useState(false);

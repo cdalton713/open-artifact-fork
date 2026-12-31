@@ -882,6 +882,8 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - All comments with nothing in it says how to comment only while comment mode is on.
 - A sheet: a comment on the last whole row shows whole above the window's lower edge and keeps its left and top edges as it is resized; the posted comment's taller card slides up to show whole too. Another sheet has the width but not the **Send to** choice.
 - A whiteboard zoomed in until its pins are out of view has tabs for them at the edges; in a browser with a phone's user agent it has none.
+- A trackpad pinch (Chrome's own gesture, with site isolation off so that it reaches the artifact's frame) over an open comment and over All comments, in design, whiteboard, slides, sheets, docs and motion: the browser's page stays at 1. Over the comment the canvas, slide, cells or text zoom by the same 1.2 (a film does not); over the list they do in design, whiteboard and sheets, where it lies on them, and nothing changes in slides, docs and motion. Safari's gesture events are taken in the same places. An ordinary scroll still scrolls the list (whiteboard). With **Zoom shortcuts enlarge everything** on (whiteboard, sheets, docs) the browser's page takes the pinch.
+- A comment on an artboard shown alone in design: in **Fit** a pinch over it zooms that artboard, in **Fill** it does nothing.
 - With `OA_E2E_SHOTS=<folder>` it saves a picture of each step there.
 
 **The Shell's bar in a snapshot view** (`shell-snapshot.test.mjs`, Chrome only)

@@ -24,13 +24,13 @@ import { session, toolbarMode } from '../services/session.ts';
 import { fittedBoard, focusedFit, inspectBoard, storedFit, storeFit } from '../lib/focused-fit.ts';
 import { PreviewComments } from './comments/CommentPins.tsx';
 import { BoardFrame, BoardViewport } from './BoardFrame.tsx';
-import { watchBoardGestures } from '../services/board-gestures.ts';
+import { gesturePhase, watchBoardGestures } from '../services/board-gestures.ts';
 import { viewportInput } from '../services/viewport-input.ts';
 import { stepZoom, zoomAt, ZOOM_PRESETS } from '../services/viewport.ts';
 import { ErrorNotice, useBoardProblems, useCanAskAgent } from './BoardErrors.tsx';
 import { noticeClosed } from '../lib/board-errors.ts';
 import { useExportAllowed, ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuLabel, ChromeMenuSeparator, MOD, Tip, TipGroup, useShellDraw, useWheelZooms } from '@openartifactsai/editor-kit/react';
-import { isTextField, setWheelZooms } from '@openartifactsai/editor-kit';
+import { isTextField, overComments, setWheelZooms, watchCanvasPinches } from '@openartifactsai/editor-kit';
 import { watchSwipes } from '../services/swipe.ts';
 import { useComments } from '../services/comments.ts';
 
@@ -102,9 +102,17 @@ export function FocusedView({ path }: { path: string }) {
     setInspection(null);
     if (!preview || !box.current) return;
     useView.setState({ focusedZoom: preview.step });
-    const stop = watchBoardGestures(box.current, preview.input);
+    const { input } = preview;
+    const stop = watchBoardGestures(box.current, input);
+    // Open comments lie over the artboard inside this view; All comments, over it too, is mounted next to it.
+    const stopPinches = watchCanvasPinches(box.current.closest('main') ?? box.current, box.current, {
+      enabled: overComments,
+      wheel: event => input.wheel(event, event.clientX, event.clientY),
+      gesture: ({ type, scale, clientX, clientY }) => input.gesture(gesturePhase(type), scale, clientX, clientY),
+    });
     return () => {
       stop();
+      stopPinches();
       useView.setState({ focusedZoom: null });
     };
   }, [preview]);

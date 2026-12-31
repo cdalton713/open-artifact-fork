@@ -11,7 +11,9 @@
 //  (e) All comments with nothing in it says how to comment while comment mode is on;
 //  (f) a sheet: a comment on a cell low on the screen shows whole, and stays where it is as it is resized; what
 //      "Send to" starts as is each sheet's own;
-//  (g) on a phone there are no tabs at the edges for the pins out of view.
+//  (g) on a phone there are no tabs at the edges for the pins out of view;
+//  (h) a trackpad pinch over an open comment or All comments never zooms the browser's page: the canvas, slide, sheet or
+//      doc under the pointer zooms, a list that stands beside it leaves it alone, and a scroll still scrolls the comments.
 //
 // OA_E2E_SHOTS=<folder> keeps pictures of each step.
 import assert from 'node:assert/strict';
@@ -134,10 +136,10 @@ describe('comment cards', { skip: skip() }, () => {
     await press(`${CARD} button[aria-label=Close]`);
     assert.ok(await gone(CARD), 'the card stayed open');
   };
-  const showAll = async () => {
+  const showAll = async (list = PANEL) => {
     await page.evaluate(`document.querySelector('button[aria-label="More comment options"]').click()`);
     assert.ok(await page.waitFor(`(el => el ? (el.click(), true) : false)([...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments')))`, 5000), 'no Show all comments');
-    return settled(PANEL);
+    return settled(list);
   };
 
   before(async () => {
@@ -507,6 +509,140 @@ describe('comment cards', { skip: skip() }, () => {
     await zoomIn();
     assert.deepEqual(await tabs(), [pins, 0]);
     await shot(page, 'phone-2-phone.png');
+    assert.deepEqual(page.problems, []);
+  });
+
+  // Trackpad pinches over the comments (2026-12-31): the whole page zoomed, controls and all, and the canvas did not. The
+  // comments keep every wheel inside their shadow root (Docs draws its own), so no editor saw the pinch and no one took it.
+  const PINCHED = {
+    design: { sample: 'design/sections', at: [0.4, 0.45], list: 'zooms' },
+    whiteboard: { sample: 'whiteboard/elements', at: [0.4, 0.45], list: 'zooms', leave: ['open-artifacts-whiteboard-page-zoom', '1'] },
+    slides: { sample: 'slides/ferry', at: [0.4, 0.4], list: 'stays' },
+    sheets: { sample: 'sheets/sales', at: [0.4, 0.45], list: 'zooms', leave: ['sheets-zoom-left-to-page', 'true'] },
+    docs: { sample: 'docs/review', list: 'stays', leave: ['open-artifacts.docs.zoom-keys-left', '1'] },
+    motion: { sample: 'motion/bakery', at: [0.4, 0.4], card: 'stays', list: 'stays' },
+  };
+  const COMMENTS = `${PANEL}, [data-comments-list]`;
+  /** How big the editor says it draws what it shows, on its zoom button (whole percents) or on the doc's text. */
+  const zoomed = async () => {
+    const read = () => framed(`(() => {
+      if (window === top) return null;
+      const own = document.querySelector('[data-doc-zoom]')?.style.zoom;
+      if (own) return Number(own);
+      const said = [...document.querySelectorAll('button')].map(b => (b.getAttribute('aria-label') ?? '') + ' ' + b.textContent).find(t => (/zoom/i.test(t) && /\\d%/.test(t)) || /^ ?\\d+%$/.test(t));
+      if (said) return Number(/(\\d+)%/.exec(said)[1]) / 100;
+      // A film's picture does not zoom, but its timeline below does.
+      return parseFloat(document.querySelector('[data-timeline-rows]')?.style.width) / 100 || null;
+    })()`);
+    let at = null;
+    assert.ok(await until(async () => {
+      const was = at;
+      at = await read();
+      return at !== null && at === was;
+    }, 8000, 120), 'the zoom does not settle');
+    return at;
+  };
+  // Site isolation off: Chrome's made gesture goes to the tab's own process alone, never to a frame of another site.
+  const oneProcess = () => fresh({ args: ['--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process'] });
+  /** Presses at a share of the artifact's frame. */
+  const pressAt = async ([across, down]) => {
+    const [x, y, width, height] = await page.evaluate(`(() => { const r = document.querySelector('iframe[name="open-artifacts-shell"]').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
+    await page.click(x + width * across, y + height * down);
+  };
+  /** Pinches out by a fifth over what `selector` finds, with Chrome's own trackpad gesture: one nobody takes zooms the
+   * page. `expected`: how much bigger the browser's page and what the editor shows are after it. */
+  const pinch = async (selector, expected, what, size = zoomed) => {
+    const before = await size();
+    const [x, y] = middle(await settled(selector));
+    await page.cdp('Input.synthesizePinchGesture', { x, y, scaleFactor: 1.2, gestureSourceType: 'mouse' });
+    // The editor draws the gesture's last steps after it has ended, so a zoom at rest for a moment may still be on its way.
+    if (expected.by === 1) await new Promise(done => setTimeout(done, 400));
+    else await until(async () => Math.abs(await size() / before - expected.by) <= 0.03 || null, 4000);
+    near(await page.evaluate('visualViewport.scale'), expected.page, `the browser's page, ${what}`, 0.005);
+    near(await size() / before, expected.by, `the editor's zoom, ${what}`, 0.03);
+  };
+  /** The same as Safari tells it, in gesture events; whether every one was taken. */
+  const safari = selector => framed(`(() => {
+    const el = ${deep(selector)}[0];
+    if (!el) return null;
+    const r = el.getBoundingClientRect(), at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    return [['gesturestart', 1], ['gesturechange', 0.9], ['gestureend', 0.9]].every(([type, scale]) => {
+      const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+      Object.defineProperties(event, { scale: { value: scale }, clientX: { value: at.clientX }, clientY: { value: at.clientY } });
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  })()`);
+  for (const [type, { sample, at, card = 'zooms', list, leave }] of Object.entries(PINCHED)) {
+    it(`${type}: a trackpad pinch over a comment or All comments leaves the browser's page alone`, { ...T, skip: skipFor(type) }, async () => {
+      await oneProcess();
+      const when = '2026-12-01T10:00:00.000Z';
+      const id = await adopt(type, folder => {
+        fs.cpSync(path.join(repoRoot, 'test-artifacts', sample), folder, { recursive: true });
+        // Enough comments for All comments to scroll.
+        if (type === 'whiteboard') fs.writeFileSync(path.join(folder, 'comments.json'), JSON.stringify({ version: 1, next: 31, threads: Array.from({ length: 30 }, (_, n) => ({
+          id: `c_${n}`, n: n + 1, anchor: `#wb-gone${n} > wx50005000:nth-of-type(1)`, label: 'note', status: 'open', createdAt: when, updatedAt: when,
+          messages: [{ id: `m_${n}`, author: { kind: 'user', name: 'Ana' }, text: `Note ${n}`, at: when }],
+        })) }));
+      });
+      await open(id, type === 'docs' ? '.doc-text p' : 'button');
+      await zoomed();
+      if (at) {
+        await commentMode();
+        await pressAt(at);
+      } else {
+        const line = await settled('.doc-text p');
+        await page.clickTimes(line.left + 40, line.top + line.height / 2, 2);
+        await page.press('m', { alt: true, ...(process.platform === 'darwin' ? { meta: true } : { ctrl: true }) });
+      }
+      assert.ok(await shows(CARD), 'no comment box');
+      await pinch(CARD, { page: 1, by: card === 'zooms' ? 1.2 : 1 }, 'over the comment');
+      await shot(page, `pinch-${type}-card.png`);
+      assert.equal(await safari(CARD), true, "Safari's pinch over the comment went to the page");
+
+      await page.close();
+      await open(id, type === 'docs' ? '.doc-text p' : 'button');
+      await showAll(COMMENTS);
+      await pinch(COMMENTS, { page: 1, by: list === 'zooms' ? 1.2 : 1 }, 'over All comments');
+      await shot(page, `pinch-${type}-list.png`);
+      assert.equal(await safari(COMMENTS), true, "Safari's pinch over All comments went to the page");
+      if (type === 'whiteboard') {
+        const before = await zoomed();
+        const [x, y] = middle(await settled(PANEL));
+        await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: 240 });
+        assert.ok(await until(() => framed(`(panel => panel ? [panel, ...panel.querySelectorAll('*')].some(el => el.scrollTop > 100) || null : null)(${deep(PANEL)}[0])`), 3000), 'an ordinary scroll no longer scrolls All comments');
+        near(await zoomed(), before, 'the zoom after an ordinary scroll', 0.001);
+      }
+      assert.deepEqual(page.problems, []);
+
+      // "Zoom shortcuts enlarge everything": the person gave pinches to the browser, over the comments too.
+      if (!leave) return;
+      await framed(`window === top ? null : (localStorage.setItem(...${JSON.stringify(leave)}), true)`);
+      await page.close();
+      await open(id, type === 'docs' ? '.doc-text p' : 'button');
+      await showAll(COMMENTS);
+      await pinch(COMMENTS, { page: 1.2, by: 1 }, 'with pinches left to the browser');
+    });
+  }
+
+  it('design: a pinch over a comment on an artboard shown alone zooms that artboard, and nothing once it fills the window', { ...T, skip: skipFor('design') }, async () => {
+    await oneProcess();
+    const id = await adopt('design', folder => fs.cpSync(path.join(repoRoot, 'test-artifacts/design/sections'), folder, { recursive: true }));
+    await open(id, '[aria-label="Play an artboard"]');
+    await press('[aria-label="Play an artboard"]');
+    await press('[role^=menuitem], [role=option]', 'Opal Lake');
+    assert.ok(await shows('[data-comment-view] iframe'), 'the artboard does not show alone');
+    const width = async () => (await settled('[data-comment-view] iframe')).width;
+    const choose = async name => framed(`(el => el ? (el.click(), true) : null)(${deep('button, [role=radio]')}.find(el => (el.getAttribute('aria-label') ?? el.textContent).trim() === ${JSON.stringify(name)}))`);
+    assert.ok(await choose('Fit'), 'no Fit');
+    await commentMode();
+    await pressAt([0.5, 0.5]);
+    assert.ok(await shows(CARD), 'no comment box');
+    await pinch(CARD, { page: 1, by: 1.2 }, 'over a comment on one artboard', width);
+    await shot(page, 'pinch-design-alone.png');
+    assert.ok(await choose('Fill'), 'no Fill');
+    await pinch(CARD, { page: 1, by: 1 }, 'over a comment on a filled artboard', width);
+    await shot(page, 'pinch-design-filled.png');
     assert.deepEqual(page.problems, []);
   });
 });

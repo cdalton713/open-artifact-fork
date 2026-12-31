@@ -61,7 +61,7 @@ import { useEdgeLinesShown } from './components/useEdgeLinesShown.ts';
 import { Stage } from './components/Stage.tsx';
 import { StageChrome } from './components/StageChrome.tsx';
 import { Announcer, ExportDeliveryDialog, TipGroup } from '@openartifactsai/editor-kit/react';
-import { announce, closeMenusForFiles, guardFileDrops } from '@openartifactsai/editor-kit';
+import { announce, blockCommentPinches, closeMenusForFiles, guardFileDrops } from '@openartifactsai/editor-kit';
 import { COMMENTS_ROOM, CommentList } from './components/comments/CommentList.tsx';
 import { PropertiesPanel } from './components/properties/PropertiesPanel.tsx';
 import { Presenter } from './components/present/Presenter.tsx';
@@ -244,7 +244,7 @@ export function App(): ReactNode {
   return (
     <CrashBoundary fallback={<CrashCard />}>
       <TipGroup>
-        <div data-slide-workspace="" data-compact={compact || undefined} className="relative flex h-full bg-stage text-fg">
+        <div ref={blockCommentPinches} data-slide-workspace="" data-compact={compact || undefined} className="relative flex h-full bg-stage text-fg">
           {railShown && !bottomRail && !alone ? <Rail /> : null}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <Banners />
