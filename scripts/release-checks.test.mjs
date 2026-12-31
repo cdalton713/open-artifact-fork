@@ -119,3 +119,12 @@ test('nothing installed from npm runs where something can be published', () => {
   // What `build` handed over is checked before anything of it is unpacked or used.
   assert.ok(publish.indexOf('sha256sum --check --strict') > 0 && publish.indexOf('sha256sum --check --strict') < publish.indexOf('tar -xf'));
 });
+
+test('Desktop 0.43.3 waits for npm publication after the candidate upload', async () => {
+  const { peer, check, job } = fixture('desktop', '0.43.3');
+  peer.head_branch = 'v0.43.3';
+  assert.match((await check())[0], /waiting for npm publication/);
+  peer.status = job.status = 'completed';
+  peer.conclusion = job.conclusion = 'success';
+  assert.deepEqual(await check(), []);
+});

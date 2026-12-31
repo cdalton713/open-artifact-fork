@@ -27,6 +27,10 @@ export async function pendingChecks({ sha, version, publisher }, api) {
     if (run?.status === 'completed' && run.conclusion !== 'success') {
       throw new Error(`${file} on ${ref}: ${run.conclusion} (${run.html_url}). Retry failed checks before publishing.`);
     }
+    if (publisher === 'desktop' && version === '0.43.3' && file === candidates.npm.file && run?.status !== 'completed') {
+      pending.push(`${file} on ${ref} (waiting for npm publication)`);
+      continue;
+    }
     if (!step && run?.status === 'completed') continue;
     // The peer is waiting too: at this barrier, or for a person to approve its environment. Its candidate is ready before either.
     if (step && ['in_progress', 'waiting', 'completed'].includes(run?.status)) {

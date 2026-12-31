@@ -8,6 +8,22 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.43.3] - 2026-12-31
+
+Shared snapshot links can expire automatically. This patch also fixes trackpad zoom, PostgreSQL queries, Excel exports and unnecessary Orca wake-ups.
+
+### Added
+
+- On services that support expiration, choose how long a snapshot link lasts in Share or with `open-artifacts share --expires 7d`. Updating the snapshot keeps the original deadline.
+
+### Fixed
+
+- Pinching over menus, side panels or a film in the editor no longer zooms the whole page.
+- Data and Sheets recognize PostgreSQL operators such as `#>>`, so parameters and syntax highlighting keep working after them.
+- Sheets preserves line breaks, tabs and control characters in default values and names when exporting to Excel.
+- Orca skips waking an agent that already collected its pending messages.
+- Sharing a folder continues when a link in it has expired.
+
 ## [0.43.2] - 2026-12-31
 
 Docs adds custom colors and quicker formatting, Whiteboard turns on single-key shortcuts by default, and pinching over comments keeps the controls at their usual size.
@@ -2271,6 +2287,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.43.3]: https://github.com/openartifactsai/open-artifacts/compare/v0.43.2...v0.43.3
 [0.43.2]: https://github.com/openartifactsai/open-artifacts/compare/v0.43.1...v0.43.2
 [0.43.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.42.0...v0.43.1
 [0.42.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.41.0...v0.42.0

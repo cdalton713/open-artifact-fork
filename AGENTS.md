@@ -130,6 +130,8 @@ The npm workflow builds in a job without any right to publish, and publishes in 
 so: a step that needs an npm package belongs in `build`
 ([What can publish](docs/references/build-test-release.md#what-can-publish)).
 
+For 0.43.3 only, Desktop also waits for the npm push workflow to succeed before publishing.
+
 Desktop release pins one trusted commit. Development tests, the macOS launcher test and the two native packages
 run in separate checkouts in parallel. Publication requires all of them. Retry failed jobs in the same run to reuse
 verified candidates, especially if the publisher has already uploaded assets.

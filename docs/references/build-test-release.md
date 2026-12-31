@@ -490,6 +490,8 @@ native test jobs and both package jobs. Desktop requires the npm tag's uploaded 
 of that run's `build` job. Both steps precede the wait so neither side waits for the other to publish.
 Each publisher uses only its own files. An npm prerelease uses only its npm tag and both CI checks.
 
+For 0.43.3 only, Desktop also waits for the npm push workflow to succeed before publishing.
+
 The wait polls every 20 seconds for up to one hour. A failed or cancelled prerequisite blocks publication.
 Rerun failed CI jobs on their original push runs, then retry the failed tag runs together with
 `gh run rerun <run-id> --failed`. This preserves successful native candidates. If code changes are needed,
