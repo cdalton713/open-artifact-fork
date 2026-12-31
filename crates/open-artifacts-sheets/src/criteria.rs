@@ -17,6 +17,8 @@
 //!   only, compared character by character in lowercase, wildcards taken as they are.
 //!
 //! `<>` matches exactly the cells equality doesn't, blanks and errors among them.
+//!
+//! What follows the operator may be 255 characters long (`LONGEST_PATTERN`); longer, the condition is #VALUE!.
 
 use std::cmp::Ordering;
 
@@ -66,9 +68,23 @@ enum Piece {
     AnyRun,
 }
 
+/// The longest pattern read, in characters as it is written: a longer one is #VALUE!, whether a condition's (without
+/// its operator, comparisons too), a lookup's or SEARCH's.
+const LONGEST_PATTERN: usize = 255;
+
+/// #VALUE! for a pattern too long to be read.
+pub fn check_pattern(pattern: &str) -> Result<(), CellError> {
+    if pattern.chars().nth(LONGEST_PATTERN).is_some() {
+        return Err(CellError::Value);
+    }
+    Ok(())
+}
+
 impl Criterion {
-    pub fn new(condition: &Value, locale: &Locale) -> Criterion {
-        let plain_value = |operand| Criterion { operator: Operator::Equal, plain: true, operand, text: None, pattern: Vec::new() };
+    /// Reads a condition; a text too long to be a pattern is #VALUE!.
+    pub fn new(condition: &Value, locale: &Locale) -> Result<Criterion, CellError> {
+        let plain_value =
+            |operand| Ok(Criterion { operator: Operator::Equal, plain: true, operand, text: None, pattern: Vec::new() });
         let written = match condition {
             Value::Blank => return plain_value(Operand::Number(0.0)),
             Value::Number(n) => return plain_value(Operand::Number(*n)),
@@ -90,13 +106,13 @@ impl Criterion {
         } else {
             Operand::Text
         };
-        Criterion {
+        Ok(Criterion {
             operator: operator.unwrap_or(Operator::Equal),
             plain: operator.is_none(),
             operand,
             text: Some(rest.to_owned()),
-            pattern: pattern(rest),
-        }
+            pattern: pattern(rest)?,
+        })
     }
 
     pub fn matches(&self, value: &Value) -> bool {
@@ -147,8 +163,9 @@ impl Criterion {
 pub struct Wildcard(Vec<Piece>);
 
 impl Wildcard {
-    pub fn new(pattern_text: &str) -> Wildcard {
-        Wildcard(pattern(pattern_text))
+    /// Reads a pattern; one too long is #VALUE!.
+    pub fn new(pattern_text: &str) -> Result<Wildcard, CellError> {
+        Ok(Wildcard(pattern(pattern_text)?))
     }
 
     pub fn matches(&self, text: &str) -> bool {
@@ -172,7 +189,9 @@ fn split_operator(text: &str) -> (Option<Operator>, &str) {
     (None, text)
 }
 
-fn pattern(text: &str) -> Vec<Piece> {
+/// Reads a pattern; one too long is #VALUE!.
+fn pattern(text: &str) -> Result<Vec<Piece>, CellError> {
+    check_pattern(text)?;
     let mut out = Vec::new();
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -186,7 +205,7 @@ fn pattern(text: &str) -> Vec<Piece> {
             c => out.extend(c.to_lowercase().map(Piece::Char)),
         }
     }
-    out
+    Ok(out)
 }
 
 /// Whether a text matches a pattern, in any case.
@@ -227,7 +246,7 @@ mod tests {
     use super::*;
 
     fn count(condition: Value, cells: &[Value]) -> usize {
-        let c = Criterion::new(&condition, crate::locale::en_us());
+        let c = Criterion::new(&condition, crate::locale::en_us()).unwrap();
         cells.iter().filter(|v| c.matches(v)).count()
     }
 
@@ -237,7 +256,7 @@ mod tests {
 
     #[test]
     fn wildcards() {
-        let p = |s| pattern(s);
+        let p = |s| pattern(s).unwrap();
         assert!(matches_pattern(&p("a*"), "ABC"));
         assert!(matches_pattern(&p("a?c"), "abc"));
         assert!(!matches_pattern(&p("a?c"), "ac"));

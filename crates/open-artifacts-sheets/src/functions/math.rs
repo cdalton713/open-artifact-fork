@@ -322,7 +322,7 @@ fn sum_product(args: &[Arg]) -> Answer {
 /// cells match, place by place from the corner; the sum range keeps its own size, so condition cells beyond it
 /// count for nothing. An error in a cell summed is the answer.
 fn sum_if(args: &[Arg], locale: &Locale) -> Answer {
-    let criterion = Criterion::new(&args[1].value()?, locale);
+    let criterion = Criterion::new(&args[1].value()?, locale)?;
     let range = args[0].cells();
     let summed = args.get(2).map_or_else(|| range.clone(), Arg::cells);
     let mut sum = 0.0;
@@ -348,9 +348,10 @@ fn sum_ifs(args: &[Arg], locale: &Locale) -> Answer {
     for pair in args[1..].chunks(2) {
         let range = pair[0].cells();
         if range.rows() != summed.rows() || range.columns() != summed.columns() {
+            told::tell(|| Told::RangesOfDifferentSizes);
             return Err(CellError::Value);
         }
-        conditions.push((range, Criterion::new(&pair[1].value()?, locale)));
+        conditions.push((range, Criterion::new(&pair[1].value()?, locale)?));
     }
     let mut sum = 0.0;
     for (i, v) in summed.values().enumerate() {

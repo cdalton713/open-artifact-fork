@@ -119,7 +119,7 @@ pub fn parse(pieces: &[String]) -> Result<Expr, ParseError> {
         }
     }
     let tokens = drop_spaces(tokens)?;
-    let mut parser = Parser { tokens, at: 0, calls: 0, depth: 0 };
+    let mut parser = Parser { tokens, at: 0, calls: 0, levels: 0, depth: 0 };
     if parser.tokens.is_empty() {
         return Err(ParseError("a formula says something"));
     }
@@ -127,15 +127,18 @@ pub fn parse(pieces: &[String]) -> Result<Expr, ParseError> {
     if parser.at != parser.tokens.len() {
         return Err(ParseError("the formula ends there"));
     }
-    if parser.depth > MOST_DEPTH {
-        return Err(ParseError("a formula nests at most 255 deep"));
-    }
     Ok(expr)
 }
 
-/// How deep a formula may nest, counted so: each operator, call and pair of parentheses one deeper than
-/// what it holds (`=1+1+1` is 2 deep, `=((1))` 2, `=ABS(-1)` 2). A formula deeper does not read (#ERROR!).
+/// How deep a formula may nest: for each expression in it, the levels it is in and how deep it is itself, together. One
+/// deeper does not read (#ERROR!).
+/// - What is in parentheses, an argument, what follows a sign and the operand on the right of an operator are each one
+///   level further in (`Parser::levels`): the last 1 of `=1+(1)` is 2 levels in, the first of `=(1)+1+1` 1.
+/// - Each operator and call is one deeper than what it holds, parentheses none (`Parser::depth`): `=1+1+1` is 2 deep,
+///   `=ABS(-1)` 2, `=((1))` 0.
 const MOST_DEPTH: u32 = 255;
+/// What a formula nested deeper is refused with.
+const TOO_DEEP: ParseError = ParseError("a formula nests at most 255 deep");
 
 fn lex(text: &str, tokens: &mut Vec<Token>) -> Result<(), ParseError> {
     let chars: Vec<char> = text.chars().collect();
@@ -302,6 +305,8 @@ struct Parser {
     at: usize,
     /// The calls read so far.
     calls: u32,
+    /// How many levels in what is being read is (`MOST_DEPTH`).
+    levels: u32,
     /// How deep the expression read last nests (`MOST_DEPTH`).
     depth: u32,
 }
@@ -336,14 +341,34 @@ impl Parser {
         None
     }
 
+    /// Reads what is one level further in.
+    fn further_in(&mut self, read: fn(&mut Self) -> Result<Expr, ParseError>) -> Result<Expr, ParseError> {
+        self.levels += 1;
+        if self.levels > MOST_DEPTH {
+            return Err(TOO_DEEP);
+        }
+        let expr = read(self)?;
+        self.levels -= 1;
+        Ok(expr)
+    }
+
+    /// Notes that the operator or call read holds what is so deep.
+    fn holds(&mut self, depth: u32) -> Result<(), ParseError> {
+        self.depth = depth + 1;
+        if self.levels + self.depth > MOST_DEPTH {
+            return Err(TOO_DEEP);
+        }
+        Ok(())
+    }
+
     /// Reads an operand of a binary operator, the depth of what is read so far (`left`) taken into the depth.
     fn right_operand(
         &mut self,
         left: u32,
         read: fn(&mut Self) -> Result<Expr, ParseError>,
     ) -> Result<Expr, ParseError> {
-        let right = read(self)?;
-        self.depth = 1 + left.max(self.depth);
+        let right = self.further_in(read)?;
+        self.holds(left.max(self.depth))?;
         Ok(right)
     }
 
@@ -405,7 +430,7 @@ impl Parser {
     fn percent(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.unary()?;
         while self.eat_operator(&["%"]).is_some() {
-            self.depth += 1;
+            self.holds(self.depth)?;
             expr = Expr::Unary(UnaryOp::Percent, Box::new(expr));
         }
         Ok(expr)
@@ -413,8 +438,8 @@ impl Parser {
 
     fn unary(&mut self) -> Result<Expr, ParseError> {
         if let Some(op) = self.eat_operator(&["+", "-"]) {
-            let operand = self.unary()?;
-            self.depth += 1;
+            let operand = self.further_in(Self::unary)?;
+            self.holds(self.depth)?;
             let op = if op == "-" { UnaryOp::Negate } else { UnaryOp::Plus };
             return Ok(Expr::Unary(op, Box::new(operand)));
         }
@@ -429,11 +454,10 @@ impl Parser {
             Token::Error(e) => Ok(Expr::Error(e)),
             Token::Reference(i) => Ok(Expr::Reference(i)),
             Token::OpenParen => {
-                let inner = self.comparison()?;
+                let inner = self.further_in(Self::comparison)?;
                 if !self.eat(&Token::CloseParen) {
                     return Err(ParseError("a parenthesis closes"));
                 }
-                self.depth += 1;
                 Ok(inner)
             }
             Token::OpenBrace => self.array(),
@@ -464,7 +488,7 @@ impl Parser {
                 if matches!(self.peek(), Some(Token::Comma) | Some(Token::CloseParen)) {
                     arguments.push(Expr::Missing);
                 } else {
-                    arguments.push(self.comparison()?);
+                    arguments.push(self.further_in(Self::comparison)?);
                     deepest = deepest.max(self.depth);
                 }
                 if self.eat(&Token::Comma) {
@@ -476,7 +500,7 @@ impl Parser {
                 return Err(ParseError("an argument ends with , or )"));
             }
         }
-        self.depth = deepest + 1;
+        self.holds(deepest)?;
         Ok(Expr::Call { name: upper, function, arguments, index })
     }
 
@@ -534,6 +558,21 @@ mod tests {
         assert!(p("=1+").is_err());
         assert!(p("=  1 + 2 ").is_ok());
         assert!(p("=1 2").is_err());
+    }
+
+    #[test]
+    fn depth() {
+        // Parentheses count while they are open, an operator while something holds it.
+        let within = |before: &str, count: usize, held: &str, after: &str| {
+            p(&format!("={}{held}{}", before.repeat(count), after.repeat(count)))
+        };
+        assert!(within("(", 254, "1", ")").is_ok());
+        assert_eq!(within("(", 300, "1", ")"), Err(TOO_DEEP));
+        assert!(within("", 254, "1", "+1").is_ok());
+        assert_eq!(within("", 300, "1", "+1"), Err(TOO_DEEP));
+        // The two add up where both are: a long sum within parentheses, not one operator in each pair.
+        assert!(within("(", 200, "1", "+1)").is_ok());
+        assert_eq!(within("(", 200, &format!("1{}", "+1".repeat(60)), ")"), Err(TOO_DEEP));
     }
 
     #[test]

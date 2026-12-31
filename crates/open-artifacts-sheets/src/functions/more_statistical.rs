@@ -625,12 +625,13 @@ fn count_unique_ifs(args: &[Arg], locale: &Locale) -> Answer {
     for pair in args[1..].chunks(2) {
         let tested = range_of(&pair[0])?;
         if tested.rows() != cells.rows() || tested.columns() != cells.columns() {
+            told::tell(|| Told::RangesOfDifferentSizes);
             return Err(CellError::Value);
         }
         let Some(condition) = pair.get(1) else {
             return Err(CellError::NotAvailable);
         };
-        let criterion = Criterion::new(&condition.value()?, locale);
+        let criterion = Criterion::new(&condition.value()?, locale)?;
         for (yes, v) in matched.iter_mut().zip(tested.values()) {
             *yes = *yes && criterion.matches(v);
         }

@@ -9,6 +9,7 @@ use crate::coerce::{self, compare_numbers, compared_number};
 use crate::criteria::Criterion;
 use crate::functions::{number, Answer, Arg, CallContext, Cells};
 use crate::locale::Locale;
+use crate::told::{self, Told};
 use crate::value::{CellError, Value};
 
 /// Calls a statistical function by name; `None` for one it doesn't have.
@@ -143,7 +144,7 @@ fn range_of(arg: &Arg) -> Result<Cells, CellError> {
 
 fn count_if(args: &[Arg], locale: &Locale) -> Answer {
     let cells = range_of(&args[0])?;
-    let criterion = Criterion::new(&args[1].value()?, locale);
+    let criterion = Criterion::new(&args[1].value()?, locale)?;
     number(cells.values().filter(|v| criterion.matches(v)).count() as f64)
 }
 
@@ -156,10 +157,13 @@ fn matching(pairs: &[Arg], size: Option<(usize, usize)>, locale: &Locale) -> Res
         let cells = range_of(&pair[0])?;
         let this = (cells.rows(), cells.columns());
         match size {
-            Some(s) if s != this => return Err(CellError::Value),
+            Some(s) if s != this => {
+                told::tell(|| Told::RangesOfDifferentSizes);
+                return Err(CellError::Value);
+            }
             _ => size = Some(this),
         }
-        let criterion = Criterion::new(&pair[1].value()?, locale);
+        let criterion = Criterion::new(&pair[1].value()?, locale)?;
         let m = matched.get_or_insert_with(|| vec![true; cells.values().len()]);
         for (yes, v) in m.iter_mut().zip(cells.values()) {
             *yes = *yes && criterion.matches(v);
@@ -193,7 +197,7 @@ fn matched_numbers(args: &[Arg], locale: &Locale) -> Result<Vec<f64>, CellError>
 /// the matching cells' places that fall inside it count.
 fn average_if(args: &[Arg], locale: &Locale) -> Answer {
     let cells = range_of(&args[0])?;
-    let criterion = Criterion::new(&args[1].value()?, locale);
+    let criterion = Criterion::new(&args[1].value()?, locale)?;
     let averaged = match args.get(2) {
         None => cells.clone(),
         Some(arg) => range_of(arg)?,

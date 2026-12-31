@@ -15,6 +15,7 @@ use super::{live_column, live_row, sheet, Direction, Made, Refused};
 use crate::calculate::SpillOutcome;
 use crate::coerce::{compare_numbers, compare_texts};
 use crate::ids::{Axis, IdRun, LineId};
+use crate::order_of_texts::sorting;
 use crate::session::place::Place;
 use crate::session::reads::tables::values::SheetValues;
 use crate::value::Value;
@@ -124,7 +125,7 @@ fn sorted(s: &Sheet, values: &SheetValues, top: usize, bottom: usize, keys: &[(u
     let columns: Vec<usize> = keys.iter().map(|&(c, _)| c).collect();
     let options = Options::of(s, &columns, top, bottom);
     let mut order: Vec<usize> = (top..=bottom).collect();
-    order.sort_by(|&a, &b| {
+    let in_order = |&a: &usize, &b: &usize| {
         keys.iter()
             .map(|&(c, d)| match (values.get(a, c), values.get(b, c)) {
                 (Value::Text(p), Value::Text(q)) if !p.is_empty() && !q.is_empty() => {
@@ -135,7 +136,8 @@ fn sorted(s: &Sheet, values: &SheetValues, top: usize, bottom: usize, keys: &[(u
             })
             .find(|o| o.is_ne())
             .unwrap_or(Ordering::Equal)
-    });
+    };
+    sorting(|| order.sort_by(in_order));
     order
 }
 

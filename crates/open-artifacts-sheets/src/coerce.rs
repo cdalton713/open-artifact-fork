@@ -113,6 +113,14 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
     }
 }
 
+/// Whether two values are equal, as `=` finds: those `compare` orders neither way.
+pub fn are_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Text(x), Value::Text(y)) => crate::order_of_texts::are_the_same(x, y),
+        _ => compare(a, b).is_eq(),
+    }
+}
+
 /// Blank as a value of another value's kind.
 fn blank_as(other: &Value) -> Value {
     match other {

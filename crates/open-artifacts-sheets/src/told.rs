@@ -1,9 +1,9 @@
 //! What a function's call tells of why it is #VALUE!, for the cause of a cell's error: text it read as a number
 //! that does not read as one (`=ABS(C1)`), a column to sort by past the range's (`=SORT(B1:B2,3)`), and an order
 //! that is not 1, 0 or -1 (`=SORT(B1:B2,1,2)`), ranges read together that are not of one size
-//! (`=SUMPRODUCT(B1:B2,B1:B3)`). Nothing is kept unless the cause is being looked for (`watching`),
-//! and each thing told is kept with how many calls deep it was told, so that the call looked into is told apart
-//! from those in its arguments.
+//! (`=SUMPRODUCT(B1:B2,B1:B3)`); and of why it is #N/A, a lookup that finds nothing. Nothing is kept unless the cause
+//! is being looked for (`watching`), and each thing told is kept with how many calls deep it was told, so that the
+//! call looked into is told apart from those in its arguments.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -20,6 +20,8 @@ pub(crate) enum Told {
     SortOrderIsNotRead { argument: usize },
     /// Ranges read pair by pair, or place by place, that are not of one size.
     RangesOfDifferentSizes,
+    /// A lookup's value is not found (its ranges being of the shape it takes).
+    LookupFindsNothing,
 }
 
 thread_local! {
