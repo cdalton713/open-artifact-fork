@@ -921,16 +921,19 @@ when its controller is released, another replaces it or the page reloads.
     so is `artifacts.sync.mode` to `live` (`unsupported`). The Share panel has one card then (`ShareTarget.owner`), with
     no settings and no Stop. `replica-shared.test.ts`, `replica-own-comments.test.ts` and `local-copies-shared.test.ts`
     hold it.
-  - *The site's side* (`features.sync`): each artifact in the catalog has a change number from one counter of the site that
-    only grows (`artifacts.seq`, migration 22). The counter is raised and the number written in one transaction, so whoever
-    reads a number has every lower one too. Everything that may change an artifact's manifest or title gives a new number
-    after the content is written. Page edits, Link pushes and MCP publishes report themselves (`touchContent`,
-    `touchWritten`). Comments, uploads, documents, workbooks and what actions write do not: on Node
-    `host/src/node/change-watch.ts` looks at the folders of open artifacts, listed in `<dataDir>/watched-artifacts.txt` so
-    that a start after a crash looks again; on Cloudflare `host-cloudflare/src/room-changes.ts` hears each committed write of
-    the room, with a kept flag and an alarm. A deleted artifact, or one that changes owner, leaves a removal record for 180
-    days. `link.changes` (`core/link/changes.ts`) answers from the catalog alone: the asker's artifacts above the cursor (500 a
-    page) and the events this computer has not had (200 a page). No room, type server or Durable Object starts for it.
+  - *The site's side* (`features.sync`): each artifact in the catalog has a change number from one counter of the site
+    that only grows (`artifacts.seq`, migration 22). The counter is raised and the number written in one transaction, so
+    whoever reads a number has every lower one too. A site rolled back to a version before 0.38.0 writes no numbers:
+    once it is at this version again, each start gives one to every artifact whose edit or trash time is later than its
+    number's (`numberMissedEdits`; the partial index `artifacts_uncounted` has only those, so a start reads no other).
+    Everything that may change an artifact's manifest or title gives a new number after the content is written. Page
+    edits, Link pushes and MCP publishes report themselves (`touchContent`, `touchWritten`). Comments, uploads,
+    documents, workbooks and what actions write do not: on Node `host/src/node/change-watch.ts` looks at the folders of
+    open artifacts, listed in `<dataDir>/watched-artifacts.txt` so that a start after a crash looks again; on Cloudflare
+    `host-cloudflare/src/room-changes.ts` hears each committed write of the room, with a kept flag and an alarm. A
+    deleted artifact, or one that changes owner, leaves a removal record for 180 days. `link.changes`
+    (`core/link/changes.ts`) answers from the catalog alone: the asker's artifacts above the cursor (500 a page) and the
+    events this computer has not had (200 a page). No room, type server or Durable Object starts for it.
   - *Events per computer*: a computer is its agent token row. `wake`, `data-refresh` and `agent-session` are done for all of a
     person's computers by the first that acknowledges them; `files` and `artifact` are news for each (`outbox_seen`). `skip`
     passes over events of artifacts a computer does not have. The live streams follow the same rules. News nobody fetched is

@@ -563,6 +563,56 @@ test('migration 24 keeps the artifacts there, none of them looked at; what a lat
   }
 });
 
+// #237: a site went back to 0.28.6, which knows no change numbers, and forward again. What was edited
+// meanwhile kept its number, so the library showed the old picture and computers with copies were told of nothing.
+test('what an older version of the site edited or trashed has a new change number once the site starts again', async () => {
+  const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-older-version-'));
+  const db = openSqlite(join(dir2, 'catalog.db'));
+  let at = new Date('2026-01-01T00:00:00.000Z');
+  const start = (): Promise<Catalog> => Catalog.open(db, { signingKeys: KEYS, now: () => at });
+  const later = (): string => (at = new Date(at.getTime() + 60_000)).toISOString();
+  try {
+    let site = await start();
+    const user = (await site.createUser({ name: 'Ada' })).id;
+    const [brief, notes, levels, gone] = await Promise.all(['Brief', 'Notes', 'Levels', 'Gone'].map(async (title) => (await site.createArtifact({ type: 'page', title, ownerUser: user })).id)) as [string, string, string, string];
+    for (const id of [brief, notes]) await site.savePageThumbnails([{ id, change: (await site.getArtifact(id))!.change!, version: 'old' }]);
+    const { last } = await site.changeCounter();
+    const untouched = await site.getArtifact(notes);
+
+    // As 0.28.6 writes them.
+    const edits = new Map<string, string>();
+    for (const id of [levels, brief]) {
+      edits.set(id, later());
+      await db.run('UPDATE artifacts SET updated_at = ? WHERE id = ?', [edits.get(id)!, id]);
+    }
+    await db.run('UPDATE artifacts SET trashed_at = ? WHERE id = ?', [later(), gone]);
+    const made = newArtifactId(at);
+    await db.run('INSERT INTO artifacts (id, type, title, owner_user, workspace_id, general_access, settings_json, grants_version, created_at, updated_at, title_version) SELECT ?, type, ?, owner_user, workspace_id, general_access, settings_json, 1, ?, ?, 0 FROM artifacts WHERE id = ?', [made, 'Made there', later(), at.toISOString(), notes]);
+
+    later();
+    site = await start();
+    const told = await site.listChanges(user, last, 10);
+    assert.deepEqual(told.map(({ id, removed }) => [id, removed]), [[levels, false], [brief, false], [gone, true], [made, false]], 'a computer that saw everything before is told of these, in the order they happened');
+    assert.equal(new Set(told.map(({ change }) => change)).size, 4, 'each its own number');
+    assert.equal((await site.changeCounter()).last, Math.max(...told.map(({ change }) => change)), 'the counter stands at the last one given');
+    const row = (await site.getArtifact(brief))!;
+    assert.ok(row.change! > row.thumbnailChange!, "the page's picture is looked at again");
+    assert.equal(row.updatedAt, edits.get(brief), 'edited when it was edited');
+    assert.deepEqual(await site.getArtifact(notes), untouched);
+
+    // Once: the next start has nothing to do, and a number given later is larger than all of them.
+    const { last: given } = await site.changeCounter();
+    site = await start();
+    assert.equal((await site.changeCounter()).last, given);
+    assert.deepEqual(await site.listChanges(user, given, 10), []);
+    await site.touchArtifact(notes);
+    assert.deepEqual((await site.listChanges(user, given, 10)).map(({ id }) => id), [notes]);
+  } finally {
+    db.close();
+    await rm(dir2, { recursive: true, force: true });
+  }
+});
+
 test('migration 11 starts outbox ids after the largest one there', async () => {
   const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-outbox-seq-'));
   const old = openSqlite(join(dir2, 'catalog.db'));
