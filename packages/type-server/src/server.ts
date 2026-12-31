@@ -641,6 +641,18 @@ function noServiceWorker(req: IncomingMessage): void {
   if (req.headers['service-worker'] !== undefined) throw new HttpError(403, 'not_granted', 'A template somebody else wrote does not register a service worker.');
 }
 
+/** A page whose event stream closed (`OpenArtifacts.away`). */
+interface AwayPage {
+  at: number;
+  /** Whose page it is: only they speak for it, and only they have it back. */
+  viewer: string;
+  /** What it said of itself, if anything. */
+  peer?: Peer;
+}
+
+/** How long a page that left is remembered, ms: longer than its last word can take, or a dropped stream to come back. */
+const AWAY_KEPT_MS = 10 * 60_000;
+
 /** One open artifact. */
 class OpenArtifacts {
   motionPreviews?: MotionPreviews;
@@ -650,6 +662,11 @@ class OpenArtifacts {
   /** When each page last connected or told its presence: the owner's latest is the one a walkthrough goes to. */
   readonly usedAt = new Map<string, number>();
   readonly peers = new Map<string, Peer>();
+  /**
+   * Pages whose event stream closed, as they last were. A page can still be heard then: its last word is sent as it
+   * closes, and one whose stream only dropped goes on. It is not among the peers until it connects again.
+   */
+  readonly away = new Map<string, AwayPage>();
   /**
    * Origins of Open Artifacts Shells that framed the page (named by the
    * daemon in `/__open-artifacts/open`). The Shell brokers the page's capability calls
@@ -1223,6 +1240,24 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       log,
     });
 
+  /** A page's stream closed: it is no longer among the peers, and what it still says does not put it back. */
+  const leave = (artifact: OpenArtifacts, id: string, viewer: Pick<Viewer, 'id'>): void => {
+    const now = Date.now();
+    for (const [other, { at }] of artifact.away) if (now - at > AWAY_KEPT_MS) artifact.away.delete(other);
+    const peer = artifact.peers.get(id);
+    artifact.away.set(id, { at: now, viewer: viewer.id, ...(peer ? { peer } : {}) });
+    if (artifact.peers.delete(id)) emit(artifact, 'peers', peerList(artifact));
+  };
+
+  /** A page's stream opened: one that was away is among the peers again, as it last said it was. */
+  const comeBack = (artifact: OpenArtifacts, id: string, viewer: Pick<Viewer, 'id' | 'name'>): void => {
+    const was = artifact.away.get(id);
+    artifact.away.delete(id);
+    if (!was?.peer || was.viewer !== viewer.id) return;
+    artifact.peers.set(id, { ...was.peer, name: viewer.name });
+    emit(artifact, 'peers', peerList(artifact));
+  };
+
   /**
    * Connects a page's event stream: replaces an earlier stream of the same
    * page, starts watching the folder, and sends the agent status and the
@@ -1247,13 +1282,14 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
       closed = true;
       clearTimeout(expiry);
       closeSheet?.();
+      // Not when the page already has a newer stream: it is still here.
       if (artifact.clients.get(id) === client) {
         artifact.clients.delete(id);
         artifact.usedAt.delete(id);
+        leave(artifact, id, client.viewer);
       }
       artifact.doc?.release(id);
       peerViewers.delete(`${artifact.id}\0${id}`);
-      if (artifact.peers.delete(id)) emit(artifact, 'peers', peerList(artifact));
       if (artifact.clients.size === 0) {
         stopWatching(artifact);
         considerIdle(artifact);
@@ -1265,6 +1301,7 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
     // Where the documents stand as the stream starts: a page that heard less (its stream was down, or it read
     // before this stream opened) may have missed changes, and reads them again.
     if (artifact.db?.documents) client.send('db', { changes: {}, resync: true, ...artifact.db.order() });
+    comeBack(artifact, id, client.viewer);
     stopIdle(artifact);
     artifact.usedAt.set(id, Date.now());
     // A hosted snapshot page hears nothing once its token has ended.
@@ -2448,13 +2485,14 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         const body = await readJson<PresenceRequest>(req, 256 * 1024);
         if (typeof body.client !== 'string' || !body.patch || typeof body.patch !== 'object') throw new HttpError(400, 'invalid', 'client and patch are required.');
         // A page speaks for its own connection only, under its viewer's name.
-        const holder = artifact.clients.get(body.client)?.viewer.id ?? peerViewers.get(`${artifact.id}\0${body.client}`);
+        const away = artifact.away.get(body.client);
+        const holder = artifact.clients.get(body.client)?.viewer.id ?? away?.viewer ?? peerViewers.get(`${artifact.id}\0${body.client}`);
         if (holder && holder !== who.id) throw new HttpError(403, 'not_granted', 'That client is someone else.');
         // Anonymous visitors share viewer.id === 'anonymous'; do not let one anonymous connection record or overwrite another's presence.
         if (isAnonymousViewer(who)) return sendJson(res, 200, { ok: true });
-        peerViewers.set(`${artifact.id}\0${body.client}`, who.id);
+        if (!away) peerViewers.set(`${artifact.id}\0${body.client}`, who.id);
         if (artifact.clients.has(body.client)) artifact.usedAt.set(body.client, Date.now());
-        const known = artifact.peers.get(body.client);
+        const known = away ? away.peer : artifact.peers.get(body.client);
         const peer = { ...(known ?? { id: body.client, kind: 'person' as const, state: {} }), name: who.name };
         const state = { ...peer.state };
         for (const [key, value] of Object.entries(body.patch)) {
@@ -2470,8 +2508,13 @@ export function createTypeServer(options: TypeServerOptions): TypeServer {
         // Kept and told before anything is waited for: this page's next message can come while its context is being written,
         // and what was read above must not go back over it. A dashboard's peers see its position only.
         if (artifact.type !== 'data' || !known || 'data' in body.patch || known.name !== who.name) {
-          artifact.peers.set(body.client, { ...peer, state: artifact.type === 'data' ? dataPeerState(who.id, canEdit(who.role), peer.state, body.patch) : state });
-          emit(artifact, 'peers', peerList(artifact));
+          const said: Peer = { ...peer, state: artifact.type === 'data' ? dataPeerState(who.id, canEdit(who.role), peer.state, body.patch) : state };
+          // A page whose stream has closed is not here: what it says waits for it to connect again.
+          if (away) away.peer = said;
+          else {
+            artifact.peers.set(body.client, said);
+            emit(artifact, 'peers', peerList(artifact));
+          }
         }
         // The agent's `context` is what the owner has on screen, not a guest.
         if (tellsContext && who.role === 'owner') {

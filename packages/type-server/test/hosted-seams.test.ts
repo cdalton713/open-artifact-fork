@@ -318,6 +318,47 @@ describe('connect: a WebSocket the host accepted', () => {
     assert.ok(await until(() => host.server.viewers('art_a').length === 0));
   });
 
+  // 2026-12-30: a page says one last thing as it closes. When that was handled after its stream had closed, the page
+  // stayed among the peers for good, and a board opened again there counted somebody else on it.
+  it('leaves out a page that has gone, whatever it still says, and has it back as it was when it connects again', async () => {
+    const peers = async (): Promise<{ id: string; name: string; state: unknown }[]> =>
+      (JSON.parse((await host.at('art_a', 'GET', '/whiteboard/v1.owner-art_a/_api/peers')).body) as { peers: { id: string; name: string; state: unknown }[] }).peers;
+    const tell = async (role: string, client: string, patch: Record<string, unknown>): Promise<number> =>
+      (await host.at('art_a', 'POST', `/whiteboard/v1.${role}-art_a/_api/presence`, { client, patch })).status;
+    const other = await host.connect('art_a', 'v1.viewer-art_a', 'stays', { origin: 'https://art-a.content.test' });
+    const page = await host.connect('art_a', 'v1.owner-art_a', 'goes');
+    assert.equal(await tell('owner', 'goes', { page: 'p2', pointer: { x: 1, y: 1 } }), 200);
+    assert.deepEqual((await peers()).map((peer) => peer.id), ['goes']);
+    page.socket.hangUp();
+    assert.ok(await until(async () => (await peers()).length === 0));
+
+    const from = other.socket.sent.length;
+    assert.equal(await tell('owner', 'goes', { pointer: null }), 200);
+    assert.deepEqual(await peers(), [], 'its last word does not bring it back');
+    assert.deepEqual(other.socket.sent.slice(from).filter((message) => message.event === 'peers'), [], 'and nobody hears of it');
+    assert.equal(await tell('viewer', 'goes', { page: 'p1' }), 403, 'nor does anyone else speak for it');
+
+    // The stream only dropped: the page is back with all it said, before and meanwhile.
+    const again = await host.connect('art_a', 'v1.owner-art_a', 'goes');
+    assert.deepEqual(await peers(), [{ id: 'goes', kind: 'person', name: 'Ada', state: { page: 'p2' } }]);
+    await other.socket.next((event, data) => event === 'peers' && (data as unknown[]).length === 1, from);
+
+    // A stream that replaces the page's earlier one: the earlier one closing does not take the page away.
+    const third = await host.connect('art_a', 'v1.owner-art_a', 'goes');
+    assert.equal(again.socket.closedWith, 1000);
+    await sleep(50);
+    assert.deepEqual((await peers()).map((peer) => peer.id), ['goes']);
+
+    // Someone else who opens a stream under its name gets nothing of what it said.
+    third.socket.hangUp();
+    assert.ok(await until(async () => (await peers()).length === 0));
+    const taker = await host.connect('art_a', 'v1.viewer-art_a', 'goes', { origin: 'https://art-a.content.test' });
+    assert.equal(taker.status, 101);
+    assert.deepEqual(await peers(), []);
+    for (const { socket } of [taker, other]) socket.hangUp();
+    assert.ok(await until(() => host.server.viewers('art_a').length === 0));
+  });
+
   it('answers a refusal with its status and leaves the socket alone', async () => {
     const cases: [string, Record<string, string>, number][] = [
       ['/whiteboard/v1.nobody/_api/events', { host: hostOf('art_a') }, 403],
