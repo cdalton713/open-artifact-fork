@@ -7,7 +7,8 @@ import { CARD_COPY_HTML, CARD_THEME_CSS, cardKitJs } from '@openartifactsai/prot
 import { MCP_APP_MIME, SHOW_TOOL } from './mcp-app.ts';
 import { PANE_CSS, PANE_HTML, PANE_JS } from './mcp-pane.ts';
 
-export const PREVIEW_NOTE = 'Call ShowArtifact {url} after creating or updating an artifact to show a read-only preview in chat. Also open view_url in the built-in browser if available. Include view_url in your reply so the person can edit and comment in their browser. When the person presses "Send comments" on the preview, a message asks you to read the comments: read them with ArtifactComments {action: "read", url}, handle them and reply.';
+/** In every request of every session, so only what to do; how is in `quickstart`'s steps (`showStep` in the protocol). */
+export const PREVIEW_NOTE = 'After making or changing an artifact, call ShowArtifact {url} (a read-only preview), open view_url in the built-in browser if any, and give it in your reply.';
 
 /** Cards in existing Copilot conversations can still request the original address. */
 export const LEGACY_COPILOT_URI = 'ui://open-artifacts/copilot.html';

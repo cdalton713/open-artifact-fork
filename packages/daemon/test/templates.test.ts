@@ -227,6 +227,72 @@ describe('the registry', () => {
   });
 });
 
+describe('have_instructions', () => {
+  const make = (type: string, who: Record<string, unknown>, more: Record<string, unknown> = {}): Promise<ToolCallResult> =>
+    tool({ action: 'publish', type_url: `open-artifacts://type/${type}`, title: 'Again', open: 'never', have_instructions: true, ...more }, who as typeof caller);
+  const quick = async (type: string, who: Record<string, unknown>): Promise<string> => String((await tool({ action: 'quickstart', type, intent: type }, who as typeof caller)).next);
+  const sent = (made: ToolCallResult): boolean => {
+    assert.equal(made.error, undefined, JSON.stringify(made.error));
+    assert.notEqual(typeof made.instructions, typeof made.instructions_note, 'the instructions, or how to get them');
+    return typeof made.instructions === 'string';
+  };
+
+  test('the same type again in the same session: the instructions are left out, and nothing of the artifact is', async () => {
+    const who = { harness: 'dsh', session: 'have-1', workspace };
+    assert.doesNotMatch(await quick('slides', who), /have_instructions/);
+    const first = await make('slides', who);
+    assert.ok(sent(first), 'said on the first create, it is not believed');
+    assert.match(await quick('slides', who), /already sent the instructions of slides: if they are still in your context, add have_instructions: true/);
+
+    const second = await make('slides', who);
+    assert.ok(!sent(second));
+    assert.match(String(second.instructions_note), /Artifact \{action: "read", type_url: "open-artifacts:\/\/type\/slides"\}/);
+    assert.equal(String(second.instructions_note).includes('\n'), false);
+    assert.ok(existsSync(join(String(second.type_folder), 'SKILL.md')));
+    // Everything the first result had besides the instructions is there, and says this artifact.
+    for (const key of Object.keys(first).filter((k) => k !== 'instructions')) assert.ok(key in second, key);
+    assert.notEqual(second.url, first.url);
+    assert.ok(existsSync(String(second.root)));
+    // Not said, or not said as true: sent as always.
+    assert.ok(sent(await make('slides', who, { have_instructions: undefined })));
+    assert.ok(sent(await make('slides', who, { have_instructions: 'yes' })));
+  });
+
+  test('another type, another session and a caller without a session get them', async () => {
+    const who = { harness: 'dsh', session: 'have-2', workspace };
+    sent(await make('slides', who));
+    assert.ok(sent(await make('docs', who)));
+    assert.doesNotMatch(await quick('data', who), /have_instructions/);
+    assert.ok(sent(await make('slides', { ...who, session: 'have-3' })));
+    const nobody = { harness: 'dsh', session: null, workspace };
+    assert.ok(sent(await make('slides', nobody)));
+    assert.ok(sent(await make('slides', nobody)));
+    assert.doesNotMatch(await quick('slides', nobody), /have_instructions/);
+  });
+
+  test('a template counts with its base, and apart from other templates and its other versions', async () => {
+    const who = { harness: 'dsh', session: 'have-4', workspace };
+    sent(await make('slides', who));
+    assert.ok(sent(await make('deck-kit', who)), 'the base alone is not the template');
+    assert.match(await quick('deck-kit', who), /instructions of deck-kit/);
+    const again = await make('deck-kit', who);
+    assert.ok(!sent(again));
+    assert.match(String(again.instructions_note), /type\/slides"\} and Artifact \{action: "read", type_url: "open-artifacts:\/\/type\/deck-kit"\} give them/);
+    assert.ok((again.notes as string[]).some((note) => /first content was copied from the template's starter \(2 files\)/.test(note)));
+    assert.ok(!sent(await make('slides', who)), 'its base was sent too');
+    assert.ok(sent(await make('zz-pitch', who)), 'another template on the same base');
+
+    // The text changed on this computer since: it is sent again.
+    const skill = join(userTypes, 'zz-pitch', 'SKILL.md');
+    assert.ok(!sent(await make('zz-pitch', who)));
+    writeFileSync(skill, `${readFileSync(skill, 'utf8')}\nUse small numbers.\n`);
+    await until(async () => String((await tool({ action: 'read', type_url: 'open-artifacts://type/zz-pitch' })).instructions).includes('Use small numbers.'));
+    const changed = await make('zz-pitch', who);
+    assert.ok(sent(changed));
+    assert.match(String(changed.instructions), /Use small numbers\./);
+  });
+});
+
 describe('making an artifact with a template', () => {
   test('a slides template: an artifact of its base, the template recorded, the starter copied by the path rules', async () => {
     const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/deck-kit', title: 'Q3 review', open: 'never' });

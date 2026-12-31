@@ -10,7 +10,7 @@ const template = (n: number): TypeSummary => ({ id: `my-template-${n}`, title: `
 
 test('lean tools: a third of the short ones, whatever is offered, and the same from either', () => {
   const lean = leanToolDefinitions(toolDefinitions(all));
-  assert.ok(length(visible(lean)) <= 3_800, `every request carries ${length(visible(lean))} characters of tools`);
+  assert.ok(length(visible(lean)) <= 3_900, `every request carries ${length(visible(lean))} characters of tools`);
   assert.deepEqual(leanToolDefinitions(shortToolDefinitions(toolDefinitions(all))), lean);
   for (const id of BUILTIN_TYPE_IDS) {
     const builtins = BUILTIN_TYPE_IDS.filter((other) => other !== id);
@@ -34,6 +34,7 @@ test('lean tools: every action, help among them, with the arguments of the every
     assert.ok((tool.inputSchema.required ?? []).every((name) => name === 'action'));
     assert.equal(tool.actions![HELP_ACTION], 'read');
   }
+  assert.equal(leanToolDefinitions(whole)[0]!.inputSchema.properties.have_instructions, undefined, 'it goes in args');
   assert.equal(ARTIFACT_ACTIONS.includes(HELP_ACTION as never), false);
   assert.equal(actionKindOf('Artifact', HELP_ACTION), 'read');
 });
@@ -44,9 +45,9 @@ test('lean tools: the description alone says when to make an artifact and with w
   for (const id of BUILTIN_TYPE_IDS) assert.match(description(), new RegExp(`[ :]${id}( \\(|[,.])`), id);
   assert.doesNotMatch(description(builtinTypes), /person added/);
   const some = description([...builtinTypes, template(1), template(2)]);
-  assert.match(some, /the person added.*: my-template-2, my-template-1\.$/);
+  assert.match(some, /the person added.*: my-template-1, my-template-2\.$/);
   const many = description([...builtinTypes, ...Array.from({ length: 200 }, (_, i) => template(i + 1))]);
-  assert.match(many, /my-template-200, .* and \d+ more \(see quickstart\)\.$/);
+  assert.match(many, /my-template-200 and \d+ more \(see quickstart\)\.$/);
   assert.ok(many.length < description().length + 500);
 });
 

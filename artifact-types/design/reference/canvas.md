@@ -31,6 +31,8 @@ each change and change only what you mean to.
 
 ## Top level
 
+A canvas holds 512 files and 1 GB.
+
 - `v` is 3. `createdOnFiles` marks a canvas made on files; `open-artifacts open` writes
   it for a new folder.
 - `title` names the design.
@@ -51,7 +53,7 @@ each change and change only what you mean to.
   paints over an earlier one where they overlap. The arrow keys in the
   focused view follow it; export goes by position on the canvas.
 
-On large pages, the editor loads nearby artboards first. When more artboards are in view
+Keep large artboards at their intended size. On large pages, the editor loads nearby artboards first. When more artboards are in view
 than can run at once, the editor fills the gaps with still previews between gestures.
 Clicking a preview brings that artboard to the front of the loading queue without changing `order`.
 For performance checks, open the zoom menu and turn on **Canvas FPS**. The counter shows canvas
@@ -91,11 +93,13 @@ note) becomes part of that artboard and its file goes away.
 ## Notes
 
 Keyed by id (`[A-Za-z0-9_-]{1,40}`), with a 1 MiB ceiling on the full index. The editor adds notes up to a total of 200, including drawings, links and sections. Every note has `x` and `y`. Stickies and titles also have `text`.
+Plan for 200 notes in the editor and less than 1 MiB for the index. Use page-style ids.
 
 - `kind: "title1"` is a title over SEVERAL artboards, never over one (a frame's name strip already
   shows its `title` or file name): one bold 72 px line. Set `maxW` to its row's width (`maxH` if it is
   tight): longer text shrinks to fit. Put it at least 223 px above its row, clear of the name strips,
-  with nothing over it.
+  with nothing over it. For example
+  `"<id>":{"x":0,"y":-300,"text":"Flows","kind":"title1","maxW":1840}`.
 - No `kind` is a sticky: set `w`; it grows to 4/3 of `w` tall (keep that space clear), taller on empty
   canvas, then scrolls.
 - Both take `size` (px, or `s m l xl xxl`), `bold`, `italic`, `page`, and `color`, the ink of the

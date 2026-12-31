@@ -1346,6 +1346,8 @@ describe('official marketplace: automatic search and install', () => {
     assert.ok(Array.isArray(quick.official_templates) && quick.official_templates.some((line: string) => line.startsWith('- translate@open-artifacts:')), JSON.stringify(quick.official_templates));
     assert.match(String(quick.official_templates_note), /official_templates lists uninstalled templates/);
     assert.equal(quick.marketplace_notice, MARKETPLACE_NOTICE);
+    const said = `${quick.next}${quick.official_templates_note}${quick.marketplace_notice}`;
+    assert.ok(said.length <= 700, `${said.length} characters beside the catalog`);
 
     // Chinese intent matches localized i18n name without installing.
     const zh = await tool({ action: 'quickstart', intent: '帮我翻译这篇文章 https://example.com/a' });

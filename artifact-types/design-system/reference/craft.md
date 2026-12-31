@@ -173,11 +173,30 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
   No filler content; a targeted change stays targeted; never recreate a
   company's proprietary UI for someone who doesn't work there.
 
+## Reduce Motion
+
+A component's CSS animations stop under `@media (prefers-reduced-motion: reduce)`; a preview plays
+any left running once, keyframe to keyframe, so give the resting state its own style and begin an entrance in
+`from`. Nothing stops motion a script starts, in `preview.html` or the bundle (`requestAnimationFrame`, timers,
+`element.animate`, sliding transitions, smooth scrolling): while `matchMedia('(prefers-reduced-motion: reduce)')`
+matches, show the end state and start nothing; motion that keeps running stops or restarts with the query's
+`change`. With the setting off, everything plays as written.
+
+## Generated pictures and transcripts
+
+From what the status at the top of the type's instructions lists: **image** for samples of the brand's illustration and
+photography style, never its logo, icons or real products: call it with `upload: {group: "<Group>"}`, copy each
+from `<root>/_blobs/<id>.<ext>` (`ref` `/_blob/<id>`) into `project/assets/<Group>/`, describe it in the group's
+README; **transcript** for a recording they give you, transcribed first and read as a source. Only where the system
+needs them. They spend the person's quota or account: `draft` first, one batch, no remaking over and over. The usual
+rules on real people, trademarks and copyright hold. Never promise a kind the status doesn't list; asked for one, say it
+is set up in Settings → Models.
+
 ## The clean-up
 
 Read this before a clean-up: the page's **Finish setting up** on a system whose index has `"editing": "off"`, or the
 same asked for in words. One source, No stale `manifest.json` and Move aside, above, are its rules; Revising is
-`SKILL.md`'s Revising a system.
+`reference/revising.md`.
 
 `"editing": "off"` in the index turns off editing on the page; the page offers a clean-up ("Finish setting up").
 Asked for one in words, not by its button, first ask if they want its files reorganized into this format. Then do so

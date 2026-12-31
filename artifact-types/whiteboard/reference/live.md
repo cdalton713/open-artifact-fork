@@ -51,9 +51,10 @@ The person decides if it should see the board, with **Connect to board**.
 ## Reading and changing the board from the page
 
 A connected page is told what is on the open board page, and told again after each change, so what it shows stays
-right while people work; words copied into it would not. The page type's instructions, "Shown on a whiteboard", have
-the script that opens the line to the board: copy it whole. It keeps `board` up to date, then calls your `draw()`, and
-`done(took)` once the board has answered a change.
+right while people work; words copied into it would not. The page type's `links-and-boards.md` (`Artifact {action:
+"read", type_url: "open-artifacts://type/page", path}`, `path` being that file under `reference/`), "Shown on a
+whiteboard", has the script that opens the line to the board: copy it whole. It keeps `board` up to date, then calls
+your `draw()`, and `done(took)` once the board has answered a change.
 
 ```js
 const mine = () => board.items.filter((item) => ['note', 'shape'].includes(item.type) && !item.locked);

@@ -1,9 +1,32 @@
 # Files, and removing a source
 
-Read this before you replace, refresh or remove what a dataset holds. Two of these change what other people see: a file
-that becomes a query, and a query that goes away. Look in `dash/settings` first. If the connector is listed under
-`shared`, or you can't find out, `reference/sharing.md` comes before the change. For a query in place of a file you
-need `reference/sources.md` too, and most of the time `reference/loaders.md`.
+Read this before you attach a file, take data from a recording, or replace, refresh or remove what a dataset holds.
+Two of these change what other people see: a file that becomes a query, and a query that goes away. Look in
+`dash/settings` first. If the connector is listed under `shared`, or you can't find out, `reference/sharing.md` comes
+before the change. For a query in place of a file you need `reference/sources.md` too, and most of the time
+`reference/loaders.md`.
+
+## Attaching a file
+
+**An attached file** — `source: {kind: "file", url, name, format}`. `url` is what `upload` gave (`/_blob/<id>`). No
+other URL is read. `format` is `"csv"`, `"tsv"`, `"json"` or `"text"`. A CSV's separator is whichever of comma,
+semicolon and tab appears most in its first line (outside quotes); a decimal comma in the values is kept. Without
+rows, JSON still loads, as the value it is, and a text file as its text: a calc can read either. Everyone who can open
+the dashboard can read the whole file, however little the page shows. Tell the person when you attach one. `updated:
+{at, by}` goes on every file write, or readers see a warning: `at` is the current time, read from a clock, written in
+ISO with the hour and `Z` or an offset; a bare date looks hours old to readers, and `check` warns of it. `fixed: true`
+marks a file that can't be live or that they want kept. Write it when they say no to live data. Don't offer live data
+for such a file, now or later.
+
+## Data from a recording
+
+Of what the status at the top of these instructions lists, a dashboard uses **transcript** only, when a recording
+they give you is where the data comes from (calls to tally, interviews to code): transcribe it first (with your app's
+own tool where the status puts it first, else `Artifact {action: "call", url, name: "media", args: {kind: "transcript",
+audio: "<absolute path>"}}`, 25 MB at most), then attach the rows you draw from it as a file (Attaching a file, above)
+and say where they came from. No generated pictures or voice: the figures carry it. Each spends the person's quota or
+account: once per recording. Never promise a kind the status doesn't list; asked for one, say it is set up in Settings →
+Models.
 
 ## Keeping a file current
 

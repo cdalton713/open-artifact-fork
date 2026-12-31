@@ -235,7 +235,7 @@ test('hermes: the guide offers the install, then prepares, links, enables, rende
   const hermesHome = join(w.userHome, '.hermes');
   const launcher = shellWord(join(hermesHome, 'plugins', 'open-artifacts', 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs'));
   const skillsDir = shellWord(join(hermesHome, 'skills'));
-  assert.equal(lines[3], `node ${launcher} skill install --command open-artifacts --dir ${skillsDir} --harness hermes`);
+  assert.equal(lines[3], `node ${launcher} skill install --command open-artifacts --dir ${skillsDir} --harness hermes --form entry`);
   assert.equal(after.steps[1]!.path, join(w.market, 'hermes'));
   assert.ok(!existsSync(join(w.userHome, '.hermes', 'plugins', 'open-artifacts')), 'the guide links nothing');
 

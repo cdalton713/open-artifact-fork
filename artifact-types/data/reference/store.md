@@ -24,6 +24,12 @@ it there. Don't write it yourself: Version history tells your changes apart with
 You may also write `db/<path>.json` with your file tool: an open page picks the change up within a moment. Prefer
 `write-db` or ArtifactData: they check paths and sizes and are all or nothing.
 
+## A dataset's `title` and `description`
+
+`title` names the source in a narrow list beside the page: a few words that stand alone ("Signups vs quarter target").
+`description` is one short sentence on what the source is. Where Sources shows how it is worked out, it leaves that
+out.
+
 ## A source's `link`
 
 `link` is where a person can open the sheet, file or table behind the source, written only when they gave you that

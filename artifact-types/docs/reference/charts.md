@@ -6,6 +6,14 @@ Choose the question before picking a chart. Show the measure, the unit and the c
 
 Read `reference/chart-definition.md` for charts, tables and single numbers. For a diagram with individually editable labels, read `reference/diagram.md`. Both use a widget node under the tab and a separate embed block in the text. The node holds JSON data or an SVG drawing. Docs does not run code from it.
 
+## The `embed` chip
+
+A chart or diagram stands in the text as a chip (`SKILL.md`, Chips):
+
+| `type` | Where | Fields |
+|---|---|---|
+| `embed` | alone on its line | `ref` is `node/<id>` or `node/$lid:<alias>` for a chart or diagram, with an optional inline-editable `caption`, `align` (`left`, `center`, `right`) and `width` (`small`, `medium`, `large`, `full` or a pixel count, with `1200` spanning the page). Optional `height` measures the drawing in pixels, excluding its caption. Read `reference/charts.md` before updating data or changing a file-backed chart. |
+
 ## Place a chart
 
 Read the tab to get its file id. In this `open-artifacts batch <root> <call>` example, replace both occurrences of `TAB` with that id. On a host use the `batch` call with this object in `args.call`. The second member places the chart and its takeaway together at the end of the tab.

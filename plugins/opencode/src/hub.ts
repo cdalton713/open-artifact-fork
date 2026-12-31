@@ -48,8 +48,8 @@ export const SYNTHETIC_LABEL = 'Open Artifacts';
 /** Where the hub is kept on `globalThis`. */
 export const HUB_KEY: symbol = Symbol.for(`open-artifacts.opencode/${VERSION}`);
 
-/** How the skill reads for OpenCode: native tools, and pages shown in the computer's browser. */
-export const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, agentName: AGENT_NAME, tools: 'native', opens: 'system' };
+/** How the skill reads for OpenCode: the entry form (`quickstart` answers the steps), native tools, and pages shown in the computer's browser. */
+export const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, form: 'entry', agentName: AGENT_NAME, tools: 'native', opens: 'system' };
 
 /**
  * OpenCode's profile, also reported in `hello`: a daemon that does not ship `harnesses/opencode.json` (an older one

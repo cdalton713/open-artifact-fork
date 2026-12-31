@@ -5,7 +5,7 @@
  *
  * An install links that name to the managed folder `<home>/agent-plugins/hermes` (a symbolic link; a junction on
  * Windows), renders the skill (`node <link>/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command
- * open-artifacts --dir ~/.hermes/skills --harness hermes`), and runs `hermes plugins enable open-artifacts` and `hermes
+ * open-artifacts --dir ~/.hermes/skills --harness hermes --form entry`), and runs `hermes plugins enable open-artifacts` and `hermes
  * config set plugins.entries.open-artifacts.allow_gateway_injection true`. An update replaces the managed folder (the
  * link leads to it) and renders the skill again. An uninstall turns it off, removes the link and the skill Open
  * Artifacts rendered (its SKILL.md says `generated-by`); the old name the same way. A link or a skill folder a step
@@ -41,7 +41,7 @@ const linkOf = (ctx: AgentsContext, name: string): string => join(hermesHome(ctx
 const skillOf = (ctx: AgentsContext, name: string): string => join(hermesHome(ctx), 'skills', name);
 /** The launcher of the runtime the linked plugin carries. */
 const launcherOf = (ctx: AgentsContext): string => join(linkOf(ctx, PLUGIN_NAME), 'skills', PLUGIN_NAME, 'scripts', 'open-artifacts.mjs');
-const skillArgs = (ctx: AgentsContext): string[] => [launcherOf(ctx), 'skill', 'install', '--command', PLUGIN_NAME, '--dir', join(hermesHome(ctx), 'skills'), '--harness', 'hermes'];
+const skillArgs = (ctx: AgentsContext): string[] => [launcherOf(ctx), 'skill', 'install', '--command', PLUGIN_NAME, '--dir', join(hermesHome(ctx), 'skills'), '--harness', 'hermes', '--form', 'entry'];
 
 /** `plugins.enabled` and `plugins.disabled` of `config.yaml`, or `null` when it cannot be read. */
 function pluginLists(ctx: AgentsContext): { enabled: string[]; disabled: string[] } | null {

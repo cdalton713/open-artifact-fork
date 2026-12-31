@@ -245,7 +245,7 @@ describe('where the person does something', () => {
   test('the note beside marketplaces names those an agent installs from', () => {
     assert.match(marketplaceNotice(), /official/i);
     setHost({ marketplaces: { default: [{ name: 'my-app', source: '/a', agentInstall: true }, { name: 'more', source: '/b' }] } });
-    assert.match(marketplaceNotice(), /Templates of my-app install automatically/);
+    assert.match(marketplaceNotice(), /Templates of my-app install when used; any other only when the person says so/);
     assert.doesNotMatch(marketplaceNotice(), /official|more/);
     setHost({ marketplaces: { default: [] } });
     assert.match(marketplaceNotice(), /only when the person says so/);

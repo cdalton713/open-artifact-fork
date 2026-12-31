@@ -6,6 +6,9 @@ language shows its own words. Mac keys are given; on another computer press Ctrl
 says ⌥. A person with view access gets the rows marked †. New features arrive before this page does, so say you are
 not sure rather than that something is impossible.
 
+Describe what is on the live canvas. It updates on its own. Refer to it by its own name and format unless
+the person points to a specific file or app.
+
 ## Where each thing is
 
 | They want to | Tell them |

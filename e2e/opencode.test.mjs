@@ -593,9 +593,12 @@ describe('opencode: the plugin in the real OpenCode 2 against a real daemon', { 
     const body = await answered(b => lastUser(b).includes('slides a test deck'), 'for /open-artifacts slides a test deck');
     const message = lastUser(body);
     assert.match(message, /<skill_content name="open-artifacts">/);
-    // Rendered for OpenCode: its native tools, and the page's button names it.
+    // Rendered for OpenCode: its native tools. The plugin brings them, so the skill is the short one: quickstart
+    // first, the topics of help for the rest, and none of the whole skill's sections.
     assert.match(message, /Use the `Artifact`, `ArtifactData` and `ArtifactComments` tools\./);
-    assert.match(message, /"Send to OpenCode"/);
+    assert.match(message, /Artifact \{action: "quickstart", intent: "<what to make>"\}/);
+    assert.match(message, /Artifact \{action: "help", name: "<topic>"\}/);
+    assert.doesNotMatch(message, /^## (?:Later|Comments)/m);
     assert.ok(message.includes(`Base directory for this skill: ${path.dirname(skillFile)}`), message.slice(-1500));
     assert.match(fs.readFileSync(skillFile, 'utf8'), /^name: open-artifacts$/m);
     assert.ok(!JSON.stringify(body).includes(PLANTED), 'the model got the command-line skill');

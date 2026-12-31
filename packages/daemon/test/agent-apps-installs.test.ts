@@ -43,7 +43,7 @@ test('hermes install: links the managed folder, renders the skill, turns the plu
   assert.deepEqual(labels(result), ['step-assemble', 'step-link-plugin', 'step-write-skill', 'step-plugin-enable', 'step-plugin-config']);
   const launcher = join(hermesLink(w), 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs');
   assert.deepEqual(argv(w.calls), [
-    `node ${launcher} skill install --command open-artifacts --dir ${join(hermesHome(w), 'skills')} --harness hermes`,
+    `node ${launcher} skill install --command open-artifacts --dir ${join(hermesHome(w), 'skills')} --harness hermes --form entry`,
     'hermes plugins enable open-artifacts',
     'hermes config set plugins.entries.open-artifacts.allow_gateway_injection true',
   ]);

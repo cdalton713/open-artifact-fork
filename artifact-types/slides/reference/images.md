@@ -46,9 +46,23 @@ When you read a slide, its `src` values are uploads (`/_blob/<id>`) or a design 
 Preserve `data-alt` and `data-alt-kept` on the same picture. On replacement, follow `revising.md` so
 a later change to the decorative setting cannot bring back the previous picture's description.
 
+## Generated media
+
+From what the status at the top of the type's instructions lists, use:
+
+- **image** for the cover, section pages and a picture that explains a concept (Making a
+  picture, below).
+- **transcript** for a talk or meeting recording they give you: transcribe it first, then make the slides and
+  speaker notes from it.
+- **video** for a short clip a slide plays (Making a clip, below).
+
+Only where the deck needs them, never for their own sake. They spend the person's quota or account: `draft` first, one
+batch, no remaking over and over. The usual rules on real people, trademarks and copyright hold; every picture gets alt
+text. Never promise a kind the status doesn't list; asked for one, say it is set up in Settings → Models.
+
 ## Making a picture
 
-When to generate one: SKILL.md, Generated media. A real place or thing shown as it is: a photo
+When to generate one: Generated media, above. A real place or thing shown as it is: a photo
 from a search (`photo-library.md`) beats a generated one. Their own product, people or venue is never generated:
 leave a sized empty frame (above) and ask for the file.
 
@@ -175,6 +189,9 @@ each). Keep labels OUT of the svg and paint them as real text over it (`layout.m
 picture).
 
 ## Display treatment
+
+Photos `object-fit:cover`; screenshots and diagrams
+`object-fit:contain` on a contrasting background.
 
 Look at each picture and decide how it is best shown. Photos fill their box (`object-fit:cover`).
 Screenshots and diagrams fit inside it, keeping their shape (`object-fit:contain`), on a contrasting

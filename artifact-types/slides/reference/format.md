@@ -22,6 +22,18 @@ what each level means:
 
 Lints are estimates from your styles: `open-artifacts check` does not render the slide.
 
+## The elements, in short
+
+Elements (in reading order): `<h1>` `<h2>` `<h3>` `<p>` (set `font-size` ≥ 24px, up to 1000px; block titles use `<h3>`),
+`<ul>`/`<ol>` of `<li>`, `<br>`, and inline `<b>`, `<i>`, `<u>`, `<sup>`, `<sub>`, `<span>`, `<a href>` (HTTP(S) or `mailto:`)
+(including `<span data-words="math">` for UnicodeMath); `<div>` containers (flex/grid; `<div data-group data-diagram>`
+for structured diagrams); `<img src alt>` (`width`/`height`; `cover`/`contain`/`fill`, `data-flip`, `data-reflection`,
+`data-contact-shadow`); `<table>` (add `data-cells` for `colspan`/`rowspan` and cell borders); `<x-chart>` for native
+editable charts; `<svg aria-label>…</svg>` (≤ 500 KB, no script/text); `<hr>`, `<x-shape>`, `<x-icon name>`,
+`<x-connector>` (`reference/diagrams.md`), pinned `<x-embed>` (≤ 16 KB, ≤ 8 per slide; code frames:
+`reference/code-frames.md`), and live artifacts (`reference/live-artifacts.md`). `hidden` skips a slide when
+presenting.
+
 ## The inline format, in short
 
 A deck with slides and no `format` uses inline styles. Every style is inline in `style="…"`, from a closed subset: px lengths (no `em`, `rem`, `vw`, `vh`),

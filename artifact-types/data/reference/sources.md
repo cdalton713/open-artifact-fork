@@ -4,6 +4,34 @@
 
 What one query can't do, several datasets can, joined in a `dash.calc`. Before one call uses another's answer, read `reference/dependent-calls.md`. An answer too big for the connector or the page is refused or cut short, so aggregate at the connector. Your own arithmetic can go in the query or a calc. A sender, date, label or status is data. Two things can't be live: your own reading of text, such as sorting, scoring or summing it up, and answers from a tool that only your session has. Only the owner's own page runs live queries, unless the owner shares a connector's access (`reference/sharing.md`), so if people the dashboard is shared with need its numbers, say so and let the person choose. If what you hand over isn't live, tell the person and why, since nothing else will.
 
+## A live query
+
+**A live query** — `source: {kind: "call", connector, tool, args, rules?}`. It is one call of any tool, with the
+`args` that worked in your session. `connector` is the server's name in the owner's `connectors.json`, exactly as
+written there. Beside `source`, `langs` names the language of each argument that is code (`{query: "sql"}`,
+`{query: "graphql"}`), or readers see it plain. When a number's inputs come from one connector, the join and the
+arithmetic go in its query, which readers can run at its source; a `dash.calc` they can only read. Ask only for what
+the page uses. If the tool lets you say how long to wait, make it long: a page waits about two minutes. A `{{name}}`
+in `args` is a filter the page fills, and `rules`, in `source` beside `args`, says what it may hold. Anywhere else it
+is ignored. Read "Filters" in `reference/features.md` before you write one. Look at the answer your call gave:
+objects whose values are the cells, bare or under `rows`, `data` or `results`, are rows as they come. Any other
+answer loads as it came, and only a `dash.loader` makes rows of it.
+
+## Whose access a query runs with
+
+A live query's connector is an MCP server the owner set up for open artifacts, in
+`~/.agents/open-artifacts/connectors.json` (`{"mcpServers": {"<name>": {"command", "args", "env"} | {"url",
+"headers"}}}`). The page calls it through the host on the owner's computer, so every query runs with the access the
+owner gave that server. Only the owner's own page reaches the connectors: anyone they share the dashboard with sees
+"Live data isn't available in this view." where a live query's numbers would be, and still sees attached files,
+unless the owner shares that connector's access (`reference/sharing.md`). The
+owner waits for a query unless a recent enough answer stands ("How fresh" in `reference/sources.md`). A tool that only
+your session has can't be reached from the page. A call goes out as stored, and nothing reads it first. So a call that
+changes something changes it every time the page opens. You may write queries that only read. Any other call is the
+person's to decide: show them the call itself, and store or run it only once they approve. Read only the server names
+in `connectors.json`, never its `env` or `headers`, and never write the file: the person adds a server and its
+credentials themselves.
+
 ## Connectors
 
 When a service offers a catalog of certified queries, check the metric, grain, filters and period before

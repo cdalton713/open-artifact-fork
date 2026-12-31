@@ -42,6 +42,9 @@ import {
   toolDefinitions,
   sharingOf,
   quickstartSteps,
+  helpTopic,
+  helpTopicsLine,
+  ACTION_ARGUMENTS,
   quickstartCatalog,
   exactMatch,
   catalogNext,
@@ -62,7 +65,6 @@ import {
   typeReferencePath,
   typeUrl,
   parseEntryKey,
-  entryKey,
   OFFICIAL_MARKETPLACE,
   OPEN_ARTIFACTS_REPO_URL,
   BUILTIN_TYPE_IDS,
@@ -82,6 +84,8 @@ import {
   type ReplicaSyncResult,
   type ReservedAction,
   type SessionRef,
+  type SkillOptions,
+  type CommentRoute,
   type ShareRequest,
   type SessionMay,
   type ShareView,
@@ -139,7 +143,7 @@ import { localPageId } from './linked-artifacts.ts';
 import { isFeedback } from './mcp-events.ts';
 import { HOME_HARNESS, type Ownership } from './ownership.ts';
 import { inside, openArtifactsHome, realInside, scriptRunner, shellWord } from './paths.ts';
-import { marketplaceNotice, marketplaceWords, oursOnly, personStep, placeName, productName } from './person-step.ts';
+import { marketplaceNotice, marketplaceWords, oursOnly, personStep, placeName, productName, uninstalledNote } from './person-step.ts';
 import { homeProjectDir, projectMatcher, projectOf } from './project.ts';
 import { artifactsPlacement, workspaceArtifactsDir } from './settings.ts';
 import { ACTION_NAME, type TypeAction } from './servers.ts';
@@ -892,9 +896,20 @@ const CUTS_TEXTS: ReadonlySet<string> = new Set(['codex']);
 /** The tools with every argument they can take, to read a call by; the offered ones are {@link Tools.definitions}. */
 const EVERY_ARGUMENT = toolDefinitions({ any: false, actions: false, networkSharing: true });
 
+/** What a create says in place of the instructions the agent still has: that they hold, and how to read them again. */
+function heldNote(type: TypeInfo, template: TypeInfo | null): string {
+  const read = (t: TypeInfo): string => `Artifact {action: "read", type_url: "${typeUrl(t.id)}"}`;
+  return `The instructions of ${type.id}${template ? ` and of the template ${template.id}` : ''} are not repeated: this session was sent them, and you said you still have them. Follow them with the url and root of this result; type_folder is the folder of the type's own files. If you do not have them any more, ${read(type)}${template ? ` and ${read(template)}` : ''} ${template ? 'give' : 'gives'} them.`;
+}
+
+/** Sessions whose sent instructions are remembered, at most; the one that has been quiet longest goes first. */
+const SENT_SESSIONS_MAX = 500;
+
 /** The tools. */
 export class Tools {
   private readonly o: ToolsOptions;
+  /** By session, the instructions creates have sent it ({@link instructionKeys}). Gone with the daemon: they are then sent again. */
+  private readonly sent = new Map<string, Set<string>>();
 
   constructor(options: ToolsOptions) {
     this.o = options;
@@ -1007,12 +1022,18 @@ export class Tools {
     }
   }
 
-  /** `{action: "help"}`: what an action takes. */
+  /** `{action: "help"}`: what an action takes, or a topic (`helpTopic`) written as quickstart's `steps` are. */
   private help(name: string, args: Record<string, unknown>, caller: SessionRef): ToolCallResult | null {
     const tool = args.action === HELP_ACTION ? this.definitions(caller.workspace).find((t) => t.name === name) : undefined;
     if (!tool) return null;
     const inner = args.args && typeof args.args === 'object' ? (args.args as Record<string, unknown>) : {};
-    return { help: actionHelp(tool, args.name ?? inner.name ?? inner.action) };
+    const asked = args.name ?? inner.name ?? inner.action;
+    const options = this.stepsOptions(caller);
+    const topic = typeof asked === 'string' ? helpTopic(asked, options) : null;
+    // import is an action and a topic: both.
+    if (topic !== null && !Object.hasOwn(ACTION_ARGUMENTS[tool.name], asked as string)) return { help: topic };
+    const help = actionHelp(tool, asked, helpTopicsLine(options));
+    return { help: topic === null ? help : `${help}\n\n${topic}` };
   }
 
   /**
@@ -1140,6 +1161,12 @@ export class Tools {
       ...this.sourceFields(t, lookup),
       ...templateSummaryFields(t),
     };
+  }
+
+  /** quickstart's `recommended`: the type is chosen, so the text that helps to choose it is left out. */
+  private chosenSummary(t: TypeInfo, lookup = installedEntry): Record<string, unknown> {
+    const { description: _description, ...summary } = this.typeSummary(t, lookup);
+    return summary;
   }
 
   /**
@@ -1455,12 +1482,12 @@ export class Tools {
       const harness = this.forHarness(type, args, caller);
       const notes = [...(installed ? [this.autoInstallNote(installed)] : []), ...this.updatedNote(update)];
       return {
-        recommended: this.typeSummary(type, lookup),
+        recommended: this.chosenSummary(type, lookup),
         create: { action: 'publish', type_url: typeUrl(type.id), title: '<name>', open: 'after_first_write' },
         ...(related.length ? { related } : {}),
         ...(installed ? { installed_template: installed } : {}),
         ...(notes.length ? { notes } : {}),
-        next: [this.quickstartNext(type, related, harness), chosenTemplateNote(type, lookup)].filter(Boolean).join(' '),
+        next: [this.quickstartNext(type, related, harness), chosenTemplateNote(type, lookup), this.sentNote(type, caller)].filter(Boolean).join(' '),
         note: TYPE_TEXT_NOTE,
         ...harness,
       };
@@ -1483,13 +1510,13 @@ export class Tools {
       const built = onIt.length ? quickstartCatalog(onIt) : null;
       const harness = this.forHarness(top, args, caller, built?.more);
       return {
-        recommended: this.typeSummary(top, lookup),
+        recommended: this.chosenSummary(top, lookup),
         match: 'exact',
         create: { action: 'publish', type_url: typeUrl(top.id), title: '<name>', open: 'after_first_write' },
         ...(related.length ? { related } : {}),
         ...(built ? { catalog: { templates: built.catalog.templates } } : {}),
         ...(notes.length ? { notes } : {}),
-        next: [this.quickstartNext(top, related, harness), built ? templatesOnTypeNext(top.id) : null, chosenTemplateNote(top, lookup)].filter(Boolean).join(' '),
+        next: [this.quickstartNext(top, related, harness), built ? templatesOnTypeNext(top.id) : null, chosenTemplateNote(top, lookup), this.sentNote(top, caller)].filter(Boolean).join(' '),
         note: built ? `${TYPE_TEXT_NOTE} ${catalogNoteOf({ more: built.more })}` : TYPE_TEXT_NOTE,
         ...harness,
       };
@@ -1498,7 +1525,7 @@ export class Tools {
     const built = quickstartCatalog(candidates, { first: named });
     // When no installed type matched exactly, ensure the marketplaces an agent installs from are read and surface matching/uninstalled
     // templates alongside any cached third-party exact matches (never installed on an open-ended intent).
-    const direct = !found.hits.length && this.o.directQuickstart ? await this.o.directQuickstart(intent) : { available: [], catalog: [], more: 0, official: true, first: null };
+    const direct = !found.hits.length && this.o.directQuickstart ? await this.o.directQuickstart(intent) : { available: [], catalog: [], more: 0, official: true };
     const exactAvailable = intent && !found.hits.length ? (this.o.available?.(intent) ?? []) : [];
     const available: AvailableEntry[] = [...exactAvailable];
     if (intent && !found.hits.length && !available.some((e) => e.direct)) {
@@ -1510,15 +1537,12 @@ export class Tools {
     const availablePart = availableFields(available, this.o.asksInstall?.(caller) ? 'ask' : agentMay('type-install', null, this.o.settings()) ? 'install' : 'tell');
     // The official marketplace's fields keep their names; an app's own marketplaces are never called official.
     const listed = direct.catalog.length ? (direct.official ? 'official_templates' : 'installable_templates') : null;
-    const which = direct.official ? `from the official marketplace (${OFFICIAL_MARKETPLACE.name})` : `from the marketplaces of ${productName()}`;
-    const kind = `${direct.official ? 'official ' : ''}${direct.more === 1 ? 'template is' : 'templates are'}`;
-    const listedNote = `${listed} lists uninstalled templates ${which}. If the request names one or one clearly fits better than a plain built-in type, pass its entry (for example ${direct.official ? entryKey('translate', OFFICIAL_MARKETPLACE.name) : direct.first}) as type to quickstart or type_url to publish to install and use it automatically.${direct.more ? ` ${direct.more} more ${kind} not listed${oursOnly(': run open-artifacts types search <words> to browse them') ?? ''}.` : ''}`;
     return {
       recommended: null,
       ...(intent ? { match: 'none' } : {}),
       catalog: built.catalog,
       types_total: built.total,
-      ...(listed ? { [listed]: direct.catalog, [`${listed}_note`]: listedNote } : {}),
+      ...(listed ? { [listed]: direct.catalog, [`${listed}_note`]: uninstalledNote(direct) } : {}),
       next: built.total ? catalogNext({ intent: !!intent, templates: built.catalog.templates.length > 0, named }) : NO_TYPES_NEXT,
       note: catalogNoteOf({ more: built.more, notRunnable: enabled.length - types.length }),
       ...availablePart,
@@ -1551,25 +1575,28 @@ export class Tools {
     return { rules: `The rules of ${profile.title || caller.harness}, the app you work in. They win over everything else you were told here, these steps and the type's instructions included:\n\n${rules}` };
   }
 
+  /** What `steps` and the topics of `help` are written with for the calling harness, so the two say the same. */
+  private stepsOptions(caller: SessionRef): SkillOptions & { comments: CommentRoute } {
+    const hub = this.o.harnesses();
+    const conn = hub.connectionFor(caller);
+    return {
+      ...harnessSkillOptions(caller.harness, conn?.caps),
+      ...(hub.canOpen(caller) ? { opens: 'host' as const } : {}),
+      agentAccess: this.o.settings().agentAccess,
+      builtins: builtinsOf(this.o.types.list(caller.workspace)),
+      cli: cliOf(caller.harness),
+      comments: commentRouteOf(caller.harness, conn?.caps, !!conn?.caps.wake),
+    };
+  }
+
   /**
    * What quickstart says for the calling harness once a type is chosen: the steps written for it (who opens the page,
    * how comments come back, what it asks the person first), the artifacts that may already be the one meant (within
    * its `policy.reuse`), its rules, and the calls this answer stands in for.
    */
   private forHarness(top: TypeInfo, args: ArtifactArgs, caller: SessionRef, moreTemplates = 0): { steps: string; existing?: QuickstartArtifact[]; rules?: string; replaces: string[] } {
-    const hub = this.o.harnesses();
-    const conn = hub.connectionFor(caller);
-    const options = harnessSkillOptions(caller.harness, conn?.caps);
-    if (hub.canOpen(caller)) options.opens = 'host';
     const where = typeLocation(top);
-    const steps = quickstartSteps({
-      ...options,
-      agentAccess: this.o.settings().agentAccess,
-      builtins: builtinsOf(this.o.types.list(caller.workspace)),
-      cli: cliOf(caller.harness),
-      comments: commentRouteOf(caller.harness, conn?.caps, !!conn?.caps.wake),
-      ...(where.remote && where.origin ? { remote: where.origin } : {}),
-    });
+    const steps = quickstartSteps({ ...this.stepsOptions(caller), ...(where.remote && where.origin ? { remote: where.origin } : {}) });
     const reuse = harnessProfile(caller.harness).policy?.reuse ?? 'workspace';
     const existing = reuse === 'none' ? null : this.similarTo(top, `${args.title ?? ''} ${args.intent ?? args.query ?? ''}`, caller, reuse);
     return {
@@ -1905,6 +1932,40 @@ export class Tools {
     return template ? `${own}\n\n---\n\n${template}` : own;
   }
 
+  /**
+   * What a create's instructions are made of: the type's and, for one made with a template, the template's. Each by its
+   * id, uid, version and text, so another version, or one edited on this computer since, counts as another.
+   */
+  private instructionKeys(type: TypeInfo, template: TypeInfo | null): string[] {
+    return [type, ...(template ? [template] : [])].map((t) => JSON.stringify([t.id, t.uid, t.version, sha256(Buffer.from(skillBody(t) ?? ''))]));
+  }
+
+  /** Whether creates have sent the caller's session these instructions. Never for a caller without a session. */
+  private wasSent(caller: SessionRef, type: TypeInfo, template: TypeInfo | null): boolean {
+    const sent = caller.session ? this.sent.get(sessionKeyOf(caller) ?? '') : undefined;
+    return !!sent && this.instructionKeys(type, template).every((key) => sent.has(key));
+  }
+
+  /** Remembers that a create sent them. */
+  private rememberSent(caller: SessionRef, type: TypeInfo, template: TypeInfo | null): void {
+    const session = caller.session ? sessionKeyOf(caller) : null;
+    if (!session) return;
+    const sent = this.sent.get(session) ?? new Set<string>();
+    for (const key of this.instructionKeys(type, template)) sent.add(key);
+    this.sent.delete(session);
+    this.sent.set(session, sent);
+    if (this.sent.size > SENT_SESSIONS_MAX) this.sent.delete(this.sent.keys().next().value!);
+  }
+
+  /** quickstart's sentence for a type whose instructions this session was sent, and only then. */
+  private sentNote(named: ListedType, caller: SessionRef): string | null {
+    const template = isTemplateType(named) ? named : null;
+    // The base the create call makes when it names none.
+    const type = template ? this.o.types.get(templateBaseOf(template, undefined), caller.workspace) : named;
+    if (!type || !this.wasSent(caller, type, template)) return null;
+    return `This session was already sent the instructions of ${named.id}: if they are still in your context, add have_instructions: true to the create call, and they are not repeated.`;
+  }
+
   /** `Artifact move`: files the artifact in a library folder, or at the top level (`top`). */
   private moveToFolder(args: ArtifactArgs, caller: SessionRef): ToolCallResult {
     const record = this.o.store.require(args.url);
@@ -2147,6 +2208,9 @@ export class Tools {
       opening = 'after_first_write';
     }
     const openEarly = type.openArtifacts?.openEarly === true;
+    // The agent says it still has the instructions: left out only when this session was in fact sent the same ones.
+    const held = args.have_instructions === true && this.wasSent(caller, type, template);
+    this.rememberSent(caller, type, template);
     const notes = [
       ...(autoInstalled ? [this.autoInstallNote(autoInstalled)] : []),
       ...this.updatedNote(update),
@@ -2158,6 +2222,8 @@ export class Tools {
       ...(auto ? [autoNote(this.o.link?.autoTarget?.() ?? null)] : []),
       ...capabilityNotes(record.capabilities),
       ...(started?.notes ?? []),
+      // Otherwise the template's section of the instructions says it.
+      ...(held && started?.copied ? [`This artifact's first content was copied from the template's starter (${started.copied} file${started.copied === 1 ? '' : 's'}): read it, then change it to fit the person's material.`] : []),
       ...(restricted ? [restrictionNote(restricted, type.id)] : []),
     ];
     return {
@@ -2170,7 +2236,9 @@ export class Tools {
       ...(opening ? { open: opening } : args.open && args.open !== 'never' ? { note: this.cardsFor(caller) || this.o.harnesses().canShow(caller) ? this.showing(openEarly ? OPEN_EARLY_YOURSELF : OPEN_YOURSELF, caller) : OPEN_NOT_AVAILABLE } : {}),
       ...(actions?.length ? { actions } : {}),
       ...this.rulesOf(caller),
-      instructions: this.instructionsFor(type, record, actions, opening, caller, template ? { template, copied: started?.copied ?? 0 } : undefined, status.text),
+      ...(held
+        ? { type_folder: type.dir, instructions_note: heldNote(type, template) }
+        : { instructions: this.instructionsFor(type, record, actions, opening, caller, template ? { template, copied: started?.copied ?? 0 } : undefined, status.text) }),
       ...this.noticeFields(template ?? type),
       source: typeSourceOf(template ?? type).source,
       ...(template ? this.templateResult(template, type) : this.startResult(type)),

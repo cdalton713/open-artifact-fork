@@ -8,6 +8,13 @@ them in markup.
 
 Creating's step 1 in `SKILL.md` settles which system a canvas uses, and when a question may still be asked. Then:
 
+Some found and the round already over →
+no new question: the system or look they chose ("my design system" naming none, with one system listed: that
+one, and say which before you start), else your own look; name the systems found when you hand over. Some found,
+nothing asked yet and someone to answer → list them and ask if one should be used (a thin brief: read
+`reference/questions.md` first and fold this question into its round). No one to ask, or no system found → your
+own look.
+
 To use a system, read its `project/README.md` (not its page) and its `project/tokens.json` in ONE
 message; a file that isn't found doesn't exist. No README: `project/tokens.json` alone. Neither there: say so,
 your own look. A README you have read to its end that carries no Index still leaves `project/tokens.json` to read, and
@@ -119,6 +126,9 @@ No README: say so, never guess; a new system may have tokens and no README yet: 
 alone is then what you read and install.
 
 ## Mounting a design system's components
+
+Everything else stays artboard markup: mount an `x-import` only for an
+existing or shared component, never for your own content.
 
 1. Read the design system's README (above): its Consuming section names the
    bundle's global (CDS: `Cds`), its Index every component; read

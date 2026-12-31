@@ -5,6 +5,9 @@ alone has no boundary. A section can also reserve space for work the person plan
 
 ## Add an area
 
+Group screens with `kind: "section"` in `notes`. Give it `name`, `w` and `h`, omitting `text`.
+Preserve `cover`, the thumbnail artboard path.
+
 Put one record per section in `notes` in `project/canvas.json`. For example, these two adjacent
 320 × 640 artboards have an 80 px gap and 80 px of space around them.
 

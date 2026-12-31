@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ACTION_ARGUMENTS, actionHelp, OpenArtifactsError, toolDefinitions, toolInput, type ToolDefinition, type ToolName } from '../src/index.ts';
+import { ACTION_ARGUMENTS, actionHelp, HELP_ACTION, HELP_TOPICS, helpTopicsLine, OpenArtifactsError, toolDefinitions, toolInput, type ToolDefinition, type ToolName } from '../src/index.ts';
 
 const every = toolDefinitions({ any: false, actions: false, networkSharing: true });
 const tool = (name: ToolName): ToolDefinition => every.find((t) => t.name === name)!;
@@ -19,7 +19,9 @@ const refused = (run: () => unknown): OpenArtifactsError => {
 test('every action and every argument of the whole tools is in the table, and nothing else', () => {
   for (const { name, inputSchema } of every) {
     const { action, ...others } = inputSchema.properties;
-    assert.deepEqual(Object.keys(ACTION_ARGUMENTS[name]).sort(), [...action!.enum!].sort(), `${name}: actions`);
+    assert.deepEqual(Object.keys(ACTION_ARGUMENTS[name]).sort(), action!.enum!.filter((value) => value !== HELP_ACTION).sort(), `${name}: actions`);
+    // Declared where agents are sent to it; the others answer it all the same.
+    assert.equal(action!.enum!.includes(HELP_ACTION), name === 'Artifact', name);
     const table = new Set(Object.values(ACTION_ARGUMENTS[name]).flat());
     // Reading ids of an adopted folder's type is not an argument an agent is told of.
     assert.deepEqual([...table].sort(), Object.keys(others).sort(), `${name}: arguments`);
@@ -35,6 +37,12 @@ test('help: one action with its own line and arguments, the actions without one,
   for (const [name, actions] of Object.entries(ACTION_ARGUMENTS)) for (const action of Object.keys(actions)) assert.ok(actionHelp(tool(name as ToolName), action).length < 6_000, `${name} ${action}`);
   assert.match(actionHelp(artifact), /what one takes: .*move.*delete/);
   assert.match(actionHelp(artifact, 'upload'), /no action upload.*call.*name: "upload"/);
+  // With the topics after the actions, whether no name was given or one that is neither.
+  for (const name of [undefined, 'upload']) {
+    const listed = actionHelp(artifact, name, helpTopicsLine());
+    for (const topic of HELP_TOPICS) assert.ok(listed.includes(`\`${topic}\` (`), `${name}: ${topic}`);
+  }
+  assert.doesNotMatch(actionHelp(artifact, 'move', helpTopicsLine()), /`ownership`/);
   const data = actionHelp(tool('ArtifactData'));
   for (const action of Object.keys(ACTION_ARGUMENTS.ArtifactData)) assert.match(data, new RegExp(`- ${action} takes `));
   // An argument that is not offered here is not named: no sharing in the local network.

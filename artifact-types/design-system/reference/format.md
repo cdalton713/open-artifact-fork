@@ -77,7 +77,8 @@ the same with bytes outside `[A-Za-z0-9_./-]` written `~` + two hex; `<id>` from
 returned; `size` in bytes; `type` its media type (`open-artifacts upload --group` prints the record, its key and next
 steps). Prefer files: they travel with `project/` when a design installs the system; an upload lives in
 `<root>/_blobs/`. The page stores dropped media as uploads and keeps supporting documents at their project paths. A group's `order` lists names in tile
-order; `groups` orders the group keys. Encode group keys with the same UTF-8 byte rule as file keys and keep the display name in `name`. Leave `sections`, `blobs` and `docs` to the page (new index: `{}`, `{}`,
+order; `groups` orders the group keys. Encode group keys with
+the same UTF-8 byte rule as file keys (bytes outside `[A-Za-z0-9_./-]` written `~` + two hex) and keep the display name in `name`. Leave `sections`, `blobs` and `docs` to the page (new index: `{}`, `{}`,
 `{"readme":"project/README.md","sections":[]}`).
 
 An upload: `open-artifacts upload <root> <file> --group <Group>` (images, SVG, video, PDF, fonts; ≤32 MiB, SVG ≤2 MiB)
@@ -85,6 +86,10 @@ locally, or up to 25 MiB on a site with the same SVG limit,
 stores it as `<root>/_blobs/<id>.<ext>` (`<id>` = the first 32 hex digits of its SHA-256: the same bytes always get
 the same id) and prints its record; readers find it there by id. Text (md json csv txt, js/css) is a file, not an
 upload.
+
+One you make yourself (an SVG
+mark you draw) is a file you write; to upload it instead, draft it in `<root>/src/`, never under `project/` (a
+file at `project/assets/<Group>/<file>` and a record of the same name would both claim that tile).
 
 **Exact paths.** Nothing maps other names: in a clean-up, MOVE these to their paths (`craft.md`: Move aside):
 `_ds_bundle.js` / `bundle.js` (root) → `components/bundle.js`; `_ds_bundle.css` / `styles.css` →
@@ -107,6 +112,15 @@ so. (`readme.md` in any case is read as the README.)
 - `lastChange` `{by, at, via?, note?}` plus extra scalar keys; without `by` and `at`: warning.
 - `editing`: `"off"` (page read-only until a clean-up) or `"code"` (synced from code, page read-only).
 - Every other key is kept.
+
+In use:
+
+- The index: `namespace` = the bundle's global (a JS identifier); `libraries` lists what previews load (set when
+  adding a bundle; none: `[]`); `groups` orders the asset groups and each `assetGroups` entry's `tile` (`"xl"`,
+  `"l"` … `"xs"`) sizes its tiles; `lastChange` `{"by","at" (ISO-8601),"via","note"}`: set it on every change you
+  make: `by` = the person you work for (their name, else your own), `via` = the surface you run in (the agent's
+  name; a re-sync: its source), `at` = now. The page sets it to the viewer's name with `via` `"page"` on each save.
+  A `via` starting "CI": a pipeline rewrites this system and may overwrite edits made here; say so first.
 
 ## tokens.json grammar (why a value DROPs)
 
@@ -168,6 +182,9 @@ so. (`readme.md` in any case is read as the README.)
 The component files and what loads beside them; the table above has each file's cap, and the contract below every
 preview rule.
 
+- Components: `components/bundle.js` (ONE classic script assigning `window.<namespace>`), `components/bundle.css`,
+  `components/index.d.ts`, and per component a `README.md` (guidelines; first sentence = summary) and a
+  `preview.html`. Static HTML cards can stand alone without a script bundle.
 - `components/bundle.js` (ONE classic script assigning `window.<namespace>`; no import, network, no literal
   `</script`), `components/bundle.css`, `components/index.d.ts` (types as docs), `components/<Comp>/README.md`
   (guidelines; first sentence = summary), `components/<Comp>/preview.html` (line 1

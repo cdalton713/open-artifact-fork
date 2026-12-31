@@ -6,6 +6,9 @@ judged the page.
 
 ## Where it is told
 
+You can't see the page, only read what it shows and how it ran. Most other mistakes are silent, because the
+dashboard drops or ignores what it can't use.
+
 The page first really runs in the dashboard the person has open, and only three documents in their own corner of
 the store, `data/users/owner`, tell you how it went: `check`, `runs` and, while your turn runs, `page`, which holds
 what it shows as HTML ("The page as it shows" in `reference/features.md`). Read them with `open-artifacts read-db

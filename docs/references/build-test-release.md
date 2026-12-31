@@ -30,7 +30,7 @@ The built editors repeat fonts, workers, WebAssembly engines and the Shell. `ven
 
 `packRuntime` (`packages/harness-kit/src/runtime-pack.ts`, `open-artifacts runtime pack`) reads the same file to make a runtime with some of the built-in types. It keeps the manifest of each type it leaves out, so the daemon can name it, and writes `types` and `packed: true` into `vendor/runtime.json`. Tests: `scripts/vendor-types.test.mjs`, `packages/type-server/test/page-files.test.ts`, `packages/harness-kit/test/runtime-pack.test.ts`, `packages/daemon/test/packaged-types.test.ts` and, on the real package in Chrome, `e2e/runtime-pack.test.mjs`.
 
-`scripts/plugin-wrappers.mjs` is shared by `build-skill.mjs` and `build-plugins.mjs`. `build-plugins.mjs` writes `dist/plugins/<name>/` (a plugin's own files, bundled where needed, plus the skill in `skills/open-artifacts/`, or at the plugin's root for a plugin in `SKILL_AT`: WorkBuddy, which loads every `SKILL.md` under a plugin's `skills/`, and Kimi Work, which takes a plugin's root `SKILL.md` as its only skill when its manifest names no `skills`; the build refuses plugin files where the skill goes); `build-skill.mjs` also writes the same plugin files without the skill to `skills/open-artifacts/vendor/agent-plugins/<name>/`, with the marketplace files in `vendor/agent-plugins/marketplace/`. The `open-artifacts agents` command installs from that folder, so the skill, the npm package `@openartifactsai/cli`, Desktop's runtime (`apps/desktop/scripts/build-runtime.ts`) and every plugin's copy of the skill carry it, and `scripts/vendor-types.mjs` checks it is there. A unit test (`packages/daemon/test/agent-apps-files.test.ts`) asserts a plugin the engine assembles from the skill is identical to `dist/plugins/<name>/`; it skips itself until `npm run build`, `node scripts/build-skill.mjs` and `node scripts/build-plugins.mjs` have run. After changing a plugin's files, run both skill and plugin builds.
+`scripts/plugin-wrappers.mjs` is shared by `build-skill.mjs` and `build-plugins.mjs`. `build-plugins.mjs` writes `dist/plugins/<name>/` (a plugin's own files, bundled where needed, plus the skill in `skills/open-artifacts/`, its `SKILL.md` rendered in the form the app needs (`packages/daemon/src/plugin-skill.ts`), or at the plugin's root for a plugin in `SKILL_AT`: WorkBuddy, which loads every `SKILL.md` under a plugin's `skills/`, and Kimi Work, which takes a plugin's root `SKILL.md` as its only skill when its manifest names no `skills`; the build refuses plugin files where the skill goes); `build-skill.mjs` also writes the same plugin files without the skill to `skills/open-artifacts/vendor/agent-plugins/<name>/`, with the marketplace files in `vendor/agent-plugins/marketplace/`. The `open-artifacts agents` command installs from that folder, so the skill, the npm package `@openartifactsai/cli`, Desktop's runtime (`apps/desktop/scripts/build-runtime.ts`) and every plugin's copy of the skill carry it, and `scripts/vendor-types.mjs` checks it is there. A unit test (`packages/daemon/test/agent-apps-files.test.ts`) asserts a plugin the engine assembles from the skill is identical to `dist/plugins/<name>/`; it skips itself until `npm run build`, `node scripts/build-skill.mjs` and `node scripts/build-plugins.mjs` have run. After changing a plugin's files, run both skill and plugin builds.
 
 For Copilot, `scripts/publish-plugin-repo.mjs` checks that `dist/plugins/copilot/` contains the Agent Plugins 1.0.0
 manifest `plugin.json`, the server configuration `mcp.json` and `com.github.copilot/hooks/hooks.json`.
@@ -69,7 +69,7 @@ segments, no Windows device names, no two that differ only in case); `.minimax-p
 `plugin.json`; the MCP file's schema, with `./` arguments inside the plugin; hooks of known events, `type: "command"`,
 an integer timeout of 1 to 10 seconds and no `args`, `shell`, `if` or `async`; each skill's `name` and `description`.
 
-`plugins/trae` (Trae) is a wrapper like Cursor's: the build adds the whole skill in `skills/open-artifacts/`. Trae
+`plugins/trae` (Trae) is a wrapper like Cursor's: the build adds the skill in `skills/open-artifacts/`. Trae
 documents no plugin format and has no checker, so after a change to its manifest or `.mcp.json`, look in the app: copy
 `dist/plugins/trae/` to `~/.trae/plugins/local/open-artifacts/current`, open one window with a folder and one without
 (`Trae.app/Contents/Resources/app/bin/trae -n [folder]`), and see that the server connects in both (**Marketplace →
@@ -139,8 +139,20 @@ npm run e2e -- --only type-packages   # Two daemons in two temporary homes: pack
 npm run e2e -- --only legacy-runtime  # The harness-kit and daemon of v0.22.0 (from git) update onto the bridge package and start it
 npm run e2e -- --only page-sample,page-sample-harness,page-sample-usage,sheets-sample,page-mcp,host-sample   # Model calls and connectors: fake model endpoints and fake apps, no real model
 npm run e2e -- --only home-media      # Settings → Models' Media group in Chrome: add an own-program source (the fake), test each kind, make it the default, move pictures to another; no key in the page or its answers
+node scripts/token-budget.mjs         # The size of every text an agent gets, beside its limit (no build needed)
 npm run test:sea                      # Build and run the single executable with no node on PATH (not in npm test or e2e)
 ```
+
+#### Token budget
+
+`node scripts/token-budget.mjs` renders what an agent gets from Open Artifacts and prints each text's characters, its
+tokens (an estimate, characters / 4) and its limit, grouped by when it comes: always on (instructions, notes, tools,
+skill descriptions), choosing (`quickstart`), on demand (`help` topics, the skill), creating (each type's `SKILL.md`). The
+last two lines add up a first artifact made with the typed command, in a plugin with tools and with the full skill. It
+reads the sources, with no build, daemon or network, and exits 1 when a text is over its limit.
+`scripts/token-budget.test.mjs` runs the same check in `npm test`, and `scripts/type-skills.test.mjs` holds a type's
+`SKILL.md` to 16,000 characters. Shorten a text that is over, or move what only some requests need to a `help` topic or
+a type's `reference/`; do not raise the limit for it.
 
 `e2e/media-live.test.mjs` calls real vendors with real keys, so it is in neither `npm test` nor a default `npm run e2e`
 (nor CI, which has no keys): it is skipped unless `E2E_MEDIA_LIVE=1`, and each vendor is skipped when its key variable

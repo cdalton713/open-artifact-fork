@@ -17,6 +17,7 @@ the working directory, or where the person says; the canvas's name (REQUIRED; as
 Add a query before the `#` in the URL. Keep parameters already there, for example `?lang=zh-CN&toolbar=canvas`.
 These choices apply to that view only. The files and access rights stay the same.
 
+- `lang=zh-CN` localizes controls.
 - `toolbar=canvas` keeps drawing and artboard controls in the standalone editor. It hides the local comment
   and history buttons, plus export and width controls in full-window view. Remove it to restore the usual layout.
   A host can request `toolbar=local` to include the full-window Export menu even when the Shell offers export.
@@ -125,6 +126,8 @@ comment is saved for you to read with `open-artifacts comments <root>`.
 ## History
 
 The server keeps the canvas's versions in `<root>/history/` (leave it): who changed which artboard, and when.
+Under a host, `Artifact {action: "history", url}` lists who
+changed which artboard, and when; `read` with `at: <n>` reads a file as it was then.
 
 - What a person saves on the page is theirs, under the name they joined with (the owner's: this computer's user
   name). A change to the files made any other way, by you or a command, is the agent's. The first version is the

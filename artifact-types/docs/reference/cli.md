@@ -13,8 +13,8 @@ rendering of it: `designs/hiring-plan-2027/`).
 
 ## The commands
 
-`create` from a birth, the main reads, `update`, `batch`, `delete`, `upload` and `check` are in `SKILL.md`, The
-calls. The rest:
+`create` from a birth, the main reads, `update`, `batch`, `upload` and `check` are in `SKILL.md`, The
+calls; the other reads and `delete` in `revising.md`. The rest:
 
 | Command | Does |
 |---|---|
@@ -34,6 +34,8 @@ calls. The rest:
 | `open-artifacts comment-add <root> <text\|-> [--tab t] --on "<words>"` | Starts a thread of your own on those words (`--suggestion <id>`: on a suggestion; neither: a note on the tab as a whole). See `comments.md`. |
 | `open-artifacts status` / `open-artifacts stop` | Shows or stops the local server (every artifact on it); `serve` runs it in the foreground instead. |
 
+- A usage error prints `{"error", "message"}` on
+  stderr and exits 2.
 - `<call>` and `<birth>` are a JSON file, `-` for stdin, or the JSON itself. From a shell heredoc, quote its word
   (`<<'EOF'`), so the shell leaves `$` and backticks alone. `--compact` prints a write's answer on one line.
 - **While the page's server has the doc open**, send your calls through it: the open pages show a write at once.

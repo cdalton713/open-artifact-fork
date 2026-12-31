@@ -3,7 +3,7 @@
 Read this when no Artifact tool runs the system for you (standalone), and, under a host, before you run `generate`
 or when the person asks about the system's history, an archive of it, sharing it on the local network, or keeping it
 in git. Under a host, never run `open`, `serve`, `share`, `wait` or `stop`: the host serves the page. What a system
-holds and the steps that create and revise one (Creating a system, Revising a system) are in `SKILL.md`.
+holds and the steps that create one (Creating a system) are in `SKILL.md`, those that revise one in `reference/revising.md`.
 
 `open-artifacts` below stands for `node <this skill's folder>/scripts/cli.mjs` (Node 22 or later).
 
@@ -65,7 +65,8 @@ this computer, sends requests to you, saves downloads here and changes the shari
 owner even when they open a link. What guests comment is saved for you to read with `open-artifacts comments <root>`.
 
 - **Under a host**, sharing is the person's: `Artifact {action: "open", url, panel: "share"}` opens the Share panel for
-  them, `Artifact {action: "share", url}` tells you how it is shared. Never turn it on yourself.
+  them, `Artifact {action: "share", url}` tells you how it is shared. Never turn it on yourself. The Shell's Share panel
+  manages access and its Export page downloads the whole design system as a ZIP.
 - **Standalone**, when the person asks: `open-artifacts share <root>` shares it (starting the server if it isn't
   running) and prints a link per role (`open-artifacts open <root> --lan` shares as it opens); `--off` stops.
   `--disable <role>` / `--enable <role>` turn links off or on (`<role>`: one, `editor,viewer`, or `all`; off holds
@@ -81,6 +82,7 @@ owner even when they open a link. What guests comment is saved for you to read w
 ## History
 
 The server keeps the system's versions in `<root>/history/` (leave it): who changed which file, and when.
+Under a host, `Artifact {action: "history", url}` lists them, here or on a site, and `read` with `at: <n>` gives a file as one left it.
 
 - What a person saves on the page is theirs, under the name they joined with (the owner's: this computer's user
   name). A change to the files made any other way, by you or a command, is the agent's. The first version is the

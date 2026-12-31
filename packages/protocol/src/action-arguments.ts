@@ -10,17 +10,14 @@
  */
 
 import { OpenArtifactsError } from './errors.ts';
-import type { ToolDefinition, ToolName } from './tools.ts';
-
-/** The action that says what the others take. Only looks: no artifact, no page. */
-export const HELP_ACTION = 'help';
+import { HELP_ACTION, type ToolDefinition, type ToolName } from './tools.ts';
 
 /** By tool and action, what the action takes besides `action`, the ones it needs first. */
 export const ACTION_ARGUMENTS: Record<ToolName, Record<string, readonly string[]>> = {
   Artifact: {
     quickstart: ['intent', 'type', 'title', 'related', 'library_folder'],
     list: ['scope', 'type', 'query', 'limit', 'cursor', 'library_folder'],
-    publish: ['type_url', 'title', 'folder', 'location', 'library_folder', 'base', 'open', 'url', 'files', 'if_match', 'check', 'capabilities'],
+    publish: ['type_url', 'title', 'folder', 'location', 'library_folder', 'base', 'open', 'have_instructions', 'url', 'files', 'if_match', 'check', 'capabilities'],
     move: ['url', 'library_folder', 'from'],
     read: ['url', 'path', 'paths', 'at', 'limit', 'cursor', 'type_url'],
     history: ['url', 'all'],
@@ -78,16 +75,17 @@ function linesOf(description: string, actions: readonly string[]): string[] {
 
 /**
  * What one action takes, from the whole `definition`: its own line, then each argument with its type and text. Without
- * an action (or with one the tool does not have): a short tool's whole contents, or the list of actions to ask about.
+ * an action (or with one the tool does not have): a short tool's whole contents, or the list of actions to ask about,
+ * then `topics`, the line that names what else `help` answers (`helpTopicsLine` in `skill.ts`).
  */
-export function actionHelp(definition: ToolDefinition, action?: unknown): string {
+export function actionHelp(definition: ToolDefinition, action?: unknown, topics?: string): string {
   const { name: tool, description, inputSchema } = definition;
   const all = Object.keys(ACTION_ARGUMENTS[tool]);
   const one = typeof action === 'string' && Object.hasOwn(ACTION_ARGUMENTS[tool], action) ? action : null;
   if (!one && tool === 'Artifact') {
     // What a type can do is not an action of the tool: `upload` and `check` are looked for here all the same.
     const asked = typeof action === 'string' && action && action !== HELP_ACTION ? `Artifact has no action ${action}. If it is a type or a template (/open-artifacts ${action}), make one with {action: "quickstart", type: "${action}", intent}. If it is one of an artifact's own actions, run it with {action: "call", url, name: "${action}", args}; {action: "read", url} lists those.\n` : '';
-    return `${asked}Ask {action: "${HELP_ACTION}", name: "<action>"} what one takes: ${all.join(', ')}.`;
+    return `${asked}Ask {action: "${HELP_ACTION}", name: "<action>"} what one takes: ${all.join(', ')}.${topics ? `\n${topics}` : ''}`;
   }
   const takes = [...new Set((one ? [one] : all).flatMap((name) => argumentsOf(definition, name)))];
   const lines = one ? linesOf(description, [one]) : [description];

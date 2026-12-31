@@ -18,11 +18,10 @@
  * Platform neutral: no Node or DOM APIs.
  */
 
-import { HELP_ACTION } from './action-arguments.ts';
 import { offeredText } from './offered-text.ts';
 import { WHEN_TO_MAKE_ONE, type TypeSummary } from './prompt.ts';
 import { ownTypeIds } from './short-tools.ts';
-import type { JsonSchemaProperty, ToolDefinition, ToolName } from './tools.ts';
+import { HELP_ACTION, type JsonSchemaProperty, type ToolDefinition, type ToolName } from './tools.ts';
 
 interface LeanTool {
   description: string;
@@ -89,7 +88,7 @@ export function leanToolDefinitions(definitions: readonly ToolDefinition[], opti
       // Not offered here: `capabilities` without pages.
       if (!whole) continue;
       const { description: _whole, ...schema } = whole;
-      properties[name] = { ...schema, ...(name === 'action' ? { enum: [HELP_ACTION, ...(whole.enum ?? [])] } : {}), ...(text ? { description: text } : {}) };
+      properties[name] = { ...schema, ...(name === 'action' ? { enum: [HELP_ACTION, ...(whole.enum ?? []).filter((value) => value !== HELP_ACTION)] } : {}), ...(text ? { description: text } : {}) };
     }
     // help needs no url.
     const required = tool.inputSchema.required?.filter((name) => name === 'action');

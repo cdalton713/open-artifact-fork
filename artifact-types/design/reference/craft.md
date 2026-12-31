@@ -97,9 +97,18 @@ If you do not have an icon, asset, or component, draw a placeholder:
 in hi-fi design, a placeholder is better than a bad attempt at the
 real thing.
 
+### Generated pictures and transcripts
+
+From what the status at the top of the type's instructions lists: **image** for real pictures in place of grey
+placeholders (a hero, avatars, a made-up product's shots) and a poster's key visual (Making a
+picture, below); **transcript** for a recording they give you (a briefing, interviews), transcribed first so you work
+from its text. Only where the design needs them. They spend the person's quota or account: `draft` first, one batch, no
+remaking over and over. The usual rules on real people, trademarks and copyright hold; every picture gets alt text.
+Never promise a kind the status doesn't list; asked for one, say it is set up in Settings → Models.
+
 ### Making a picture
 
-When to generate one: SKILL.md, Generated pictures and transcripts.
+When to generate one: Generated pictures and transcripts, above.
 Draw the picture, or let type carry the design, wherever that does
 the job. Their own people, places, products and logos are never
 generated: they get a picture slot (`format.md`, A picture slot).
@@ -209,6 +218,9 @@ against what is behind it (3:1 from 24px). Caption grey and coloured
 fills under white text fail most often: darken both. Colors that must be
 told apart also differ in lightness, not hue alone; prefer blue/orange to
 red/green.
+
+Text 4.5:1, even 11px grey labels (3:1 at 24px+); 4.3:1 still
+fails: pick shades that pass.
 
 ### Landing pages and marketing artboards
 

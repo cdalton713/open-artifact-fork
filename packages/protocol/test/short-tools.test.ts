@@ -19,6 +19,9 @@ test('short tools: within what Codex keeps, whatever is offered, and all three w
   }
   const together = bytes(shortToolDefinitions(toolDefinitions()));
   assert.ok(together <= 10_000, `every request of every session carries ${together} bytes of tools`);
+  // What a model gets of them, with every setting that adds arguments.
+  const seen = shortToolDefinitions(toolDefinitions(all)).reduce((sum, { name, description, inputSchema }) => sum + JSON.stringify({ name, description, inputSchema }).length, 0);
+  assert.ok(seen <= 9_400, `${seen} characters`);
 });
 
 /** Arguments whose name and values say it all: no text, on purpose. */
@@ -52,6 +55,12 @@ test('short tools: a doc to be sent is read first, since the person may have giv
 
 const builtinTypes: TypeSummary[] = BUILTIN_TYPE_IDS.map((id) => ({ id, title: id, source: 'builtin' }));
 const template = (n: number): TypeSummary => ({ id: `my-template-${n}`, title: `Template ${n}`, source: 'installed', base: ['page'], lastUsed: n });
+
+test('short tools: that the instructions are still there is said in at most 80 characters', () => {
+  const text = shortToolDefinitions(toolDefinitions())[0]!.inputSchema.properties.have_instructions!.description!;
+  assert.match(text, /instructions/);
+  assert.ok(text.length <= 80, `${text.length} characters`);
+});
 
 test('short instructions for Codex: within what it keeps, with the built-in types and the templates used last', () => {
   for (const agentAccess of ['protected', 'sharing', 'full'] as const) {
@@ -91,6 +100,17 @@ test('short instructions: well within the 2,048 characters some apps keep, whate
       if (count) assert.match(text, new RegExp(`Types: .*\\bmy-template-${count}\\b`), what);
     }
   }
+});
+
+test('short instructions: the templates used last are the ones that fit, printed by id, so using one changes nothing', () => {
+  const added = (count: number, last: number): TypeSummary[] => Array.from({ length: count }, (_, i) => ({ ...template(i + 1), lastUsed: i + 1 === last ? 1_000 : i }));
+  const text = (types: TypeSummary[]) => shortInstructions({ types: [...added(0, 0), ...types, ...builtinTypes] });
+  assert.match(text(added(3, 2)), /one fits: my-template-1, my-template-2, my-template-3\.\n/);
+  assert.equal(text(added(3, 2)), text(added(3, 1)));
+  const many = text(added(200, 7));
+  const ids = /one fits: (.*) and \d+ more/.exec(many)![1]!.split(', ');
+  assert.ok(ids.includes('my-template-7') && ids.includes('my-template-200') && !ids.includes('my-template-1'), ids.join());
+  assert.deepEqual(ids, [...ids].sort());
 });
 
 test('short instructions: say how to begin, where output goes, what a page sends and what is not to be done unasked', () => {

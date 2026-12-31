@@ -45,8 +45,8 @@ export const COMMAND = 'open-artifacts';
 /** The `customType` of the messages this extension puts in a session. */
 export const MESSAGE_TYPE = 'open-artifacts';
 
-/** How the skill reads for OMP: native tools, and pages shown in the computer's browser (OMP has no page view). */
-const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, agentName: AGENT_NAME, tools: 'native', opens: 'system' };
+/** How the skill reads for OMP: the entry form (`quickstart` answers the steps), native tools, and pages shown in the computer's browser (OMP has no page view). */
+const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, form: 'entry', agentName: AGENT_NAME, tools: 'native', opens: 'system' };
 
 /**
  * OMP's profile, also reported in `hello`: a daemon that does not ship `harnesses/omp.json` (an older one already

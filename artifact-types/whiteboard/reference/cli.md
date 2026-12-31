@@ -3,14 +3,16 @@
 Read this when no Artifact tool runs the board for you (standalone), and, under a host, when the person asks about
 the board's history, an archive of it, sharing it on the local network, or keeping it in git. Under a host, never run
 `open`, `serve`, `share`, `wait` or `stop`: the host serves the page.
+`SKILL.md`, `reference/` and `scripts/` are the type's own files: leave them as they are.
 
 Standalone, a new board is a folder `designs/<slug>/` in the working directory unless the person names another
 (`<slug>`: the title in lowercase words joined by `-`; a title not in Latin letters takes a short English rendering
 of it). The first `write-db` that writes `board/meta` starts it.
 
 `open-artifacts` below stands for `node <this skill's folder>/scripts/cli.mjs` (Node 22 or later).
+`read-db` and `write-db` are its reads and writes.
 
-**Standalone**, the same documents through the CLI:
+`SKILL.md` says `set`, `update` and `delete` for both ways of writing. **Standalone**, the same documents through the CLI:
 
 | Command | What it does |
 |---|---|
@@ -62,6 +64,11 @@ Each comment lands in `<root>/comments.json` with what it is pinned to.
 
 ## Sharing
 
+Sharing is the person's: `Artifact {action: "open", url, panel: "share"}` opens the Share panel for them, and
+`Artifact {action: "share", url}` tells you how it is shared. Never turn it on yourself. Its Export page saves a
+PNG, a GIF or MP4 while arrows flow, and the board file; Settings is the owner's: leave the thumbnail as it is unless
+asked.
+
 The person can open the board to people on the same Wi-Fi or LAN, one link per role: `editor` changes it,
 `commenter` comments, `viewer` looks. Whoever opens a link types a name and is in as that role; their page goes
 read-only (or comment-only) by itself and the server refuses the rest. Commenters add and answer comments without
@@ -85,6 +92,9 @@ computer they stay the owner even when they open a link.
 - The links and the people who joined are in `<root>/.sharing.json`: leave it, and keep it out of git.
 
 ## History
+
+Every change to the board is kept as a version: `Artifact {action: "history", url}` lists them, here or on a site, and
+`read` with `at: <n>` gives a file as one left it.
 
 Every change to the board is kept in `<root>/history/`: one version per burst of edits by one author (the person
 in the page, you, or the original files), the newest 500. `open-artifacts history <root> [--json]` lists them, newest

@@ -14,6 +14,9 @@ the other pages.
 
   - `v`: the index version: 4 for an inline deck, 5 for a deck with `format`. A larger number than
     the page knows (over 5) is a warning.
+  - On an existing index, keep every key you don't change;
+    never add `lists` or `format` to a deck with slides unless **Ask agent to fix** requests `format`; fill empty or
+    `Untitled` `title`.
   - `createdOnFiles` and `lists`: an index YOU create carries both exactly as shown, `at` = now. Never
     add `lists` to an index that exists without it (it changes how that deck's lists render).
   - `format`: only in a source deck, `{"v":1,"shared":["project/deck.css"]}`: its slides are HTML
@@ -24,10 +27,13 @@ the other pages.
   - `moves`: optional code-frame transition durations keyed as `"<from>><to>": {"seconds": 2.4}` (`code-frames.md`).
   - `layouts`: optional list of reusable layout files under `project/layouts/*.html` (up to 40).
   - `importing`: transient marker kept while a PowerPoint or PDF browser import is unfinished (`import.md`).
+    Keep `guides`, `moves` and `layouts`. When `importing` is present, leave missing
+    pages and layouts for **Import the rest**. Pick the same file again to preserve completed pages and edits.
   - `title`: the deck's name. Empty or "Untitled": give it one.
   - `cover`: the id of the slide that stands for the deck (a warning if no such slide).
   - `order`: the slide ids in deck order. A slide file that `order` leaves out still shows, after the
-    listed ones, sorted by id; an id with no file is skipped (a warning). The page rewrites `order`
+    listed ones, sorted by id; an id with no file is skipped (a warning). Name ids for what the slide holds (`cover`, `pricing`,
+    `roadmap-2`) and keep them stable. The page rewrites `order`
     without the missing ids the next time it changes the index.
   - `sections`: the outline. Any key (`[A-Za-z0-9_-]{1,64}`) → `{"description": "<one sentence>",
     "start": "<the id of its first slide>"}`; a section runs to the next one's start. At most 100;
@@ -142,6 +148,12 @@ A copy changes only when it is synced. A person can turn on automatic sync for a
 to them, and do not edit the files of an installed copy, which pauses it. A file of the earlier copy this one no longer has: delete it from
 `project/ds/<folder>/`.
 
+## Reviewing a deck
+
+Use the host's slide emulator if available. Otherwise preview dense diagrams, pinned labels
+and slides the person flags. Open **Check layout** from the zoom menu. Inspect each finding
+on its slide. Check timing in **Present**. Without a preview, link to the slide and name the step to check.
+
 ## Changing the deck
 
 People edit live, even while you work: start from what you just read, never an older copy, and change
@@ -179,9 +191,10 @@ along with the change. A change of words alone installs nothing.
      made meanwhile would otherwise be undone.
 3. **Check**: `open-artifacts check <root>` until it reports no errors (the Artifact tool: `call` `check`).
 
-Show the saved deck. For visual or timing changes, use the review steps under Creating in `SKILL.md`.
+Show the saved deck. For visual or timing changes, use the review steps above (Reviewing a deck).
 A check of the files cannot tell you, for example, whether a label covers a plotted point.
 
 A deck changes its slides, speaker notes, typefaces, title and order only through these files. To the
 person, this is their deck being saved: name the slides you are changing ("slide 3, Pricing"), never
-files or commands.
+files or commands. Link to that slide using the deck URL and its stable fragment, such as `#slide-~pricing`.
+The link follows the slide through a reorder. Use `#slide-7` when the position itself matters.

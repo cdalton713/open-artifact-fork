@@ -1,6 +1,7 @@
 # Prototypes with several screens
 
-Choose the structure before writing `canvas.json`.
+Choose the structure before writing `canvas.json`. One screen or a few tiny steps fit one file. Give static screens
+separate boards. Link them for click-throughs.
 
 | What the person needs | What to write |
 |---|---|
@@ -10,6 +11,8 @@ Choose the structure before writing `canvas.json`.
 | A selection, cart or draft that travels between screens | One running `Main.dc.html` and a sibling file per screen. |
 
 ## Share state during one run
+
+Main owns state and imports each screen's file. Keep that screen's UI there. Never import Main from a screen.
 
 1. Keep the data, shared state and current screen in Main. Its template contains only `<sc-if>` branches
    around `<dc-import>`s and any shared shell such as a tab bar.
@@ -23,7 +26,7 @@ Choose the structure before writing `canvas.json`.
 6. Split by what changes together. Extract parts shared by screens. There is no line limit.
 7. In `canvas.json`, set `is_interactive: true` only on Main unless a screen also works on its own. Place
    screens beside Main on the same canvas page and shared parts on a Components page. List every file.
-8. Write Main first, then one file at a time in `order`. Expect a `hint-size` placeholder while a child is
+8. Write Main first, then each screen, then shared parts, one file at a time in `order`. Expect a `hint-size` placeholder while a child is
    missing. After the last file run `open-artifacts check <root>`, preview each board and try the flow from Main.
 
 Already have one large Main? Follow [Split an existing Main](revising.md#split-an-existing-main).

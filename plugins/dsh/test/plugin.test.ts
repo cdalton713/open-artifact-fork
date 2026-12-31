@@ -632,7 +632,7 @@ describe('skill', () => {
     assert.ok(!('rank' in skill));
     assert.equal(skill.content, '# From the daemon\n\n## Installed types\n\n- `slides`: Slides\n');
     assert.equal(skill.description, 'Daemon words.');
-    assert.deepEqual(asked, [{ command: 'open-artifacts', agentName: 'Agent', tools: 'native', opens: 'host' }]);
+    assert.deepEqual(asked, [{ command: 'open-artifacts', form: 'entry', agentName: 'Agent', tools: 'native', opens: 'host' }]);
   });
 
   it("is the kit's own without it, saying how to find the types", async () => {
@@ -641,7 +641,9 @@ describe('skill', () => {
     const [candidate] = await provider.list();
     const skill = await provider.get(candidate!);
     assert.doesNotMatch(skill.content, /^---/);
-    assert.match(skill.content, /type_url/);
+    // The entry form: quickstart answers the catalog and the steps.
     assert.match(skill.content, /quickstart/);
+    assert.match(skill.content, /pick from `catalog`/);
+    assert.ok(skill.content.length <= 4_000, `${skill.content.length} characters`);
   });
 });

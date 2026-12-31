@@ -106,6 +106,12 @@ in `read <root>` (or `$lid:p`).
 
 ## Dropdown lists
 
+The chip that shows a list's option in the text (`SKILL.md`, Chips):
+
+| `type` | Where | Fields |
+|---|---|---|
+| `dropdown` | in text | `enum`: a dropdown list's id (or `$lid:<alias>`), `index`: the option (0-based), or `null` for none yet. |
+
 - `create enum` adds one: `{"name", "options": [{"name"}, …]}`. `read <root>`'s `enums` lists each with its `id`
   and its options' names.
 - `{"verb": "read", "ref": {"object": "enum", "id": "<list id>"}}` (in a batch, or as `open-artifacts read <root>

@@ -40,6 +40,7 @@ There is no house look beyond the default typefaces. The fonts are the faces you
   - a table row ≈ 2.1 × the font size per line of text in its tallest cell: at 32px one row ≈ 70px, so
     9 rows ≈ 630px, which does not fit under that heading; a two-line cell counts twice;
   - a card = lines × font-size × line-height + padding.
+  - a heading ≈ size × lines × 1.1.
 
   Never give a text box a fixed `height` smaller than that total: leave the height out. Too tall: 24–28px
   for tables, or split the slide.
@@ -127,6 +128,9 @@ of the height reads as unfinished. Spread the column on purpose:
   heading lands, differently on every slide.
 
 Plan the `gap`s so the blocks span the 824px.
+
+Fill about 70% of the column, or use `justify-content:space-between` or
+a `flex:1` spacer. Touching boxes share one stroke (`border-top:none` on each after the first) or keep a gap.
 
 ## Content rules every artifact type shares
 

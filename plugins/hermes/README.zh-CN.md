@@ -21,7 +21,7 @@ hermes plugins enable open-artifacts
 hermes config set plugins.entries.open-artifacts.allow_gateway_injection true
 
 # 3. 按 Hermes 原生工具渲染的 skill，用文件夹自带的运行时
-node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes
+node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes --form entry
 ```
 
 请用克隆，不要运行 `hermes plugins install openartifactsai/open-artifacts-hermes`：这条命令的安全扫描会把运行时里压缩过的文件判为混淆代码，拦下安装（Hermes Agent 0.23.4）。
@@ -42,7 +42,7 @@ node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifac
 
 ```bash
 git -C ~/.hermes/plugins/open-artifacts pull
-node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes
+node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes --form entry
 ```
 
 第二行就是再做一遍第 3 步，让 skill 跟上新版本。然后重启 gateway，或者开一个新会话。链接的是 ZIP 里的文件夹时，把解压目录在原路径换成新版 ZIP 里的，再运行第二行。插件是 `agents install` 装的时，先更新 Open Artifacts，再运行 `open-artifacts agents update hermes`（Desktop：**升级**）：它替换链接指向的文件夹，并重新渲染 skill。用的是 `agents prepare` 为手动步骤准备的文件夹时，先更新 Open Artifacts，再运行一次 `open-artifacts agents prepare hermes`（Desktop：**准备文件夹**），然后运行第二行。
@@ -106,7 +106,7 @@ daemon 给 Hermes 用的 profile 是 `packages/daemon/harnesses/hermes.json`（h
 
 ## 已知限制
 
-- **用工具，不用命令行。** agent 应当用这三个工具做作品、改作品。它在 shell 里运行的 `open-artifacts` 命令，不加 `--harness hermes` 时以 harness `cli` 的身份说话；加了也只有在设置了 `HERMES_SESSION_KEY` 的地方（经典 CLI 会话没有）才能指明会话。daemon 会把它当成和会话工具不同的另一个主人，那份作品的评论就会送到那边，而不是这个对话。用 `--harness hermes` 渲染的 skill 会让 agent 使用工具。
+- **用工具，不用命令行。** agent 应当用这三个工具做作品、改作品。它在 shell 里运行的 `open-artifacts` 命令，不加 `--harness hermes` 时以 harness `cli` 的身份说话；加了也只有在设置了 `HERMES_SESSION_KEY` 的地方（经典 CLI 会话没有）才能指明会话。daemon 会把它当成和会话工具不同的另一个主人，那份作品的评论就会送到那边，而不是这个对话。用 `--harness hermes` 渲染的 skill 会让 agent 使用工具。加上 `--form entry`，它只写怎样开始，其余由工具给出。
 - **不能恢复会话。** `caps.wake.resume` 是 `false`：发给已经不在线的会话（例如已结束的 `hermes chat -q`）的唤醒，会在收件箱里等到那个会话再次调用工具。
 - **会话 key 就是对话 key。** 在 gateway 里，会话 key 对应一个对话（一个私聊、一个子区）。同一个对话里开新会话（`/new`）key 不变，所以这个对话的作品和评论都还归它。
 - **Hermes 里不显示页面。** 不回答 `host.open`：页面在浏览器里打开，或者以链接给出。

@@ -1,5 +1,8 @@
 # Importing and exporting
 
+Under a host these are `Artifact {action: "call", url, name, args}`: `export` takes `args:
+{format, tab?, paper?, out?}` and `import` takes `args: {file: "<absolute path>", name?}`.
+
 ## Importing a file
 
 `import` turns a file someone gave you into something people can edit and comment on, without you retyping it. Use
@@ -24,6 +27,12 @@ title'/>`, and in markdown `![its title](https://www.youtube.com/watch?v=…)` (
 site. People add one with **Media → Embed a video link**, or by pasting its link on an empty line. The page accepts PNG, JPEG, GIF, WebP, static SVG, MP4 and WebM up to 25 MiB per file.
 The browser converts SVG to PNG before upload (up to 16 megapixels). If you place an SVG from the CLI
 directly, use the static diagram subset, within 256 KiB and 262,144 characters. Use PNG for complex drawings.
+
+### Placing a picture
+
+Use the ID from `upload` in `![description](blob/<id>)` for pictures, MP4 or WebM. A captioned figure in one op:
+`<figure>` around an image (or an embed chip) and its `<figcaption>…</figcaption>`.
+`![title](<YouTube link>)` plays the video in the page. Formats, sizing, cropping, exports: in this file.
 
 ### Picture size and crop
 

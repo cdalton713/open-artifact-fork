@@ -15,6 +15,11 @@ import {
   TOOL_DEFINITIONS,
   TOOL_REMOTE_ACTIONS,
   actionKindOf,
+  HELP_ACTION,
+  HELP_TOPICS,
+  delegationInstructions,
+  helpTopic,
+  helpTopicsLine,
   agentPrompt,
   confirmNote,
   mcpTool,
@@ -124,7 +129,7 @@ test('skill: rules go first and win; confirm only changes wording', () => {
 test('skill: the entry form is short and defers to quickstart', () => {
   const entry = renderSkillBody({ command: 'artifact', tools: 'native' }, 'entry');
   const lines = entry.split('\n').filter((line) => line.trim()).length;
-  assert.ok(lines <= 22, `entry form is short (${lines} lines)`);
+  assert.ok(lines <= 24, `entry form is short (${lines} lines)`);
   // The command is never answered in the reply: its words may name something the model could do there.
   for (const form of ['entry', 'full'] as const) {
     assert.match(renderSkillBody({}, form), /Typed as a command, .* end in an artifact, however small the request/, form);
@@ -133,6 +138,14 @@ test('skill: the entry form is short and defers to quickstart', () => {
   assert.ok(entry.includes('The first word after `/artifact` may name what to make it with: the id of an installed type (`slides`) or'));
   assert.ok(entry.includes('quickstart'));
   assert.ok(entry.includes('existing'));
+  // Everything else (comments, changing, sharing, …) is a topic of help.
+  for (const o of [{}, { tools: 'mcp' }, { tools: 'native' }, { tools: 'cli', cli: 'open-artifacts' }] as const) {
+    const text = renderSkillBody(o, 'entry');
+    assert.ok(text.length <= 4_000, `${JSON.stringify(o)}: ${text.length} characters`);
+    assert.ok(text.includes(`\n\n${helpTopicsLine(o)}`), JSON.stringify(o));
+    // A plugin's has the guides beside it; one rendered for a harness may be a SKILL.md alone.
+    assert.equal(text.includes(AUTHORING_GUIDE_URL['new-type'].replace('new-type.md', '<file>')), 'tools' in o, JSON.stringify(o));
+  }
   assert.ok(entry.includes('view_url'));
 });
 
@@ -148,6 +161,77 @@ test('skill: quickstart steps share the skill pieces and follow the comment rout
   assert.ok(quickstartSteps({ comments: 'draft' }).includes('put into their message box'));
   assert.ok(quickstartSteps({ comments: 'inbox' }).includes('"check the comments"'));
   assert.ok(quickstartSteps({ opens: 'host', comments: 'hook' }).includes('Your app shows the page by itself'));
+});
+
+/** What each topic holds, a passage for each thing the skill and the steps said in full before there were topics. */
+const IN_TOPICS: Record<string, string[]> = {
+  comments: [
+    'While nothing can start your turn, the page says so',
+    '`ArtifactComments {action: "reply", url, thread_id, text, resolve: true}`',
+    'pass the ID on its `Request:` line as `thread_id`',
+    'A Docs follow-up submitted with "Send to agent" checked',
+    'resolve and reopen take `asked_in: "chat"` for these',
+    'unique prefix of at least three characters',
+    '`Marks (N)` lines',
+    '`_comments/`, where the pictures are kept',
+    'On pins with several avatars',
+    'A reviewer can close the card',
+    'name: "context"}',
+    'name: "show", args: {at: ["traffic"]}}',
+    'name: "asking"}',
+    'ask in the conversation before anything beyond it',
+  ],
+  changing: ['do not make a second artifact for a new version', '`changed_files`', '`executionStatus: "not_executed"`', '`set` and `delete` of an existing document need it', 'answers `not_granted`'],
+  sharing: ['panel: "share"}` opens its Share panel', '`panel: "export"`', 'says `web_share`', 'answers `scope_missing`', 'answers `upgrade_required`'],
+  sites: ['keeps a whole copy on this computer', 'use `cloud.view_url`', 'action: "sync", url}', 'answer `mine`', 'open-artifacts pull <link>', 'An artifact someone else shared with the person on a site', 'and `cloud.owner` says whose it is', '`sync` answers `ended`'],
+  folders: ['library_folder: "fld_…" | "top", from?}', '`folder create <name>', 'A shared folder is not deleted', 'Use `library_folder: "top"`', 'Default design system', 'Only the person chooses a default'],
+  import: ['/copy`)', 'https://claude.ai/artifact/<id>', 'is refused, its `fix` saying how to bring it over', "a Motion film's source ZIP"],
+  ownership: ['If publish says no session could be identified', 'An artifact no session owns', 'action: "adopt", url}` first', 'another home: do not adopt its folder', 'Deleting keeps its folder'],
+  embedding: ['no camera, microphone, location or clipboard', '`reference/live-artifacts.md` in slides', '`embed` in page'],
+  plugins: ['agents install | update | uninstall | migrate', '`open-artifacts agents list` only reads', 'open-artifacts-doubao.zip', 'open-artifacts-minimax.zip', 'open-artifacts-trae.zip', 'Names from before 0.23'],
+};
+const flat = (text: string): string => text.replace(/\s+/g, ' ');
+
+test('help: every topic is there, within its budget, and holds what the skill and the steps leave out', () => {
+  assert.deepEqual(Object.keys(IN_TOPICS).sort(), [...HELP_TOPICS].sort());
+  for (const name of HELP_TOPICS) {
+    const text = helpTopic(name)!;
+    assert.ok(text.length > 200 && text.length <= 10_000, `${name}: ${text.length} characters`);
+    assert.doesNotMatch(text, /\{\{/, name);
+    for (const passage of IN_TOPICS[name]!) assert.ok(flat(text).includes(passage), `${name}: ${passage}`);
+  }
+  for (const access of [undefined, 'protected', 'sharing', 'full'] as const) {
+    assert.ok(helpTopic('sharing', { agentAccess: access, tools: 'mcp' })!.startsWith(delegationInstructions(access)), String(access));
+  }
+  assert.equal(helpTopic('share'), null);
+  assert.equal(helpTopic('constructor'), null);
+});
+
+test('help: topics are written for the harness as the steps are', () => {
+  assert.match(helpTopic('comments', { comments: 'draft', agentName: 'Acme' })!, /^Comments the person sends from the page \("Send to Acme"\) are put into their message box/);
+  assert.match(helpTopic('sharing', { tools: 'cli', cli: 'my-app oa' })!, /`my-app oa config get agentAccess`/);
+  assert.doesNotMatch(helpTopic('folders', { builtins: ['slides'] })!, /design/i);
+  // A site's own server: no command line, folder or plugin of this computer.
+  assert.match(helpTopic('sharing', { hosted: true })!, /^On this site/);
+  assert.equal(helpTopic('plugins', { hosted: true }), null);
+  assert.doesNotMatch(helpTopicsLine({ hosted: true }), /plugins|sites|send/);
+});
+
+test('help: the index names every topic in at most 700 characters, in the steps and in the skill', () => {
+  const index = helpTopicsLine();
+  assert.ok(index.length <= 700, `${index.length} characters`);
+  for (const name of HELP_TOPICS) assert.ok(index.includes(`\`${name}\` (`), name);
+  assert.ok(quickstartSteps({}).endsWith(index));
+  assert.ok(renderSkillBody().includes(`\n${index}\n\n## A new template`));
+});
+
+test('skill: the steps and the whole skill keep within their budgets', () => {
+  const steps = quickstartSteps({ tools: 'mcp' });
+  assert.ok(steps.length <= 6_000, `steps: ${steps.length} characters`);
+  assert.ok(renderSkillBody().length <= 26_000, `skill: ${renderSkillBody().length} characters`);
+  for (const text of [steps, renderSkillBody()]) {
+    for (const said of ['`Artifact {action: "help", name: "comments"}`', '`Artifact {action: "help", name: "sharing"}`', 'bypass a refusal', 'second artifact for a new version', '**Read before you change.**', 'resolve: true}`']) assert.ok(flat(text).includes(said), said);
+  }
 });
 
 test('skill: the types section puts author text on one line, without tags', () => {
@@ -200,13 +284,13 @@ test('action kinds: one table covers every action of every tool', () => {
   assert.equal(TOOL_ACTION_KINDS.ArtifactData.delete, 'write', 'deleting a record is a write; deleting an artifact is remove');
   assert.equal(TOOL_ACTION_KINDS.ArtifactComments.wait, 'read');
   assert.equal(actionKindOf('Artifact', undefined), 'write', 'publish when the action is left out');
-  for (const tool of TOOL_DEFINITIONS) assert.deepEqual(tool.actions, TOOL_ACTION_KINDS[tool.name]);
+  for (const tool of TOOL_DEFINITIONS) assert.deepEqual(tool.actions, tool.name === 'Artifact' ? { ...TOOL_ACTION_KINDS.Artifact, [HELP_ACTION]: 'read' } : TOOL_ACTION_KINDS[tool.name]);
 });
 
 test('action kinds: MCP lists them under _meta, never as a field of its own', () => {
   const listed = mcpTool(TOOL_DEFINITIONS[0]!);
   assert.equal(listed.actions, undefined);
-  assert.deepEqual((listed._meta as Record<string, unknown>)[MCP_ACTIONS_META], TOOL_ACTION_KINDS.Artifact);
+  assert.deepEqual((listed._meta as Record<string, unknown>)[MCP_ACTIONS_META], { ...TOOL_ACTION_KINDS.Artifact, [HELP_ACTION]: 'read' });
   assert.deepEqual(mcpTool({ name: 'ShowArtifact', _meta: { ui: 1 } }), { name: 'ShowArtifact', _meta: { ui: 1 } });
   assert.equal(listed.remoteActions, undefined);
   assert.deepEqual((listed._meta as Record<string, unknown>)[MCP_REMOTE_ACTIONS_META], TOOL_REMOTE_ACTIONS.Artifact);
@@ -266,4 +350,22 @@ test('skill: its description names making a template and fits the 1024 character
   const description = skillDescription();
   assert.ok(description.includes('make an Open Artifacts template or type'));
   assert.ok(description.length <= 1024, `${description.length} characters`);
+});
+
+test('skill: the short description still says what it makes, the command, the other uses, and when not', () => {
+  const description = skillDescription({ short: true });
+  assert.ok(description.length <= 450, `${description.length} characters`);
+  for (const said of ['decks', 'designs', 'whiteboards', 'diagrams', 'dashboards', 'docs', 'spreadsheets', 'animations', 'pages', 'keeps, edits, comments on, presents or shares', '`/open-artifacts <type or template> <what to make>` always makes one', 'answer comments', '微信公众号草稿箱', '飞书', 'Google Docs', 'a blog', 'make a template or type', 'Not for answers read once, code, or a file format they named']) {
+    assert.ok(description.includes(said), said);
+  }
+  assert.ok(renderSkill({ form: 'entry', short: true }).includes(`\ndescription: ${description}\n`));
+  // One line of plain YAML.
+  assert.doesNotMatch(description, /: | #|\n/);
+});
+
+test('skill: what the notes of an app with cards leave out is in the step that shows the page', () => {
+  const steps = flat(quickstartSteps({ tools: 'mcp' }));
+  for (const said of ["open `view_url` in your app's built-in browser", 'even if you show a card', 'call `ShowArtifact {url}`', 'When the person presses "Send comments" on a card, read and answer them', 'call `Artifact {action: "open", url}` once', '**Always include `view_url`**']) assert.ok(steps.includes(said), said);
+  const host = flat(quickstartSteps({ opens: 'host' }));
+  for (const said of ['With a `ShowArtifact` tool, call `ShowArtifact {url}` too', 'presses "Send comments" on it, read and answer them', '**Always include `view_url`**']) assert.ok(host.includes(said), said);
 });

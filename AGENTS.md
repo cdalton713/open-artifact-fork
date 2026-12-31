@@ -39,6 +39,7 @@ npm run test:integration       # Process-isolated stateful/server/subprocess poo
 npm run test:packaging         # No-browser packaged plugin and runtime lifecycle suites (also run in Ubuntu CI)
 npm run check                  # typecheck + unit/integration tests
 npm run e2e                    # Full E2E suite (supports: --only <suite>, --no-browser, --concurrency <n>)
+node scripts/token-budget.mjs  # Size of every text an agent gets, beside its limit (run after changing one)
 npm run test:sea               # Build and test the single executable (official Node 25.5+; not in npm test)
 open-artifacts doctor --harness <name> [--session <id>]   # Check a setup; with --session, an app's conformance run
 node scripts/build-wasm.mjs    # Only needed when modifying Rust crates in crates/

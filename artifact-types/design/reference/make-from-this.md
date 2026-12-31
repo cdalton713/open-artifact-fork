@@ -4,6 +4,7 @@ Read this FIRST when asked for a deck, an animation, a document, a page in anoth
 page made from artboards on this canvas. Read it too before you answer a person who asks how to get the
 design into Canva or Figma, for the whole design as files, or for a page at another screen width or a screenshot of
 it (What the person exports, at the end).
+An artifact made FROM this canvas is not delivered until its link card is on the canvas.
 
 ## A deck, an animation or a doc made from artboards
 
@@ -56,9 +57,17 @@ to `Home.dc.html` show in both. Never copy the page's markup into a second file:
 
 ## What the person exports
 
-Use the artboard link from `SKILL.md` to put the right board in view. If the design opens full window,
+When your reply mentions an artboard or a canvas page, give its link: the editor's `url` followed by `#artboard-<name>` (the
+artboard selected and in view), `#play-<name>` (running: an interactive artboard as a screen of Prototype view, any other
+full window) or `#page-<id>` (a page id from the index).
+`<name>` is its path under `project/` without `.dc.html`, in lower case, each run of other characters one `-`
+(`screens/Sign In.dc.html` → `screens-sign-in`). A name that fits two artboards opens nothing.
+
+Use that artboard link to put the right board in view. If the design opens full window,
 the back arrow takes the person to the canvas. On a small screen or at low zoom, zoom in to reveal the
-controls or expand the board. In a Shell, **Share → Export** offers the download choices.
+controls or expand the board. In a Shell, **Share → Export** offers the download choices. Link the artboard
+for an exact-size PNG or single PDF. For transparency use **Properties → Export** on its root element.
+For a local preview, unpack the artboard’s HTML zip and open its `.dc.html` file.
 
 - For a single printable file, choose **PDF** for that artboard, then print the PDF. Check which boards
   are included before saving. A page export can include the other artboards too.

@@ -133,7 +133,8 @@ test('MCP: an app that sends its model every tool whole gets the lean ones, and 
   assert.ok(instructions.length <= 600 && instructions.includes('agentAccess: protected'), instructions);
   const whole = await ask('tools/list', {}, { 'X-Open-Artifacts-Loading': 'always' });
   assert.ok(JSON.stringify(whole.tools).length > 15_000);
-  assert.doesNotMatch(JSON.stringify(whole.tools), /"help"/);
+  // Those declare every argument, so none goes in args.
+  assert.ok('library_folder' in (whole.tools[0]!.inputSchema as { properties: object }).properties);
 });
 
 test('MCP: every app gets the short instructions, whole within what it keeps; the whole ones when asked', async () => {

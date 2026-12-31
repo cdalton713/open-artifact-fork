@@ -103,6 +103,14 @@ const writeJson = (file, value) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(value, null, 2));
 };
+/** That a plugin's SKILL.md is the entry form: the plugin gives its app the tools, which say the rest. */
+const assertEntrySkill = file => {
+  const text = fs.readFileSync(file, 'utf8');
+  assert.match(text, /^---\nname: open-artifacts\n/);
+  assert.match(text, /Artifact \{action: "quickstart"/);
+  assert.match(text, /Artifact \{action: "help"|open-artifacts\.ai\/llms\/skills/);
+  assert.ok(text.length < fs.statSync(path.join(SKILL, 'SKILL.md')).size / 4, `${file}: ${text.length} characters`);
+};
 /** Every file under `dir` (relative, `/`-separated) with its bytes' sha256, sorted. */
 const treeOf = dir =>
   fs
@@ -254,7 +262,7 @@ describe('open-artifacts agents', { skip }, () => {
     // What the app runs is the built skill.
     const claudePlugin = readJson(path.join(home, '.claude', 'plugins', 'installed_plugins.json')).plugins['open-artifacts@open-artifacts'][0].installPath;
     assert.equal(readJson(path.join(claudePlugin, 'skills', 'open-artifacts', 'vendor', 'runtime.json')).version, version);
-    assert.equal(fs.readFileSync(path.join(claudePlugin, 'skills', 'open-artifacts', 'SKILL.md'), 'utf8'), fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8'));
+    assertEntrySkill(path.join(claudePlugin, 'skills', 'open-artifacts', 'SKILL.md'));
     assert.equal(readJson(path.join(market(), 'copilot', 'plugin.json')).version, version);
   });
 
@@ -583,6 +591,7 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(market(), 'hermes')));
     const skill = fs.readFileSync(path.join(home, '.hermes', 'skills', 'open-artifacts', 'SKILL.md'), 'utf8');
     assert.match(skill, new RegExp(`^generated-by: open-artifacts ${version.replace(/\./g, '\\.')}$`, 'm'));
+    assertEntrySkill(path.join(home, '.hermes', 'skills', 'open-artifacts', 'SKILL.md'));
     assert.deepEqual([hermes.json.app.plugin.state, hermes.json.app.plugin.source], ['current', 'managed']);
     assert.deepEqual(hermes.json.next.map(next => next.code), ['hermes-restart', 'hermes-grant-model']);
     assert.match(fs.readFileSync(path.join(home, '.hermes', 'config.yaml'), 'utf8'), /- open-artifacts/);
@@ -762,7 +771,7 @@ describe('open-artifacts agents', { skip }, () => {
     const installPath = readJson(path.join(config, 'plugins', 'installed_plugins.json')).plugins['open-artifacts@open-artifacts'][0].installPath;
     assert.equal(installPath, path.join(config, 'plugins', 'cache', 'open-artifacts', 'open-artifacts', version));
     assert.equal(readJson(path.join(installPath, 'vendor', 'runtime.json')).version, version, 'it runs the built skill, at the plugin\'s root');
-    assert.equal(fs.readFileSync(path.join(installPath, 'SKILL.md'), 'utf8'), fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8'));
+    assertEntrySkill(path.join(installPath, 'SKILL.md'));
     assert.ok(fs.existsSync(path.join(installPath, 'scripts', 'open-artifacts.mjs')));
     assert.equal(fs.existsSync(path.join(installPath, 'skills')), false, 'no skills/ folder, whose type skills WorkBuddy would load too');
     assert.equal(fs.readFileSync(path.join(installPath, 'hooks', 'hooks.json'), 'utf8'), fs.readFileSync(path.join(SKILL, 'vendor', 'agent-plugins', 'workbuddy', 'hooks', 'hooks.json'), 'utf8'));
@@ -989,7 +998,7 @@ describe('open-artifacts agents', { skip }, () => {
     assert.deepEqual([done.plugin.state, done.plugin.version, done.plugin.path, done.notes], ['current', version, copy, []]);
     assert.equal(fs.readFileSync(path.join(copy, 'kimi.plugin.json'), 'utf8'), fs.readFileSync(path.join(SKILL, 'vendor', 'agent-plugins', 'kimi', 'kimi.plugin.json'), 'utf8'));
     assert.equal(readJson(path.join(copy, 'vendor', 'runtime.json')).version, version);
-    assert.equal(fs.readFileSync(path.join(copy, 'SKILL.md'), 'utf8'), fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8'));
+    assertEntrySkill(path.join(copy, 'SKILL.md'));
     assert.ok(fs.existsSync(path.join(copy, 'scripts', 'open-artifacts.mjs')));
     assert.ok(fs.existsSync(path.join(copy, 'icon.png')), 'the Personal market reads the icon at the root');
     assert.equal(fs.existsSync(path.join(copy, 'skills')), false, 'no skills/ folder: the root SKILL.md is its only skill');

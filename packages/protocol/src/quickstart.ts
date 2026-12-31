@@ -138,7 +138,7 @@ export function quickstartCatalog(types: readonly QuickstartCandidate[], options
 }
 
 /** How quickstart is asked for one type of the catalog. */
-const ASK_FOR_ONE = 'call Artifact {action: "quickstart", type: "<its id>", intent} to get the call that creates it';
+const ASK_FOR_ONE = 'call Artifact {action: "quickstart", type: "<its id>", intent}';
 
 /**
  * quickstart's `next` beside a catalog: nothing was picked, which is not "nothing fits".
@@ -148,19 +148,16 @@ const ASK_FOR_ONE = 'call Artifact {action: "quickstart", type: "<its id>", inte
  * - `named`: the ids the intent named equally (two or more), listed first.
  */
 export function catalogNext(o: { intent: boolean; templates: boolean; named?: readonly string[] }): string {
-  const where = o.templates
-    ? 'catalog.templates (what the person added, each for the kind of work its line describes) first, then catalog.types (the built-in types)'
-    : 'catalog.types';
-  const prefer = o.templates ? ' When a template and a built-in type both fit, use the template: the person added it for this kind of work.' : '';
-  if (!o.intent) return `Read ${where}, pick the type that fits, and ${ASK_FOR_ONE}.${prefer}`;
+  const pick = `Read ${o.templates ? 'catalog.templates (what the person added), then catalog.types; when both fit, use the template' : 'catalog.types'}. When a line fits, ${ASK_FOR_ONE}.`;
+  if (!o.intent) return pick;
   // A long tie can outgrow the catalog itself, including ids that did not fit there.
   let why = 'No type was picked for you: the request names none exactly. That does not mean none fits.';
   if (o.named && o.named.length > 1) {
     why = o.named.length <= 3
       ? `No type was picked for you: the request names several exactly (${o.named.join(', ')}), listed first in catalog.`
-      : `No type was picked for you. ${o.named.length} types match equally. Each catalog group lists tied matches first.`;
+      : `No type was picked for you. ${o.named.length} types match equally, listed first in catalog.`;
   }
-  return `${why} Read ${where}. When a line fits the request, ${ASK_FOR_ONE}.${prefer} Only when no line fits, answer in your reply or write a plain file.`;
+  return `${why} ${pick} If none does, answer in your reply or write a plain file.`;
 }
 
 /** quickstart's `next`, added when the intent named a built-in type and the person has templates built on it. */

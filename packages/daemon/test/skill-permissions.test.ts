@@ -1,10 +1,10 @@
 import { tempDir, TEST_HOME } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { MCP_ACTIONS_META, TOOL_ACTION_KINDS, type DaemonState, type HarnessProfile, type ToolCallResult } from '@openartifactsai/protocol';
+import { HELP_ACTION, HELP_TOPICS, MCP_ACTIONS_META, TOOL_ACTION_KINDS, type DaemonState, type HarnessProfile, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { homeProfileFile } from '../src/harness-profiles.ts';
@@ -200,6 +200,7 @@ test('quickstart: type answers that type, with steps, rules and replaces for the
   const who: Who = { harness: 'perm-app', session: 'qs-1', workspace };
   const quick = await tool(who, 'Artifact', { action: 'quickstart', type: 'stamp', intent: 'zzqx nothing matches this' });
   assert.equal((quick.recommended as { id: string }).id, 'stamp');
+  assert.equal('description' in (quick.recommended as object), false, 'the type is chosen');
   assert.equal(quick.alternatives, undefined);
   assert.equal(quick.types, undefined);
   assert.equal(quick.catalog, undefined);
@@ -220,6 +221,35 @@ test('quickstart: type answers that type, with steps, rules and replaces for the
   const plain = await tool({ harness: 'mcp', session: 'qs-2', workspace }, 'Artifact', { action: 'quickstart', intent: 'stamp' });
   assert.equal(plain.rules, undefined);
   assert.ok(String(plain.steps).includes('"Send to agent"'));
+});
+
+test('help: a topic is written for the harness that asks, as the steps are; an action keeps its arguments', async () => {
+  const who: Who = { harness: 'perm-app', session: 'help-1', workspace };
+  const help = async (args: Record<string, unknown>, name = 'Artifact', by = who): Promise<string> => String((await tool(by, name, { action: 'help', ...args })).help);
+  assert.match(await help({ name: 'comments' }), /"Send to Perm"/);
+  assert.match(await help({ name: 'comments' }, 'Artifact', { harness: 'mcp', session: 'help-2', workspace }), /"Send to agent"/);
+  assert.match(await help({ name: 'comments' }, 'ArtifactComments'), /"Send to Perm"/);
+  assert.match(await help({ name: 'sharing' }), /agentAccess/);
+  for (const name of HELP_TOPICS) assert.ok((await help({ name })).length > 200, name);
+  // import is both.
+  const both = await help({ name: 'import' });
+  assert.match(both, /^- import \{source\}/);
+  assert.match(both, /claude\.ai\/artifact/);
+  assert.match(await help({ name: 'move' }), /^- move /);
+  for (const args of [{}, { name: 'no-such-thing' }]) {
+    const listed = await help(args);
+    for (const name of HELP_TOPICS) assert.ok(listed.includes(`\`${name}\` (`), name);
+  }
+});
+
+test('quickstart: the steps keep within 6,500 characters for every app Open Artifacts ships a profile for', async () => {
+  const profiles = readdirSync(join(import.meta.dirname, '..', 'harnesses')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+  assert.ok(profiles.length > 10);
+  for (const harness of profiles) {
+    const quick = await tool({ harness, session: `budget-${harness}`, workspace }, 'Artifact', { action: 'quickstart', type: 'stamp' });
+    const steps = String(quick.steps);
+    assert.ok(steps.includes('**Create it**') && steps.length <= 6_500, `${harness}: ${steps.length} characters`);
+  }
 });
 
 test('quickstart: existing lists similar artifacts of the type within policy.reuse', async () => {
@@ -257,7 +287,10 @@ test('quickstart: existing lists similar artifacts of the type within policy.reu
 
 test('action kinds: tools.list and MCP tools/list carry them; type actions carry their effect', async () => {
   const listed = await api<{ tools: Array<{ name: string; actions?: Record<string, string> }> }>(state, 'tools');
-  for (const definition of listed.tools) assert.deepEqual(definition.actions, TOOL_ACTION_KINDS[definition.name as keyof typeof TOOL_ACTION_KINDS]);
+  for (const definition of listed.tools) {
+    const kinds = TOOL_ACTION_KINDS[definition.name as keyof typeof TOOL_ACTION_KINDS];
+    assert.deepEqual(definition.actions, definition.name === 'Artifact' ? { ...kinds, [HELP_ACTION]: 'read' } : kinds);
+  }
 
   const response = await fetch(`${state.url}/mcp`, {
     method: 'POST',

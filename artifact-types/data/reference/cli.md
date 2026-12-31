@@ -78,6 +78,9 @@ Who sees what once the dashboard is shared, and what to tell the person first, i
 
 ## Version history
 
+Every change to the dashboard is kept as a version: `Artifact {action: "history", url}` lists them, here or on a site,
+and `read` with `at: <n>` gives a file as one left it.
+
 Every change to the dashboard is kept in `<root>/history/`: one version per burst of edits by one author (the person
 in the page, you, or the original files), the newest 500 (past that, the oldest without a note go first). What the page saves under `data/` (each person's own documents too), drafts and `dash/settings` aren't kept.
 `open-artifacts history <root> [--json]` lists them, newest first, with who made each, what it changed and the note

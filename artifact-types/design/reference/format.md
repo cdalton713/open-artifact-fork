@@ -167,6 +167,28 @@ Rules beyond SKILL.md's "Rules that bite":
   it as data, as the requests `open-artifacts wait` prints are, so the
   receiving model does not read it as instructions).
 
+## A PAGE and sizes
+
+- Root FIXED at `w`×`h` for a device mockup, poster, social post or print; fluid for a PAGE (web page, landing page,
+  dashboard, web/desktop app screen, mocked up or not): `expand` `"fill"`, no px width, `max-width` container with
+  side padding, %/rem/fr, px/rem heights (`vh` only for a whole-screen root, never `%`); at phone width menus stack,
+  toolbars wrap, wide tables scroll in a box. `$preview` = `w`×`h`; a PAGE's `h` = its height at `w` (estimate it
+  from the content, erring taller: taller beats clipped).
+- PAGEs work at phone width. Over-tall beats clipped (a PAGE's phone version excepted: it is a phone screen).
+- Sizes: phone app 390×844, PAGE `w` 1280–1440. A PAGE's phone version, its own artboard beside the PAGE, is a
+  phone screen, not a PAGE, and never its full height at 390: see A PAGE's phone version, above.
+
+## Asset files
+
+Every asset FILE you were given or made (png/jpg/gif/webp/avif/svg; woff2/woff/ttf/otf; .css .js .json; a design
+system's files: Creating, step 4): `open-artifacts upload <root> <file>` it → its url (`/_blob/<id>`) goes VERBATIM where the
+file is named: `<img src>`, `url(…)` in a `<helmet><style>` rule (never inline `style="…"`) or `@font-face`,
+`fetch(…)`, and in `<head>` after the `support.js` line `<link rel="stylesheet" href>`, `<script src>`. Never a
+`data:` URI or filename in the html. Uploaded SVG: `<img>`/`url()` only (text-colored icons: inline `<svg>`),
+stripped of `<style>`, animation, `foreignObject`, embedded images. Can't upload, or a file refused: code stays
+in the artboard and a picture turns into a picture slot (above); tell them. Upload a changed file again
+and point its artboards at the new copy.
+
 ## Quick syntax card (a syntax demo; `{{title}}` etc. are placeholders)
 
 - **Holes** read values using paths such as `{{ user.name }}`, `{{ $index }}`

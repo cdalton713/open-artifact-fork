@@ -22,6 +22,10 @@ never nested; a line that starts `- ` or `1. ` is a list item; headings and HTML
 a block are either clipped or spill onto what sits next to it, so give the box room to spare. Kinds other than rect, rounded and
 pill fit fewer words, so make them larger.
 
+At most four such marks unless asked; with five kinds or more, keep them plain under titles. Make an arrow flow (its
+dashes move) only when what travels along it is the point; flowing is a mark too, which a key or label explains. A key
+like “Green = Approved” also helps screen readers explain a colour.
+
 ```jsonc
 { "type": "shape", "kind": "rounded", "x": 0, "y": 260, "w": 220, "h": 120, "color": "blue", "size": "body", "text": "One idea" }
   // a block. kind: rect | rounded | ellipse | diamond | pill | hexagon | parallelogram | database | queue | document | cloud | person
@@ -90,7 +94,19 @@ the table and row ids. A column id can follow them, then a pair of local offsets
 means the last column. Keep these ids when sorting. Move the table by itself. A face sticker is a vote, so
 count those. Leave stickers as they are and add none.
 
-## An arrow's route
+## Items with a guide of their own
+
+Read each guide before using its item.
+
+- For drawings read `reference/drawing.md`. Use an `image` with `"by": "agent"`, `style` and SVG `src`.
+  Give each person a named `data-person` group (up to three). Keep these groups and their foreground layers.
+- A screen sketch, an `image` whose `sketch` is HTML: `reference/screens.md`.
+- Something that works ("add a poll", "count the votes"): a small `page` artifact on a link card: `reference/live.md`.
+- An embed, `{"type": "html", …}`, the same kept in the board, standalone or for guests: `reference/embeds.md`.
+- Any other link card, `{"type": "link", …}`: `reference/links.md`.
+
+Read `reference/drawing.md` before changing a drawing too: a `partId` in `context` is the layer to work on, `edits`
+says what people changed or erased, and the pinned style holds for new drawings unless they ask for another.
 
 ## An arrow's route
 

@@ -1,5 +1,7 @@
 # Tables
 
+Records, figures or a comparison in rows and columns: read this before you write the table.
+
 A data table (rows of records or numbers, specs, the lines of an invoice, features compared side by side) is one
 plain `<table>`, never a grid or rows of flex boxes. Things that only look like lists (a price list, a menu, a timetable, an
 agenda, a list on a phone screen) are layouts of their own: design them freely and skip this page.

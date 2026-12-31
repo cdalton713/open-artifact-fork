@@ -40,5 +40,9 @@ describe('the tools on demand', () => {
     assert.doesNotMatch(short, /a board|\{\{/);
     assert.deepEqual(line?.match(/: ([^:]*)\.$/)?.[1]?.split(', ').sort(), ['translate', 'weekly']);
     assert.doesNotMatch(onDemandPrompt(agentPrompt({ types: types.slice(0, 1) }), ENTRY_TOOL), /Templates the person installed/);
+    // By id, whichever was used last: using one leaves the text, and an app's prompt cache, as it was.
+    const used = (id: string) => onDemandPrompt(agentPrompt({ types: types.map((type) => (type.id === id ? { ...type, lastUsed: 1 } : type)) }), ENTRY_TOOL);
+    assert.match(used('weekly'), /: translate, weekly\.\n/);
+    assert.equal(used('weekly'), used('translate'));
   });
 });

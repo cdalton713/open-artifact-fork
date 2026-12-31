@@ -41,8 +41,8 @@ export const MESSAGE_TYPE = 'open-artifacts';
 /** The system prompt section the always-on prompt goes in (Pi wraps it in `<open_artifacts>`). */
 export const PROMPT_SECTION = 'open_artifacts';
 
-/** How the skill reads for Pi: native tools, and pages shown in the computer's browser (Pi has no page view). */
-const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, agentName: AGENT_NAME, tools: 'native', opens: 'system' };
+/** How the skill reads for Pi: the entry form (`quickstart` answers the steps), native tools, and pages shown in the computer's browser (Pi has no page view). */
+const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, form: 'entry', agentName: AGENT_NAME, tools: 'native', opens: 'system' };
 
 /**
  * Pi's profile, also reported in `hello`: a daemon that does not ship `harnesses/pi.json` (an older one already running)

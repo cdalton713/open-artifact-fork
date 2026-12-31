@@ -130,6 +130,13 @@ only for the page's own calls below.
   a comment there. The thread records a selector, label and bounds for the agent. Use `data-comment-pass` on controls
   that must keep handling clicks in comment mode.
 
+- **Comments.** Every page can be commented on without a declaration (the viewer clicks a target, or tabs to text and
+  presses Enter): keep page content accessible. Declare `comments` only when the page itself calls the comments API:
+  its own comment buttons, sending to the agent from the page, or a canvas with its own coordinates (`customAnchors`,
+  below).
+- **Sharing** can change while a page is open. Handle a refused `downloads.save` and check
+  `comments.canSendToAgent()` before offering to send. When the comment is already saved, retry with its thread ID alone.
+
 #### Placing pins on page content
 
 For a canvas or list with its own coordinates, use `const controller = await comments.customAnchors(callbacks)`.
@@ -304,7 +311,16 @@ namespace, and every call rejects `server_not_connected`. Write the page so it s
 
 ### `media`: speech, transcripts, pictures, music, sound effects and video
 
-Declared as `"media": true`. It makes files with the media sources the person set up in Settings → Models, and keeps
+**For the agent making the page.** From what the status at the top of the instructions lists: **image**, **speech**,
+**music**, **sfx** and **video** for files the page needs (a picture, a spoken line, a tune, a sound, a clip);
+**transcript** for a recording they give you, transcribed first and used as material. `Artifact {action: "call", url,
+name: "media", args: {kind: "image", prompt, aspect, quality: "draft"}}` (or `kind: "speech", lines: [{text}]`) keeps
+each file as one of the page's uploads; its `ref` (`/_blob/<id>`) is the URL to load. Only where the page needs them.
+They spend the person's quota or account: `draft` first, one batch, no remaking over and over. The usual rules on real
+people, trademarks and copyright hold; every picture gets alt text. Never promise a kind the status doesn't list;
+asked for one, say it is set up in Settings → Models.
+
+**For the page itself.** Declared as `"media": true`. It makes files with the media sources the person set up in Settings → Models, and keeps
 each one as one of the page's uploads (`/_blob/<id>`, which the page loads like any other).
 
 ```js
@@ -434,6 +450,8 @@ recompute that state (for example, whether Save is enabled) without repeating wr
   to reload. The page also reloads if the handler makes no decision, answers too late or throws.
 - `restart({ note?, required? })`: reload now, handing over the snapshot. `note` (lowercase letters, digits and
   `._:-`, at most 64) comes back in the next view's `from.note`; `required: "hard-reload"` hands nothing over.
+
+- `hot` is missing outside an Open Artifacts view (a file opened by hand): write it with `?.`.
 
 ```js
 const hot = window.openArtifacts?.hot;

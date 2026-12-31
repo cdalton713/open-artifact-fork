@@ -60,20 +60,19 @@ export function clientAppMode(info: unknown, capabilities: unknown): McpAppMode 
   return cowork || PREVIEW_CLIENTS.has(name) ? 'preview' : 'live';
 }
 
-/** What the agent is told when its app shows MCP Apps. */
-export const MCP_APP_NOTE = [
-  'This app shows MCP Apps in the conversation:',
-  '- If your app has a built-in browser (browser panel, tab, or browser subagent), open view_url there by default once the artifact is filled and checked — or right after the first playable batch when the type\'s instructions ask to show progress live (such as motion\'s rough cut). Do not use ShowArtifact in place of the built-in browser: ShowArtifact only renders an inline card in the conversation (which can collapse or scroll out of view in multi-step builds) and does not open a browser tab.',
-  '- When your app has no built-in browser (or in addition when an inline card is helpful), call ShowArtifact {url} to embed the artifact\'s live page in the conversation, where the person can look, edit and comment, go full screen or open it in a browser. Always include view_url in your final reply, and if you have no built-in browser and your app does not visibly render MCP Apps cards inline, call Artifact {action: "open", url} once.',
-  '- When the person presses "Send comments" there, a message asks you to read the comments: read them with ArtifactComments {action: "read", url}, handle them and reply.',
-].join('\n');
+/**
+ * What the agent is told when its app shows MCP Apps. This and the tool's description are in every request of every
+ * session, so they say only what to do; how is in `quickstart`'s steps (`showStep` in the protocol).
+ */
+export const MCP_APP_NOTE =
+  'After making or changing an artifact, open view_url in the built-in browser if there is one. Do not use ShowArtifact in place of the built-in browser: its card opens no browser tab. Without one, or as well, call ShowArtifact {url} to put the live page in the conversation. Always give view_url in your reply.';
 
 /** The `ShowArtifact` tool. */
 export const SHOW_TOOL = {
   name: 'ShowArtifact',
   title: 'Open Artifacts',
   description:
-    "Show an Open Artifacts (or the Open Artifacts library when `url` is omitted) as an MCP App view, where the person can look, edit and comment without leaving the app, with buttons to go full screen, open it in a browser and send their comments back to you. If your app has a built-in browser (browser panel, tab, or browser subagent), open view_url there by default instead of relying on ShowArtifact alone — ShowArtifact does not open a browser tab and an inline card can collapse or scroll out of view in multi-step builds. Always include view_url in your final reply too (and call Artifact {action: \"open\", url} if you have no built-in browser and no preview opened visibly).",
+    'Show an artifact\'s live page (or, without url, the library) in the conversation, where the person can look, edit, comment, go full screen, open it in a browser and send you their comments. It opens no browser tab: with a built-in browser, open view_url there too. Always give view_url in your reply; with no built-in browser and no card in sight, call Artifact {action: "open", url} once.',
   inputSchema: {
     type: 'object',
     properties: {

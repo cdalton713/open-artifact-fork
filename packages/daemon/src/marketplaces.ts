@@ -1180,8 +1180,6 @@ export interface DirectQuickstartResult {
   catalog: string[];
   more: number;
   official: boolean;
-  /** The entry of the first line, to name as an example. */
-  first: string | null;
 }
 
 /** One entry of a marketplace an agent installs from. */
@@ -1680,10 +1678,10 @@ export class Marketplaces {
    */
   async directQuickstart(intent: string, here: ReadonlySet<string>): Promise<DirectQuickstartResult> {
     const items = (await this.directReads(this.direct(), false)).flatMap((r) => r.entries.filter((e) => !here.has(e.uid)).map((entry): DirectEntry => ({ entry, marketplace: r.name, official: r.official })));
-    if (!items.length) return { available: [], catalog: [], more: 0, official: true, first: null };
+    if (!items.length) return { available: [], catalog: [], more: 0, official: true };
     const matched = intent.trim() ? searchDirectForIntent(items, intent, AVAILABLE_MAX) : [];
     const { lines, more } = directCatalogLines(items, matched.map(directKey));
-    return { available: matched.map(directAvailableOf), catalog: lines, more, official: items.every((i) => i.official), first: directKey(matched[0] ?? items[0]!) };
+    return { available: matched.map(directAvailableOf), catalog: lines, more, official: items.every((i) => i.official) };
   }
 
   private galleryEntry(name: string, entry: CachedEntry, locals: readonly LocalType[], installed: Readonly<Record<string, InstalledTypeEntry>>, installs: Record<string, number> | null = null): GalleryEntry {

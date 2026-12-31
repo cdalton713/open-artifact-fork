@@ -14,7 +14,14 @@ or sky running out to the edges.
 
 ## Making a picture
 
-When to generate one: SKILL.md, Generated pictures and transcripts. A drawing is the board's own picture: people
+From what the status at the top of these instructions lists: **image** for a photo or painted picture of a scene or
+object (as below; what is labelled part by part or meant to be changed stays drawn); **transcript** for a recorded
+discussion they give you, transcribed first, then turned into stickies. Only where the board needs them. They spend
+the person's quota or account: `draft` first, one batch, no remaking over and over. The usual rules on real people,
+trademarks and copyright hold; every picture gets alt text. Never promise a kind the status doesn't list; asked for
+one, say it is set up in Settings → Models.
+
+A drawing is the board's own picture: people
 find, move and hide its layers. A generated picture is for a photo or a painted illustration (a mood board, a real
 material or place as it looks), never decoration. What is labelled part by part, a drawing the person asked for, and
 any change to a drawing stay drawn.

@@ -8,6 +8,7 @@ These cover what the person didn't specify. Most follow from two facts: readers 
 - A caveat that changes how a figure reads stands beside it or in the takeaway. If you left a source out, name it on the page and say why. Show a lift with its interval, and whether that crosses zero. Draw lines point to point, since a curve suggests values the data lacks.
 - `<select class="dash-select">` has the dashboard's look. Its arrow is a background image in the right padding, so style it with `background-color`, not `background` or `padding`.
 - Avoid relying on HTML `title` attributes or SVG `<title>` elements as tooltips: they appear sluggishly and do not work on touch devices. Print key values directly so phones and screenshots still show them.
+- In an auto-fit grid each column gets narrower as items join it, so measure a width only after every item is in.
 - Don't leave a line chart's reader to match colors. Names set at the line ends are best and need no legend. If there is a legend, it can do the matching: make each name a `<button>` in HTML beside the `svg`, the chart's only tab stops, with a focus ring you can see. While the mouse is over a name, or the keyboard is on it, draw its line thicker and drop the other lines (never their names) to about 0.2 opacity. Pressing it holds that state until the next press, even while the pointer is over another name; show it with an underline and `aria-pressed`. A finger leaves hover and focus stuck behind it, so listen for a mouse pointer and `:focus-visible` only. Keep the same buttons, and which are pressed, when the chart redraws.
 - A screen reader gets nothing from a drawn chart, so its `svg` has `role="img"` and an `aria-label` that says what it shows.
 - Numbers and dates are formatted. A date-only string parses as UTC midnight. Without `d3.utcFormat`, a reader west of UTC sees the day before.
@@ -70,6 +71,11 @@ A chart's box with no `min-height` is at most a line tall until its data arrives
 Mark a data table once at the top instead of on every cell: put `data-source` and `data-row-key="<column>"` (or `"a,b"` for composite keys) on `<table>`, plus `data-field` on each column header (`<th>`). A header column populated by a calculation names that calculation in its own `data-source` and uses matching row keys. Cells are matched using the key column's displayed text or `data-key` on `<tr>` (percent-encoded and comma-joined for composite keys); mismatched columns or ambiguous keys stay unmarked without error.
 
 ### Handing over
+
+They'll see the page themselves, and none of this proves a figure. So, beyond a fault that remains, your hand-over
+leaves out what you checked or couldn't see, any claim that it works, and any request to look it over. Say briefly
+what it shows, what you assumed, that a live query runs in their own page on their computer with the access they gave
+its connector (name it and the data it reads), who can see shared results, and what the rest of this part says.
 
 This part isn't a suggestion, since the person learns it only from you. Tell them, in a line each, what they can do next: ask you for any chart or control by name, such as a flow diagram, a date filter or a click that filters the whole page, and fields whose entries the dashboard keeps; download a source's rows as CSV from Sources; and, as an editor, edit a live query's request in Sources, test it, save it and restore one they saved earlier, or edit or replace an attached file there. Then what to know about their data: each live query runs when the dashboard is opened, refreshed or filtered, unless a recent enough answer stands, in their own page on their computer, with the access they gave that connector in their open-artifacts connectors; people they share it with see attached files and shared saved rows, not live queries' numbers. Any reader with access to the dashboard can view attached files and shared saved rows regardless of their own connector access.
 

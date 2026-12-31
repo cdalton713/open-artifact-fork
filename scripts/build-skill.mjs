@@ -96,7 +96,7 @@ function writeSkillFile() {
 function writeOmpSkillFile() {
   const folder = join(repo, 'plugins', 'omp', 'skills', 'open-artifacts');
   const file = join(folder, 'SKILL.md');
-  const text = renderedSkillFile(localSkill({ command: 'open-artifacts', agentName: 'OMP', tools: 'native', opens: 'system' }));
+  const text = renderedSkillFile(localSkill({ command: 'open-artifacts', form: 'entry', agentName: 'OMP', tools: 'native', opens: 'system' }));
   if (existsSync(file) && readFileSync(file, 'utf8') === text) return;
   mkdirSync(folder, { recursive: true });
   writeFileSync(file, text);

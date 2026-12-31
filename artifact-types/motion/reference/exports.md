@@ -7,6 +7,11 @@ Use Export in the editor, or open its export panel from a host that offers it. T
 about a rough cut. Pick the intended version and aspect ratio first. For an additional shape,
 follow `reference/ratios.md`. Reuse the film unless the person asked for a separate one.
 
+Sharing is the person's: `Artifact {action: "open", url, panel: "share"}` opens the Share panel for them, `Artifact
+{action: "share", url}` tells you how it is shared. Never turn it on yourself. From the page's Export dialog (`panel:
+"export"`) the person saves an MP4 or GIF, or MOV with alpha, standalone HTML or a source ZIP, which
+`open-artifacts import <file.zip>` takes back in (below, with the limits of import).
+
 ## Movie and GIF
 
 When the range selector is visible, choose the whole timeline or one scene. The latter starts at

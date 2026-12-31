@@ -5,8 +5,8 @@
  *   plugins/<name>/            the plugin's own files (manifest, hooks, MCP config, README), copied as they are
  *   LICENSE, NOTICE            the repository's license files, copied into every plugin
  *   skills/open-artifacts/      the skill with its vendored daemon, copied into every plugin as skills/open-artifacts/,
- *                               or to the plugin's root for a plugin in `SKILL_AT` (WorkBuddy), with the front
- *                               matter its app takes (packages/daemon/src/plugin-skill.ts)
+ *                               or to the plugin's root for a plugin in `SKILL_AT` (WorkBuddy), with the
+ *                               SKILL.md its app needs (packages/daemon/src/plugin-skill.ts)
  *
  * and the marketplace files that list them (`dist/plugins/.claude-plugin/marketplace.json` and the like, from
  * `plugins/_marketplace/`). The skill is built first (scripts/build-skill.mjs), which needs `node scripts/build.mjs`.

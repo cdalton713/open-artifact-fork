@@ -50,7 +50,7 @@ English rendering of it).
 
 ### Comments and waiting
 
-What a thread holds and how to answer one is in `SKILL.md`, Comments; the commands are in the table above.
+What a thread holds and how to answer one is in `reference/comments.md`; the commands are in the table above.
 
 - Under a host a comment sent to you reaches your session by itself, as a message naming the Sheet by its
   `url`. Standalone, run `open-artifacts wait <root>` as a background command that tells you when it exits:

@@ -5,6 +5,8 @@ written here; a screen may show them in another language or in another place. Ke
 ⌘ is Ctrl and ⌥ is Alt. Someone who can only view the board has few of these. This list is not complete: a feature
 missing from it may still exist.
 
+The page in another language: `?lang=zh-CN` on the view URL (their writing stays as written).
+
 **Exporting.** The Export page of the Share panel (in the board's title menu) saves a PNG image of the open board (a web
 embed in it may come out as a plain card carrying its title), an animated GIF or an MP4 video while the board has
 flowing arrows, and the portable board file. There is no PDF export: print or convert the PNG.

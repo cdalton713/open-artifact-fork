@@ -349,7 +349,7 @@ describe('omp-open-artifacts', () => {
 
   it('ships the skill a fresh install has before any daemon answers', () => {
     const shipped = readFileSync(new URL('../skills/open-artifacts/SKILL.md', import.meta.url), 'utf8');
-    const rendered = renderedSkillFile(localSkill({ command: 'open-artifacts', agentName: 'OMP', tools: 'native', opens: 'system' }));
+    const rendered = renderedSkillFile(localSkill({ command: 'open-artifacts', form: 'entry', agentName: 'OMP', tools: 'native', opens: 'system' }));
     // The version and etag move with every release; `scripts/build-skill.mjs` rewrites them. The text is the contract.
     const withoutStamp = (text: string) => text.replace(/^generated-by:.*$/m, '').replace(/^etag:.*$/m, '');
     assert.equal(withoutStamp(shipped), withoutStamp(rendered));
@@ -360,7 +360,9 @@ describe('omp-open-artifacts', () => {
     await until(() => existsSync(join(skillsDir, 'open-artifacts', 'SKILL.md')), 'the skill');
     const skill = readFileSync(join(skillsDir, 'open-artifacts', 'SKILL.md'), 'utf8');
     assert.match(skill, /^name: open-artifacts$/m);
-    assert.match(skill, /Send to OMP/);
+    assert.match(skill, /^# Make an artifact/m);
+    // The entry form: the tools say the rest.
+    assert.ok(skill.length < 6_000, `${skill.length} characters`);
     assert.match(skill, /generated-by: open-artifacts/);
   });
 

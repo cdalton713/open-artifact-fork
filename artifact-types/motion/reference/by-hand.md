@@ -9,6 +9,9 @@ shows the film with those changes on it.
 Pinching over the zoom controls on the timeline or versions grid changes only that view. The film, its timing
 and the saved edits stay the same.
 
+Set type in `scenes.json`. A person's `refaced.json` overrides it. `fetched-fonts.json` only lists stored fonts.
+Zooming the timeline or the optional variant grid changes only that view.
+
 - `modules/retyped.json`: lines of words.
 - `modules/recolored.json`: colors.
 - `modules/refaced.json`: typefaces.

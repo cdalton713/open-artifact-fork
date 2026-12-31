@@ -39,6 +39,25 @@ describe('MCP tools', () => {
   });
   after(() => host.close());
 
+  it('help says what an action takes, and has the topics that apply on a site', async () => {
+    const help = async (args: Record<string, unknown>, tool = 'Artifact'): Promise<string> => String((await host.tool(adaToken, tool, { action: 'help', ...args })).help);
+    assert.match(await help({ name: 'move' }), /library_folder/);
+    assert.match(await help({ name: 'reply' }, 'ArtifactComments'), /thread_id/);
+    assert.match(await help({ name: 'comments' }), /thread_id/);
+    assert.match(await help({ name: 'sharing' }), /^On this site/);
+    // Nothing here has this computer's plugins: the name is unknown, and the ones there are are listed.
+    for (const args of [{}, { name: 'plugins' }]) {
+      const listed = await help(args);
+      for (const topic of ['comments', 'changing', 'sharing', 'embedding']) assert.ok(listed.includes(`\`${topic}\` (`), topic);
+      assert.doesNotMatch(listed, /`(?:sites|plugins|ownership)` \(/);
+    }
+    // The site keeps no record of what it sent, so the instructions come again.
+    const again = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Again', have_instructions: true });
+    assert.match(String(again.instructions), /Write index\.html/);
+    const chosen = await host.tool(adaToken, 'Artifact', { action: 'quickstart', type: 'whiteboard' });
+    assert.equal('description' in (chosen.recommended as object), false);
+  });
+
   it('creates an artifact, writes files, reads them back, and reports the person\'s edits', async () => {
     const created = await host.tool(adaToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Plan' });
     assert.match(String(created.url), /^open-artifacts:\/\/artifact\/art_/);

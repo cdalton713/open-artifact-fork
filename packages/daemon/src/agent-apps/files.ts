@@ -6,6 +6,7 @@
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
+import { renderSkill } from '@openartifactsai/protocol';
 import { fitPluginSkill } from '../plugin-skill.ts';
 import type { AgentsContext } from './context.ts';
 import { yamlScalar } from './yaml.ts';
@@ -349,12 +350,16 @@ export async function assemblePlugin(ctx: AgentsContext, wrapper: string, dest: 
   fitPluginSkill(wrapper, join(dest, skillAt));
 }
 
-/** Copies the runtime folder's skill entries to `dest` (a whole copy of the skill, which runs on its own). */
+/**
+ * Copies the runtime folder's skill entries to `dest` (a whole copy of the skill, which runs on its own). Its SKILL.md
+ * is the full form, whichever the runtime folder has: a plugin's has the entry form (`plugin-skill.ts`).
+ */
 export async function copySkill(ctx: AgentsContext, dest: string): Promise<void> {
   if (!ctx.runtimeDir) throw new Error('no runtime folder to copy the skill from');
   mkdirSync(dest, { recursive: true });
   for (const entry of SKILL_ENTRIES) {
     const from = join(ctx.runtimeDir, entry);
-    if (existsSync(from)) await ctx.copyTree(from, join(dest, entry));
+    if (entry !== 'SKILL.md' && existsSync(from)) await ctx.copyTree(from, join(dest, entry));
   }
+  writeFileSync(join(dest, 'SKILL.md'), renderSkill());
 }

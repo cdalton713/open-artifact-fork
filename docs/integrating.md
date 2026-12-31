@@ -492,8 +492,8 @@ your app may use its own name, given in `commands` (`createHarness({ commands: [
 - `installSkill({ dir, agentName, tools, opens })` writes the skill rendered for your harness, as `skill install` does,
   and writes it again after a runtime update changes it. See
   [`examples/harness-node/skill.mjs`](../examples/harness-node/skill.mjs).
-- `form` says how much of it the agent reads before it starts. `full` (the default) is the whole skill, about 37,000
-  characters with all the built-in types. `entry` is about 3,000: how your agent calls the tools, and to call
+- `form` says how much of it the agent reads before it starts. `full` (the default) is the whole skill, about 26,000
+  characters. `entry` is at most 4,000: how your agent calls the tools, and to call
   `quickstart`, whose answer brings the steps, and then the instructions of the one type it makes. **When your agent has
   the tools** (`tools: "mcp"` or `"native"`), take `form: "entry"` and give it `skill.prompt` as part of its system prompt:
   that is the short text on when to make an artifact, where output goes and what to do with comments. When some of your

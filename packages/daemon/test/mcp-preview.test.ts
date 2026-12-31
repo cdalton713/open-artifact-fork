@@ -3,8 +3,8 @@ import type { IncomingMessage } from 'node:http';
 import { test } from 'node:test';
 import type { McpMessage } from '@openartifactsai/protocol';
 import { handleMcp, previewBridgeReply, uiFromRequest, uiHeaders } from '../src/mcp.ts';
-import { MCP_APP_EXTENSION, MCP_APP_MIME, VIEW_URI, clientAppMode, type McpAppMode } from '../src/mcp-app.ts';
-import { FIRST_PREVIEW_META, FIRST_PREVIEW_MS, LEGACY_COPILOT_URI, PREVIEW_VIEW, type PreviewRequest } from '../src/mcp-preview.ts';
+import { MCP_APP_EXTENSION, MCP_APP_MIME, MCP_APP_NOTE, SHOW_TOOL, VIEW_URI, clientAppMode, type McpAppMode } from '../src/mcp-app.ts';
+import { FIRST_PREVIEW_META, FIRST_PREVIEW_MS, LEGACY_COPILOT_URI, PREVIEW_NOTE, PREVIEW_VIEW, type PreviewRequest } from '../src/mcp-preview.ts';
 
 const capabilities = { extensions: { [MCP_APP_EXTENSION]: { mimeTypes: [MCP_APP_MIME, 'text/html+skybridge'] } } };
 const desktops = [
@@ -54,6 +54,15 @@ test('Hosts negotiate a card only for the MCP Apps MIME type', () => {
     assert.equal(clientAppMode({ name }, capabilities), 'live', name);
   }
   assert.equal(clientAppMode(null, capabilities), 'live');
+});
+
+test('What every request carries for the card is short, and says to show it, the browser and the address', () => {
+  for (const [note, limit] of [[PREVIEW_NOTE, 160], [MCP_APP_NOTE, 320], [SHOW_TOOL.description, 420]] as const) {
+    assert.ok(note.length <= limit, `${note.length} of ${limit}: ${note}`);
+    assert.match(note, /view_url.*built-in browser|built-in browser.*view_url/);
+    assert.match(note, /in your reply/);
+  }
+  for (const note of [PREVIEW_NOTE, MCP_APP_NOTE]) assert.match(note, /^After making or changing an artifact.*ShowArtifact \{url\}/);
 });
 
 test('OpenCode companion serves just the card and forwards only negotiated preview calls', async () => {

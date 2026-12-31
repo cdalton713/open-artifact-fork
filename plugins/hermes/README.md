@@ -38,7 +38,7 @@ hermes plugins enable open-artifacts
 hermes config set plugins.entries.open-artifacts.allow_gateway_injection true
 
 # 3. The skill, rendered for Hermes's native tools, with the runtime the folder carries
-node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes
+node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes --form entry
 ```
 
 Clone the repository rather than run `hermes plugins install openartifactsai/open-artifacts-hermes`: that command's
@@ -75,7 +75,7 @@ If you've already upgraded, the link is still in the old folder. Set the path an
 
 ```bash
 git -C ~/.hermes/plugins/open-artifacts pull
-node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes
+node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes --form entry
 ```
 
 The second line is step 3 again, so the skill is the new release's. Restart the gateway, or start a new session. For
@@ -178,7 +178,8 @@ publications and session records in place.
   `open-artifacts` command it runs in a shell speaks for harness `cli` unless it passes `--harness hermes`; even then
   it names the session only where `HERMES_SESSION_KEY` is set (not in a classic CLI session). The daemon then takes
   it for another owner than the session's tools, and comments on what it made go there instead of into the chat. The
-  skill rendered with `--harness hermes` says to use the tools.
+  skill rendered with `--harness hermes` says to use the tools; with `--form entry` it says only how to begin, as they
+  say the rest.
 - **No resume.** `caps.wake.resume` is `false`: a wake for a session that is no longer live (a finished
   `hermes chat -q`) waits in the inbox until that session calls a tool again.
 - **Session keys are chat keys.** In the gateway a session key names a chat (a DM, a thread). A new conversation in the

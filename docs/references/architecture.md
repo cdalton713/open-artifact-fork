@@ -129,7 +129,7 @@ plugins** page (its sidebar's row, the app menu's Agent Plugins…) is a UI over
   `CODEBUDDY_FORCE_LITE_WB_BUNDLE=1` and `CODEBUDDY_CONFIG_DIR=~/.workbuddy-ai` (`plugin marketplace add`,
   `plugin install … --scope user`, `plugin update`), and its plugin is read as Claude Code's is, from `~/.workbuddy-ai`
   (`plugins/installed_plugins.json`, `plugins/known_marketplaces.json`, `settings.json`'s `enabledPlugins`); Hermes gets a link `~/.hermes/plugins/open-artifacts` to `<home>/agent-plugins/hermes`
-  (`linkFolder`), its skill rendered by the runtime in that folder (`node … skill install --harness hermes`), then `hermes
+  (`linkFolder`), its skill rendered by the runtime in that folder (`node … skill install --harness hermes --form entry`), then `hermes
   plugins enable` and `config set`; Devin runs `devin plugins install --local -y <home>/agent-plugins/devin` and is
   `recorded`; Pi (`pi install npm:…@<version>`), OMP (`omp plugin install …@<version>`), OpenCode (`drivers/opencode.ts`:
   `opencode plugin add opencode-open-artifacts@<version>`; `plugin add` of another version adds a second entry to
@@ -598,6 +598,11 @@ when its controller is released, another replaces it or the page reloads.
     and on the hosted MCP alike; only the type's `reference/` folder is read that way (for a template on the daemon,
     a file absent from the template's `reference/` falls back to its base type's `reference/` folder; see
     [artifact-types.md](artifact-types.md), "What goes in `SKILL.md`").
+    Creating answers the type's instructions (and the template's). `have_instructions: true` leaves them out, only when
+    `Tools.sent` has them for the caller's session: a map in memory, by `sessionKeyOf`, of what creates sent, each part by
+    id, uid, version and a hash of its text (`instructionKeys`). Otherwise the argument is ignored, without an error. A
+    caller without a session is never recorded. quickstart's `next` offers the argument only when the record would
+    honour it (`sentNote`).
     `quickstart` decides one thing in code, the same on the daemon and the hosted MCP
     (`packages/protocol/src/quickstart.ts`): whether the intent names a type exactly (`exactMatch`: its id, marketplace
     entry, title or one of its `intents`, after `normalizeIntent` folds case, width and punctuation; no scoring, no
@@ -689,11 +694,26 @@ when its controller is released, another replaces it or the page reloads.
     reads calls in that form too), `Tools.call` answers `help`, and the `fix` of a refused argument says what the action takes. The table of what each action takes is
     `packages/protocol/src/action-arguments.ts`: an argument or an action added to a tool goes there too
     (`action-arguments.test.ts`).
+  - `Artifact {action: "help", name}` also answers the topics of `skill.ts` (`HELP_TOPICS`, `helpTopic`), written with the
+    same options as quickstart's `steps` (`Tools.stepsOptions`). The steps and the skill's `## Later` hold what every
+    turn needs and the list of topics (`helpTopicsLine`); what an agent needs only sometimes goes in a topic, not there.
+    `import` is an action and a topic, and answers both. `skill.test.ts` and `skill-permissions.test.ts` hold the budgets:
+    6,000 characters for the default steps, 6,500 for every shipped profile, 10,000 a topic, 26,000 the skill, 4,000 its
+    entry form. A site's
+    MCP server answers `HOSTED_TOPICS` only (`hosted`).
   - `WHEN_TO_MAKE_ONE` (`prompt.ts`) is the one text on when to make an artifact, in the short instructions, the lean
     description and `onDemandPrompt`. Measure a change to it with real models, small ones too: they decide by it alone.
     `quickstart` takes another word for a type as `type` (`document`, `presentation`), since that is what they write there.
     `TYPED` in `skill.ts` and `typed-command.ts` (the prompt hook) say that the typed command always makes one.
-  - `packages/daemon/src/plugin-skill.ts` fits the skill's front matter to the app when a plugin is built or assembled.
+  - `packages/daemon/src/plugin-skill.ts` (`fitPluginSkill`) renders a plugin's SKILL.md when it is built or assembled:
+    the entry form where the profile in `vendor/harnesses/` has `mcp`, or `entry: "harness-api"` with native tools; else
+    the full one. `claude-code` and `codex`, which pass on the server's instructions, get the short description
+    (`skillDescription({ short: true })`), Copilot the standard front matter. It never reads the SKILL.md it replaces, and
+    `copySkill` (`agents skill install`) always writes the full form, as the runtime that runs may be a plugin's. The
+    adapters on `harness-kit` pass `form: 'entry'` to `renderSkill` themselves.
+  - Ids and templates in the short instructions, the lean description and `onDemandPrompt` are chosen by last use and
+    printed by id: the text, and the app's prompt cache with it, stays the same when a person uses another template.
+  - `scripts/token-budget.mjs` measures all of these texts against their limits; its test runs in `npm test`.
   - The limits are Codex's. For a plugin's tool it gives its model the first 1,000 bytes of the description, a sentence
     with the plugin's name included, drops the text of every argument when the schema is over 5,000 bytes, and drops the
     arguments too when the whole declaration is over 8,000 (Codex 0.147 to 0.181). The 5,000 holds for every MCP server,

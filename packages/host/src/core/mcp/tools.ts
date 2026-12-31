@@ -34,7 +34,12 @@ import {
   LIBRARY_TOP,
   withDefaultFirst,
   type FolderView,
+  ACTION_ARGUMENTS,
+  actionHelp,
   agentPrompt,
+  HELP_ACTION,
+  helpTopic,
+  helpTopicsLine,
   capabilitiesProblem,
   artifactIdOf,
   artifactUrl,
@@ -74,6 +79,7 @@ import {
   type ArtifactCommentsArgs,
   type ArtifactDataArgs,
   type QuickstartCandidate,
+  type ToolName,
   type ToolCallResult,
   type WakeRequestItem,
   type WakeThread,
@@ -426,6 +432,16 @@ export class HostTools {
     return [...toolDefinitions(undefined, offeredBuiltins(this.#s.types.list())).map((d) => ({ ...d }) as Record<string, unknown>), showArtifactTool('the agent')];
   }
 
+  /** `{action: "help"}`: what an action takes, or one of the topics a site has (the types' instructions name them). */
+  #help(name: string, asked: unknown): ToolCallResult | null {
+    const builtins = offeredBuiltins(this.#s.types.list());
+    const definition = toolDefinitions(undefined, builtins).find((d) => d.name === name);
+    if (!definition) return null;
+    const options = { tools: 'mcp' as const, builtins, hosted: true };
+    const topic = typeof asked === 'string' && !Object.hasOwn(ACTION_ARGUMENTS[name as ToolName], asked) ? helpTopic(asked, options) : null;
+    return { help: topic ?? actionHelp(definition, asked, helpTopicsLine(options)) };
+  }
+
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
   instructions(): string {
     const types = this.#s.types.list().map((t) => ({ id: t.id, title: t.title, ...(t.when ? { when: t.when } : {}), description: t.description, exports: t.exports, offer: null }));
@@ -440,6 +456,8 @@ export class HostTools {
   async call(name: string, args: Record<string, unknown>, options: { feedback?: boolean } = {}): Promise<ToolCallResult> {
     const input = isRecord(args) ? args : {};
     this.#reached = null;
+    const help = input.action === HELP_ACTION ? this.#help(name, input.name) : null;
+    if (help) return help;
     let result: ToolCallResult;
     try {
       if (name === 'Artifact') result = await this.#artifact(input as unknown as ArtifactArgs);
@@ -696,8 +714,10 @@ export class HostTools {
     const answer = async (type: McpTypeInfo, match?: 'exact'): Promise<ToolCallResult> => {
       const related = args.related !== false && type.uses.length && this.#agent.scopes.includes('artifacts.read') ? await this.#related(type, args) : [];
       const marked = related.some((item) => item.default !== undefined);
+      // The type is chosen: the text that helps to choose it is left out.
+      const { description: _description, ...summary } = this.#typeSummary(type);
       return {
-        recommended: this.#typeSummary(type),
+        recommended: summary,
         ...(match ? { match } : {}),
         create: { action: 'publish', type_url: typeUrl(type.id), title: '<name>' },
         ...(related.length ? { related } : {}),

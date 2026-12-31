@@ -7,6 +7,8 @@ group to fill. `SKILL.md`, A good board, still holds for all of them.
 
 Make the thing they asked for at the fidelity it calls for, not boxes that describe it.
 
+- Use a screen sketch for a wireframe and ordinary text and shapes for directly editable copy.
+  Build what has to work (a prototype, a poll, a calculator) as a page on a card: `reference/live.md`.
 - Wireframes, lo-fi mocks and other rough layouts of a screen become a screen sketch: an `image` whose `sketch`
   holds the screen as HTML (`reference/screens.md`). When people will edit its words themselves, build it from shapes and text instead.
 - Any other sketch, or an illustration such as a scene, a cartoon, a floor plan, an icon or a logo, is one drawn

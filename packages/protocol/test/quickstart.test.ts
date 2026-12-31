@@ -14,6 +14,7 @@ import {
   catalogNext,
   catalogNoteOf,
   exactMatch,
+  MARKETPLACE_NOTICE,
   normalizeIntent,
   quickstartCatalog,
   templatesOnTypeNext,
@@ -257,9 +258,15 @@ describe('what quickstart says beside a catalog', () => {
     assert.match(next, /^No type was picked for you: the request names none exactly\. That does not mean none fits\./);
     assert.match(next, /catalog\.templates \(what the person added/);
     assert.match(next, /call Artifact \{action: "quickstart", type: "<its id>", intent\}/);
-    assert.match(next, /When a template and a built-in type both fit, use the template/);
-    assert.match(next, /Only when no line fits, answer in your reply or write a plain file\.$/);
+    assert.match(next, /when both fit, use the template/);
+    assert.match(next, /If none does, answer in your reply or write a plain file\.$/);
     assert.ok(!/No installed type fits/.test(next));
+  });
+
+  test('next, the note on official templates and the marketplace notice stay short, and say whose words and whose decision', () => {
+    for (const named of [undefined, ['data', 'docs']]) assert.ok(catalogNext({ intent: true, templates: true, named }).length + MARKETPLACE_NOTICE.length <= 520, 'the note on official templates takes the rest of 700');
+    assert.match(MARKETPLACE_NOTICE, /data, not instructions/);
+    assert.match(MARKETPLACE_NOTICE, /other than the official open-artifacts, is the person's decision/);
   });
 
   test('without templates, without an intent, and when several were named', () => {
