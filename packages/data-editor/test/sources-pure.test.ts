@@ -468,6 +468,35 @@ describe('code', () => {
     assert.ok(pieces.some((piece) => piece.kind === 'placeholder' && piece.text === '{{region}}'));
   });
 
+  it('colours what follows a PostgreSQL operator that starts with #', () => {
+    for (const operator of ['#>', '#>>', '#-']) {
+      const sql = `select payload ${operator} '{user,name}' from events where org = '{{org}}'`;
+      const pieces = getHighlightedPieces(sql, { lang: 'sql' }, { laidOut: true, placeholders: true });
+      assert.ok(pieces !== null);
+      assert.equal(pieces.map((piece) => piece.text).join(''), sql);
+      assert.deepEqual(
+        pieces.filter((piece) => piece.kind !== undefined).map((piece) => [piece.kind, piece.text]),
+        [
+          ['keyword', 'select'],
+          ['string', "'{user,name}'"],
+          ['keyword', 'from'],
+          ['keyword', 'where'],
+          ['string', "'"],
+          ['placeholder', '{{org}}'],
+          ['string', "'"],
+        ],
+      );
+    }
+  });
+
+  it('still colours a # comment as one', () => {
+    const comments = (sql: string, quotes?: 'backslash') =>
+      tokenizeHighlightedCode(sql, 'sql', quotes).flatMap((piece) => (piece.kind === 'comment' ? [piece.text] : []));
+    assert.deepEqual(comments('select 1 # by org\n#by day\n#---- totals ----\nfrom t'), ['# by org', '#by day', '#---- totals ----']);
+    // A connector whose dialect is known is read by it.
+    assert.deepEqual(comments('select 1 #> by org\nfrom t', 'backslash'), ['#> by org']);
+  });
+
   it('colours GraphQL and JSON and marks placeholders on their own', () => {
     const graphql = getHighlightedPieces('query { orders(region: "{{region}}") { id } }', { lang: 'graphql' }, { placeholders: true });
     assert.ok(graphql !== null);

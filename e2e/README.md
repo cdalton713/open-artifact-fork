@@ -690,6 +690,10 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The fixture dashboard gets two calcs over the signups file, which no filter reloads: one whose `fn` calls `dash.params()` and returns the region with the row count, one that only counts. Each is drawn once and has run once.
 - The page calls `dash.setParams({region: "South"})`: the first calc shows `South:6` and has run twice, the second still shows 6 and has run once. The page's Clear filters button takes the first back to `all:6` on its third run. Before the fix, `dash.params()` did not go through the calculations, so the first calc kept `all:6` whatever the filter.
 
+**Data: a PostgreSQL query in Sources** (`data.test.mjs`, one case, Chrome only; `OA_E2E_SHOTS=<folder>` saves `data-postgres-query`)
+
+- A dashboard with one live query, `payload #>> '{user,name}'` with a filter after it, whose connector does not say which SQL it takes. In Sources, its Query shows the path as a string, the words after it as keywords and the limit as a number, and nothing as a comment. Before, everything from `#>>` to the end of the line had the color of a comment.
+
 **Data: a shared draft of the page alone** (`data.test.mjs`, one case, Chrome only)
 
 - A dashboard with one stored source (`notes`, two documents) and a shared draft (`drafts/shared`) that holds only a new `index.html`. The page opens on the draft: its title shows, and the count drawn from `notes` reads 2, with no page problem. Before, the content made from the draft was read again as documents when the page prepared it, which dropped every source, so the draft showed no data.

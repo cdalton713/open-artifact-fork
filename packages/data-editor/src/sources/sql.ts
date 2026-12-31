@@ -49,6 +49,8 @@ const SQL_JOIN_MODIFIERS: ReadonlySet<string> = new Set(['INNER', 'LEFT', 'RIGHT
 const SQL_PREDICATE_CLAUSES: ReadonlySet<string> = new Set(['WHERE', 'JOIN', 'HAVING', 'QUALIFY']);
 const SQL_SELECT_MODIFIERS: ReadonlySet<string> = new Set(['DISTINCT', 'ALL']);
 const SQL_COMPLEX_PREDICATES: ReadonlySet<string> = new Set(['BETWEEN', 'CASE']);
+/** What reads as a `#` comment but starts as an operator of PostgreSQL does: `#>`, `#>>`, `#-` (not a rule, `#---`). */
+const POSTGRES_HASH_OPERATOR = /^#(?:>|-(?!-))/;
 
 const CODE_HIGHLIGHT_SCOPE_MAP: ReadonlyMap<string, CodeKind | 'plain'> = new Map([
   ['keyword', 'keyword'],
@@ -245,11 +247,21 @@ function highlightCodePieces(code: string, lang: string): CodePiece[] {
   }
 }
 
+/**
+ * The tokens SQL is coloured by. Most connectors don't say which dialect they take. Their SQL is read as BigQuery and
+ * MySQL do, where `#` starts a comment, unless it has an operator of PostgreSQL's that starts with `#`.
+ */
+function tokenizeSqlForColour(sql: string, quotes?: SqlQuoteMode): SqlToken[] {
+  const tokens = tokenizeSqlWithPlaceholders(sql, quotes);
+  const isPostgres = quotes === undefined && tokens.some((token) => token.kind === 'comment' && POSTGRES_HASH_OPERATOR.test(token.text));
+  return isPostgres ? tokenizeSqlWithPlaceholders(sql, 'doubled') : tokens;
+}
+
 /** The code in coloured pieces (one plain piece when its language isn't coloured or it is too long). */
 export function tokenizeHighlightedCode(code: string, lang: string | null, quotes?: SqlQuoteMode): CodePiece[] {
   if (code.length > MAX_HIGHLIGHT_CHARACTERS || !isHighlightableLang(lang)) return [{ text: code }];
   if (lang === 'sql') {
-    const tokens = tokenizeSqlWithPlaceholders(code, quotes);
+    const tokens = tokenizeSqlForColour(code, quotes);
     return tokens.map((token, index) => codePiece(token.text, getSqlTokenHighlight(token, tokens[index + 1])));
   }
   return highlightCodePieces(code, lang);

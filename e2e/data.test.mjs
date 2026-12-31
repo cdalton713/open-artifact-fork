@@ -2651,6 +2651,56 @@ describe(`${TYPE} in a browser`, { skip: skip() || browserSkip }, () => {
     }
   });
 
+  it('colours a PostgreSQL query in Sources past an operator that starts with #', T, async () => {
+    const { createTypeServer, ConnectorsHost } = await import('../packages/type-server/src/index.ts');
+    const home = tmpDir('data-postgres-home');
+    const host = new ConnectorsHost({ file: writeTestConnectors(path.join(home, 'connectors')) });
+    const server = createTypeServer({ secret: 'data-postgres', idleMs: 0, assetsDir: path.join(typePath(TYPE), 'scripts'), lanAddresses: () => [], connectors: host });
+    let page;
+    try {
+      const root = path.join(tmpDir('data-postgres'), 'dashboard');
+      const query = "select payload #>> '{user,name}' as name from orders where region = '{{region}}' limit 5";
+      writeDoc(root, 'dash/meta', { title: 'Names' });
+      writeDoc(root, 'dash/params', { region: 'North' });
+      writeDoc(root, 'datasets/names', {
+        title: 'Names',
+        langs: { query: 'sql' },
+        source: {
+          kind: 'call', connector: 'sales', tool: 'run_sql', args: { query },
+          rules: { region: { type: 'string', enum: ['North', 'South'] } },
+        },
+      });
+      writeDoc(root, 'files/index.html', { text: '<main><h1>Names</h1><p data-source="names">—</p></main>\n' });
+      await server.listen();
+      const opened = await server.open({ root, type: TYPE, title: 'Names' });
+      page = await browser.load(opened.url, { ready: "document.querySelector('[data-dash-sources] button')", timeout: 60000, settle: 500, ignore: [/\/favicon\.ico$/] });
+      await clickOn(page, `document.querySelector('[data-dash-sources] button')`);
+      await clickOn(page, `document.querySelector('[data-source-row][aria-label^="Names"]')`);
+      const panel = `document.querySelector('section[aria-label="Sources"]')`;
+      await clickOn(page, `[...${panel}.querySelectorAll('button')].find(b => b.textContent.startsWith('Query') && b.textContent.includes('1 parameter'))`, 'Query');
+      assert.ok(await page.waitFor(`${panel}.querySelector('[data-kind="keyword"]')`, 10000), 'the query is not coloured');
+      await shots(page, 'data-postgres-query.png');
+      const coloured = await page.evaluate(`[...${panel}.querySelectorAll('[data-kind]')].map(span => [span.dataset.kind, span.textContent])`);
+      assert.deepEqual(coloured, [
+        ['keyword', 'select'],
+        ['string', "'{user,name}'"],
+        ['keyword', 'as'],
+        ['keyword', 'from'],
+        ['keyword', 'where'],
+        ['string', "'"],
+        ['string', "'"],
+        ['keyword', 'limit'],
+        ['number', '5'],
+      ]);
+      assert.ok(await page.evaluate(`${panel}.querySelector('pre [data-filter-ref="region"]') !== null`), 'the filter is not marked in the query');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page?.close();
+      await server.stop();
+      await host.close();
+    }
+  });
+
   it('shows the card of a page link that leads away, reads out Corners held at its bound, and offers the pencil', T, async () => {
     const { dir } = install(typePath(TYPE), 'data-links-type');
     // The fixture's sales sources call their connector, so the test one runs.
