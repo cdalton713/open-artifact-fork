@@ -1492,7 +1492,9 @@ export class FrameCore {
           "font-src 'self' data:",
           ["connect-src 'self'", ...this.env.origins.connectSrc].join(' '),
           // CSP host sources cannot spell an id with '_', so: any artifact origin on this server's port.
-          `frame-src ${this.env.origins.frameSrc}`,
+          // blob: is for the page's downloads: Safari checks a download a frame starts from a blob: URL against the
+          // frame-src of the document around it, and drops it without a word to the person.
+          `frame-src ${this.env.origins.frameSrc} blob:`,
           "base-uri 'none'",
           "form-action 'none'",
         ].join('; '),

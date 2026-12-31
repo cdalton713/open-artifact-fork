@@ -149,7 +149,7 @@ A type package (`.oatype`, `types install`) and an artifact archive (`open-artif
   Content-Security-Policy on its page documents and files: its own origin, `data:`, `blob:` and the `https://` origins
   of `openArtifacts.network`. Its frame is sandboxed (`allow-scripts allow-same-origin allow-forms allow-modals
   allow-downloads`): frame-host's outer page sets that on the inner frame, and the Shell on a static page's frame, the
-  Shell's own document then sending `frame-src http://*.frame.localhost:<port>`. Trusted types are unchanged, and
+  Shell's own document then sending `frame-src http://*.frame.localhost:<port> blob:`. Trusted types are unchanged, and
   trusting a project restarts its running frame-host without any of it. Measured in Chrome with a page trying each
   way out (a script with a user gesture): `fetch`, an image, a form post, `window.open`, a `target="_blank"` link,
   `top.location`, a download link, navigating its own frame and a meta refresh to another origin all fail, while its

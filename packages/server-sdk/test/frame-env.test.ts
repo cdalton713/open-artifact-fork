@@ -265,7 +265,7 @@ describe('frame core on a site-like environment', () => {
       assert.match(text(shell), /FAKE-SHELL/);
       const policy = String(shell.headers['Content-Security-Policy']);
       assert.match(policy, /connect-src 'self' wss:\/\/inner\.sites\.example\.test/);
-      assert.match(policy, new RegExp(`frame-src ${PAGE.replace(/\./g, '\\.')}`));
+      assert.match(policy, new RegExp(`frame-src ${PAGE.replace(/\./g, '\\.')} blob:(;|$)`));
       assert.match(text(reply(await core.request(req('alice', 'GET', '/shell.js')))), /FAKE-SHELL-JS/);
       assert.equal(reply(await core.request(req('alice', 'GET', '/comments.js'))).status, 404, 'the environment has none');
 

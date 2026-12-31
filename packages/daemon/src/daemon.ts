@@ -1886,7 +1886,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
     }
     // A restricted static type's page stays on a page origin of this daemon: frame-src holds every navigation of the
     // Shell's frame, the page's own too (CSP host sources cannot spell an id with '_': any page origin on this port).
-    const policy = restrictedStatic(this.typeOf(record)) ? `frame-src http://*.frame.localhost:${this.port}` : null;
+    // blob: lets that page start a download from a blob: URL in Safari (see the inner shell's policy, frame/core.ts).
+    const policy = restrictedStatic(this.typeOf(record)) ? `frame-src http://*.frame.localhost:${this.port} blob:` : null;
     sendHtml(res, (template ?? FALLBACK_SHELL).replace(BOOT_PLACEHOLDER, () => scriptJson(boot)), policy);
   }
 

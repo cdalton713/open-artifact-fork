@@ -138,7 +138,7 @@ describe('a type of a project not trusted yet', () => {
     const boot = JSON.parse((await call('GET', daemon.port, `/api/open-artifacts.${R.boot}?id=${artifactIdOf(staticUrl)}`, { headers: token() })).text) as { sandbox?: string };
     assert.equal(boot.sandbox, RESTRICTED_FRAME_SANDBOX);
     const shell = await call('GET', daemon.port, `/a/${artifactIdOf(staticUrl)}`);
-    assert.equal(shell.headers['content-security-policy'], `frame-src http://*.frame.localhost:${daemon.port}`);
+    assert.equal(shell.headers['content-security-policy'], `frame-src http://*.frame.localhost:${daemon.port} blob:`);
   });
 
   test("a static page's address never serves a link to a file outside the type's or the artifact's folder", async () => {

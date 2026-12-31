@@ -593,7 +593,7 @@ describe('site mode: several people of different levels on one instance', () => 
         assert.equal(r.headers['Referrer-Policy'], 'no-referrer');
       }
       const shell = reply(await core.request(req('viewer', 'GET', '/')));
-      assert.match(String(shell.headers['Content-Security-Policy']), /frame-src https:\/\/\*\.page\.site\.example\.test(;|$)/);
+      assert.match(String(shell.headers['Content-Security-Policy']), /frame-src https:\/\/\*\.page\.site\.example\.test blob:(;|$)/);
       const session = jsonOf(reply(await core.request(req('viewer', 'GET', '/api/frame/session')))) as FrameSession;
       assert.equal(session.contentOrigin, `https://${pageHost('rt-viewer')}`, 'the page is framed on its read-only origin');
       assert.equal((jsonOf(reply(await core.request(req('member', 'GET', '/api/frame/session')))) as FrameSession).contentOrigin, `https://${pageHost('rt-member')}`, 'one per viewer');
