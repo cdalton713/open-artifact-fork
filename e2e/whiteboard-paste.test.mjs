@@ -533,6 +533,33 @@ describe('whiteboard selection and in-place editing', { skip: skipFor('whiteboar
     assert.deepEqual(p.problems, []);
   });
 
+  it('opens a sticker on its own page when it was saved as sitting on something on another page', async t => {
+    // As boards saved it before a sticker looked for what is under it on its own page only.
+    const { page: p, item, entry } = await open(t, {
+      slot: { ...slot, x: -3000, y: -3000, w: 6000, h: 6000 },
+      other: { type: 'note', x: 0, y: 0, w: 320, h: 160, color: 'yellow', tilt: 0, text: 'Second page', page: 'p2' },
+      strayed: { type: 'sticker', x: 100, y: 260, w: 64, h: 64, glyph: '👍', on: ['slot', -3000, -3000, 100, 260], page: 'p2' },
+    }, { pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } });
+    assert.ok(await p.waitFor(query('#wb-slot'), 5000));
+    assert.equal(await p.evaluate(`!!${query('#wb-strayed')}`), false, 'it is not on the page of what it was recorded on');
+    await p.evaluate(`location.hash = '#page-p2'`);
+    assert.ok(await p.waitFor(`${query('#wb-other')} && ${query('#wb-strayed')}`, 5000), 'it is on its own page');
+
+    // An edit to something else saves the board without the record.
+    const at = await settledMiddleOf(p, query('#wb-other'));
+    await p.dragMouse([at.x, at.y], [at.x + 60, at.y - 40]);
+    assert.ok(await until(() => item('other').x !== 0 && item('strayed').on === undefined, 5000), 'the record is gone');
+    assert.deepEqual([item('strayed').page, item('strayed').x, item('strayed').y], ['p2', 100, 260]);
+
+    entry.hash = '#page-p2';
+    const again = await browser.load(entry.href, { ready: boardShown(query('#wb-other')) });
+    try {
+      assert.ok(await again.waitFor(query('#wb-strayed'), 5000), 'opened again, it is still there');
+      assert.deepEqual(again.problems, []);
+    } finally { await again.close(); }
+    assert.deepEqual(p.problems, []);
+  });
+
   it('ends a text edit when a picture takes its place under the same id', async t => {
     const { page: p, item, folder } = await open(t, { slot: { ...slot, text: 'Hillside' } });
     const point = await settledMiddleOf(p, query('#wb-slot'));

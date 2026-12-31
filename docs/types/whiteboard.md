@@ -75,7 +75,7 @@ To try sticker dragging without the peel animation, add `tweaks=1` and open **Zo
 - **Type ID**: `whiteboard` (`type_url: "open-artifacts://type/whiteboard"`)
 - **Storage model**: Live JSON document store under `<root>/db/`:
   - `db/board/meta.json` — board title and element stacking order.
-  - `db/board/pages.json` — the page list, on a board split into pages: `{"pages": {<id>: {"name", "at", "parent"}}}`. An element's `page` names the page it is on; without one it is on the first page, `p1`.
+  - `db/board/pages.json` — the page list, on a board split into pages: `{"pages": {<id>: {"name", "at", "parent"}}}`. An element's `page` names the page it is on; without one it is on the first page, `p1`. When you change an element's `page`, change it on the stickers, highlighter strokes and arrows on it too: a sticker left behind stays on its page.
   - `db/elements/<id>.json` — one JSON document per board element (sticky, shape, section, text, arrow, ink, image, table, sticker, timer, link card, embed).
   - `db/paint/<id>~<key>.json` — brushwork referenced by an element's `paint`. Preserve those references and the positions and IDs of layers in the drawing's `edits` summary.
 

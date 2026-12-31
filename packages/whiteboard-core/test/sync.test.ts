@@ -691,6 +691,50 @@ describe('stickers on boards with pages', () => {
     assert.deepEqual(saved?.on, ['n2', 400, 0, 460, 60]);
   });
 
+  it('opens a sticker on its own page when it is recorded on something on another one, and drops the record with the next edit', async () => {
+    const strayed = { type: 'sticker', page: 'p2', x: 60, y: 60, w: 40, h: 40, glyph: '👍', on: ['n1', 0, 0, 60, 60] };
+    const { transport, timers, doc } = await open(docs({ s1: strayed }));
+    const shown = doc.content().elements.find((element) => element.id === 's1');
+    assert.equal(pageOf(doc.content(), 's1'), 'p2');
+    assert.equal(shown?.type === 'sticker' ? shown.on : 'no sticker', undefined);
+    await timers.advance(5000);
+    assert.deepEqual(transport.docs.get('elements/s1'), strayed, 'opening a board stores nothing');
+
+    doc.setTitle('Renamed');
+    const { on: _on, ...kept } = strayed;
+    assert.deepEqual(await written(timers, transport), kept);
+  });
+
+  it('leaves a sticker where it is when someone else takes only its host to another page', async () => {
+    const riding = { type: 'sticker', page: 'p2', x: 460, y: 60, w: 40, h: 40, glyph: '👍', on: ['n2', 400, 0, 460, 60] };
+    const { transport, timers, doc } = await open(docs({ s1: riding }));
+    const { page: _page, ...host } = transport.docs.get('elements/n2')!;
+    transport.remote({ 'elements/n2': { ...host, x: 900 } });
+    await timers.advance(5000);
+    assert.equal(pageOf(doc.content(), 'n2'), 'p1');
+    assert.equal(pageOf(doc.content(), 's1'), 'p2');
+    const shown = doc.content().elements.find((element) => element.id === 's1');
+    assert.equal(shown?.type === 'sticker' ? shown.x : undefined, 460);
+  });
+
+  it('keeps the row of a vote while its table is on another page', async () => {
+    const table = { type: 'table', page: 'p2', x: 400, y: 400, cols: { title: { at: 1, w: 120 }, poll: { at: 2, w: 120 } }, rows: { h: { at: 1, title: 'Item', poll: 'Votes' }, a: { at: 2, title: 'A', poll: '' } } };
+    const vote = { type: 'sticker', x: 560, y: 440, w: 22, h: 22, glyph: '👍', on: ['t1', 400, 400, 560, 440], cell: ['t1', 'a', 'poll', 40, 8] };
+    const { transport, timers, doc } = await open(docs({ t1: table, s1: vote }));
+    doc.setTitle('Renamed');
+    const saved = await written(timers, transport);
+    assert.equal(saved?.page, undefined, 'still on the first page');
+    assert.equal(saved?.on, undefined);
+    assert.deepEqual(saved?.cell, vote.cell);
+
+    // The vote comes after its table: it is in its row again.
+    transport.remote({ 'elements/s1': { ...saved, page: 'p2' } });
+    await timers.advance(0);
+    const shown = doc.content().elements.find((element) => element.id === 's1');
+    assert.equal(shown?.type === 'sticker' ? shown.on?.[0] : undefined, 't1');
+    assert.equal(pageOf(doc.content(), 's1'), 'p2');
+  });
+
   it('keeps the file order of a vote lifted over its table on one of several pages', async () => {
     const vote = { type: 'sticker', page: 'p2', x: 460, y: 460, w: 22, h: 22, glyph: '👍', cell: ['t1', 'a', 'poll'] };
     const table = { type: 'table', page: 'p2', x: 400, y: 400, cols: { title: { at: 1, w: 120 }, poll: { at: 2, w: 120 } }, rows: { h: { at: 1, title: 'Item', poll: 'Votes' }, a: { at: 2, title: 'A', poll: '' } } };

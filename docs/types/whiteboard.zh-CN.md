@@ -75,7 +75,7 @@
 - **类型 ID**：`whiteboard`（`type_url: "open-artifacts://type/whiteboard"`）
 - **存储结构**：实时 JSON 文档库，位于 `<root>/db/`：
   - `db/board/meta.json` — 白板标题与元素叠放顺序。
-  - `db/board/pages.json` — 页列表，白板分了页才有：`{"pages": {<id>: {"name", "at", "parent"}}}`。元素的 `page` 写它在哪一页，不写就在第一页 `p1`。
+  - `db/board/pages.json` — 页列表，白板分了页才有：`{"pages": {<id>: {"name", "at", "parent"}}}`。元素的 `page` 写它在哪一页，不写就在第一页 `p1`。改一个元素的 `page` 时，把它上面的贴纸、荧光笔迹和箭头的 `page` 一起改掉：没改的贴纸会留在原来那页。
   - `db/elements/<id>.json` — 每个白板元素一个文档（便利贴、图形、分区、文本、箭头、手绘、图片、表格、贴纸、计时器、链接卡片、嵌入网页）。
   - `db/paint/<id>~<key>.json` — 元素的 `paint` 指向的笔迹和涂改记录。更新元素时保留这些引用，画作的 `edits` 摘要提到的图层也要保留原来的位置和 ID。
 

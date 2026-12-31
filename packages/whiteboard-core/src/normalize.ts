@@ -85,7 +85,7 @@ import {
   type ImageElement,
 } from './schema.ts';
 import { isDrawingStyle } from './drawn-svg/looks.ts';
-import { isPageId, normalizePages, normalizePaged } from './pages.ts';
+import { isPageId, normalizePages, normalizePaged, withoutHostsElsewhere } from './pages.ts';
 import { clampElementText, EMPTY_SVG_DATA_URL, isSvgImageSource, isUploadedBlobSource, normalizeImageSource } from './image-source.ts';
 import { SCREEN_SKETCH_REASONS, SCREEN_SKETCH_STYLES, screenSketchForElement, screenSketchSource, withScreenSketchBudget } from './screen-sketch/index.ts';
 import { normalizeImageCrop } from './image-crop.ts';
@@ -621,7 +621,8 @@ export function tryNormalizeElement(raw: unknown): BoardElement | undefined {
 /**
  * Parses board content: up to {@link MAX_BOARD_ELEMENTS} elements (later
  * duplicates get derived ids), arrows whose attached ends are missing or not
- * boxes are dropped, and the timer, inks and claims are normalized.
+ * boxes are dropped, stickers let go of what is on another page, and the
+ * timer, inks and claims are normalized.
  */
 export function parseBoardContent(raw: unknown): BoardContent {
   const content = (typeof raw === 'object' && raw !== null ? raw : {}) as Loose;
@@ -645,8 +646,9 @@ export function parseBoardContent(raw: unknown): BoardContent {
     .filter((element) => element.type !== 'arrow' || arrowEndIds(element).every((id) => boxIds.has(id)))
     .map((element) => (element.type === 'arrow' ? withPartSidesOnSketches(element, byId) : element));
   const pages = Array.isArray(content.pages) ? normalizePages(content.pages) : undefined;
+  const paged = content.paged !== undefined ? normalizePaged(content.paged, kept, pages ?? []) : undefined;
   return {
-    elements: kept,
+    elements: paged === undefined ? kept : withoutHostsElsewhere(kept, paged),
     ...(meeting ? { meeting } : {}),
     ...(typeof content.timer === 'object' && content.timer !== null ? { timer: normalizeTimerFields(content.timer as Loose) } : {}),
     ...(Array.isArray(content.inks) ? { inks: normalizeBoardInks(content.inks) } : {}),
@@ -654,6 +656,6 @@ export function parseBoardContent(raw: unknown): BoardContent {
     ...(isDrawingStyle(content.pinnedStyle) || content.pinnedStyle === false ? { pinnedStyle: content.pinnedStyle } : {}),
     ...(typeof content.snap === 'boolean' ? { snap: content.snap } : {}),
     ...(pages !== undefined ? { pages } : {}),
-    ...(content.paged !== undefined ? { paged: normalizePaged(content.paged, kept, pages ?? []) } : {}),
+    ...(paged !== undefined ? { paged } : {}),
   };
 }

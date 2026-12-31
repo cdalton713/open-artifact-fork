@@ -9,11 +9,12 @@
  *
  * The board's content keeps every element in one drawing order and says
  * which page each one is on in `paged` (elements on the first page are
- * left out). An arrow and a sticker riding something go wherever what they
- * hang on goes, so one never joins two pages.
+ * left out). An arrow is on the page of its first end, whatever its own
+ * document says. A sticker is on the page its document says: when what it is
+ * recorded to sit on is on another page, it lets go of it.
  */
 
-import { ridesHost } from './attachments.ts';
+import { ridesHost, type HostRider } from './attachments.ts';
 import { everyArrowEndId } from './groups.ts';
 import { clampFiniteNumber } from './normalize.ts';
 import { MAX_BOARD_ELEMENTS, arrowEndIds, type BoardContent, type BoardElement, type ClaimedArea, type ElementId } from './schema.ts';
@@ -153,9 +154,9 @@ export function pageOf(content: Pick<BoardContent, 'paged'>, id: ElementId): Pag
 }
 
 /**
- * The element whose page another one goes with: an arrow goes with what
- * its first end is on, a sticker or highlighter riding something with what
- * it rides; anything else with itself.
+ * The element another one goes along with when things are moved to another
+ * page: an arrow goes with what its first end is on, a sticker or
+ * highlighter riding something with what it rides; anything else with itself.
  */
 export function pageAnchorId(element: BoardElement, byId: ReadonlyMap<ElementId, BoardElement>, seen: Set<ElementId> = new Set()): ElementId {
   seen.add(element.id);
@@ -170,9 +171,15 @@ export function pageAnchorId(element: BoardElement, byId: ReadonlyMap<ElementId,
   return pageAnchorId(host, byId, seen);
 }
 
+/** The element whose document says which page `element` is on: an arrow's first end, anything else itself. */
+function pageSourceId(element: BoardElement, byId: ReadonlyMap<ElementId, BoardElement>): ElementId {
+  const end = element.type === 'arrow' ? byId.get(arrowEndIds(element)[0] ?? '') : undefined;
+  return end === undefined || end.type === 'arrow' ? element.id : end.id;
+}
+
 /**
- * Which page each element is on, from the pages read off their documents:
- * an element goes with its anchor ({@link pageAnchorId}). Elements on the
+ * Which page each element is on, from the pages read off their documents: an
+ * arrow is on its first end's page, anything else on its own. Elements on the
  * first page are left out; so is an element on a page the board doesn't
  * list once more than {@link MAX_PAGES} such pages turned up.
  */
@@ -184,7 +191,7 @@ export function normalizePaged(raw: unknown, elements: readonly BoardElement[], 
   let unknown = 0;
   const entries: Array<[ElementId, PageId]> = [];
   for (const element of elements) {
-    const page = read(pageAnchorId(element, byId));
+    const page = read(pageSourceId(element, byId));
     if (!isPageId(page) || page === FIRST_PAGE_ID) continue;
     if (!known.has(page)) {
       if (++unknown > MAX_PAGES) continue;
@@ -193,6 +200,25 @@ export function normalizePaged(raw: unknown, elements: readonly BoardElement[], 
     entries.push([element.id, page]);
   }
   return Object.fromEntries(entries);
+}
+
+/**
+ * The elements with every sticker and highlighter stroke recorded on
+ * something on another page let go of it, so it stays where it was put. A
+ * vote keeps its table row (`cell`): it is back in it once both are on one
+ * page. The same array comes back when nothing changes.
+ */
+export function withoutHostsElsewhere(elements: BoardElement[], paged: Readonly<Record<ElementId, PageId>>): BoardElement[] {
+  const ids = new Set(elements.map((element) => element.id));
+  let changed = false;
+  const next = elements.map((element): BoardElement => {
+    const hostId = ridesHost(element) ? element.on?.[0] : undefined;
+    if (hostId === undefined || !ids.has(hostId) || pageOf({ paged }, hostId) === pageOf({ paged }, element.id)) return element;
+    changed = true;
+    const { on: _on, ...rest } = element as HostRider;
+    return rest as BoardElement;
+  });
+  return changed ? next : elements;
 }
 
 /** The pages people can open: the ones not deleted, the first page always among them. */

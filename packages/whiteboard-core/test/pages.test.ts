@@ -58,6 +58,32 @@ describe('pages: the stored form', () => {
     assert.equal(pageOf(board.content, 'd'), 'p2', 'the arrow has no page of its own written, and goes with b');
   });
 
+  it('reads a sticker and a highlighter stroke on the page they say, let go of what is on another page', () => {
+    const on = { b: ['b', 200, 0, 220, 20], a: ['a', 0, 0, 220, 20] };
+    const sticker = { type: 'sticker', x: 220, y: 20, w: 40, h: 40, glyph: '👍' };
+    const stroke = { type: 'stroke', brush: 'highlighter', x: 220, y: 20, points: [0, 0, 30, 0], width: 12, color: 'yellow' };
+    const documents = twoPageDocuments();
+    const added: Record<string, DocumentValue> = {
+      here: { ...sticker, on: on.b, page: 'p2' },
+      strayed: { ...sticker, on: on.a, page: 'p2' },
+      first: { ...sticker, on: on.b },
+      marked: { ...stroke, on: on.a, page: 'p2' },
+      pointing: { type: 'arrow', from: 'strayed', to: 'b' },
+    };
+    for (const [id, value] of Object.entries(added)) documents.set(`elements/${id}`, value);
+    documents.set('board/meta', { v: 1, title: 'Plan', order: ['a', 'b', 'c', 'd', ...Object.keys(added)] });
+    const { content } = load(documents);
+    const read = (id: string) => {
+      const element = content.elements.find((each) => each.id === id);
+      return [pageOf(content, id), element?.type === 'sticker' || element?.type === 'stroke' ? element.on?.[0] : undefined];
+    };
+    assert.deepEqual(read('here'), ['p2', 'b'], 'on the same page it stays on it');
+    assert.deepEqual(read('strayed'), ['p2', undefined]);
+    assert.deepEqual(read('first'), [FIRST_PAGE_ID, undefined]);
+    assert.deepEqual(read('marked'), ['p2', undefined]);
+    assert.deepEqual(read('pointing'), ['p2', undefined], 'an arrow is where its first end is');
+  });
+
   it('writes the same documents back that it read', () => {
     const documents = decomposeBoard(load(twoPageDocuments()));
     const written = decomposeBoard(load(documents), documents);

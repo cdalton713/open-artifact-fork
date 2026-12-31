@@ -25,7 +25,8 @@ When a deletion or undo removes the open page, the board shows the first remaini
   The area of your claim takes the same `page`.
 - An arrow connects two things on the same page. `open-artifacts check` warns about an arrow whose ends sit on
   different pages: it shows on neither.
-- To move an element to another page, `update` its `page`; move the arrows on it with it.
+- To move an element to another page, `update` its `page`; move the arrows, stickers and highlighter strokes on it
+  with it, in one batch. A sticker left behind stays on its page and lets go of the element.
 - Ids and `board/meta` `order` span all pages: a new id must not exist on any page, and `order` still lists
   every element of every page.
 - Elements on other pages don't take room on this one. Look for open ground among what shares the page.

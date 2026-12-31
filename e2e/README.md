@@ -894,6 +894,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 **A sticker stays on its page of the board** (`whiteboard-paste.test.mjs`, Chrome only)
 
 - On the second page of a board whose first page has an item over the same spot, a sticker dragged out of the picker onto an empty place is saved on the second page, stuck to nothing, and one dropped on a note there is stuck to that note. Opened again, both are on the second page and none is on the first. Before, the first one was stuck to the other page's item, and went to that page the next time the board was opened.
+- A board saved that way opens with the sticker on its own page, and the first edit to anything on the board saves the sticker without the record. Opened again, it is still there.
 
 **A whiteboard shown on another page** (`whiteboard-embed.test.mjs`, Chrome only)
 

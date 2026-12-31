@@ -91,8 +91,8 @@ videos and embeds keep the size they were given: move them, never resize them, u
 Don't add `note` elements: they are people's. A note or sticky from you is a rounded yellow `shape`. A
 `sticker` follows the item identified by `on`. A table sticker also has `cell`, an array starting with
 the table and row ids. A column id can follow them, then a pair of local offsets. A missing column
-means the last column. Keep these ids when sorting. Move the table by itself. A face sticker is a vote, so
-count those. Leave stickers as they are and add none.
+means the last column. Keep these ids when sorting. On its page, move the table by itself; to another page, take its
+stickers along. A face sticker is a vote, so count those. Otherwise leave stickers as they are and add none.
 
 ## Items with a guide of their own
 

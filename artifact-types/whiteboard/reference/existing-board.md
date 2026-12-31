@@ -63,8 +63,8 @@ its words say. An `image` with a `video` is a video someone dropped on the board
 `video`. Move link cards, videos and embeds (`update` of `x` and `y`), but don't resize them unless asked.
 
 Don't add `note` elements: they are people's. A note or sticky from you is a rounded yellow `shape`. A `sticker` can
-follow an item (`on`) or a row or cell of a table (`cell`). Move the host alone. A face sticker is a person's vote, so
-count those. Leave stickers as they are and add none.
+follow an item (`on`) or a row or cell of a table (`cell`). On its page, move the host alone; to another page, take its
+stickers along. A face sticker is a person's vote, so count those. Otherwise leave stickers as they are and add none.
 
 The record of the viewer's state counts as the board: it stays out of your reply unless the ask needs it. What the
 board says about itself (how it works, what is out of date, what is to happen when something changes), wherever it
