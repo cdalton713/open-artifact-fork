@@ -85,6 +85,8 @@ interface FilmTrying {
   tries: { code: FilmTryCode; stageFilm: StageFilm }[];
   at: number;
   revision: number;
+  /** The load it belongs to. */
+  token: number;
 }
 
 export class FilmEngine {
@@ -126,6 +128,9 @@ export class FilmEngine {
   }
   #mode: RenderMode = 'rough';
   #loadToken = 0;
+  /** The load the stage came up with last, or failed at. */
+  #settledToken = 0;
+  readonly #settleListeners = new Set<() => void>();
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stops: (() => void)[] = [];
 
@@ -146,6 +151,7 @@ export class FilmEngine {
           const at = phase === 'render' ? this.playback.time : null;
           this.playback.halt();
           useFilm.setState({ stage: phase === 'load' ? 'error' : useFilm.getState().stage, stageProblem: { phase, message, stack, at } });
+          if (phase === 'load') this.#settle();
         },
         console: (level, text) => addConsoleLine({ level, text }),
         link: (href) => openLink(href),
@@ -270,6 +276,21 @@ export class FilmEngine {
     return this.#holds > 0;
   }
 
+  /** The film's documents changed, and the film on show is still the one before. */
+  get changing(): boolean {
+    return this.#timer !== undefined || this.#settledToken !== this.#loadToken;
+  }
+
+  /** Ends once the film on show has every change made to it so far, and its narration was given to the sound player. */
+  async whenSettled(): Promise<void> {
+    for (;;) {
+      while (this.changing) await new Promise<void>((resolve) => void this.#settleListeners.add(resolve));
+      const voice = this.#voice;
+      await voice;
+      if (!this.changing && voice === this.#voice) return;
+    }
+  }
+
   pullFrame(t: PlaySeconds, scale: number): Promise<FrameMessage> {
     return this.stage.pullFrame({ t, scale, smallMedia: false, readFx: true, smooth: true });
   }
@@ -295,7 +316,22 @@ export class FilmEngine {
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       this.#decode();
+      // A change that loads nothing is on show already.
+      this.#tellSettled();
     }, this.#debounceMs);
+  }
+
+  /** The load tried last is on show, or failed. */
+  #settle(): void {
+    this.#settledToken = this.#trying?.token ?? this.#loadToken;
+    this.#tellSettled();
+  }
+
+  #tellSettled(): void {
+    if (this.changing) return;
+    const waiting = [...this.#settleListeners];
+    this.#settleListeners.clear();
+    for (const settled of waiting) settled();
   }
 
   #decode(): void {
@@ -363,7 +399,7 @@ export class FilmEngine {
       code,
       stageFilm: index === 0 ? stageFilm : { ...stageFilm, script: code.script, modules: stageModules(code) },
     }));
-    const trying: FilmTrying = { held: recordsHeld(applied), tries, at: 0, revision };
+    const trying: FilmTrying = { held: recordsHeld(applied), tries, at: 0, revision, token };
     if (this.#holds > 0) this.#heldTrying = trying;
     else this.#loadTry(trying);
   }
@@ -424,6 +460,7 @@ export class FilmEngine {
         toast.add({ title: SOUND_FAILED });
         return false;
       });
+    this.#settle();
   }
 
   /** Says which try came up; a later try is the film the stills and frames are taken of from now on. */

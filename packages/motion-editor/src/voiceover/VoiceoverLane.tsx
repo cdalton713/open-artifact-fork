@@ -6,7 +6,7 @@ import { cn } from '@openartifactsai/ui';
 import { takeHushSpans } from '@openartifactsai/motion-core';
 import { useLaidParts, useLaidRecord } from '../laid/state.ts';
 import { useComments } from '../comments/comments.ts';
-import { pause, seekTo } from '../engine/actions.ts';
+import { pause } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
@@ -28,6 +28,7 @@ import {
   voiceClockTenths,
   wordsRoom,
 } from './lines.ts';
+import { goToVoiceLine } from './go-to-line.ts';
 import { moveVoiceLine } from './move.ts';
 import { movableTakes } from './narration-code.ts';
 import { useRerecording } from './rerecord.ts';
@@ -57,8 +58,8 @@ function focusVoiceLine(n: number, tries = 20): void {
   if (document.activeElement !== field && tries > 0) setTimeout(() => focusVoiceLine(n, tries - 1), 50);
 }
 
-function pressLine(line: VoiceoverLine, n: number): void {
-  seekTo(line.at);
+function pressLine(n: number): void {
+  goToVoiceLine(n - 1);
   useUi.getState().openPanel('tweaks');
   focusVoiceLine(n);
 }
@@ -238,7 +239,7 @@ export function VoiceoverLane({ context }: { context: LaneContext }): ReactEleme
                 draggedRef.current = false;
                 return;
               }
-              if (live && !locked && !waiting) pressLine(line, index + 1);
+              if (live && !locked && !waiting) pressLine(index + 1);
             }}
             onKeyDown={(event) => {
               if ((event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') || event.altKey || event.ctrlKey || event.metaKey || !movesHere) return;

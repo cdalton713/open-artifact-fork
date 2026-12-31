@@ -424,6 +424,12 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A comment at 0:01 has a stem there and a pin over the cards with its author's initial and no number; one on 0:03.5–0:04.5 has a bar along that stretch and its pin at the middle. A press on a pin goes to the moment and opens the thread.
 - Six comments within 50 ms show three pins and **+3**, with all six stems. **+3** opens the group with the row to itself, and Escape closes it.
 
+**Motion: going to a voice line while the film is changing** (`motion.test.mjs`, "motion narration and caption placement", the "goes to where a voice line starts once the film an undo or redo changed is up" case, Chrome only)
+
+- Undoing a recorded line makes its scene shorter, so the line starts at 0.3 s and not 0.39 s. The line's time in Properties is pressed in the turn after ⌘Z, and again after ⇧⌘Z, before the changed film is up: the playhead ends where the line starts in the changed film, and its caption can be moved. Before the fix it stayed at the line's old time, before the line and its caption.
+- The same with the changed film up and its takes still being decoded (held by the test), when the lines on show are the ones before.
+- Home pressed after the line keeps the playhead at the start of the film.
+
 **Motion: an export's sound, how far it has come and its cancel** (`motion.test.mjs`, three cases in "band" that render from the audio package itself, and the "says how far the sound has come" case in "current format", Chrome only)
 
 - A 30 s score under a loudness target with a line said over it renders in two passes (the score alone, measured, then the film), telling how far it has come from 0 to 1 at each stretch's stop, the measure as the first half and the film as the second. Before the fix it said nothing until the sound was made.

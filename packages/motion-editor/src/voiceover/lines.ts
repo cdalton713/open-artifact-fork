@@ -67,6 +67,15 @@ export function lineKeys(lines: readonly Pick<VoiceoverLine, 'audio' | 'text'>[]
   });
 }
 
+/**
+ * Line `index` of `before` among the lines of the changed film: the one with its take and words, else (it was
+ * recorded anew) the one in its place while there are as many lines.
+ */
+export function sameLine<T extends Pick<VoiceoverLine, 'audio' | 'text'>>(before: readonly T[], index: number, after: readonly T[]): T | undefined {
+  const kept = after[lineKeys(after).indexOf(lineKeys(before)[index] ?? '')];
+  return kept ?? (after.length === before.length ? after[index] : undefined);
+}
+
 /** `m:ss`, as a line's time shows. */
 export function voiceClock(seconds: number): string {
   const whole = Math.max(0, seconds);

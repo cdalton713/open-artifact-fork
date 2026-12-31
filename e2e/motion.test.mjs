@@ -6262,7 +6262,53 @@ describe('motion narration and caption placement', { skip: skip() || browserSkip
     assert.deepEqual(readCut()[0].dur, { was: 2, v: 2.6 });
   });
 
+  it('goes to where a voice line starts once the film an undo or redo changed is up', T, async () => {
+    // Recording made the first scene longer, so the first line starts at 0.39 s with it and at 0.3 s without.
+    const line = "document.querySelector('[data-voice-line] button')";
+    // The lane draws the playhead at its share of the film: of 4.6 s with the longer scene, of 4 s without.
+    const mark = "parseFloat(document.querySelector('[data-voice-lane]').lastElementChild.previousElementSibling.style.left)";
+    const at = (seconds, of) => 'Math.abs(' + mark + ' - ' + (seconds / of) * 100 + ') < 0.05';
+    const says = (text) => field(1) + "?.value === '" + text + "'";
+    const where = () => page.evaluate('JSON.stringify([' + mark + ', ' + field(1) + '?.value])');
+    // The press on the line comes in the turn after the key, long before the changed film is up.
+    const pressAfterKey = (then = '') =>
+      page.evaluate("window.addEventListener('keydown', () => setTimeout(() => { " + line + '.click();' + then + " }), { once: true, capture: true })");
+    assert.ok(await page.waitFor(says('Back in the yard.')));
+    await page.evaluate(line + '.focus()');
+    await pressAfterKey();
+    await page.press('z', undo);
+    assert.ok(await page.waitFor(says('Near home.'), 15000));
+    assert.ok(await page.waitFor(at(0.3, 4), 5000), await where());
+    await pressAfterKey();
+    await page.press('z', { ...undo, shift: true });
+    assert.ok(await page.waitFor(says('Back in the yard.'), 15000));
+    assert.ok(await page.waitFor(at(0.39, 4.6), 5000), await where());
+    assert.ok(await page.waitFor(handle, 15000), 'the caption of the line shows');
+
+    // The changed film is up while its takes are still being decoded: the lines on show are the ones before.
+    await page.evaluate(`(() => {
+      const decode = BaseAudioContext.prototype.decodeAudioData;
+      const held = new Promise((resolve) => { window.releaseTakes = () => { BaseAudioContext.prototype.decodeAudioData = decode; resolve(); }; });
+      BaseAudioContext.prototype.decodeAudioData = async function (...args) { await held; return decode.apply(this, args); };
+    })()`);
+    await page.press('z', undo);
+    assert.ok(await page.waitFor(at(0.39, 4), 15000), await where());
+    assert.ok(await page.evaluate(says('Back in the yard.')), 'the lines before are still on show');
+    await page.evaluate(line + '.click(); window.releaseTakes()');
+    assert.ok(await page.waitFor(says('Near home.'), 15000));
+    assert.ok(await page.waitFor(at(0.3, 4), 5000), await where());
+
+    // A playhead moved meanwhile stays where it was put.
+    await pressAfterKey("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))");
+    await page.press('z', { ...undo, shift: true });
+    assert.ok(await page.waitFor(says('Back in the yard.'), 15000));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(await page.evaluate(at(0, 4.6)), await where());
+  });
+
   it('moves all captions by key, commits before history and opens an accessible position menu', T, async () => {
+    // The film the last redo brought back is up once its lines are on show; the caption of the film before would go with it.
+    assert.ok(await page.waitFor(field(1) + "?.value === 'Back in the yard.'", 15000));
     await page.evaluate("document.querySelector('[data-voice-line] button').click()");
     assert.ok(await page.waitFor(handle, 15000));
     assert.match(await page.evaluate(handle + ".getAttribute('aria-label')"), /move captions/);

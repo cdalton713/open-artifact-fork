@@ -5,11 +5,11 @@ import { VOICE_SETTINGS } from '@openartifactsai/motion-core';
 import { announce } from '@openartifactsai/editor-kit';
 import { Button, IconButton, ScrubNumberField, Tooltip, cn, isComposingKey } from '@openartifactsai/ui';
 import { FoldSection } from '../panels/FoldSection.tsx';
-import { seekTo } from '../engine/actions.ts';
 import { useComments } from '../comments/comments.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useFilm } from '../stores/film.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
+import { goToVoiceLine } from './go-to-line.ts';
 import { lineBounds, lineKeys, lineStartFor, startValue, voiceChanges, voiceClock, voiceWords } from './lines.ts';
 import { moveVoiceLine } from './move.ts';
 import { movableTakes } from './narration-code.ts';
@@ -187,7 +187,7 @@ function LineField({ line, lineKey, number, typed, locked, going, start, onEnter
   return (
     <div data-voice-line={number} data-going={going ? '' : undefined} className="flex flex-col gap-0.5">
       <div className="flex h-6 items-center justify-between">
-        <Button variant="ghost" size="sm" className="tabular-nums text-chrome-muted" aria-label={words.goToLine(number, clock)} onClick={() => seekTo(line.at)}>
+        <Button variant="ghost" size="sm" className="tabular-nums text-chrome-muted" aria-label={words.goToLine(number, clock)} onClick={() => goToVoiceLine(number - 1)}>
           {clock}
         </Button>
         {typed !== undefined && !locked ? (
