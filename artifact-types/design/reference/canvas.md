@@ -45,7 +45,7 @@ A canvas holds 512 files and 1 GB.
   **Fit** preserves the layout and lets the person zoom and pan without changing `w` or `h`.
   In canvas view, pinching over the page picker, zoom controls or toolbar zooms the canvas at the pointer.
   The controls stay the same size, including the marking tools in comment mode, an open comment and All comments.
-  Pinching over the title bar leaves both the canvas and the web page at their current zoom.
+  Pinching over the title bar, a panel or a menu leaves both the canvas and the web page at their current zoom.
 - `pages`: at most 40, `id` matching `[A-Za-z0-9_-]{1,40}`. With no pages,
   everything is on one canvas. A board or note without `page` is on the
   first page.

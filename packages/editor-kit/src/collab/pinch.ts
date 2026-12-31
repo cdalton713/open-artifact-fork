@@ -8,11 +8,12 @@ export type SafariGesture = Event & { clientX: number; clientY: number; scale: n
 export type Pinch = WheelEvent | SafariGesture;
 
 /** A trackpad pinch is a modified wheel, or Safari's gesture events. Ordinary scrolls belong to the control. */
-export function listenForPinch(element: HTMLElement, take: (event: Pinch) => void, signal: AbortSignal): void {
+export function listenForPinch(element: HTMLElement | Window, take: (event: Pinch) => void, signal: AbortSignal): void {
   const options = { passive: false, signal };
-  element.addEventListener('wheel', event => {
+  const onWheel = (event: WheelEvent) => {
     if (event.cancelable && (event.ctrlKey || event.metaKey)) take(event);
-  }, options);
+  };
+  (element as HTMLElement).addEventListener('wheel', onWheel, options);
   for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
     element.addEventListener(type, event => take(event as SafariGesture), options);
   }

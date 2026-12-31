@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { overComments, watchCanvasPinches } from '@openartifactsai/editor-kit';
+import { keepPageScale, overComments, watchCanvasPinches } from '@openartifactsai/editor-kit';
 import { IS_APPLE_SYSTEM_FONT } from '../editor/text-looks.ts';
 import { isNearFullZoom, clampZoom, type ZoomStore } from './zoom.ts';
 /** A zoom asked for by a run of wheel turns or a gesture, and whether the run has gone away from full zoom. */
@@ -133,6 +133,7 @@ export function useGridZoomGestures({ gridRef, overGridRef, gridZoom, isLeftToPa
       for (let eventName of pointerEvents) defaultView.removeEventListener(eventName, onTouchPointer, true);
     };
   }, [gridRef, overGridRef, gridZoom, isLeftToPage]);
+  React.useEffect(() => keepPageScale(() => isLeftToPage), [isLeftToPage]);
 }
 
 export function keepFocusOrBlur(element: HTMLElement, blur: () => void, waitsForFocus: boolean = IS_APPLE_SYSTEM_FONT): void {

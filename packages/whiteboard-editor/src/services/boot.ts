@@ -5,7 +5,7 @@
  * clipboard, drops, the text editor's host). Returns a function that stops everything.
  */
 
-import { guardFileDrops, lastSeen } from '@openartifactsai/editor-kit';
+import { guardFileDrops, keepPageScale, lastSeen } from '@openartifactsai/editor-kit';
 import { connectShell, type ShellConnection } from '@openartifactsai/runtime';
 import { surfaceRef } from '../canvas/BoardSurface.tsx';
 import { startCollab } from '../collab/index.ts';
@@ -34,7 +34,7 @@ import { installKeyboard } from './keyboard.ts';
 import { installCopyLinkKey } from './link-key.ts';
 import { printAsShown } from './print.ts';
 import { installSaveKey } from './save-key.ts';
-import { installPageZoom } from './page-zoom.ts';
+import { installPageZoom, pageZooms } from './page-zoom.ts';
 import { installItemHints } from './item-hints.ts';
 import { installAim, installAimPointer } from './aim.ts';
 import { installAreaChoice, installAreaChoicePointer, installCommentModeKeys } from './commenting.ts';
@@ -207,6 +207,7 @@ function startServices(stops: Array<() => void>): void {
   stops.push(installCopyLinkKey());
   stops.push(printAsShown());
   stops.push(installPageZoom());
+  stops.push(keepPageScale(pageZooms));
   stops.push(installItemHints());
   stops.push(installAim());
   stops.push(installAreaChoice());

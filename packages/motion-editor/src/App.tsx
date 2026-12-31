@@ -1,7 +1,7 @@
 import { videoFlags } from './host/flags.ts';
 import { useEffect, useRef, type ReactElement } from 'react';
 import { LoaderCircle } from 'lucide-react';
-import { blockCommentPinches } from '@openartifactsai/editor-kit';
+import { keepPageScale } from '@openartifactsai/editor-kit';
 import { Announcer } from '@openartifactsai/editor-kit/react';
 import { FilmAllComments } from './comments/CommentPages.tsx';
 import { useAppPhase } from './app/start.ts';
@@ -26,7 +26,7 @@ import { useWorking } from './stores/working.ts';
 import { setFullscreenTarget } from './transport/fullscreen.ts';
 import { useToolbarWidths, viewStripInset } from './transport/placement.ts';
 import { PlayRow } from './transport/PlayRow.tsx';
-import { isEmbeddedFrame } from './host/display-mode.ts';
+import { isEmbeddedFrame, isInlineDisplay } from './host/display-mode.ts';
 import { EmbedTransport, TopBars, Transport, useToolbarPlace, useToolbarRoom } from './transport/Transport.tsx';
 import { SpokenLines } from './voiceover/SpokenLines.tsx';
 import { PageDialog } from './versions/Pages.tsx';
@@ -63,6 +63,8 @@ function VideoPage(): ReactElement {
     setFullscreenTarget(document.documentElement);
     return () => setFullscreenTarget(null);
   }, []);
+  // The browser keeps the pinch over a film in full screen, to look closer, and over one that stands in another page.
+  useEffect(() => (isInlineDisplay() ? undefined : keepPageScale(() => useUi.getState().fullscreen)), []);
   if (isEmbeddedFrame()) {
     return (
       <main ref={root} className="flex h-dvh w-full flex-col overflow-hidden bg-chrome text-chrome-fg">
@@ -73,7 +75,7 @@ function VideoPage(): ReactElement {
     );
   }
   return (
-    <div ref={blockCommentPinches} {...editorEvents} className="flex h-dvh w-full overflow-hidden bg-chrome text-chrome-fg">
+    <div {...editorEvents} className="flex h-dvh w-full overflow-hidden bg-chrome text-chrome-fg">
       <main ref={root} className="relative flex min-w-0 flex-1 flex-col bg-chrome">
         <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] items-center">
           <TopBars />

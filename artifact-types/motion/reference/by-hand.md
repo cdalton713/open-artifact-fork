@@ -6,8 +6,8 @@ upload or a shape over the film, put a title on a scene, restyle one thing on th
 your code as it is. It saves each kind of change in a json module of its own, and the player
 shows the film with those changes on it.
 
-Pinching over the zoom controls on the timeline or versions grid changes only that view. The film, its timing
-and the saved edits stay the same.
+Pinching over the zoom controls on the timeline or versions grid changes only that view; over the picture, a panel or
+a menu it does nothing. The film, its timing and the saved edits stay the same.
 
 Set type in `scenes.json`. A person's `refaced.json` overrides it. `fetched-fonts.json` only lists stored fonts.
 Zooming the timeline or the optional variant grid changes only that view.

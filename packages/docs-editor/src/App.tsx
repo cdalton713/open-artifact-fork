@@ -1,5 +1,6 @@
 /** The Docs page: the top bar, the open tab's text on its page with the cards over it and the toolbar at its foot, and the panels beside it. */
 import { isDeviceFont, themeCssVars, themeTypographyCss } from '@openartifactsai/docs-core';
+import { keepPageScale } from '@openartifactsai/editor-kit';
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editorActions } from './app/actions.ts';
 import { useDisplay, useDocs } from './app/store.ts';
@@ -74,6 +75,7 @@ function DocShell(): ReactNode {
   const typography = useMemo(() => themeTypographyCss(display.theme, fontCss, '.doc-page[data-doc-theme] .doc-text'), [display.theme]);
   const themeVars = useMemo(() => themeCssVars(display.theme, dark, fontCss), [display.theme, dark]);
   useEffect(() => area.current && scroller.current ? watchPagePinches(area.current, scroller.current) : undefined, []);
+  useEffect(() => keepPageScale(() => useZoom.getState().keysLeft), []);
   useEffect(() => (fitting && scroller.current && page.current ? watchFit(scroller.current, page.current) : undefined), [fitting]);
   useLayoutEffect(() => {
     if (!activeTab || previewing || !scroller.current || !page.current) return undefined;

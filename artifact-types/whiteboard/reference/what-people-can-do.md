@@ -95,7 +95,7 @@ to adjust the bend.
 **Getting around.** Fit the board in the zoom menu brings everything into view;
 pinching, or ⌘ with +, − or 0, zooms, and ⌘/ lists the board's keys.
 By default, pinching over the toolbar, the marking tools in comment mode or the comments zooms the board at the
-pointer. They stay the same size. Pinching over the title bar leaves the view unchanged.
+pointer. They stay the same size. Pinching over the title bar, a panel or a menu leaves the view unchanged.
 On larger screens, **Zoom shortcuts enlarge everything** in the zoom menu lets pinches and zoom keys scale the whole page.
 
 Pages, at the top left, switches between the

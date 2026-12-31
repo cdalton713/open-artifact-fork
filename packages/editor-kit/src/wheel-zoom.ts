@@ -52,7 +52,7 @@ export function overComments(target: EventTarget | null): boolean {
 }
 
 /** Pinches on `area`, those the comments pass along included. */
-function listenOverComments(area: HTMLElement, take: (event: Pinch, target: EventTarget | null) => void, signal: AbortSignal): void {
+function listenOverComments(area: HTMLElement | Window, take: (event: Pinch, target: EventTarget | null) => void, signal: AbortSignal): void {
   listenForPinch(area, event => take(event, event.target), signal);
   area.addEventListener(COMMENTS_PINCH, event => {
     const inner = (event as CustomEvent<Pinch>).detail;
@@ -60,19 +60,28 @@ function listenOverComments(area: HTMLElement, take: (event: Pinch, target: Even
   }, { signal });
 }
 
-/** A fixed control with no zoomable content behind it, such as a title bar; `enabled` narrows it to some of what is
- * inside `element`. */
-export function blockTrackpadZoom(element: HTMLElement, enabled: (target: EventTarget | null) => boolean = () => true): () => void {
+/** A fixed control with no zoomable content behind it, such as a title bar. */
+export function blockTrackpadZoom(element: HTMLElement): () => void {
   const controller = new AbortController();
-  listenOverComments(element, (event, target) => {
-    if (enabled(target)) event.preventDefault();
-  }, controller.signal);
+  listenForPinch(element, event => event.preventDefault(), controller.signal);
   return () => controller.abort();
 }
 
-/** The `ref` of an editor's outermost element: a pinch over the comments that no view inside it zoomed with does nothing,
- * rather than enlarge the page with every control on it. */
-export const blockCommentPinches = (element: HTMLDivElement): (() => void) => blockTrackpadZoom(element, overComments);
+/** For an editor with a zoom of its own, while it is open: a trackpad pinch that no view took does nothing, rather than
+ * enlarge the page with every control on it. That is one over a panel, a menu or what lies behind it, a dialog, a film,
+ * or comments beside the view. It listens on the window, so after all of them.
+ *
+ * The browser keeps the pinch on a touch screen (Safari tells fingers and trackpads alike), and while `left` says so: a
+ * show fills the window, or the person chose the browser's zoom. */
+export function keepPageScale(left: () => boolean = () => false): () => void {
+  const controller = new AbortController();
+  listenOverComments(window, event => {
+    // Command with the wheel is an ordinary scroll here, not a zoom.
+    if (event instanceof WheelEvent && !event.ctrlKey) return;
+    if (!left() && !matchMedia('(pointer: coarse)').matches) event.preventDefault();
+  }, controller.signal);
+  return () => controller.abort();
+}
 
 /** Listen on the common parent of a canvas and its floating tools, after the controls and canvas have had first use. */
 export function watchCanvasPinches(area: HTMLElement, surface: HTMLElement, handlers: {

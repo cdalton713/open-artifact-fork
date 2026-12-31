@@ -13,7 +13,9 @@
 //      "Send to" starts as is each sheet's own;
 //  (g) on a phone there are no tabs at the edges for the pins out of view;
 //  (h) a trackpad pinch over an open comment or All comments never zooms the browser's page: the canvas, slide, sheet or
-//      doc under the pointer zooms, a list that stands beside it leaves it alone, and a scroll still scrolls the comments.
+//      doc under the pointer zooms, a list that stands beside it leaves it alone, and a scroll still scrolls the comments;
+//  (i) nor does one over any other part of an editor with a zoom of its own (its panels, its menus, a film's picture),
+//      while a slide show, a touch screen and a person who chose so still have the browser's.
 //
 // OA_E2E_SHOTS=<folder> keeps pictures of each step.
 import assert from 'node:assert/strict';
@@ -624,6 +626,76 @@ describe('comment cards', { skip: skip() }, () => {
       await pinch(COMMENTS, { page: 1.2, by: 1 }, 'with pinches left to the browser');
     });
   }
+
+  // Over the slides' thumbnails, a film's picture, the panels and the menus (2026-12-31): no view was under the pinch, so the
+  // browser enlarged the whole page.
+  const BESIDE = {
+    slides: [['the thumbnails', '[data-thumb-box]'], ['Properties', '[data-open-artifacts-properties]', 'Properties'], ['a menu', '[role=menu]', 'View']],
+    motion: [['the picture', '[data-video-player-area]'], ['the play controls', '[data-video-transport]'], ['a menu', '[role=menu]', 'More']],
+    design: [['Properties', '[data-properties-panel]', 'Show the properties panel'], ['a menu', '[role=menu]', 'Play an artboard']],
+    whiteboard: [['a menu', '[role=menu]', 'Zoom']],
+    docs: [['the tabs', '[data-tabs-mode] button'], ['a menu', '[role=menu]', 'Insert']],
+    sheets: [['a menu', '[role=menu]', 'Zoom']],
+  };
+  const pressNamed = async name => assert.ok(await until(() => framed(`(el => el ? (el.focus(), el.click(), true) : null)(window === top ? null : ${deep('button:not(:disabled)')}.find(el => (el.getAttribute('aria-label') ?? el.textContent).split(/, | (?=\\d)/).some(part => part.trim() === ${JSON.stringify(name)})))`), 8000), `no ${name} button`);
+  for (const [type, places] of Object.entries(BESIDE)) {
+    it(`${type}: a trackpad pinch over ${places.map(([name]) => name).join(', ')} leaves the browser's page alone`, { ...T, skip: skipFor(type) }, async () => {
+      await oneProcess();
+      const id = await adopt(type, folder => fs.cpSync(path.join(repoRoot, 'test-artifacts', PINCHED[type].sample), folder, { recursive: true }));
+      await open(id, type === 'docs' ? '.doc-text p' : 'button');
+      // Every place is tried, so that one failure names them all.
+      const failed = [];
+      for (const [name, selector, opener] of places) {
+        await zoomed();
+        if (opener && !(await framed(`${deep(selector)}.length || null`))) await pressNamed(opener);
+        assert.ok(await shows(selector), `${name} does not show`);
+        let wrong = null;
+        try {
+          await pinch(selector, { page: 1, by: 1 }, `over ${name}`);
+          assert.equal(await safari(selector), true, `Safari's pinch over ${name} went to the page`);
+        } catch (error) {
+          wrong = error.message;
+        }
+        await shot(page, `pinch-${type}-${name.replace(/\W+/g, '-')}.png`);
+        if (wrong) {
+          failed.push(wrong);
+          await page.cdp('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+        }
+        if (selector === '[role=menu]') await page.press('Escape');
+      }
+      assert.deepEqual(failed, []);
+      assert.deepEqual(page.problems, []);
+
+      const { leave } = PINCHED[type];
+      if (!leave) return;
+      await framed(`window === top ? null : (localStorage.setItem(...${JSON.stringify(leave)}), true)`);
+      await page.close();
+      await open(id, type === 'docs' ? '.doc-text p' : 'button');
+      const [name, selector, opener] = places[0];
+      if (opener) await pressNamed(opener);
+      await pinch(selector, { page: 1.2, by: 1 }, `over ${name}, with pinches left to the browser`);
+    });
+  }
+
+  it('slides: a slide show and a touch screen keep the browser\'s pinch', { ...T, skip: skipFor('slides') }, async () => {
+    await oneProcess();
+    const id = await adopt('slides', folder => fs.cpSync(path.join(repoRoot, 'test-artifacts/slides/ferry'), folder, { recursive: true }));
+    await open(id, '[data-thumb-box]');
+    assert.equal(await safari('[data-thumb-box]'), true, 'the editor');
+    await pressNamed('Present');
+    const show = '[data-open-artifacts-mode="present"]';
+    assert.ok(await shows(show), 'the show did not start');
+    await sleep(500);
+    const [x, y] = middle(await settled(show));
+    await page.cdp('Input.synthesizePinchGesture', { x, y, scaleFactor: 1.2, gestureSourceType: 'mouse' });
+    near(await page.evaluate('visualViewport.scale'), 1.2, "the browser's page, over a show", 0.005);
+    await page.close();
+
+    await open(id, '[data-thumb-box]');
+    await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    assert.ok(await until(() => framed(`window !== top && matchMedia('(pointer: coarse)').matches || null`), 5000), 'the pointer is not coarse');
+    assert.equal(await safari('[data-thumb-box]'), false, 'two fingers on a touch screen');
+  });
 
   it('design: a pinch over a comment on an artboard shown alone zooms that artboard, and nothing once it fills the window', { ...T, skip: skipFor('design') }, async () => {
     await oneProcess();
