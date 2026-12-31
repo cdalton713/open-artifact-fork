@@ -861,6 +861,11 @@ A deploy restarts every object, so open pages reconnect
 once, as they do on any deploy. A code-only change can be undone with
 `wrangler rollback`. Neither an upgrade nor a rollback was run, here or on the 2026-11-22 deployment.
 
+A rollback leaves the catalog as the newer version made it. A version before 0.38.0 does not count the changes it makes,
+which the library's pictures and the local copies on computers go by. The next deploy of a newer version counts what was
+edited, made or moved to the trash meanwhile, so both catch up. What was restored from the trash or given another owner
+meanwhile is noticed at its next change.
+
 ## Export and backup
 
 - The catalog: D1 Time Travel restores any minute of the last 30 days (Paid) or 7 (Free). A copy you keep:

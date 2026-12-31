@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Catalog, MIGRATIONS, migrate } from '@openartifactsai/host';
+import { Catalog, MIGRATIONS, MISSED_EDITS, migrate } from '@openartifactsai/host';
 import { D1_MAX_PARAMS, D1LimitError, d1Driver, ensureMigrated } from '../src/d1.ts';
 import { fakeD1 } from './d1-fake.ts';
 
@@ -66,6 +66,36 @@ test('the catalog migrates over D1, once per isolate: the next call costs nothin
   const catalog = new Catalog(driver, { signingKeys: KEYS });
   const user = await catalog.createUser({ name: 'Ada', email: 'ada@example.com', emailVerified: true });
   assert.equal((await catalog.getUser(user.id))?.name, 'Ada');
+});
+
+// #237: `wrangler rollback` to a version from before change numbers, and a deploy of this one again.
+test('what an older version edited has a new change number after the next deploy, given once however many isolates start', async () => {
+  const d1 = fakeD1();
+  const driver = d1Driver(d1);
+  await ensureMigrated(driver, d1);
+  const catalog = new Catalog(driver, { signingKeys: KEYS });
+  const user = await catalog.createUser({ name: 'Ada' });
+  const [edited, other] = [await catalog.createArtifact({ type: 'page', title: 'Brief', ownerUser: user.id }), await catalog.createArtifact({ type: 'page', title: 'Notes', ownerUser: user.id })];
+  const { last } = await catalog.changeCounter();
+  await driver.run('UPDATE artifacts SET updated_at = ? WHERE id = ?', [new Date(Date.now() + 1000).toISOString(), edited.id]);
+
+  await Promise.all([ensureMigrated(d1Driver(d1), {}), ensureMigrated(d1Driver(d1), {})]);
+  assert.deepEqual((await catalog.listChanges(user.id, last, 10)).map(({ id }) => id), [edited.id]);
+  assert.equal((await catalog.getArtifact(other.id))?.change, other.change);
+  // From then on a new isolate is back to its one query.
+  const before = d1.queries;
+  const { last: given } = await catalog.changeCounter();
+  await ensureMigrated(d1Driver(d1), {});
+  assert.equal(d1.queries, before + 2, 'the counter above, and the check');
+  assert.equal((await catalog.changeCounter()).last, given);
+});
+
+test('the check for such edits reads none of the other artifacts', async () => {
+  const d1 = fakeD1();
+  const driver = d1Driver(d1);
+  await ensureMigrated(driver, d1);
+  const plan = await driver.all<{ detail: string }>(`EXPLAIN QUERY PLAN SELECT version, ${MISSED_EDITS} AS missed FROM schema_migrations`);
+  assert.ok(plan.some(({ detail }) => /\bartifacts USING (COVERING )?INDEX artifacts_uncounted\b/.test(detail)), JSON.stringify(plan));
 });
 
 test('a request can open the catalog while an earlier request on the same D1 binding is stuck', async (t) => {

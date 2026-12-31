@@ -15,7 +15,7 @@
  * {@link d1Driver} counts statements, rows read and rows written (D1's `meta`), which `stats()` reports.
  */
 
-import { MIGRATIONS, migrate, type Migration } from '@openartifactsai/host';
+import { MIGRATIONS, MISSED_EDITS, migrate, numberMissedEdits, type Migration } from '@openartifactsai/host';
 import type { SqlDriver, SqlResult, SqlStatement, SqlValue } from '@openartifactsai/host';
 
 /** The most parameters one D1 statement binds. */
@@ -138,7 +138,9 @@ const migrated = new WeakSet<object>();
  * `schema_migrations` row commit in a single D1 batch. If a competing batch wins, the loser reads the
  * versions again and is done when every migration is recorded. Later calls in the isolate are free.
  *
- * The fast path is one query: `SELECT version FROM schema_migrations` naming every version.
+ * Then the edits a rolled back site made without change numbers get theirs (`numberMissedEdits`).
+ *
+ * The fast path is one query: `schema_migrations` names every version, and there are no such edits.
  */
 export async function ensureMigrated(driver: SqlDriver, key: object = driver, migrations: readonly Migration[] = MIGRATIONS): Promise<void> {
   if (migrated.has(key)) return;
@@ -146,23 +148,25 @@ export async function ensureMigrated(driver: SqlDriver, key: object = driver, mi
   migrated.add(key);
 }
 
-async function recorded(driver: SqlDriver): Promise<Set<number> | null> {
+/** The migrations applied, and whether there are edits to number; null on a database from before either. */
+async function recorded(driver: SqlDriver): Promise<{ versions: Set<number>; missed: boolean } | null> {
   try {
-    const rows = await driver.all<{ version: number }>('SELECT version FROM schema_migrations');
-    return new Set(rows.map((row) => Number(row.version)));
+    const rows = await driver.all<{ version: number; missed: number }>(`SELECT version, ${MISSED_EDITS} AS missed FROM schema_migrations`);
+    return { versions: new Set(rows.map((row) => Number(row.version))), missed: rows.some((row) => Number(row.missed) === 1) };
   } catch {
     return null;
   }
 }
 
 async function migrateRacing(driver: SqlDriver, migrations: readonly Migration[]): Promise<void> {
-  const all = (versions: Set<number> | null): boolean => versions !== null && migrations.every((m) => versions.has(m.version));
-  if (all(await recorded(driver))) return;
+  const all = (seen: Awaited<ReturnType<typeof recorded>>): boolean => seen !== null && migrations.every((m) => seen.versions.has(m.version));
+  const seen = await recorded(driver);
+  if (all(seen)) return seen?.missed ? numberMissedEdits(driver) : undefined;
   let lastError: unknown;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       await migrate(driver, migrations);
-      return;
+      return await numberMissedEdits(driver);
     } catch (error) {
       lastError = error;
       // Another request may have applied it meanwhile.
