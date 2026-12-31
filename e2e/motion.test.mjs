@@ -3886,14 +3886,18 @@ describe(`${TYPE} versions and aspect ratios`, { skip: skip() || (browserSkip &&
   it('lays every version and aspect ratio side by side, each board on its own rail, and Escape goes back', T, async () => {
     await clickOn(page, buttonNamed('Side by side'));
     assert.ok(await page.waitFor(`document.querySelectorAll('[data-film-grid] [data-grid-board]').length === 12`, 10_000), 'twelve boards');
-    assert.ok(await page.waitFor(`document.querySelectorAll('[data-film-grid] iframe').length >= 6`, 20_000), 'the open board and those nearest it play');
+    // Ten boards play and load two at a time. A frame is there before its film is, so each must say that it is ready.
+    const FRAMES = `[...document.querySelectorAll('[data-film-grid] iframe')]`;
+    const STATES = `${FRAMES}.map((frame) => frame.dataset.state).join()`;
+    assert.ok(await page.waitFor(`${STATES} === Array(10).fill('ready').join()`, 30_000), `the open board and those nearest it play: ${await page.evaluate(STATES)}`);
     await shots(page, 'versions-grid.png');
     const before = await page.evaluate(`document.querySelector('[data-film-grid] [role="group"][aria-label="Zoom"]')?.textContent`);
     await clickOn(page, buttonNamed('Zoom in'));
     assert.ok(await page.waitFor(`document.querySelector('[data-film-grid] [role="group"][aria-label="Zoom"]')?.textContent !== ${JSON.stringify(before)}`, 5_000), 'zoomed');
-    // Closed and opened again soon, the boards take back their players as they were: no frame loads again.
+    // Closed and opened again soon, the boards that had loaded take back their players as they were: no frame loads
+    // again. (One still loading as the grid closes is let go and loads anew.)
     await page.evaluate(`(() => {
-      window.__gridFrames = [...document.querySelectorAll('[data-film-grid] iframe')];
+      window.__gridFrames = ${FRAMES};
       for (const frame of window.__gridFrames) frame.addEventListener('load', () => { frame.dataset.loadedAgain = ''; });
     })()`);
     await page.press('Escape');
@@ -3901,8 +3905,8 @@ describe(`${TYPE} versions and aspect ratios`, { skip: skip() || (browserSkip &&
     await clickOn(page, buttonNamed('Side by side'));
     assert.ok(
       await page.waitFor(`(() => {
-        const frames = [...document.querySelectorAll('[data-film-grid] iframe')];
-        return frames.length >= 6 && frames.every((frame) => window.__gridFrames.includes(frame) && !('loadedAgain' in frame.dataset));
+        const frames = ${FRAMES};
+        return frames.length === 10 && frames.every((frame) => window.__gridFrames.includes(frame) && !('loadedAgain' in frame.dataset));
       })()`, 10_000),
       'the boards came back without loading again',
     );
@@ -5786,7 +5790,8 @@ describe(`${TYPE} text layer sizing`, { skip: skip() || (browserSkip && 'no Chro
     await page.evaluate(`${add}.click()`);
     const side = `document.querySelector('[data-title-side="e"]')`;
     assert.ok(await page.waitFor(side, 10_000));
-    const read = () => JSON.parse(readDoc(root, 'modules/hand-titles.json').text).titles[0];
+    // The first title makes the file, which is there once the page has saved it.
+    const read = () => (fs.existsSync(docPath(root, 'modules/hand-titles.json')) ? JSON.parse(readDoc(root, 'modules/hand-titles.json').text).titles[0] : undefined);
     const at = await page.evaluate(`(() => {
       const r = ${side}.getBoundingClientRect();
       return [r.left + r.width / 2, r.top + r.height / 2];

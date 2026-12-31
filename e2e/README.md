@@ -430,6 +430,10 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The same with the changed film up and its takes still being decoded (held by the test), when the lines on show are the ones before.
 - Home pressed after the line keeps the playhead at the start of the film.
 
+**Motion: the versions side by side, closed and opened again** (`motion.test.mjs`, "versions and aspect ratios", the "lays every version and aspect ratio side by side…" case, the `motion/bakery` film, Chrome only)
+
+- Twelve boards show, and the ten that play all say `ready` before the case goes on: they load two at a time, and a frame is in the page before its film is. Closed with Escape and opened again, the same ten frames are back and none has loaded again. A board still loading when the grid closes is let go and loads anew, so a list of frames taken earlier names some that do not come back.
+
 **Motion: an export's sound, how far it has come and its cancel** (`motion.test.mjs`, three cases in "band" that render from the audio package itself, and the "says how far the sound has come" case in "current format", Chrome only)
 
 - A 30 s score under a loudness target with a line said over it renders in two passes (the score alone, measured, then the film), telling how far it has come from 0 to 1 at each stretch's stop, the measure as the first half and the film as the second. Before the fix it said nothing until the sound was made.
