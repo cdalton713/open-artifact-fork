@@ -104,7 +104,7 @@ jobs:
     timeout-minutes: 120
     environment: npm-release
     permissions:
-      actions: read # this run's candidate, same-commit CI and Desktop candidate status
+      actions: read # this run's candidate, same-commit CI
       contents: write # the GitHub release
       id-token: write # npm's trusted publishing
     steps:
@@ -129,7 +129,7 @@ jobs:
           zstd -dc --long=31 "$RUNNER_TEMP/candidate/release-candidate.tar.zst" | tar -xf -
           mv dist/plugin-zips "$RUNNER_TEMP/plugin-zips"
 
-      - name: Require both CI runs and the Desktop candidate
+      - name: Require both main CI runs
         if: ${{ !inputs.dry-run }}
         env:
           GH_TOKEN: ${{ github.token }}

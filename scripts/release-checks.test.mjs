@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { pendingChecks } from './release-checks.mjs';
+import { pendingChecks, requiredTags } from './release-checks.mjs';
 
 const sha = 'b'.repeat(40);
 const version = '1.2.3';
@@ -29,30 +29,48 @@ function fixture(publisher = 'npm', release = version) {
   return { check: () => pendingChecks({ sha, version: release, publisher }, api), runs, ubuntu, windows, peer, job, step };
 }
 
-for (const publisher of ['npm', 'desktop']) {
-  test(`${publisher} waits for the other build, without waiting for the other publication`, async () => {
-    const { step, check, job, peer } = fixture(publisher);
-    assert.deepEqual(await check(), []);
-    peer.status = 'waiting';
-    assert.deepEqual(await check(), []);
-    peer.status = 'in_progress';
-    step.conclusion = null;
-    assert.equal((await check()).length, 1);
-    step.conclusion = 'skipped';
-    assert.equal((await check()).length, 1);
-    step.conclusion = 'success';
-    job.run_attempt--;
-    assert.equal((await check()).length, 1);
-    job.run_attempt++;
-    job.head_sha = 'a'.repeat(40);
-    assert.equal((await check()).length, 1);
-    Object.assign(peer, { status: 'completed', conclusion: 'success' });
-    await assert.rejects(check(), /Missing successful/);
-  });
+test('only Desktop requires both tags', () => {
+  assert.deepEqual(requiredTags('npm', version), ['v1.2.3']);
+  assert.deepEqual(requiredTags('desktop', version), ['v1.2.3', 'desktop-v1.2.3']);
+  assert.throws(() => requiredTags('unknown', version));
+});
 
-  test(`${publisher} only accepts both main pushes and the matching tag push at the same commit`, async () => {
+test('stable npm ignores missing, queued, failed and cancelled Desktop runs', async () => {
+  const { runs, peer, check } = fixture('npm');
+  for (const status of ['queued', 'in_progress', 'failure', 'cancelled']) {
+    peer.status = ['failure', 'cancelled'].includes(status) ? 'completed' : status;
+    peer.conclusion = status;
+    assert.deepEqual(await check(), []);
+  }
+  runs.pop();
+  assert.deepEqual(await check(), []);
+});
+
+test('Desktop waits for npm packaging without waiting for publication', async () => {
+  const { step, check, job, peer } = fixture('desktop');
+  assert.deepEqual(await check(), []);
+  peer.status = 'waiting';
+  assert.deepEqual(await check(), []);
+  peer.status = 'in_progress';
+  step.conclusion = null;
+  assert.equal((await check()).length, 1);
+  step.conclusion = 'skipped';
+  assert.equal((await check()).length, 1);
+  step.conclusion = 'success';
+  job.run_attempt--;
+  assert.equal((await check()).length, 1);
+  job.run_attempt++;
+  job.head_sha = 'a'.repeat(40);
+  assert.equal((await check()).length, 1);
+  Object.assign(peer, { status: 'completed', conclusion: 'success' });
+  await assert.rejects(check(), /Missing successful/);
+});
+
+for (const publisher of ['npm', 'desktop']) {
+  const prerequisites = publisher === 'npm' ? [0, 1] : [0, 1, 2];
+  test(`${publisher} only accepts required push runs at the same commit`, async () => {
     for (const field of ['head_sha', 'head_branch', 'event', 'path']) {
-      for (const index of [0, 1, 2]) {
+      for (const index of prerequisites) {
         const { runs, check } = fixture(publisher);
         runs[index][field] = 'other';
         assert.equal((await check()).length, 1);
@@ -65,7 +83,7 @@ for (const publisher of ['npm', 'desktop']) {
 
   test(`${publisher} stops on a failed or cancelled prerequisite`, async () => {
     for (const conclusion of ['failure', 'cancelled', 'skipped', 'timed_out']) {
-      for (const index of [0, 1, 2]) {
+      for (const index of prerequisites) {
         const { runs, check } = fixture(publisher);
         Object.assign(runs[index], { status: 'completed', conclusion });
         await assert.rejects(check(), new RegExp(conclusion));
@@ -118,13 +136,4 @@ test('nothing installed from npm runs where something can be published', () => {
   assert.match(publish, /environment: npm-release/);
   // What `build` handed over is checked before anything of it is unpacked or used.
   assert.ok(publish.indexOf('sha256sum --check --strict') > 0 && publish.indexOf('sha256sum --check --strict') < publish.indexOf('tar -xf'));
-});
-
-test('Desktop 0.43.3 waits for npm publication after the candidate upload', async () => {
-  const { peer, check, job } = fixture('desktop', '0.43.3');
-  peer.head_branch = 'v0.43.3';
-  assert.match((await check())[0], /waiting for npm publication/);
-  peer.status = job.status = 'completed';
-  peer.conclusion = job.conclusion = 'success';
-  assert.deepEqual(await check(), []);
 });
