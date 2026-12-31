@@ -2,6 +2,7 @@ import { TEST_HOME } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -77,6 +78,21 @@ test('a daemon that listens where daemon.json says keeps its lock', async () => 
   leftBehind(other.pid, other.port);
   await assert.rejects(start(), /Another open-artifacts daemon \(pid \d+\) runs/);
   assert.equal(readFileSync(files.lock(), 'utf8'), String(other.pid));
+});
+
+test('a daemon starts when its lock names another program and the port in daemon.json is another home\'s daemon now', async () => {
+  const other = await otherProcess();
+  const elsewhere = createHttpServer((_req, res) => res.end(JSON.stringify({ openArtifacts: 1, version: '0.0.0', pid: process.ppid })));
+  await new Promise<void>((resolve) => elsewhere.listen(0, '127.0.0.1', resolve));
+  try {
+    leftBehind(other.pid, (elsewhere.address() as { port: number }).port);
+    await start();
+    assert.equal(readFileSync(files.lock(), 'utf8'), String(process.pid));
+    assert.doesNotThrow(() => process.kill(other.pid, 0), 'the other program is left alone');
+  } finally {
+    elsewhere.closeAllConnections();
+    elsewhere.close();
+  }
 });
 
 test('a daemon still starting (a fresh lock, no daemon.json yet) keeps its lock', async () => {

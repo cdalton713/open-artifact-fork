@@ -2109,6 +2109,11 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
 - **Restarts**: `open-artifacts daemon restart` (requires full access in an agent's session, `personOnly` `daemon-restart`) and the
   kit's `restartDaemon` / `Harness.daemon.restart()` stop a daemon that answers its health check (`replaceDaemon`),
   wait for its process and start another (`ensureDaemon`); `HarnessClient.across` holds the kit's reconnects meanwhile.
+  The answer names the daemon's process (`pid`): where it is not the one in `daemon.json`, that file was left behind and
+  its process id is another program's, so no daemon runs there and nothing is signalled. A daemon that takes the
+  connection and does not answer in time runs (`findDaemon`, `answers: false`): `stopDaemon`, `restartDaemon` and
+  `ensureDaemon` fail with `daemon_failed`, `daemon stop` ends with an error, `daemon status` says `answering: false`
+  and `doctor` warns; none of them says that no daemon runs, and none signals it.
   `Harness.daemon.stop()` (the kit's `stopDaemon`, also under `restartDaemon`) stops it the same way and then
   `HarnessClient.halt` keeps that harness from starting it again (no reconnect; a call that would connect fails with
   `disconnected`; the state is `stopped`) until `daemon.start()`, `daemon.restart()` or `ready()`; its answer lists the
@@ -2676,7 +2681,10 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   `artifact.sync()` reads the current version and file list together without advancing the announced version.
   A restricted page whose origin is one the inner shell uses is refused at mount (`same_origin`). `local.ts` is
   frame-host's environment (`localFrameEnv`: loopback admission, the owner as every viewer, the type folder,
-  `CLIENT_DIR`, `fs.watch`) and its Node HTTP adapter (`FrameSite`, `mountFrameSite`); `core.ts` imports no Node-only
+  `CLIENT_DIR`, `fs.watch`) and its Node HTTP adapter (`FrameSite`, `mountFrameSite`). The system can drop what
+  `fs.watch` should tell, and never tells of a write made while it sets the watch up, so `FolderChanges`
+  (`folder-changes.ts`) also compares the artifact folder's files by size, times and file number 0.3 s and 1.5 s after
+  the start and then every 3 s (less often in a folder of very many files). `core.ts` imports no Node-only
   module (`test/frame-env.test.ts` walks its import graph). `FrameEnv.originsFor(req)` gives one request's shell and
   page origins: frame-host reached by name (`<label>.type.localhost:<port>`, `<id>.frame.localhost:<port>`, any port,
   from the daemon's forward) answers with that pair, and the core trusts only that request's pair for its session,

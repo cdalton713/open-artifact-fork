@@ -39,7 +39,8 @@
 会启动一个，端口取自它的 `settings.json`（`serverPort`，默认 4800，被占用时用下一个空闲端口）。daemon 启动时日志里有
 `daemon <version> listening at …`，自己停下时有 `daemon <version> stopped (<原因>)`：`SIGTERM`（`open-artifacts daemon stop`
 发的就是它）、`SIGINT`、`SIGHUP`、`idle`，或 `leaving for runtime <version>`。日志结尾没有这一行，说明那个 daemon 是被
-强行结束的。想**不碰你自己的 Open Artifacts** 试一个站点，就在第一条命令之前，给这次试用单独的文件夹和端口：
+强行结束的。`open-artifacts daemon status` 显示这个文件夹的 daemon：`running`，以及在它运行着但没有及时回答（正忙，或被挂起）
+时的 `answering: false`。`daemon stop` 不会停掉这样的 daemon，而是报错并给出它的进程号。想**不碰你自己的 Open Artifacts** 试一个站点，就在第一条命令之前，给这次试用单独的文件夹和端口：
 
 ```bash
 export OPEN_ARTIFACTS_HOME=/tmp/oa-try

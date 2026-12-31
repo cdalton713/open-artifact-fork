@@ -23,7 +23,7 @@ export const BLOB_SVG_MAX_BYTES = 2 * 1024 * 1024;
 export const BLOB_CODE_MAX_BYTES = 16 * 1024 * 1024;
 export const BLOBS_MAX_FILES = 2000;
 export const BLOBS_MAX_BYTES = 1024 * 1024 * 1024;
-const WALK_MAX_FILES = 20_000;
+export const WALK_MAX_FILES = 20_000;
 const SHA = /^[0-9a-f]{64}$/;
 const BLOB_ID = /^[0-9a-f]{32}$/;
 

@@ -14,7 +14,7 @@ import { createInterface } from 'node:readline';
 import { LIBRARY_ROUTES, MCP_PROTOCOL_VERSIONS, OFFICIAL_MARKETPLACE, currentArtifactsUrl, parseEntryKey, parseGithubTypeSource, modernRequestHeaders, readSse, requestEra, withLegacyHeaderNames, type McpMessage, type ConfigScope, type ConfigSetRequest, type ConfigSetResponse, type DaemonState, type SessionRef, type StatisticsView, type ToolCallResult, type TypesFromResponse, type TypesNewResponse, type TypePackagePreview, type TypesSettingResponse, type TypesPublishResponse, type TypesUnpublishResponse } from '@openartifactsai/protocol';
 import type { OwnerStatus } from '../owner-access.ts';
 import { agentSessionOf, configAct, dataChoice, dataLeftOut, DATA_QUESTION, personOnlyRefusal, saidYes, type AgentSession, type PersonAct, type PluginAct } from '../agent-session.ts';
-import { api, ensureDaemon, readDaemon, restartDaemon } from '../client.ts';
+import { api, ensureDaemon, findDaemon, readDaemon, restartDaemon } from '../client.ts';
 import { MEDIA_USAGE, mediaCommand } from '../cli-media.ts';
 import { pullCommand, SYNC_USAGE, syncCommand } from '../cli-sync.ts';
 import { SEND_USAGE, sendCommand } from '../cli-send.ts';
@@ -985,6 +985,9 @@ async function chatgpt(): Promise<void> {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, stop);
 }
 
+/** How long `daemon stop` waits for the daemon to say that it is the daemon, ms: one that is busy is given the time. */
+const STOP_ANSWER_MS = 5_000;
+
 async function daemon(sub: string | undefined): Promise<void> {
   switch (sub) {
     case 'run': {
@@ -1024,16 +1027,23 @@ async function daemon(sub: string | undefined): Promise<void> {
       return out(shown);
     }
     case 'status': {
-      const state = await readDaemon();
-      if (!state) return out({ running: false, home: openArtifactsHome() });
-      const { token: _token, ...shown } = state;
-      return out({ running: true, home: openArtifactsHome(), ...shown, ...(await api<object>(state, 'harnesses')) });
+      const found = await findDaemon();
+      if (!found) return out({ running: false, home: openArtifactsHome() });
+      const { token: _token, ...shown } = found.state;
+      // Busy, or held: it runs, and its harnesses cannot be asked for.
+      if (!found.answers) return out({ running: true, answering: false, home: openArtifactsHome(), ...shown });
+      return out({ running: true, home: openArtifactsHome(), ...shown, ...(await api<object>(found.state, 'harnesses')) });
     }
     case 'stop': {
-      const state = await readDaemon();
-      if (!state) return out({ running: false });
-      process.kill(state.pid, 'SIGTERM');
-      return out({ stopped: state.pid });
+      const found = await findDaemon(undefined, STOP_ANSWER_MS);
+      if (!found) return out({ running: false });
+      const { pid } = found.state;
+      // Only its answer says that this process is the daemon, so a silent one gets no signal.
+      if (!found.answers) {
+        return die(`The daemon (pid ${pid}) is running but did not answer in ${STOP_ANSWER_MS / 1000} s, so it was not stopped.\n  Try again in a moment. If it still does not answer, check that process ${pid} is the daemon (its command line has "daemon run") and end it yourself.`);
+      }
+      process.kill(pid, 'SIGTERM');
+      return out({ stopped: pid });
     }
     case 'restart': {
       // Every connected app and open page reconnects: the person's to do, not an agent's.

@@ -8,7 +8,7 @@
 
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, daemonHealth } from '@openartifactsai/harness-kit';
+import { api, daemonHealth, findDaemon } from '@openartifactsai/harness-kit';
 import { HARNESS_NAME, harnessProviderRef, MEDIA_KINDS, mediaHarnessOf, mediaHarnessRef, type DaemonHealth, type HarnessesResponse, type KeyStorageView, type MediaListResponse, type ModelsListResponse, type SendListResponse, type ToolDefinition } from '@openartifactsai/protocol';
 import { AGENT_PLUGIN_CHECKS } from './agent-apps/doctor.ts';
 import type { DoctorCheck } from './doctor.ts';
@@ -68,6 +68,10 @@ const daemon: DoctorCheck = {
   title: 'Daemon',
   run: async ({ daemon }) => {
     const state = await daemon();
+    const silent = state ? null : await findDaemon();
+    if (silent && !silent.answers) {
+      return { status: 'warn', message: `The daemon (pid ${silent.state.pid}) is running but does not answer`, fix: `Run open-artifacts doctor again in a moment. If it still does not answer, check that process ${silent.state.pid} is the daemon (its command line has "daemon run") and end it yourself.` };
+    }
     if (!state) return { status: 'warn', message: 'The daemon is not running', fix: 'Nothing to do if no agent is using Open Artifacts; it starts on demand (or: open-artifacts daemon ensure).' };
     const found = [{ status: 'ok' as const, message: `Daemon ${state.version ?? '?'} running at ${state.url} (pid ${state.pid})` }];
     if (process.platform !== 'win32') {

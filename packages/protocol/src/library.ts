@@ -1597,6 +1597,11 @@ export interface DaemonHealth {
   openArtifacts: 1;
   version: string;
   /**
+   * The daemon's process id, the one in its `daemon.json`: another one says that the file was left by a daemon that is
+   * gone, and its port and process id are other programs' now. A daemon up to 0.42.0 leaves it out.
+   */
+  pid?: number;
+  /**
    * How the daemon runs its Node.js type servers: child processes, or worker threads in its own process (a daemon that
    * runs inside an Electron process, such as a utility process). `reason`: `env` (`OPEN_ARTIFACTS_NODE_CHILDREN`), `node`
    * (plain Node.js) or `electron` (how Electron runs the daemon). Since 0.14.1: an older daemon leaves it out.

@@ -33,6 +33,7 @@ import type { FrameMcpService } from './mcp-relay.ts';
 import type { TypeApi } from '../daemon.ts';
 import type { FrameEmbeds, FrameEnv, FrameFile, FrameMediaService, FrameReply, FrameRequest, FrameSampleService, FrameSampleStream, FrameTypeSource, FrameViewer } from './env.ts';
 import { FrameError, LINK_GUARD, staysInside } from './files.ts';
+import { FolderChanges } from './folder-changes.ts';
 import { FrameSharing } from './network.ts';
 import type { FrameEvent } from './wire.ts';
 
@@ -42,6 +43,15 @@ import type { FrameEvent } from './wire.ts';
  * dist/daemon/frame-host/client beside the bundle).
  */
 export const CLIENT_DIR = process.env.OPEN_ARTIFACTS_FRAME_CLIENT_DIR || join(dirname(fileURLToPath(import.meta.url)), 'client');
+
+/**
+ * When the artifact folder is looked through for what `fs.watch` did not tell ({@link FolderChanges}), each so many ms
+ * after the one before, from the watch's start: the system sets a watch up in the background (FSEvents on macOS), and
+ * never tells of a write made before that.
+ */
+const ARM_RESCAN_MS: readonly number[] = [300, 1_200];
+/** And how often after that, ms: under load the system drops what it has to tell. */
+const RESCAN_MS = 3_000;
 
 /** What {@link mountFrameSite} takes: serve()'s context, plus the type folder. */
 export interface FrameSiteContext extends SiteContext {
@@ -373,19 +383,33 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
     client: { file: localClientFile },
     watch: (on) => {
       const watchers: { close(): void }[] = [];
+      const changes = new FolderChanges(root);
       try {
         const w = watch(root, { recursive: true }, (event, name) => {
           if (!name) return;
           // A folder's own 'change' is its times or attributes (Windows reports one when the folder is only listed);
           // what changed in it comes by its own name.
           if (event === 'change' && isFolder(join(root, String(name)))) return;
-          on.artifact(String(name).split(sep).join('/'));
+          const rel = String(name).split(sep).join('/');
+          changes.heard(rel);
+          on.artifact(rel);
         });
         w.on('error', () => {});
         watchers.push(w);
       } catch (error) {
         log(`watch: ${(error as Error)?.message ?? error}`);
       }
+      // What the watcher never tells: soon after it starts, and every few seconds.
+      let timer: NodeJS.Timeout;
+      const rescan = (after: readonly number[]): void => {
+        const from = performance.now();
+        for (const rel of changes.next()) on.artifact(rel);
+        // A folder of very many files is looked through less often: at most a fiftieth of the time goes to it.
+        const pause = after[0] ?? Math.max(RESCAN_MS, 50 * (performance.now() - from));
+        timer = setTimeout(rescan, pause, after.slice(1)).unref();
+      };
+      timer = setTimeout(rescan, ARM_RESCAN_MS[0], ARM_RESCAN_MS.slice(1)).unref();
+      watchers.push({ close: () => clearTimeout(timer) });
       // The directory watcher can miss a page's first write or a rename
       // replacing its declaration. Neither needs another request from the page.
       if (page) {

@@ -74,7 +74,7 @@ test('daemon.json and health', async () => {
   const health = await (await fetch(`${state.url}/__open-artifacts/health`)).json();
   // nodeChildren: how type servers run; plain Node runs child processes. `openArtifact` is the marker from before the
   // rename, for adapters of that time.
-  assert.deepEqual(health, { openArtifacts: 1, version: written.version, nodeChildren: { mode: 'process', reason: 'node', detail: 'plain Node.js runs child processes' }, openArtifact: 1 });
+  assert.deepEqual(health, { openArtifacts: 1, version: written.version, pid: written.pid, nodeChildren: { mode: 'process', reason: 'node', detail: 'plain Node.js runs child processes' }, openArtifact: 1 });
 });
 
 test('MCP: tools/list needs the token and lists the tools', async () => {

@@ -4,15 +4,15 @@
  *
  * A process id alone does not say a daemon runs: once a daemon is gone without removing its lock (killed, a crash, a
  * restart of the machine), the system may give its id to any other program (seen on Windows: a PowerShell). So a live
- * process with that id holds the lock only while it is the daemon: one that listens where its `daemon.json` says, or
- * one still starting (it writes `daemon.json` right after it listens).
+ * process with that id holds the lock only while it is the daemon: one that listens where its `daemon.json` says (and,
+ * asked there, does not name another process), or one still starting (it writes `daemon.json` right after it listens).
  */
 
 import { randomBytes } from 'node:crypto';
 import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { setTimeout as pause } from 'node:timers/promises';
-import type { DaemonState } from '@openartifactsai/protocol';
+import type { DaemonHealth, DaemonState } from '@openartifactsai/protocol';
 import { readJson } from './paths.ts';
 
 /** How long a daemon may take from its lock to its `daemon.json`, at most: it only finds a port between the two. */
@@ -139,7 +139,10 @@ export async function staleLockReason(pid: number, lock: string, stateFile: stri
   const state = readJson<Partial<DaemonState> | null>(stateFile, null);
   if (state?.pid === pid && Number.isInteger(state.port) && state.port! > 0) {
     // Its daemon listened on this port until it stopped: refused there, the process with this id is another program.
-    return (await refused(state.port!)) ? `process ${pid} does not listen on port ${state.port} as daemon.json says (its id now belongs to another program)` : null;
+    if (await refused(state.port!)) return `process ${pid} does not listen on port ${state.port} as daemon.json says (its id now belongs to another program)`;
+    // Or another home's daemon took the port since, and says which process it is.
+    const answers = await answeringPid(state.port!);
+    return answers !== null && answers !== pid ? `port ${state.port} of daemon.json is the daemon of another home now (pid ${answers}), and the id ${pid} belongs to another program` : null;
   }
   let age: number;
   try {
@@ -162,4 +165,15 @@ function refused(port: number, timeoutMs = 1500): Promise<boolean> {
     socket.once('connect', () => done(false));
     socket.once('error', (error: NodeJS.ErrnoException) => done(error.code === 'ECONNREFUSED'));
   });
+}
+
+/** The process id of the daemon that answers on this local port; null when none does in time, or it is too old to say. */
+async function answeringPid(port: number, timeoutMs = 1500): Promise<number | null> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/__open-artifacts/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    const health = (await response.json()) as Partial<DaemonHealth> | null;
+    return health?.openArtifacts === 1 && Number.isInteger(health.pid) ? health.pid! : null;
+  } catch {
+    return null;
+  }
 }

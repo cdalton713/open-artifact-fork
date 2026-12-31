@@ -2546,6 +2546,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       const health: DaemonHealth = {
         openArtifacts: 1,
         version: VERSION,
+        pid: process.pid,
         nodeChildren: nodeChildren(),
         ...(session !== undefined && session !== 'Aqua' ? { launchdSession: session } : {}),
       };

@@ -51,7 +51,9 @@ starts the daemon when none runs for that folder, on the port in its `settings.j
 next free one when taken). The log has `daemon <version> listening at …` when the daemon starts and
 `daemon <version> stopped (<why>)` when it stops by itself: `SIGTERM` (which `open-artifacts daemon stop` sends),
 `SIGINT`, `SIGHUP`, `idle`, or `leaving for runtime <version>`. A log that ends without that line belongs to a daemon
-that was killed. To try a site **without touching your own Open Artifacts**, give the trial a folder and a
+that was killed. `open-artifacts daemon status` shows the daemon of that folder: `running`, and `answering: false` when it
+runs but does not answer in time (it is busy, or held). `daemon stop` leaves such a daemon running and says so with its
+process id. To try a site **without touching your own Open Artifacts**, give the trial a folder and a
 port of its own, before the first command:
 
 ```bash

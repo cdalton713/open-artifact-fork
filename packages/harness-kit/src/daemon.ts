@@ -118,7 +118,13 @@ export function usableDaemonSession(
   return true;
 }
 
-async function readDaemonWithHealth(home?: string): Promise<{ state: DaemonState; health: Partial<DaemonHealth> } | null> {
+/** What {@link findDaemon} found: the home's `daemon.json`, and what its daemon answered (`null`: nothing in time). */
+interface FoundDaemon {
+  state: DaemonState;
+  health: Partial<DaemonHealth> | null;
+}
+
+async function lookForDaemon(home: string | undefined, timeoutMs: number): Promise<FoundDaemon | null> {
   let state: DaemonState | null = null;
   try {
     state = JSON.parse(readFileSync(join(openArtifactsHome(home), 'daemon.json'), 'utf8')) as DaemonState;
@@ -127,11 +133,20 @@ async function readDaemonWithHealth(home?: string): Promise<{ state: DaemonState
   }
   if (!state?.url || !state.pid || !alive(state.pid)) return null;
   try {
-    const health = await daemonHealth(state, 1500);
-    return markerOf(health) === 1 ? { state, health } : null;
-  } catch {
-    return null;
+    const health = await daemonHealth(state, timeoutMs);
+    if (markerOf(health) !== 1) return null;
+    // Another home's daemon listens there now: the one of this file is gone, and its process id is another program's.
+    if (health.pid !== undefined && health.pid !== state.pid) return null;
+    return { state, health };
+  } catch (error) {
+    // Its port takes connections and nothing answers: it is busy, or held. Refused or cut off, no daemon is there.
+    return (error as Error)?.name === 'TimeoutError' ? { state, health: null } : null;
   }
+}
+
+async function readDaemonWithHealth(home?: string): Promise<{ state: DaemonState; health: Partial<DaemonHealth> } | null> {
+  const found = await lookForDaemon(home, 1500);
+  return found?.health ? { state: found.state, health: found.health } : null;
 }
 
 /**
@@ -140,6 +155,22 @@ async function readDaemonWithHealth(home?: string): Promise<{ state: DaemonState
  */
 export async function readDaemon(home?: string): Promise<DaemonState | null> {
   return (await readDaemonWithHealth(home))?.state ?? null;
+}
+
+/**
+ * As {@link readDaemon}, and tells a daemon that runs without answering (`answers: false`: it is busy or held, and did
+ * not answer health within `timeoutMs`, default 1.5 s) from none (`null`).
+ */
+export async function findDaemon(home?: string, timeoutMs = 1500): Promise<{ state: DaemonState; answers: boolean } | null> {
+  const found = await lookForDaemon(home, timeoutMs);
+  return found && { state: found.state, answers: found.health !== null };
+}
+
+/** The error for a daemon that runs and does not answer: what was not done for it, and what the person can do. */
+function silentDaemon(state: DaemonState, consequence: string): OpenArtifactsError {
+  return new OpenArtifactsError('daemon_failed', `The open-artifacts daemon (pid ${state.pid}) is running but does not answer${consequence}.`, {
+    fix: `Try again in a moment. If it still does not answer, check that process ${state.pid} is the daemon (its command line has "daemon run") and end it yourself.`,
+  });
 }
 
 /**
@@ -458,6 +489,9 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
       fix: 'Carry a newer @openartifactsai/cli in the app (createHarness: runtime).',
     });
   }
+  // The one that has the home's lock keeps another from starting.
+  const holder = await findDaemon(home);
+  if (holder && !holder.answers) throw silentDaemon(holder.state, '');
   const { problem } = readHost(openArtifactsHome(home));
   if (problem) throw new OpenArtifactsError('invalid_host', `The open-artifacts daemon did not start: ${problem}`);
   const why = thrown.length ? ` The host's start failed: ${thrown.join('; ')}.` : '';
@@ -494,22 +528,27 @@ export interface StopDaemonOptions {
   /** The Open Artifacts home (default `$OPEN_ARTIFACTS_HOME` of `env`, then of this process). */
   home?: string;
   env?: NodeJS.ProcessEnv;
-  /** How long to wait for the running daemon to exit, ms. Default 10 s. */
+  /** How long to wait for the running daemon to answer, and then to exit, ms each. Default 10 s. */
   stopTimeoutMs?: number;
 }
 
 /**
  * Stops the home's daemon (`SIGTERM`, as `open-artifacts daemon stop`) and waits until its process has exited (on
- * Windows, until its port is free too, so a daemon started next listens where it did). Resolves with the daemon it stopped, or `null` when none ran. Only a daemon that answers health is stopped; one that
- * runs in this very process is refused (`invalid_argument`), and one that does not exit in time fails
- * (`daemon_failed`). Starts nothing: whoever needs a daemon next (any app's kit, a command line) starts one.
+ * Windows, until its port is free too, so a daemon started next listens where it did). Resolves with the daemon it
+ * stopped, or `null` when none ran. Only a daemon that answers health is stopped; one that runs in this very process is
+ * refused (`invalid_argument`), and one that runs without answering, or does not exit in time, fails (`daemon_failed`).
+ * Starts nothing: whoever needs a daemon next (any app's kit, a command line) starts one.
  */
 export async function stopDaemon(options: StopDaemonOptions = {}): Promise<DaemonState | null> {
   const home = options.home ?? homeFromEnv(options.env ?? process.env);
-  const running = await readDaemon(home);
-  if (!running) return null;
+  const { stopTimeoutMs = 10_000 } = options;
+  const found = await findDaemon(home, stopTimeoutMs);
+  if (!found) return null;
+  const running = found.state;
   if (running.pid === process.pid) throw new OpenArtifactsError('invalid_argument', 'The daemon runs in this process: it cannot be stopped from here.');
-  await replaceDaemon(running, options.stopTimeoutMs ?? 10_000);
+  // Whether its process is the daemon is known only from its answer: a silent one is not signalled.
+  if (!found.answers) throw silentDaemon(running, ', so it was not stopped');
+  await replaceDaemon(running, stopTimeoutMs);
   if (alive(running.pid)) {
     throw new OpenArtifactsError('daemon_failed', `The open-artifacts daemon (pid ${running.pid}) did not exit in time.`, { fix: 'Run `open-artifacts daemon status`, then try again.' });
   }
@@ -518,7 +557,7 @@ export async function stopDaemon(options: StopDaemonOptions = {}): Promise<Daemo
 
 /** Options of {@link restartDaemon}. */
 export interface RestartDaemonOptions extends EnsureDaemonOptions {
-  /** How long to wait for the running daemon to exit, ms. Default 10 s. */
+  /** How long to wait for the running daemon to answer, and then to exit, ms each. Default 10 s. */
   stopTimeoutMs?: number;
 }
 

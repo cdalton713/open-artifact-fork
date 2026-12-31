@@ -10,7 +10,7 @@
  * names before 0.23 that are still read: `adoptLegacyEnv`, `resolveHome`; also exported here).
  */
 
-export { APP_PID_VARIABLE, api, daemonHealth, daemonStartPlan, defaultDaemonBin, ensureDaemon, isOlderVersion, macLaunchdSession, openArtifactsHome, readDaemon, restartDaemon, startDaemonProcess, stopDaemon, usableDaemonSession, type ApiOptions, type DaemonExitSource, type DaemonSpawn, type DaemonStart, type DaemonStartPlan, type EnsureDaemonOptions, type RestartDaemonOptions, type RestartDaemonResult, type StopDaemonOptions } from './daemon.ts';
+export { APP_PID_VARIABLE, api, daemonHealth, daemonStartPlan, defaultDaemonBin, ensureDaemon, findDaemon, isOlderVersion, macLaunchdSession, openArtifactsHome, readDaemon, restartDaemon, startDaemonProcess, stopDaemon, usableDaemonSession, type ApiOptions, type DaemonExitSource, type DaemonSpawn, type DaemonStart, type DaemonStartPlan, type EnsureDaemonOptions, type RestartDaemonOptions, type RestartDaemonResult, type StopDaemonOptions } from './daemon.ts';
 export {
   LEGACY_PROTOCOLS,
   LEGACY_RUNTIME,
