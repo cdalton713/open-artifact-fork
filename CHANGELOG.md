@@ -8,6 +8,32 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.43.0] - 2026-12-31
+
+Keep editing documents offline, show live views of other artifacts and send posts to your own blog.
+
+### Added
+
+- Docs and Pages can display content from other artifacts. Pages can show just the part you choose.
+- Send a document with pictures and videos to a Micropub site. Posts start as drafts and subsequent sends update the same post.
+- Whiteboard has a menu for choosing a sticker pack.
+- Administrators of single-domain sites can enable Pages with `OA_SAME_SITE_PAGES=true`. This lets members run code on the app’s domain. Review the hosting guide before enabling it.
+
+### Changed
+
+- Agents read shorter initial instructions and load details by topic.
+- Pages preserve your place during updates and print more faithfully.
+
+### Fixed
+
+- Sites detect edits made while running an older version after a rollback. Open artifacts pick up file changes even when the system misses a notification.
+- Slides keeps text sizes stable beside wider elements. Whiteboard keeps stickers on their original page.
+- Motion follows the selected item when the film changes during navigation.
+
+### Integrators
+
+- Use `findDaemon` in the harness kit to distinguish an unresponsive daemon from a missing one. Status reports `answering: false` for an unresponsive process. Stop, restart and ensure operations report `daemon_failed` in that case.
+
 ## [0.42.0] - 2026-12-30
 
 Select several artifacts at once, share a page on your local network and keep your library signed in on a device you trust.
@@ -2227,6 +2253,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.43.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.5...v0.41.0
 [0.40.5]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.4...v0.40.5
