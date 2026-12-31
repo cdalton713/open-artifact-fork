@@ -3,7 +3,8 @@ import { describe, it } from 'node:test';
 import { applyJsonMergePatch } from '../src/json.ts';
 import { encodeReplaySamples } from '../src/stroke-replay.ts';
 import { documentSha256 } from '../src/sync/doc-hash.ts';
-import type { Board, BoardContent, DrawingStroke, NoteElement } from '../src/schema.ts';
+import { pageOf } from '../src/pages.ts';
+import type { Board, BoardContent, DrawingStroke, NoteElement, StickerElement } from '../src/schema.ts';
 import {
   ACKNOWLEDGED_WRITE_GRACE_MS,
   LIVE_CACHE_WRITE_DELAY_MS,
@@ -624,6 +625,81 @@ describe('stickers on hosts', () => {
     await timers.advance(5000);
     assert.equal(stickerX(doc), 400);
     assert.equal(transport.docs.get('elements/s1')?.x, 100);
+  });
+});
+
+describe('stickers on boards with pages', () => {
+  // The same spot on both pages: a note on the first page, and on the second one a note a little to the right of it.
+  const docs = (stickers: Record<string, Record<string, unknown>> = {}): Record<string, Record<string, unknown>> => ({
+    'board/meta': { v: 1, title: 'Board', order: ['n1', 'n2', ...Object.keys(stickers)] },
+    'board/inks': { colors: {} },
+    'board/pages': { pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } },
+    'elements/n1': stored(note('n1', 'on page one')),
+    'elements/n2': { page: 'p2', ...stored(note('n2', 'on page two', 400)) },
+    ...Object.fromEntries(Object.entries(stickers).map(([id, sticker]) => [`elements/${id}`, sticker])),
+  });
+  const sticker = (x: number): StickerElement => ({ type: 'sticker', id: 's1', x, y: 60, w: 40, h: 40, glyph: '👍' });
+  const place = (doc: LiveBoardDocument, x: number): void => {
+    const content = doc.content();
+    const others = content.elements.filter((element) => element.id !== 's1');
+    doc.setContent({ ...content, elements: [...others, sticker(x)], paged: { ...content.paged, s1: 'p2' } });
+  };
+  const written = async (timers: FakeTimers, transport: FakeTransport): Promise<Record<string, unknown> | undefined> => {
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    return transport.docs.get('elements/s1');
+  };
+
+  it('leaves a sticker on its page when only something on another page is in the same spot', async () => {
+    const { transport, timers, doc } = await open(docs());
+    place(doc, 60);
+    const saved = await written(timers, transport);
+    assert.equal(saved?.page, 'p2');
+    assert.equal(saved?.on, undefined, 'nothing on its own page is under it');
+
+    // Opened again, it is still there.
+    const again = await open(Object.fromEntries(transport.docs));
+    assert.equal(pageOf(again.doc.content(), 's1'), 'p2');
+  });
+
+  it('sticks a sticker to what is under it on its own page, and takes it along from there', async () => {
+    const { transport, timers, doc } = await open(docs());
+    place(doc, 460);
+    assert.deepEqual((await written(timers, transport))?.on, ['n2', 400, 0, 460, 60]);
+
+    // Dragged off it to where the other page has a note, it sits on nothing.
+    place(doc, 60);
+    const saved = await written(timers, transport);
+    assert.equal(saved?.on, undefined);
+    assert.equal(saved?.page, 'p2');
+  });
+
+  it('does not stick a followed sticker that was moved by hand to something on another page', async () => {
+    const moved = { type: 'sticker', page: 'p2', x: 60, y: 60, w: 40, h: 40, glyph: '👍', on: ['n2', 400, 0, 460, 60] };
+    const { doc } = await open(docs({ s1: moved }));
+    const shown = doc.content().elements.find((element) => element.id === 's1');
+    assert.equal(shown?.type === 'sticker' ? shown.on : undefined, undefined);
+    assert.equal(pageOf(doc.content(), 's1'), 'p2');
+  });
+
+  it('takes a sticker to another page with its host, still stuck to it', async () => {
+    const riding = { type: 'sticker', page: 'p2', x: 460, y: 60, w: 40, h: 40, glyph: '👍', on: ['n2', 400, 0, 460, 60] };
+    const { transport, timers, doc } = await open(docs({ s1: riding }));
+    const content = doc.content();
+    doc.setContent({ ...content, paged: {} });
+    const saved = await written(timers, transport);
+    assert.equal(saved?.page, undefined, 'the first page');
+    assert.deepEqual(saved?.on, ['n2', 400, 0, 460, 60]);
+  });
+
+  it('keeps the file order of a vote lifted over its table on one of several pages', async () => {
+    const vote = { type: 'sticker', page: 'p2', x: 460, y: 460, w: 22, h: 22, glyph: '👍', cell: ['t1', 'a', 'poll'] };
+    const table = { type: 'table', page: 'p2', x: 400, y: 400, cols: { title: { at: 1, w: 120 }, poll: { at: 2, w: 120 } }, rows: { h: { at: 1, title: 'Item', poll: 'Votes' }, a: { at: 2, title: 'A', poll: '' } } };
+    const seed = docs({ s1: vote, t1: table });
+    const { transport, timers, doc } = await open(seed);
+    assert.deepEqual(doc.content().elements.map((element) => element.id), ['n1', 'n2', 't1', 's1'], 'shown over its table');
+    doc.setTitle('Renamed');
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.docs.get('board/meta'), { v: 1, title: 'Renamed', order: ['n1', 'n2', 's1', 't1'] });
   });
 });
 

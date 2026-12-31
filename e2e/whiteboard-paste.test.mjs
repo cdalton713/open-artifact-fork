@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { cli } from './lib/cli.mjs';
-import { clickOn, settledMiddleOf } from './lib/editor.mjs';
+import { boardShown, clickOn, settledMiddleOf } from './lib/editor.mjs';
 import { png, until } from './lib/http.mjs';
 import { browserOff, install, removeTmp, skipFor, tmpDir, typePath } from './lib/target.mjs';
 import { openWhiteboard } from './lib/whiteboard.mjs';
@@ -491,6 +491,45 @@ describe('whiteboard selection and in-place editing', { skip: skipFor('whiteboar
     await check(restored);
     await redo(p);
     await check(shifted);
+    assert.deepEqual(p.problems, []);
+  });
+
+  it('keeps a sticker on the page it was dropped on when another page has something in the same spot', async t => {
+    // The first page's item covers the whole view, so wherever a sticker lands on the second page, that one is "under" it.
+    const { page: p, folder, item, get, entry } = await open(t, {
+      slot: { ...slot, x: -3000, y: -3000, w: 6000, h: 6000 },
+      other: { type: 'note', x: 0, y: 0, w: 640, h: 160, color: 'yellow', tilt: 0, text: 'Second page', page: 'p2' },
+    }, { pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } });
+    await p.evaluate(`location.hash = '#page-p2'`);
+    assert.ok(await p.waitFor(query('#wb-other'), 5000), 'the second page is open');
+    const known = new Set();
+    const drop = async (x, y) => {
+      if (!await p.evaluate(`!!${query('button[data-sticker-drag]')}`)) await clickOn(p, query('[aria-label="Board tools"] button[aria-label="Stickers"]'));
+      const from = await settledMiddleOf(p, query('button[data-sticker-drag]'));
+      await p.dragMouse([from.x, from.y], [x, y]);
+      const added = () => get('board/meta').order.find(id => id !== 'slot' && id !== 'other' && !known.has(id) && fs.existsSync(path.join(folder, 'db/elements', id + '.json')));
+      assert.ok(await until(added, 5000), 'the sticker is saved');
+      known.add(added());
+      return [...known].at(-1);
+    };
+    await settledMiddleOf(p, query('#wb-other'));
+    // Both clear of the picker, which stays open in the middle: above the note, and on its left end.
+    const [left, top] = await p.evaluate(`(r => [r.left, r.top])(${query('#wb-other')}.getBoundingClientRect())`);
+    const loose = await drop(left + 60, top - 90);
+    const stuck = await drop(left + 60, top + 80);
+    assert.deepEqual([loose, stuck].map(id => [item(id).type, item(id).page, item(id).on?.[0]]), [['sticker', 'p2', undefined], ['sticker', 'p2', 'other']]);
+
+    const both = [loose, stuck].map(id => query('#wb-' + id)).join(' && ');
+    entry.hash = '#page-p2';
+    const again = await browser.load(entry.href, { ready: boardShown(query('#wb-other')) });
+    try {
+      assert.ok(await again.waitFor(both, 5000), 'opened again, both are still on the second page');
+      await shot(again, 'whiteboard-sticker-pages.png');
+      await again.evaluate(`location.hash = '#page-p1'`);
+      assert.ok(await again.waitFor(query('#wb-slot'), 5000));
+      assert.equal(await again.evaluate(`document.querySelectorAll('.wb-elements .wb-sticker').length`), 0, 'and none is on the first');
+      assert.deepEqual(again.problems, []);
+    } finally { await again.close(); }
     assert.deepEqual(p.problems, []);
   });
 

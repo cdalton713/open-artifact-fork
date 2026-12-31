@@ -12,6 +12,7 @@ import {
   FIRST_PAGE_ID,
   boardPages,
   cleanPageName,
+  mapPageElements,
   normalizePages,
   pageContent,
   pageOf,
@@ -149,6 +150,20 @@ describe('pages: one page at a time', () => {
     assert.deepEqual(pageContent(whole(), 'p2').elements.map((element) => element.id), ['b', 'c', 'd']);
     assert.deepEqual(pageContent(whole(), FIRST_PAGE_ID).elements.map((element) => element.id), ['a', 'e']);
     assert.equal(pageContent(whole(), 'p2').pages, undefined);
+  });
+
+  it('changes each page by itself, in the places its elements had', () => {
+    const content = whole();
+    const seen: Array<[string, string[]]> = [];
+    const turned = mapPageElements(content, (elements, page) => {
+      seen.push([page, elements.map((element) => element.id)]);
+      return page === 'p2' ? [...elements].reverse() : elements;
+    });
+    assert.deepEqual(seen, [['p1', ['a', 'e']], ['p2', ['b', 'c', 'd']]]);
+    assert.deepEqual(turned.map((element) => element.id), ['a', 'd', 'c', 'b', 'e']);
+    assert.equal(mapPageElements(content, (elements) => elements), content.elements, 'the same array when nothing changes');
+    const onePage = { elements: content.elements };
+    assert.equal(mapPageElements(onePage, (elements) => (assert.equal(elements, onePage.elements), elements)), onePage.elements);
   });
 
   it('puts a change back, new elements on the page they were made on, others where they were', () => {

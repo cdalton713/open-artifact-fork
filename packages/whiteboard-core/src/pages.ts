@@ -206,6 +206,35 @@ export function pageElements(content: Pick<BoardContent, 'elements' | 'paged'>, 
   return content.elements.filter((element) => pageOf(content, element.id) === page);
 }
 
+/**
+ * The board's elements with `change` run on each page's own elements, so
+ * what it works out from places never mixes two pages. `change` gives back
+ * the same elements, in another order when it wants to: they take the places
+ * the page's elements had. The same array comes back when nothing changes.
+ */
+export function mapPageElements(
+  content: Pick<BoardContent, 'elements' | 'paged'>,
+  change: (elements: readonly BoardElement[], page: PageId) => readonly BoardElement[],
+): readonly BoardElement[] {
+  const byPage = new Map<PageId, BoardElement[]>();
+  for (const element of content.elements) {
+    const page = pageOf(content, element.id);
+    const here = byPage.get(page);
+    if (here === undefined) byPage.set(page, [element]);
+    else here.push(element);
+  }
+  if (byPage.size <= 1) return change(content.elements, [...byPage.keys()][0] ?? FIRST_PAGE_ID);
+  let changed = false;
+  const next = new Map<PageId, Iterator<BoardElement>>();
+  for (const [page, elements] of byPage) {
+    const after = change(elements, page);
+    if (after !== elements) changed = true;
+    next.set(page, after[Symbol.iterator]());
+  }
+  if (!changed) return content.elements;
+  return content.elements.map((element) => next.get(pageOf(content, element.id))?.next().value ?? element);
+}
+
 /** Every page id an element of the board is on, the first page included when anything is on it. */
 export function pagesInUse(content: Pick<BoardContent, 'elements' | 'paged'>): Set<PageId> {
   return new Set(content.elements.map((element) => pageOf(content, element.id)));

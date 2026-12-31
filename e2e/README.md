@@ -891,6 +891,10 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The find bar closes an open menu first and stays shut under a dialog; **Replace all** says what it did, with **Undo** until the board changes. With an Android user agent the typing bar leaves room over selected words.
 - What the agent shows, and a comment picked from the list, come into view clear of the panels. A comment on an empty spot, its composer included, shows on the page it was made on alone (also one saved before anchors named their page, by its location); **All comments** lists the comments under their pages, and a press on one turns to its page. Before, its pin showed at the same spot of every page. A timer keeps its size when it is resized with something else; a small box has one handle for a finger.
 
+**A sticker stays on its page of the board** (`whiteboard-paste.test.mjs`, Chrome only)
+
+- On the second page of a board whose first page has an item over the same spot, a sticker dragged out of the picker onto an empty place is saved on the second page, stuck to nothing, and one dropped on a note there is stuck to that note. Opened again, both are on the second page and none is on the first. Before, the first one was stuck to the other page's item, and went to that page the next time the board was opened.
+
 **A whiteboard shown on another page** (`whiteboard-embed.test.mjs`, Chrome only)
 
 - A daemon in the test's process makes a whiteboard and a page that calls `embed.render` on two elements: one that may be edited and one view-only.

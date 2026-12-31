@@ -12,6 +12,7 @@ import { persistedElementByDerived } from '../derived.ts';
 import type { ElementMeasures } from '../geometry.ts';
 import { canonicalValuesEqual } from '../json.ts';
 import { normalizeElement, parseBoardContent } from '../normalize.ts';
+import { mapPageElements, pageElements } from '../pages.ts';
 import { MAX_BOARD_ELEMENTS, type Board, type BoardContent, type BoardElement, type DrawingStyle, type ElementId } from '../schema.ts';
 import { storedStickerOrder } from '../table-stickers.ts';
 import { holdsAll, joinElementText, typedOn } from '../text/offline-merge.ts';
@@ -240,12 +241,29 @@ function withElements(content: BoardContent, elements: readonly BoardElement[]):
 }
 
 /**
+ * The board's elements with each page's stickers following their hosts there
+ * (`followStickerHosts`). Remembers the order the file has when a vote was
+ * lifted over its table.
+ */
+function followedStickers(content: BoardContent, measures: ElementMeasures | undefined): readonly BoardElement[] {
+  let lifted = false;
+  const elements = mapPageElements(content, (here) => {
+    const followed = followStickerHosts(here, measures);
+    lifted ||= storedStickerOrder.has(followed);
+    return followed;
+  });
+  if (lifted) storedStickerOrder.set(elements, content.elements.map((element) => element.id));
+  return elements;
+}
+
+/**
  * Creates a live board and starts loading it.
  *
  * Stickers sit on hosts: when someone else moves a host, its stickers
  * follow it on load as derived elements (shown moved, stored unmoved), and
  * a writing page stores the followed positions a moment later. Local edits
- * refresh the stickers' host records.
+ * refresh the stickers' host records. Both look at one page of the board at
+ * a time: what is in the same spot on another page is no host.
  */
 export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDocument {
   const parse = options.parseContent ?? parseBoardContent;
@@ -268,7 +286,7 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
       (raw) => {
         const parsed = parse(raw);
         more = holdsMoreThanShown(raw, parsed);
-        return withElements(parsed, followStickerHosts(parsed.elements, measures()));
+        return withElements(parsed, followedStickers(parsed, measures()));
       },
       paints.observe,
       (id, text) => ownWords.set(id, { text, at: timers.now() }),
@@ -309,7 +327,8 @@ export function createLiveBoardDocument(options: LiveBoardOptions): LiveBoardDoc
     const board = store.value();
     if (typed === board.content) return store.canEdit();
     const content = joinOpenTyping(typed);
-    const elements = rebindStickersToHosts(board.content.elements, content.elements, measures());
+    const measured = measures();
+    const elements = mapPageElements(content, (here, page) => rebindStickersToHosts(pageElements(board.content, page), here, measured));
     const next = withSnap(withPin(withElements(content, elements), board.content.pinnedStyle), board.content.snap);
     // History can restore a section, but it must not rewind the meeting feed.
     return store.commit({ title: board.title, content: board.content.meeting && next.meeting !== board.content.meeting
