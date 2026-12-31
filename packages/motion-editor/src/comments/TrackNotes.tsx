@@ -1,13 +1,13 @@
 import { builtInName, uiText } from '../i18n/labels.ts';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type PointerEvent } from 'react';
 import { makePointCommentAnchor, makeRangeCommentAnchor, playSeconds, trackName } from '@openartifactsai/motion-core';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause, seekTo } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';
-import { useFilm } from '../stores/film.ts';
+import { selectDuration, useFilm } from '../stores/film.ts';
 import { useUi } from '../stores/ui.ts';
 import { useVersions } from '../versions/store.ts';
 import { formatTenthsTime } from '../transport/time-format.ts';
-import { timelineMark, filmMomentOf, type VideoAnchor } from './anchor-place.ts';
+import { timelineMark, filmMomentOf, revealTime, type VideoAnchor } from './anchor-place.ts';
 import { draftComment, filmComments, useComments, useRangeMark } from './comments.ts';
 import { shownInView } from './view.ts';
 import { useStretch } from '../timeline/stretch.ts';
@@ -135,9 +135,11 @@ function Rows({ total }: { total: number }) {
       return;
     }
     pause();
-    seekTo(end);
+    const point = makePointCommentAnchor(filmMomentOf(clock, end));
+    // Where the draft's pin is, also once a change on its way is on show.
+    goTo(() => revealTime(point, useFilm.getState().clock));
     useRangeMark.setState({ from: null });
-    const anchor = makeRangeCommentAnchor(playSeconds(start), playSeconds(end), clock) ?? makePointCommentAnchor(filmMomentOf(clock, end));
+    const anchor = makeRangeCommentAnchor(playSeconds(start), playSeconds(end), clock) ?? point;
     draftComment({ ...anchor, on: name });
   };
   const begin = (event: PointerEvent<HTMLButtonElement>, row: Row) => {
@@ -230,7 +232,11 @@ function Rows({ total }: { total: number }) {
             )}
             {draftAnchor &&
               markers(row, draftAnchor, 'draft', () => {
-                seekTo(timelineMark('draft', draftAnchor, clock, total)!.from * total);
+                goTo(() => {
+                  const film = useFilm.getState();
+                  const mark = timelineMark('draft', draftAnchor, film.clock, selectDuration(film));
+                  return mark && mark.from * selectDuration(film);
+                });
                 if (paused) useComments.getState().setDraft(paused.anchor);
                 document.querySelector<HTMLElement>('[data-comment-card] :is(textarea,[contenteditable=true])')?.focus();
               })}

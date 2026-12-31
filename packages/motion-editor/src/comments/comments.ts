@@ -30,7 +30,7 @@ import {
   type AnchorClock,
   type CommentAnchor,
 } from '@openartifactsai/motion-core';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { maybeSession } from '../host/session.ts';
 import { onShellCommand, setShellReport } from '../host/shell.ts';
 import { selectDuration, useFilm } from '../stores/film.ts';
@@ -113,7 +113,8 @@ export const filmComments: CommentsController<VideoAnchor> = createComments<Vide
   reveal: (anchor) => {
     pause();
     showCommentView(anchor);
-    seekTo(markedFrame(anchor) ?? floorToFrame(revealTime(anchor, clock()), useFilm.getState().meta?.fps ?? 30));
+    // Asked again when the film changes: a comment made in another version opens it, and its moment is on that one's clock.
+    goTo(() => markedFrame(anchor) ?? floorToFrame(revealTime(anchor, clock()), useFilm.getState().meta?.fps ?? 30));
   },
   canComment: () => maybeSession()?.canComment ?? false,
   canSendToAgent: () => canSendComment(maybeSession(), useWorking.getState()),

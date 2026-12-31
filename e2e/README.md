@@ -430,6 +430,13 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The same with the changed film up and its takes still being decoded (held by the test), when the lines on show are the ones before.
 - Home pressed after the line keeps the playhead at the start of the film.
 
+**Motion: going to anything else while the film is changing** (`motion-places.test.mjs`, Chrome only; name it in `--only`, `motion` does not bring it)
+
+- A film whose first scene is made 1.5 s longer by hand, in a frame as the Shell frames it. Each entry is pressed in the turn after ⌘Z or ⇧⌘Z, before the changed film is up, and the playhead must end at its place in the changed film: a scene card, a title, a laid shape, a caption (on the timeline, in the panel, **Edit captions**), a comment's pin, a voiceover line (on the timeline and in the panel), a scene in the script, **Next scene**, **Properties** in a scene's menu, a layer off the picture, a keyframe and **Next keyframe**, a clip in Media, **Next cut** and **Previous cut**, End, Page Up and Page Down, a storyboard scene, a scene in Read as text, and **Next match** in Find with the match on show or not. All but the voiceover lines were 1.5 s off before the fix.
+- Home or Play pressed after the entry is left alone.
+- A moment's link (`#t11`) past the end of the shorter film goes there once the longer one is up; a comment drafted on a title's track keeps its place on the title; a comment made in another version opens that version at the comment's moment on that version's clock.
+- That marks not posted yet hold the playhead is in the unit test (`packages/motion-editor/test/go-to.test.ts`): with marks waiting, undo and redo are theirs.
+
 **Motion: the versions side by side, closed and opened again** (`motion.test.mjs`, "versions and aspect ratios", the "lays every version and aspect ratio side by side…" case, the `motion/bakery` film, Chrome only)
 
 - Twelve boards show, and the ten that play all say `ready` before the case goes on: they load two at a time, and a frame is in the page before its film is. Closed with Escape and opened again, the same ten frames are back and none has loaded again. A board still loading when the grid closes is let go and loads anew, so a list of frames taken earlier names some that do not come back.

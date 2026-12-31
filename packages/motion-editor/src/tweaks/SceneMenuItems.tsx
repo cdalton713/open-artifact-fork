@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react';
 import { Pencil, RotateCcw, SlidersHorizontal, Timer } from 'lucide-react';
 import { Button, Dialog, MenuItem, ScrubNumberField, TextInput, isComposingKey } from '@openartifactsai/ui';
 import { EMPTY_RECUT_RECORD, MAX_SCENE_NAME_CHARS, SCENE_DURATION_STEP, partRecut, type ClockPart } from '@openartifactsai/motion-core';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { setSceneLength, setSceneName } from '../recut/actions.ts';
 import { roundTenths, scaledSceneLength, sceneLengthBounds } from '../recut/bounds.ts';
 import { selectParts, useFilm } from '../stores/film.ts';
@@ -110,7 +110,7 @@ export function ScenePropertiesItem({ span }: SceneMenuContext): ReactElement {
     <MenuItem
       icon={<SlidersHorizontal className="size-4" />}
       onSelect={() => {
-        seekTo(span.start);
+        goTo(span.start);
         focusSceneLength();
       }}
     >

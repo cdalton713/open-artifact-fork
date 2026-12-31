@@ -11,7 +11,7 @@ import type { LayerRow, LayersReport, StageToHost } from '@openartifactsai/motio
 import { toast } from '@openartifactsai/ui';
 import { EMPTY_LAYER_MOTION_CHOICE, playSeconds, serializeRetouchedRecord } from '@openartifactsai/motion-core';
 import { filmEngine } from '../engine/engine-context.ts';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { visibleBox, type Rect } from './place.ts';
 import { useFilm, selectDuration, selectParts, selectSceneReports } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -227,7 +227,7 @@ export function pickLayer(row: LayerRow | null, again: 'toggle' | 'keep' = 'togg
 /** Moves the playhead to where a layer is best seen; the layers are read there at once. */
 export function goToLayer(row: LayerRow): void {
   seekingToPick = true;
-  seekTo(row.at);
+  goTo(row.at);
 }
 
 export function deselectLayer(): boolean {

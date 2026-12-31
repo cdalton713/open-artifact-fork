@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { cn } from '@openartifactsai/ui';
 import { moveTitleTime, titleKeyStep, titleRunBounds, titleSpan, titlesOnScene, type HandTitle, type TitleEdge, type TitlePart, type TitleTimes } from '@openartifactsai/motion-core';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
 import type { LaneContext, RowBox } from '../timeline/lanes.ts';
@@ -70,7 +70,7 @@ export function TitleLane({ context, place }: { context: LaneContext; place?: (i
     setTitle(title.id, { scene: moved.scene, from: moved.from ?? null, to: moved.to ?? null }, news, soon);
     if (moved.scene === title.scene || !seeks) return;
     const span = titleSpan(moved, parts);
-    if (span !== null) seekTo(span.at);
+    if (span !== null) goTo(span.at);
   };
 
   const grab = (event: PointerEvent<HTMLElement>, title: HandTitle, grip: TitleEdge): void => {
@@ -221,7 +221,7 @@ export function TitleLane({ context, place }: { context: LaneContext; place?: (i
                 delete event.currentTarget.dataset.dragged;
                 if (dragged) return;
                 pickTitle(title.id);
-                if (seeks) seekTo(span.at);
+                if (seeks) goTo(span.at);
               }}
             >
               <span aria-hidden="true" className="block truncate">

@@ -4,7 +4,7 @@ import { useRef, useState, type ReactElement } from 'react';
 import { FolderSearch, Link2, Unlink2, Video, X } from 'lucide-react';
 import { Button, IconButton, Popover, toast } from '@openartifactsai/ui';
 import { askAgain, chooseFolder, disconnect, findFiles, firstUse, useLocalVideos } from '../clips/local-videos.ts';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { canFindFolder, canPickLocal, pickLocalVideos, previewFor } from './files.ts';
 
 export function LinkButtons({ refs, ask }: { refs: string[]; ask: boolean }): ReactElement {
@@ -128,7 +128,7 @@ export function FootageMenu(): ReactElement | null {
                   className="flex min-w-0 flex-1 flex-col gap-0.5 text-left disabled:cursor-default"
                   disabled={time === null}
                   onClick={() => {
-                    if (time !== null) seekTo(time);
+                    if (time !== null) goTo(time);
                     setOpen(false);
                   }}
                 >

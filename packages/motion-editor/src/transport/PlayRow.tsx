@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactElement, type RefObject } from 'reac
 import { Pause, Play, Repeat, RotateCcw, SkipBack, SkipForward } from 'lucide-react';
 import { ChromeDivider, ToolButton } from '@openartifactsai/editor-kit/react';
 import { announce } from '@openartifactsai/editor-kit';
-import { restart, seekTo, togglePlay } from '../engine/actions.ts';
+import { goTo, restart, togglePlay } from '../engine/actions.ts';
 import { toggleLoop, useLoopButton } from '../review/loop-span.ts';
 import { selectDuration, selectFps, selectParts, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -65,7 +65,7 @@ export function PlayRowControls({ compact = false }: { compact?: boolean }): Rea
   const jump = (to: number | null): void => {
     if (to === null) return;
     const at = Math.min(to, total);
-    seekTo(at);
+    goTo(at);
     const index = parts.findIndex((part) => Math.abs(part.playStart - at) < 1e-6);
     const part = parts[index];
     announce(spokenJump(at, total, part === undefined ? null : sceneName(part.label, index)));

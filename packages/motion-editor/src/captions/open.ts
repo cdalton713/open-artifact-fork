@@ -1,5 +1,5 @@
 import { visibleCaptionIndices } from '@openartifactsai/motion-core';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
@@ -25,11 +25,14 @@ export function focusCaptions(sceneId: string, tries = 40): void {
 /** Pauses in the scene (at its first caption when the playhead is elsewhere) and puts the caret in its captions. */
 export function openSceneCaptions(sceneId: string, scene: SceneCaptions): void {
   pause();
-  const time = usePlayback.getState().time;
-  const part = useFilm.getState().clock?.parts.find((candidate) => candidate.key === sceneId);
-  const first = scene.lines[visibleCaptionIndices(scene.lines, scene.clock.span)[0] ?? -1];
-  if (part !== undefined && !(time >= part.playStart && time < part.playStart + part.playDur))
-    seekTo(first === undefined ? part.playStart : Math.max(part.playStart, onTimeline(scene.clock, first.at)) + 0.02);
+  goTo(() => {
+    const time = usePlayback.getState().time;
+    const part = useFilm.getState().clock?.parts.find((candidate) => candidate.key === sceneId);
+    if (part === undefined || (time >= part.playStart && time < part.playStart + part.playDur)) return null;
+    const { lines, clock } = sceneCaptions(sceneId, part) ?? scene;
+    const first = lines[visibleCaptionIndices(lines, clock.span)[0] ?? -1];
+    return first === undefined ? part.playStart : Math.max(part.playStart, onTimeline(clock, first.at)) + 0.02;
+  });
   useUi.getState().openPanel(TWEAKS_PANEL);
   focusCaptions(sceneId);
 }
@@ -52,15 +55,19 @@ export function sceneToCaption(): { id: string; scene: SceneCaptions } | null {
  * it is elsewhere, and puts the caret in its captions. False when the take is not heard.
  */
 export function openTakeCaptions(key: string): boolean {
-  const list = takeCaptionList(key, laidNow(), laidParts());
-  if (list === null) return false;
+  const heard = (): SceneCaptions | null => takeCaptionList(key, laidNow(), laidParts());
+  if (heard() === null) return false;
   pause();
   selectLaid(null);
-  const time = usePlayback.getState().time;
-  const start = list.clock.clip.start;
-  const end = start + (list.clock.span.to - list.clock.span.from);
-  const first = list.lines[visibleCaptionIndices(list.lines, list.clock.span)[0] ?? -1];
-  if (!(time >= start && time < end)) seekTo(start + Math.max(0, (first?.at ?? list.clock.span.from) - list.clock.span.from) + 0.02);
+  goTo(() => {
+    const list = heard();
+    if (list === null) return null;
+    const { span, clip } = list.clock;
+    const time = usePlayback.getState().time;
+    if (time >= clip.start && time < clip.start + (span.to - span.from)) return null;
+    const first = list.lines[visibleCaptionIndices(list.lines, span)[0] ?? -1];
+    return clip.start + Math.max(0, (first?.at ?? span.from) - span.from) + 0.02;
+  });
   useUi.getState().openPanel(TWEAKS_PANEL);
   focusCaptions(key);
   return true;

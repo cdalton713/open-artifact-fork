@@ -4,7 +4,7 @@ import { useState, type ReactElement } from 'react';
 import { Check, Music2, Volume2, VolumeX } from 'lucide-react';
 import { Button, Popover, toast } from '@openartifactsai/ui';
 import { CLIP_MUSIC_MODULE, musicKey, musicReport, type MusicReview } from '@openartifactsai/motion-core';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { formatPlaybackTime } from '../transport/time-format.ts';
 import { chooseMusic, currentChoice, useHeard } from './check.ts';
@@ -79,7 +79,7 @@ export function ClipMusic(): ReactElement | null {
                     variant="ghost"
                     size="sm"
                     onClick={() => {
-                      seekTo(time);
+                      goTo(time);
                       setOpen(false);
                     }}
                   >

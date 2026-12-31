@@ -130,7 +130,7 @@ export class FilmEngine {
   #loadToken = 0;
   /** The load the stage came up with last, or failed at. */
   #settledToken = 0;
-  readonly #settleListeners = new Set<() => void>();
+  readonly #shownListeners = new Set<() => void>();
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stops: (() => void)[] = [];
 
@@ -281,10 +281,15 @@ export class FilmEngine {
     return this.#timer !== undefined || this.#settledToken !== this.#loadToken;
   }
 
+  /** Ends the next time a change is on show, or failed to be. More may be on their way then ({@link changing}). */
+  nextShown(): Promise<void> {
+    return new Promise((resolve) => void this.#shownListeners.add(resolve));
+  }
+
   /** Ends once the film on show has every change made to it so far, and its narration was given to the sound player. */
   async whenSettled(): Promise<void> {
     for (;;) {
-      while (this.changing) await new Promise<void>((resolve) => void this.#settleListeners.add(resolve));
+      while (this.changing) await this.nextShown();
       const voice = this.#voice;
       await voice;
       if (!this.changing && voice === this.#voice) return;
@@ -317,21 +322,20 @@ export class FilmEngine {
       this.#timer = undefined;
       this.#decode();
       // A change that loads nothing is on show already.
-      this.#tellSettled();
+      if (!this.changing) this.#tellShown();
     }, this.#debounceMs);
   }
 
   /** The load tried last is on show, or failed. */
   #settle(): void {
     this.#settledToken = this.#trying?.token ?? this.#loadToken;
-    this.#tellSettled();
+    this.#tellShown();
   }
 
-  #tellSettled(): void {
-    if (this.changing) return;
-    const waiting = [...this.#settleListeners];
-    this.#settleListeners.clear();
-    for (const settled of waiting) settled();
+  #tellShown(): void {
+    const waiting = [...this.#shownListeners];
+    this.#shownListeners.clear();
+    for (const shown of waiting) shown();
   }
 
   #decode(): void {

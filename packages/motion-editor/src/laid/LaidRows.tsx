@@ -35,7 +35,7 @@ import {
   type RowSpot,
 } from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
-import { pause, seekTo } from '../engine/actions.ts';
+import { pause } from '../engine/actions.ts';
 import { playbackRef, previewFor } from '../footage/files.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -68,7 +68,7 @@ import {
 import { canRestore, detachDragged, detachSound, muteClipSound, restoreSound, unmuteClipSound, useClipSound } from './sound.ts';
 import { MUTE, UNMUTE } from '../objects/words.ts';
 import { PICTURE_ROW_HEIGHT, ROW_ROOM_PX, drawnRows, laidRows, rowBands, rowDropMark, rowDropped, rowHeight, rowMoved, rowSaid, rowsLaneHeight, rowsNow, useRowDrop, useTitleIds } from './rows.ts';
-import { changeItem, changeLaid, laidEndNow, laidName, laidNow, laidParts, previewItem, pressLaidRow, previewLaid, selectLaid, shownLaid, useLaidEnd, useLaidInks, useLaidParts, useLaidRecord, useLaidUi } from './state.ts';
+import { changeItem, changeLaid, goIntoLaid, laidEndNow, laidName, laidNow, laidParts, previewItem, pressLaidRow, previewLaid, selectLaid, shownLaid, useLaidEnd, useLaidInks, useLaidParts, useLaidRecord, useLaidUi } from './state.ts';
 import { frameIsFlat, tileFrame, tileRatio } from './tiles.ts';
 import { useWave } from './waves.ts';
 import * as words from './words.ts';
@@ -136,11 +136,7 @@ function pressBar(event: ReactPointerEvent<HTMLElement>, item: LaidItem, parts: 
   const end = laidEndNow();
   const latest = laidLatestStart(parts, shownLaid().items, item);
   const length = useFilm.getState().film?.assets.find((a) => a.name === item.asset)?.dur;
-  const span = laidSpan(item, parts, end);
-  if (span !== null) {
-    const t = usePlayback.getState().time;
-    if (t < span.start || t >= span.end) seekTo(span.start);
-  }
+  goIntoLaid(item);
   if (locked || holdLocked(event, item)) return;
   const target = event.currentTarget;
   const rect = target.getBoundingClientRect();

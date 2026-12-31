@@ -22,7 +22,7 @@ import {
   type CaptionCueRead,
   type SaidLine,
 } from '@openartifactsai/motion-core';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useWorking } from '../stores/working.ts';
 import { knownClipLength, sceneClip } from '../clips/scene-clip.ts';
@@ -224,7 +224,7 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
   };
   const show = (): void => {
     pause();
-    seekTo(at + 0.02);
+    goTo(at + 0.02);
   };
   return (
     <div role="listitem" aria-current={now || undefined} data-caption={index} data-caption-at={fresh ? undefined : line.at} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1 gap-y-1">

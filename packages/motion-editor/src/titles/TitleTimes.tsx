@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { Button, NumberInput, cn } from '@openartifactsai/ui';
 import { moveTitleTime, roundTitleTenths, titleRunBounds, titleSpan, titleStackId, type HandTitle, type TitleEdge, type TitlePart, type TitleTimes as Times } from '@openartifactsai/motion-core';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { setTitle, settleTitle } from './actions.ts';
 import * as words from './words.ts';
 import { RowSteps } from '../laid/RowSteps.tsx';
@@ -13,7 +13,7 @@ function moveTitleTo(title: HandTitle, moved: Times | null, parts: readonly Titl
   setTitle(title.id, { scene: moved.scene, from: moved.from ?? null, to: moved.to ?? null });
   if (!seeks || moved.scene === title.scene) return;
   const span = titleSpan(moved, parts);
-  if (span !== null) seekTo(span.at);
+  if (span !== null) goTo(span.at);
 }
 
 function TimeField({ label, value, min, max, off, onValue }: { label: string; value: number; min: number; max: number; off: boolean; onValue: (seconds: number) => void }): ReactElement {

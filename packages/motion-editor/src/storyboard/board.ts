@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 import type { ClockPart } from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { selectParts, useFilm, type FilmState } from '../stores/film.ts';
 import { useUi } from '../stores/ui.ts';
 import { useVersions } from '../versions/store.ts';
@@ -114,7 +114,7 @@ export function goToScene(index: number): void {
   const part = selectParts(useFilm.getState())[index];
   if (part === undefined) return;
   pause();
-  seekTo(stillMoment(part));
+  goTo(stillMoment(part));
 }
 
 /** Goes to scene `index` and closes the storyboard, back to the film there. */

@@ -4,7 +4,7 @@ import { uiText } from '../i18n/labels.ts';
 import { create } from 'zustand';
 import { toast } from '@openartifactsai/ui';
 import { ASSETS_COLLECTION, LOCAL_VIDEO_REF_PATTERN, parseFilmAsset, type FilmAsset } from '@openartifactsai/motion-core';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { filmEngine } from '../engine/engine-context.ts';
 import { filmSource } from '../host/live-film.ts';
 import {
@@ -83,7 +83,7 @@ function didFind(refs: string[], offer = false): void {
   const starts = linked.flatMap((a) => firstUse(a.name) ?? []);
   publish(files, refs);
   if (offer && refs.length > 0) useLocalVideos.setState({ offer: [...new Set(linked.filter((a) => !a.local?.preview).map((a) => a.ref))] });
-  if (starts.length) seekTo(Math.min(...starts));
+  if (starts.length) goTo(Math.min(...starts));
   toast.add({ title: refs.length === 1 ? uiText('Video reconnected') : uiText('{0} videos reconnected', refs.length) });
 }
 

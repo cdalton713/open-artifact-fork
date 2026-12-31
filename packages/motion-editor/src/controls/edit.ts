@@ -31,7 +31,7 @@ import { limitControlLength, minimumForControl } from './voice-limit.ts';
 import { selectDuration, selectFps, selectParts, useFilm } from '../stores/film.ts';
 import { editingShown, useWorking } from '../stores/working.ts';
 import { recordText, refusesLaterRecord, writeRecord } from '../tweaks/record-documents.ts';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 
 interface ControlView {
   focus: { scope: string; id: string } | null;
@@ -64,7 +64,7 @@ export function useAxis(): KeyAxis {
 
 export function goToKey(time: number): void {
   pause();
-  seekTo(time);
+  goTo(time);
 }
 
 const stale = uiText('The video is still updating. Try again in a moment.');

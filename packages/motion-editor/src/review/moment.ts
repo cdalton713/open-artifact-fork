@@ -6,7 +6,7 @@
 import { announce } from '@openartifactsai/editor-kit';
 import { useVersions } from '../versions/store.ts';
 import { momentFragment, readMoment, withinVersion, versionFragment, type Moment } from '@openartifactsai/motion-core';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { isInlineDisplay } from '../host/display-mode.ts';
 import { maybeSession } from '../host/session.ts';
 import { onShellCommand } from '../host/shell.ts';
@@ -35,10 +35,13 @@ export function goToMoment(moment: Moment, onWatch?: () => void): void {
   if (film.stage !== 'ready' || film.meta === null) return;
   if (moment.watch) onWatch?.();
   pause();
-  const total = selectDuration(film);
-  const at = snapToFrame(Math.min(moment.t, total), selectFps(film));
-  seekTo(at);
-  announce(spokenPosition(at, total, null));
+  // A link to a version may arrive while the film before it is still on show.
+  const at = (): number => {
+    const now = useFilm.getState();
+    return snapToFrame(Math.min(moment.t, selectDuration(now)), selectFps(now));
+  };
+  goTo(at);
+  announce(spokenPosition(at(), selectDuration(film), null));
 }
 
 /** Follows moment links: the page's own address once the film is ready, and those the Shell sends. */

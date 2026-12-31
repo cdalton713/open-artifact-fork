@@ -4,7 +4,7 @@
  */
 
 import { floorToFrame } from '@openartifactsai/motion-core';
-import { pause, play, seekTo, stepFrames, togglePlay, toggleMuted } from '../engine/actions.ts';
+import { goTo, pause, play, seekTo, stepFrames, togglePlay, toggleMuted } from '../engine/actions.ts';
 import { playFaster } from '../transport/speed.ts';
 import { pressPanelKey } from './panel-press.ts';
 import { selectDuration, useFilm } from '../stores/film.ts';
@@ -29,7 +29,7 @@ const fps = (): number => useFilm.getState().meta?.fps ?? 30;
 const hasFilm = (): boolean => useFilm.getState().meta !== null;
 /** J, K and L need a film and the editing tools out of sight: while those are up their letters are the tools'. */
 export const shuttlesOn = (): boolean => hasFilm() && !useEditToolsUp.getState().up;
-const by = (delta: number) => (): void => seekTo(seekedBy(now(), delta, total()));
+const by = (delta: number) => (): void => void seekTo(seekedBy(now(), delta, total()));
 
 export const PLAYBACK_SHORTCUTS: readonly Shortcut[] = [
   { id: 'play', keys: [{ key: ' ' }], label: words.PLAY_PAUSE, when: hasFilm, run: () => togglePlay() },
@@ -77,17 +77,17 @@ export const PLAYBACK_SHORTCUTS: readonly Shortcut[] = [
     when: hasFilm,
     run: () => {
       pause();
-      seekTo(total());
+      goTo(total);
     },
   },
-  { id: 'chapter-next', keys: [{ key: 'PageUp' }], label: words.NEXT_CHAPTER, repeats: true, when: hasFilm, run: () => seekTo(pageSeek(now(), 1, chapterStarts(), fps(), total())) },
+  { id: 'chapter-next', keys: [{ key: 'PageUp' }], label: words.NEXT_CHAPTER, repeats: true, when: hasFilm, run: () => goTo(pageSeek(now(), 1, chapterStarts(), fps(), total())) },
   {
     id: 'chapter-previous',
     keys: [{ key: 'PageDown' }],
     label: words.PREVIOUS_CHAPTER,
     repeats: true,
     when: hasFilm,
-    run: () => seekTo(pageSeek(now(), -1, chapterStarts(), fps(), total())),
+    run: () => goTo(pageSeek(now(), -1, chapterStarts(), fps(), total())),
   },
   { id: 'panel', keys: [{ key: '\\', mod: true }], label: words.TOGGLE_PANEL, everywhere: true, run: () => pressPanelKey() },
 ];

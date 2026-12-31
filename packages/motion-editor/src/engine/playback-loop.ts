@@ -45,6 +45,7 @@ export class PlaybackLoop {
   #wantsPlay = false;
   #frame = 0;
   #heldSince: number | null = null;
+  #moves = 0;
 
   constructor(options: PlaybackLoopOptions) {
     this.#stage = options.stage;
@@ -61,6 +62,11 @@ export class PlaybackLoop {
     return this.#playing;
   }
 
+  /** Goes up each time the playhead is put somewhere or the film is played. */
+  get moves(): number {
+    return this.#moves;
+  }
+
   setLoop(loop: boolean): void {
     this.#loop = loop;
   }
@@ -71,6 +77,7 @@ export class PlaybackLoop {
   }
 
   play(): void {
+    this.#moves += 1;
     const duration = this.#duration();
     if (!this.#stage.live || duration <= 0) {
       this.#wantsPlay = true;
@@ -95,6 +102,7 @@ export class PlaybackLoop {
   }
 
   seek(t: number): void {
+    this.#moves += 1;
     this.#picture.reset();
     this.#time = clampTime(t, this.#duration());
     this.#ended = false;

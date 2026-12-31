@@ -5,7 +5,7 @@ import { Film as FilmIcon, Image as ImageIcon, Mic, Plus } from 'lucide-react';
 import { announce } from '@openartifactsai/editor-kit';
 import { TipButton } from '@openartifactsai/editor-kit/react';
 import { SoundFiles } from './SoundFiles.tsx';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { laidNow, laidPartsOf } from '../laid/state.ts';
 import { fetchableRef, tileRatio, tileSeconds } from '../laid/tiles.ts';
 import { useFilm } from '../stores/film.ts';
@@ -139,7 +139,7 @@ export function MediaPanel(): ReactElement {
     const use = nextUseAfter(item.uses, usePlayback.getState().time);
     if (use === undefined) return;
     const t = useTime(use, item.kind);
-    seekTo(t);
+    goTo(t);
     announce(words.playheadAt(formatPlaybackTime(t)));
   };
   const add = (item: MediaItem): void => {

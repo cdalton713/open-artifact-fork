@@ -4,13 +4,11 @@
 
 import { announce } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
-import { HAND_TITLES_MODULE, laidHasRoom, laidSpan, laidVideosLeftOut, newLaidId, parseHandTitles, removeLaidItem, withLaidCopy, type LaidBox, type LaidItem, type LaidRecord } from '@openartifactsai/motion-core';
+import { HAND_TITLES_MODULE, laidHasRoom, laidVideosLeftOut, newLaidId, parseHandTitles, removeLaidItem, withLaidCopy, type LaidBox, type LaidItem, type LaidRecord } from '@openartifactsai/motion-core';
 import { useComments } from '../comments/comments.ts';
-import { seekTo } from '../engine/actions.ts';
 import { flushLaidKeys } from '../laid/LaidRows.tsx';
 import { canRowMove, rowMoved, rowSaid, titleIdsNow } from '../laid/rows.ts';
-import { changeItem, changeLaid, editInPanel, laidEndNow, laidItem, laidName, laidNow, laidParts, selectLaid, useLaidUi } from '../laid/state.ts';
-import { usePlayback } from '../stores/playback.ts';
+import { changeItem, changeLaid, editInPanel, goIntoLaid, laidItem, laidName, laidNow, laidParts, selectLaid, useLaidUi } from '../laid/state.ts';
 import * as laidWords from '../laid/words.ts';
 import { useFilm } from '../stores/film.ts';
 import { useUi } from '../stores/ui.ts';
@@ -172,9 +170,7 @@ function focusWhenShown(selector: string): void {
 export function editOnPicture(id: string): void {
   const item = laidItem(laidNow(), id);
   if (item === undefined) return;
-  const span = laidSpan(item, laidParts(), laidEndNow());
-  const t = usePlayback.getState().time;
-  if (span !== null && (t < span.start || t >= span.end)) seekTo(span.start + Math.min((span.end - span.start) / 2, 1 / 60));
+  goIntoLaid(item, 1 / 60);
   focusWhenShown(`[data-laid-box="${id}"][data-laid-move]`);
 }
 

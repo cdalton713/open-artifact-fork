@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { playSeconds } from '@openartifactsai/motion-core';
 import { announce } from '@openartifactsai/editor-kit';
 import { Tooltip, cn } from '@openartifactsai/ui';
-import { pause, play, seekTo } from '../engine/actions.ts';
+import { goTo, pause, play } from '../engine/actions.ts';
 import { selectChapters, selectDuration, selectFps, selectParts, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useUi } from '../stores/ui.ts';
@@ -270,7 +270,11 @@ function ScenesTrack({ keys, context, fps, rail, pins }: { keys: KeyMark[][]; co
     useScenesUp.setState({ up: true });
     return () => useScenesUp.setState({ up: false });
   }, []);
+  // A press lasts while the film may change under it: what it reads is as drawn now, not as it was when it began.
+  const drawn = useRef({ keys, total, spans });
+  drawn.current = { keys, total, spans };
   const timeAt = (event: Pick<PointerEvent, 'clientX' | 'ctrlKey'>): number => {
+    const { keys, total } = drawn.current;
     const rect = rail.current?.getBoundingClientRect();
     if (!rect) return 0;
     const at = scrubTime(event.clientX - rect.left, total, rect.width, fps);
@@ -291,7 +295,7 @@ function ScenesTrack({ keys, context, fps, rail, pins }: { keys: KeyMark[][]; co
     dropOffer();
     useRangeMark.setState({ from: null });
     pause();
-    seekTo(at);
+    goTo(at);
     captureDrag(rail.current, event.nativeEvent, scrub, up);
   };
   const scrub = (event: PointerEvent): void => {
@@ -299,7 +303,7 @@ function ScenesTrack({ keys, context, fps, rail, pins }: { keys: KeyMark[][]; co
     if (held !== null) {
       held.moved ||= Math.abs(event.clientX - held.x) >= CLICK_PX;
       const at = timeAt(event);
-      seekTo(at);
+      goTo(at);
       const selecting = selects() ? draggedStretch(held.at, at, event.clientX - held.x) : null;
       useStretch.setState({ selecting });
       useUi.setState({ hoverTime: selecting === null ? null : playSeconds(at) });
@@ -322,7 +326,7 @@ function ScenesTrack({ keys, context, fps, rail, pins }: { keys: KeyMark[][]; co
     const done = event !== null;
     const now = usePlayback.getState().time;
     if (held.card && !held.moved && done) {
-      const span = spanAt(spans, now);
+      const span = spanAt(drawn.current.spans, now);
       if (span !== null) pickSpan(span);
     }
     if (held.resume) play();

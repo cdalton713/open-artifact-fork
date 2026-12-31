@@ -16,7 +16,7 @@ import { writeStep } from '../clips/edits.ts';
 import { topUndo, undo, redo } from '../engine/undo.ts';
 import { useWorking, editingShown } from '../stores/working.ts';
 import { replacementPlan } from './replacements.ts';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { shortcuts, type KeyRegistry } from '../keyboard/registry.ts';
 import type { StageOverlayContext } from '../player/overlays.ts';
 import { registerStageOverlay } from '../player/overlays.ts';
@@ -171,8 +171,9 @@ function placeOf(time: number): string | undefined {
 function show(match: FilmMatch | undefined): void {
   if (match === undefined) return;
   pause();
-  const time = matchTime(match, usePlayback.getState().time);
-  if (time !== null) seekTo(time);
+  // A match already on show is gone to as well: a change on its way may move it off the playhead.
+  const now = usePlayback.getState().time;
+  goTo(matchTime(match, now) ?? now);
 }
 
 function FindBar(): ReactElement {

@@ -26,7 +26,7 @@ import { assetBytes } from '../host/assets.ts';
 import { maybeSession } from '../host/session.ts';
 import { filmSource } from '../host/live-film.ts';
 import { writeStep } from '../clips/edits.ts';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { useWorking, editingShown } from '../stores/working.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -91,7 +91,7 @@ function pickedAfterLoad(id: string) {
     stop();
     clearTimeout(timer);
     if (view !== useVersions.getState().view) return;
-    seekTo(part.playStart + Math.min(0.6, part.playDur * 0.5));
+    goTo(part.playStart + Math.min(0.6, part.playDur * 0.5));
     pickScene(id);
     const index = state.clock?.parts.indexOf(part);
     if (index !== undefined && index >= 0) resumeCardAfterEdit(index);

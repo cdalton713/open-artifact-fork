@@ -5,7 +5,7 @@ import { subripText } from '@openartifactsai/motion-core';
 import { captionsFile } from '@openartifactsai/motion-export';
 import { ChromeButton, useExportAllowed } from '@openartifactsai/editor-kit/react';
 import { toast } from '@openartifactsai/ui';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { maybeSession } from '../host/session.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -45,7 +45,7 @@ function Scene({ scene, index }: { scene: SceneText; index: number }): ReactElem
           className="flex w-full min-w-0 items-baseline gap-2 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-chrome-focus"
           onClick={() => {
             pause();
-            seekTo(scene.from);
+            goTo(scene.from);
           }}
         >
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium">

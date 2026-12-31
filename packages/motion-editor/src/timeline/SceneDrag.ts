@@ -9,7 +9,7 @@ import { captureDrag } from '../objects/press.ts';
 import { videoFlags } from '../host/flags.ts';
 import type { PointerEvent } from 'react';
 import { create } from 'zustand';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { pickScene } from './scene-pick.ts';
 import type { LaneContext } from './lanes.ts';
 import { moveSceneToPlace } from './move-scene.ts';
@@ -58,7 +58,7 @@ export function pressedOnSurface(event: PointerEvent<HTMLElement>, own: Element 
 
 /** Goes to the point of the scene that was pressed, and picks the scene. */
 function seekAndPick(span: PartSpan, x: number, card: HTMLElement): void {
-  seekTo(span.start + shareAcross(x, card.getBoundingClientRect()) * span.dur);
+  goTo(span.start + shareAcross(x, card.getBoundingClientRect()) * span.dur);
   pickSpan(span);
 }
 

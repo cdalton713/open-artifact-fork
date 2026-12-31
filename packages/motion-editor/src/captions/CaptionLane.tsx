@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { announce } from '@openartifactsai/editor-kit';
 import { cn } from '@openartifactsai/ui';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import type { LaneContext } from '../timeline/lanes.ts';
@@ -66,7 +66,7 @@ export function CaptionLane({ context }: { context: LaneContext }): ReactElement
               buttons.current[next]?.focus();
             }}
             onClick={() => {
-              seekTo(line.at);
+              goTo(line.at);
               announce(words.playheadAt(clock));
             }}
           >

@@ -16,7 +16,7 @@ import {
 import { sendAgentRequest } from '../agent/send.ts';
 import { CaptionPreference } from '../captions/CaptionSwitch.tsx';
 import { useComments } from '../comments/comments.ts';
-import { seekTo } from '../engine/actions.ts';
+import { goTo } from '../engine/actions.ts';
 import { changeLaid, laidNow, selectLaid, useLaidParts, useLaidRecord } from '../laid/state.ts';
 import { FoldSection } from '../panels/FoldSection.tsx';
 import { unfoldSection } from '../panels/folds.ts';
@@ -119,7 +119,7 @@ function ScriptRow({ parts, index, locked, save }: ScriptRowProps): ReactElement
         variant="ghost"
         className="max-w-full self-start text-chrome-muted"
         aria-label={uiText('Go to {0} at {1}', name, voiceClock(part.start))}
-        onClick={() => seekTo(part.start)}
+        onClick={() => goTo(part.start)}
       >
         <span className="tabular-nums">{voiceClock(part.start)}</span>
         <span className="truncate" dir="auto">
