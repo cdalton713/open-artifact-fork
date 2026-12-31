@@ -22,7 +22,7 @@ use std::fmt::Write;
 
 use super::formula;
 use super::styles::{height, width, Look, StandardColors, Styles};
-use super::xml::{attribute, number, text, text_element, SharedStrings, DECLARATION};
+use super::xml::{number, plain, text, text_element, SharedStrings, DECLARATION};
 use super::validations::Validation;
 use super::{Flags, RELATIONSHIP};
 use crate::brought::Brought;
@@ -506,7 +506,7 @@ impl Writing<'_> {
                     rels,
                     "<Relationship Id=\"rId{}\" Type=\"{RELATIONSHIP}/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>",
                     i + 1 + shift,
-                    attribute(target)
+                    plain(target)
                 );
             }
             rels.push_str("</Relationships>");

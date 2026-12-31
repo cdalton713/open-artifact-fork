@@ -1,5 +1,6 @@
 //! The names the file's sheets get. Excel takes a sheet name of at most 31 characters (UTF-16 units), without
-//! `[ ] : * ? / \`, not starting or ending with `'`, not "History", and none twice whatever its case.
+//! `[ ] : * ? / \` or control characters, not starting or ending with `'`, not "History", and none twice whatever its
+//! case.
 
 /// The longest a sheet name may be in Excel, in UTF-16 units.
 const LONGEST: usize = 31;
@@ -7,7 +8,7 @@ const LONGEST: usize = 31;
 /// A name as Excel takes it: each character it does not take written `_`, cut to 31 units, an `'` at either end
 /// written `_`, "History" (in any case) written `History_`, and no name written `_`.
 fn as_excel_takes(name: &str) -> String {
-    let replaced: String = name.chars().map(|c| if "[]:*?/\\".contains(c) { '_' } else { c }).collect();
+    let replaced: String = name.chars().map(|c| if "[]:*?/\\".contains(c) || c.is_control() { '_' } else { c }).collect();
     let mut out = cut(&replaced, LONGEST);
     if out.starts_with('\'') {
         out.replace_range(..1, "_");
@@ -84,6 +85,8 @@ mod tests {
         assert_eq!(names, ["a_b", "a_b (3)", "a_b (2)", "History_", "_q_"]);
         assert_eq!(options.as_deref(), Some("S"));
         assert!(changed);
+        let (names, _, changed) = names_in_the_file(&["a\nb\u{1}", "a\tb\u{85}"], None);
+        assert_eq!((names, changed), (vec!["a_b_".to_owned(), "a_b_ (2)".to_owned()], true));
         let long = "abcdefghijklmnopqrstuvwxyz0123456789";
         let (names, _, _) = names_in_the_file(&[long, "abcdefghijklmnopqrstuvwxyz01234567xx"], None);
         assert_eq!(names, ["abcdefghijklmnopqrstuvwxyz01234", "abcdefghijklmnopqrstuvwxyz0 (2)"]);

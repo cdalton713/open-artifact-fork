@@ -208,7 +208,7 @@ pub fn answer(workbook: &Workbook, request: &Json) -> String {
     for (i, name) in all_names.enumerate() {
         let is_hidden = i == names.len() || workbook.sheets.get(i).is_some_and(|s| s.is_hidden);
         let hidden = if is_hidden { " state=\"hidden\"" } else { "" };
-        let name = xml::attribute(name);
+        let name = xml::text(name);
         let _ = write!(book, "<sheet name=\"{name}\" sheetId=\"{}\"{hidden} r:id=\"rId{}\"/>", i + 1, i + 1);
     }
     book.push_str("</sheets>");

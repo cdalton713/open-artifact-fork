@@ -32,7 +32,7 @@ use std::fmt::Write;
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
-use super::xml::{attribute, number, text, DECLARATION};
+use super::xml::{number, plain, text, DECLARATION};
 use super::RELATIONSHIP;
 use crate::formula::column_letters;
 use crate::session::reads::objects::views::{read_input, Read, ReadCell};
@@ -448,7 +448,7 @@ fn anchor_xml((row, column): (usize, usize), placement: &Placement, i: usize, na
         emu(placement.width_in_pixels),
         emu(placement.height_in_pixels),
         i + 2,
-        attribute(name),
+        plain(name),
         i + 1
     )
 }
@@ -466,7 +466,7 @@ fn cut(s: &str) -> String {
 fn texts(cells: &Cells, names: &[String]) -> String {
     let mut out = format!(
         "<c:strRef><c:f>{}</c:f><c:strCache><c:ptCount val=\"{}\"/>",
-        text(&cells.reference(names)),
+        plain(&cells.reference(names)),
         cells.cells.len()
     );
     for (i, cell) in cells.cells.iter().enumerate() {
@@ -484,7 +484,7 @@ fn numbers(cells: &Cells, names: &[String]) -> String {
     let format = first_number.and_then(|c| c.pattern.as_deref()).unwrap_or("General");
     let mut out = format!(
         "<c:numRef><c:f>{}</c:f><c:numCache><c:formatCode>{}</c:formatCode><c:ptCount val=\"{}\"/>",
-        text(&cells.reference(names)),
+        plain(&cells.reference(names)),
         text(format),
         cells.cells.len()
     );
@@ -512,7 +512,7 @@ fn chart_xml(chart: &Chart, title: &str, names: &[String]) -> String {
             out,
             "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx>\
              <c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>",
-            text(title)
+            plain(title)
         );
     }
     out.push_str("<c:plotArea><c:layout/>");

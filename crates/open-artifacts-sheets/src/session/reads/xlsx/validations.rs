@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
 use super::worksheet::address;
-use super::xml::{attribute, number, text};
+use super::xml::{number, text};
 use crate::ids::LineId;
 use crate::locale;
 use super::super::defaults::shown_default;
@@ -76,9 +76,9 @@ impl Validation {
         out.push_str(" allowBlank=\"1\"");
         if let Some(prompt) = &self.prompt {
             let prompt = if prompt.is_empty() { "(blank)".to_owned() } else { prompt.chars().take(LONGEST_PROMPT).collect() };
-            let _ = write!(out, " showInputMessage=\"1\" promptTitle=\"Default\" prompt=\"{}\"", attribute(&prompt));
+            let _ = write!(out, " showInputMessage=\"1\" promptTitle=\"Default\" prompt=\"{}\"", text(&prompt));
         }
-        let _ = write!(out, " sqref=\"{}\">", attribute(&self.sqref));
+        let _ = write!(out, " sqref=\"{}\">", self.sqref);
         match &self.rule {
             Rule::List(formula, _) => {
                 let _ = write!(out, "<formula1>{}</formula1>", text(formula));

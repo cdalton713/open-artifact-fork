@@ -15,7 +15,7 @@ use std::fmt::Write;
 
 use serde_json::Value as Json;
 
-use super::xml::{attribute, number, DECLARATION};
+use super::xml::{number, text, DECLARATION};
 use crate::ids::LineId;
 use crate::workbook::formats::Leaf;
 use crate::workbook::rich::Mark;
@@ -289,7 +289,7 @@ impl Styles {
         if !self.patterns.is_empty() {
             let _ = write!(out, "<numFmts count=\"{}\">", self.patterns.len());
             for (i, p) in self.patterns.iter().enumerate() {
-                let _ = write!(out, "<numFmt numFmtId=\"{}\" formatCode=\"{}\"/>", 164 + i, attribute(p));
+                let _ = write!(out, "<numFmt numFmtId=\"{}\" formatCode=\"{}\"/>", 164 + i, text(p));
             }
             out.push_str("</numFmts>");
         }

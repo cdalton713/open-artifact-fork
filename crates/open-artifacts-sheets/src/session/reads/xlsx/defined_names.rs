@@ -37,7 +37,7 @@ pub fn defined_names(workbook: &Workbook, names: &[String]) -> String {
                 format!("{}!{text}", sheet_name(&names[at.sheet]))
             }
         };
-        let _ = write!(out, "<definedName name=\"{}\">{}</definedName>", xml::attribute(&range.name), xml::text(&cells));
+        let _ = write!(out, "<definedName name=\"{}\">{}</definedName>", xml::text(&range.name), xml::text(&cells));
     }
     out.push_str("</definedNames>");
     out
