@@ -36,3 +36,11 @@ with `wrangler r2 object put`.
 Files: `packages/host-cloudflare/src/{media,frames,room,bindings}.ts`, tests in
 `packages/host-cloudflare/test/{media,page-room}.test.ts`, docs in `docs/hosting-cloudflare*.md`,
 `docs/types/page*.md`, `deploy/cloudflare/README.md`, `docs/references/architecture.md`.
+
+## A request that ended no longer fails its isolate
+
+Workers ends a request whose client left, and a promise that request made then never settles. `ensureMigrated` and
+`ensureTypeTables` kept such a promise for the whole isolate, so one aborted first request made every later one there
+fail with HTTP 500 (error 1101) until the isolate went. They now keep only that the work was done.
+
+Files: `packages/host-cloudflare/src/{d1,site-types}.ts`, tests in `packages/host-cloudflare/test/d1.test.ts`.

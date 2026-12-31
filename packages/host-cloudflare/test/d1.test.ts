@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Catalog, MIGRATIONS, migrate } from '@openartifactsai/host';
 import { D1_MAX_PARAMS, D1LimitError, d1Driver, ensureMigrated } from '../src/d1.ts';
+import { ensureTypeTables } from '../src/site-types.ts';
 import { fakeD1 } from './d1-fake.ts';
 
 const KEYS = ['k'.repeat(32)];
@@ -89,3 +90,25 @@ test('a failed migration is tried again on the next call', async () => {
   await ensureMigrated(driver, key);
   assert.equal((await driver.all('SELECT version FROM schema_migrations')).length, MIGRATIONS.length);
 });
+
+test('many requests of one isolate migrating a new database at once all succeed', async () => {
+  const d1 = fakeD1();
+  d1.delayMs = 2;
+  const driver = d1Driver(d1);
+  await Promise.all(Array.from({ length: 20 }, () => ensureMigrated(driver, d1)));
+  assert.equal((await driver.all('SELECT version FROM schema_migrations')).length, MIGRATIONS.length);
+});
+
+// On Workers a request whose client left is ended, and a promise it made never settles (workerd throws in whoever awaits it).
+for (const [name, ensure] of [['ensureMigrated', ensureMigrated], ['ensureTypeTables', ensureTypeTables]] as const) {
+  test(`${name}: a request that ended in the middle does not hold up the next one`, { timeout: 5000 }, async () => {
+    const driver = d1Driver(fakeD1());
+    await migrate(driver);
+    const { all, batch } = driver;
+    const never = new Promise<never>(() => {});
+    Object.assign(driver, { all: () => never, batch: () => never });
+    void ensure(driver);
+    Object.assign(driver, { all, batch });
+    await ensure(driver);
+  });
+}
