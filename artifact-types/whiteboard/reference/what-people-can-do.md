@@ -36,8 +36,9 @@ turns into a request to you about that spot. Comment (C) pins a comment to a pla
 Artifacts shell, the Comments button starts comment mode and its menu opens the thread list. The Shared timer counts
 down on everyone's screen. To vote, people put Vote with your face, their own face sticker at the top of Stickers, on
 the thing they choose. Votes dropped on table cells travel with their row. A screen reader
-can announce how many votes a cell has without naming the voters. With an agent available, choose
-**Make your own sticker** in Stickers and describe one. Escape returns to the picker.
+can announce how many votes a cell has without naming the voters. Stickers has two packs, Icons and Emoji, switched
+with the button beside its search field. With an agent available, choose **Make your own sticker** in Stickers and
+describe one; it is drawn in the style of the pack that is open. Escape returns to the picker.
 Stickers with eyes look at the nearest cursor, unless the person's system asks for less motion: emoji (🙂, 👀, 🐱, 🤖 and
 others), icon stickers with a face or an eye (`icon-smile`, `icon-ghost`, `icon-bot`, `icon-cat`, `icon-eye` and others),
 and a drawn sticker whose eyes are two dark dots side by side. Icon stickers and drawn stickers also make a move of their

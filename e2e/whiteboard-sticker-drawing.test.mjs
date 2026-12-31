@@ -11,11 +11,14 @@
 // Stickers come in one look, cut paper: flat shapes of colour with no line round them, and a darker edge below the
 // picture. The icon stickers of the picker and a drawn sticker show it; a pixel sticker is round beads.
 //
+// The button beside the search opens a menu of the two packs, Icons and Emoji. Picking the current pack or pressing
+// Escape only closes the menu; another pack resets the search; the picker stays open throughout.
+//
 // Then the picker's keys and the touch screen: Escape stops a drawing, a held Enter and an input method's Enter do not
 // use or redraw one, a closed picker keeps its drawing, and on a touch screen a drawing leaves the focus alone.
 //
 // OA_E2E_SHOTS=<folder> saves screenshots (01-offer.png, 02-drawn.png, 03-redrawn.png, 04-placed.png, 05-cannot.png,
-// 06-pixels.png, 07-touch.png).
+// 06-pixels.png, 07-touch.png, 08-icon-placed.png, 09-pack-menu.png).
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -278,10 +281,59 @@ describe('the agent draws a sticker on a whiteboard', { skip: skip() }, () => {
     await until(() => inBoard(page, `(${announced}) === 'The agent couldn’t draw that one. Try another word.'`), 3000, 'the failure to be announced');
     await shots(page, '05-cannot.png');
 
+    // The pack button names the current pack and opens a menu of both.
+    const packButton = `document.querySelector('button[aria-label^="Sticker pack: "]')`;
+    const packRow = name => `[...document.querySelectorAll('[role=menuitemradio]')].find(r => r.lastElementChild.textContent === '${name}')`;
+    const menuOpen = `!!document.querySelector('[role=menuitemradio]')`;
+    const stickerToolUp = `document.querySelector('[aria-label="Board tools"] button[aria-label="Stickers"]')?.getAttribute('aria-pressed') === 'true'`;
+    /** The menu is closed on this pack, the focus is back on its button, and the picker is still there. */
+    const packIs = async name => {
+      await until(() => inBoard(page, `!(${menuOpen}) && ${packButton}?.getAttribute('aria-label') === 'Sticker pack: ${name}' && document.activeElement === ${packButton}`), 5000, `the menu to close on ${name}, with the focus back on its button`);
+      assert.equal(await inBoard(page, `!!${search} && ${stickerToolUp}`), true, 'the picker stays open and the Sticker tool up');
+    };
+    const openWithEnter = async () => {
+      await page.press('Enter');
+      await until(() => inBoard(page, `document.activeElement?.getAttribute('role') === 'menuitemradio' && ${STILL}`), 5000, 'Enter to open the menu with the focus on a row');
+    };
+    assert.deepEqual(await inBoard(page, `[${packButton}?.getAttribute('aria-label'), ${packButton}?.getAttribute('aria-haspopup')]`), ['Sticker pack: Icons', 'menu'], 'the button names the pack and opens a menu');
+    await clickBoard(page, packButton, 'the pack button');
+    await until(() => inBoard(page, `${menuOpen} && ${STILL}`), 5000, 'the menu of packs');
+    assert.deepEqual(
+      await inBoard(page, `[...document.querySelectorAll('[role=group][aria-label="Sticker packs"] [role=menuitemradio]')].map(r => [r.querySelector(':scope > :last-child').textContent, r.getAttribute('aria-checked')])`),
+      [['Icons', 'true'], ['Emoji', 'false']],
+      'two packs, Icons the current one',
+    );
+    const samples = await inBoard(page, `[${packButton}, ...document.querySelectorAll('[role=menuitemradio]')].map(e => { const r = e.querySelector('.wb-sticker-art').getBoundingClientRect(); return [r.width, r.height]; })`);
+    assert.deepEqual(samples, [[20, 20], [20, 20], [20, 20]], 'the samples are 20 px in the button and in the rows');
+    assert.deepEqual(await inBoard(page, `[${packButton}, ${packRow('Icons')}].map(e => { const r = e.querySelector('.wb-sticker-icon svg').getBoundingClientRect(); return [r.width, r.height]; })`), [[20, 20], [20, 20]], 'and so are their pictures');
+    await shots(page, '09-pack-menu.png');
+
+    // The current pack again, and Escape, only close the menu: the typed text and the picker stay.
+    const asked = ctx.fake.requests.length;
+    await clickBoard(page, packRow('Icons'), 'Icons');
+    await packIs('Icons');
+    assert.equal(await inBoard(page, `${search}.value`), 'qwertyuiop', 'picking the current pack keeps the text');
+    await openWithEnter();
+    await page.press('Escape');
+    await packIs('Icons');
+    assert.equal(await inBoard(page, `${search}.value`), 'qwertyuiop', 'Escape in the menu keeps the text');
+
+    // Another pack with the mouse, then back and forth with the keyboard.
+    await clickBoard(page, packButton, 'the pack button again');
+    await clickBoard(page, packRow('Emoji'), 'Emoji');
+    await packIs('Emoji');
+    assert.equal(await inBoard(page, `${search}.value`), '', 'another pack resets the search');
+    assert.equal(await inBoard(page, `!!document.querySelector('[role=group][aria-label^="Emoji: "]') && !document.querySelector('[role=group][aria-label^="Icons: "]')`), true, 'the grid shows the Emoji pack');
+    for (const [key, name] of [['Home', 'Icons'], ['ArrowDown', 'Emoji']]) {
+      await openWithEnter();
+      await page.press(key);
+      await until(() => inBoard(page, `document.activeElement === ${packRow(name)}`), 5000, `${key} to reach ${name}`);
+      await page.press('Enter');
+      await packIs(name);
+    }
+    assert.equal(ctx.fake.requests.length, asked, 'no key of the menu starts a drawing');
+
     // The Emoji pack asks for pixels.
-    const emojiTab = `[...document.querySelectorAll('[role=tab]')].find(t => t.textContent.trim() === 'Emoji')`;
-    await clickBoard(page, emojiTab, 'the Emoji tab');
-    await until(() => inBoard(page, `(${emojiTab})?.getAttribute('aria-selected') === 'true' && ${search}?.value === ''`), 5000, 'the Emoji pack to open and reset the search');
     await clickBoard(page, search, 'the search field once more');
     await until(() => inBoard(page, `document.activeElement === ${search}`), 5000, 'focus in the Emoji search field');
     await page.type('blipnoodle');

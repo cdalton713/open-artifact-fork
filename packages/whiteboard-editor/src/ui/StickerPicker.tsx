@@ -2,8 +2,10 @@
  * The sticker picker: search, the agent's pictures on this board, the face
  * sticker (a vote with your avatar), recent stickers and two packs, Icons
  * and Emoji, each shown in themed sections (whiteboard-core's
- * `STICKER_CATEGORIES`). A typed emoji that is not in the catalog can be used
- * as is. (Pictures from this device come in through the tool bar's Media.)
+ * `STICKER_CATEGORIES`). The button beside the search shows a sticker of the
+ * current pack and opens a menu to switch it; a search looks in both. A typed
+ * emoji that is not in the catalog can be used as is. (Pictures from this
+ * device come in through the tool bar's Media.)
  *
  * A click arms the Sticker tool with a cell's sticker. Cells drag onto
  * the board, peeling off the panel as they go (`ui/sticker-drag.ts`); the
@@ -36,7 +38,7 @@ import {
   type ImageElement,
   type StickerDrawing,
 } from '@openartifactsai/whiteboard-core';
-import { cn, isComposingKey } from '@openartifactsai/ui';
+import { isComposingKey } from '@openartifactsai/ui';
 import { canEditBoard } from '../services/actions.ts';
 import { READ_ONLY_MESSAGE, refuse } from '../services/announce.ts';
 import { viewCenter } from '../services/navigation.ts';
@@ -51,7 +53,7 @@ import { rememberPickedDrawing, useStickerMaker } from '../state/sticker-maker.t
 import { useTool, type StickerChoice } from '../state/tool.ts';
 import { placeSticker } from '../tools/sticker.ts';
 import { StickerGlyph } from './StickerGlyph.tsx';
-import { Tip } from './chrome.tsx';
+import { ChromeButton, ChromeMenu, ChromeMenuRadioGroup, ChromeMenuRadioItem, Tip } from './chrome.tsx';
 import { useStickerDrawingRow } from './StickerMaker.tsx';
 import { STICKER_ART_ATTRIBUTE, STICKER_DRAG_ATTRIBUTE, STICKER_GLYPH_ATTRIBUTE, STICKER_PICTURE_ATTRIBUTE, stickerDrawingAttributes, useStickerDrag } from './sticker-drag.ts';
 
@@ -69,6 +71,12 @@ function placeFaceSticker(): void {
 type StickerPack = 'icons' | 'emoji';
 
 const PACK_LABELS: Record<StickerPack, string> = { icons: uiText('Icons'), emoji: uiText('Emoji') };
+
+/** The sticker that stands for each pack on the pack button and in its menu. */
+const PACK_SAMPLES: Record<StickerPack, string> = { icons: 'icon-laugh', emoji: 'laughing-face' };
+
+/** The side a pack's sample is shown at, px. */
+const PACK_SAMPLE_SIZE = 20;
 
 /** One cell of the grid. */
 interface Cell {
@@ -248,6 +256,7 @@ export function StickerPicker({ onPick, me }: StickerPickerProps) {
   }
 
   function switchPack(next: StickerPack): void {
+    if (next === pack) return;
     if (making) maker.stop();
     else clearQuery();
     setPack((lastPack = next));
@@ -334,20 +343,7 @@ export function StickerPicker({ onPick, me }: StickerPickerProps) {
             className="min-w-0 flex-1 bg-transparent text-[14px] text-chrome-fg outline-none placeholder:text-chrome-muted"
           />
         </label>
-        <div role="tablist" aria-label={uiText("Sticker packs")} className="flex shrink-0 rounded-[8px] bg-chrome-hover p-0.5">
-          {(Object.keys(PACK_LABELS) as StickerPack[]).map((name) => (
-            <button
-              key={name}
-              type="button"
-              role="tab"
-              aria-selected={pack === name}
-              onClick={() => switchPack(name)}
-              className={cn('h-7 rounded-[6px] px-2 text-[13px] text-chrome-muted outline-none focus-visible:ring-2 focus-visible:ring-chrome-accent', pack === name && 'bg-chrome text-chrome-fg shadow-chrome')}
-            >
-              {PACK_LABELS[name]}
-            </button>
-          ))}
-        </div>
+        <PackMenu pack={pack} onPick={switchPack} />
       </div>
       <div ref={gridRef} onKeyDown={onGridKeyDown} {...drag.handlers} className="max-h-[min(312px,calc(100vh-180px))] touch-pan-y overflow-y-auto overscroll-contain">
         <p role="status" className={nothing && maker.stage === null ? 'px-2 py-1 text-[13px] text-chrome-muted' : 'sr-only'}>
@@ -416,6 +412,30 @@ export function StickerPicker({ onPick, me }: StickerPickerProps) {
         {maker.row}
       </div>
     </div>
+  );
+}
+
+/** The button that shows the current pack, and its menu of packs. */
+function PackMenu({ pack, onPick }: { pack: StickerPack; onPick(pack: StickerPack): void }) {
+  const label = uiFormat`Sticker pack: ${PACK_LABELS[pack]}`;
+  return (
+    <ChromeMenu
+      align="end"
+      tip={{ label }}
+      trigger={
+        <ChromeButton square size="lg" aria-label={label}>
+          <StickerGlyph art={PACK_SAMPLES[pack]} size={PACK_SAMPLE_SIZE} />
+        </ChromeButton>
+      }
+    >
+      <ChromeMenuRadioGroup label={uiText('Sticker packs')} value={pack} onChange={onPick}>
+        {(Object.keys(PACK_LABELS) as StickerPack[]).map((name) => (
+          <ChromeMenuRadioItem key={name} value={name} icon={<StickerGlyph art={PACK_SAMPLES[name]} size={PACK_SAMPLE_SIZE} />}>
+            {PACK_LABELS[name]}
+          </ChromeMenuRadioItem>
+        ))}
+      </ChromeMenuRadioGroup>
+    </ChromeMenu>
   );
 }
 

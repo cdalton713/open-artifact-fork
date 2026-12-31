@@ -29,6 +29,8 @@ export {
   ChromeDivider,
   ChromeMenuItem,
   ChromeMenuLabel,
+  ChromeMenuRadioGroup,
+  ChromeMenuRadioItem,
   ChromeMenuSeparator,
   SplitToolButton,
   SwatchRow,

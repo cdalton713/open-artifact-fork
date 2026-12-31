@@ -464,6 +464,35 @@ export function ChromeMenuCheckboxItem({ children, checked, onCheckedChange, dis
 }
 
 /**
+ * Menu rows of which one is chosen, under a name that is announced and not shown. Picking a row, the chosen one too,
+ * calls `onChange` and closes the menu.
+ */
+export function ChromeMenuRadioGroup<T extends string>({ label, value, onChange, children }: { label: string; value: T; onChange: (value: T) => void; children: ReactNode }): ReactNode {
+  return (
+    <BaseMenu.RadioGroup aria-label={label} value={value} onValueChange={(next) => onChange(next as T)}>
+      {children}
+    </BaseMenu.RadioGroup>
+  );
+}
+
+/** One row of a {@link ChromeMenuRadioGroup}; it looks like a checked {@link ChromeMenuItem}. An icon wider than 16px keeps its width. */
+export function ChromeMenuRadioItem({ value, icon, children }: { value: string; icon?: ReactNode; children: ReactNode }): ReactNode {
+  return (
+    <BaseMenu.RadioItem value={value} closeOnClick className={cn(ITEM, 'group h-auto min-h-7 items-start py-1')} onClick={(event) => swallowFollowUpClicks(event.nativeEvent)}>
+      <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+        <Check className="hidden size-4 text-chrome-accent group-data-[checked]:block" strokeWidth={2.25} />
+      </span>
+      {icon ? (
+        <span data-chrome-icon="" className="flex h-5 min-w-4 shrink-0 items-center justify-center text-chrome-muted">
+          {icon}
+        </span>
+      ) : null}
+      <span className="line-clamp-2 min-w-0 flex-1 break-words">{children}</span>
+    </BaseMenu.RadioItem>
+  );
+}
+
+/**
  * A small icon-only menu row (a − or + beside a value): named by `label`, shown in a tip, and the menu stays open so it
  * can be pressed again. Left and Right move between the icon rows next to it.
  */
