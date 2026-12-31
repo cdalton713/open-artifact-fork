@@ -1,6 +1,6 @@
 {
   "name": "@openartifactsai/dc",
-  "version": "0.43.1",
+  "version": "0.43.2",
   "private": true,
   "type": "module",
   "description": "The Design Component (.dc.html) format: parser, template addressing, edits, checks, React renderer and the in-frame board runtime.",
@@ -12,7 +12,7 @@
     "./runtime": "./src/runtime/index.ts"
   },
   "dependencies": {
-    "@openartifactsai/ui": "0.43.1"
+    "@openartifactsai/ui": "0.43.2"
   },
   "license": "Apache-2.0"
 }

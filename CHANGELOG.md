@@ -8,6 +8,23 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.43.2] - 2026-12-31
+
+Docs adds custom colors and quicker formatting, Whiteboard turns on single-key shortcuts by default, and pinching over comments keeps the controls at their usual size.
+
+### Added
+
+- Docs: choose Quote, clear formatting or pick a custom text or fill color from the toolbar above a selection.
+
+### Changed
+
+- Whiteboard: single-key tool shortcuts are on by default. The browser remembers your previous choice. The comment shortcut works either way.
+
+### Fixed
+
+- Pinching over comments in Design, Whiteboard, Slides, Sheets, Docs and Motion now follows the surrounding view’s zoom behavior.
+- Docs checks contrast against the text color a table cell will have after a fill change.
+
 ## [0.43.1] - 2026-12-31
 
 Keep editing documents offline, show live views of other artifacts and send posts to your own blog.
@@ -2254,6 +2271,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.43.2]: https://github.com/openartifactsai/open-artifacts/compare/v0.43.1...v0.43.2
 [0.43.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.42.0...v0.43.1
 [0.42.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.5...v0.41.0

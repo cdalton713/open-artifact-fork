@@ -1,6 +1,6 @@
 {
   "name": "@openartifactsai/host",
-  "version": "0.43.1",
+  "version": "0.43.2",
   "private": true,
   "type": "module",
   "description": "The Open Artifacts cloud host: a platform-neutral core (HTTP routing, page tokens, the catalog, authorization) and its Node adapter.",
@@ -14,11 +14,11 @@
     "./page-pictures": "./src/node/page-pictures.ts"
   },
   "dependencies": {
-    "@openartifactsai/host-plugin": "0.43.1",
-    "@openartifactsai/protocol": "0.43.1",
-    "@openartifactsai/runtime": "0.43.1",
-    "@openartifactsai/server-sdk": "0.43.1",
-    "@openartifactsai/type-server": "0.43.1",
+    "@openartifactsai/host-plugin": "0.43.2",
+    "@openartifactsai/protocol": "0.43.2",
+    "@openartifactsai/runtime": "0.43.2",
+    "@openartifactsai/server-sdk": "0.43.2",
+    "@openartifactsai/type-server": "0.43.2",
     "pg": "8.23.1"
   },
   "license": "Apache-2.0"
