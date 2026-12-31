@@ -325,8 +325,8 @@ describe('the site switcher, with two sites on this computer', () => {
     assert.equal((await tab(published))?.kind, 'server', 'the tab changed while the person was looking at it');
     await app.chrome.evaluate("desktop.select('home')");
     assert.ok(await until(async () => (await tab(published))?.kind === 'local', 30_000), `the tab stayed on the site: ${js(await tab(published))}`);
-    assert.equal(present(await tabInfo(published)).partition, LOCAL_PARTITION);
     assert.ok(await until(async () => (await tab(published))?.status === 'ready', 30_000), 'the local copy did not load');
+    assert.equal(present(await tabInfo(published)).partition, LOCAL_PARTITION);
     await workOn(published, 'live');
     assert.ok(await until(async () => (await tab(published))?.kind === 'server', 30_000), `the tab did not go back: ${js(await tab(published))}`);
     // Its tab says so. The tab's menu makes it a local copy again, in the tab, on the daemon's page for that.

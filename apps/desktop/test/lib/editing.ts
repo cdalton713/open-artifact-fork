@@ -174,3 +174,15 @@ export const TYPES: Record<'docs' | 'sheets' | 'slides' | 'whiteboard', EditingC
 
 /** A view's frame of `type`'s editor. */
 export const editorFrame = (type: string) => (url: string) => new RegExp(`/${type}/[0-9a-f]+/`).test(url);
+
+/** Simulate a full browser store so an edit that cannot reach disk lives only in this page. */
+export async function fillOfflineStore(view: Page, frame: FrameMatch) {
+  const target = (await view.frameTarget(frame)) ?? view;
+  const { identifier } = await target.send('Page.addScriptToEvaluateOnNewDocument', {
+    runImmediately: true,
+    source: `if (location.pathname.includes('/docs/')) {
+      IDBObjectStore.prototype.put = () => { throw new DOMException('Storage full', 'QuotaExceededError'); };
+    }`,
+  });
+  await target.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+}

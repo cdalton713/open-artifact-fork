@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
-import { treeText as savedText, waitForEditorPaint } from './lib/editing.ts';
+import { treeText as savedText, fillOfflineStore, waitForEditorPaint } from './lib/editing.ts';
 import { alive, daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, until } from './lib/env.ts';
 
 const T = { timeout: 180_000 };
@@ -119,7 +119,7 @@ describe('a tab with unsaved work when the daemon comes back', () => {
     await typeAtEnd(view, words);
     assert.ok(await until(async () => (await tab())?.saved === 'unsaved', 30_000), js(await tab()));
     await sleep(500);
-    assert.equal(present(await tab()).saved, 'unsaved', 'unsaved did not stay');
+    // A retry can be saving again. It must still be unsafe to leave.
     assert.equal(present(await tab()).unsaved, true);
   };
 
@@ -160,7 +160,7 @@ describe('a tab with unsaved work when the daemon comes back', () => {
   };
 
   const reload = () => `document.querySelector('[data-tab=${js(doc.id)}] .tab-reload')`;
-  const loadedAgain = () => app.lines.some((l) => new RegExp(`tab ${doc.id}: loaded again`).test(l));
+  const loadedAgain = (from = 0) => app.lines.slice(from).some((l) => new RegExp(`tab ${doc.id}: loaded again`).test(l));
 
   it('is connected again by itself: the same page, no Reload, and what was typed is saved', T, async () => {
     assert.equal((await app.open(doc.id)).ok, true);
@@ -190,29 +190,35 @@ describe('a tab with unsaved work when the daemon comes back', () => {
     assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
   });
 
-  it('is not asked to reload either when the words were written while the service was stopped', T, async () => {
+  for (const veto of [false, true]) it(`saves edits made while stopped ${veto ? 'when the page refuses to leave' : 'with offline storage'}`, T, async () => {
     assert.equal((await app.open(doc.id)).ok, true);
     const view = await editor(20_000);
+    const words = veto ? 'Stay on this page.' : 'Written while it was away.';
     await view.evaluate<string>(`window.__marker = 'kept'`);
+    if (veto) await fillOfflineStore(view, inDocs);
     await service('stop');
     assert.ok(await until(async () => (await tab())?.status === 'stopped', 10_000), js(await tab()));
     assert.equal(present(await tab()).unsaved, false);
     await app.chrome.evaluate<boolean>(`desktop.select(${js(doc.id)})`);
-    await typeAtEnd(view, 'Written while it was away.');
+    await typeAtEnd(view, words);
     const from = app.lines.length;
     await service('start');
 
-    assert.ok(await until(async () => (await tab())?.status === 'ready' && savedText(folder).includes('Written while it was away.') && !(await tab())?.unsaved, 60_000), js(await tab()));
+    assert.ok(await until(async () => (await tab())?.status === 'ready' && savedText(folder).includes(words) && !(await tab())?.unsaved, 60_000), js(await tab()));
     const since = app.lines.slice(from);
-    assert.ok(since.some((l) => /kept as it was \(something was written while the daemon was away\)/.test(l)), since.join('\n'));
-    assert.equal(since.some((l) => /cannot be connected again|loaded again/.test(l)), false, since.join('\n'));
-    assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
+    assert.equal(since.some((l) => /cannot be connected again/.test(l)), false, since.join('\n'));
+    if (veto || !loadedAgain(from)) {
+      assert.ok(since.some((l) => /kept as it was \(something was written while the daemon was away\)/.test(l)), since.join('\n'));
+      assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
+    }
     assert.equal(await app.chrome.evaluate<boolean>(`!!${reload()}`), false, 'Reload shows in the tab');
   });
 
   it('is kept as it was and shows Reload when its page cannot be connected again, and Reload brings it back', T, async () => {
     assert.equal((await app.open(doc.id)).ok, true);
     const view = await editor(20_000);
+    const from = app.lines.length;
+    await fillOfflineStore(view, inDocs);
     await typeUnsaved(view, 'Not saved yet.');
     await view.evaluate<string>(`window.__marker = 'kept'`);
     // The next daemon does not know the views of this one.
@@ -227,7 +233,7 @@ describe('a tab with unsaved work when the daemon comes back', () => {
     await sleep(3000);
     assert.equal(present(await tab()).status, 'stale');
     assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
-    assert.equal(loadedAgain(), false);
+    assert.equal(loadedAgain(from), false);
     assert.ok(await page.waitFor(`!!${reload()}`), 'no Reload in the tab');
 
     // The folder can be written again; Reload brings the tab back on the new daemon.

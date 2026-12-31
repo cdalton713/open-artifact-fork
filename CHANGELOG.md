@@ -8,7 +8,7 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
-## [0.43.0] - 2026-12-31
+## [0.43.1] - 2026-12-31
 
 Keep editing documents offline, show live views of other artifacts and send posts to your own blog.
 
@@ -26,6 +26,7 @@ Keep editing documents offline, show live views of other artifacts and send post
 
 ### Fixed
 
+- Desktop regression tests cover both successful offline saves and a full browser store. This release includes the changes from the unpublished 0.43.0 build.
 - Sites detect edits made while running an older version after a rollback. Open artifacts pick up file changes even when the system misses a notification.
 - Slides keeps text sizes stable beside wider elements. Whiteboard keeps stickers on their original page.
 - Motion follows the selected item when the film changes during navigation.
@@ -2253,7 +2254,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
-[0.43.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.42.0...v0.43.0
+[0.43.1]: https://github.com/openartifactsai/open-artifacts/compare/v0.42.0...v0.43.1
 [0.42.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.5...v0.41.0
 [0.40.5]: https://github.com/openartifactsai/open-artifacts/compare/v0.40.4...v0.40.5

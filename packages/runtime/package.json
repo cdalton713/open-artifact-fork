@@ -1,6 +1,6 @@
 {
   "name": "@openartifactsai/runtime",
-  "version": "0.43.0",
+  "version": "0.43.1",
   "private": true,
   "type": "module",
   "description": "The window.openartifacts page runtime: capability contracts, the local provider and the Shell protocol.",
@@ -17,7 +17,7 @@
     "./unused-gestures": "./src/unused-gestures.ts"
   },
   "dependencies": {
-    "@openartifactsai/protocol": "0.43.0"
+    "@openartifactsai/protocol": "0.43.1"
   },
   "license": "Apache-2.0"
 }
