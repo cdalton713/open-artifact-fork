@@ -30,6 +30,7 @@ import {
   accessStanding,
   artifactUrl,
   roleStanding,
+  shareExpiryWords,
   syncModesOf,
   syncStanding,
   type ArtifactRecord,
@@ -63,7 +64,7 @@ import type { Replicas } from './replica/types.ts';
 import type { SiteEntry, SiteRegistry } from './sites.ts';
 import type { ArtifactStore } from './store.ts';
 import { within } from './wait.ts';
-import type { WebShareHub } from './web-share.ts';
+import { readExpiresIn, type WebShareHub } from './web-share.ts';
 
 /** The artifact's sharing on this computer's network, through its type server. */
 export interface LocalShareAccess {
@@ -200,6 +201,11 @@ function upgradeRequired(site: string, url: string | undefined): OpenArtifactsEr
   });
 }
 
+/** The refusal of a time (`expires_in`) for a share that is not a snapshot. */
+function onlySnapshotsEnd(): OpenArtifactsError {
+  return new OpenArtifactsError('unsupported', 'Only the link of a snapshot can end by itself after a time.', { status: 422, fix: 'Share it as a snapshot (--sync snapshot), or without a time.' });
+}
+
 /**
  * A failure while turning a share into the other way: the error as it was (code, message, fix, status), with the step it
  * stopped at as `current` ({@link ShareConvertFailure}), unless it carries a `current` of its own (`upgrade_required`).
@@ -330,6 +336,7 @@ export class Shares {
         role: 'viewer',
         state: working && working.phase === 'failed' ? 'failed' : working && working.phase !== 'done' ? 'working' : 'on',
         ...(record.share.visibility === 'folder' ? { visibility: 'folder' as const } : {}),
+        ...(record.share.expires_at ? { expires_at: record.share.expires_at } : {}),
       });
     }
     if (record.remote) {
@@ -454,6 +461,7 @@ export class Shares {
       behind: status.behind,
       auto: share.auto,
       allow_copy: share.allow_copy,
+      ...(share.expires_at ? { expires_at: share.expires_at } : {}),
       // Made with a template: whether the share names it.
       ...(record?.template ? { template: share.template !== false } : {}),
       ...(share.flattened ? { flattened: share.flattened } : {}),
@@ -956,10 +964,13 @@ export class Shares {
     const template = bool(body.template, 'template');
     const data = bool(body.data, 'data');
     const withType = bool(body.withType, 'withType');
+    const expiresIn = readExpiresIn(body.expires_in);
+    // Asked to end by itself and it cannot: refused, not shared for good.
+    if (expiresIn && sync !== 'snapshot') throw onlySnapshotsEnd();
     const way = this.conversion(record, entry, sync);
     if (way === 'toSnapshot') {
       if (access !== undefined || role !== undefined) throw new OpenArtifactsError('invalid_argument', 'A snapshot is shared by its link: access and role are not set when a live artifact turns back into one.');
-      await this.toSnapshot(record, entry, { ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(template !== undefined ? { template } : {}) });
+      await this.toSnapshot(record, entry, { ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(template !== undefined ? { template } : {}), ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}) });
       return { view: await this.view(record.id), site: entry.id, sync, converted: true };
     }
     let warnings: Array<{ code: ShareWarningCode; message: string }> = [];
@@ -987,7 +998,7 @@ export class Shares {
       if (refused) throw refused;
       this.starting.set(record.id, entry.id);
       try {
-        await this.o.webShare.share(record.id, { endpoint: entry.url!, ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(template !== undefined ? { template } : {}) });
+        await this.o.webShare.share(record.id, { endpoint: entry.url!, ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(template !== undefined ? { template } : {}), ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}) });
       } finally {
         if (this.o.store.get(record.id)?.share) this.starting.delete(record.id);
       }
@@ -1087,7 +1098,7 @@ export class Shares {
    * new revision of the snapshot (or shares it as one), ends the snapshot link's redirect, then takes the live artifact
    * off. Stops at the first failure and says what was done: the snapshot link never redirects to an artifact that is gone.
    */
-  private async toSnapshot(record: ArtifactRecord, entry: SiteEntry, options: { allow_copy?: boolean; title?: string; template?: boolean }): Promise<void> {
+  private async toSnapshot(record: ArtifactRecord, entry: SiteEntry, options: { allow_copy?: boolean; title?: string; template?: boolean; expires_in?: number | null }): Promise<void> {
     const at = this.snapshotSite(record);
     if (record.share && at !== entry.id) {
       throw new OpenArtifactsError('conflict', `${artifactUrl(record.id)} has its snapshot on ${at} already: an artifact has one snapshot on the web.`, {
@@ -1119,8 +1130,10 @@ export class Shares {
     done.push(`the latest was brought from ${entry.id}`);
     steps.push('pull');
     try {
-      if (record.share) await this.o.webShare.update(record.id);
-      else {
+      if (record.share) {
+        if (options.expires_in !== undefined) await this.o.webShare.settings(record.id, { expires_in: options.expires_in });
+        await this.o.webShare.update(record.id);
+      } else {
         this.starting.set(record.id, entry.id);
         try {
           await this.o.webShare.share(record.id, { endpoint: entry.url!, ...options });
@@ -1182,6 +1195,7 @@ export class Shares {
     const allowCopy = bool(body.allow_copy, 'allow_copy');
     const template = bool(body.template, 'template');
     const data = bool(body.data, 'data');
+    const expiresIn = readExpiresIn(body.expires_in);
     const title = typeof body.title === 'string' ? body.title : undefined;
     const sharing = isRecord(body.sharing) ? body.sharing : undefined;
     // An artifact of a shared folder no longer chooses whether it has a link of its own: every share has one.
@@ -1189,7 +1203,7 @@ export class Shares {
       throw new OpenArtifactsError('invalid_argument', 'visibility is not a setting: every snapshot has its own link, also in a shared folder.');
     }
     if (entry.id === LOCAL_SITE) {
-      if (auto !== undefined || allowCopy !== undefined || title !== undefined || data !== undefined || template !== undefined) throw new OpenArtifactsError('invalid_argument', 'On this network only its links, guests and access change.');
+      if (auto !== undefined || allowCopy !== undefined || title !== undefined || data !== undefined || template !== undefined || expiresIn !== undefined) throw new OpenArtifactsError('invalid_argument', 'On this network only its links, guests and access change.');
       if (sharing) {
         const change: Omit<ShareRequest, 'id'> = {
           ...(typeof sharing.lan === 'boolean' ? { lan: sharing.lan } : {}),
@@ -1206,18 +1220,21 @@ export class Shares {
     this.requireEnabled(entry);
     if (!sync) throw this.notShared(record, entry);
     if (sync === 'snapshot') {
-      if (data !== undefined || sharing) throw new OpenArtifactsError('unsupported', `A snapshot on ${entry.id} is shared by its link: only automatic updates, copying, naming its template and its title change.`, { status: 422 });
+      if (data !== undefined || sharing) throw new OpenArtifactsError('unsupported', `A snapshot on ${entry.id} is shared by its link: only automatic updates, copying, when it ends, naming its template and its title change.`, { status: 422 });
       await this.o.webShare.settings(record.id, {
         ...(auto !== undefined ? { auto } : {}),
         ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(template !== undefined ? { template } : {}),
+        ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}),
       });
       if (auto !== undefined) said.push(`automatic updates ${auto ? 'on' : 'off'}`);
       if (allowCopy !== undefined) said.push(`copying ${allowCopy ? 'allowed' : 'not allowed'}`);
       if (template !== undefined) said.push(`its template ${template ? 'named' : 'not named'} from its next update`);
       if (title !== undefined) said.push('a new title');
+      if (expiresIn !== undefined) said.push(expiresIn === null ? 'its link does not end by itself' : `its link ends ${shareExpiryWords(expiresIn)} from now`);
     } else {
+      if (expiresIn !== undefined) throw onlySnapshotsEnd();
       if (auto !== undefined || allowCopy !== undefined || title !== undefined || template !== undefined) throw new OpenArtifactsError('unsupported', `A live artifact on ${entry.id} follows this computer's copy: there are no automatic updates, copying, template or title to set.`, { status: 422 });
       if (sharing) {
         await this.requireLiveManage(record, entry, 'Who may open it');
@@ -1364,7 +1381,7 @@ export class Shares {
         const listed = await this.o.webShare.list({ all: true, endpoint: only.url });
         for (const share of listed.shares) {
           if (share.artifact || share.status !== 'live') continue;
-          const target = { site: only.id, sync: 'snapshot' as const, url: share.url, shared: true, access: 'link' as const, role: 'viewer' as const, state: 'on' as const };
+          const target = { site: only.id, sync: 'snapshot' as const, url: share.url, shared: true, access: 'link' as const, role: 'viewer' as const, state: 'on' as const, ...(share.expires_at ? { expires_at: share.expires_at } : {}) };
           shares.push({ artifact: null, title: share.title, type: share.type, target: share.visibility === 'folder' ? { ...target, visibility: 'folder' } : target });
         }
       } catch (error) {

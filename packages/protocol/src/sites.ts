@@ -24,6 +24,7 @@ import { isLoopbackHostName } from './network.ts';
 import type { OpenArtifactsSettings } from './settings.ts';
 import { SYNC_EVERY_MAX, SYNC_EVERY_MIN } from './replica.ts';
 import { DEFAULT_SHARE_ENDPOINT } from './share.ts';
+import { SHARE_EXPIRY_MAX, SHARE_EXPIRY_MIN } from './share-expiry.ts';
 import type { WebShareEnded, WebShareFacts, WebShareStatusView, WebShareVisibility } from './share.ts';
 import type { GeneralAccess, ShareRequest, ShareRole, ShareView } from './type-server.ts';
 
@@ -82,6 +83,17 @@ export interface SyncCaps {
    * it cannot. A document may say `true` for `{}`.
    */
   folders?: SyncFolderCaps;
+  /**
+   * `snapshot`: a share can end by itself after a time the person chooses (`share-expiry.ts`). Absent: it cannot, and
+   * the person is not offered it. A document may say `true` for `{}`.
+   */
+  expires?: SyncExpiryCaps;
+}
+
+/** How a site ends a share by itself ({@link SyncCaps.expires}). */
+export interface SyncExpiryCaps {
+  /** The longest time it takes, in seconds. Absent: the site names no limit (`SHARE_EXPIRY_MAX`). */
+  max?: number;
 }
 
 /** How a site takes shared library folders one way ({@link SyncCaps.folders}). */
@@ -238,6 +250,15 @@ function readFolderCaps(value: unknown): SyncFolderCaps | undefined {
   };
 }
 
+function readExpiryCaps(value: unknown): SyncExpiryCaps | undefined {
+  if (value === true) return {};
+  if (!isRecord(value)) return undefined;
+  const max = value.max;
+  if (max === undefined || max === null) return {};
+  // A limit no time fits in, or one that is not a number, is a site this client cannot offer it on.
+  return typeof max === 'number' && Number.isInteger(max) && max >= SHARE_EXPIRY_MIN ? { max: Math.min(max, SHARE_EXPIRY_MAX) } : undefined;
+}
+
 function readSyncCaps(value: unknown): SyncCaps | null {
   if (!isRecord(value)) return null;
   const access = pick(value.access, GENERAL_ACCESSES);
@@ -245,6 +266,7 @@ function readSyncCaps(value: unknown): SyncCaps | null {
   if (!access.length || !roles.length) return null;
   const people = pick(value.people, PEOPLE_KINDS);
   const folders = readFolderCaps(value.folders);
+  const expires = readExpiryCaps(value.expires);
   return {
     access,
     roles,
@@ -252,6 +274,7 @@ function readSyncCaps(value: unknown): SyncCaps | null {
     ...(value.copy === true ? { copy: true } : {}),
     ...(value.guests === false ? { guests: false } : {}),
     ...(folders ? { folders } : {}),
+    ...(expires ? { expires } : {}),
   };
 }
 
@@ -794,6 +817,8 @@ export interface ShareTarget {
   auto?: boolean;
   /** `snapshot`: people may make a copy. */
   allow_copy?: boolean;
+  /** `snapshot`: when it ends by itself (ISO, the service's word). Absent: it does not. */
+  expires_at?: string;
   /**
    * `snapshot` of an artifact made with a template: whether the share names the template (`ArtifactWebShare.template`).
    * Absent for one made with none.
@@ -833,7 +858,7 @@ export interface ShareTarget {
 }
 
 /** What a list shows of an artifact's share on a site (`ArtifactView.shares`). Live URLs are addresses, never invitations. */
-export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'shared' | 'access' | 'role' | 'state' | 'visibility'>;
+export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'shared' | 'access' | 'role' | 'state' | 'visibility' | 'expires_at'>;
 
 /** `live` on an added site: what the Link has of it. */
 export interface ShareLiveDetail {
@@ -1001,6 +1026,11 @@ export interface ShareStartRequest {
   role?: ShareRole;
   /** `snapshot`. */
   allow_copy?: boolean;
+  /**
+   * `snapshot`: seconds until it ends by itself (`share-expiry.ts`); unset or `null`: it does not. Where the site's
+   * `caps.snapshot.expires` is absent, a time is refused with `unsupported` and nothing is shared.
+   */
+  expires_in?: number | null;
   /** `snapshot` of an artifact made with a template: `false` leaves the template's name out of the share. Unset: named. */
   template?: boolean;
   title?: string;
@@ -1017,6 +1047,8 @@ export interface ShareSettingsRequest {
   /** `snapshot`. */
   auto?: boolean;
   allow_copy?: boolean;
+  /** `snapshot`: seconds from now until it ends by itself, whatever was set before; `null`: it no longer does. */
+  expires_in?: number | null;
   /** `snapshot` of an artifact made with a template: whether the share names it, from its next revision on. */
   template?: boolean;
   title?: string;

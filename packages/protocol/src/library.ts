@@ -375,7 +375,7 @@ export interface ArtifactView {
    * or `null`. `url` is its own link, also when it was shared through a shared folder. Its upload and automatic
    * updates are `webshare.status`'s. A cloud host leaves it out.
    */
-  webShare?: Pick<ArtifactWebShare, 'url' | 'endpoint' | 'updated_at' | 'auto' | 'allow_copy'> | null;
+  webShare?: Pick<ArtifactWebShare, 'url' | 'endpoint' | 'updated_at' | 'auto' | 'allow_copy' | 'expires_at'> | null;
   /**
    * Set by the daemon: every site the artifact is shared on now, this computer's network among them (`sites.ts`), in
    * the sites' fixed order; empty when it is shared nowhere. It replaces {@link shared}, {@link remote} and

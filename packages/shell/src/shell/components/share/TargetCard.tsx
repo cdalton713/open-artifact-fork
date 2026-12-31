@@ -329,6 +329,7 @@ function OpenConfirm({ card }: { card: ShareSiteView }) {
       facts={facts}
       title={title}
       site={siteName(card.site)}
+      expires={card.site.caps.snapshot?.expires}
       terms={card.site.terms_url}
       privacy={card.site.privacy_url}
       onShare={(request) => void startShare(site, request)}

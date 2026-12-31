@@ -15,6 +15,7 @@
  * - `ask-attachments.ts`: images the person sends the agent with a message from the Ask pane.
  * - `link.ts`: the Link API between a daemon and a cloud host (`/api/open-artifacts.link.*`).
  * - `share.ts`: the share service (sharing an artifact to the web, read-only, by link) and the daemon's routes for it.
+ * - `share-expiry.ts`: how long a snapshot's link lasts: the lengths of time a person can give it, and its limits.
  * - `work-here.ts`: how a live artifact's page on its site leads back to a local copy on the computer it came from.
  * - `sites.ts`: the sites an artifact can be shared to, what each offers (the discovery document), and an artifact's shares.
  * - `claude-link.ts`: the links an artifact is copied from: a share's copy link, or an artifact's on claude.ai.
@@ -87,6 +88,7 @@ export * from './replica.ts';
 export * from './store-sync.ts';
 export * from './store-size.ts';
 export * from './share.ts';
+export * from './share-expiry.ts';
 export * from './sites.ts';
 export * from './claude-link.ts';
 export * from './media-types.ts';

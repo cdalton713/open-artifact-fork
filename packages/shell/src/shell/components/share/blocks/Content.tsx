@@ -2,19 +2,20 @@
  * A card's content block, under its Copy link: how what people get keeps up. Its address is not repeated here (Copy
  * link copies it, and its ⋯ opens it); the switches are on the card's settings page (../CardSettings.tsx).
  *
- * - A snapshot: when it was updated, Update now, an upload's progress, why the last upload failed.
+ * - A snapshot: when it was updated, Update now, when its link expires, an upload's progress, why the last upload failed.
  * - Live: the earlier snapshot link that leads to it, how the sync stands and the changes waiting, Sync now, how this
  *   computer works on it (a local copy or live, ./LocalCopy.tsx), and a dashboard's data.
  * - Either, in library folders shared on the site: the first of them ("In the folder X", and how many more).
  */
 
-import type { ShareSiteView, WebShareProgress } from '@openartifactsai/protocol';
-import { Check, CloudOff, Folder, LoaderCircle } from 'lucide-react';
+import { shareLapsed, type ShareSiteView, type WebShareProgress } from '@openartifactsai/protocol';
+import { Check, Clock, CloudOff, Folder, LoaderCircle } from 'lucide-react';
 import { useContext } from 'react';
 import { cn } from '@openartifactsai/ui';
 import { ago } from '../../../../lib/format.ts';
 import { locale, t } from '../../../../lib/i18n.ts';
 import { hostLabel, syncText, type SyncView } from '../../../../lib/publish.ts';
+import { timeText } from '../../../../lib/share-expiry.ts';
 import { folderLine, liveSync } from '../../../../lib/share-targets.ts';
 import { offersSwitch } from '../../../model.ts';
 import { autoNote, isRunning, progressShare, progressText } from '../../../../lib/web-share.ts';
@@ -111,6 +112,12 @@ export function SnapshotContent({ card, enabled }: { card: ShareSiteView; enable
               {updating ? t('wsUpdating') : t('wsUpdateNow')}
             </PanelButton>
           ) : null}
+        </div>
+      ) : null}
+      {target.expires_at ? (
+        <div data-share-expires={target.expires_at} className="flex min-h-7 items-center gap-1.5 text-note text-fg-muted">
+          <Clock className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">{shareLapsed(target.expires_at) ? t('wsExpiresOver') : t('wsExpiresAt', { when: timeText(target.expires_at) })}</span>
         </div>
       ) : null}
       {progress ? <ProgressRow progress={progress} /> : null}

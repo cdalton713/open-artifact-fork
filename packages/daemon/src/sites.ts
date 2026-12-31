@@ -58,6 +58,7 @@ import {
   type SiteSignInStart,
   type SiteView,
   type SitesView,
+  type SyncExpiryCaps,
   type SyncMode,
 } from '@openartifactsai/protocol';
 import type { LinkHub } from './link.ts';
@@ -586,6 +587,17 @@ export class SiteRegistry {
   endpointRefusal(endpoint: string): OpenArtifactsError | null {
     const entry = this.siteOfEndpoint(endpoint);
     return entry ? this.disabled(entry) : null;
+  }
+
+  /**
+   * How the share service at `endpoint` ends a share by itself after a time (its site's `caps.snapshot.expires`), or
+   * `null` when it does not. A site last known without it is read again first: it may take one since.
+   */
+  async snapshotExpiry(endpoint: string): Promise<SyncExpiryCaps | null> {
+    const entry = this.siteOfEndpoint(endpoint);
+    if (!entry) return null;
+    if (!this.caps(entry).snapshot?.expires) await this.refresh(entry).catch(() => undefined);
+    return this.caps(entry).snapshot?.expires ?? null;
   }
 
   // ---- what each site offers ---------------------------------------------------------------------------------------

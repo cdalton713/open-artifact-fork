@@ -128,6 +128,9 @@ describe('failures as sentences', () => {
     assert.equal(zh(endedText({ status: 'removed', url: 'u', at: '' })), '分享服务撤下了这个链接。');
     assert.equal(endedText({ status: 'revoked', url: 'u', at: '' }).key, 'wsRevokedElsewhere');
     assert.equal(endedText({ status: 'gone', url: 'u', at: '' }).key, 'wsGoneElsewhere');
+    assert.equal(en(endedText({ status: 'expired', url: 'u', at: '' })), 'The link expired and no longer works.');
+    assert.equal(zh(endedText({ status: 'expired', url: 'u', at: '' })), '链接已到期，无法再打开。');
+    assert.equal(webShareFailure({ code: 'conflict', message: 'The link of art_1 has expired (https://openartifacts.net/a/s1). Share it again for a new link.', status: 409 }, host).key, 'wsExpired');
   });
 
   it('automatic updates: a failure is said; a rate limit that keeps happening says when the next try is', () => {

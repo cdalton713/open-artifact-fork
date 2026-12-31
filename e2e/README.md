@@ -81,7 +81,9 @@ and a daemon that reads its marketplaces from an address other than GitHub's sen
 `lib/fake-share-server.mjs` is a fake of the share service behind `open-artifacts share` and the Share panel's
 "Anyone with the link" (on `127.0.0.1`, with `approve` for a sign-in, `failNext` to make one request fail, `holdUploads` to keep an upload
 under way, `takeDown` for a share the service removes, keeping its live revision's files aside, and `restore` for one it
-brings back: `pending` without its files, or with `{ kept: true }` `live` again on the same revision). It serves the copy links too
+brings back: `pending` without its files, or with `{ kept: true }` `live` again on the same revision). With `expiry` (`true`, or `{ max }` in
+seconds) it takes `expires_in` and ends a share when its time is over (`runOut(id)`: now); without, it ignores the field, as an older service
+does. It serves the copy links too
 (`/a/<id>/copy`, `/a/<id>/copy.json`), each live revision's files from a content origin of its own on `127.0.0.1`, and
 lists the requests made there (`contentRequests`). The daemon's unit tests, `shell-web-share.test.mjs`,
 `share-copy.test.mjs`, `share-flatten.test.mjs`, `saved-page.test.mjs`, `docs-copy-html.test.mjs` and `library-import-link.test.mjs` (plus `packages/daemon/test/share-restore.test.ts` and `share-copy-cli.test.ts`) use it. Nothing calls the real service.
@@ -1480,6 +1482,14 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A deck shared on the added site, then the site turned off through `sites.settings`: its card goes, a "Still shared on Team Share" line stays (Copy link, Stop sharing) and the Share button still counts it; Stop sharing on the line takes the link down.
 - `open-artifacts config set share.enabled false`: an artifact that is not shared has no Share on its row, and opening the card brings no confirmation, Share… or Sign in; the shared one keeps its link, its settings page has Stop and no switches, and Stop still takes the link down.
 - With `OA_E2E_SHOTS=<folder>`, screenshots of the panel at each step go there.
+
+**When a snapshot's link expires** (`shell-share-expiry.test.mjs`, Chrome only)
+
+- A real daemon from source in a temporary home. Its official site is the fake share service with `expiry: { max: 60 days }` and `snapshot.expires` in its discovery document; a second fake, `older`, has neither. Both are signed in through the API.
+- The confirmation has Link expires as one folded line, "Link expires · Never". Unfolded (real mouse), it has Never, 1 hour, 1 day, 7 days, 30 days and Custom, and says when the picked one ends; folded again, the line says the pick. Custom: with the number empty, Share is off, one line says the limits (60 days, the site's) and it does not fold; 36 with Hours is taken, and Enter in the number shares nothing. Shared, the fake ends the share 36 hours from now and the card says when.
+- The settings page, folded at first with the time it ends on the line: 30 days reaches the fake at once; a custom 10 days only with Set, and is let go when folded before that; an update of an edited slide leaves the end as it was; Never takes it away, and the card's line goes.
+- The time runs out at the fake (`runOut`): the card says "The link expired and no longer works.", the Share button's count goes, the link answers 410, and sharing again gives a new link with no end.
+- The older service's confirmation has no Link expires. In Chinese: the folded line, the choices, a custom 45 days, and the card's line.
 
 **The Share panel and a site with both ways of sharing** (`shell-share-live.test.mjs`, Chrome only)
 

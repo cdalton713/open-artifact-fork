@@ -307,8 +307,8 @@ export function stopShare(site: string): Promise<boolean> {
   return run(site, 'stop', (id) => api.shareStop(id, site), 'stop');
 }
 
-/** A share's switches: automatic updates, copies, naming its template (a snapshot), a dashboard's data (live). */
-export function setShareSetting(site: string, patch: { auto?: boolean; allow_copy?: boolean; template?: boolean; data?: boolean }): Promise<boolean> {
+/** A share's settings: automatic updates, copies, when its link expires, naming its template (a snapshot), a dashboard's data (live). */
+export function setShareSetting(site: string, patch: { auto?: boolean; allow_copy?: boolean; expires_in?: number | null; template?: boolean; data?: boolean }): Promise<boolean> {
   return run(site, 'settings', (id) => api.shareSettings({ id, site, ...patch }));
 }
 

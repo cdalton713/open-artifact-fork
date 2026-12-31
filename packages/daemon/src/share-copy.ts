@@ -212,6 +212,12 @@ function copyRefusal(link: WebShareCopyLink): (status: number, code: string) => 
         status: 404,
       });
     }
+    if (code === 'expired') {
+      return new OpenArtifactsError('expired', `${link.pageUrl} has expired, so it cannot be copied: the person who shared it gave the link a time.`, {
+        fix: 'Ask them for a new link.',
+        status: 410,
+      });
+    }
     if (code === 'removed' || (!code && status === 410)) {
       return new OpenArtifactsError('removed', `${link.pageUrl} was taken down by the share service, so it cannot be copied.`, { status: 410 });
     }

@@ -1,7 +1,7 @@
 /**
  * A site card's settings page, which the panel shows in the Share tab's place (SharePanel.tsx) once the gear in the
- * card's row is pressed: a snapshot's switches (Update automatically, Allow copies, and for an artifact made with a
- * template whether it names it), who this computer is signed in as there (Manage all shares, Sign out), and Stop
+ * card's row is pressed: a snapshot's switches (Update automatically, Allow copies, when its link expires where the site
+ * takes a time, and for an artifact made with a template whether it names it), who this computer is signed in as there (Manage all shares, Sign out), and Stop
  * sharing, which asks first and then goes back to the card.
  */
 
@@ -12,6 +12,7 @@ import { accountLines } from '../../../lib/share-targets.ts';
 import { closeCardSettings, setShareSetting } from '../../share-actions.ts';
 import { useShell } from '../../store.ts';
 import { AccountLine, StopButton } from './blocks/Footer.tsx';
+import { ExpirySetting } from './Expiry.tsx';
 import { SettingSwitch } from './parts.tsx';
 import { CardError, CardNotices } from './TargetCard.tsx';
 
@@ -22,6 +23,7 @@ export function CardSettings({ card, enabled }: { card: ShareSiteView; enabled: 
   const target = card.target;
   const signedIn = card.site.signedIn.includes('snapshot');
   const snapshot = target?.sync === 'snapshot' && enabled && target.updated_at ? target : null;
+  const expires = card.site.caps.snapshot?.expires;
   const parts: Array<{ key: string; node: ReactNode }> = [];
   if (snapshot) {
     parts.push({
@@ -43,6 +45,7 @@ export function CardSettings({ card, enabled }: { card: ShareSiteView; enabled: 
             disabled={!!busy || !signedIn}
             onChange={(on) => void setShareSetting(site, { allow_copy: on })}
           />
+          {expires || snapshot.expires_at ? <ExpirySetting site={site} expiresAt={snapshot.expires_at} max={expires?.max} disabled={!!busy || !signedIn} /> : null}
           {snapshot.template !== undefined ? (
             <SettingSwitch
               which="template"

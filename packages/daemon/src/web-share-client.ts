@@ -118,6 +118,7 @@ async function serviceError(response: Response, what: string): Promise<OpenArtif
   if (typeof e.limit === 'string') detail.limit = e.limit;
   if (typeof e.value === 'number') detail.value = e.value;
   if (strings(e.missing)) detail.missing = strings(e.missing)!;
+  if (typeof e.share === 'string') detail.share = e.share;
   const retry = Number(response.headers.get('retry-after'));
   if (Number.isFinite(retry) && retry >= 0 && response.headers.has('retry-after')) detail.retry_after = retry;
   return new OpenArtifactsError(code, message, { status: response.status, current: detail });

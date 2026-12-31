@@ -279,6 +279,9 @@ open-artifacts share <id|url> --update | --stop | --refresh | --status | --auto 
                                                      a new revision now (only what changed is sent), stop sharing (the
                                                      link stops working), read it again, show it, update by itself 30 s
                                                      after you stop changing it, let viewers copy it or not
+open-artifacts share <id|url> --expires <n>h|<n>d|never   when its link ends by itself, counted from now: any number of
+                                                     hours or days (also at the first share; a new revision never moves
+                                                     it). It ends like --stop: shared again, it gets a new link
 open-artifacts share <id|url> --template on|off       made with a template: whether the share names it (from its next
                                                      update; also at the first share)
 open-artifacts share list [--all] [--json]            your shares at the share service
@@ -289,7 +292,8 @@ open-artifacts site add <url> [--name <name>] [--no-browser] [--insecure-http]  
 open-artifacts site remove <site> [--force] | default <site>|--clear | enable <site> | disable <site> [--stop-shares]
 open-artifacts site login <site> [--sync snapshot|live] [--no-browser] | logout <site>
 open-artifacts share <id|url> --site <site> [--sync snapshot|live] [--access link|restricted|public]
-                     [--role viewer|commenter|editor] [--no-copy] [--with-type] [--data] [--yes]   share it on a site
+                     [--role viewer|commenter|editor] [--no-copy] [--expires <n>h|<n>d|never] [--with-type] [--data] [--yes]
+                                                     share it on a site
 open-artifacts share <id|url> --update | --status | --stop [--site <site>]   on a site; share list --site <site>
 open-artifacts folder list | show <id> | create <name> [--in <folder>] [--description <text>] [--project [<dir>]]
                      [--session <id> --harness <app>] [--follow off|suggest|auto] [<artifact>…]   library folders

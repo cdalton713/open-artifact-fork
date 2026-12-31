@@ -4,9 +4,10 @@
  *   account login [--endpoint <url>] [--no-browser] [--json]   sign this computer in to the share service
  *   account logout [--endpoint <url>] [--json]                 sign it out (the token is revoked there)
  *   account status [--endpoint <url>] [--json]                 signed in or not, as whom, the limits and usage
- *   share <artifact id|url> [--yes] [--no-copy] [--auto on|off] [--template on|off] [--json]
+ *   share <artifact id|url> [--yes] [--no-copy] [--expires <n>h|<n>d|never] [--auto on|off] [--template on|off] [--json]
  *                                                              share it (asks first: what goes, what is left out)
  *   share <artifact id|url> --update | --stop | --refresh | --auto on|off | --copy | --no-copy | --template on|off
+ *   share <artifact id|url> --expires <n>h|<n>d|never          when its link ends by itself, from now
  *   share <artifact id|url> --status                           how its share stands
  *   share list [--all] [--json]                                the person's shares at the service
  *
@@ -20,7 +21,8 @@
  *   share <artifact> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--yes]
  *                                                              the other --sync than it is shared there turns it into that
  *   share <artifact> --update | --status | --stop | --refresh [--site <site>]
- *   share <artifact> --site <site> --auto on|off | --copy | --no-copy | --template on|off   a snapshot's settings
+ *   share <artifact> --site <site> --auto on|off | --copy | --no-copy | --template on|off | --expires <n>h|<n>d|never
+ *                                                              a snapshot's settings
  *   share list --site <site> [--json]
  *
  * The older spellings (`share <id>` with no site, `account`, `remote`, `publish`) do what they did.
@@ -35,9 +37,16 @@ import {
   OpenArtifactsError,
   SHARE_ROLES_WIDEST_FIRST,
   SHARES_ROUTES,
+  SHARE_EXPIRY_MAX,
+  SHARE_EXPIRY_MIN,
   SITES_ROUTES,
   SITE_UNKNOWN,
   WEB_SHARE_ROUTES,
+  parseShareExpiry,
+  shareExpiryAmount,
+  shareExpiryFits,
+  shareExpiryWords,
+  shareLapsed,
   type ShareFacts,
   type ShareListed,
   type ShareRole,
@@ -89,6 +98,37 @@ const valueOf = (args: string[], name: string): string | undefined => {
 
 const usage = (text: string): OpenArtifactsError => new OpenArtifactsError('invalid_argument', text);
 
+const EXPIRES = '--expires <n>h|<n>d|never';
+
+/** `--expires` taken out of `args`: seconds until the link ends by itself, `null` (never), or `undefined` (not said). */
+function takeExpiry(args: string[]): number | null | undefined {
+  if (!args.includes('--expires')) return undefined;
+  const text = valueOf(args, 'expires') ?? '';
+  const seconds = parseShareExpiry(text);
+  if (seconds === undefined) throw usage(`${EXPIRES}: a number of hours (12h) or days (7d) from now, or never${text ? `, not ${text}` : ''}.`);
+  if (seconds !== null && !shareExpiryFits(seconds)) throw usage(`${EXPIRES}: from ${shareExpiryWords(SHARE_EXPIRY_MIN)} to ${shareExpiryWords(SHARE_EXPIRY_MAX)}, or never.`);
+  return seconds;
+}
+
+/** `--expires` as it is written in a command: ` --expires 7d`. */
+function expiryOption(seconds: number | null | undefined): string {
+  if (seconds === undefined) return '';
+  if (seconds === null) return ' --expires never';
+  const { amount, unit } = shareExpiryAmount(seconds);
+  return ` --expires ${amount}${unit === 'days' ? 'd' : 'h'}`;
+}
+
+/** A time the service gave, in this computer's own: `2027-01-07 09:30`. */
+function localTime(iso: string): string {
+  const at = new Date(iso);
+  if (!Number.isFinite(at.getTime())) return iso;
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
+/** What a first share given a time says of it, in the question before it. */
+const expiryLine = (seconds: number): string => `  Its link ends by itself ${shareExpiryWords(seconds)} after it is shared. Copies people made by then stay theirs.`;
+
 /** Bytes for a person: `1.2 MB`. */
 export function bytesText(n: number): string {
   if (n < 1000) return `${n} B`;
@@ -126,7 +166,9 @@ export function shareStatusText(view: WebShareStatusView): string {
     const ended = view.ended
       ? view.ended.status === 'removed'
         ? `\nIts link ${view.ended.url} was taken down by the share service${view.ended.reason ? `: ${view.ended.reason}` : ''}${/[.!?]$/.test(view.ended.reason ?? '') ? '' : '.'}${view.remote?.status === 'pending' ? `\nThe share service has restored it: share it again (open-artifacts share ${view.id}) to make the same link live.` : ''}`
-        : `\nIts link ${view.ended.url} was stopped at the share service.`
+        : view.ended.status === 'expired'
+          ? `\nIts link ${view.ended.url} has expired. Sharing it again gives a new link.`
+          : `\nIts link ${view.ended.url} was stopped at the share service.`
       : '';
     return `${view.id} is not shared to the web.${ended}${failed}`;
   }
@@ -136,6 +178,7 @@ export function shareStatusText(view: WebShareStatusView): string {
     `Anyone with the link can see it (read-only)${s.allow_copy ? ' and copy it into their own Open Artifacts' : ''}.`,
     `Last updated ${s.updated_at}; ${s.auto ? 'updates by itself 30 s after you stop changing it' : 'updated only when you update it (open-artifacts share <id> --update)'}.`,
   ];
+  if (s.expires_at) lines.push(shareLapsed(s.expires_at) ? `Its link's time is over (${localTime(s.expires_at)}).` : `Its link ends by itself at ${localTime(s.expires_at)} (${EXPIRES} changes that).`);
   if (s.flattened) lines.push(`It is shared as a page made with its type ${s.flattened}'s page, as the type was at its last update.`);
   if (s.template === false) lines.push('It does not name the template it was made with.');
   if (view.behind) lines.push('It changed since: the link shows the last update (open-artifacts share <id> --update).');
@@ -246,9 +289,10 @@ export async function shareCommand(target: string | undefined, io: ShareCommandI
     const { endpoint: at, shares } = await io.call<{ endpoint: string; shares: WebShareListed[] }>(WEB_SHARE_ROUTES.list, undefined, { all: all ? '1' : undefined, endpoint });
     if (json) return out({ endpoint: at, shares });
     if (!shares.length) return out(`No shares at ${at}.`);
-    return out(shares.map((s) => `${s.url}\t${s.status}\t${s.title}\t${s.artifact ?? '(not on this computer)'}`).join('\n'));
+    const state = (s: WebShareListed): string => (s.expired ? 'expired' : s.status === 'live' && s.expires_at ? `live until ${localTime(s.expires_at)}` : s.status);
+    return out(shares.map((s) => `${s.url}\t${state(s)}\t${s.title}\t${s.artifact ?? '(not on this computer)'}`).join('\n'));
   }
-  const usageLine = 'share <artifact id | url> [--update | --stop | --refresh | --status] [--auto on|off] [--copy | --no-copy] [--template on|off] [--yes] [--json] | share list [--all]';
+  const usageLine = 'share <artifact id | url> [--update | --stop | --refresh | --status] [--auto on|off] [--copy | --no-copy] [--expires <n>h|<n>d|never] [--template on|off] [--yes] [--json] | share list [--all]';
   if (!target || target.startsWith('--')) throw usage(usageLine);
   const update = has(args, 'update');
   const stop = has(args, 'stop');
@@ -259,11 +303,13 @@ export async function shareCommand(target: string | undefined, io: ShareCommandI
   const copy = has(args, 'copy');
   const noCopy = has(args, 'no-copy');
   const template = valueOf(args, 'template');
+  const expires = takeExpiry(args);
   if (auto !== undefined && auto !== 'on' && auto !== 'off') throw usage('--auto on|off');
   if (template !== undefined && template !== 'on' && template !== 'off') throw usage('--template on|off');
   if (copy && noCopy) throw usage('--copy or --no-copy, not both');
   if ([update, stop, refresh, statusOnly].filter(Boolean).length > 1) throw usage(usageLine);
   if (args.length) throw usage(`What is ${args.join(' ')}? ${usageLine}`);
+  if (expires !== undefined && (stop || refresh || statusOnly)) throw usage(usageLine);
   const allowCopy = copy ? true : noCopy ? false : undefined;
   const show = (view: WebShareStatusView, said?: string): void => out(json ? view : `${said ? `${said}\n` : ''}${shareStatusText(view)}`);
 
@@ -281,15 +327,17 @@ export async function shareCommand(target: string | undefined, io: ShareCommandI
   }
   const current = await io.call<WebShareStatusView>(WEB_SHARE_ROUTES.status, undefined, { id: target });
   const settings = async (view: WebShareStatusView): Promise<WebShareStatusView> => {
-    if (auto === undefined && ((allowCopy === undefined && template === undefined) || !view.share)) return view;
+    if (auto === undefined && ((allowCopy === undefined && template === undefined && expires === undefined) || !view.share)) return view;
     if (auto !== undefined) io.personOnly('share-auto', `open-artifacts share ${target} --auto ${auto}`);
     if (allowCopy !== undefined) io.personOnly('share-settings', `open-artifacts share ${target} --${allowCopy ? 'copy' : 'no-copy'}`);
     if (template !== undefined) io.personOnly('share-settings', `open-artifacts share ${target} --template ${template}`);
+    if (expires !== undefined) io.personOnly('share-settings', `open-artifacts share ${target}${expiryOption(expires)}`);
     return io.call<WebShareStatusView>(WEB_SHARE_ROUTES.settings, {
       id: target,
       ...(auto !== undefined ? { auto: auto === 'on' } : {}),
       ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}),
       ...(template !== undefined && view.share ? { template: template === 'on' } : {}),
+      ...(expires !== undefined && view.share ? { expires_in: expires } : {}),
     });
   };
   if (update) {
@@ -300,22 +348,23 @@ export async function shareCommand(target: string | undefined, io: ShareCommandI
   }
   if (current.share) {
     // Shared already: only its settings change, or it is shown.
-    if (auto === undefined && allowCopy === undefined && template === undefined) return show(current);
+    if (auto === undefined && allowCopy === undefined && template === undefined && expires === undefined) return show(current);
     return show(await settings(current));
   }
   if (!current.enabled) throw new OpenArtifactsError('share_disabled', 'Sharing to the web is turned off on this computer.', { fix: 'Turn it on: open-artifacts config set share.enabled true.' });
   // A first share: the person sees what goes and says yes.
-  io.personOnly('share-start', `open-artifacts share ${target}${noCopy ? ' --no-copy' : ''}${auto ? ` --auto ${auto}` : ''}${template ? ` --template ${template}` : ''}`);
+  io.personOnly('share-start', `open-artifacts share ${target}${noCopy ? ' --no-copy' : ''}${expiryOption(expires)}${auto ? ` --auto ${auto}` : ''}${template ? ` --template ${template}` : ''}`);
   const facts = await io.call<WebShareFacts>(WEB_SHARE_ROUTES.facts, undefined, { id: target });
   if (!facts.signedIn) throw new OpenArtifactsError('unauthorized', `This computer is not signed in to the share service (${facts.endpoint}).`, { fix: 'Sign in first: open-artifacts account login.' });
   if (!facts.can_share && facts.refusal) throw new OpenArtifactsError(facts.refusal.code, facts.refusal.message);
   if (!yes) {
-    if (!io.interactive) throw new OpenArtifactsError('invalid_argument', `Nothing was shared: there is no terminal to ask at.\n${factsText(facts)}`, { fix: `Read the above, then run open-artifacts share ${target} --yes.` });
-    io.say(factsText(facts));
+    const question = `${factsText(facts)}${expires ? `\n${expiryLine(expires)}` : ''}`;
+    if (!io.interactive) throw new OpenArtifactsError('invalid_argument', `Nothing was shared: there is no terminal to ask at.\n${question}`, { fix: `Read the above, then run open-artifacts share ${target}${expiryOption(expires)} --yes.` });
+    io.say(question);
     const answer = (await io.ask('Share it? [y/N] ')).trim().toLowerCase();
     if (answer !== 'y' && answer !== 'yes') return out('Nothing was shared.');
   }
-  const started = await withProgress(io, current.id, io.call<WebShareStatusView>(WEB_SHARE_ROUTES.start, { id: target, ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(template ? { template: template === 'on' } : {}) }));
+  const started = await withProgress(io, current.id, io.call<WebShareStatusView>(WEB_SHARE_ROUTES.start, { id: target, ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(template ? { template: template === 'on' } : {}), ...(expires !== undefined ? { expires_in: expires } : {}) }));
   const view = auto === 'on' ? await settings(started) : started;
   return show(view, json ? undefined : 'Shared.');
 }
@@ -535,6 +584,7 @@ function cardLine(card: ShareSiteView, lingering = false, role?: ShareRole): str
     ...((t.shared === null || t.owner) && !t.links ? [] : [t.access + (t.role && t.sync === 'snapshot' ? ` ${t.role}` : '')]),
     ...(t.guests === false && t.access === 'link' ? ['anyone signed in with the link'] : []),
     ...(t.redirectedFrom ? [`was the snapshot ${t.redirectedFrom}, which redirects here`] : []),
+    ...(t.expires_at && !lingering ? [shareLapsed(t.expires_at) ? 'expired' : `ends ${localTime(t.expires_at)}`] : []),
     ...(t.behind ? ['changed since'] : []),
     ...(lingering ? ['site turned off'] : []),
   ].join('\t');
@@ -563,6 +613,10 @@ function convertText(convert: ShareConvertFacts, title: string, site: string): s
   ].join('\n');
 }
 
+/** The refusal of a time for a share that is not a snapshot. */
+const onlySnapshots = (): OpenArtifactsError =>
+  new OpenArtifactsError('unsupported', 'Only the link of a snapshot can end by itself after a time. Nothing was shared.', { fix: 'Share it as a snapshot (--sync snapshot), or without --expires.' });
+
 /** What a live share on an added site will do, for the question before it. */
 function liveFactsText(facts: ShareFacts, title: string): string {
   const live = facts.live!;
@@ -585,13 +639,13 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     if (!shares.length) return out(site ? `Nothing shared on ${site}.` : 'Nothing shared.');
     const where = (t: ShareListed['target']): string => {
       if (t.site === LOCAL_SITE) return t.shared === false ? '(links off)' : '(on this network)';
-      const address = t.url ?? '(no link yet)';
+      const address = `${t.url ?? '(no link yet)'}${t.expires_at ? ` (ends ${localTime(t.expires_at)})` : ''}`;
       return t.shared === false ? `${address} (sync only)` : t.shared === null ? `${address} (sharing unconfirmed)` : address;
     };
     return out(shares.map((s) => `${s.target.site}\t${s.target.sync}\t${where(s.target)}\t${s.title}\t${s.artifact ?? '(not on this computer)'}`).join('\n'));
   }
   const usageLine =
-    'share <artifact id | url> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--no-copy] [--auto on|off] [--template on|off] [--with-type] [--data] [--yes] | --update | --status | --refresh | --stop | --auto on|off | --copy | --no-copy | --template on|off [--site <site>] | share list --site <site>';
+    'share <artifact id | url> --site <site> [--sync snapshot|live] [--access link|restricted|public] [--role viewer|commenter|editor] [--no-copy] [--expires <n>h|<n>d|never] [--auto on|off] [--template on|off] [--with-type] [--data] [--yes] | --update | --status | --refresh | --stop | --auto on|off | --copy | --no-copy | --template on|off | --expires <n>h|<n>d|never [--site <site>] | share list --site <site>';
   if (!target || target.startsWith('--')) throw usage(usageLine);
   const update = has(args, 'update');
   const stop = has(args, 'stop');
@@ -613,12 +667,13 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
   const sync = valueOf(args, 'sync');
   const access = valueOf(args, 'access');
   const role = valueOf(args, 'role');
+  const expires = takeExpiry(args);
   if (sync !== undefined && sync !== 'snapshot' && sync !== 'live') throw usage('--sync snapshot|live');
   if (access !== undefined && access !== 'link' && access !== 'restricted' && access !== 'public') throw usage('--access link|restricted|public');
   if (role !== undefined && role !== 'viewer' && role !== 'commenter' && role !== 'editor') throw usage('--role viewer|commenter|editor');
   if (copy && noCopy) throw usage('--copy or --no-copy, not both');
   if ([update, stop, statusOnly, refresh].filter(Boolean).length > 1) throw usage(usageLine);
-  if ((update || stop || statusOnly || refresh) && (sync || access || role || noCopy || copy || auto || template || withType || data)) throw usage(usageLine);
+  if ((update || stop || statusOnly || refresh) && (sync || access || role || noCopy || copy || auto || template || withType || data || expires !== undefined)) throw usage(usageLine);
   if (args.length) throw usage(`What is ${args.join(' ')}? ${usageLine}`);
   const at = site ? ` --site ${site}` : '';
   const show = (view: SharesView, said?: string, requested: ShareRole = 'viewer'): void => out(json
@@ -652,17 +707,19 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     return show(view, json ? undefined : `Stopped sharing ${view.id}${site ? ` on ${site}` : ''}.`);
   }
   const allowCopy = copy ? true : noCopy ? false : undefined;
-  /** A snapshot's automatic updates and copy button, through `shares.settings`. */
+  /** A snapshot's automatic updates, copy button and when it ends, through `shares.settings`. */
   const settings = async (on: string): Promise<SharesView> => {
     if (auto !== undefined) io.personOnly('share-auto', `open-artifacts share ${target} --auto ${auto} --site ${on}`);
     if (allowCopy !== undefined) io.personOnly('share-settings', `open-artifacts share ${target} --${allowCopy ? 'copy' : 'no-copy'} --site ${on}`);
     if (template !== undefined) io.personOnly('share-settings', `open-artifacts share ${target} --template ${template} --site ${on}`);
+    if (expires !== undefined) io.personOnly('share-settings', `open-artifacts share ${target}${expiryOption(expires)} --site ${on}`);
     return io.call<SharesView>(SHARES_ROUTES.settings, {
       id: target,
       site: on,
       ...(auto !== undefined ? { auto: auto === 'on' } : {}),
       ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}),
       ...(template !== undefined ? { template: template === 'on' } : {}),
+      ...(expires !== undefined ? { expires_in: expires } : {}),
     });
   };
   const settingsSaid = (): string =>
@@ -670,6 +727,7 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
       auto !== undefined ? `Automatic updates ${auto}.` : '',
       allowCopy !== undefined ? `Copying ${allowCopy ? 'allowed' : 'not allowed'}.` : '',
       template !== undefined ? `Its template ${template === 'on' ? 'named' : 'not named'} from its next update.` : '',
+      expires !== undefined ? (expires === null ? 'Its link does not end by itself.' : `Its link ends by itself ${shareExpiryWords(expires)} from now.`) : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -678,7 +736,7 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     const view = await io.call<SharesView>(SHARES_ROUTES.update, { id: target, ...(site ? { site } : {}) });
     return show(view, json ? undefined : 'Updated.');
   }
-  if ((auto !== undefined || allowCopy !== undefined || template !== undefined) && !sync && !access && !role && !withType && !data) {
+  if ((auto !== undefined || allowCopy !== undefined || template !== undefined || expires !== undefined) && !sync && !access && !role && !withType && !data) {
     // Shared there already: only its settings change. Not shared: a first share with them (below).
     const { card } = await sharedOn();
     if (card?.target) {
@@ -698,15 +756,17 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     }
     return show({ ...view, sites: selected, lingering: [] }, said, role ?? 'viewer');
   };
-  const command = `open-artifacts share ${target} --site ${chosen}${sync ? ` --sync ${sync}` : ''}${access ? ` --access ${access}` : ''}${role ? ` --role ${role}` : ''}${noCopy ? ' --no-copy' : ''}${auto ? ` --auto ${auto}` : ''}${template ? ` --template ${template}` : ''}${withType ? ' --with-type' : ''}${data ? ' --data' : ''}`;
+  const command = `open-artifacts share ${target} --site ${chosen}${sync ? ` --sync ${sync}` : ''}${access ? ` --access ${access}` : ''}${role ? ` --role ${role}` : ''}${noCopy ? ' --no-copy' : ''}${expiryOption(expires)}${auto ? ` --auto ${auto}` : ''}${template ? ` --template ${template}` : ''}${withType ? ' --with-type' : ''}${data ? ' --data' : ''}`;
   if (withType) io.personOnly('type-publish', command);
   if (data) io.personOnly('data', command);
   if (chosen === LOCAL_SITE) {
+    if (expires) throw onlySnapshots();
     io.personOnly('share-start', command);
     const view = await io.call<SharesView>(SHARES_ROUTES.start, { id: target, site: chosen, ...(access ? { access } : {}), ...(role ? { role } : {}) });
     return started(view, 'Shared on this network.');
   }
   const facts = await io.call<ShareFacts>(SHARES_ROUTES.facts, undefined, { id: target, site: chosen, sync });
+  if (expires && facts.sync !== 'snapshot') throw onlySnapshots();
   if (facts.convert) {
     // Turning its share there into the other way: the person's, whatever an agent may publish.
     io.personOnly('share-start', command);
@@ -722,7 +782,8 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     if (!snapshot.can_share && snapshot.refusal) throw new OpenArtifactsError(snapshot.refusal.code, snapshot.refusal.message);
   }
   if (!yes) {
-    const question = facts.convert ? convertText(facts.convert, target, chosen) : facts.sync === 'live' ? liveFactsText(facts, target) : factsText(facts.snapshot!);
+    const asked = facts.convert ? convertText(facts.convert, target, chosen) : facts.sync === 'live' ? liveFactsText(facts, target) : factsText(facts.snapshot!);
+    const question = `${asked}${expires ? `\n${expiryLine(expires)}` : ''}`;
     const nothing = facts.convert ? 'Nothing was changed' : 'Nothing was shared';
     if (!io.interactive) throw new OpenArtifactsError('invalid_argument', `${nothing}: there is no terminal to ask at.\n${question}`, { fix: `Read the above, then run ${command} --yes.` });
     io.say(question);
@@ -737,6 +798,7 @@ async function siteShareCommand(target: string | undefined, rawSite: string | un
     ...(role ? { role } : {}),
     ...(noCopy ? { allow_copy: false } : {}),
     ...(template ? { template: template === 'on' } : {}),
+    ...(expires !== undefined ? { expires_in: expires } : {}),
     ...(withType ? { withType: true } : {}),
     ...(data ? { data: true } : {}),
   });

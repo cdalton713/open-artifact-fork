@@ -26,6 +26,10 @@
 // folder's page at `/f/<id>` (a plain list of what is in it, 410 once it stopped) with each of its artifacts at
 // `/f/<id>/<share>`. Every live share has its own page at `/a/<id>`, whatever its `visibility`.
 //
+// With `expiry`, a share can end by itself (`expires_in` when it is made or changed, `expires_at` in every share it
+// answers): once its time is over it is `revoked` with `expired: true`, whoever asks, its page and copy link answer 410
+// and folders leave it out. `runOut(id)` ends one now. Without, it is an older service: it ignores `expires_in`.
+//
 // Types: fake-share-server.d.mts.
 
 import { createHash, randomBytes } from 'node:crypto';
@@ -126,6 +130,25 @@ export async function startFakeShareServer(options = {}) {
   /** Every folder call, in order (`options.folders`). */
   const folderCalls = [];
   const withFolders = !!options.folders;
+  const withExpiry = !!options.expiry;
+  const maxExpiry = (typeof options.expiry === 'object' && options.expiry?.max) || 3650 * 86400;
+  /** Ends the shares whose time is over, as the service does before it answers anything. */
+  const lapse = () => {
+    for (const s of shares.values()) {
+      if (!s.expires_at || Date.parse(s.expires_at) > Date.now() || (s.status !== 'live' && s.status !== 'pending')) continue;
+      Object.assign(s, { status: 'revoked', expired: true, live: null, pending: null });
+    }
+  };
+  /** Reads `expires_in` into `share.expires_at`; false when it answered a refusal. An older service ignores it. */
+  const setExpiry = (res, share, value) => {
+    if (!withExpiry || value === undefined) return true;
+    if (value !== null && !(Number.isInteger(value) && value >= 3600 && value <= maxExpiry)) {
+      fail(res, 400, 'invalid_request', `expires_in: whole seconds from 3600 to ${maxExpiry}, or null.`);
+      return false;
+    }
+    share.expires_at = value === null ? null : new Date(Date.now() + value * 1000).toISOString();
+    return true;
+  };
   const maxFolders = (typeof options.folders === 'object' && options.folders?.max) || 50;
 
   /** The manifest the service keeps for a live revision (`/_share/manifest.json`). */
@@ -170,8 +193,9 @@ export async function startFakeShareServer(options = {}) {
   /** `/a/<id>/copy` and `/a/<id>/copy.json`. */
   async function copyLink(res, id, json) {
     const s = shares.get(id);
-    const refusal =
-      !s || (s.status !== 'live' && s.status !== 'removed') || (s.status === 'live' && !s.live)
+    const refusal = s?.expired
+      ? [410, 'expired', 'The time of this link is over.']
+      : !s || (s.status !== 'live' && s.status !== 'removed') || (s.status === 'live' && !s.live)
         ? [404, 'not_found', 'No such share.']
         : s.status === 'removed'
           ? [410, 'removed', 'This share was taken down.']
@@ -217,6 +241,8 @@ export async function startFakeShareServer(options = {}) {
     // Where its page redirects (a snapshot turned into a live artifact); an older service (`liveUrl: false`) has no field.
     ...(options.liveUrl === false ? {} : { live_url: s.live_url ?? null }),
     ...(withFolders ? { visibility: visibility.get(s.id) ?? 'link' } : {}),
+    // When it ends by itself; an older service (no `expiry`) has no field.
+    ...(withExpiry ? { expires_at: s.expires_at ?? null, ...(s.expired ? { expired: true } : {}) } : {}),
   });
 
   const escape = (text) => String(text).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
@@ -441,6 +467,7 @@ export async function startFakeShareServer(options = {}) {
   }
 
   async function handle(req, res) {
+    lapse();
     const url = new URL(req.url, origin);
     const path = url.pathname;
     const method = req.method;
@@ -484,8 +511,8 @@ export async function startFakeShareServer(options = {}) {
     if (method === 'GET' && page) {
       const s = shares.get(decodeURIComponent(page[1]));
       // Every live share has its own page, also one shared through shared folders (`visibility: 'folder'`).
-      const status = s?.status === 'live' ? 200 : s?.status === 'removed' ? 410 : 404;
-      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(status === 200 ? `<!doctype html><title>${s.title.replace(/[<&]/g, '')}</title><p>Shared.</p>` : '<!doctype html><p>Not here.</p>');
+      const status = s?.status === 'live' ? 200 : s?.status === 'removed' || s?.expired ? 410 : 404;
+      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(status === 200 ? `<!doctype html><title>${s.title.replace(/[<&]/g, '')}</title><p>Shared.</p>` : s?.expired ? '<!doctype html><p>This link has expired.</p>' : '<!doctype html><p>Not here.</p>');
       return;
     }
     if (method === 'POST' && path === '/api/v1/device/start') {
@@ -549,6 +576,7 @@ export async function startFakeShareServer(options = {}) {
       if (!checked) return;
       const now = new Date().toISOString();
       const share = { id: id20(), title: body.title.slice(0, 200), type: body.manifest.type, status: 'pending', allow_copy: body.allow_copy !== false, created_at: now, updated_at: now, live: null, pending: null, blobs: new Map() };
+      if (!setExpiry(res, share, body.expires_in)) return;
       shares.set(share.id, share);
       if (withFolders) visibility.set(share.id, body.visibility === 'folder' ? 'folder' : 'link');
       const content = pending(share, body.manifest, checked.viewer);
@@ -568,7 +596,8 @@ export async function startFakeShareServer(options = {}) {
     if (rest === '' && method === 'GET') return send(res, 200, { share: shareView(share) });
     if (rest === '' && method === 'PATCH') {
       const body = await json();
-      if (share.status === 'revoked') return fail(res, 409, 'conflict', 'Revoked.');
+      if (share.status === 'revoked') return fail(res, 409, 'conflict', 'Revoked.', { status: 'revoked', ...(share.expired ? { expired: true } : {}) });
+      if (!setExpiry(res, share, body?.expires_in)) return;
       if (typeof body?.title === 'string') share.title = body.title.slice(0, 200);
       if (typeof body?.allow_copy === 'boolean') share.allow_copy = body.allow_copy;
       if (body?.live_url !== undefined) {
@@ -590,7 +619,7 @@ export async function startFakeShareServer(options = {}) {
     if (rest === '/contents' && method === 'POST') {
       const body = await json();
       // A pending share takes a new revision too (one created and not committed yet, or one the service restored).
-      if (share.status !== 'live' && share.status !== 'pending') return fail(res, 409, 'conflict', `This share is ${share.status}; it cannot be updated.`, { status: share.status });
+      if (share.status !== 'live' && share.status !== 'pending') return fail(res, 409, 'conflict', `This share is ${share.status}; it cannot be updated.`, { status: share.status, ...(share.expired ? { expired: true } : {}) });
       const checked = checkManifest(body?.manifest, res);
       if (!checked) return;
       if (typeof body.title === 'string') share.title = body.title.slice(0, 200);
@@ -719,6 +748,13 @@ export async function startFakeShareServer(options = {}) {
       s.live = null;
       s.pending = null;
       s.blobs = new Map();
+      return true;
+    },
+    runOut: (id) => {
+      const s = shares.get(id);
+      if (!s) return false;
+      s.expires_at = new Date(Date.now() - 1000).toISOString();
+      lapse();
       return true;
     },
     restore: (id, { kept = false } = {}) => {

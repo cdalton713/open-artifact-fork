@@ -167,6 +167,8 @@ export interface WebShareErrorDetail {
   value?: number;
   missing?: string[];
   retry_after?: number;
+  /** The share in a folder's tree it refuses (`conflict`: not live; `not_found`). */
+  share?: string;
 }
 
 // ---- what a client finds out without signing in -----------------------------------------------------------------
@@ -285,6 +287,14 @@ export interface WebShare {
    * Absent or `null`: it did not (a service without it never says it).
    */
   live_url?: string | null;
+  /**
+   * When the share ends by itself (ISO, by the service's clock); `null`: it does not. Absent from a service that does
+   * not end shares by themselves (`SyncCaps.expires`). It ends as if its owner stopped it: `status` is `revoked`, its
+   * files are deleted, and its link never opens again.
+   */
+  expires_at?: string | null;
+  /** `status: "revoked"` only: its time ran out ({@link expires_at}), nobody stopped it. */
+  expired?: boolean;
 }
 
 /** One uploaded revision of a share. */
@@ -334,6 +344,11 @@ export interface WebShareCreateRequest {
   allow_copy?: boolean;
   /** Absent: `link`, shared on its own. `folder`: shared through the caller's shared folders ({@link WebShareVisibility}). */
   visibility?: WebShareVisibility;
+  /**
+   * The share ends by itself this many seconds from now (`share-expiry.ts`). Absent or `null`: it does not. Sent only
+   * to a site that says it takes it (`SyncCaps.expires`): an older one would ignore it and keep the link open.
+   */
+  expires_in?: number | null;
   manifest: WebShareManifest;
 }
 
@@ -356,6 +371,8 @@ export interface WebSharePatchRequest {
    * was and says so.
    */
   live_url?: string | null;
+  /** It ends by itself this many seconds from now, whatever was set before; `null`: it no longer does. */
+  expires_in?: number | null;
 }
 
 /** A revision waiting for its files and its commit. */
@@ -384,10 +401,10 @@ export const WEB_SHARE_SHA256_HEADER = 'x-oa-sha256';
 
 /**
  * A copy link's failures, as `copy.json` answers them: `not_found` (404: an unknown share, one not live yet, or one
- * whose sharing stopped), `removed` (410: the service took it down) and `copy_not_allowed` (403: its owner turned
- * copying off).
+ * whose sharing stopped), `removed` (410: the service took it down), `expired` (410: its time ran out,
+ * {@link WebShare.expires_at}) and `copy_not_allowed` (403: its owner turned copying off).
  */
-export type WebShareCopyErrorCode = 'not_found' | 'removed' | 'copy_not_allowed';
+export type WebShareCopyErrorCode = 'not_found' | 'removed' | 'expired' | 'copy_not_allowed';
 
 /**
  * `GET <share origin>/a/<id>/copy.json`: where the copy of a share comes from. No sign-in; the share must be live with
@@ -649,6 +666,8 @@ export interface ArtifactWebShare {
    * Absent: it does, when there is one.
    */
   template?: false;
+  /** When the share ends by itself, as the service set it ({@link WebShare.expires_at}). Absent: it does not. */
+  expires_at?: string;
 }
 
 // ---- the daemon's routes for it -------------------------------------------------------------------------------------
@@ -679,8 +698,9 @@ export const WEB_SHARE_ROUTES = {
   /** `GET ?id=` → {@link WebShareFacts}: what a first share would upload and leave out, and whether it can go. */
   facts: 'webshare.facts',
   /**
-   * `POST { id, allow_copy?, title?, template? }` → {@link WebShareStatusView}: shares it (uploads, commits).
-   * `template: false`: the share does not name the template it was made with.
+   * `POST { id, allow_copy?, title?, template?, expires_in? }` → {@link WebShareStatusView}: shares it (uploads,
+   * commits). `template: false`: the share does not name the template it was made with. `expires_in`: seconds until it
+   * ends by itself (`null` or absent: it does not), refused with `unsupported` where the service does not do that.
    */
   start: 'webshare.start',
   /** `POST { id }` → {@link WebShareStatusView}: a new revision now (only what changed is uploaded). */
@@ -688,8 +708,9 @@ export const WEB_SHARE_ROUTES = {
   /** `POST { id }` → {@link WebShareStatusView}: stops sharing (the link answers 404 from then on). */
   stop: 'webshare.stop',
   /**
-   * `POST { id, auto?, allow_copy?, title?, template? }` → {@link WebShareStatusView}: updates by itself, the copy
-   * button, the title, whether it names its template (from its next revision on: until then it is behind).
+   * `POST { id, auto?, allow_copy?, title?, template?, expires_in? }` → {@link WebShareStatusView}: updates by itself,
+   * the copy button, the title, whether it names its template (from its next revision on: until then it is behind), and
+   * when it ends by itself (`expires_in`: seconds from now, `null`: never).
    */
   settings: 'webshare.settings',
   /** `POST { id }` → {@link WebShareStatusView}: reads the share from the service again (stopped elsewhere, removed…). */
@@ -769,8 +790,8 @@ export interface WebShareStatusView {
    */
   behind: boolean;
   /**
-   * The share ended without this computer stopping it: stopped elsewhere (`revoked`), taken down by the service
-   * (`removed`, with its reason) or gone. The record no longer holds it; the daemon keeps this across restarts
+   * The share ended without this computer stopping it: its time ran out (`expired`), stopped elsewhere (`revoked`),
+   * taken down by the service (`removed`, with its reason) or gone. The record no longer holds it; the daemon keeps this across restarts
    * (`share-ended.json`) until the artifact is shared again or its sharing stopped. `null` otherwise.
    */
   ended: WebShareEnded | null;
@@ -780,7 +801,7 @@ export interface WebShareStatusView {
 
 /** {@link WebShareStatusView.ended}. */
 export interface WebShareEnded {
-  status: 'revoked' | 'removed' | 'gone';
+  status: 'expired' | 'revoked' | 'removed' | 'gone';
   /** The link that no longer opens. */
   url: string;
   /** Why the service took it down (`removed` only). */

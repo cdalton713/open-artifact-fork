@@ -1,8 +1,8 @@
 /**
  * The confirmation before a first share to a site, fed by `shares.facts`. One box for both ways of sharing:
  *
- * - A snapshot: what goes up and what stays here, that anyone with the link can view it, Allow copies, the terms;
- *   for an artifact made with a template, whether the share names it; for one whose type the service does not show,
+ * - A snapshot: what goes up and what stays here, that anyone with the link can view it, Allow copies, when the link
+ *   expires (never, unless the person picks a time; only where the site takes one), the terms; for an artifact made with a template, whether the share names it; for one whose type the service does not show,
  *   that it goes as a page with its type's page.
  * - Live: that this computer keeps a copy that syncs with the site, who it is signed in as, a dashboard's data (only
  *   with the person's word), the artifact's type when the site lacks it, the terms.
@@ -11,12 +11,13 @@
  * ({@link ConvertConfirmBox}).
  */
 
-import type { ShareFacts, ShareStartRequest } from '@openartifactsai/protocol';
+import type { ShareFacts, ShareStartRequest, SyncExpiryCaps } from '@openartifactsai/protocol';
 import { useEffect, useId, useRef, useState } from 'react';
 import { t } from '../../../lib/i18n.ts';
 import { hostLabel } from '../../../lib/publish.ts';
 import { convertText } from '../../../lib/share-targets.ts';
 import { factsLine, leftOutLines, refusalText } from '../../../lib/web-share.ts';
+import { ExpiryPick, type ExpiryPicked } from './Expiry.tsx';
 import { OutLink, PanelButton, said } from './parts.tsx';
 
 export type StartChoice = Omit<ShareStartRequest, 'id' | 'site'>;
@@ -46,12 +47,14 @@ function Check({ label, hint, checked, onChange, which }: { label: string; hint?
 
 /**
  * The box. `title`: the artifact's (a snapshot's facts carry their own; live facts carry none, so the boot's title).
- * `site`: the site's name. `terms`/`privacy`: the site's, where the facts carry none.
+ * `site`: the site's name. `expires`: how the site ends a snapshot's link by itself (absent: it does not). `terms`/
+ * `privacy`: the site's, where the facts carry none.
  */
-export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, onCancel }: {
+export function ShareConfirmBox({ facts, title, site, expires, terms, privacy, onShare, onCancel }: {
   facts: ShareFacts;
   title: string;
   site: string;
+  expires?: SyncExpiryCaps | undefined;
   terms?: string | undefined;
   privacy?: string | undefined;
   onShare: (request: StartChoice) => void;
@@ -61,6 +64,7 @@ export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, o
   const [data, setData] = useState(false);
   const [withType, setWithType] = useState(true);
   const [nameTemplate, setNameTemplate] = useState(true);
+  const [expiresIn, setExpiresIn] = useState<ExpiryPicked>(null);
   const headingId = useId();
   const share = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -75,9 +79,11 @@ export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, o
   const snapshot = facts.sync === 'snapshot' ? (facts.snapshot ?? null) : null;
   const live = facts.sync === 'live' ? (facts.live ?? null) : null;
   const canShare = snapshot ? snapshot.can_share : !!live;
+  // A custom time that is not one yet: nothing is shared with another.
+  const ready = canShare && !(snapshot && expiresIn === undefined);
   const submit = (): void => {
-    if (!canShare) return;
-    if (snapshot) onShare({ sync: 'snapshot', allow_copy: allowCopy, ...(snapshot.template && !nameTemplate ? { template: false } : {}) });
+    if (!ready) return;
+    if (snapshot) onShare({ sync: 'snapshot', allow_copy: allowCopy, ...(expiresIn ? { expires_in: expiresIn } : {}), ...(snapshot.template && !nameTemplate ? { template: false } : {}) });
     else onShare({ sync: 'live', title, ...(live?.asksForData ? { data } : {}), ...(live?.sendsType ? { withType } : {}) });
   };
   const left = snapshot ? leftOutLines(snapshot.left_out) : [];
@@ -125,6 +131,7 @@ export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, o
               {snapshot.template ? (
                 <Check which="template" label={t('wsNameTemplate')} hint={t('wsNameTemplateHint', { name: snapshot.template.slug })} checked={nameTemplate} onChange={setNameTemplate} />
               ) : null}
+              {expires ? <ExpiryPick max={expires.max} onChange={setExpiresIn} /> : null}
               <Terms terms={snapshot.terms_url ?? terms} privacy={snapshot.privacy_url ?? privacy} />
             </>
           ) : (
@@ -159,7 +166,7 @@ export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, o
           {t('cancel')}
         </PanelButton>
         {canShare ? (
-          <PanelButton ref={share} type="submit" variant="primary" data-share-confirm-ok="">
+          <PanelButton ref={share} type="submit" variant="primary" disabled={!ready} data-share-confirm-ok="">
             {t('wsShare')}
           </PanelButton>
         ) : null}

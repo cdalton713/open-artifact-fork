@@ -97,10 +97,11 @@ before(async () => {
   host.share = true;
   host.folders = true;
   service = await startFakeShareServer({
+    expiry: true,
     discovery: (origin: string) => ({
       open_artifacts: 1,
       site: { name: 'Official', account_url: `${origin}/account` },
-      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, folders: true },
+      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, folders: true, expires: {} },
       // The live artifacts are on another origin: the Link endpoint.
       live: { protocol: 1, api: `${host.url}/api/open-artifacts.link.`, ...LIVE_CAPS },
     }),
@@ -264,6 +265,40 @@ test('and back into a snapshot: the latest, a new revision, the redirect ends, t
   const target = card(view, 'official').target!;
   assert.equal(target.sync, 'snapshot');
   assert.equal(target.url, snapshot.url);
+});
+
+test('a snapshot turned live whose link expires: the live artifact goes on, and back it is a snapshot at a new link', async () => {
+  const id = artifact('Turned live, with an end');
+  let view = await call<SharesView>(SHARES_ROUTES.start, { id, site: 'official', sync: 'snapshot', expires_in: 3600 });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  const snapshot = daemon.store.get(id)!.share!;
+  assert.ok(snapshot.expires_at);
+  view = await call<SharesView>(SHARES_ROUTES.start, { id, site: 'official', sync: 'live' });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.equal(daemon.store.get(id)!.share?.expires_at, snapshot.expires_at, 'it keeps its end');
+  // A live share has no time of its own.
+  assert.equal((await call(SHARES_ROUTES.settings, { id, site: 'official', expires_in: 7200 })).code, 'unsupported');
+
+  service.runOut(snapshot.id);
+  view = await call<SharesView>(SHARES_ROUTES.refresh, { id, site: 'official' });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.equal((await fetch(snapshot.url, { redirect: 'manual' })).status, 410, 'over, not a redirect');
+  let record = daemon.store.get(id)!;
+  assert.equal(record.share ?? null, null);
+  assert.ok(record.remote, 'still live');
+  assert.ok(host.artifacts.has(id));
+  const target = card(view, 'official').target!;
+  assert.equal(target.sync, 'live');
+  assert.equal(target.redirectedFrom, undefined);
+
+  view = await call<SharesView>(SHARES_ROUTES.start, { id, site: 'official', sync: 'snapshot' });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  record = daemon.store.get(id)!;
+  assert.equal(record.remote, null);
+  assert.notEqual(record.share?.id, snapshot.id);
+  assert.equal(record.share?.expires_at, undefined);
+  assert.equal(host.artifacts.has(id), false);
+  await call(SHARES_ROUTES.stop, { id, site: 'official' });
 });
 
 test('back into a snapshot, each failure: it stops there, says what was done, and never redirects to nothing', async () => {

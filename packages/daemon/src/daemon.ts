@@ -77,6 +77,7 @@ import {
   PWA_SW_PATH,
   serviceWorkerScript,
   webAppManifest,
+  shareExpiryWords,
   shellComputer,
   shellPath,
   VIEW_TICKET_PARAM,
@@ -215,7 +216,7 @@ import { Inbox } from './inbox.ts';
 import { linkedArtifacts, linkedRecord } from './linked-artifacts.ts';
 import { reportOf, RequestLedger } from './requests.ts';
 import { LinkHub, type RemoteArtifactStatus } from './link.ts';
-import { WebShareHub } from './web-share.ts';
+import { WebShareHub, readExpiresIn } from './web-share.ts';
 import { copyTypeFinder, keptOrigin } from './web-share-flatten.ts';
 import { sharePictures } from './web-share-pictures.ts';
 import { SiteRegistry } from './sites.ts';
@@ -1364,6 +1365,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
       pictures: (record) => sharePictures(record, { store: this.store, servers: this.servers, typeOf: (r) => this.typeOf(r), openPage: (r) => this.openPage(r), log }),
       defaultEndpoint: () => this.sites.defaultSnapshotEndpoint(),
       refusal: (endpoint) => this.sites.endpointRefusal(endpoint),
+      expiry: (endpoint) => this.sites.snapshotExpiry(endpoint),
       shareEnded: (id, share) => this.folderShares?.shareEnded(id, share),
       shareBack: (id, share, folders) => this.folderShares?.shareBack(id, share, folders),
       // A type with a page of its own goes to a service that does not show it as a page made with its type's page.
@@ -3328,7 +3330,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       ...(record.endedCopy && !record.remote ? { endedCopy: record.endedCopy } : {}),
       // Where a reader opens it: its own link (also when it was shared through a shared folder).
       webShare: record.share
-        ? { url: record.share.url, endpoint: record.share.endpoint, updated_at: record.share.updated_at, auto: record.share.auto, allow_copy: record.share.allow_copy }
+        ? { url: record.share.url, endpoint: record.share.endpoint, updated_at: record.share.updated_at, auto: record.share.auto, allow_copy: record.share.allow_copy, ...(record.share.expires_at ? { expires_at: record.share.expires_at } : {}) }
         : null,
       ...releaseView(record, type?.version ?? null),
       ...(this.requests.has(record.id) ? { requests: this.requests.of(record.id) } : {}),
@@ -5233,8 +5235,9 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         const record = this.store.require(id());
         const allowCopy = bool(body.allow_copy, 'allow_copy');
         const template = bool(body.template, 'template');
+        const expiresIn = readExpiresIn(body.expires_in);
         this.log(`audit: sharing ${record.id} to the web, asked by ${this.askedBy(req, name)}`);
-        const view = await hub.share(record.id, { ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(template !== undefined ? { template } : {}) });
+        const view = await hub.share(record.id, { ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(template !== undefined ? { template } : {}), ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}) });
         return sendJson(res, 200, view);
       }
       case W.update: {
@@ -5254,12 +5257,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         const allowCopy = bool(body.allow_copy, 'allow_copy');
         const title = typeof body.title === 'string' ? body.title : undefined;
         const template = bool(body.template, 'template');
-        const view = await hub.settings(record.id, { ...(auto !== undefined ? { auto } : {}), ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(title !== undefined ? { title } : {}), ...(template !== undefined ? { template } : {}) });
+        const expiresIn = readExpiresIn(body.expires_in);
+        const view = await hub.settings(record.id, { ...(auto !== undefined ? { auto } : {}), ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(title !== undefined ? { title } : {}), ...(template !== undefined ? { template } : {}), ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}) });
         const said = [
           ...(auto !== undefined ? [`automatic updates ${auto ? 'on' : 'off'}`] : []),
           ...(allowCopy !== undefined ? [`copying ${allowCopy ? 'allowed' : 'not allowed'}`] : []),
           ...(template !== undefined ? [`its template ${template ? 'named' : 'not named'}`] : []),
           ...(title !== undefined ? ['a new title'] : []),
+          ...(expiresIn !== undefined ? [expiresIn === null ? 'its link does not end by itself' : `its link ends ${shareExpiryWords(expiresIn)} from now`] : []),
         ];
         if (said.length) this.log(`audit: ${said.join(', ')} for ${record.id} on the web, asked by ${this.askedBy(req, name)}`);
         return sendJson(res, 200, view);

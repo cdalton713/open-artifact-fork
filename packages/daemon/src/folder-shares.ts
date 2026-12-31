@@ -1119,6 +1119,20 @@ export class FolderShares {
     if (touched.size) this.o.changed([...touched]);
   }
 
+  /**
+   * The service refused a tree for one share in it: the artifact here shared as it, once the service, read again, says
+   * that share ended (it is forgotten here then, and the folders shared there leave it out). `null`: another refusal.
+   */
+  private async endedMember(endpoint: string, error: unknown): Promise<string | null> {
+    const { code, current } = error as OpenArtifactsError;
+    const named = (code === 'conflict' || code === 'not_found') && isRecord(current) ? current.share : null;
+    if (typeof named !== 'string') return null;
+    const record = this.o.store.list().find((one) => one.share?.id === named && one.share.endpoint === endpoint);
+    if (!record) return null;
+    await this.o.webShare.refresh(record.id).catch(() => undefined);
+    return this.o.store.get(record.id)?.share ? null : record.id;
+  }
+
   /** A folder to a share service: uploads, new revisions (`update`), then the tree. */
   private async send(id: string, entry: SiteEntry, client: WebShareClient, plan: Plan, options: SendOptions): Promise<void> {
     const endpoint = entry.url!;
@@ -1155,6 +1169,11 @@ export class FolderShares {
             touched.add(artifactId);
           }
         } catch (error) {
+          // Its time ran out, as the person asked: the folder goes without it, and nothing failed.
+          if (this.o.webShare.status(artifactId).ended?.status === 'expired') {
+            touched.add(artifactId);
+            continue;
+          }
           const failed = asError(error);
           failure ??= failed;
           progress.failures.push(this.failureOf(artifactId, failed));
@@ -1165,7 +1184,7 @@ export class FolderShares {
     progress.phase = 'listing';
     progress.current = null;
     this.setProgress(id, entry.id, progress);
-    try {
+    const put = async () => {
       const record = this.require(id);
       const kept = record.shares?.[entry.id];
       const content = this.contentOf(record, kept ? entry.id : undefined);
@@ -1202,6 +1221,24 @@ export class FolderShares {
           remote = await create();
         }
       }
+      return { kept, list, tree, remote, revoked };
+    };
+    try {
+      // A share in the tree that ended meanwhile (its time ran out, stopped elsewhere): the folder goes without it.
+      const ended: string[] = [];
+      let sent: Awaited<ReturnType<typeof put>> | null = null;
+      while (!sent) {
+        try {
+          sent = await put();
+        } catch (error) {
+          const artifact = await this.endedMember(endpoint, error);
+          if (!artifact) throw error;
+          ended.push(artifact);
+          touched.add(artifact);
+          this.o.log(`folders: ${id} goes to ${entry.id} without ${artifact}: its share there ended`);
+        }
+      }
+      const { kept, list, tree, remote, revoked } = sent;
       const share = this.kept(kept, {
         id: remote.id,
         url: remote.url,
@@ -1212,6 +1249,8 @@ export class FolderShares {
         members: list.members,
         sent: list.sent,
       });
+      // At the folder's first send no share of it was there to leave them out (`shareEnded`): the next one leaves them too.
+      if (!kept && ended.length) share.excluded = ended;
       const before = kept?.members ?? {};
       this.o.folders.patch(id, (r) => {
         r.shares = { ...(r.shares ?? {}), [entry.id]: share };

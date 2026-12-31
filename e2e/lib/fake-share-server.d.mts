@@ -33,6 +33,12 @@ export interface FakeShareOptions {
    * in `/me`, and serve folder pages (`/f/<id>`, `/f/<id>/<share>`). Off by default: an older service.
    */
   folders?: boolean | { max?: number };
+  /**
+   * A share can end by itself after a time (`expires_in`, `expires_at`; `max`: the longest, in seconds, default 3650
+   * days). Off by default: an older service, which ignores `expires_in` and says no `expires_at`. The discovery
+   * document is the test's (`discovery`): it says `snapshot.expires` only when the test writes it.
+   */
+  expiry?: boolean | { max?: number };
 }
 
 /** A shared folder the fake keeps (`folders`). */
@@ -96,7 +102,7 @@ export interface FakeShareServer {
   previews: Array<{ share: string; content: string; live: boolean; bytes: number; type: 'image/png' | 'image/jpeg' }>;
   /** Requests to the content origins a copy link names (each live revision has one, on 127.0.0.1). */
   contentRequests: FakeContentRequest[];
-  shares: Map<string, { id: string; status: string; title: string; type: string; allow_copy: boolean; removed_reason?: string; live_url?: string | null; live: { id: string; viewer: string; type_release: string | null; files: Array<{ path: string; size: number; sha256: string; source?: string; content_type?: string }>; stored: Map<string, Uint8Array>; preview: Uint8Array | null; previewType?: 'image/png' | 'image/jpeg' } | null }>;
+  shares: Map<string, { id: string; status: string; title: string; type: string; allow_copy: boolean; removed_reason?: string; live_url?: string | null; expires_at?: string | null; expired?: boolean; live: { id: string; viewer: string; type_release: string | null; files: Array<{ path: string; size: number; sha256: string; source?: string; content_type?: string }>; stored: Map<string, Uint8Array>; preview: Uint8Array | null; previewType?: 'image/png' | 'image/jpeg' } | null }>;
   tokens: Map<string, unknown>;
   /** Shared folders by id (with `folders`). */
   folders: Map<string, FakeShareFolder>;
@@ -124,6 +130,8 @@ export interface FakeShareServer {
    * aside and the rest deleted; false when there is none.
    */
   takeDown(id: string, reason?: string): boolean;
+  /** The share's time is over now (with `expiry`): it ended a second ago; false when there is none. */
+  runOut(id: string): boolean;
   /**
    * An admin restores a share taken down. `kept`: its files were still kept, so it is `live` again on the same revision
    * and link. Otherwise they are gone: `pending` again, with no files, until its owner shares it again.
