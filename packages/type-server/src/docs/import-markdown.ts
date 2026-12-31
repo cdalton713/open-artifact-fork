@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { imageInfo, parseMarkdown } from '@openartifactsai/docs-core';
+import { imageInfo, parseMarkdown, type DocProperties, frontMatterProperties } from '@openartifactsai/docs-core';
 import type { ImportedTab, ImportImages, ImportNotes } from './import.ts';
 
 const TAB_LINE = /^<!--\s*tab:\s*(.*?)\s*-->\s*$/;
@@ -121,11 +121,12 @@ function indentedCode(lines: string[]): string[] {
 /** Comments are for whoever edits the file, and the doc's own (pending, embed) mean nothing in another doc. */
 const withoutComments = (text: string) => text.replace(/^[ \t]*<!--[\s\S]*?-->[ \t]*$/gm, '');
 
-function frontMatter(text: string): { body: string; title?: string | undefined } {
+function frontMatter(text: string): { body: string; title?: string | undefined; properties?: DocProperties } {
   const match = /^---[ \t]*\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
   if (!match || !/^[A-Za-z_][\w -]*:/m.test(match[1]!)) return { body: text };
   const title = /^title:\s*["']?(.*?)["']?\s*$/m.exec(match[1]!)?.[1];
-  return { body: text.slice(match[0].length), title: title || undefined };
+  const properties = frontMatterProperties(match[1]!);
+  return { body: text.slice(match[0].length), title: title || undefined, ...(Object.keys(properties).length ? { properties } : {}) };
 }
 
 function tidied(text: string): string {
@@ -147,9 +148,9 @@ function splitTabs(text: string): { name?: string; text: string }[] {
   return named.map(part => ({ ...(part.name ? { name: part.name } : {}), text: part.lines.join('\n') }));
 }
 
-export function readMarkdown(bytes: Uint8Array, images: ImportImages, notes: ImportNotes): { title?: string | undefined; tabs: ImportedTab[] } {
+export function readMarkdown(bytes: Uint8Array, images: ImportImages, notes: ImportNotes): { title?: string | undefined; properties?: DocProperties; tabs: ImportedTab[] } {
   const text = decodeText(bytes).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
-  const { body, title } = frontMatter(text);
+  const { body, title, properties } = frontMatter(text);
   const image = (alt: string, src: string) => {
     const data = /^data:(image\/[\w.+-]+)?(;[^,]*)?,(.*)$/is.exec(src);
     if (data) {
@@ -170,7 +171,7 @@ export function readMarkdown(bytes: Uint8Array, images: ImportImages, notes: Imp
     };
   });
   const heading = /^#\s+(.+?)\s*#*\s*$/m.exec(tidied(body))?.[1];
-  return { title: title ?? heading?.replace(/[*_`~]/g, ''), tabs: tabs.length ? tabs : [{ make: () => [] }] };
+  return { title: title ?? heading?.replace(/[*_`~]/g, ''), ...(properties ? { properties } : {}), tabs: tabs.length ? tabs : [{ make: () => [] }] };
 }
 
 const IMAGE = /(!\[[^\]]*\]\()\s*(?:<([^>\n]+)>|([^)\s]+))((?:\s+["'(][^)]*)?\))/g;

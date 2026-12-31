@@ -768,6 +768,7 @@
   "sendErrorIp": "{target} não aceita pedidos de {ip}: o endereço não está na lista de permitidos.",
   "sendErrorIpUnknown": "{target} não aceita pedidos do endereço deste computador: ele não está na lista de permitidos.",
   "sendErrorFieldInvalid": "{field}: valor inválido.",
+  "sendErrorFieldAddress": "{field}: informe um endereço da web, como https://example.com.",
   "sendErrorInvalid": "{target} não aceita isto como está.",
   "sendErrorNotFound": "O documento, a aba ou o destino não existe mais.",
   "sendErrorNotGranted": "Só você pode fazer isto, não a sessão de um agente.",

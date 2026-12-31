@@ -122,6 +122,8 @@ export function fieldPart(field: unknown, at: string, wrong: WrongPart): SendFie
     ...(field.required === true ? { required: true } : {}),
     ...(field.newOnly === true ? { newOnly: true } : {}),
     ...(maxLength ? { maxLength: Math.floor(maxLength) } : {}),
+    // Another one is of a newer version: the field is asked as a plain text.
+    ...(type === 'text' && field.format === 'url' ? { format: 'url' as const } : {}),
     ...(help ? { help } : {}),
     ...(type === 'choice' ? { choices } : {}),
   };

@@ -143,6 +143,8 @@ export interface SendDocFacts {
   only?: string;
   /** The uploaded pictures in the text, in order: what a cover can be picked from. */
   pictures: { ref: string; alt: string; w: number; h: number }[];
+  /** What the doc says of itself (tags, a summary, where the original is), by name: {@link sendFieldFrom} fills fields with it. */
+  properties?: Record<string, string>;
 }
 
 // ---- services -------------------------------------------------------------------------------------------------------
@@ -186,6 +188,8 @@ export interface SendField {
   default?: true;
   /** It counts only where a send makes something new: a form that updates does not show it, and what it says is ignored. */
   newOnly?: true;
+  /** A `text` that has to be a web address. Anything else is refused before a file goes up. */
+  format?: 'url';
 }
 
 /**
@@ -233,7 +237,7 @@ export const SEND_PROVIDERS: readonly SendProviderInfo[] = Object.freeze([
       { name: 'author', label: 'Author', type: 'text', maxLength: 16 },
       { name: 'digest', label: 'Summary', type: 'textarea', maxLength: 120 },
       { name: 'cover', label: 'Cover', type: 'picture', help: 'The first picture of the text when none is chosen.' },
-      { name: 'sourceUrl', label: 'Original link', type: 'text', maxLength: 1000 },
+      { name: 'sourceUrl', label: 'Original link', type: 'text', maxLength: 1000, format: 'url' },
       { name: 'comments', label: 'Open comments', type: 'switch', default: true },
       { name: 'fansOnly', label: 'Only followers can comment', type: 'switch', help: 'Counts only while comments are open.' },
     ],
@@ -531,6 +535,8 @@ export interface SendError {
     field?: string;
     limit?: number;
     actual?: number;
+    /** `invalid_request`: what the field has to be ({@link SendField.format}). */
+    expected?: 'url';
     /** What the service itself answered. */
     upstream?: { code?: string | number; message?: string };
   };
@@ -562,6 +568,8 @@ export interface SendRun {
   endedAt?: string;
   result?: SendResult;
   error?: SendError;
+  /** Of one that did not end well: how many files it left at the service that the next send uses again. */
+  kept?: number;
 }
 
 /** What a send left there, kept for the next one (outside the artifact's folder). */
@@ -754,29 +762,70 @@ export function sendTargetProblem(value: unknown): string | null {
   return null;
 }
 
+/** Whether a text is a whole web address, `http://…` or `https://…`: what a person pastes, not what a browser would make of it. */
+export const isSendAddress = (text: string): boolean => /^https?:\/\/[^\s/?#]/i.test(text) && URL.canParse(text);
+
+const tooLong = (field: string, label: string, limit: number, actual: number): SendError => ({
+  code: 'too_large',
+  message: `${label} is ${actual} characters; at most ${limit} fit.`,
+  data: { field, limit, actual },
+});
+
+/** What is wrong with one field's value, or null. */
+export function sendFieldProblem(field: SendField, value: unknown): SendError | null {
+  const data = { field: field.name };
+  if (value === undefined || value === '') return field.required ? { code: 'missing_field', message: `${field.label} is needed.`, data } : null;
+  if (field.type === 'switch' ? typeof value !== 'boolean' : typeof value !== 'string') return { code: 'invalid_request', message: `${field.label}: ${field.type === 'switch' ? 'true or false' : 'a text'}.`, data };
+  if (typeof value !== 'string') return null;
+  if (field.maxLength && sendLength(value) > field.maxLength) return tooLong(field.name, field.label, field.maxLength, sendLength(value));
+  if (field.type === 'choice' && !field.choices?.some((choice) => choice.id === value)) return { code: 'invalid_request', message: `${field.label}: ${(field.choices ?? []).map((choice) => choice.id).join(', ')}.`, data };
+  if (field.format === 'url' && value.trim() && !isSendAddress(value.trim())) {
+    return { code: 'invalid_request', message: `${field.label} is not a web address.`, fix: `Give it as https://…${field.required ? '' : ', or leave it empty'}.`, data: { ...data, expected: 'url' } };
+  }
+  return null;
+}
+
+const plainName = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** What docs call a field besides its own name. */
+const ALSO_CALLED: Readonly<Record<string, readonly string[]>> = {
+  digest: ['summary', 'description', 'excerpt'],
+  tags: ['keywords'],
+  sourceurl: ['originalurl'],
+  sourcetitle: ['originaltitle'],
+};
+
+/**
+ * What a doc's own properties fill a field with: the one named as the field is (`source-url` is also `sourceUrl`), or as
+ * its label. Undefined for none, and for one that the field would refuse. Never a switch: what a doc says of itself does
+ * not publish it.
+ */
+export function sendFieldFrom(field: SendField, facts: Pick<SendDocFacts, 'pictures' | 'properties'>): string | undefined {
+  if (field.type === 'switch' || !facts.properties) return undefined;
+  const own = plainName(field.name);
+  const properties = new Map(Object.entries(facts.properties).map(([name, value]) => [plainName(name), value]));
+  const said = [own, ...(Object.hasOwn(ALSO_CALLED, own) ? ALSO_CALLED[own]! : []), plainName(field.label)].map((name) => properties.get(name)?.trim()).find(Boolean);
+  if (!said) return undefined;
+  if (field.type === 'picture') return facts.pictures.some(({ ref }) => ref === said) ? said : undefined;
+  if (field.type === 'choice') return (field.choices?.find(({ id }) => id === said) ?? field.choices?.find(({ id, label }) => [id, label].some((name) => plainName(name) === plainName(said))))?.id;
+  const text = field.type === 'text' ? said.replace(/\s+/g, ' ') : said;
+  return sendFieldProblem(field, text) ? undefined : text;
+}
+
+/** What a send fills in from the doc when they are left out, by field: those that were sent before stay as they were (`last`). */
+export const sendFilled = (fields: readonly SendField[], facts: Pick<SendDocFacts, 'pictures' | 'properties'>, last: Record<string, unknown> = {}): Record<string, string> =>
+  Object.fromEntries(fields.flatMap((field) => { const own = Object.hasOwn(last, field.name) ? undefined : sendFieldFrom(field, facts); return own === undefined ? [] : [[field.name, own]]; }));
+
 /** What is wrong with a send's title and fields for a target, or null. */
 export function sendFieldsProblem(target: { fields: SendField[]; titleMax?: number }, title: string, fields: Record<string, unknown>): SendError | null {
-  const tooLong = (field: string, label: string, limit: number, actual: number): SendError => ({
-    code: 'too_large',
-    message: `${label} is ${actual} characters; at most ${limit} fit.`,
-    data: { field, limit, actual },
-  });
   if (!title.trim()) return { code: 'missing_field', message: 'Give it a title.', data: { field: 'title' } };
   if (target.titleMax && sendLength(title) > target.titleMax) return tooLong('title', 'The title', target.titleMax, sendLength(title));
   for (const name of Object.keys(fields)) {
     if (!target.fields.some((field) => field.name === name)) return { code: 'invalid_request', message: `There is no field ${name} here.`, data: { field: name } };
   }
   for (const field of target.fields) {
-    const value = fields[field.name];
-    const data = { field: field.name };
-    if (value === undefined || value === '') {
-      if (field.required) return { code: 'missing_field', message: `${field.label} is needed.`, data };
-      continue;
-    }
-    if (field.type === 'switch' ? typeof value !== 'boolean' : typeof value !== 'string') return { code: 'invalid_request', message: `${field.label}: ${field.type === 'switch' ? 'true or false' : 'a text'}.`, data };
-    if (typeof value !== 'string') continue;
-    if (field.maxLength && sendLength(value) > field.maxLength) return tooLong(field.name, field.label, field.maxLength, sendLength(value));
-    if (field.type === 'choice' && !field.choices?.some((choice) => choice.id === value)) return { code: 'invalid_request', message: `${field.label}: ${(field.choices ?? []).map((choice) => choice.id).join(', ')}.`, data };
+    const problem = sendFieldProblem(field, fields[field.name]);
+    if (problem) return problem;
   }
   return null;
 }

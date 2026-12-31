@@ -50,6 +50,11 @@ import {
   uniqueSlugs,
   versionAt,
   walk,
+  arePropertiesOf,
+  type DocProperties,
+  isPropertyName,
+  isPropertyValue,
+  PROPERTY_LIMITS,
 } from '@openartifactsai/docs-core';
 import { CommentStore } from '@openartifactsai/server-sdk/comments';
 import { VisualError, copyTabDrawings, createVisual, decideVisuals, drawingIds, proposeVisuals, readVisual, updateVisual, visualOf } from './visuals.ts';
@@ -349,6 +354,7 @@ class Runner {
       files: this.store.tabIds().map(id => this.fileValue(id)),
       ...(Object.keys(manifest.enums).length ? { enums: Object.entries(manifest.enums).map(([id, def]) => ({ id, name: def.name, options: def.options.map(option => option.name) })) } : {}),
       ...(manifest.display ? { display: manifest.display } : {}),
+      ...(manifest.properties ? { properties: manifest.properties } : {}),
       ...(deleted ? { deletedTabs: deleted } : {}),
       ...(manifest.locked ? { locked: manifest.locked } : {}),
     };
@@ -685,7 +691,11 @@ class Runner {
         else throw new CallRefusal('bad_patch', `patch ${index}: display takes set {key: value}, set display.<key>, or delete`, { patch: index }, 400);
         continue;
       }
-      if (head !== 'tabs' || !tabKey || rest.length) throw new CallRefusal('bad_patch', `patch ${index}: a doc patch sets name, display[.<key>] or tabs.<tab id>[.name|.order|.subtabOf]`, { patch: index }, 400);
+      if (head === 'properties' && raw.path.length <= 2) {
+        this.setProperty(op, raw.path.length === 2 ? tabKey : undefined, raw.value, index);
+        continue;
+      }
+      if (head !== 'tabs' || !tabKey || rest.length) throw new CallRefusal('bad_patch', `patch ${index}: a doc patch sets name, display[.<key>], properties[.<name>] or tabs.<tab id>[.name|.order|.subtabOf]`, { patch: index }, 400);
       if (op === 'delete' && field === undefined) {
         // Dropping a placement: the page sends it with the tab's file delete, which is what removes the tab here.
         continue;
@@ -729,6 +739,24 @@ class Runner {
     if (value !== undefined && value !== null && !isRecord(value)) throw new CallRefusal('bad_patch', `patch ${index}: a lock's value is {note?}`, { patch: index }, 400);
     const note = isRecord(value) && typeof value.note === 'string' ? value.note.trim().slice(0, 1024) : '';
     this.store.lock({ id: this.user.id, name: this.user.name }, note || undefined);
+    this.changedProject = true;
+  }
+
+  private setProperty(op: unknown, name: string | undefined, value: unknown, index: number): void {
+    const { count, text, list } = PROPERTY_LIMITS;
+    const wrong = (why: string) => new CallRefusal('bad_patch', `patch ${index}: ${why}`, { patch: index }, 400);
+    if (op !== 'set' && op !== 'delete') throw wrong('properties takes set or delete');
+    if (name === undefined) {
+      if (op === 'set' && (!isRecord(value) || !arePropertiesOf(value))) throw wrong(`properties is {name: value}, up to ${count}, each value a text of up to ${text} characters or a list of up to ${list}`);
+      this.store.setProperty(undefined, op === 'set' ? (value as DocProperties) : undefined);
+    } else if (op === 'delete') this.store.setProperty(name, undefined);
+    else {
+      if (!isPropertyName(name)) throw wrong('a property is named with letters, digits, spaces, - and _, up to 64');
+      if (!isPropertyValue(value)) throw wrong(`a property is a text of up to ${text} characters or a list of up to ${list} (delete takes one out)`);
+      const has = this.store.manifest.properties ?? {};
+      if (!Object.hasOwn(has, name) && Object.keys(has).length >= count) throw wrong(`a doc has up to ${count} properties`);
+      this.store.setProperty(name, value);
+    }
     this.changedProject = true;
   }
 

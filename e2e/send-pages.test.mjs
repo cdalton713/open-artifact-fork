@@ -20,7 +20,11 @@
 //  (j) A blog over Micropub: Test in the form says its name and that it keeps drafts. The form asks for its own field
 //      too; the post is a draft unless "Publish at once" is on, which an update does not ask. Changed there, it is
 //      replaced only after "Send anyway".
-//  (k) No secret or token in the pages' markup, in any answer they got, or in the daemon's log.
+//  (k) A blog that asks for the original and a series, and a doc that names its original and has properties: the form is
+//      filled in from it, but for "Publish at once". A title where a link belongs is told as soon as the field is left, and
+//      Send uploads nothing. When the blog refuses the post, the form says how many files are there, and the next send
+//      uploads none of them again.
+//  (l) No secret or token in the pages' markup, in any answer they got, or in the daemon's log.
 //
 // Skipped (with the reason) without Chrome or before `npm run build`.
 import assert from 'node:assert/strict';
@@ -29,7 +33,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
 import { makePictureDoc, startDocsDaemon } from './lib/docs-rig.mjs';
-import { startFakeSendServices } from './lib/fake-send-services.mjs';
+import { startFakeMicropub, startFakeSendServices } from './lib/fake-send-services.mjs';
 import { png, until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir } from './lib/target.mjs';
 import { openExport } from './lib/export-panel.mjs';
@@ -38,6 +42,7 @@ const T = { timeout: 120000 };
 const IGNORE = [/favicon\.ico/];
 const SHARE = 'header button[aria-label="Share"]';
 const J = JSON.stringify;
+const ORIGINAL = 'https://example.com/the-original';
 /** Every answer the page's own requests to the daemon got, kept in the page (to look for a secret in). */
 const KEEP_ANSWERS = `(() => {
   const answers = (window.__answers = []);
@@ -164,6 +169,10 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     const { birth } = await import('../packages/type-server/src/docs/calls.ts');
     const { docDirOf } = await import('../packages/type-server/src/docs/store.ts');
     await makePictureDoc(path.join(work, 'pictures'));
+    const { DocStore } = await import('../packages/type-server/src/docs/store.ts');
+    const link = { type: 'text', text: 'The original, in full', marks: [{ type: 'link', attrs: { href: ORIGINAL } }] };
+    await makePictureDoc(path.join(work, 'translated'), [{ type: 'paragraph', content: [{ type: 'text', text: 'Original: ' }, link, { type: 'text', text: ' · by Ada' }] }]);
+    DocStore.open(docDirOf(path.join(work, 'translated'))).setProperty(undefined, { tags: ['one', 'two'], series: 'Guides', publish: 'true' });
     fs.mkdirSync(path.join(work, 'words'), { recursive: true });
     assert.equal(birth(docDirOf(path.join(work, 'words')), { name: 'Words', doc: { markdown: '# Words\n\nNothing to look at here.\n' } }, { id: 'owner', name: 'Owner' }).status, 200);
     ctx.cover = path.join(root, 'cover.png');
@@ -173,6 +182,7 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     ctx.origin = new URL(JSON.parse(fs.readFileSync(path.join(ctx.daemon.home, 'daemon.json'), 'utf8')).url).origin;
     ctx.pictures = await ctx.daemon.adopt(path.join(work, 'pictures'));
     ctx.words = await ctx.daemon.adopt(path.join(work, 'words'));
+    ctx.translated = await ctx.daemon.adopt(path.join(work, 'translated'));
     const deck = await ctx.daemon.command(['artifact', J({ action: 'publish', type_url: 'open-artifacts://type/slides', title: 'A deck', open: 'never' })]);
     ctx.deck = /art_[0-9a-z]+/.exec(deck)?.[0];
     assert.ok(ctx.deck, deck);
@@ -185,6 +195,7 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     await ctx.browser?.close();
     await ctx.daemon?.stop();
     await ctx.services?.close();
+    await ctx.described?.close();
     removeTmp();
   });
 
@@ -408,6 +419,49 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     assert.equal(post.draft, true);
   });
 
+  it('fills the form from the doc, tells a wrong link at once, and uploads no file twice', T, async () => {
+    const field = (name, label, more) => ({ name, label, type: 'text', ...more });
+    const described = { fields: [field('source-url', 'Original link', { format: 'url', maxLength: 1000 }), field('source-title', 'Original title'), { name: 'series', label: 'Series', type: 'choice', choices: [{ id: 'notes', label: 'Notes' }, { id: 'guides', label: 'Guides' }] }] };
+    const fake = (ctx.described = await startFakeMicropub({ describe: described }));
+    await ctx.daemon.command(['send', 'targets', 'add', 'described', '--provider', 'micropub', '--set', `endpoint=${fake.endpoint}`, '--secret-stdin'], fake.token);
+    const [URL_FIELD, uploads] = ['[data-send-field="source-url"]', () => fake.asked('/media').length];
+    await openTarget(ctx.translated, 'described');
+    assert.ok(await has(`[data-send-view=form] ${URL_FIELD}`), 'no field for the original');
+    assert.deepEqual(await Promise.all(['source-url', 'source-title', 'series', 'tags'].map((name) => valueOf(`[data-send-field="${name}"]`))), [ORIGINAL, 'The original, in full', 'guides', 'one, two']);
+    assert.equal(await ctx.page.evaluate("document.querySelector('[data-send-switch=publish] [role=switch]')?.getAttribute('aria-checked')"), 'false', 'the doc turned on publishing');
+    const about = (selector) => ctx.page.evaluate(`(document.querySelector(${J(selector)})?.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.innerText ?? '').join(' ')`);
+    assert.match(await about(URL_FIELD), /Filled in from the doc\./);
+
+    const write = async (text) => {
+      await clickOn(URL_FIELD);
+      await ctx.page.evaluate(`document.querySelector(${J(URL_FIELD)}).select()`);
+      await ctx.page.type(text);
+      assert.equal(await valueOf(URL_FIELD), text);
+    };
+    const wrong = `document.querySelector(${J(URL_FIELD)})?.getAttribute('aria-invalid') === 'true'`;
+    await write('The original, in full');
+    assert.equal(await ctx.page.evaluate(wrong), false, 'it is told while the person writes');
+    await clickOn('[data-send-field=tags]');
+    assert.ok(await ctx.page.waitFor(wrong, 8000), 'a title is taken for a link');
+    assert.match(await about(URL_FIELD), /Original link has to be a web address, such as https:\/\/example\.com\./);
+    assert.doesNotMatch(await about(URL_FIELD), /Filled in from the doc/);
+    await clickOn('[data-send-go]');
+    assert.ok(await ctx.page.waitFor(`document.activeElement?.matches(${J(URL_FIELD)})`, 8000), 'Send does not lead to the wrong field');
+    assert.deepEqual([await view(), uploads(), fake.asked('/micropub', 'POST').length], ['form', 0, 0]);
+
+    await write(ORIGINAL);
+    fake.fail('/micropub', { error: 'invalid_request', error_description: 'Not today.' }, { method: 'POST', status: 400 });
+    assert.equal(await send(), 'form', await textOf('[data-send-page]'));
+    assert.match(await textOf('[data-send-page]'), /Not today/);
+    assert.equal(uploads(), 4);
+    assert.ok(await has('[data-send-kept="4"]', 8000), 'it does not say that the files are there');
+    assert.equal(await send(), 'done', await textOf('[data-send-page]'));
+    assert.equal(uploads(), 4, 'the files went up again');
+    const [post] = fake.posts.values();
+    assert.equal(pictures(post.properties.content[0].html).length, 4);
+    assert.deepEqual([post.draft, post.properties['source-url'], post.properties['source-title'], post.properties.series, post.properties.category], [true, [ORIGINAL], ['The original, in full'], ['guides'], ['one', 'two']]);
+  });
+
   it('offers nothing for a deck, and asks without an error', T, async () => {
     await look();
     await ctx.page.close();
@@ -422,7 +476,7 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
   it('says no secret and no token', T, async () => {
     await look();
     const { wechat, google, feishu, micropub } = ctx.services;
-    const secrets = [micropub.token, wechat.appSecret, google.clientSecret, feishu.appSecret, ...wechat.tokens(), ...google.tokens(), ...feishu.tokens()];
+    const secrets = [micropub.token, ctx.described.token, wechat.appSecret, google.clientSecret, feishu.appSecret, ...wechat.tokens(), ...google.tokens(), ...feishu.tokens()];
     assert.ok(secrets.length > 6, 'no token was given out');
     assert.ok(seen.length > 20, 'the pages were not looked at');
     for (const secret of secrets) {

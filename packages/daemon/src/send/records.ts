@@ -3,6 +3,9 @@
  * draft or document a later send replaces, and fills the form in. Kept here and not in the artifact's folder, which is
  * packed, shared and synced. It outlives a move to the trash (a restored artifact still updates its draft) and goes
  * when the artifact is gone for good, or with its target.
+ *
+ * Beside the records it keeps the files that a send put there before it failed or was stopped, by their fingerprint, so
+ * that the next one does not send them again. They go once a send that used them ends well: its record has them then.
  */
 
 import { readdirSync, rmSync } from 'node:fs';
@@ -13,6 +16,16 @@ import { files, readJson, writeJson } from '../paths.ts';
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const usable = (value: unknown): value is SendRecord =>
   isRecord(value) && typeof value.to === 'string' && isRecord(value.remote) && typeof value.remote.id === 'string' && typeof value.title === 'string' && isRecord(value.fields) && typeof value.at === 'string';
+
+/** How long a file of a send that did not end well counts, ms: a service may clear away what nothing uses. */
+const LEFT_MS = 7 * 24 * 60 * 60_000;
+
+/** A file at the service: what the provider needs to use it again (its address or its id there), and since when. */
+interface LeftFile {
+  is: string;
+  at: string;
+}
+type Left = Record<string, Record<string, LeftFile>>;
 
 export class SendRecords {
   readonly #dir: () => string;
@@ -26,9 +39,37 @@ export class SendRecords {
     return join(this.#dir(), `${artifact}.json`);
   }
 
-  list(artifact: string): SendRecord[] {
+  #read(artifact: string): { records: SendRecord[]; left: Left } {
     const read = readJson<unknown>(this.#file(artifact), null);
-    return isRecord(read) && Array.isArray(read.records) ? read.records.filter(usable) : [];
+    const { records, left } = isRecord(read) ? read : {};
+    const good = (file: unknown): file is LeftFile => isRecord(file) && typeof file.is === 'string' && typeof file.at === 'string' && Date.now() - Date.parse(file.at) < LEFT_MS;
+    return {
+      records: Array.isArray(records) ? records.filter(usable) : [],
+      left: isRecord(left) ? Object.fromEntries(Object.entries(left).map(([to, of]) => [to, isRecord(of) ? (Object.fromEntries(Object.entries(of).filter(([, file]) => good(file))) as Record<string, LeftFile>) : {}])) : {},
+    };
+  }
+
+  list(artifact: string): SendRecord[] {
+    return this.#read(artifact).records;
+  }
+
+  /** The files that sends to a target left there without ending well, by their fingerprint. */
+  left(artifact: string, to: string): Record<string, string> {
+    return Object.fromEntries(Object.entries(this.#read(artifact).left[to] ?? {}).map(([key, { is }]) => [key, is]));
+  }
+
+  /** Writes one down as soon as it is there. */
+  leave(artifact: string, to: string, key: string, is: string): void {
+    const { records, left } = this.#read(artifact);
+    this.#write(artifact, records, { ...left, [to]: { ...left[to], [key]: { is, at: new Date().toISOString() } } });
+  }
+
+  /** Forgets those of `keys`: a post has them now. */
+  settle(artifact: string, to: string, keys: Iterable<string>): void {
+    const { records, left } = this.#read(artifact);
+    const settled = new Set(keys);
+    if (!Object.keys(left[to] ?? {}).some((key) => settled.has(key))) return;
+    this.#write(artifact, records, { ...left, [to]: Object.fromEntries(Object.entries(left[to]!).filter(([key]) => !settled.has(key))) });
   }
 
   /**
@@ -48,8 +89,9 @@ export class SendRecords {
     this.#write(artifact, [...this.list(artifact).filter((other) => !replaced(other)), record]);
   }
 
-  #write(artifact: string, records: SendRecord[]): void {
-    if (records.length) writeJson(this.#file(artifact), { records }, 0o600);
+  #write(artifact: string, records: SendRecord[], left: Left = this.#read(artifact).left): void {
+    const some = Object.entries(left).filter(([, files]) => Object.keys(files).length);
+    if (records.length || some.length) writeJson(this.#file(artifact), { records, ...(some.length ? { left: Object.fromEntries(some) } : {}) }, 0o600);
     else this.forget(artifact);
   }
 
@@ -61,9 +103,10 @@ export class SendRecords {
   /** A target is gone, or is another service now: what was sent to it means nothing any more. */
   forgetTarget(to: string): void {
     for (const artifact of this.#artifacts()) {
-      const records = this.list(artifact);
-      const left = records.filter((record) => record.to !== to);
-      if (left.length !== records.length) this.#write(artifact, left);
+      const { records, left } = this.#read(artifact);
+      const { [to]: files, ...others } = left;
+      const kept = records.filter((record) => record.to !== to);
+      if (files || kept.length !== records.length) this.#write(artifact, kept, others);
     }
   }
 

@@ -18,6 +18,7 @@ import {
   SEND_ERROR_CODES,
   SEND_LIBRARY_ROUTES,
   SEND_PROVIDERS,
+  sendFieldFrom,
   sendFieldsProblem,
   sendLength,
   sendProviderOf,
@@ -57,7 +58,7 @@ import { files } from '../paths.ts';
 import { oursOnly, placeName } from '../person-step.ts';
 import { describeSendProgram, programInfo, SEND_LIMIT_MS, sendProgram, webAddress, type ProgramSendContext } from './command.ts';
 import { exportedArticle, exportedFile, fieldPicture, FORMAT_FILES, pictureTypeOf, sendNotesOf, sendNoteText, SendUploads } from './files.ts';
-import { SendFailure, type SendDescription, type SendJob, type SendProvider } from './provider.ts';
+import { SendFailure, type SendDescription, type SendJob, type SendLeftFiles, type SendProvider } from './provider.ts';
 import { SendRecords } from './records.ts';
 import { SendScrubber } from './scrub.ts';
 import { SendSignIns, type SignInPage } from './signin.ts';
@@ -164,6 +165,8 @@ interface Live {
   around?: string;
   /** Whether the site it goes to keeps drafts. */
   drafts?: SendDrafts;
+  /** The fingerprints of the files it put there, or found there from a send that did not end well. */
+  files: Set<string>;
 }
 
 interface Described {
@@ -545,6 +548,7 @@ export class SendService {
         tabs: list(said.tabs).filter((t) => typeof t.id === 'string' && t.id).map((t) => ({ id: t.id as string, name: typeof t.name === 'string' ? t.name : (t.id as string) })),
         ...(typeof said.only === 'string' && said.only ? { only: said.only } : {}),
         pictures: list(said.pictures).filter((p) => typeof p.ref === 'string').map((p) => ({ ref: p.ref as string, alt: typeof p.alt === 'string' ? p.alt : '', w: Number(p.w) || 0, h: Number(p.h) || 0 })),
+        ...(isRecord(said.properties) ? { properties: Object.fromEntries(Object.entries(said.properties).filter((one): one is [string, string] => typeof one[1] === 'string')) } : {}),
       };
     };
     const whole = await ask();
@@ -680,6 +684,7 @@ export class SendService {
       run: { id: `snd_${randomBytes(9).toString('hex')}`, artifact: request.artifact, to: name, label: this.#look(name, target).view.label, state: 'running', step: 'convert', startedAt: new Date().toISOString() },
       controller,
       ended: Promise.resolve(),
+      files: new Set(),
     };
     this.#remember(key, live);
     this.#emitRun(live);
@@ -689,12 +694,16 @@ export class SendService {
         (result) => {
           live.run.state = 'done';
           live.run.result = result;
+          this.#settle(live);
           this.#log(`send ${request.artifact} to ${name}: ${result.state}`);
         },
         (error: unknown) => {
           const failure = this.#ending(live, error);
           live.run.state = failure.code === 'cancelled' ? 'cancelled' : 'failed';
           live.run.error = failure.toError();
+          // Nobody can say whether a post has its files: another one takes its own.
+          if (failure.code === 'uncertain') this.#settle(live);
+          else if (live.files.size) live.run.kept = live.files.size;
           this.#logFailure(`send ${request.artifact} to ${name}`, failure);
           // A sign-in that ended shows in the lists too.
           if (failure.code === 'needs_sign_in') this.#changed();
@@ -841,10 +850,48 @@ export class SendService {
     };
   }
 
+  /** Whether what a send left still means something: its target goes to the same place, and the artifact is there. */
+  #stands(artifact: string, name: string, sentTo: SendTargetConfig): boolean {
+    const now = sendTargetOf(readSend(this.#o.files?.targets), name);
+    return !!now && sendPlaceOf(now) === sendPlaceOf(sentTo) && this.#o.known(artifact);
+  }
+
+  /** What a send of `live` finds at its target from sends that did not end well, and writes down for the next. */
+  #leftFiles(live: Live, name: string, config: SendTargetConfig): SendLeftFiles {
+    const { artifact } = live.run;
+    const found = this.#records.left(artifact, name);
+    return {
+      get: (key) => {
+        if (!Object.hasOwn(found, key)) return undefined;
+        live.files.add(key);
+        return found[key];
+      },
+      put: (key, is) => {
+        // It would be written down with the key in it, or for a place this target no longer is.
+        if (this.#scrub.holds(is) || !this.#stands(artifact, name, config)) return;
+        try {
+          this.#records.leave(artifact, name, key, is);
+          live.files.add(key);
+        } catch (error) {
+          this.#log(`send ${artifact} to ${name}: a file that went up was not written down (${(error as Error)?.message ?? error})`);
+        }
+      },
+    };
+  }
+
+  /** The files of a send are a post's now, or may be: the next send does not take them for left over. */
+  #settle(live: Live): void {
+    if (!live.files.size) return;
+    try {
+      this.#records.settle(live.run.artifact, live.run.to, live.files);
+    } catch (error) {
+      this.#log(`send ${live.run.artifact} to ${live.run.to}: the record was not written (${(error as Error)?.message ?? error})`);
+    }
+  }
+
   /** Writes what was sent down, unless its target or the artifact is gone meanwhile; a note when it could not be. */
   #keep(artifact: string, name: string, sentTo: SendTargetConfig, record: SendRecord): SendNote | null {
-    const now = sendTargetOf(readSend(this.#o.files?.targets), name);
-    if (!now || sendPlaceOf(now) !== sendPlaceOf(sentTo) || !this.#o.known(artifact)) return null;
+    if (!this.#stands(artifact, name, sentTo)) return null;
     try {
       this.#records.put(artifact, record);
       return null;
@@ -1022,7 +1069,7 @@ export class SendService {
       words: (stepText, done, total) => {
         if (live) this.#progress(live, live.run.step ?? 'upload', { stepText, done, total });
       },
-      ...(live ? { artifact: live.run.artifact } : {}),
+      ...(live ? { artifact: live.run.artifact, left: this.#leftFiles(live, name, config) } : {}),
       ...(now.tab ? { tab: now.tab } : {}),
       token: async ({ renew } = {}) => {
         const { signIn } = provider;
@@ -1211,13 +1258,17 @@ function requestOf(value: unknown): SendRequest {
 function filled(view: SendTargetView, facts: SendDocFacts, asked: string | undefined, given: Record<string, string | boolean>): { title: string; fields: Record<string, string | boolean> } {
   const title = (asked ?? facts.title).replace(/\s+/g, ' ').trim();
   const fields = { ...given };
+  for (const field of view.fields) {
+    const own = fields[field.name] === undefined ? sendFieldFrom(field, facts) : undefined;
+    if (own !== undefined) fields[field.name] = own;
+  }
   const digest = view.fields.find((field) => field.name === DIGEST_FIELD && (field.type === 'text' || field.type === 'textarea'));
   if (digest && fields[DIGEST_FIELD] === undefined && facts.digest) {
     fields[DIGEST_FIELD] = digest.maxLength && sendLength(facts.digest) > digest.maxLength ? [...facts.digest].slice(0, digest.maxLength).join('') : facts.digest;
   }
   for (const field of view.fields) if (field.default !== undefined) fields[field.name] ??= field.default;
   const problem = sendFieldsProblem(view, title, fields);
-  if (problem) throw new SendFailure(problem.code, problem.message, problem.data ? { data: problem.data } : {});
+  if (problem) throw new SendFailure(problem.code, problem.message, { ...(problem.fix ? { fix: problem.fix } : {}), ...(problem.data ? { data: problem.data } : {}) });
   return { title, fields };
 }
 

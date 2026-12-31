@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Block, type PictureCrop, blobRef, blockHref, blocksFromJson, DocAnchors, type DocState, type IdSource, imageInfo, newBlock, safeHref, shapeProblems, tabBlockHref, walk } from '@openartifactsai/docs-core';
+import { type Block, type PictureCrop, blobRef, blockHref, blocksFromJson, DocAnchors, type DocState, type IdSource, imageInfo, newBlock, safeHref, shapeProblems, tabBlockHref, walk, type DocProperties } from '@openartifactsai/docs-core';
 import { blobIdOf, putDocBlob } from './blobs.ts';
 import type { Changes } from './calls.ts';
 import { readDocx } from './import-docx.ts';
@@ -99,6 +99,8 @@ export interface Imported {
   format: ImportFormat;
   /** The title the file gives itself, for a doc made from it. */
   title?: string | undefined;
+  /** What its front matter says besides, for a doc made from it. */
+  properties?: DocProperties;
   /** The file's name without its extension. */
   name: string;
   tabs: ImportedTab[];
@@ -266,6 +268,7 @@ export function docFromImport(root: string, imported: Imported, options: { name?
     fs.rmSync(path.join(root, MANIFEST_FILE), { force: true });
     throw error;
   }
+  if (imported.properties) store.setProperty(undefined, imported.properties);
   store.rename(docNameOf(imported, tabs, options.name));
   for (const bytes of imported.images.blobs.values()) putDocBlob(path.dirname(root), bytes);
   return {

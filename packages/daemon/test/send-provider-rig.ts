@@ -99,17 +99,20 @@ export interface Rig {
   tokens?: SendTokens;
   /** How often a token was renewed. */
   renewed: number;
+  /** What sends left there without ending well, by the file's fingerprint; hand it to another rig as the service would. */
+  left: Map<string, string>;
 }
 
 /** A context as the service makes it: one refresh at a time, its answer kept before it is used. */
 export function rigOf(provider: SendProvider, settings: Record<string, string>, secrets: Record<string, string>, tokens?: SendTokens): Rig {
   const stop = new AbortController();
   let refreshing: Promise<string> | null = null;
-  const rig: Rig = { stop, steps: [], logs: [], renewed: 0, ...(tokens ? { tokens } : {}), ctx: undefined as unknown as SendContext };
+  const rig: Rig = { stop, steps: [], logs: [], renewed: 0, left: new Map(), ...(tokens ? { tokens } : {}), ctx: undefined as unknown as SendContext };
   rig.ctx = {
     settings,
     secrets,
     signal: stop.signal,
+    left: { get: (key) => rig.left.get(key), put: (key, is) => void rig.left.set(key, is) },
     progress: (step, done, total) => void rig.steps.push({ step, ...(done === undefined ? {} : { done, total: total! }) }),
     log: (line) => void rig.logs.push(line),
     async token({ renew = false } = {}) {

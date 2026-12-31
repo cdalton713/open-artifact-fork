@@ -76,7 +76,7 @@ export const DOC_ACTIONS = [
         look: { type: 'string', enum: ['styled', 'plain'], description: 'For article: plain is tags without styles, for a site with a look of its own; default styled.' },
         markdown: { type: 'boolean', description: 'For article: also the text as Markdown.' },
         videos: { type: 'object', description: 'For article: the uploaded videos that go along as files: {types, maxBytes?}. Without it none does.' },
-        facts: { type: 'boolean', description: 'Answer {facts: {title, digest, tabs, only?, pictures}} and write nothing.' },
+        facts: { type: 'boolean', description: 'Answer {facts: {title, digest, tabs, only?, pictures, properties?}} and write nothing.' },
       },
     },
   },

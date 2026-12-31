@@ -232,6 +232,23 @@ export async function look(address: string, request: { label: string; signal: Ab
   }
 }
 
+/** How long an address may take to say that its file is there, ms: longer, and sending it again is as quick. */
+const THERE_MS = 10_000;
+
+/**
+ * Whether a reader without a key gets a file of `kind` (`image`, `video`) at an address. Anything but a plain yes is a no:
+ * a redirect, a page in its place, a server that does not answer `HEAD`.
+ */
+export async function isThere(address: string, kind: string, { label, signal }: { label: string; signal: AbortSignal }): Promise<boolean> {
+  try {
+    const response = await fetch(address, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(THERE_MS)]) });
+    return response.ok && (response.headers.get('content-type') ?? '').toLowerCase().startsWith(`${kind}/`);
+  } catch {
+    if (signal.aborted) throw stoppedFailure(signal, label, false);
+    return false;
+  }
+}
+
 /** The first bytes of an answer, at most `limit`; the rest is not waited for. */
 async function firstOf(response: Response, limit: number): Promise<Buffer> {
   const reader = response.body?.getReader();

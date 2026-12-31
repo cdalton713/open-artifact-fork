@@ -136,6 +136,9 @@ Location: https://example.com/media/0b7c9a1e-6f0d-4a52-9c55-5a3f3c1d2e90.png
 
 文件一个接一个地传。更新文章时，没变过的文件不会重传，所以它的地址要一直能打开。回 `202` 和回 `201` 一样。
 
+文件传完之后发送才失败的话，下次发送会直接用这些文件。它先用 `HEAD` 请求每个地址，不带令牌；只有回 `200`、并且 `Content-Type` 和文件一致，才算还在，否则重新传。
+地址要在你的接口或媒体接口所在的域名上，或者是一个公开的 `https` 地址。
+
 有些框架会拒绝别处发来的表单（CSRF 检查）。这个请求没有 `Origin` 头，也会被拒绝，请把这个地址排除在外，它有令牌保护。另外看看你的托管平台对请求大小的限制，
 有的只有几 MB，把真正放得下的大小写进 `maxBytes`。
 
@@ -294,12 +297,16 @@ HTTP/1.1 204 No Content
 | `properties` | `summary`、`category`、`featured`、`mp-slug`、`post-status` 里你用到哪几个，表单只显示这些。写了这一项却没有 `post-status`，就表示[不支持草稿](#草稿) | 表单全部显示，草稿支不支持算作不确定 |
 | `update` | `none`：不能更新，每次发送都新建一篇 | `replace` |
 | `idempotency` | `true`：支持 [`Idempotency-Key`](#同一篇发了两次) | `false` |
-| `fields` | 表单里另外要问的内容，最多 40 项：`[{name, label, type, required?, maxLength?, help?, choices?, newOnly?}]`。`type` 是 `text`、`textarea`、`picture`、`switch` 或 `choice`（带 `choices: [{id, label}]`）。`newOnly: true` 表示只在新建时有用：更新时不显示，也不发送 | 没有自己的字段 |
+| `fields` | 表单里另外要问的内容，最多 40 项：`[{name, label, type, format?, required?, maxLength?, help?, choices?, newOnly?}]`。`type` 是 `text`、`textarea`、`picture`、`switch` 或 `choice`（带 `choices: [{id, label}]`）。`format: "url"` 表示这个 `text` 必须是网址。`newOnly: true` 表示只在新建时有用：更新时不显示，也不发送 | 没有自己的字段 |
 
 你自己的字段按 `name` 放在 `properties` 里，和其他属性一样是数组：文字，选项的 `id`，开关的 `true` 或 `false`，图片上传后的地址。名字以字母开头，
 可以有字母、数字、`-` 和 `_`，最多 40 个字符。下面这些名字已经有用处，不能用：`type`、`name`、`content`、`summary`、`category`、`featured`、`published`、
 `updated`、`url`、`uid`、`photo`、`video`、`audio`、`post-status`、`h`、`q`、`action`、`access_token`，`mp-` 开头的名字，还有表单里已经有的 `title`、`digest`、`tags`、`cover`、`slug`、
 `publish`、`destination`。
+
+**你要检查什么，就写进说明里。** 等你的接口拒绝文章时，文件已经传完了。写在说明里的会提前检查：`titleMax`、`maxLength`、`required`，还有原文链接这类字段的 `format: "url"`。
+
+**字段的名字和文档的属性一致，就会自动填好。** 文档自己的属性会填进同名的字段，用 `name` 或 `label` 都能对上（见[自动填好的内容](../send.zh-CN.md#自动填好的内容)）。原文的链接和标题请叫 `source-url` 和 `source-title`：正文里有“原文：[标题](https://…)”这样一行时，也会从那里取。`switch` 不会自动填。
 
 说明只决定表单长什么样、内容怎么转换，要不到别的东西。它会保留 10 分钟，点**测试**会重新读一次。
 

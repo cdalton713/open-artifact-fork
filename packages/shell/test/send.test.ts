@@ -10,7 +10,7 @@ import { registerHooks } from 'node:module';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SEND_ERROR_CODES, SEND_PROVIDERS, sendProviderOf, type SendError, type SendErrorCode, type SendFactsResponse, type SendRun, type SendStep, type SendTargetView, type ShellBoot } from '@openartifactsai/protocol';
-import { sendAgentHints, sendErrorWords, sendTargetTitle, sendText } from '@openartifactsai/library-page/settings';
+import { sendAgentHints, sendErrorDetail, sendErrorWords, sendTargetTitle, sendText } from '@openartifactsai/library-page/settings';
 import { transformSync } from 'esbuild';
 import { translate, type MessageKey } from '../src/lib/i18n.ts';
 import shellKo from '../src/lib/locales/ko.json' with { type: 'json' };
@@ -20,12 +20,15 @@ import {
   closePage,
   draftRisk,
   draftUnsure,
+  earlyProblem,
   editForm,
   EMPTY_SEND,
   ENDED_SHOWN_MS,
   errorField,
   fieldWords,
   formProblem,
+  fromDoc,
+  keptFiles,
   leavePage,
   lookAt,
   maySend,
@@ -176,6 +179,36 @@ describe('the form', () => {
     assert.equal(errorField(failure('invalid_request', { field: 'folder' }), FEISHU), '');
   });
 
+  it('says that a text is no web address before Send is pressed, and nothing else that early', () => {
+    const [url, author] = ['sourceUrl', 'author'].map((name) => WECHAT.fields.find((field) => field.name === name)!);
+    const form = newForm(WECHAT, answer(), '');
+    assert.equal(earlyProblem(url!, form), null);
+    assert.equal(earlyProblem(url!, changeForm(form, 'sourceUrl', ' https://example.com/a ')), null);
+    const wrong = changeForm(form, 'sourceUrl', 'The title of the original');
+    const problem = earlyProblem(url!, wrong)!;
+    assert.deepEqual(problem.data, { field: 'sourceUrl', expected: 'url' });
+    assert.equal(errorField(formProblem(WECHAT, wrong), WECHAT), 'sourceUrl', 'Send says it too');
+    const about = { target: 'Field Notes', provider: 'wechat', field: 'Original link' };
+    assert.equal(sendText(sendErrorWords(problem, about), t), 'Original link has to be a web address, such as https://example.com.');
+    assert.equal(sendErrorDetail(problem, about), '', 'the words say all of it');
+    assert.equal(earlyProblem(author!, changeForm(form, 'author', 'a'.repeat(17))), null);
+    assert.equal(earlyProblem({ ...url!, required: true }, form), null, 'one that is missing is said when it is sent');
+  });
+
+  it('fills a field with what the doc says of itself, and says so until the person changes it', () => {
+    const own = answer({ properties: { 'source-url': 'https://example.com/original', summary: 'Said itself.', fansOnly: 'true' } });
+    const field = WECHAT.fields.find((one) => one.name === 'sourceUrl')!;
+    const form = newForm(WECHAT, own, '');
+    assert.deepEqual([form.fields.sourceUrl, form.fields.digest, form.fields.fansOnly], ['https://example.com/original', 'Said itself.', false]);
+    assert.equal(fromDoc(field, WECHAT, form, own), true);
+    assert.equal(fromDoc(WECHAT.fields[0]!, WECHAT, form, own), false);
+    assert.equal(fromDoc(field, WECHAT, changeForm(form, 'sourceUrl', ''), own), false);
+    // What was sent last time stands, also when that was nothing.
+    const sent = { ...own, last: { mp: { title: 'x', fields: { sourceUrl: '' }, at: AT } } };
+    assert.equal(newForm(WECHAT, sent, '').fields.sourceUrl, '');
+    assert.equal(fromDoc(field, WECHAT, newForm(WECHAT, sent, ''), sent), false);
+  });
+
   it('sends emptied fields as empty, and names a tab only when there are several', () => {
     const form = changeForm(changeForm(newForm(WECHAT, answer(), ''), 'digest', ''), 'title', '  Trimmed ');
     assert.deepEqual(requestOf('art_1', WECHAT, form), { artifact: 'art_1', to: 'mp', title: 'Trimmed', fields: { author: '', digest: '', cover: '', sourceUrl: '', comments: true, fansOnly: false }, mode: 'new' });
@@ -313,6 +346,18 @@ describe('what a target’s page shows', () => {
     assert.equal(cancelled.view === 'form' && cancelled.error?.code, 'cancelled');
     // Long ago, and not seen here: nothing to say any more.
     assert.equal(shownRun(failed, 'mp', now + ENDED_SHOWN_MS * 2), null);
+  });
+
+  it('says how many files a send that failed left there, also after the form was mended, until one ends well', () => {
+    const failed = { state: 'failed', endedAt: AT, error: failure('invalid_request', { field: 'author' }), kept: 12 } as const;
+    let state = withRun(openPage(read(), 'mp'), run(failed));
+    assert.equal(keptFiles(state, 'mp'), 12);
+    state = editForm(state, 'mp', 'author', 'Ana');
+    assert.equal(keptFiles(state, 'mp'), 12);
+    assert.equal(keptFiles(state, 'feishu'), 0);
+    const later = '2026-12-20T08:05:00.000Z';
+    assert.equal(keptFiles(withRun(state, run({ id: 'run_2', startedAt: later })), 'mp'), 0);
+    assert.equal(keptFiles(withRun(state, run({ id: 'run_2', startedAt: later, state: 'done', endedAt: later })), 'mp'), 0);
   });
 
   it('does not bring an ended send back to life with an older answer', () => {

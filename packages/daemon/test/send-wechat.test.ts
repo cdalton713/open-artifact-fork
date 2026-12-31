@@ -116,6 +116,28 @@ test('a kept cover the account has deleted is uploaded again', async () => {
   assert.notEqual(again.remote.keep![cover.key], first.remote.keep![cover.key]);
 });
 
+test('after a send that failed, its pictures and its cover are used again; a cover the account has deleted goes up anew', async () => {
+  const { fake, rig } = await account();
+  const [one, two] = [picture('image/png', 300, 'one'), picture('image/png', 310, 'two')];
+  const here = rig();
+  fake.fail('draft/add', { errcode: 45003, errmsg: 'title size out of limit' });
+  const job = (): SendJob => articleJob([one, two], { pictures: { cover: one } });
+  await failureOf(wechat.deliver(job(), here.ctx));
+  const went = (): number[] => [fake.asked('media/uploadimg').length, fake.asked('material/add_material').length];
+  assert.deepEqual(went(), [2, 1]);
+  // The same picture in the text and as the cover: an address for the one, an id for the other.
+  assert.equal(here.left.size, 3);
+  fake.fail('draft/add', { errcode: 45003, errmsg: 'title size out of limit' });
+  await failureOf(wechat.deliver(job(), here.ctx));
+  assert.deepEqual(went(), [2, 1], 'nothing goes up twice');
+  fake.removeMaterial(here.left.get(`cover:${one.key}`)!);
+  const outcome = await wechat.deliver(job(), here.ctx);
+  assert.equal(outcome.state, 'draft');
+  assert.deepEqual(went(), [2, 2], 'only the cover that is gone');
+  assert.ok([...here.left.values()].filter((is) => is.startsWith('http')).every((address) => String(fake.drafts.get(outcome.remote.id)!.content).replaceAll('&amp;', '&').includes(address)));
+  assertClean(fake, [fake.appSecret], here.logs);
+});
+
 test('an account that wants a thumb gets one when the cover fits', async () => {
   const { fake, rig } = await account({ thumbOnly: true });
   const small = await wechat.deliver(articleJob([], { pictures: { cover: picture('image/jpeg', 2000) } }), rig().ctx);

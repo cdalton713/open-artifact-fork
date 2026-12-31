@@ -1427,6 +1427,8 @@
   "sendOutStepWait": "Aguardando o serviço terminar…",
   "sendOutStepCount": "{done} de {total}",
   "sendOutGoesOn": "Você pode fechar este painel. O envio continua.",
+  "sendOutKept": "Arquivos que já estão lá: {count}. O próximo envio os usa sem enviá-los de novo.",
+  "sendOutFromDoc": "Preenchido com os dados do documento.",
   "sendOutCancel": "Cancelar o envio",
   "sendOutCancelling": "Cancelando…",
   "sendOutDrafted": "Está nos rascunhos de {target}.",

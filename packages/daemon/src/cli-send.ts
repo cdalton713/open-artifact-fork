@@ -29,6 +29,7 @@ import {
   SEND_FORMATS,
   SEND_LIBRARY_ROUTES,
   SEND_PROVIDERS,
+  sendFilled,
   sendProviderOf,
   type SendCheckResult,
   type SendDrafts,
@@ -186,11 +187,12 @@ export function sendFactsText({ facts, targets, last }: SendFactsResponse): stri
   for (const target of targets) {
     lines.push(`${target.name}: ${target.label}${target.ready ? '' : ` (not ready: ${target.problem ?? 'something is missing'})`}`);
     if (target.drafts) lines.push(`  ${DRAFTS[target.drafts]}`);
-    for (const field of target.fields) {
-      const how = [field.type === 'switch' ? 'true or false' : field.type === 'choice' ? (field.choices ?? []).map((c) => c.id).join(' | ') : field.type === 'picture' ? 'a picture file' : 'text', ...(field.default ? ['true unless you say false'] : []), ...(field.required ? ['needed'] : []), ...(field.newOnly ? ['for a new one only'] : []), ...(field.maxLength ? [`up to ${field.maxLength} characters`] : [])];
-      lines.push(`  --field ${field.name}=…  ${field.label} (${how.join(', ')})`);
-    }
     const sent = Object.hasOwn(last, target.name) ? last[target.name] : undefined;
+    const filled = sendFilled(target.fields, facts, sent?.fields);
+    for (const field of target.fields) {
+      const how = [field.type === 'switch' ? 'true or false' : field.type === 'choice' ? (field.choices ?? []).map((c) => c.id).join(' | ') : field.type === 'picture' ? 'a picture file' : field.format === 'url' ? 'a web address' : 'text', ...(field.default ? ['true unless you say false'] : []), ...(field.required ? ['needed'] : []), ...(field.newOnly ? ['for a new one only'] : []), ...(field.maxLength ? [`up to ${field.maxLength} characters`] : [])];
+      lines.push(`  --field ${field.name}=…  ${field.label} (${how.join(', ')})${filled[field.name] ? `; from the doc: ${filled[field.name]}` : ''}`);
+    }
     if (sent) lines.push(`  Last sent ${sent.at}: ${sent.title}${sent.url ? ` ${sent.url}` : ''}${target.update === 'replace' ? ' (the next send replaces it; --new makes another)' : ''}`);
   }
   return lines.join('\n');
@@ -271,7 +273,7 @@ async function sendOne(artifact: string, io: SendCommandIo): Promise<void> {
   }
   if (run.state !== 'done') process.exitCode = 1;
   if (json) return io.out(run);
-  if (!run.result) return io.out(run.error ? errorLines(run.error) : 'It was not sent.');
+  if (!run.result) return io.out([run.error ? errorLines(run.error) : 'It was not sent.', ...(run.kept ? [`Files already there: ${run.kept}. The next send does not upload them again.`] : [])].join('\n'));
   io.out([`${madeText(run, target?.drafts)}${run.result.url ? ` ${run.result.url}` : ''}`, ...run.result.notes.map((note) => `  ${sendNoteText(note)}`)].join('\n'));
 }
 

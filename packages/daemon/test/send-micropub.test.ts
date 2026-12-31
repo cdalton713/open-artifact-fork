@@ -295,6 +295,61 @@ test('a picture the site refuses stops the send before anything is made', async 
   assertClean(fake, [], large, cover, nowhere);
 });
 
+test('after a send that failed, the files it put there are used again, and those that are gone go up anew', async () => {
+  const { fake, rig } = await site();
+  const [one, two, three] = [picture('image/png', 200, 'one'), picture('image/png', 210, 'two'), picture('image/png', 220, 'three')];
+  const refuse = (): void => fake.fail('/micropub', { error: 'invalid_request', error_description: 'Not this one.' }, { method: 'POST', status: 400 });
+  const here = rig();
+  refuse();
+  assert.equal((await failureOf(quick.deliver(articleJob([one, two], { videos: [video()], html: `${HTML('p1', 'p2')}${VIDEO}` }), here.ctx))).code, 'invalid_request');
+  assert.equal(fake.asked('/media').length, 3);
+  assert.deepEqual(new Set(here.left.keys()), new Set([one.key, two.key, video().key]));
+
+  // One was cleared away there; another is new in the text.
+  const [gone] = [...fake.files.keys()];
+  fake.files.delete(gone!);
+  const outcome = await quick.deliver(articleJob([one, two, three], { videos: [video()], html: `${HTML('p1', 'p2', 'p3')}${VIDEO}` }), here.ctx);
+  assert.equal(fake.asked('/media').length, 5, 'the picture that is gone and the new one');
+  assert.deepEqual(here.steps.filter((step) => step.step === 'pictures' && step.total !== 3), [{ step: 'pictures', done: 0, total: 2 }, { step: 'pictures', done: 1, total: 2 }, { step: 'pictures', done: 2, total: 2 }]);
+  const { html } = written(fake).at(-1).properties.content[0];
+  for (const [, address] of html.matchAll(/(?:src|href)="(http[^"]+)"/g)) assert.equal((await fetch(address)).status, 200, address);
+  assert.equal(Object.keys(outcome.remote.keep!).length, 4, 'the next update has the files of both');
+  // Looked for as a reader does: the token is not needed for it and does not go along.
+  const looks = fake.requests.filter((request) => request.method === 'HEAD');
+  assert.equal(looks.length, 3);
+  assert.ok(looks.every((request) => request.headers.authorization === undefined));
+  assertClean(fake, [], here.logs, [...here.left]);
+});
+
+test('a file left there is not asked for at a place that is not the site’s, and a page in its place is no file', async () => {
+  const { fake, rig } = await site();
+  const [file, other] = [picture('image/png', 200, 'one'), picture('image/png', 210, 'two')];
+  const elsewhere: string[] = [];
+  const server = createServer((request, response) => { elsewhere.push(request.url!); response.writeHead(200, { 'content-type': 'image/png' }).end(); });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  closing.push(() => server.close());
+  const here = rig();
+  here.left.set(file.key, `http://127.0.0.1:${(server.address() as { port: number }).port}/a.png`);
+  here.left.set(other.key, `${fake.origin}/not-a-file`);
+  await quick.deliver(articleJob([file, other]), here.ctx);
+  assert.deepEqual(elsewhere, []);
+  assert.equal(fake.asked('/media').length, 2);
+});
+
+test('what the site asks for by now is checked before anything is converted or goes up', async () => {
+  const { fake, rig } = await site({ describe: { titleMax: 5, fields: [{ name: 'source-url', label: 'Original', type: 'text', format: 'url' }, { name: 'series', label: 'Series', type: 'text', required: true, newOnly: true }] } });
+  const job = (more: Partial<SendJob>): SendJob => articleJob([picture()], { title: 'Short', ...more });
+  const wrong = await failureOf(quick.deliver(job({ fields: { series: 'x', 'source-url': 'The title of the original' } }), rig().ctx));
+  assert.deepEqual([wrong.code, wrong.data], ['invalid_request', { field: 'source-url', expected: 'url' }]);
+  assert.deepEqual((await failureOf(quick.deliver(job({ fields: {} }), rig().ctx))).data, { field: 'series' });
+  assert.equal((await failureOf(quick.deliver(job({ title: 'Much longer', fields: { series: 'x' } }), rig().ctx))).code, 'too_large');
+  assert.equal(fake.asked('/media').length, 0);
+  const first = job({ fields: { series: 'x', 'source-url': 'https://example.com/a' } });
+  const outcome = await quick.deliver(first, rig().ctx);
+  // An update is not asked for what counts for a new one only.
+  await quick.deliver(job({ fields: { 'source-url': '' }, ...next(first, outcome) }), rig().ctx);
+});
+
 test('an answer that was lost: asked again only where the same key makes no second post', async () => {
   const { fake, rig } = await site();
   fake.drop('/micropub', { method: 'POST' });

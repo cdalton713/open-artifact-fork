@@ -549,7 +549,7 @@ export function sendErrorWords(error: SendError, about: SendErrorAbout): SendWor
     case 'ip_not_allowed':
       return ip ? { key: 'sendErrorIp', params: { target, ip } } : { key: 'sendErrorIpUnknown', params: { target } };
     case 'invalid_request':
-      return field ? { key: 'sendErrorFieldInvalid', params: { field } } : { key: 'sendErrorInvalid', params: { target } };
+      return field ? { key: error.data?.expected === 'url' ? 'sendErrorFieldAddress' : 'sendErrorFieldInvalid', params: { field } } : { key: 'sendErrorInvalid', params: { target } };
     case 'not_found':
       return { key: 'sendErrorNotFound' };
     case 'not_granted':
@@ -595,7 +595,7 @@ export function sendErrorDetail(error: SendError, about: Pick<SendErrorAbout, 'p
   const { code, message } = error.data?.upstream ?? {};
   const number = code === undefined || code === '' ? '' : `(${code})`;
   // A form's field says all of it, but for what is wrong with a value; so does a code with words of its own.
-  const told = (!about.field || error.code === 'invalid_request') && !exactWords(error, about.provider) && (TOLD_BY_MESSAGE.has(error.code) || (error.code === 'needs_sign_in' && !!number));
+  const told = (!about.field || (error.code === 'invalid_request' && !error.data?.expected)) && !exactWords(error, about.provider) && (TOLD_BY_MESSAGE.has(error.code) || (error.code === 'needs_sign_in' && !!number));
   // What a site answers is anyone's text: in quotation marks, so that it does not read as ours.
   const answered = message?.trim() && about.provider === 'micropub' ? `“${message.trim()}”` : message?.trim();
   const said = told ? [error.message, error.fix] : [answered];

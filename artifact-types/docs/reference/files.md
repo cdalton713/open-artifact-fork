@@ -56,7 +56,7 @@ To crop an image with `update`, target the individual media character from the o
 
 | Format | Comes across | Stays behind |
 |---|---|---|
-| Markdown (`.md`, `.txt`) | What Writing's markdown takes (`$…$` formulas too), and what files from elsewhere hold too: front matter (its `title` names a new doc), setext headings, reference links, indented code, bare URLs, entities, simple inline HTML. One tab per `<!-- tab: name -->` line, as `export` writes them. Links to the file's own headings (`#risks`, the second `#risks-1`) go to those headings. UTF-8, UTF-16 or GB18030. | Pictures on the web stay links (nothing is fetched; a note says how many). `import` brings the pictures in the file's own folder; from the page, which gets only the one file, they stay their descriptions. |
+| Markdown (`.md`, `.txt`) | What Writing's markdown takes (`$…$` formulas too), and what files from elsewhere hold too: front matter (its `title` names a new doc, and the rest becomes the new doc's `properties`), setext headings, reference links, indented code, bare URLs, entities, simple inline HTML. One tab per `<!-- tab: name -->` line, as `export` writes them. Links to the file's own headings (`#risks`, the second `#risks-1`) go to those headings. UTF-8, UTF-16 or GB18030. | Pictures on the web stay links (nothing is fetched; a note says how many). `import` brings the pictures in the file's own folder; from the page, which gets only the one file, they stay their descriptions. |
 | Word (`.docx`) | Headings, marks (text colours too, when they are the page's own five), lists and their numbering, tables with merged cells and widths, quotes, code, rules, links (to the file's own headings and bookmarks too), pictures, footnotes (at the end). A one-cell table ruled only down its left side, as some editors write a quotation, comes as a quote. Large first words, bold or centred, half again the body's size and larger than every heading, come as the title. Tracked changes read as accepted. | Page layout, headers and footers, comments, drawn shapes and charts, a table of contents (the headings make their own). |
 | PDF | A tagged PDF, as Word and browsers print them today, comes back by its structure: headings, lists, tables, figures with their descriptions, bold, code, links. Any other is read from its layout: headings by size, lists by their markers, tables by columns that line up. | Underlines, highlights and text colours; drawings that aren't pictures; merged cells. A layout read can misplace things, above all in several columns. |
 
@@ -207,7 +207,10 @@ The person sets these places up in **Settings → Send targets**; their keys are
 send the doc there when the person asks, in two calls:
 
 1. `Artifact {action: "call", url, name: "send", args: {}}` answers `targets` (each with its name `to`, `ready`, `allowed`,
-   the `fields` it takes and `last`, what was sent there before), `tabs`, `digest` and `pictures`, the uploads in the text.
+   the `fields` it takes, `filled`, what goes into those you leave out, and `last`, what was sent there before), `tabs`,
+   `digest` and `pictures`, the uploads in the text. `filled` comes from the doc's `properties` (tabs.md, "The doc's patch")
+   and, for a translation, from its line `Original: [title](https://…)` or 原文：…. A field with `format: "url"` takes a web
+   address only.
 2. `args: {to, title?, fields?, tab?, mode?}` sends it. A send where `last` is replaces that one, with whatever the person
    changed in it by hand; `mode: "new"` makes another. Ask which when they may have worked on it there.
 
@@ -240,7 +243,7 @@ Artifact {action: "call", url, name: "send", args: {to: "wechat", title: "…", 
 - Original-content marks, rewards, albums, mass sending and a time to publish are not in WeChat's draft API: the person sets
   them at mp.weixin.qq.com when they publish.
 - Afterwards say that it is in the drafts and not published, give the `url`, and pass on the `notes` (what did not come
-  along). On an `error`, give its `message` and `fix`; do not send again by yourself.
+  along). On an `error`, give its `message` and `fix`; do not send again by yourself. When the person has you send again, files that went up are not uploaded twice.
 
 A blog or website (`provider: "micropub"`) takes, unless its `fields` say otherwise, `digest`, `tags` (separated by commas),
 `cover`, `slug` (the end of the post's address) and `publish`. A new post is a draft unless `publish` is `true`: only when

@@ -236,10 +236,19 @@ async function formOf(picture: SendPictureFile, name: string): Promise<FormData>
   return form;
 }
 
-/** Uploads the pictures, each one once, a few at a time; WeChat's address for each key. */
-async function uploadPictures(pictures: SendPictureFile[], account: Account, ctx: SendContext): Promise<Map<string, string>> {
-  const distinct = [...new Map(pictures.map((picture) => [picture.key, picture])).values()];
+/**
+ * Uploads the pictures, each one once, a few at a time; WeChat's address for each key. One that a send put there before
+ * it failed is used again: its address does not end.
+ */
+async function uploadPictures(pictures: (SendPictureFile & { name: string })[], account: Account, ctx: SendContext): Promise<Map<string, string>> {
   const addresses = new Map<string, string>();
+  const distinct = [...new Map(pictures.map((picture) => [picture.key, picture])).values()].filter(({ key, name }) => {
+    // Without a fingerprint a picture has its name for a key, which is another one's next time.
+    const address = key === name ? undefined : ctx.left?.get(key);
+    if (isWebAddress(address)) addresses.set(key, address);
+    return !addresses.has(key);
+  });
+  const had = addresses.size;
   let next = 0;
   let failed = false;
   if (distinct.length) ctx.progress('pictures', 0, distinct.length);
@@ -250,7 +259,8 @@ async function uploadPictures(pictures: SendPictureFile[], account: Account, ctx
         const answer = await account.call('media/uploadimg', { form: await formOf(picture, `picture-${next}`), timeoutMs: UPLOAD_MS });
         if (!isWebAddress(answer.url)) throw new SendFailure('upstream_error', 'WeChat took a picture but gave no address for it.', { fix: 'Try again.' });
         addresses.set(picture.key, answer.url);
-        ctx.progress('pictures', addresses.size, distinct.length);
+        if (picture.key !== picture.name) ctx.left?.put(picture.key, answer.url);
+        ctx.progress('pictures', addresses.size - had, distinct.length);
       } catch (error) {
         failed = true;
         throw error;
@@ -344,9 +354,16 @@ async function deliver(job: SendJob, ctx: SendContext): Promise<SendOutcome> {
   const bytes = Buffer.byteLength(content);
   if (bytes >= CONTENT_BYTES) throw tooLarge('text', `The text is ${bytes} bytes with its formatting; WeChat takes less than ${CONTENT_BYTES}.`, CONTENT_BYTES, bytes, 'Shorten it, or send it in parts (a tab at a time).');
 
-  const kept = previous?.keep?.[cover.key];
+  // The cover may be a picture of the text too: its id is another thing than that one's address.
+  const coverKey = `cover:${cover.key}`;
+  const newCover = async (): Promise<string> => {
+    const id = await uploadCover(cover, 'image', account);
+    ctx.left?.put(coverKey, id);
+    return id;
+  };
+  const kept = previous?.keep?.[cover.key] ?? ctx.left?.get(coverKey);
   if (!kept) ctx.progress('upload');
-  let coverId = kept ?? (await uploadCover(cover, 'image', account));
+  let coverId = kept ?? (await newCover());
 
   let comments = job.fields.comments === true;
   const digest = typeof job.fields.digest === 'string' ? text(job.fields.digest) : [...article.digest].slice(0, DIGEST_LENGTH).join('');
@@ -382,7 +399,7 @@ async function deliver(job: SendJob, ctx: SendContext): Promise<SendOutcome> {
   let refusal: unknown;
   // Comments are on by default, and many accounts cannot have them (88000): the text then goes without.
   let uncommented = false;
-  if (kept) others.push(() => uploadCover(cover, 'image', account));
+  if (kept) others.push(newCover);
   if (cover.mime === 'image/jpeg' && cover.bytes <= THUMB_BYTES) others.push(() => uploadCover(cover, 'thumb', account));
   for (;;) {
     try {

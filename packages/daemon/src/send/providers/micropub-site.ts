@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
+  httpAllowance,
   isLoopbackHostName,
   SEND_SITE_KEY,
   SEND_SITE_PROPERTIES,
@@ -25,7 +26,7 @@ import {
 import { placeName } from '../../person-step.ts';
 import { atLeastOne, fieldPart, FIELDS_MOST, labelPart, pictureLimitsOf, videoLimitsOf, type WrongPart } from '../command.ts';
 import { SendFailure, type SendContext, type SendDescription } from '../provider.ts';
-import { ask, isObject, objectOf, said, textOf, upstream, UPLOAD_MS, type Answer, type Ask } from './http.ts';
+import { ask, isObject, isThere, objectOf, said, textOf, upstream, UPLOAD_MS, type Answer, type Ask } from './http.ts';
 
 export const micropubInfo = sendProviderOf('micropub')!;
 
@@ -338,6 +339,17 @@ export class Site {
     });
     if (refused.code === 'bad_credentials' || refused.code === 'rate_limited') throw refused;
     return { refused };
+  }
+
+  /**
+   * Whether a file that an earlier send put here is still served, asked as a reader would, without the token. The address
+   * is one the site gave: a name of this computer or a private network is asked only where the site itself is there.
+   */
+  async serves(address: string, mime: string, media: URL): Promise<boolean> {
+    const url = new URL(address);
+    const own = url.host === this.endpoint.host || url.host === media.host;
+    if (!own && (url.protocol !== 'https:' || httpAllowance(url.hostname) !== 'refused')) return false;
+    return isThere(address, mime.split('/')[0]!, { label: this.host, signal: this.ctx.signal });
   }
 
   /** The address an answer gives in `Location`: a web address without the token in it, or undefined. */

@@ -267,7 +267,7 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
 读取时不会运行用户的程序，也不会导出文档。
 
 1. `Artifact {action: "call", url, name: "send", args: {}}` 返回 `{title, digest?, tabs?, pictures?, targets, note}`。每个目标有
-   `to`（名字）、`provider?`、`label`、`titleMax?`、`fields`（标题以外要填的）、`update`（`replace` 或 `none`）、`leaves`（`draft` 或 `document`）、
+   `to`（名字）、`provider?`、`label`、`titleMax?`、`fields`（标题以外要填的）、`filled?`（你不写时，会按文档自己的信息填什么）、`update`（`replace` 或 `none`）、`leaves`（`draft` 或 `document`）、
    `allowed`（你能不能往那里发）、`ready`、`problem?` 和 `last?`（上次发过去的）。`pictures` 是正文里的上传图片，封面可以用其中一张的
    `ref`。一个目标都没有时，告诉用户去首页的**设置 → 发送目标**添加。
 2. `args: {to, title?, fields?, tab?, mode?, force?}` 发送。只读会话（`modify: false`）可以查看目标，不能发送。
@@ -281,6 +281,10 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
    - 博客或网站（`provider: "micropub"`）的 `fields`：`digest`（摘要）、`tags`（标签，用逗号分开）、`cover`（封面）、`slug`（网址短名）、
      `publish`（直接发布），以及网站自己加的字段。有的网站会少几项。新文章默认是草稿，只有用户要求发布时才写 `publish: true`。
      网站没有说明支不支持草稿时，草稿也可能直接公开，`notes` 会写明：请用户打开看一眼。更新不会改变文章是否公开。
+   - 文档可以存下自己的信息，每次发送都用得上：用 `update` 给 project 打补丁，路径是 `["properties", "<名字>"]`，值是一段文字或一组文字，
+     比如 `tags`、`summary`、`section`、`source-url`。它会填进同名（`name` 或 `label`）的字段，开关除外（见[自动填好的内容](send.zh-CN.md#自动填好的内容)）。
+     译文里“原文：[标题](https://…)”那一行会自动识别，不用另外设。只想用一次的内容写在 `fields` 里。
+   - 带 `format: "url"` 的字段只收网址，填了别的会在上传之前就拒绝。
    - 不写标题就用文档的标题，不写摘要就用正文开头。替换上次那篇时，其他没写的字段保持上次的内容。带 `default: true`
      的字段不写就是打开，要关就写 `false`：公众号的 `comments`（留言）就是这样。
    - 没返回 `tabs` 时省略 `tab`。有多个标签页时，填返回的 id 或名字，默认发第一个。要发整篇文档就填 `"all"`。
@@ -291,7 +295,7 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
 
 失败时返回 `{error: {code, message, fix?, data?}}`。把 `message` 和 `fix` 转告用户：要在微信加白名单的 IP（`ip_not_allowed`）、需要登录
 （`needs_sign_in`）、标题太长（`too_large`，`data.limit` 是上限）。`remote_changed` 表示有人在那边改过（博客上也可能只是发布了它）：先问用户，再用 `force: true` 重发。
-`uncertain` 表示可能已经发到了：请用户先去看一眼。不要自己重发。
+`uncertain` 表示可能已经发到了：请用户先去看一眼。不要自己重发。失败后再发时，已经传到公众号或博客的图片和视频会直接用，不会重传。
 
 发到公众号只会留下草稿，从不发布：要告诉用户。设置、测试和登录目标，在任何权限档位都会拒绝你；也不要索要密钥。通过站点的远程 MCP 调用返回
 `unsupported`：到发布这篇文档的电脑上发送。

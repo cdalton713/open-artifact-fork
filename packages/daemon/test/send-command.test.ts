@@ -93,6 +93,7 @@ test('describe: what it says of itself, checked', async () => {
   assert.deepEqual(sendDescriptionOf({ article: { pictures: { types: ['image/jpeg'], maxBytes: 10.5 } } }).article, { pictures: { types: ['image/jpeg'], maxBytes: 10 }, links: 'keep' });
   assert.deepEqual(sendDescriptionOf({ article: { pictures: { types: ['image/jpeg'] }, look: 'plain', markdown: true, videos: { types: ['video/mp4'] } } }).article, { pictures: { types: ['image/jpeg'] }, links: 'keep', look: 'plain', markdown: true, videos: { types: ['video/mp4'] } });
   assert.deepEqual(sendDescriptionOf({ fields: [{ name: 'series', required: true, newOnly: true }, { name: 'mood', newOnly: 'yes' }] }).fields, [{ name: 'series', label: 'series', type: 'text', required: true, newOnly: true }, { name: 'mood', label: 'mood', type: 'text' }]);
+  assert.deepEqual(sendDescriptionOf({ fields: [{ name: 'a', format: 'url' }, { name: 'b', format: 'date' }, { name: 'c', type: 'switch', format: 'url' }] }).fields, [{ name: 'a', label: 'a', type: 'text', format: 'url' }, { name: 'b', label: 'b', type: 'text' }, { name: 'c', label: 'c', type: 'switch' }]);
   // Nothing in a name turns the line around or breaks it.
   assert.equal(sendDescriptionOf({ label: 'My\u202e\u0007blog' }).label, 'My blog');
 });

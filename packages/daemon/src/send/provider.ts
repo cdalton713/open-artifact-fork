@@ -99,12 +99,24 @@ export interface SendContext {
   signal: AbortSignal;
   progress(step: SendStep, done?: number, total?: number): void;
   log(line: string): void;
+  /** In a send: the files that earlier ones put there and that no post took, as they failed or were stopped. */
+  left?: SendLeftFiles;
   /**
    * For a provider with `signIn`: a token that is good now. The service refreshes it through {@link SendSignIn.refresh}
    * one call at a time and keeps the answer before using it; `renew` asks for a new one after a refusal. Throws
    * `needs_sign_in`.
    */
   token(options?: { renew?: boolean }): Promise<string>;
+}
+
+/**
+ * Files at the service by their fingerprint, each with what uses it again (an address, an id). A provider writes each one
+ * down once it is there and takes those it finds in place of an upload; the service forgets them when the send ends well,
+ * and when it cannot tell how it ended, since a post may have them then.
+ */
+export interface SendLeftFiles {
+  get(key: string): string | undefined;
+  put(key: string, is: string): void;
 }
 
 export interface SendOutcome {

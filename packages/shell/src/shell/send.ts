@@ -7,7 +7,7 @@
  * A host app's *destinations* (`HostDestination`) are not this: those ask the agent to do something.
  */
 
-import { sendFieldsProblem, type ChromeReport, type SendDocFacts, type SendError, type SendErrorCode, type SendFactsResponse, type SendField, type SendNote, type SendRequest, type SendRun, type SendTargetView, type ShellBoot } from '@openartifactsai/protocol';
+import { sendFieldFrom, sendFieldProblem, sendFieldsProblem, type ChromeReport, type SendDocFacts, type SendError, type SendErrorCode, type SendFactsResponse, type SendField, type SendNote, type SendRequest, type SendRun, type SendTargetView, type ShellBoot } from '@openartifactsai/protocol';
 import { sendDraftsOf, sendTargetState, type SendTargetState } from '@openartifactsai/library-page/settings';
 import type { MessageKey } from '../lib/i18n.ts';
 
@@ -110,13 +110,15 @@ export function partsOf(tabs: SendDocFacts['tabs'], target: Pick<SendTargetView,
 /** Whether this part's last send can be replaced. */
 export const canUpdate = (target: Pick<SendTargetView, 'name' | 'update'>, part: Pick<SendPart, 'last'>): boolean => target.update === 'replace' && !!part.last[target.name];
 
-/** A field as it starts: what was sent last time, else the doc's own (its summary, when it fits), else the field's default. */
+/** A field as it starts: what was sent last time, else what the doc says of itself, else its first words for a summary or the field's default. */
 function fieldDefault(field: SendField, target: Pick<SendTargetView, 'name'>, { facts, last }: SendPart): string | boolean {
   // Said again for each new one: that the last post was published at once does not publish the next.
   if (field.type === 'switch' && field.newOnly) return field.default === true;
   const before = last[target.name]?.fields[field.name];
   if (field.type === 'switch') return typeof before === 'boolean' ? before : field.default === true;
   if (typeof before === 'string') return field.type === 'choice' && !field.choices?.some((choice) => choice.id === before) ? '' : before;
+  const own = sendFieldFrom(field, facts);
+  if (own !== undefined) return own;
   if (field.type === 'choice' && field.required) return field.choices?.[0]?.id ?? '';
   if (field.name === 'digest' && (field.type === 'text' || field.type === 'textarea')) return [...facts.digest].slice(0, field.maxLength ?? facts.digest.length).join('');
   return '';
@@ -163,6 +165,22 @@ const sentFields = (target: Pick<SendTargetView, 'fields'>, form: Pick<SendForm,
 export function formProblem(target: SendTargetView, form: SendForm): SendError | null {
   const fields = sentFields(target, form);
   return sendFieldsProblem({ ...target, fields }, form.title, Object.fromEntries(fields.map(({ name }) => [name, form.fields[name]])));
+}
+
+/**
+ * What is wrong with a field that the person can be told before they press Send: a text that is no web address where one
+ * is asked for. What is missing or too long the form shows in other ways.
+ */
+export function earlyProblem(field: SendField, form: Pick<SendForm, 'fields'>): SendError | null {
+  const problem = field.format ? sendFieldProblem(field, form.fields[field.name]) : null;
+  return problem?.data?.expected ? problem : null;
+}
+
+/** Whether a field stands as the doc's own information filled it: neither the person nor an earlier send said so. */
+export function fromDoc(field: SendField, target: Pick<SendTargetView, 'name'>, form: Pick<SendForm, 'fields' | 'touched'>, { facts, last }: SendPart): boolean {
+  if (form.touched.includes(field.name) || typeof last[target.name]?.fields[field.name] === 'string') return false;
+  const own = sendFieldFrom(field, facts);
+  return own !== undefined && own === form.fields[field.name];
 }
 
 /** `send.start`'s body. Fields the person emptied go along as empty, so that last time's do not come back. */
@@ -403,6 +421,12 @@ export function sendView(state: SendState, target: SendTargetView, t: (key: Mess
   // Not being signed in is what the state says already.
   if (stands.state !== 'ready') return { view: 'blocked', state: stands, error: error?.code === 'needs_sign_in' ? null : error };
   return { view: 'form', error };
+}
+
+/** How many files the last send left at the service without ending well: the next one uses them again. */
+export function keptFiles(state: Pick<SendState, 'runs'>, name: string): number {
+  const run = state.runs[name];
+  return run && run.state !== 'running' && run.state !== 'done' ? (run.kept ?? 0) : 0;
 }
 
 /** Why a send ended without a result. */

@@ -112,6 +112,7 @@ import {
   MEDIA_ACTION,
   SEND_ACTION,
   SEND_FORMATS,
+  sendFilled,
   type SendDrafts,
   type SendTargetView,
   isSendFormat,
@@ -3349,14 +3350,18 @@ export class Tools {
       if (args.to === undefined) {
         const { facts, targets, last } = await send.facts(record.id, typeof args.tab === 'string' ? args.tab : undefined);
         const mayModify = this.sessionMay(caller).modify !== false;
-        const places = targets.map((target) => ({
-          ...agentTarget(target, mayModify),
-          ...(target.titleMax ? { titleMax: target.titleMax } : {}),
-          fields: target.fields,
-          update: target.update,
-          ...(target.problem ? { problem: target.problem } : {}),
-          ...(last[target.name] ? { last: last[target.name] } : {}),
-        }));
+        const places = targets.map((target) => {
+          const filled = sendFilled(target.fields, facts, last[target.name]?.fields);
+          return {
+            ...agentTarget(target, mayModify),
+            ...(target.titleMax ? { titleMax: target.titleMax } : {}),
+            fields: target.fields,
+            ...(Object.keys(filled).length ? { filled } : {}),
+            update: target.update,
+            ...(target.problem ? { problem: target.problem } : {}),
+            ...(last[target.name] ? { last: last[target.name] } : {}),
+          };
+        });
         const allowed = places.filter((target) => target.allowed);
         return {
           title: facts.title,

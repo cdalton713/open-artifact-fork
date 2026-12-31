@@ -1314,7 +1314,10 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   (docs-editor's `topbar/drawn-export.ts`). The daemon delivers: `SendService` (`send/service.ts`) fills in what was left out, runs the export
   (`Tools.sendSource`, up to 5 minutes, into a temporary folder it checks and removes; inside the artifact's `exports/`
   when the artifact is confined to a workspace), hands the file to a `SendProvider` (`send/provider.ts`) and keeps a
-  record for the next update. One send runs per artifact and target, for 10 minutes at most; a cancel, a time limit and a
+  record for the next update. What was left out comes from the caller's last send, else from the doc (`sendFieldFrom` in the protocol, used by the form
+  too: `facts.properties` are the doc's `properties` in `doc.json` and the original its text names, docs-core's `properties.ts`;
+  never a switch), else from the field's default. `sendFieldsProblem` then checks every field, also in the form (`format: "url"`), before anything
+  is converted or uploaded; a site's provider checks again with what the site says at that moment. One send runs per artifact and target, for 10 minutes at most; a cancel, a time limit and a
   connection that broke after the request went out (`uncertain`) are told apart, and nothing is sent again by itself.
   - Providers are `send/providers/` (WeChat, Feishu, Google Docs, and `micropub` for a blog or website; `index.ts` lists
     them, `SEND_PROVIDERS` in the protocol describes them) and `send/command.ts`, a program of the person's ([protocol](../integrating/send-program.md)), run by
@@ -1330,6 +1333,11 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
     changed), `send-tokens.json` (`send/tokens.ts`: one refresh at a time, new tokens on disk before they are used) and
     `send/<artifact id>.json` (`send/records.ts`) are in the home folder, mode `0600`. Records outlive a move to the trash.
     They go with their target, and at the daemon's start when the artifact is in neither place (`prune`).
+  - A record also holds `left`: files that a send put at WeChat or a site, by their fingerprint, written as each arrives
+    (`SendContext.left`) and kept for 7 days. The next send of that artifact there uses them, after a look whether each is
+    still there (`isThere`: `HEAD` without the token, no redirect). They are dropped when a send ends well (the post's own
+    record has them then) or `uncertain`, and when the target's address or account changes. An address with a secret in it is
+    not written.
     `SendScrubber` (`send/scrub.ts`) takes the keys and tokens out of answers, events and the log.
   - Sign-in (`send/signin.ts`) is OAuth with PKCE. `send.callback` is another site sending the browser back, so it is the
     one route without the origin check: its `state` works once, for ten minutes, on this computer's own address only. It

@@ -3,7 +3,8 @@
  * publish it, or put in place of the one an earlier send made.
  *
  * The files go up first, one at a time (a static site often writes each into a commit of its own, and those collide),
- * so nothing is made when a picture fails. A new post goes out once: a site that honours `Idempotency-Key` is asked
+ * so nothing is made when a picture fails. What went up is written down at once: a send after one that failed uses it
+ * again where the site still shows it. A new post goes out once: a site that honours `Idempotency-Key` is asked
  * again when its answer was lost, any other may have made it.
  *
  * An update never touches whether a post is published. Before it the post is read back (`q=source`) and compared with
@@ -12,7 +13,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { ARTICLE_PICTURE_SCHEME, ARTICLE_VIDEO_SCHEME, type SendNote } from '@openartifactsai/protocol';
+import { ARTICLE_PICTURE_SCHEME, ARTICLE_VIDEO_SCHEME, sendFieldsProblem, type SendNote } from '@openartifactsai/protocol';
 import { SendFailure, type SendContext, type SendDescription, type SendJob, type SendOutcome, type SendProvider } from '../provider.ts';
 import { pause, UPLOAD_MS, type Answer } from './http.ts';
 import { examineSite } from './micropub-check.ts';
@@ -42,6 +43,10 @@ function check(job: SendJob, description?: SendDescription): void {
   if (job.previous && description?.update === 'none') {
     throw new SendFailure('unsupported', 'This site cannot change a post that is there.', { fix: 'Send it as a new one.' });
   }
+  // The form was checked against what the site said a while ago: the site refuses a post by what it says now.
+  const own = (description?.fields ?? []).filter((field) => !isOurField(field.name) && field.type !== 'picture' && !(field.newOnly && job.previous));
+  const problem = sendFieldsProblem({ fields: own, ...(description?.titleMax ? { titleMax: description.titleMax } : {}) }, job.title, Object.fromEntries(own.map(({ name }) => [name, job.fields[name]])));
+  if (problem) throw new SendFailure(problem.code, problem.message, { ...(problem.fix ? { fix: problem.fix } : {}), ...(problem.data ? { data: problem.data } : {}) });
 }
 
 // ---- the files ------------------------------------------------------------------------------------------------------
@@ -54,6 +59,31 @@ interface Upload {
   name: string;
   /** The field an error names: `pictures`, `videos`, or a picture field. */
   field: string;
+}
+
+/** How many files are looked for at the site at once. */
+const LOOKS = 6;
+
+/** The keys that are no fingerprint: a file without one has its name for a key, which is another file's next time. */
+const namesOf = ({ pictures, videos = [] }: NonNullable<SendJob['article']>): Set<string> => new Set([...pictures, ...videos].filter((file) => file.key === file.name).map((file) => file.key));
+
+/** The address of each of `files` that an earlier send put there without ending well, where the site still shows it. */
+async function leftThere(files: Upload[], site: Site, media: URL, ctx: SendContext): Promise<Map<string, string>> {
+  const addresses = new Map<string, string>();
+  const left = files.flatMap((file) => {
+    const address = site.webAddress(ctx.left?.get(file.key));
+    return address ? [{ file, address }] : [];
+  });
+  let next = 0;
+  const looker = async (): Promise<void> => {
+    while (next < left.length) {
+      const { file, address } = left[next++]!;
+      if (await site.serves(address, file.mime, media)) addresses.set(file.key, address);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LOOKS, left.length) }, looker));
+  if (left.length) ctx.log(`${addresses.size} of ${left.length} files are there from a send that did not end well`);
+  return addresses;
 }
 
 /** What a file is called at the site: the same for the same file and never another post's, as some sites keep the name. */
@@ -72,10 +102,13 @@ function filesOf(job: SendJob): Upload[] {
   return [...distinct.values()];
 }
 
-/** The address of each file by its key: those the last send kept, and the ones uploaded now. A video the site refuses has none. */
-async function uploadFiles(files: Upload[], site: Site, config: SiteConfig, kept: Record<string, string>, ctx: SendContext): Promise<Map<string, string>> {
+/**
+ * The address of each file by its key: those the last send kept, those a failed one left, and the ones uploaded now. A
+ * video the site refuses has none. `names`: the keys that are no fingerprint.
+ */
+async function uploadFiles(files: Upload[], names: ReadonlySet<string>, site: Site, config: SiteConfig, kept: Record<string, string>, ctx: SendContext): Promise<Map<string, string>> {
   const addresses = new Map<string, string>();
-  const missing: Upload[] = [];
+  let missing: Upload[] = [];
   for (const file of files) {
     const address = site.webAddress(kept[file.key]);
     if (address) addresses.set(file.key, address);
@@ -87,13 +120,17 @@ async function uploadFiles(files: Upload[], site: Site, config: SiteConfig, kept
     if (picture) throw new SendFailure('unsupported', `${site.host} takes no files, so ${picture.field === 'cover' ? 'the cover' : 'its pictures'} cannot go along.`, { fix: `Send it without ${picture.field === 'cover' ? 'the cover' : 'pictures'}, or give the site a media endpoint.`, data: { field: picture.field } });
     return addresses;
   }
+  for (const [key, address] of await leftThere(missing.filter((file) => !names.has(file.key)), site, media, ctx)) addresses.set(key, address);
+  missing = missing.filter((file) => !addresses.has(file.key));
   if (!missing.length) return addresses;
   site.allowFiles(media);
   ctx.progress('pictures', 0, missing.length);
   for (const [i, file] of missing.entries()) {
     const outcome = await site.upload(media, file, file.name, file.field);
-    if ('address' in outcome) addresses.set(file.key, outcome.address);
-    else if (file.field !== 'videos') throw outcome.refused;
+    if ('address' in outcome) {
+      addresses.set(file.key, outcome.address);
+      if (!names.has(file.key)) ctx.left?.put(file.key, outcome.address);
+    } else if (file.field !== 'videos') throw outcome.refused;
     else ctx.log(`a video was refused: ${outcome.refused.message}`);
     ctx.progress('pictures', i + 1, missing.length);
   }
@@ -282,11 +319,10 @@ async function versionNow(site: Site, address: string, ctx: SendContext, timing:
 
 /** What `remote.keep` holds for the next send: the address of each file in the post, and which picture each field has. */
 function keepOf(job: SendJob, addresses: Map<string, string>): Record<string, string> {
-  // A file without a fingerprint has its name for a key, which is another file's next time.
-  const named = new Set([...job.article!.pictures, ...(job.article!.videos ?? [])].filter((file) => file.key === file.name).map((file) => file.key));
+  const names = namesOf(job.article!);
   const before = Object.entries(job.previous?.keep ?? {}).filter(([key]) => key.startsWith(keptField('')) && !job.last?.fields[key.slice(keptField('').length)]);
   return Object.fromEntries([
-    ...[...addresses].filter(([key]) => !named.has(key)),
+    ...[...addresses].filter(([key]) => !names.has(key)),
     ...before,
     ...Object.entries(job.pictures).map(([field, picture]) => [keptField(field), picture.key] as const),
   ]);
@@ -301,7 +337,7 @@ async function deliver(job: SendJob, ctx: SendContext, timing: MicropubTiming): 
   const { previous } = job;
   const stands = previous ? await compare(site, job) : '';
 
-  const addresses = await uploadFiles(filesOf(job), site, config, previous?.keep ?? {}, ctx);
+  const addresses = await uploadFiles(filesOf(job), namesOf(job.article!), site, config, previous?.keep ?? {}, ctx);
   const filled = filledText(job.article!, addresses);
   const content = contentOf(filled);
   const notes: SendNote[] = [

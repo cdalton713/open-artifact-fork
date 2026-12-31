@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LIBRARY_ROUTES, SEND_LIBRARY_ROUTES, SEND_PROVIDERS, sendFieldsProblem, sendLength, sendProviderOf, sendsDraftOnly, sendTargetProblem } from '../src/index.ts';
+import { LIBRARY_ROUTES, SEND_LIBRARY_ROUTES, SEND_PROVIDERS, sendFieldFrom, sendFieldsProblem, sendFilled, sendLength, sendProviderOf, sendsDraftOnly, sendTargetProblem } from '../src/index.ts';
 
 test('a target is a known service or a program, with its secrets apart from its settings', () => {
   assert.equal(sendTargetProblem({ provider: 'wechat', settings: { appId: 'wx1' }, secrets: { appSecret: 's' } }), null);
@@ -37,6 +37,36 @@ test('a title and fields are counted in characters and checked before anything i
   assert.equal(sendFieldsProblem(wechat, 'x', { comments: 'yes' })?.code, 'invalid_request');
   assert.equal(sendFieldsProblem(wechat, 'x', { nope: 'yes' })?.code, 'invalid_request');
   assert.equal(sendFieldsProblem({ fields: [{ name: 'to', label: 'To', type: 'text', required: true }] }, 'x', {})?.code, 'missing_field');
+});
+
+test('a field for a web address takes nothing else, and says so by its own data', () => {
+  const wechat = sendProviderOf('wechat')!;
+  const problem = (sourceUrl: string) => sendFieldsProblem(wechat, 'x', { sourceUrl });
+  for (const good of ['', '  ', 'https://example.com', ' https://example.com/a?b=c#d ', 'http://例え.jp/道', 'HTTPS://EXAMPLE.COM/']) assert.equal(problem(good), null, good);
+  for (const bad of ['The title of the original', 'example.com/a', 'https://', 'https:///a', 'https://exa mple.com', 'ftp://example.com', 'javascript:alert(1)', 'see https://example.com']) {
+    assert.deepEqual([problem(bad)?.code, problem(bad)?.data], ['invalid_request', { field: 'sourceUrl', expected: 'url' }], bad);
+  }
+  assert.match(problem('x')!.fix!, /leave it empty/);
+  assert.doesNotMatch(sendFieldsProblem({ fields: [{ name: 'to', label: 'To', type: 'text', format: 'url', required: true }] }, 'x', { to: 'x' })!.fix!, /empty/);
+});
+
+test('a doc’s own properties fill the fields called as they are, but never a switch and nothing a field would refuse', () => {
+  const fields = [
+    { name: 'digest', label: 'Summary', type: 'textarea' as const, maxLength: 20 },
+    { name: 'tags', label: 'Tags', type: 'text' as const },
+    { name: 'cover', label: 'Cover', type: 'picture' as const },
+    { name: 'publish', label: 'Publish at once', type: 'switch' as const },
+    { name: 'section', label: '栏目', type: 'choice' as const, choices: [{ id: 'translations', label: '翻译' }] },
+    { name: 'source-url', label: 'Original', type: 'text' as const, format: 'url' as const },
+  ];
+  const pictures = [{ ref: 'blob/1', alt: '', w: 1, h: 1 }];
+  const filled = (properties: Record<string, string>, last?: Record<string, unknown>) => sendFilled(fields, { pictures, properties }, last);
+  assert.deepEqual(filled({ Summary: 'Short.', keywords: 'a, b', cover: 'blob/1', publish: 'true', section: '翻译', source_url: ' https://example.com/a ' }), { digest: 'Short.', tags: 'a, b', cover: 'blob/1', section: 'translations', 'source-url': 'https://example.com/a' });
+  assert.deepEqual(filled({ 栏目: 'Translations' }), { section: 'translations' }, 'by the label, and whatever its case');
+  assert.deepEqual(filled({ digest: 'much too long for the field', cover: '/etc/passwd', section: 'news', 'source-url': 'a title' }), {});
+  assert.deepEqual(filled({ tags: 'a', 'source-url': 'https://example.com' }, { tags: '' }), { 'source-url': 'https://example.com' }, 'what was sent before stands, also when it was emptied');
+  assert.equal(sendFieldFrom(fields[1]!, { pictures }), undefined);
+  assert.equal(sendFieldFrom(sendProviderOf('wechat')!.fields.find((field) => field.name === 'sourceUrl')!, { pictures, properties: { 'source-url': 'https://example.com' } }), 'https://example.com');
 });
 
 test('only a draft at a service the daemon knows counts as one: not a doc, nor what a program says of itself', () => {

@@ -98,6 +98,10 @@ in `read <root>` (or `$lid:p`).
   `sans`, `serif` or `mono`, or one most computers have: `arial`, `courier`, `georgia`, `helvetica`, `times`,
   `verdana`. `headingFont` sets headings 1 to 3; headings 4 to 6 and the body use `textFont`, on the page and in Word,
   PDF and HTML exports alike.
+- `["properties", "<name>"]` sets what the doc says of itself beside its text, a text or a list of texts (`tags`,
+  `summary`, `section`, `source-url`, …); `["properties"]` sets all at once; `delete` takes one or all out. `read <root>`
+  shows them. They are not on the page: a send fills the fields of the same name with them. Set them when the person
+  asks, or says how the doc is to be filed or sent.
 - `["locked"]` set (to `{}`, or `{"note": "<why>"}`) locks the doc, and `delete` unlocks it. Only an owner may:
   you act for the owner; a page whose person isn't one is refused with `not_owner`. While it is locked, a patch of
   `["locked"]` alone is the only write that lands; anything else, a lock patch mixed with other entries included,

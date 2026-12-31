@@ -340,7 +340,8 @@ example, an account with `provider: "wechat"` may have `to: "mp"`. Check `ready`
 `leaves` (draft or document) and `supports` (field names such as `cover`). Reading runs no target program and exports nothing.
 
 1. `Artifact {action: "call", url, name: "send", args: {}}` answers `{title, digest?, tabs?, pictures?, targets, note}`. Each
-   target has `to` (its name), `provider?`, `label`, `titleMax?`, `fields` (what it asks for besides the title), `update` (`replace` or `none`),
+   target has `to` (its name), `provider?`, `label`, `titleMax?`, `fields` (what it asks for besides the title), `filled?` (what goes into
+   those you leave out, from what the doc says of itself), `update` (`replace` or `none`),
    `leaves` (`draft` or `document`), `allowed` (you may send there), `ready`, `problem?` and `last?` (what was sent there last).
    `pictures` are the uploads in the text, which a cover can be picked from by `ref`. With no target, tell the person where to
    add one: **Settings → Send targets** on the home page.
@@ -358,6 +359,11 @@ example, an account with `provider: "wechat"` may have `to: "mp"`. Check `ready`
      `publish` is `true`: set that only when the person asked you to publish. When the site does not say whether it keeps
      drafts, the draft may be public at once, and `notes` says so: tell the person to open it and look. An update never
      changes whether the post is public.
+   - The doc can say things of itself for every send: `update` its project with a patch of `["properties", "<name>"]`, a text
+     or a list of texts, such as `tags`, `summary`, `section` or `source-url`. One fills the field of the same name or label,
+     never a switch ([what is filled in](send.md#what-is-filled-in-for-you)). A translation's original comes from its line
+     `Original: [title](https://…)` by itself. For one send only, use `fields`.
+   - A field with `format: "url"` takes a web address, else the send is refused before anything goes up.
    - A title left out is the doc's own. A summary left out is its first words. When the send replaces an earlier one, the
      other fields stay as they were then. A field with `default: true` is on unless you say `false`: WeChat's `comments`.
    - Omit `tab` if the answer has no `tabs`. Otherwise use the returned id or name, or `"all"` for the whole doc.
@@ -372,7 +378,8 @@ example, an account with `provider: "wechat"` may have `to: "mp"`. Check `ready`
 A failure is `{error: {code, message, fix?, data?}}`. Give the person the `message` and the `fix`: an address to allow at
 WeChat (`ip_not_allowed`), a sign-in (`needs_sign_in`), a title that is too long (`too_large`, with `data.limit`). On
 `remote_changed` someone edited it there since (at a blog perhaps only published it): ask before you send again with `force: true`. On `uncertain` it may have
-arrived all the same: have the person look first. Never send again by yourself.
+arrived all the same: have the person look first. Never send again by yourself. When you do send again after a failure, pictures and videos that
+went up to WeChat or a blog are used and not uploaded twice.
 
 A WeChat send leaves a draft and never publishes: say so. Setting a target up, testing it and signing in are refused to you
 at every access level, and you never ask for a key. A site's remote MCP answers `unsupported`: send from the computer the

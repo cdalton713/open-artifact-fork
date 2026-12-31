@@ -43,6 +43,8 @@ import {
   isText,
   newBlock,
   recordWrite,
+  type DocProperties,
+  type DocProperty,
 } from '@openartifactsai/docs-core';
 
 export const MANIFEST_FILE = 'doc.json';
@@ -95,6 +97,8 @@ export interface Manifest {
   visuals?: Record<string, DocVisual>;
   /** How the page shows the doc: fonts (headingFont, textFont), where the tabs go (tabsLocation) and the like. The page owns the keys. */
   display?: Record<string, unknown>;
+  /** What the doc says of itself beside its text (tags, a summary, where the original is): a send fills its fields with it. */
+  properties?: DocProperties;
   /** Deleted tabs that can be restored, by id: their content waits in tabs/.deleted/. */
   deleted?: Record<string, DeletedTab>;
   /** Tabs brought back for the edits someone had made in them offline, until they are deleted again. */
@@ -1210,6 +1214,18 @@ export class DocStore {
       if (Object.keys(display).length) this.manifest.display = display;
       else delete this.manifest.display;
     }
+    this.touch();
+  }
+
+  /** Sets one property, or all of them when name is undefined; undefined takes it out. */
+  setProperty(name: undefined, value: DocProperties | undefined): void;
+  setProperty(name: string, value: DocProperty | undefined): void;
+  setProperty(name: string | undefined, value: DocProperties | DocProperty | undefined): void {
+    this.assertUnlocked();
+    const { [name ?? '']: _was, ...others } = name === undefined ? {} : (this.manifest.properties ?? {});
+    const properties = name === undefined ? { ...(value as DocProperties | undefined) } : { ...others, ...(value === undefined ? {} : { [name]: value as DocProperty }) };
+    if (Object.keys(properties).length) this.manifest.properties = properties;
+    else delete this.manifest.properties;
     this.touch();
   }
 

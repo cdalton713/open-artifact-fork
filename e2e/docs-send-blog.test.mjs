@@ -14,7 +14,10 @@
 //  (d) Changed on the blog since, it is replaced only with `--force`; deleted there, it is sent anew with `--new`.
 //  (e) An agent is refused until the person allows it, and cannot run the check.
 //  (f) A site that does not say whether it keeps drafts: the send says to look. One that takes no video leaves its name.
-//  (g) The token is in nothing that was said, in no answer and no log; nothing is left in the doc's folder.
+//  (g) A blog with fields for the original: its link and title come from the line of the text that names it, its section
+//      and tags from what an agent wrote into the doc's properties. A title where a link belongs is refused before a file
+//      goes up. When the blog refuses the post, the next send uploads nothing again.
+//  (h) The token is in nothing that was said, in no answer and no log; nothing is left in the doc's folder.
 //
 // Skipped (with the reason) without Chrome or before `npm run build`.
 import assert from 'node:assert/strict';
@@ -79,6 +82,7 @@ describe('sending a doc to a blog', { skip: skip() }, () => {
     await ctx.daemon?.stop();
     await ctx.blog?.close();
     await ctx.fakes?.close();
+    await ctx.described?.close();
     removeTmp();
   });
 
@@ -210,10 +214,45 @@ describe('sending a doc to a blog', { skip: skip() }, () => {
     assert.equal(post.draft, false);
   });
 
+  it('fills in what the doc says of itself, and uses the files of a send that failed', T, async () => {
+    const field = (name, label, more) => ({ name, label, type: 'text', ...more });
+    const described = { fields: [field('source-url', 'Original link', { format: 'url' }), field('source-title', 'Original title'), { name: 'section', label: 'Section', type: 'choice', choices: [{ id: 'posts', label: 'Posts' }, { id: 'translations', label: 'Translations' }] }] };
+    const fake = (ctx.described = await startFakeMicropub({ describe: described }));
+    await addTarget('described', fake.endpoint, fake.token);
+    const original = 'https://example.com/the-original';
+    const credit = { type: 'paragraph', content: [words('Original: '), { type: 'text', text: 'The original, in full', marks: [{ type: 'link', attrs: { href: original } }] }, words(' · by Ada')] };
+    await inline([credit]);
+    await call('update', { call: { ref: { object: 'project', id: '' }, payload: { kind: 'patch', patch: [{ path: ['properties', 'tags'], op: 'set', value: ['notes', 'tools'] }, { path: ['properties', 'section'], op: 'set', value: 'Translations' }] } } });
+
+    const { targets } = JSON.parse(await call('send', {}));
+    const { filled } = targets.find(one => one.to === 'described');
+    assert.deepEqual(filled, { tags: 'notes, tools', 'source-url': original, 'source-title': 'The original, in full', section: 'translations' });
+
+    const uploads = () => fake.asked('/media').length;
+    const wrong = await run(['send', ctx.id, '--to', 'described', '--field', 'source-url=The original, in full'], undefined, { refused: true });
+    assert.match(wrong, /Original link is not a web address/);
+    assert.equal(uploads(), 0, 'files went up before the wrong field was told');
+
+    fake.fail('/micropub', { error: 'invalid_request', error_description: 'Not today.' }, { method: 'POST', status: 400 });
+    const refused = await run(['send', ctx.id, '--to', 'described'], undefined, { refused: true });
+    assert.match(refused, /Not today/);
+    // The photo, its crop, the SVG, the chart and the formula, and the video.
+    assert.equal(uploads(), 6);
+    assert.match(refused, /Files already there: 6\./);
+    assert.match(await send('--to', 'described'), /It is a draft at/);
+    assert.equal(uploads(), 6, 'files went up again');
+
+    const [post] = fake.posts.values();
+    assert.deepEqual([post.properties.category, post.properties.section, post.properties['source-url'], post.properties['source-title']], [['notes', 'tools'], ['translations'], [original], ['The original, in full']]);
+    const addresses = [...post.properties.content[0].html.matchAll(/(?:src|href)="(http:\/\/127[^"]+)"/g)].map(([, address]) => address);
+    assert.equal(new Set(addresses).size, 6);
+    for (const address of new Set(addresses)) assert.equal((await fetch(address)).status, 200, address);
+  });
+
   it('says no token and leaves nothing in the doc’s folder', T, () => {
     const left = fs.readdirSync(ctx.doc, { recursive: true }).filter(name => /^exports|article|open-artifacts-send/.test(String(name)));
     assert.deepEqual(left, []);
-    for (const secret of [TOKEN, ctx.fakes.token]) {
+    for (const secret of [TOKEN, ctx.fakes.token, ctx.described.token]) {
       assert.ok(!ctx.said.join('\n').includes(secret), 'a command said the token');
       assert.ok(!ctx.daemon.log().includes(secret), 'the daemon’s log has the token');
     }

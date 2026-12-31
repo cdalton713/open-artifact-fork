@@ -16,6 +16,7 @@ export * from './merge.ts';
 export * from './export-source.ts';
 export * from './article.ts';
 export * from './plain-text.ts';
+export * from './properties.ts';
 export * from './chip-text.ts';
 export * from './contents.ts';
 export * from './styles.ts';

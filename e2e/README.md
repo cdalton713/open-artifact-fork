@@ -1817,6 +1817,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - After an edit, sending again updates that post: a new title and tags, still a draft, the same address, no file uploaded again.
 - Changed on the blog, it is replaced only with `--force`. Deleted there, the send says so, and `--new --field publish=true` makes a post that is public.
 - An agent is refused until `--agent-may-send on`; then it makes a draft.
+- A site with fields for the original (`format: "url"`), its title and a section: the first two are filled from the line "Original: …" of the text, the section and the tags from properties an agent set, and `Artifact call send` lists them in `filled`. A title given as the link is refused with no file uploaded. After a post the site refuses, the command says how many files are there, and the next send makes the draft without uploading one.
 - A site that does not say whether it keeps drafts (the fake as WordPress is) and refuses the video: the command says to look at the post, and the video's name stands in its place. Published there and retitled here, the post keeps its address.
 - The token is in nothing the commands printed or the daemon logged, and nothing is left in the doc's folder.
 
@@ -1830,6 +1831,7 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A reload finds the send that runs, and cancelling it makes no draft.
 - **Let agents send here**: an agent's send to Google Docs is refused. Turned on in the target's form on the Export page, the same call makes the Google doc; Settings shows it on, and turned off there the agent is refused again. WeChat's row and form have no such switch, and its draft is the agent's to make all along.
 - A blog over Micropub, set up in Settings: the test in the form names the site and says that it keeps drafts, and leaves nothing there. The form on the Export page asks for tags, the site's own field and **Publish at once**, off; the post is a draft with the four pictures. Sending again picks the update, does not ask to publish and says so. Changed there, the post is replaced only after "Send anyway".
+- A doc with properties and a line that names its original, sent to a blog that asks for both: the form is filled in and says so, but **Publish at once** stays off though a property says `publish`. A title typed as the link is told when the field is left, not while typing, and Send leads back to it with nothing uploaded. When the site refuses the post, the form says that four files are there, and the next send uploads none.
 - A slide deck's Export page has no "Send to", and the page logs no error for having asked.
 - No secret and no token in the pages' markup, in the answers they got or in the daemon's log.
 

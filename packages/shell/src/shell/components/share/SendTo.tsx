@@ -16,7 +16,7 @@ import { ago, copyText } from '../../../lib/format.ts';
 import { t, type MessageKey } from '../../../lib/i18n.ts';
 import { openExternal } from '../../bridge.ts';
 import { cancelSend, changeSend, leaveSendPage, letAgentsSend, openSendPage, openSendSettings, sendAsNew, signInSend, startSend, uploadSendPicture } from '../../send-actions.ts';
-import { canUpdate, docTabs, draftRisk, draftUnsure, errorField, fieldWords, formPart, lookAt, noteGroups, openWords, partsOf, PUBLISH, remediesOf, resultLink, resultWords, sendView, shownFields, shownRun, stepShare, stepWords, type SendForm, type SendPart, type SendRemedy, type SendState, type Words } from '../../send.ts';
+import { canUpdate, docTabs, draftRisk, draftUnsure, earlyProblem, errorField, fieldWords, formPart, fromDoc, keptFiles, lookAt, noteGroups, openWords, partsOf, PUBLISH, remediesOf, resultLink, resultWords, sendView, shownFields, shownRun, stepShare, stepWords, type SendForm, type SendPart, type SendRemedy, type SendState, type Words } from '../../send.ts';
 import { useBoot, useShell } from '../../store.ts';
 import { OPENS, PanelBody, PanelHeader, PanelLine, PanelRow, RowGroup } from './PanelRows.tsx';
 import { PanelButton } from './parts.tsx';
@@ -320,6 +320,12 @@ function Row({ id, label, count, max, hint, error, children }: { id: string; lab
 const describedBy = (id: string, { error, hint, long }: { error?: string | undefined; hint?: string | undefined; long?: boolean }): string | undefined =>
   [error && `${id}-error`, hint && `${id}-hint`, long && `${id}-count`].filter(Boolean).join(' ') || undefined;
 
+/** What is wrong with a field, called by its label. */
+function wrongWords(error: SendError, target: SendTargetView, title: string, field: string): string {
+  const about = { target: title, provider: target.provider, field };
+  return [sendText(sendErrorWords(error, about), t), sendErrorDetail(error, about)].filter(Boolean).join(' ');
+}
+
 const SELECT_CLASS = 'h-7 w-full min-w-0 rounded-control border border-line bg-surface-2 px-2 text-sm! text-fg outline-none focus:border-accent';
 
 function Form({ target, title, error }: { target: SendTargetView; title: string; error: SendError | null }) {
@@ -339,12 +345,9 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
   const parts = partsOf(docTabs(send), target);
   const busy = send.busy[name] !== undefined;
   const last = part?.last[name];
+  const kept = keptFiles(send, name);
   /** What is wrong with a field, by its label. */
-  const wrong = (field: string, label: string): string | undefined => {
-    if (!error || at !== field) return undefined;
-    const about = { target: title, provider: target.provider, field: label };
-    return [sendText(sendErrorWords(error, about), t), sendErrorDetail(error, about)].filter(Boolean).join(' ');
-  };
+  const wrong = (field: string, label: string): string | undefined => (error && at === field ? wrongWords(error, target, title, label) : undefined);
   const titleError = wrong('title', t('sendOutFieldTitle'));
   const risk = part ? draftRisk(target, form) : null;
   const titleLong = target.titleMax !== undefined && sendLength(form.title.trim()) > target.titleMax;
@@ -384,7 +387,7 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
             />
           </Row>
           {shownFields(target, form).map((field) => (
-            <Field key={field.name} id={`${id}-${field.name}`} target={target} field={field} form={form} part={part} busy={send.busy[name] === 'upload'} error={wrong(field.name, said(fieldWords(target, field, form).label))} onChange={(value) => change(field.name, value)} />
+            <Field key={field.name} id={`${id}-${field.name}`} target={target} title={title} field={field} form={form} part={part} busy={send.busy[name] === 'upload'} error={wrong(field.name, said(fieldWords(target, field, form).label))} onChange={(value) => change(field.name, value)} />
           ))}
           <Mode target={target} form={form} part={part} name={`${id}-mode`} onChange={(mode) => change('mode', mode)} />
           {target.leaves === 'draft' ? <p className="m-0 mt-3.5 text-note text-fg-muted">{t('sendOutToDrafts')}</p> : null}
@@ -405,6 +408,11 @@ function Form({ target, title, error }: { target: SendTargetView; title: string;
         <p id={`${id}-risk`} data-send-risk={risk} className="m-0 mt-3.5 flex gap-2 rounded-[14px] bg-surface-2 p-3">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
           <span className="min-w-0 break-words">{t('sendOutDraftUnknown')}</span>
+        </p>
+      ) : null}
+      {kept ? (
+        <p data-send-kept={kept} className="m-0 mt-3.5 text-note text-fg-muted">
+          {t('sendOutKept', { count: kept })}
         </p>
       ) : null}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
@@ -446,11 +454,15 @@ function AgentLeave({ target, busy }: { target: SendTargetView; busy: boolean })
   );
 }
 
-function Field({ id, target, field, form, part, busy, error, onChange }: { id: string; target: SendTargetView; field: SendField; form: SendForm; part: SendPart; busy: boolean; error?: string | undefined; onChange: (value: string | boolean) => void }) {
+function Field({ id, target, title, field, form, part, busy, error: refused, onChange }: { id: string; target: SendTargetView; title: string; field: SendField; form: SendForm; part: SendPart; busy: boolean; error?: string | undefined; onChange: (value: string | boolean) => void }) {
   const words = fieldWords(target, field, form);
   const label = said(words.label);
-  const hint = words.hint ? said(words.hint) : undefined;
+  const hint = sentences(words.hint ? said(words.hint) : '', fromDoc(field, target, form, part) ? t('sendOutFromDoc') : '') || undefined;
   const value = form.fields[field.name];
+  // Told as soon as the person goes on to something else, not while they write.
+  const [writing, setWriting] = useState(false);
+  const early = writing ? null : earlyProblem(field, form);
+  const error = refused ?? (early ? wrongWords(early, target, title, label) : undefined);
   if (field.type === 'switch') {
     // Why nothing can be sent yet is told here, where it is changed.
     const stops = field.name === PUBLISH && draftRisk(target, form) === 'no';
@@ -504,7 +516,15 @@ function Field({ id, target, field, form, part, busy, error, onChange }: { id: s
       {field.type === 'textarea' ? (
         <TextArea {...shared} rows={3} autosize className={cn('max-h-40', (error || long) && 'border-danger')} onChange={(event) => onChange(event.target.value)} />
       ) : (
-        <TextInput {...shared} autoComplete="off" className={cn('h-7 text-sm!', (error || long) && 'border-danger')} onChange={(event) => onChange(event.target.value)} />
+        <TextInput
+          {...shared}
+          {...(field.format === 'url' ? { inputMode: 'url' as const, placeholder: 'https://' } : {})}
+          autoComplete="off"
+          className={cn('h-7 text-sm!', (error || long) && 'border-danger')}
+          onFocus={() => setWriting(true)}
+          onBlur={() => setWriting(false)}
+          onChange={(event) => onChange(event.target.value)}
+        />
       )}
     </Row>
   );

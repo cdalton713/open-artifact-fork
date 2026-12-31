@@ -7,7 +7,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { articleDigest, articleDrawingPage, type ArticlePicture, type ArticleRequest, articleUploads, type ExportSource, imageInfo, isCodePicture, needsMaking, renderArticle } from '@openartifactsai/docs-core';
+import { articleDigest, articleDrawingPage, type ArticlePicture, type ArticleRequest, articleUploads, type ExportSource, imageInfo, isCodePicture, needsMaking, renderArticle, sentProperties } from '@openartifactsai/docs-core';
 import type { ArticleOptions, ArticleVideoLimits, SendArticle, SendArticlePicture, SendArticleVideo, SendDocFacts } from '@openartifactsai/protocol/send';
 import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { extensionOf } from '../http.ts';
@@ -201,11 +201,13 @@ export async function makeArticlePictures(store: DocStore, person: DocPerson, ta
 export function docFacts(store: DocStore, person: DocPerson, tab: string | undefined): SendDocFacts {
   const { source, names } = articleSourceOf(store, person, tab);
   const ids = store.tabIds();
+  const properties = sentProperties(store.manifest.properties, source.tabs[0]?.blocks ?? []);
   return {
     title: source.title,
     digest: articleDigest(source, names),
     tabs: ids.length > 1 ? ids.map(id => ({ id, name: store.tab(id).name })) : [],
     ...(ids.length === 1 ? { only: ids[0]! } : {}),
     pictures: articleUploads(source),
+    ...(Object.keys(properties).length ? { properties } : {}),
   };
 }

@@ -1427,6 +1427,8 @@
   "sendOutStepWait": "서비스의 처리를 기다리는 중…",
   "sendOutStepCount": "{total}개 중 {done}개",
   "sendOutGoesOn": "이 패널을 닫아도 보내기는 계속됩니다.",
+  "sendOutKept": "이미 올라간 파일: {count}개. 다음에 보낼 때 다시 올리지 않고 그대로 사용합니다.",
+  "sendOutFromDoc": "문서의 정보로 채웠습니다.",
   "sendOutCancel": "보내기 취소",
   "sendOutCancelling": "취소하는 중…",
   "sendOutDrafted": "{target}의 임시 보관함에 저장되었습니다.",

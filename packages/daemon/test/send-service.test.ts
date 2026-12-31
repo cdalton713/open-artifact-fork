@@ -47,6 +47,8 @@ interface World {
   exports: Record<string, unknown>[];
   dir: string;
   tasks: unknown[];
+  /** What the service was made with: another one of the same is the daemon started again. */
+  options: SendServiceOptions;
   /** Everything it said to pages, logs and agents, for looking for a key in. */
   said(): string;
 }
@@ -99,7 +101,7 @@ function world(providers: SendProvider[], over: { source?: Partial<SendSource>; 
     },
     ...over.source,
   };
-  const service = new SendService({
+  const options: SendServiceOptions = {
     providers: providers.map((p) => ({ ...p, deliver: (job, ctx) => { jobs.push(job); return p.deliver(job, ctx); } })),
     source: async (id) => {
       if (id !== ART) throw new OpenArtifactsError('not_found', `No artifact ${id}.`);
@@ -114,9 +116,10 @@ function world(providers: SendProvider[], over: { source?: Partial<SendSource>; 
     tmpRoot: dir,
     files: { targets: join(dir, 'send.json'), tokens: join(dir, 'send-tokens.json'), records: join(dir, 'send') },
     ...over.options,
-  });
+  };
+  const service = new SendService(options);
   services.push(service);
-  return { service, events, logs, jobs, exports, dir, tasks, said: () => JSON.stringify([events, logs, tasks]) };
+  return { service, options, events, logs, jobs, exports, dir, tasks, said: () => JSON.stringify([events, logs, tasks]) };
 }
 
 const mp = { name: 'mp', target: { provider: 'wechat', settings: { appId: 'wx1' }, secrets: { appSecret: SECRET } } };
@@ -621,6 +624,122 @@ test('a command line or an agent that updates keeps the fields it leaves out; a 
   // Comments are on until someone turns them off, and then stay off.
   assert.deepEqual(await fields({ fields: { comments: false } }, cli), { comments: false });
   assert.deepEqual(await fields({}, cli), { comments: false });
+});
+
+/** A provider that puts `files` there, uses what is left, and then does as `end` says. */
+const uploader = (files: () => string[], end: (ctx: SendContext) => Promise<SendOutcome>): { provider: SendProvider; went: string[] } => {
+  const went: string[] = [];
+  return {
+    went,
+    provider: provider('wechat', async (_, ctx) => {
+      for (const key of files()) {
+        if (ctx.left!.get(key)) continue;
+        went.push(key);
+        ctx.left!.put(key, `https://files.example.com/${key}`);
+      }
+      return end(ctx);
+    }),
+  };
+};
+
+test('the files of a send that failed are kept for the next one, until one ends well', async () => {
+  let files = ['a', 'b'];
+  let end = async (): Promise<SendOutcome> => { throw new SendFailure('invalid_request', 'Refused.', { data: { field: 'author' } }); };
+  const { provider: mine, went } = uploader(() => files, () => end());
+  const w = world([mine]);
+  await w.service.set(mp);
+  const refused = await send(w, { to: 'mp' });
+  assert.deepEqual([refused.state, refused.kept, went], ['failed', 2, ['a', 'b']]);
+  assert.equal(w.events.flatMap((event) => (event.type === 'send/progress' && event.run.state === 'failed' ? [event.run.kept] : []))[0], 2, 'the pages hear how many');
+  files = ['a', 'b', 'c'];
+  assert.equal((await send(w, { to: 'mp' })).kept, 3);
+  assert.deepEqual(went, ['a', 'b', 'c']);
+  // The daemon starts again: they are on the disk.
+  const again = new SendService({ ...w.options, providers: [mine] });
+  services.push(again);
+  const other = { ...w, service: again };
+  assert.deepEqual((await again.facts(ART)).last, {}, 'nothing was sent yet');
+  end = async () => ({ state: 'draft', remote: { id: 'm' } });
+  const done = await send(other, { to: 'mp' });
+  assert.deepEqual([done.state, done.kept, went], ['done', undefined, ['a', 'b', 'c']]);
+  // A post has them now: a new one gets its own.
+  await send(other, { to: 'mp', mode: 'new' });
+  assert.deepEqual(went, ['a', 'b', 'c', 'a', 'b', 'c']);
+});
+
+test('files are kept over a cancel, forgotten when nobody knows whether a post has them, and never another target’s or place’s', async () => {
+  let end = (ctx: SendContext): Promise<SendOutcome> => new Promise((_, reject) => ctx.signal.addEventListener('abort', () => reject(new SendFailure('cancelled', 'Stopped.'))));
+  const { provider: mine, went } = uploader(() => ['a'], (ctx) => end(ctx));
+  const w = world([mine]);
+  await w.service.set(mp);
+  await w.service.set({ ...mp, name: 'second', target: { ...mp.target, settings: { appId: 'wx2' } } });
+  const { id } = await w.service.start({ artifact: ART, to: 'mp' });
+  await until(() => went.length === 1);
+  w.service.cancel(id);
+  assert.deepEqual([(await ended(w, id)).state, w.service.run(id).kept], ['cancelled', 1]);
+  end = async () => { throw new SendFailure('uncertain', 'Nobody knows.'); };
+  const unknown = await send(w, { to: 'mp' });
+  assert.deepEqual([unknown.kept, went.length], [undefined, 1]);
+  end = async () => { throw new SendFailure('invalid_request', 'Refused.'); };
+  await send(w, { to: 'mp' });
+  assert.equal(went.length, 2, 'the post nobody knows of may have the file');
+  await send(w, { to: 'second' });
+  assert.equal(went.length, 3);
+  // Another account under the same name.
+  await w.service.set({ ...mp, target: { ...mp.target, settings: { appId: 'wx3' } } });
+  await send(w, { to: 'mp' });
+  assert.equal(went.length, 4);
+  await send(w, { to: 'second' });
+  assert.equal(went.length, 4, 'the other target keeps its own');
+  await w.service.remove({ name: 'mp' });
+  await w.service.remove({ name: 'second' });
+  assert.deepEqual(readdirSync(join(w.dir, 'send')), []);
+});
+
+test('a file that went up is not kept with the key in its address, nor for longer than a week', async () => {
+  let address = `https://files.example.com/a?token=${SECRET}`;
+  let went = 0;
+  const w = world([provider('wechat', async (_, ctx) => {
+    if (!ctx.left!.get('a')) { went++; ctx.left!.put('a', address); }
+    throw new SendFailure('invalid_request', 'Refused.');
+  })]);
+  await w.service.set(mp);
+  assert.equal((await send(w, { to: 'mp' })).kept, undefined);
+  address = 'https://files.example.com/a';
+  await send(w, { to: 'mp' });
+  assert.equal((await send(w, { to: 'mp' })).kept, 1);
+  assert.equal(went, 2);
+  const file = join(w.dir, 'send', `${ART}.json`);
+  const kept = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(!JSON.stringify(kept).includes(SECRET));
+  kept.left.mp.a.at = new Date(Date.now() - 8 * 24 * 60 * 60_000).toISOString();
+  writeFileSync(file, JSON.stringify(kept));
+  await send(w, { to: 'mp' });
+  assert.equal(went, 3);
+});
+
+test('a wrong web address is said before the document is converted; what the document says of itself fills the fields left out', async () => {
+  const properties = { author: 'Ana', summary: 'What it says itself.', 'source-url': 'https://example.com/original', comments: 'false', fansOnly: 'true' };
+  const facts = { ...FACTS, tabs: [], properties };
+  const w = world([provider('wechat', draft())], { source: { export: async (args) => {
+    w.exports.push(args);
+    if (args.facts) return { answer: { ok: true, facts }, warnings: [] };
+    mkdirSync(join(args.out as string, 'pictures'));
+    writeFileSync(join(args.out as string, 'pictures', 'p1.png'), PNG);
+    writeFileSync(join(args.out as string, 'article.json'), JSON.stringify(article()));
+    return { answer: { ok: true, notes: [] }, warnings: [] };
+  } } });
+  await w.service.set(mp);
+  const wrong = await send(w, { to: 'mp', fields: { sourceUrl: 'The title of the original' } });
+  assert.deepEqual([wrong.state, wrong.error?.data], ['failed', { field: 'sourceUrl', expected: 'url' }]);
+  assert.match(wrong.error!.fix!, /https:\/\//);
+  assert.ok(w.exports.every((args) => args.facts), 'the document was converted');
+  await send(w, { to: 'mp' });
+  // Its switches are the person's: the document turns none.
+  assert.deepEqual(w.jobs[0]!.fields, { author: 'Ana', digest: 'What it says itself.', sourceUrl: 'https://example.com/original', comments: true });
+  await send(w, { to: 'mp', fields: { author: '', sourceUrl: '' } });
+  assert.deepEqual([w.jobs[1]!.fields.author, w.jobs[1]!.fields.sourceUrl], ['', ''], 'emptied by the person');
+  assert.deepEqual((await w.service.facts(ART)).facts.properties, properties);
 });
 
 test('an address is left whole though a key starts as it does, and one with the key in it is no address', async () => {
