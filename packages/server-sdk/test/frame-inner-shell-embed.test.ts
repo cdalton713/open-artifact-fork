@@ -27,7 +27,7 @@ function capRoute(answer: Any, asked: Any[] = []) {
 }
 
 describe('the inner shell resolves an embed', () => {
-  it('answers itself for a snapshot’s view, an embedded page and a page with no Shell of this computer', async () => {
+  it("answers itself for a snapshot's view, an embedded page and a page with no Shell of this computer", async () => {
     const snapshot = await innerShell({}, { outer: true, session: { ...EMBED_SESSION, snapshot: true } });
     snapshot.page(resolve('s1', { link: 'art_b', editable: true }));
     const nested = await innerShell({}, { outer: true, query: EMBEDDED, session: EMBED_SESSION });
@@ -41,7 +41,7 @@ describe('the inner shell resolves an embed', () => {
     for (const shell of [snapshot, nested, alone]) assert.equal(shell.fetched.filter((f) => f.url.includes('/api/frame/cap')).length, 0, 'frame-host not asked');
   });
 
-  it('asks frame-host with the link only, and makes the Shell’s address of what it names', async () => {
+  it("asks frame-host with the link only, and makes the Shell's address of what it names", async () => {
     const route = capRoute({ result: { id: 'art_b', type: 'data', title: 'Totals', part: '#totals' } });
     const shell = await innerShell({ cap: route.cap }, { outer: true, session: EMBED_SESSION });
     shell.page(resolve('r1', { link: 'open-artifacts://artifact/art_b#totals', editable: false }));
@@ -54,7 +54,7 @@ describe('the inner shell resolves an embed', () => {
         id: 'art_b',
         type: 'data',
         title: 'Totals',
-        url: `${OUTER}/a/art_b?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_card=read#totals`,
+        url: `${OUTER}/a/art_b?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_card=read&open_artifacts_host=art_x#totals`,
         open: `${OUTER}/a/art_b#totals`,
       },
     }]);
@@ -67,11 +67,23 @@ describe('the inner shell resolves an embed', () => {
     shell.page(resolve('r3', { link: 'art_c' }));
     await turns();
     for (const id of ['r2', 'r3']) {
-      assert.deepEqual(shell.repliesTo(id)[0].result, { id: 'art_c', type: 'page', title: 'Form', url: `${OUTER}/a/art_c?toolbar=0&ask=0&open_artifacts_embed=1`, open: `${OUTER}/a/art_c` }, id);
+      assert.deepEqual(shell.repliesTo(id)[0].result, { id: 'art_c', type: 'page', title: 'Form', url: `${OUTER}/a/art_c?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_host=art_x`, open: `${OUTER}/a/art_c` }, id);
     }
   });
 
-  it('passes frame-host’s refusal on as it is, and refuses where the view has no embed grant', async () => {
+  it('opens the page a link names by its path, at its route, there and from the footer', async () => {
+    const route = capRoute({ result: { id: 'art_c', type: 'page', title: 'App', part: '#/orders/7', path: 'shop/index.html?tab=2' } });
+    const shell = await innerShell({ cap: route.cap }, { outer: true, session: EMBED_SESSION });
+    shell.page(resolve('r4', { link: 'art_c?path=shop/index.html%3Ftab%3D2#/orders/7' }));
+    await turns();
+    const { url, open } = shell.repliesTo('r4')[0].result;
+    for (const address of [url, open]) {
+      const at = new URL(address);
+      assert.deepEqual([at.pathname, at.searchParams.get('path'), at.hash], ['/a/art_c', 'shop/index.html?tab=2', '#/orders/7']);
+    }
+  });
+
+  it("passes frame-host's refusal on as it is, and refuses where the view has no embed grant", async () => {
     const route = capRoute({ error: { code: 'not_found', message: 'No such artifact.' } });
     const shell = await innerShell({ cap: route.cap }, { outer: true, session: EMBED_SESSION });
     shell.page(resolve('e1', { link: 'art_zz', editable: true }));
@@ -83,7 +95,7 @@ describe('the inner shell resolves an embed', () => {
   });
 });
 
-describe('a view-only Shell’s inner shell', () => {
+describe("a view-only Shell's inner shell", () => {
   it('adds card=read to every frame-host address, its own query kept', async () => {
     const shell = await innerShell({ 'sample/state': () => json({ state: 'granted' }) }, { outer: true, query: { open_artifacts_card: 'read' } });
     shell.page({ __frame_cap: true, cap: 'sample', method: 'state', args: [], id: 'p1', brokerGen: 3 });
@@ -104,7 +116,7 @@ describe('a view-only Shell’s inner shell', () => {
   });
 });
 
-describe('an embedded page’s inner shell', () => {
+describe("an embedded page's inner shell", () => {
   const init = (shell: { toPage: Any[] }): Any => shell.toPage.filter((m) => m.__frame_init).at(-1).__frame_init;
 
   it('starts the page embedded, and passes each new input down', async () => {
@@ -124,6 +136,48 @@ describe('an embedded page’s inner shell', () => {
     assert.equal(inputs().length, 2, 'too long');
   });
 
+  it("tells the page which page shows it, by an artifact's id only", async () => {
+    for (const [host, told] of [['art_0123456789', { host: 'art_0123456789' }], ['../a', {}]] as const) {
+      const shell = await innerShell({}, { outer: true, query: { ...EMBEDDED, open_artifacts_host: host } });
+      shell.page({ __frame_connect: true });
+      await turns();
+      assert.deepEqual(init(shell).embed, { embedded: true, input: null, ...told });
+    }
+  });
+
+  it('passes up that a page takes any height, and whether the part asked for is there', async () => {
+    const shell = await innerShell({}, { outer: true, query: EMBEDDED });
+    const up = (kind: string): Any[] => shell.toOuter.filter((m) => m.openArtifacts === kind).map(({ openArtifact: _, openArtifacts: __, ...rest }) => rest);
+    shell.page({ __frame_embed_size: true, height: null, fills: true });
+    shell.page({ __frame_embed_size: true, height: 300, fills: true });
+    assert.deepEqual(up('embed_size'), [{ height: null, fills: true }, { height: 300 }]);
+    shell.page({ __frame_embed_part: false });
+    shell.page({ __frame_embed_part: 'no' });
+    assert.deepEqual(up('embed_part'), [{ found: false }]);
+    const alone = await innerShell({}, { outer: true });
+    alone.page({ __frame_embed_part: false });
+    assert.ok(!alone.toOuter.some((m) => m.openArtifacts === 'embed_part'), 'shown by itself');
+  });
+
+  it('tells the page what the board around its card takes, and passes up the input the page has no use for', async () => {
+    const shell = await innerShell({}, { outer: true, query: { open_artifacts_card: 'read' } });
+    const told = (): Any[] => shell.toPage.filter((m) => m.__frame_card_takes).map((m) => m.__frame_card_takes);
+    shell.page({ __frame_card_hello: true });
+    assert.deepEqual(told(), [], 'no board said so');
+    const takes = { keys: true, wheel: true, zoom: false, drag: false };
+    shell.outer({ openArtifacts: 'card_takes', takes });
+    shell.page({ __frame_card_hello: true });
+    assert.deepEqual(told(), [takes, takes]);
+    const up = (kind: string): number => shell.toOuter.filter((m) => m.openArtifacts === kind).length;
+    shell.focusFrame(false);
+    shell.page({ __frame_card_key: 'ArrowRight' });
+    assert.equal(up('card_key'), 0, 'the keyboard is not in the page');
+    shell.focusFrame(true);
+    shell.page({ __frame_card_key: 'ArrowRight' });
+    shell.page({ __frame_card_gesture: { kind: 'wheel', x: 1, y: 2, dx: 0, dy: 30 } });
+    assert.deepEqual([up('card_key'), up('card_gesture')], [1, 1]);
+  });
+
   it('lets a local card ask for a height without opening an embed channel', async () => {
     const query = { open_artifacts_card_fit: '1' };
     const card = await innerShell({}, { outer: true, query });
@@ -141,7 +195,7 @@ describe('an embedded page’s inner shell', () => {
     assert.ok(!read.toOuter.some(message => message.openArtifacts === 'embed_size'));
   });
 
-  it('passes the page’s height and messages up, checked', async () => {
+  it("passes the page's height and messages up, checked", async () => {
     const shell = await innerShell({}, { outer: true, query: EMBEDDED });
     shell.page({ __frame_embed_size: true, height: 320.5 });
     shell.page({ __frame_embed_size: true, height: null });
@@ -269,7 +323,7 @@ describe('on a site, the inner shell of a page that shows another artifact', () 
     assert.deepEqual([link.href, link.target, link.rel], [`${SITE}/a/${B}#totals`, '_blank', 'noopener noreferrer']);
   });
 
-  it('has the Shell draw what a key stands for, on each show, with the page’s scheme and input', async () => {
+  it("has the Shell draw what a key stands for, on each show, with the page's scheme and input", async () => {
     const { shell } = await siteShell();
     const key = await keyOf(shell);
     shell.page({ __frame_embed_show: true, key, scheme: 'dark', input: { region: 'EU' } });
@@ -331,9 +385,9 @@ describe('on a site, the inner shell of a page that shows another artifact', () 
     assert.deepEqual(places().slice(5), [
       { key, rect: { x: 999_950, y: 20, width: 300, height: 524 }, clip: null, inert: false },
       { key: other, rect: { x: 10, y: 20, width: 300, height: 524 }, clip: null, inert: false },
-    ], 'every place again, moved by the frame’s new box');
+    ], "every place again, moved by the frame's new box");
     const [observer] = shell.observers;
-    assert.ok(observer && observer.targets.length === 1, 'the page frame’s size is watched');
+    assert.ok(observer && observer.targets.length === 1, "the page frame's size is watched");
     shell.frameBox.width = 400;
     observer.callback();
     assert.equal(places().length, 9);
@@ -367,7 +421,7 @@ describe('on a site, the inner shell of a page that shows another artifact', () 
     assert.ok(!shell.toOuter.some((m) => m.key === hidden), 'an embed the page never showed is not drawn');
   });
 
-  it('drops a key on the page’s word, and every key when the page frame shows another document', async () => {
+  it("drops a key on the page's word, and every key when the page frame shows another document", async () => {
     const { shell } = await siteShell();
     shell.page({ __frame_connect: true });
     const one = await keyOf(shell);
@@ -401,7 +455,7 @@ describe('on a site, the inner shell of a page that shows another artifact', () 
     assert.equal(sent(shell, 'embed_frame').length, 1);
   });
 
-  it('passes the Shell’s events on for the keys it holds, checked', async () => {
+  it("passes the Shell's events on for the keys it holds, checked", async () => {
     const { shell } = await siteShell();
     const key = await keyOf(shell);
     const before = shell.toPage.length;

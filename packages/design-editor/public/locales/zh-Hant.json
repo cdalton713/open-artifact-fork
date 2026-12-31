@@ -1989,5 +1989,9 @@
   "Export failed — try again": "匯出失敗，請再試一次",
   "Format": "格式",
   "Export PNG": "匯出 PNG",
-  "Export JPEG": "匯出 JPEG"
+  "Export JPEG": "匯出 JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "新增針對整個工件的留言，或點擊要留言的位置。",
+  "Resize comment box": "調整留言框寬度",
+  "Drag to resize": "拖曳以調整寬度",
+  "Left and Right arrows resize this box": "按左右方向鍵調整此框的寬度"
 }

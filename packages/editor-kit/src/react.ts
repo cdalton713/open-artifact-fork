@@ -29,6 +29,7 @@ export * from './NoticeCorner.tsx';
 export * from './PanelEdge.tsx';
 export { useWheelZooms, WheelZoomMenuItem } from './WheelZoomItem.tsx';
 export { useCardPart } from './use-card-part.tsx';
+export { useCardInput } from './use-card-input.tsx';
 export * from './ArtifactPicker.tsx';
 export * from './artifact-icons.tsx';
 export { ArtifactName, ArtifactNameButton, type ArtifactNameProps } from './ArtifactName.tsx';

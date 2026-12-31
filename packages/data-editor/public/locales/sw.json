@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Bandika kiungo cha kazi",
   "Search results": "Matokeo ya utafutaji",
   "No matches. Try a link to the artifact.": "Hakuna zinazolingana. Jaribu kiungo cha kazi hiyo.",
-  "1 minute": "Dakika 1"
+  "1 minute": "Dakika 1",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Toa maoni kuhusu kazi yote au bofya sehemu unayotaka kutolea maoni.",
+  "Resize comment box": "Badilisha ukubwa wa kisanduku cha maoni",
+  "Drag to resize": "Buruta ili kubadilisha ukubwa",
+  "Left and Right arrows resize this box": "Mishale ya kushoto na kulia hubadilisha ukubwa wa kisanduku hiki"
 }

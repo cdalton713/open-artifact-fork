@@ -7,7 +7,6 @@ import type { FramePageRuntime } from '@openartifactsai/server-sdk/frame/page-ap
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
-import { stripTypeScriptTypes } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +14,7 @@ import { after, before, describe, it } from 'node:test';
 import vm from 'node:vm';
 import { FrameSite, frameActions, mountFrameSite, pageDeclaration, type FrameSession } from '../src/frame/index.ts';
 import { TypeApi, TypeServer } from '../src/index.ts';
+import { clientScriptFromSource } from '../src/frame/local.ts';
 
 const SECRET = 'test-secret-0123456789';
 const WITH_CAPS = 'art_pagecaps01';
@@ -335,7 +335,7 @@ describe('frame-host page mode', () => {
 });
 
 describe('window.claude', () => {
-  const src = stripTypeScriptTypes(readFileSync(RUNTIME, 'utf8'));
+  const src = clientScriptFromSource(RUNTIME);
 
   /** Runs the frame runtime in a vm against a small fake window. */
   function run(prepare?: (win: Record<string, unknown>) => void, after?: string): Record<string, any> {

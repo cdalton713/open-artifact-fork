@@ -14,6 +14,8 @@ import {
   SAMPLE_MAX_PROMPT_BYTES,
   SAMPLE_MAX_TOOL_RESULT_BYTES,
   SAMPLE_EFFORTS,
+  SAMPLE_SEARCH_UNAVAILABLE,
+  SAMPLE_SEARCH_WITH_TOOLS,
   SAMPLE_STREAM_CONTENT_TYPE,
   lineDecoder,
   sampleInputBytes,
@@ -46,7 +48,7 @@ const TIERS = new Set<string>([...MODEL_TIERS, 'inherit']);
 const MEDIA_TYPES = new Set<string>(SAMPLE_IMAGE_MEDIA_TYPES);
 const EVENTS = new Set(['start', 'wait', 'ask', 'delta', 'tool', 'done', 'error']);
 /** The option names that travel; anything else a page sent is dropped here. */
-const WIRE_OPTIONS = ['images', 'cache', 'format', 'tools', 'model', 'effort', 'fast'] as const;
+const WIRE_OPTIONS = ['images', 'cache', 'format', 'tools', 'model', 'effort', 'fast', 'webSearch'] as const;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const utf8 = new TextEncoder();
@@ -76,11 +78,13 @@ function base64Bytes(data: string): number {
 
 /**
  * What a `POST /api/frame/sample` body asks for, checked as far as frame-host can (the daemon checks again, and the
- * rest): the call's parts, or the error it is answered with. `images`: whether the declaration lets the page send any.
+ * rest): the call's parts, or the error it is answered with. `images`: whether the declaration lets the page send any;
+ * `webSearch`: whether it lets a call search the web.
  */
 export function checkSampleRequest(
   body: Record<string, unknown>,
   images: boolean,
+  webSearch = false,
 ): { input: TypeApiSampleRequest['input']; modelTier: SampleModelTier; options: SampleWireOptions } | SampleError {
   const problem = sampleInputProblem(body.input);
   if (problem) return sampleError('invalid_request', problem);
@@ -96,6 +100,9 @@ export function checkSampleRequest(
     const tools = sampleToolsProblem(options.tools);
     if (tools) return sampleError('invalid_request', tools);
   }
+  if (options.webSearch !== true) delete options.webSearch;
+  else if (!webSearch) return sampleError('web_search_unavailable', SAMPLE_SEARCH_UNAVAILABLE);
+  else if (Array.isArray(options.tools) && options.tools.length) return sampleError('invalid_request', SAMPLE_SEARCH_WITH_TOOLS);
   if (options.images !== undefined) {
     const list = options.images;
     if (!Array.isArray(list)) return sampleError('invalid_request', 'options.images: a list of {mediaType, data}.');

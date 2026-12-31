@@ -12,7 +12,9 @@
     "./sheet-api": "./src/sheet-api.ts",
     "./doc-api": "./src/doc-api.ts",
     "./roles": "./src/roles.ts",
-    "./legacy-storage": "./src/legacy-storage.ts"
+    "./legacy-storage": "./src/legacy-storage.ts",
+    "./unused-keys": "./src/unused-keys.ts",
+    "./unused-gestures": "./src/unused-gestures.ts"
   },
   "dependencies": {
     "@openartifactsai/protocol": "0.42.0"

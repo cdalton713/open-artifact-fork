@@ -36,6 +36,7 @@ import {
   artifactUrl,
   RESTRICTED_FRAME_SANDBOX,
   declaredCapabilities,
+  pagePathOf,
   readCommentPlace,
   titleInHtml,
   type CommentPlace,
@@ -48,7 +49,7 @@ import {
 import { SECURE_CONTEXT_SHIM } from '../secure-context.ts';
 import type { ArtifactRef, ServerAction } from '../serve.ts';
 import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, pageAnnotation, type AgentViewOptions, type Author, type Thread } from './comments.ts';
-import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
+import { compileDbRules, dbAllows, meets, roleWords, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
 import { DbStore, checkSpec, docPathsOf, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
@@ -92,9 +93,11 @@ const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
 /** The longest link `embed.resolve` takes. */
 const EMBED_LINK_MAX = 4096;
 /** The place in an embedded artifact an `embed` link may name after its address (`#totals`). */
-const EMBED_PART = /^#[^\s#]{1,512}$/;
+const EMBED_PART = /^#(?:[^\s#]{1,512}|\/[^\s#]{0,1023})$/;
 /** `user.search` answers at most this many people. */
 const SEARCH_MAX = 8;
+/** People one `user.profiles` call may ask the roles of, the viewer included; a longer list is answered without them. */
+const ROLES_MAX = 32;
 
 const PALETTE = ['#785ee8', '#dc3c3d', '#019c7f', '#fbb315', '#ce447d', '#10a122', '#257de0'];
 const ROOM_LIMITS = { maxBytes: 4096, presenceHz: 30, keepaliveMs: 20_000, silenceMs: 150_000, maxPeers: 256, maxRooms: 0 };
@@ -188,6 +191,10 @@ const SAMPLE_SRC = '/_runtime/open-artifacts-sample.js';
 const MCP_SRC = '/_runtime/open-artifacts-mcp.js';
 /** The page's own behaviors (client/page.ts): sendIndex puts it right after the runtime. */
 const PAGE_SRC = '/_runtime/open-artifacts-page.js';
+/** The page laid out for paper (client/print.ts), which page.js loads the first time the shell prints. */
+const PRINT_SRC = '/_runtime/open-artifacts-print.js';
+/** The page as Markdown (client/markdown.ts), which page.js loads the first time the shell asks for the file. */
+const MARKDOWN_SRC = '/_runtime/open-artifacts-markdown.js';
 /** The page's review module (client/review.ts), which page.js loads when the shell first asks for it. */
 const REVIEW_SRC = '/_runtime/open-artifacts-review.js';
 /** The page's translation (client/translate.ts), which page.js loads when the shell first asks for it. */
@@ -752,7 +759,7 @@ export class FrameCore {
         const call = this.mcp.call(isObject(body) ? body : {}, viewer);
         return mcpErrorReply('code' in call ? call : { code: 'upstream_error', message: 'This host does not stream connector calls.' });
       }
-      if (p === FRAME_MCP_ROUTES.tools || p === FRAME_MCP_ROUTES.describe) {
+      if (p === FRAME_MCP_ROUTES.tools || p === FRAME_MCP_ROUTES.describe || p === FRAME_MCP_ROUTES.app) {
         const body = JSON.parse(bufferOf(await req.body(MCP_BODY_MAX)).toString('utf8') || '{}') as Args;
         return json(200, await this.mcp.answer(p, isObject(body) ? body : {}, url.searchParams, viewer));
       }
@@ -913,6 +920,15 @@ export class FrameCore {
   }
 
   /**
+   * Whether a call may search the web: the declaration says so (`{sample: {webSearch: true}}`), and this computer's
+   * model sources answer. On a site the viewer's own key does, which never searches.
+   */
+  get sampleWebSearch(): boolean {
+    const declared = this.caps.sample;
+    return isObject(declared) && declared.webSearch === true && !!this.env.sample && this.env.sampleBy !== 'shell';
+  }
+
+  /**
    * Whether `viewer` is granted `sample` but this view cannot use it (`capability_disabled`): the page's read-only
    * token, and a snapshot, which draws the page as it is and asks no model.
    */
@@ -937,9 +953,9 @@ export class FrameCore {
     if (unusable) return unusable;
     const client = String(body.client ?? '');
     if (!FrameCore.validClient(client)) return sampleError('invalid_request', 'Not a client id.');
-    const checked = checkSampleRequest(body, this.sampleImages);
+    const checked = checkSampleRequest(body, this.sampleImages, this.sampleWebSearch);
     if ('code' in checked) return checked;
-    return { id: this.id, view: client, runtime: 'page', images: this.sampleImages, ...checked };
+    return { id: this.id, view: client, runtime: 'page', images: this.sampleImages, ...(this.sampleWebSearch ? { webSearch: true } : {}), ...checked };
   }
 
   /**
@@ -992,11 +1008,11 @@ export class FrameCore {
     if (unusable) return { error: unusable };
     if (!FrameCore.validClient(client)) return { error: sampleError('invalid_request', 'Not a client id.') };
     try {
-      const limits = await this.env.sample!.limits({ id: this.id, view: client, ...(this.sampleImages ? { images: '1' as const } : {}) });
+      const limits = await this.env.sample!.limits({ id: this.id, view: client, ...(this.sampleImages ? { images: '1' as const } : {}), ...(this.sampleWebSearch ? { webSearch: '1' as const } : {}) });
       if (!isObject(limits)) return { error: sampleError('upstream_error', 'The limits could not be read.') };
-      // Never an images member for a page that does not declare them, whatever the daemon said.
-      const { images, ...rest } = limits;
-      return this.sampleImages && images ? { ...rest, images } : rest;
+      // Never an images or webSearch member for a page that does not declare it, whatever the daemon said.
+      const { images, webSearch, ...rest } = limits;
+      return { ...rest, ...(this.sampleImages && images ? { images } : {}), ...(this.sampleWebSearch && webSearch ? { webSearch } : {}) };
     } catch (error) {
       return { error: errorOf(error) as SampleError };
     }
@@ -1077,7 +1093,7 @@ export class FrameCore {
               };
         out[cap] = { id: viewer.id, color: viewer.color, owner: viewer.level === 'owner', canEdit: FrameCore.edits(viewer), profile, email, ...can };
       } else if (cap === 'room') out[cap] = { limits: ROOM_LIMITS };
-      else if (cap === 'sample') out[cap] = { images: this.sampleImages };
+      else if (cap === 'sample') out[cap] = { images: this.sampleImages, ...(this.sampleWebSearch ? { webSearch: true } : {}) };
       else if (cap === 'mcp') out[cap] = { servers: declaredMcpServers(this.caps) };
       else if (cap === 'network') {
         const declaration = this.caps.network;
@@ -1319,7 +1335,8 @@ export class FrameCore {
       }
       case 'db.set':
         this.mustWrite(viewer, doc());
-        this.db.set(path(), a.data);
+        if (a.merge === true) this.db.merge(path(), a.data);
+        else this.db.set(path(), a.data);
         this.touched([`db/${path()}`], viewer);
         return {};
       case 'db.update':
@@ -1406,7 +1423,16 @@ export class FrameCore {
       case 'user.profiles': {
         const ids = (Array.isArray(a.ids) ? a.ids : []).filter((i): i is string => typeof i === 'string').slice(0, 100);
         const people = await this.reachable(viewer);
-        return Object.fromEntries(ids.flatMap((i) => (people.has(i) ? [[i, this.profileOf(people.get(i)!, viewer)]] : [])));
+        const withRoles = a.roles === true && FrameCore.edits(viewer) && this.scopesFor(viewer).profile && new Set(ids).size <= ROLES_MAX;
+        return Object.fromEntries(
+          ids.flatMap((i) => {
+            const person = people.get(i);
+            if (!person) return [];
+            // One's own come from canEdit() and isOwner(); a guest of the network has no role to speak of.
+            const roles = withRoles && i !== viewer.id && !person.guest ? roleWords(person.level, person.canComment === true) : null;
+            return [[i, { ...this.profileOf(person, viewer), roles }]];
+          }),
+        );
       }
       case 'user.access': {
         // One's own level; anyone else's only for an editor, and only of people who can reach the artifact.
@@ -1557,12 +1583,12 @@ export class FrameCore {
 
   /**
    * `embed.resolve({link})`: the artifact a page's link names, for the inner shell to show it in the page. The link is
-   * any address of it (or its bare id), with an optional place in it after `#` (`part`, handed back as given). The
-   * errors: `invalid_argument` (no link, or a part that is not one), `unsupported` (nothing here looks artifacts up),
+   * any address of it (or its bare id), with an optional place in it after `#` (`part`, handed back as given) and, for a
+   * page artifact, the page to open (`?path=`). The errors: `invalid_argument` (no link, or a part or path that is not one), `unsupported` (nothing here looks artifacts up),
    * `not_found` (it names none, or none the viewer of `req` may open: a site looks it up for them) and `self` (it names
    * this artifact).
    */
-  private async resolveEmbed(a: Args, req: FrameRequest | undefined): Promise<{ id: string; type: string; title: string; part: string }> {
+  private async resolveEmbed(a: Args, req: FrameRequest | undefined): Promise<{ id: string; type: string; title: string; part: string; path?: string }> {
     const link = a.link;
     if (typeof link !== 'string' || !link.length || link.length > EMBED_LINK_MAX) {
       throw new FrameError('invalid_argument', `embed: a link of 1 to ${EMBED_LINK_MAX} characters.`);
@@ -1572,12 +1598,16 @@ export class FrameCore {
     if (part && !EMBED_PART.test(part)) throw new FrameError('invalid_argument', 'embed: the part after # is 1 to 512 characters, with no space and no other #.');
     const address = (hash < 0 ? link : link.slice(0, hash)).trim();
     if (!address) throw new FrameError('invalid_argument', 'embed: the link has no address.');
+    const [bare = '', query = ''] = address.split(/\?(.*)/s);
+    const asked = new URLSearchParams(query).get('path');
+    const path = asked ? pagePathOf(asked) : undefined;
+    if (path === null) throw new FrameError('invalid_argument', "embed: the path is a page's, relative to the artifact's folder.");
     const embeds = this.env.embeds;
     if (!embeds) throw new FrameError('unsupported', 'Artifacts are not embedded here.');
-    const found = await embeds.resolve(ARTIFACT_ID.test(address) ? artifactUrl(address) : address, req);
+    const found = await embeds.resolve(ARTIFACT_ID.test(bare) ? artifactUrl(bare) : address, req);
     if (!found) throw new FrameError('not_found', 'The link names no artifact here.');
     if (found.id === this.id) throw new FrameError('self', 'A page does not embed itself.');
-    return { id: found.id, type: found.type, title: found.title, part };
+    return { id: found.id, type: found.type, title: found.title, part, ...(path && found.type === 'page' ? { path } : {}) };
   }
 
   /** The page's publish: its wire form (`{text}` | `{b64}` | null | `{delete:true}`, each with an optional ifMatch). */
@@ -1867,7 +1897,7 @@ export class FrameCore {
       // a token the environment cannot place: refused below
     }
     const reply = reader ? this.contentReply(req, { ...reader, readOnly: true }) : deny(403, 'Not with this address.');
-    reply.headers['Referrer-Policy'] = 'no-referrer';
+    reply.headers['Referrer-Policy'] ??= 'no-referrer';
     if (reply.status >= 400 && !String(req.url).endsWith('/_files.json')) this.log(`content ${req.method} ${req.url} → ${reply.status}`);
     if (this.contentSecurityPolicy) reply.headers = { 'Content-Security-Policy': this.contentSecurityPolicy, ...reply.headers };
     if (reader?.network) this.keepToGuest(req, reply);
@@ -1897,6 +1927,8 @@ export class FrameCore {
     if (p === SAMPLE_SRC) return this.sendScript(req, 'sample');
     if (p === MCP_SRC) return this.sendScript(req, 'mcp');
     if (p === PAGE_SRC) return this.sendScript(req, 'page');
+    if (p === PRINT_SRC) return this.sendScript(req, 'print');
+    if (p === MARKDOWN_SRC) return this.sendScript(req, 'markdown');
     if (p === REVIEW_SRC) return this.sendScript(req, 'review');
     if (p === TRANSLATE_SRC) return this.sendScript(req, 'translate');
     if (p.startsWith('/_/openartifacts:')) return this.capabilityModule(req, p);
@@ -1932,8 +1964,20 @@ export class FrameCore {
     }
     if (typePath(clean) && !(this.pageMode && clean.startsWith('artifact-type/'))) return deny(404, 'Not found');
     const file = this.files.resolve(clean);
+    // The page the Shell opens by its path runs as the first one does; with none there, the artifact opens at its start.
+    if (this.pageMode && this.framedByShell(req)) {
+      // The first page, too, is only for the shell's frame: the browser says again who asked.
+      if (!file) return { status: 302, headers: { Location: `/_f/${m[1]}/`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'origin' }, body: null };
+      if (contentTypeOf(file).startsWith('text/html')) return this.sendPage(req, reader, file);
+    }
     if (!file) return deny(404, 'Not found');
     return this.sendStored(req, file, contentTypeOf(file));
+  }
+
+  /** The inner shell loads this into its page frame (a link followed on the page sends no Referer). */
+  private framedByShell(req: FrameRequest): boolean {
+    const { referer, 'sec-fetch-dest': dest } = req.headers;
+    return dest === 'iframe' && typeof referer === 'string' && this.originsOf(req).shellOrigins.has(originOf(referer));
   }
 
   /**
@@ -1956,12 +2000,16 @@ export class FrameCore {
     }
   }
 
-  /** The type's index.html (page mode: the artifact's, or an empty page) with the Frame Runtime first in its <head>. */
   private sendIndex(req: FrameRequest, reader: FrameViewer): FrameReply {
+    return this.sendPage(req, reader, join(this.root, 'index.html'));
+  }
+
+  /** The type's index.html (page mode: the artifact's `file`, or an empty page) with the Frame Runtime first in its <head>. */
+  private sendPage(req: FrameRequest, reader: FrameViewer, file: string): FrameReply {
     let html: string;
     if (this.pageMode) {
       try {
-        html = readFileSync(join(this.root, 'index.html'), 'utf8');
+        html = readFileSync(file, 'utf8');
       } catch {
         html = EMPTY_PAGE;
       }
@@ -2054,7 +2102,7 @@ export class FrameCore {
   }
 
   /** A browser script: the built `<name>.js`, or one the environment makes (from source, locally). */
-  private sendScript(req: FrameRequest, name: 'runtime' | 'page' | 'review' | 'translate' | 'shell' | 'imports' | 'sample' | 'mcp' | 'mcp-shell' | 'media-shell'): FrameReply {
+  private sendScript(req: FrameRequest, name: 'runtime' | 'page' | 'print' | 'markdown' | 'review' | 'translate' | 'shell' | 'imports' | 'sample' | 'mcp' | 'mcp-shell' | 'media-shell'): FrameReply {
     let file: FrameFile | null;
     try {
       file = this.env.client.file(`${name}.js`);

@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Plak een link naar een artefact",
   "Search results": "Zoekresultaten",
   "No matches. Try a link to the artifact.": "Geen resultaten. Probeer een link naar het artefact.",
-  "1 minute": "1 minuut"
+  "1 minute": "1 minuut",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Plaats een opmerking bij het hele werk of klik op de plek waarbij je iets wilt opmerken.",
+  "Resize comment box": "Formaat van opmerkingenvak wijzigen",
+  "Drag to resize": "Sleep om het formaat te wijzigen",
+  "Left and Right arrows resize this box": "Met pijl-links en pijl-rechts wijzig je het formaat van dit vak"
 }

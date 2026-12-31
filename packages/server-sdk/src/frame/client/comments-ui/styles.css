@@ -112,3 +112,31 @@
   box-shadow: var(--chrome-card-shadow);
   pointer-events: auto;
 }
+
+/* The offer to comment on selected text: a card by the text, shown once it is measured and placed. */
+.frame-comments-offer {
+  position: absolute;
+  display: flex;
+  width: max-content;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--chrome-card);
+  box-shadow: var(--chrome-card-shadow);
+  visibility: hidden;
+}
+.frame-comments-offer[data-placed] {
+  visibility: visible;
+  pointer-events: auto;
+  animation: frame-offer-in 120ms ease-out;
+}
+@keyframes frame-offer-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frame-comments-offer[data-placed] {
+    animation: none;
+  }
+}

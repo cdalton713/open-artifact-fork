@@ -2165,5 +2165,9 @@
   "Move to a new section": "ወደ አዲስ ክፍል አንቀሳቅስ",
   "Move {1} slides to a new section": "{1} ስላይዶችን ወደ አዲስ ክፍል አንቀሳቅስ",
   "Row deleted": "ረድፍ ተሰርዟል",
-  "Column deleted": "አምድ ተሰርዟል"
+  "Column deleted": "አምድ ተሰርዟል",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "በመላው ሥራ ላይ አስተያየት ይጨምሩ፣ ወይም አስተያየት ለመስጠት የሚፈልጉበትን ቦታ ጠቅ ያድርጉ።",
+  "Resize comment box": "የአስተያየት ሳጥኑን መጠን ይቀይሩ",
+  "Drag to resize": "መጠኑን ለመቀየር ይጎትቱ",
+  "Left and Right arrows resize this box": "የግራ እና የቀኝ ቀስቶች የዚህን ሳጥን መጠን ይቀይራሉ"
 }

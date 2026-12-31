@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Error al exportar. Vuelve a intentarlo",
   "Format": "Formato",
   "Export PNG": "Exportar PNG",
-  "Export JPEG": "Exportar JPEG"
+  "Export JPEG": "Exportar JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Agrega un comentario para todo el artefacto o haz clic en el punto que quieres comentar.",
+  "Resize comment box": "Cambiar el tamaño del cuadro de comentario",
+  "Drag to resize": "Arrastra para cambiar el tamaño",
+  "Left and Right arrows resize this box": "Las flechas izquierda y derecha cambian el tamaño de este cuadro"
 }

@@ -782,5 +782,9 @@
   "Paste a link to an artifact": "粘贴作品链接",
   "Search results": "搜索结果",
   "No matches. Try a link to the artifact.": "没有匹配项。请试试粘贴作品链接。",
-  "1 minute": "1 分钟"
+  "1 minute": "1 分钟",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "为整个作品添加评论，或点按要评论的位置。",
+  "Resize comment box": "调整评论框宽度",
+  "Drag to resize": "拖动以调整宽度",
+  "Left and Right arrows resize this box": "按左右方向键调整此框的宽度"
 }

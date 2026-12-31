@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "આર્ટિફેક્ટની લિંક પેસ્ટ કરો",
   "Search results": "શોધ પરિણામો",
   "No matches. Try a link to the artifact.": "કોઈ મેળ નથી. આર્ટિફેક્ટની લિંક અજમાવો.",
-  "1 minute": "1 મિનિટ"
+  "1 minute": "1 મિનિટ",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "આખી કૃતિ વિશે ટિપ્પણી ઉમેરો અથવા જ્યાં ટિપ્પણી કરવી હોય તે જગ્યા પર ક્લિક કરો.",
+  "Resize comment box": "ટિપ્પણી બૉક્સનું કદ બદલો",
+  "Drag to resize": "કદ બદલવા ખેંચો",
+  "Left and Right arrows resize this box": "ડાબી અને જમણી તીર કી આ બૉક્સનું કદ બદલે છે"
 }

@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Liƙa hanyar haɗi zuwa aiki",
   "Search results": "Sakamakon nema",
   "No matches. Try a link to the artifact.": "Babu abin da ya dace. Gwada hanyar haɗin aikin.",
-  "1 minute": "Minti 1"
+  "1 minute": "Minti 1",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Yi sharhi kan aikin duka ko danna wurin da kake son yin sharhi a kai.",
+  "Resize comment box": "Sauya girman akwatin sharhi",
+  "Drag to resize": "Ja don sauya girma",
+  "Left and Right arrows resize this box": "Kibiyoyin hagu da dama suna sauya girman wannan akwatin"
 }

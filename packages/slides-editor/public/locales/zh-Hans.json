@@ -2165,5 +2165,9 @@
   "Move to a new section": "移到新分区",
   "Move {1} slides to a new section": "将 {1} 张幻灯片移到新分区",
   "Row deleted": "已删除行",
-  "Column deleted": "已删除列"
+  "Column deleted": "已删除列",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "为整个作品添加评论，或点按要评论的位置。",
+  "Resize comment box": "调整评论框宽度",
+  "Drag to resize": "拖动以调整宽度",
+  "Left and Right arrows resize this box": "按左右方向键调整此框的宽度"
 }

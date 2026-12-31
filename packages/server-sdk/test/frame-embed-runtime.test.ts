@@ -3,23 +3,22 @@
  * grant, and starts nothing until it is used. The embedded side: its input from init and from the inner shell, its
  * listeners, the height it reports (and when it stops), and what it emits. The embedding side: the call checked, the
  * `resolve` it asks, the frame and footer it draws in a closed shadow root, the statuses the answers give, the host
- * messages it trades with the framed Shell (from that window and origin only), the 20-second wait for its hello, the
- * limit of 12, `update` and `remove`. On a site, where the inner shell answers a key: the placeholder it draws instead,
+ * messages it trades with the framed Shell (from that window and origin only), the 30-second wait for its hello, which
+ * ones run when there are many, `update` and `remove`. On a site, where the inner shell answers a key: the placeholder it draws instead,
  * what it tells the inner shell (show, place, drop), and what the Shell's events through it do.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { afterEach, describe, it, mock } from 'node:test';
 import vm from 'node:vm';
 import { MAX_EMBED_EMIT_BYTES, MAX_EMBED_HEIGHT, MAX_EMBED_INPUT_BYTES } from '@openartifactsai/protocol';
+import { clientScriptFromSource } from '../src/frame/local.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 type Listener = (event: Any) => void;
 
-const RUNTIME = stripTypeScriptTypes(readFileSync(join(import.meta.dirname, '..', 'src', 'frame', 'client', 'runtime.ts'), 'utf8'));
+const RUNTIME = clientScriptFromSource(join(import.meta.dirname, '..', 'src', 'frame', 'client', 'runtime.ts'));
 const SHELL = 'http://127.0.0.1:1';
 const OUTER = 'http://127.0.0.1:4801';
 const FRAME_URL = `${OUTER}/a/art_b?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_card=read#totals`;
@@ -34,9 +33,15 @@ class FakeShadow {
   children: FakeElement[] = [];
   readonly mode: string;
   readonly host: FakeElement;
+  activeElement: FakeElement | null = null;
+  fullscreenElement: FakeElement | null = null;
   constructor(mode: string, host: FakeElement) {
     this.mode = mode;
     this.host = host;
+  }
+  moveBefore(node: FakeElement): void {
+    node.remove();
+    this.append(node);
   }
   append(...nodes: FakeElement[]): void {
     for (const node of nodes) this.adopt(node);
@@ -101,6 +106,9 @@ class FakeElement {
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
   }
+  appendChild(node: FakeElement): void {
+    this.append(node);
+  }
   append(...nodes: FakeElement[]): void {
     for (const node of nodes) {
       node.parentElement = this;
@@ -129,6 +137,32 @@ class FakeElement {
   }
   scrollBy(options: unknown): void {
     this.scrolled.push(plain(options));
+  }
+  inert = false;
+  isConnected = true;
+  offsetWidth = 0;
+  offsetHeight = 0;
+  /** A focus it does not give back. */
+  holdsFocus = false;
+  get firstElementChild(): FakeElement | null {
+    return this.children[0] ?? null;
+  }
+  getRootNode(): FakeElement | FakeShadow {
+    let node: FakeElement | FakeShadow = this;
+    while (node instanceof FakeElement && node.parentNode) node = node.parentNode;
+    return node;
+  }
+  closest(selector: string): FakeElement | null {
+    if (selector !== '[inert]') throw new Error(`closest(${selector}) is not faked`);
+    for (let el: FakeElement | null = this; el; el = el.parentElement) if (el.inert) return el;
+    return null;
+  }
+  blur(): void {
+    const root = this.getRootNode();
+    if (root instanceof FakeShadow && !this.holdsFocus) root.activeElement = null;
+  }
+  dispatchEvent(event: { type: string }): void {
+    for (const fn of this.listeners.get(event.type) ?? []) fn(event);
   }
   remove(): void {
     if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((n) => n !== this);
@@ -188,6 +222,14 @@ interface Page {
   shell(data: Record<string, unknown>): void;
   /** Runs the animation frames asked for so far. */
   frames(): void;
+  /** Fires an event at the page's window or its document. */
+  fire(name: string, event?: Record<string, unknown>): void;
+  /** The page's mutation observers hear a change. */
+  mutate(): void;
+  /** The elements the page watches against the view are now near it, or not. */
+  see(near: boolean, ...els: FakeElement[]): void;
+  /** The tab's storage. */
+  storage: Map<string, string>;
   /** How many animation frames are asked for now. */
   pendingFrames(): number;
   /** The `embed.resolve` calls posted, as plain data. */
@@ -199,7 +241,10 @@ interface Page {
 
 const pages: Page[] = [];
 
-function page(opts: { grants?: string[]; capabilities?: Record<string, unknown>; init?: Record<string, unknown> | false; dark?: boolean; observeIntersections?: boolean } = {}): Page {
+function page(opts: { grants?: string[]; capabilities?: Record<string, unknown>; init?: Record<string, unknown> | false; dark?: boolean; observeIntersections?: boolean; storage?: Map<string, string> } = {}): Page {
+  const storage = opts.storage ?? new Map<string, string>();
+  const mutations: (() => void)[] = [];
+  let viewWatch: { callback(entries: { target: unknown; isIntersecting: boolean }[]): void } | null = null;
   const sent: Page['sent'] = [];
   const errors: unknown[][] = [];
   const listeners = new Map<string, Set<Listener>>();
@@ -219,13 +264,23 @@ function page(opts: { grants?: string[]; capabilities?: Record<string, unknown>;
     location: { pathname: '/_f/abc/' },
     document: {
       readyState: 'complete', compatMode: 'CSS1Compat', documentElement: html, body, scrollingElement: html, head: new FakeElement('head'),
-      createElement: (tag: string) => new FakeElement(tag), addEventListener: noop, removeEventListener: noop, querySelectorAll: () => [],
+      createElement: (tag: string) => new FakeElement(tag), addEventListener: (name: string, fn: Listener) => win.addEventListener(name, fn), removeEventListener: noop, querySelectorAll: () => [],
     },
     innerWidth: 1015,
     innerHeight: 715,
     addEventListener: (name: string, fn: Listener) => void (listeners.get(name) ?? listeners.set(name, new Set()).get(name)!).add(fn),
     removeEventListener: (name: string, fn: Listener) => void listeners.get(name)?.delete(fn),
     Element: FakeElement,
+    ShadowRoot: FakeShadow,
+    Event,
+    MutationObserver: class {
+      constructor(callback: () => void) {
+        mutations.push(callback);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    },
+    sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value) },
     ResizeObserver: FakeResizeObserver,
     getComputedStyle: (el: FakeElement) => ({
       backgroundColor: el.background, overflowX: el.overflowX, overflowY: el.overflowY,
@@ -238,37 +293,49 @@ function page(opts: { grants?: string[]; capabilities?: Record<string, unknown>;
     TextEncoder,
     TextDecoder,
     queueMicrotask,
+    AbortController,
     URL,
     Blob,
     MessageChannel,
     structuredClone,
     // Looked up at each call, so mocked timers reach the page too; unref'd, so an embed left loading does not keep the
-    // test process waiting out its 20 seconds.
+    // test process waiting out its 30 seconds.
     setTimeout: (...args: Parameters<typeof setTimeout>) => {
       const timer = setTimeout(...args);
       (timer as { unref?: () => void }).unref?.();
       return timer;
     },
     clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
+    setInterval: (...args: Parameters<typeof setInterval>) => {
+      const timer = setInterval(...args);
+      (timer as { unref?: () => void }).unref?.();
+      return timer;
+    },
+    clearInterval: (t: ReturnType<typeof setInterval>) => clearInterval(t),
     console: { log: noop, info: noop, debug: noop, warn: noop, error: (...args: unknown[]) => void errors.push(args) },
   };
   if (opts.observeIntersections) {
     win.IntersectionObserver = class {
       static last: Any;
-      readonly callback: (entries: { isIntersecting: boolean }[]) => void;
+      readonly callback: (entries: { target?: unknown; isIntersecting: boolean }[]) => void;
       target: unknown = null;
-      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+      constructor(callback: (entries: { target?: unknown; isIntersecting: boolean }[]) => void, options?: { rootMargin?: string }) {
         this.callback = callback;
-        win.IntersectionObserver.last = this;
+        // The one that watches how near the elements are has a margin.
+        if (options?.rootMargin) viewWatch = this;
+        else win.IntersectionObserver.last = this;
       }
       observe(target: unknown): void {
         this.target = target;
       }
+      unobserve(): void {}
       disconnect(): void {}
     };
   }
   win.window = win;
   win.self = win;
+  // The clock mocked timers move too.
+  Object.defineProperty(win, 'Date', { get: () => Date });
   vm.runInContext(RUNTIME, vm.createContext(win));
   const receive = (data: unknown, from: { source?: unknown; origin?: string } = {}): void => {
     for (const fn of [...(listeners.get('message') ?? [])]) fn({ data, source: from.source ?? null, origin: from.origin ?? '' });
@@ -286,6 +353,14 @@ function page(opts: { grants?: string[]; capabilities?: Record<string, unknown>;
     frames: () => {
       for (const fn of animation.splice(0)) fn();
     },
+    fire: (name, event = {}) => {
+      for (const fn of [...(listeners.get(name) ?? [])]) fn(event);
+    },
+    mutate: () => {
+      for (const fn of mutations) fn();
+    },
+    see: (near, ...els) => viewWatch?.callback(els.map((target) => ({ target, isIntersecting: near }))),
+    storage,
     pendingFrames: () => animation.length,
     resolves,
     answer: (reply) => {
@@ -358,7 +433,7 @@ describe('use("embed")', () => {
     const embed = await p.win.openArtifacts.use('embed');
     assert.equal(embed, p.embed);
     assert.ok(Object.isFrozen(embed));
-    assert.deepEqual(Object.keys(embed).sort(), ['embedded', 'emit', 'fit', 'input', 'onInput', 'render']);
+    assert.deepEqual(Object.keys(embed).sort(), ['embedded', 'emit', 'fit', 'host', 'input', 'onInput', 'render']);
     assert.equal(embed.embedded, false);
     assert.equal(embed.input(), null);
     embed.fit(true);
@@ -434,6 +509,27 @@ describe('embed, in an embedded page', () => {
     assert.deepEqual(sizes, [190]);
   });
 
+  it('does not grow without end with a page that is always higher than its window', () => {
+    /** The heights asked for by a page of `window + around` px, in a frame that takes each one. */
+    const asked = (around: number): unknown[] => {
+      const p = page({ init: { measureCard: true } });
+      p.win.innerHeight = 480;
+      p.win.getComputedStyle = () => ({ height: `${p.win.innerHeight}px`, minHeight: '0px' });
+      const sizes = (): unknown[] => p.sent.filter((s) => s.message.__frame_embed_size).map((s) => s.message.height);
+      for (let i = 0; i < 12; i++) {
+        p.win.innerHeight = sizes().at(-1) ?? 480;
+        p.html.height = p.win.innerHeight + around;
+        for (const fn of [...(p.listeners.get('resize') ?? [])]) fn({ type: 'resize' });
+        FakeResizeObserver.made.at(-1)!.callback();
+        p.frames();
+      }
+      return sizes();
+    };
+    assert.deepEqual(asked(0), [480]);
+    assert.deepEqual(asked(48), [528], 'margins around a part as high as the window');
+    assert.deepEqual(asked(160), [640, 800, null], 'more than margins: the page has no height of its own');
+  });
+
   it('reports its height without input, and with input only after fit(true); fit(false) hands the height back', () => {
     const p = embeddedPage(null);
     const sizes = (): unknown[] => p.sent.filter((s) => s.message.__frame_embed_size === true).map((s) => s.message.height);
@@ -476,6 +572,55 @@ describe('embed, in an embedded page', () => {
     assert.throws(() => p.embed.fit('yes'), (e: Any) => e.code === 'invalid_argument');
   });
 
+  it('names the page that shows it, when its Shell says which', () => {
+    assert.deepEqual(plain(page({ init: { embed: { embedded: true, input: null, host: 'art_a' } } }).embed.host()), { id: 'art_a' });
+    assert.equal(embeddedPage().embed.host(), null);
+    assert.equal(page().embed.host(), null);
+  });
+
+  it('reports the height the page gives fit(), and none after fit(false), without input too', () => {
+    const p = embeddedPage(null);
+    const sizes = (): unknown[] => p.sent.filter((s) => s.message.__frame_embed_size === true).map((s) => s.message.height);
+    p.html.height = 900;
+    p.frames();
+    p.embed.fit(120);
+    p.frames();
+    assert.deepEqual(sizes(), [900, 120]);
+    p.html.height = 950;
+    FakeResizeObserver.made[0]!.callback();
+    p.frames();
+    assert.deepEqual(sizes(), [900, 120], 'its own height no longer counts');
+    p.embed.fit(false);
+    assert.deepEqual(sizes(), [900, 120, null]);
+    p.embed.fit(true);
+    p.frames();
+    assert.deepEqual(sizes(), [900, 120, null, 950]);
+    for (const bad of [0, -5, NaN, Infinity]) assert.throws(() => p.embed.fit(bad), (e: Any) => e.code === 'invalid_argument');
+  });
+
+  it('a page whose height follows its window says so, and is not measured on without end', () => {
+    const p = embeddedPage(null);
+    const sent = (): unknown[] => p.sent.filter((s) => s.message.__frame_embed_size === true).map(({ message: { height, fills } }) => fills ?? height);
+    // As tall as its window and a margin of 16 px, in an embed that takes the height it says.
+    for (let i = 0; i < 6; i++) {
+      p.html.height = p.win.innerHeight + 16;
+      FakeResizeObserver.made[0]!.callback();
+      p.frames();
+      const last = sent().at(-1);
+      if (typeof last === 'number') p.win.innerHeight = last;
+    }
+    assert.deepEqual(sent(), [731, 747, true]);
+
+    // A page that only happens to grow while its window does not is measured as before.
+    const q = embeddedPage(null);
+    for (const height of [400, 500, 600, 700]) {
+      q.html.height = height;
+      FakeResizeObserver.made[1]!.callback();
+      q.frames();
+    }
+    assert.deepEqual(q.sent.filter((s) => s.message.__frame_embed_size === true).map((s) => s.message.height), [400, 500, 600, 700]);
+  });
+
   it('emit sends JSON of at most 64 KB, and only from an embedded page', () => {
     const p = embeddedPage();
     const emitted = (): unknown[] => p.sent.filter((s) => s.message.__frame_embed_emit === true).map((s) => s.message.data);
@@ -511,7 +656,7 @@ describe('embed.render', () => {
     view.onStatus((state: unknown) => states.push(plain(state)));
 
     fromFrame(p, el, { openArtifacts: 'embed_part', found: false });
-    assert.deepEqual(plain(states), [{ status: 'blocked', reason: 'part_missing' }]);
+    assert.deepEqual(plain(states), [{ status: 'live' }, { status: 'blocked', reason: 'part_missing' }]);
     assert.equal(frameOf(el), frame, 'the frame stays');
     assert.equal(byClass(el.shadow, 'box')!.getAttribute('data-away'), 'true');
     assert.match(byClass(el.shadow, 'notice missing')!.textContent, /This part can\u2019t be found\./);
@@ -526,7 +671,7 @@ describe('embed.render', () => {
     assert.equal(byClass(el.shadow, 'notice missing'), undefined);
   });
 
-  it('asks for the artifact, frames it in a closed shadow root, and goes live on its Shell’s hello', async () => {
+  it("asks for the artifact, frames it in a closed shadow root, and goes live on its Shell's hello", async () => {
     const p = page();
     const before = p.listeners.get('message')?.size ?? 0;
     const el = element(p);
@@ -569,14 +714,14 @@ describe('embed.render', () => {
 
     fromFrame(p, el, { openArtifacts: 'shell_hello', version: '1', protocol: 1, artifact: 'art_b', id: 'art_b', title: 'Sales', type: 'data' });
     assert.equal(view.status, 'live');
-    assert.deepEqual(states, [{ status: 'live' }]);
+    assert.deepEqual(states, [{ status: 'loading' }, { status: 'live' }]);
     assert.deepEqual(toFrame(el, 'host_hello'), [{ target: OUTER, message: { openArtifacts: 'host_hello', openArtifact: 'host_hello', protocol: 1, caps: {}, theme: { scheme: 'light' } } }]);
     assert.deepEqual(toFrame(el, 'embed_input'), [{ target: OUTER, message: { openArtifacts: 'embed_input', openArtifact: 'embed_input', input: { region: 'EU' } } }]);
     // The Shell loaded again (the older key only): it hears both again.
     fromFrame(p, el, { openArtifact: 'shell_hello' });
     assert.equal(toFrame(el, 'host_hello').length, 2);
     assert.equal(toFrame(el, 'embed_input').length, 2);
-    assert.deepEqual(states, [{ status: 'live' }], 'still live: no change');
+    assert.deepEqual(states, [{ status: 'loading' }, { status: 'live' }], 'still live: no change');
 
     for (const [height, shown] of [[900, '900px'], [5, '40px'], [50_000, '20000px'], ['tall', '20000px'], [null, '480px']] as const) {
       fromFrame(p, el, { openArtifacts: 'embed_size', height });
@@ -623,10 +768,10 @@ describe('embed.render', () => {
     assert.equal(view.status, 'loading');
 
     view.remove();
-    assert.deepEqual(shape(el), ['slot'], 'the element’s children show again');
+    assert.deepEqual(shape(el), ['slot'], "the element's children show again");
     assert.equal(view.status, 'fallback');
     assert.equal(view.reason, 'removed');
-    assert.equal(states.length, 2, 'listeners are gone');
+    assert.equal(states.length, 3, 'listeners are gone');
     assert.equal(p.listeners.get('message')?.size ?? 0, before, 'no frame left to hear');
     await view.update({ slug: 'art_b' });
     assert.equal(p.resolves().length, 2, 'a removed embed does nothing');
@@ -648,7 +793,70 @@ describe('embed.render', () => {
     assert.equal(p.resolves().length, 1, 'not asked');
   });
 
-  it('a call it cannot take is blocked without asking, and the element’s children show under a line', async () => {
+  it("a connector's tool shows its app where the page has connectors, and runs again for another input", async (t) => {
+    const p = page({ grants: ['artifact', 'embed', 'mcp'], capabilities: { embed: {}, mcp: { servers: [{ server: 'board', tools: ['show_board'] }] } } });
+    const started: { args: unknown[]; view: Any; closed: number; schemes: number }[] = [];
+    const el = element(p);
+    const rendering = p.embed.render(el, { server: 'board', tool: 'show_board', input: { of: 'team' }, theme: 'dark' });
+    await turns();
+    // The page side of `mcp`, as its script registers it.
+    p.win.__openArtifactsMcp(() => ({
+      pagehide: () => undefined,
+      app: (...args: unknown[]) => {
+        const run = { args: plain(args.slice(0, 3)) as unknown[], view: args[3], closed: 0, schemes: 0 };
+        started.push(run);
+        return { close: () => void run.closed++, schemeChanged: () => void run.schemes++ };
+      },
+    }));
+    const view = await rendering;
+    assert.equal(p.resolves().length, 0, 'no artifact is looked up');
+    assert.deepEqual(started.map((run) => run.args), [['board', 'show_board', { of: 'team' }]]);
+    assert.equal(view.status, 'loading');
+    const app = started[0]!.view;
+    assert.equal(app.scheme(), 'dark');
+    app.draw('<p>Board</p>');
+    const frame = frameOf(el)!;
+    assert.deepEqual(['sandbox', 'srcdoc', 'title', 'src'].map((name) => frame.getAttribute(name)), ['allow-scripts allow-forms', '<p>Board</p>', 'board', null]);
+    app.live();
+    app.height(260);
+    assert.deepEqual([view.status, frame.style.height], ['live', '260px']);
+    app.open('https://example.com/a');
+    assert.equal(p.sent.at(-1)!.message.url, 'https://example.com/a');
+
+    await view.update({ server: 'board', tool: 'show_board', input: { of: 'team' }, theme: 'light' });
+    assert.deepEqual([started.length, started[0]!.schemes, started[0]!.closed], [1, 1, 0]);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const first = view.update({ server: 'board', tool: 'show_board', input: { of: 'all' } });
+    const last = view.update({ server: 'board', tool: 'show_board', input: { of: 'us' } });
+    t.mock.timers.tick(299);
+    await turns();
+    assert.equal(started.length, 1);
+    t.mock.timers.tick(1);
+    await Promise.all([first, last]);
+    assert.deepEqual(started.map((run) => run.args[2]), [{ of: 'team' }, { of: 'us' }]);
+    assert.equal(started[0]!.closed, 1);
+
+    started[1]!.view.failed({ code: 'not_granted' });
+    assert.deepEqual([view.status, view.reason], ['blocked', 'needs_allow']);
+    assert.equal(byClass(el.shadow, 'notice')!.textContent, 'This page may not use the connector whose app shows here.');
+  });
+
+  it("a connector's tool shows the element's children where its app cannot run, or a line when it has none", async () => {
+    const p = page();
+    const empty = element(p);
+    empty.setAttribute('title', 'Team board');
+    const view = await p.embed.render(empty, { server: 'board', tool: 'show_board' });
+    assert.deepEqual([view.status, view.reason], ['fallback', 'unsupported']);
+    assert.equal(byClass(empty.shadow, 'notice')!.textContent, 'Team board can\u2019t be shown here.');
+    const full = element(p);
+    full.append(new FakeElement('p'));
+    await p.embed.render(full, { server: 'board', tool: 'show_board' });
+    assert.deepEqual(shape(full), ['slot']);
+    const wrong = await p.embed.render(element(p), { server: 'board', tool: 'show_board', input: ['team'] });
+    assert.deepEqual([wrong.status, wrong.reason], ['blocked', 'bad_call']);
+  });
+
+  it("a call it cannot take is blocked without asking, and the element's children show under a line", async () => {
     const p = page();
     for (const el of [null, {}, 'div']) {
       const view = await p.embed.render(el, { slug: 'art_b' });
@@ -679,7 +887,7 @@ describe('embed.render', () => {
     assert.equal(p.resolves().length, 1);
   });
 
-  it('the inner shell’s answer decides: blocked with its reason, or fallback where embeds do not run', async () => {
+  it("the inner shell's answer decides: blocked with its reason, or fallback where embeds do not run", async () => {
     const p = page();
     const cases: [unknown, string, string, string[]][] = [
       [{ error: { code: 'not_found', message: 'x' } }, 'blocked', 'not_found', ['style', 'div.notice', 'slot']],
@@ -715,7 +923,7 @@ describe('embed.render', () => {
     assert.ok(frameOf(el));
   });
 
-  it('a Shell that says no hello within 20 seconds of coming into view is blocked', async (t) => {
+  it('a Shell that says no hello within 30 seconds of coming into view is blocked', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     try {
       const p = page();
@@ -724,12 +932,12 @@ describe('embed.render', () => {
       const states: unknown[] = [];
       view.onStatus((state: unknown) => states.push(plain(state)));
       const frame = frameOf(el)!;
-      t.mock.timers.tick(19_999);
+      t.mock.timers.tick(29_999);
       assert.equal(view.status, 'loading');
       t.mock.timers.tick(1);
       assert.deepEqual([view.status, view.reason], ['blocked', 'timeout']);
-      assert.deepEqual(states, [{ status: 'blocked', reason: 'timeout' }]);
-      assert.deepEqual(shape(el), ['style', 'div.notice', 'slot']);
+      assert.deepEqual(states, [{ status: 'loading' }, { status: 'blocked', reason: 'timeout' }]);
+      assert.deepEqual(shape(el), ['style', 'div.notice', 'slot', 'a.link']);
       p.receive({ openArtifacts: 'shell_hello' }, { source: frame.contentWindow, origin: OUTER });
       assert.equal(view.status, 'blocked', 'a late hello from a frame that is gone is not heard');
 
@@ -740,7 +948,7 @@ describe('embed.render', () => {
       t.mock.timers.tick(60_000);
       assert.equal(later.status, 'loading');
       q.win.IntersectionObserver.last.callback([{ isIntersecting: true }]);
-      t.mock.timers.tick(19_999);
+      t.mock.timers.tick(29_999);
       fromFrame(q, lazy, { openArtifacts: 'shell_hello' });
       t.mock.timers.tick(10_000);
       assert.equal(later.status, 'live');
@@ -749,31 +957,220 @@ describe('embed.render', () => {
     }
   });
 
-  it('shows at most 12 at once, one per element; a second render on an element takes the place of the first', async () => {
+  it('one per element: a second render on an element takes the place of the first, whose handle says so', async () => {
     const p = page();
-    const views: Any[] = [];
-    for (let i = 0; i < 12; i++) views.push(await rendered(p, element(p), { slug: 'art_b' }));
-    assert.ok(views.every((v) => v.status === 'loading'));
-    const over = await p.embed.render(element(p), { slug: 'art_b' });
-    assert.deepEqual([over.status, over.reason], ['blocked', 'too_many']);
-    assert.equal(p.resolves().length, 12, 'not asked');
-    views[0].remove();
-    const freed = await rendered(p, element(p), { slug: 'art_b' });
-    assert.equal(freed.status, 'loading');
-
     const el = element(p);
-    views[1].remove();
     const first = await rendered(p, el, { slug: 'art_b' });
+    const states: unknown[] = [];
+    first.onStatus((state: unknown) => states.push(plain(state)));
     fromFrame(p, el, { openArtifacts: 'shell_hello' });
     const firstFrame = frameOf(el)!;
     const second = await rendered(p, el, { slug: 'art_c' }, { result: { ...DECK, id: 'art_c', title: 'Plan' } });
-    assert.deepEqual([first.status, first.reason], ['fallback', 'removed']);
+    assert.deepEqual([first.status, first.reason], ['fallback', 'replaced']);
+    assert.deepEqual(states, [{ status: 'loading' }, { status: 'live' }, { status: 'fallback', reason: 'replaced' }]);
+    first.onStatus((state: unknown) => states.push(plain(state)));
+    assert.deepEqual(states.at(-1), { status: 'fallback', reason: 'replaced' }, 'a listener added since hears it at once');
     assert.equal(second.status, 'loading');
     assert.equal(el.shadows, 1, 'the shadow root is kept');
     assert.notEqual(frameOf(el), firstFrame);
     assert.equal(byClass(el.shadow, 'title')!.textContent, 'Plan');
     first.remove();
     assert.ok(frameOf(el), 'removing the replaced view leaves the new one');
+  });
+
+  it('runs all near the view and the last 12 that left it; the others keep their place until they come near again', async () => {
+    const p = page({ observeIntersections: true });
+    const els = Array.from({ length: 14 }, () => element(p));
+    const views: Any[] = [];
+    for (const [i, el] of els.entries()) {
+      if (i < 12) views.push(await rendered(p, el, { slug: `art_${i}` }));
+      else views.push(await p.embed.render(el, () => ({ slug: `art_${i}` })));
+    }
+    assert.ok(views.slice(0, 12).every((v) => v.status === 'loading'));
+    assert.deepEqual([views[12].status, views[12].reason], ['fallback', 'over_cap'], 'out of view, as far as is known');
+    assert.equal(p.resolves().length, 12, 'not looked up yet');
+    fromFrame(p, els[0]!, { openArtifacts: 'shell_hello' });
+    fromFrame(p, els[0]!, { openArtifacts: 'embed_size', height: 900 });
+
+    // The first two are in view: the thirteenth starts too, once it is near.
+    p.see(true, els[0]!, els[1]!, els[12]!);
+    await turns();
+    assert.equal(p.resolves().at(-1).args[0].link, 'art_12');
+    p.answer({ result: DECK });
+    await turns();
+    assert.equal(views[12].status, 'loading');
+    assert.ok(views.slice(0, 12).every((v) => v.status !== 'fallback'));
+
+    // Two leave the view and make fourteen out of it: the ones out longest wait, not those that just left.
+    p.see(false, els[0]!, els[1]!);
+    p.see(false, els[12]!);
+    assert.deepEqual(views.map((v) => v.reason === 'over_cap'), els.map((_, i) => i === 2 || i === 13));
+    assert.equal(frameOf(els[2]!), undefined);
+    // The first goes last of all, and keeps the height its page had while it waits and when it is back.
+    for (const [i, el] of els.slice(3, 12).entries()) {
+      p.see(true, el);
+      await turns();
+      p.see(false, el);
+      assert.equal(views[i + 3].status, 'loading');
+    }
+    p.see(true, els[2]!, els[13]!);
+    await turns();
+    p.see(false, els[2]!, els[13]!);
+    await turns();
+    assert.deepEqual([views[0].status, views[0].reason], ['fallback', 'over_cap']);
+    assert.equal(byClass(els[0]!.shadow, 'spacer')!.style.height, '900px');
+    p.see(true, els[0]!);
+    await turns();
+    p.answer({ result: DECK });
+    await turns();
+    assert.equal(views[0].status, 'loading');
+    assert.equal(frameOf(els[0]!)!.style.height, '900px');
+  });
+
+  it('starts at the height the same link had in this tab before, and follows a page that takes any height', async () => {
+    const storage = new Map<string, string>();
+    const first = page({ storage });
+    const el = element(first);
+    let loads = 0;
+    el.addEventListener('load', () => loads++);
+    await rendered(first, el, { slug: 'art_b' });
+    assert.equal(frameOf(el)!.style.height, '480px');
+    fromFrame(first, el, { openArtifacts: 'embed_size', height: 612 });
+    assert.equal(loads, 1, 'the element says it was laid out');
+    const tall = element(first);
+    await rendered(first, tall, { slug: 'art_c' });
+    fromFrame(first, tall, { openArtifacts: 'embed_size', height: null, fills: true });
+    assert.equal(frameOf(tall)!.style.height, 'max(320px, 80vh)');
+
+    const again = page({ storage });
+    const same = element(again);
+    await rendered(again, same, { slug: 'art_b' });
+    assert.equal(frameOf(same)!.style.height, '612px');
+    const filling = element(again);
+    await rendered(again, filling, { slug: 'art_c' });
+    assert.equal(frameOf(filling)!.style.height, 'max(320px, 80vh)');
+    const broken = page({ storage: new Map([['open-artifacts:embed-sizes', '[1']]) });
+    const plainEl = element(broken);
+    await rendered(broken, plainEl, { slug: 'art_b' });
+    assert.equal(frameOf(plainEl)!.style.height, '480px');
+  });
+
+  it('a page whose own policy blocks the frame says so at once, also when the browser names only the scheme', async () => {
+    const p = page();
+    const report = (blockedURI: string, more: Record<string, unknown> = {}): void =>
+      p.fire('securitypolicyviolation', { disposition: 'enforce', effectiveDirective: 'frame-src', blockedURI, ...more });
+    for (const blocked of ['http', `${OUTER}/a/art_b`, OUTER]) {
+      const el = element(p);
+      const view = await rendered(p, el, { slug: 'art_b' });
+      report('https');
+      report('http://127.0.0.1:9/a/art_b');
+      report(blocked, { disposition: 'report' });
+      report(blocked, { effectiveDirective: 'img-src' });
+      assert.equal(view.status, 'loading');
+      report(blocked);
+      assert.deepEqual([view.status, view.reason, view.cause], ['fallback', 'unsupported', 'csp'], blocked);
+      assert.deepEqual(shape(el), ['style', 'slot', 'a.link']);
+    }
+    const running = element(p);
+    const live = await rendered(p, running, { slug: 'art_b' });
+    fromFrame(p, running, { openArtifacts: 'shell_hello' });
+    report('http');
+    assert.equal(live.status, 'live');
+  });
+
+  it("an empty element links to the artifact where it does not run, by the element's title", async () => {
+    const p = page();
+    const el = element(p);
+    el.setAttribute('title', 'Q3 report');
+    const link = `${OUTER}/a/art_b`;
+    await rendered(p, el, { slug: link }, { error: { code: 'unsupported', message: 'x' } });
+    const shown = byClass(el.shadow, 'link')!;
+    assert.deepEqual([shown.textContent, shown.getAttribute('href'), shown.getAttribute('target'), shown.getAttribute('rel')], ['Open Q3 report', link, '_blank', 'noreferrer']);
+    shown.dispatchEvent({ type: 'click', preventDefault: () => undefined } as Any);
+    assert.deepEqual(p.sent.at(-1)!.message, { __frame_nav: true, url: link, rawHref: link, newTab: true });
+    const words = element(p);
+    words.textContent = 'The report';
+    await rendered(p, words, { slug: link }, { error: { code: 'unsupported', message: 'x' } });
+    assert.deepEqual(shape(words), ['slot']);
+  });
+
+  it("tries again when the network is back, and follows the page's look once it holds still", async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    try {
+      const p = page();
+      const el = element(p);
+      const view = await rendered(p, el, { slug: 'art_b' }, { error: { code: 'upstream_error', message: 'x' } });
+      const missing = await rendered(p, element(p), { slug: 'art_x' }, { error: { code: 'not_found', message: 'x' } });
+      const asked = p.resolves().length;
+      p.fire('online');
+      await turns();
+      assert.equal(p.resolves().length, asked + 1);
+      p.answer({ result: DECK });
+      await turns();
+      assert.equal(view.status, 'loading');
+      assert.equal(missing.status, 'blocked');
+
+      fromFrame(p, el, { openArtifacts: 'shell_hello' });
+      const fixed = element(p);
+      await rendered(p, fixed, { slug: 'art_b', theme: 'light' });
+      fromFrame(p, fixed, { openArtifacts: 'shell_hello' });
+      p.body.background = 'rgb(10, 10, 10)';
+      p.mutate();
+      t.mock.timers.tick(399);
+      assert.equal(toFrame(el, 'host_hello').length, 1);
+      p.mutate();
+      t.mock.timers.tick(400);
+      assert.deepEqual(toFrame(el, 'host_hello').map((sent) => sent.message.theme), [{ scheme: 'light' }, { scheme: 'dark' }]);
+      assert.equal(toFrame(fixed, 'host_hello').length, 1);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('keeps a frame the person used running a moment after it goes, out of reach; one that keeps the focus goes at once', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    try {
+      const p = page();
+      const aside = (): FakeElement[] => p.html.children.filter((node) => node.inert);
+      const use = async (holds: boolean): Promise<{ el: FakeElement; view: Any; frame: FakeElement }> => {
+        const el = element(p);
+        const view = await rendered(p, el, { slug: 'art_b' });
+        const frame = frameOf(el)!;
+        Object.assign(frame, { offsetWidth: 300, offsetHeight: 200, holdsFocus: holds });
+        el.shadow!.activeElement = frame;
+        t.mock.timers.tick(250);
+        return { el, view, frame };
+      };
+      const used = await use(false);
+      used.view.remove();
+      assert.equal(aside().length, 1);
+      assert.equal(aside()[0]!.shadow!.children[0], used.frame);
+      assert.equal(used.el.shadow!.activeElement, null, 'the focus was let go first');
+      assert.match(aside()[0]!.style.cssText!, /width: 300px; height: 200px; opacity: 0; pointer-events: none/);
+      t.mock.timers.tick(4_900);
+      assert.equal(aside().length, 1);
+      t.mock.timers.tick(100);
+      assert.equal(aside().length, 0);
+
+      // It takes the focus back where it waits: it goes.
+      const greedy = await use(false);
+      greedy.view.update({ slug: 'art_c' });
+      await turns();
+      p.answer({ result: { ...DECK, id: 'art_c' } });
+      await turns();
+      assert.equal(aside().length, 1);
+      aside()[0]!.shadow!.activeElement = greedy.frame;
+      t.mock.timers.tick(100);
+      assert.equal(aside().length, 0);
+
+      (await use(true)).view.remove();
+      assert.equal(aside().length, 0);
+      const unused = element(p);
+      (await rendered(p, unused, { slug: 'art_b' })).remove();
+      assert.equal(aside().length, 0);
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it('a page that is itself embedded shows no embed', async () => {
@@ -785,7 +1182,7 @@ describe('embed.render', () => {
     assert.deepEqual(shape(el), ['style', 'div.notice', 'slot']);
   });
 
-  it('without a theme, follows the background behind the element, else the viewer’s scheme', async () => {
+  it("without a theme, follows the background behind the element, else the viewer's scheme", async () => {
     const schemeFor = async (p: Page, background: string | undefined, parentBackground?: string): Promise<string | null> => {
       const holder = element(p, parentBackground);
       const el = new FakeElement('div');
@@ -800,7 +1197,7 @@ describe('embed.render', () => {
     assert.equal(await schemeFor(p, 'rgba(255, 255, 255, 0.05)', 'rgb(17, 17, 17)'), 'dark', 'a faint layer shows what is under it');
     assert.equal(await schemeFor(p, 'color(srgb 0.1 0.1 0.12)'), 'dark');
     assert.equal(await schemeFor(p, 'oklch(0.96 0.01 90)'), 'light');
-    assert.equal(await schemeFor(p, 'rgb(20 20 20 / 0)'), 'light', 'transparent: the viewer’s, light here');
+    assert.equal(await schemeFor(p, 'rgb(20 20 20 / 0)'), 'light', "transparent: the viewer's, light here");
     const dark = page({ dark: true });
     assert.equal(await schemeFor(dark, undefined), 'dark');
   });
@@ -834,7 +1231,7 @@ describe('embed.render on a site', () => {
     assert.equal(view.status, 'live');
   });
 
-  it('draws an empty placeholder of the frame’s size, and has the inner shell show the artifact over it', async () => {
+  it("draws an empty placeholder of the frame's size, and has the inner shell show the artifact over it", async () => {
     const p = page();
     const el = element(p);
     const view = await rendered(p, el, { slug: 'art_b#totals', editable: false, input: { region: 'EU' }, theme: 'dark' }, SITE_ANSWER);
@@ -861,7 +1258,7 @@ describe('embed.render on a site', () => {
       assert.deepEqual([bad.status, bad.reason], ['blocked', 'upstream_error'], JSON.stringify(result));
     }
     const full = await rendered(p, element(p), { slug: 'art_b' }, { error: { code: 'too_many', message: 'x' } });
-    assert.deepEqual([full.status, full.reason], ['blocked', 'too_many']);
+    assert.deepEqual([full.status, full.reason], ['fallback', 'over_cap'], 'it waits for a place');
     assert.equal(posted(p, '__frame_embed_drop').length, 0, 'no key: nothing to drop');
   });
 
@@ -903,7 +1300,7 @@ describe('embed.render on a site', () => {
     assert.ok(posted(p, '__frame_embed_place').every((m) => m.key === KEY));
   });
 
-  it('clips to the viewport less its scroll bars, through shadow roots, but not by the body’s overflow that went to the viewport, nor above a fixed box', async () => {
+  it("clips to the viewport less its scroll bars, through shadow roots, but not by the body's overflow that went to the viewport, nor above a fixed box", async () => {
     const p = page();
     const at = async (holder: FakeElement): Promise<FakeElement> => {
       const el = new FakeElement('div');
@@ -958,7 +1355,7 @@ describe('embed.render on a site', () => {
     assert.deepEqual(lastPlace(p).clip, { x: 500, y: 10, width: 400, height: 526 });
   });
 
-  it('hears the Shell’s events for its key only: live, the height, messages, a scroll, a refusal', async () => {
+  it("hears the Shell's events for its key only: live, the height, messages, a scroll, a refusal", async () => {
     const p = page();
     const scroller = element(p).at(0, 0, 600, 300).clips('auto');
     scroller.scrollHeight = 1000;
@@ -975,7 +1372,7 @@ describe('embed.render on a site', () => {
     event(p, { key: KEY, event: 'hello' });
     event(p, { key: KEY, event: 'hello' });
     assert.equal(view.status, 'live');
-    assert.deepEqual(states, [{ status: 'live' }]);
+    assert.deepEqual(states, [{ status: 'loading' }, { status: 'live' }]);
 
     for (const [height, shown] of [[900, '900px'], [5, '40px'], [50_000, '20000px'], ['tall', '20000px'], [null, '480px']] as const) {
       event(p, { key: KEY, event: 'size', height });
@@ -1004,7 +1401,7 @@ describe('embed.render on a site', () => {
     assert.equal(view.status, 'blocked', 'a key let go is not heard');
   });
 
-  it('waits 20 seconds for the hello from when the placeholder comes into view', async (t) => {
+  it('waits 30 seconds for the hello from when the placeholder comes into view', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     try {
       const p = page({ observeIntersections: true });
@@ -1014,7 +1411,7 @@ describe('embed.render on a site', () => {
       t.mock.timers.tick(60_000);
       assert.equal(view.status, 'loading', 'out of view: the Shell has not loaded it');
       p.win.IntersectionObserver.last.callback([{ isIntersecting: true }]);
-      t.mock.timers.tick(19_999);
+      t.mock.timers.tick(29_999);
       assert.equal(view.status, 'loading');
       t.mock.timers.tick(1);
       assert.deepEqual([view.status, view.reason], ['blocked', 'timeout']);

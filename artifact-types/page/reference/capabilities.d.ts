@@ -60,7 +60,8 @@ export interface DocRef {
   parent: CollectionRef;
   collection(name: string): CollectionRef;
   get(): Promise<DocSnapshot>;
-  set(data: Record<string, Json>): Promise<void>;
+  /** Replaces the document. With `merge`, keeps the fields `data` does not name, as `update` does, and creates the document when there is none. */
+  set(data: Record<string, Json>, options?: { merge?: boolean }): Promise<void>;
   update(patch: Record<string, Json>): Promise<void>;
   delete(): Promise<void>;
   acquire(options?: { holder?: string; ttlMs?: number; data?: Json }): Promise<unknown>;
@@ -164,6 +165,18 @@ export interface SampleOptions {
   tools?: SampleTool[];
   /** Needs `capabilities: {"sample": {"images": true}}`; downsized in the page before they are sent. */
   images?: Blob | Blob[] | ArrayLike<Blob>;
+  /**
+   * The model may search the web. Needs `capabilities: {"sample": {"webSearch": true}}`, and never goes with `tools`;
+   * ignored where `limits()` has no `webSearch`.
+   */
+  webSearch?: boolean;
+}
+
+/** A web page an answer cites; insert both as text. */
+export interface SampleSource {
+  /** Always `http:` or `https:`. */
+  url: string;
+  title: string;
 }
 
 export interface SampleResult {
@@ -171,6 +184,8 @@ export interface SampleResult {
   truncated: boolean;
   modelTierApplied: 'default' | 'quick' | 'complex';
   modelApplied?: string;
+  /** With `webSearch`, where the source can search: the pages the answer cites (may be empty). */
+  sources?: SampleSource[];
 }
 
 /** What a call rejects with: a plain object, not an `Error`. */
@@ -178,7 +193,7 @@ export interface SampleError {
   code:
     | 'cancelled' | 'invalid_request' | 'prompt_too_large' | 'transform_error' | 'queue_overflow' | 'not_granted'
     | 'sampling_disabled' | 'not_declared' | 'capability_disabled' | 'capability_removed' | 'images_unavailable'
-    | 'tools_unavailable' | 'rate_limited' | 'session_expired' | 'image_rejected' | 'refused' | 'empty_completion'
+    | 'tools_unavailable' | 'web_search_unavailable' | 'rate_limited' | 'session_expired' | 'image_rejected' | 'refused' | 'empty_completion'
     | 'invalid_json' | 'upstream_error';
   message: string;
   /** What had streamed, or the raw reply on `invalid_json`. */
@@ -189,6 +204,8 @@ export interface SampleLimits {
   maxPromptBytes: number;
   images?: { maxCount: number; maxInputBytes: number; mediaTypes: string[]; maxSide?: number; maxBytes?: number; maxTotalBytes?: number };
   tools?: { maxCount: number };
+  /** Only when the page declares web search and the source can search. */
+  webSearch?: { maxSearches: number };
   modelTiers?: SampleModelTier[];
 }
 
@@ -427,6 +444,18 @@ export interface Me {
   canEdit: boolean;
 }
 
+export interface Person {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  color: string;
+  email: string | null;
+  isMe: boolean;
+  guest: boolean;
+  /** Role words, when `profiles` was asked for them and may tell; null otherwise. */
+  roles: readonly string[] | null;
+}
+
 export interface User {
   me(): Promise<Me>;
   id(): Promise<string | null>;
@@ -436,9 +465,9 @@ export interface User {
   isOwner(): Promise<boolean>;
   canEdit(): Promise<boolean>;
   can(permission: string): Promise<boolean | null>;
-  profiles(ids: string | string[]): Promise<Record<string, unknown>>;
+  profiles(ids: string | string[], options?: { roles?: boolean }): Promise<Record<string, Person>>;
   access(ids: string | string[]): Promise<Record<string, string | null>>;
-  search(q: string): Promise<unknown[]>;
+  search(q: string): Promise<Person[]>;
 }
 
 // ---- room ---------------------------------------------------------------------------------------------------------
@@ -524,8 +553,8 @@ export interface Network {
 export type EmbedStatus = 'loading' | 'live' | 'blocked' | 'fallback';
 
 export type EmbedReason =
-  | 'not_found' | 'self' | 'nested' | 'too_many' | 'element' | 'bad_call' | 'timeout' | 'unsupported' | 'snapshot'
-  | 'removed';
+  | 'not_found' | 'self' | 'nested' | 'element' | 'bad_call' | 'timeout' | 'unsupported' | 'snapshot' | 'over_cap'
+  | 'part_missing' | 'needs_allow' | 'failed' | 'removed' | 'replaced';
 
 /** What `render` shows: an artifact of the same computer or site, by its id or link, `#part` included. */
 export interface EmbedCall {
@@ -546,29 +575,46 @@ export interface EmbedToolCall {
   theme?: 'light' | 'dark';
 }
 
+/** The app of a connector's tool. Declare the tool, and what its app calls, under `mcp`. It runs at every start: nothing that changes something. */
+export interface EmbedAppCall {
+  server: string;
+  tool: string;
+  input?: Record<string, unknown>;
+  theme?: 'light' | 'dark';
+}
+
+export type AnyEmbedCall = EmbedCall | EmbedToolCall | EmbedAppCall;
+/** The call, or a function asked for it each time the embed starts. */
+export type EmbedCallSource = AnyEmbedCall | (() => AnyEmbedCall | Promise<AnyEmbedCall>);
+
 export interface EmbedView {
   readonly status: EmbedStatus;
   /** Why it is `blocked` or `fallback`; absent while `loading` or `live`. */
   readonly reason: EmbedReason | undefined;
+  /** With `unsupported`: this page's own `frame-src` keeps the frame out. */
+  readonly cause?: 'csp';
   /** A whole call, as `render` takes. */
-  update(call: EmbedCall | EmbedToolCall): Promise<void>;
+  update(call: EmbedCallSource): Promise<void>;
   /** Takes the embed away; the element's own children show again. */
   remove(): void;
-  onStatus(listener: (state: { status: EmbedStatus; reason?: EmbedReason }) => void): Unsubscribe;
+  /** Hears the status now and each change of it. */
+  onStatus(listener: (state: { status: EmbedStatus; reason?: EmbedReason; cause?: 'csp' }) => void): Unsubscribe;
   /** What the embedded page emits: untrusted. */
   onMessage(listener: (data: Json) => void): Unsubscribe;
 }
 
 export interface Embed {
   /** Shows the artifact inside `element` (a div or a section). */
-  render(element: Element, call: EmbedCall | EmbedToolCall): Promise<EmbedView>;
+  render(element: Element, call: EmbedCallSource): Promise<EmbedView>;
   /** Whether a page embeds this one now. */
   readonly embedded: boolean;
+  /** The page artifact that shows this one, or null. */
+  host(): { id: string } | null;
   /** The input the embedding page passed, or null. Untrusted. */
   input(): Json | null;
   onInput(listener: (input: Json | null) => void): Unsubscribe;
-  /** Has the embedding element follow this page's height with input too (it does without input). */
-  fit(on: boolean): void;
+  /** Has the embedding element follow this page's height with input too (it does without input), or be this high, px. */
+  fit(to: boolean | number): void;
   /** Sends JSON (at most 64 KB) to the embedding page; false when nothing embeds this one. */
   emit(data: Json): boolean;
 }

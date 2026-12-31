@@ -2165,5 +2165,9 @@
   "Move to a new section": "नया सेक्शन में ले जाईं",
   "Move {1} slides to a new section": "{1} स्लाइड नया सेक्शन में ले जाईं",
   "Row deleted": "पंक्ति हटावल गइल",
-  "Column deleted": "कॉलम हटावल गइल"
+  "Column deleted": "कॉलम हटावल गइल",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "पूरा रचना पर टिप्पणी करीं भा जवना जगह पर टिप्पणी करे के बा ओकरा पर क्लिक करीं।",
+  "Resize comment box": "टिप्पणी बॉक्स के आकार बदलीं",
+  "Drag to resize": "आकार बदले खातिर खींचीं",
+  "Left and Right arrows resize this box": "बायाँ आ दायाँ तीर से एह बॉक्स के आकार बदलेला"
 }

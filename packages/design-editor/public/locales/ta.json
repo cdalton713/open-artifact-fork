@@ -1989,5 +1989,9 @@
   "Export failed — try again": "ஏற்றுமதி தோல்வியடைந்தது — மீண்டும் முயலவும்",
   "Format": "வடிவம்",
   "Export PNG": "PNG ஏற்றுமதி செய்",
-  "Export JPEG": "JPEG ஏற்றுமதி செய்"
+  "Export JPEG": "JPEG ஏற்றுமதி செய்",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "படைப்பு முழுவதற்கும் கருத்திடவும் அல்லது கருத்திட விரும்பும் இடத்தைக் கிளிக் செய்யவும்.",
+  "Resize comment box": "கருத்துப் பெட்டியின் அளவை மாற்று",
+  "Drag to resize": "அளவை மாற்ற இழுக்கவும்",
+  "Left and Right arrows resize this box": "இடது, வலது அம்புக்குறிகள் இந்தப் பெட்டியின் அளவை மாற்றும்"
 }

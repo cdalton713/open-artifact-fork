@@ -2759,5 +2759,9 @@
   "“{1}” isn’t a supported file type. Use a PNG, JPEG, GIF, WebP, or SVG image, or an MP4 or WebM video.": "“{1}”不是受支持的文件类型。可使用 PNG、JPEG、GIF、WebP 或 SVG 图片，或 MP4、WebM 视频。",
   "“{1}” wasn’t brought back. Add it again from the dropdown’s menu.": "“{1}”未能恢复。可在下拉列表的菜单中重新添加。",
   "“{1}” wasn’t saved. {2}": "“{1}”未保存。{2}",
-  "−Link": "−链接"
+  "−Link": "−链接",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "为整个作品添加评论，或点按要评论的位置。",
+  "Resize comment box": "调整评论框宽度",
+  "Drag to resize": "拖动以调整宽度",
+  "Left and Right arrows resize this box": "按左右方向键调整此框的宽度"
 }

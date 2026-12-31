@@ -28,13 +28,19 @@ export interface CardDisplay {
   expanded?: boolean;
 }
 
+/** A card's size in page pixels. The width is the one it opened with, so that placing it leaves it alone while it is resized. */
+export interface CardSize {
+  width: number;
+  height: number;
+}
+
 export interface CommentUiEntry extends CommentSummary {
   anchor: string;
   resolved: boolean;
   display: CardDisplay | null;
   at?: PagePoint;
   hovered: boolean;
-  size?: { height: number };
+  size?: CardSize;
 }
 
 export interface ComposerUi {
@@ -44,6 +50,7 @@ export interface ComposerUi {
   detail?: string;
   area?: boolean;
   sendToAgent: boolean;
+  size?: CardSize;
 }
 
 export interface CommentsUiState {
@@ -63,6 +70,7 @@ export interface ComposerPatch {
   label?: string;
   detail?: string;
   area?: boolean;
+  /** Left out: as the person last left the box on this sheet. */
   sendToAgent?: boolean;
 }
 
@@ -123,11 +131,13 @@ interface CommentCardsState {
   /** Where an open card with no place of its own is drawn. */
   cardShownAt: PagePoint | null;
   hovered: boolean;
-  height: number | null;
+  /** Of the card or the composer that is open: there is one at a time. */
+  size: CardSize | null;
   agent: AgentBadge;
 }
 
 let abilities: RoleAbilities | null = null;
+let artifactId: string | undefined;
 let notifier: ((notice: CommentNotice) => void) | null = null;
 
 /** Shows the comments' notices (a toast); returns a function that stops. */
@@ -147,7 +157,7 @@ export const useCommentCards = create<CommentCardsState>()(() => ({
   composerShownAt: null,
   cardShownAt: null,
   hovered: false,
-  height: null,
+  size: null,
   agent: { available: false, name: 'Agent' },
 }));
 
@@ -167,6 +177,7 @@ export const pageComments = createComments<CommentAnchor>({
   agentSyncedAt: () => useCommentCards.getState().agent.syncedAt,
   noun: 'sheet',
   opensCreated: (sent) => sent,
+  sendChoiceOf: () => artifactId,
   // The whole artifact: the page draws nothing for it; it is written and read in the "All comments" panel.
   wholeArtifact: () => ({ anchor: '', label: uiText('Whole artifact') }),
   // A comment set aside is marked on its cells like a comment, and pressing the mark takes it up again.
@@ -219,7 +230,7 @@ const listedThreads = (threads: readonly CommentThread[], active: string | null)
 
 export function commentsUiState(): CommentsUiState {
   const { threads, active, draft, sendNew, parked } = useComments.getState();
-  const { preview, places, composerAt, hovered, height } = useCommentCards.getState();
+  const { preview, places, composerAt, hovered, size } = useCommentCards.getState();
   const comments: Record<string, CommentUiEntry> = {};
   for (const thread of listedThreads(threads, active)) {
     if (pageComments.isWhole(thread)) continue;
@@ -232,7 +243,7 @@ export function commentsUiState(): CommentsUiState {
       ...(at === undefined ? {} : { at: { ...at } }),
       hovered: isOpen && hovered,
       ...commentSummary(thread),
-      ...(isOpen && height !== null ? { size: { height } } : {}),
+      ...(isOpen && size !== null ? { size: { ...size } } : {}),
     };
   }
   if (parked !== null) {
@@ -251,12 +262,13 @@ export function commentsUiState(): CommentsUiState {
             ...(draft.detail ? { detail: draft.detail } : {}),
             ...(draft.area ? { area: true } : {}),
             sendToAgent: sendNew,
+            ...(size === null ? {} : { size: { ...size } }),
           },
   };
 }
 
 export function closeCommentCard(): void {
-  useCommentCards.setState({ preview: null, cardShownAt: null, hovered: false, height: null });
+  useCommentCards.setState({ preview: null, cardShownAt: null, hovered: false, size: null });
   if (useComments.getState().active !== null) useComments.getState().setActive(null);
 }
 
@@ -284,7 +296,7 @@ function openCard(handle: string, win: Window): void {
   if (!useComments.getState().threads.some((thread) => thread.id === handle)) return;
   if (useComments.getState().active !== handle) {
     useComments.getState().setActive(handle);
-    useCommentCards.setState({ hovered: false, height: null });
+    useCommentCards.setState({ hovered: false, size: null });
   }
   if (useCommentCards.getState().places[handle] === undefined) useCommentCards.setState({ cardShownAt: viewCentre(win) });
 }
@@ -311,7 +323,9 @@ function openComposer(patch: ComposerPatch, at: PagePoint | null, win: Window): 
     ...(typeof patch.detail === 'string' && patch.detail ? { detail: patch.detail } : {}),
     ...(patch.area === true ? { area: true } : {}),
   });
-  state.setSendNew(patch.sendToAgent === true && pageComments.canSendToAgent());
+  // Setting the draft put the box as the person last left it.
+  if (patch.sendToAgent !== undefined) state.setSendNew(patch.sendToAgent);
+  if (!pageComments.canSendToAgent()) state.setSendNew(false);
   // With marks drawn, the composer sits clear of them.
   const beside = besideMarks(win);
   useCommentCards.setState({ preview: null, composerAt: beside ?? at, composerShownAt: beside ?? at ?? viewCentre(win) });
@@ -518,6 +532,8 @@ export interface PageCommentsOptions {
   bridge: ShellBridge;
   agentStatus: AgentStatus | null;
   onAgentStatus(listener: (status: AgentStatus) => void): () => void;
+  /** The sheet's own id, for what the person last chose on it. */
+  artifactId?: string;
   window: Window;
 }
 
@@ -530,8 +546,9 @@ const badgeOf = (status: AgentStatus | null): AgentBadge => ({
 });
 
 /** Starts the page's comments: threads, cards, comment mode and the Shell's Comments button. */
-export function startPageComments({ capability, abilities: given, bridge, agentStatus, onAgentStatus, window: win }: PageCommentsOptions): PageComments {
+export function startPageComments({ capability, abilities: given, bridge, agentStatus, onAgentStatus, artifactId: id, window: win }: PageCommentsOptions): PageComments {
   abilities = given;
+  artifactId = id;
   useCommentCards.setState({ agent: badgeOf(agentStatus) });
   onAgentStatus((status) => useCommentCards.setState({ agent: badgeOf(status) }));
   const api = createPageCommentsApi(win);

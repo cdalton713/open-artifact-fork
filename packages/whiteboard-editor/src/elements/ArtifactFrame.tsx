@@ -2,7 +2,7 @@ import { uiText } from '../i18n/locale.ts';
 import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { watchCardInUse } from '@openartifactsai/editor-kit/card-in-use';
 import { watchCardEscape } from '@openartifactsai/editor-kit/part-report';
-import { useCardPart } from '@openartifactsai/editor-kit/react';
+import { useCardInput, useCardPart } from '@openartifactsai/editor-kit/react';
 import { useCardInUse } from '../state/card-in-use.ts';
 import { Maximize2, X } from 'lucide-react';
 import { isElementLocked, type LinkElement } from '@openartifactsai/whiteboard-core';
@@ -64,10 +64,14 @@ export function ArtifactFrame({ item }: { item: LinkElement }) {
     else frame.current?.focus({ preventScroll: true });
   }, [current]);
   const url = source?.url;
+  const [element, setElement] = useState<HTMLIFrameElement | null>(null);
   const shown = useCallback((node: HTMLIFrameElement | null) => {
     frame.current = node;
+    setElement(node);
     partRef(node);
   }, [partRef]);
+  // Until the person enters the page it is inert, and the board has every press and turn already.
+  useCardInput(element, url, { keys: false, wheel: current, zoom: current, drag: current && canEditBoard() && !isElementLocked(item) });
   useEffect(() => {
     if (url === undefined) return;
     const listening = listenForPagePort(item.id, () => live.current.connected, {

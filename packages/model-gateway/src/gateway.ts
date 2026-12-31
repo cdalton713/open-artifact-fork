@@ -2,11 +2,11 @@
  * The gateway: one `sample` call from checks to answer. The host (the daemon, or a site's server) says who may call and
  * which source answers; the gateway does everything else, in this order:
  *
- * 1. the call's own checks (`invalid_request`, `prompt_too_large`, `image_rejected`, `images_unavailable`) — nothing
- *    is asked or sent when they fail;
+ * 1. the call's own checks (`invalid_request`, `prompt_too_large`, `image_rejected`, `images_unavailable`,
+ *    `web_search_unavailable`) — nothing is asked or sent when they fail;
  * 2. the host's consent and source ({@link GatewayHost.authorize}), which may wait for the person;
  * 3. what the source can do (`images_unavailable`; a source without native tools has them emulated in text,
- *    {@link emulateTools}), and which model answers;
+ *    {@link emulateTools}; one that cannot search the web answers from what it knows), and which model answers;
  * 4. the cache, then an identical call already running (both spend nothing and are not limited);
  * 5. the artifact's turn, and the source's day ({@link SampleLimiter}), then the rounds ({@link runRounds});
  * 6. a `json` reply that does not read as JSON fails `invalid_json` and is not cached; a good answer is stored;
@@ -22,6 +22,9 @@ import {
   SAMPLE_IMAGE_MEDIA_TYPES,
   SAMPLE_MAX_IMAGES,
   SAMPLE_MAX_PROMPT_BYTES,
+  SAMPLE_MAX_WEB_SEARCHES,
+  SAMPLE_SEARCH_UNAVAILABLE,
+  SAMPLE_SEARCH_WITH_TOOLS,
   sampleInputBytes,
   sampleInputProblem,
   sampleToolsProblem,
@@ -52,6 +55,8 @@ export interface SampleCallContext {
   typeId: string;
   /** The artifact declares `sample: {images: true}`. */
   imagesDeclared: boolean;
+  /** The artifact declares `sample: {webSearch: true}`, where its calls may search (a site and an editor never do). */
+  webSearchDeclared?: boolean;
   /** More of the cache partition (on a site: the account). */
   scope?: string;
 }
@@ -157,10 +162,10 @@ export class ModelGateway {
   /** `sample.limits()` of a view. */
   async limits(context: SampleCallContext): Promise<SampleLimits> {
     const source = await this.host.preview(context);
-    if (!source) return limitsFor(null, context.imagesDeclared);
+    if (!source) return limitsFor(null, context.imagesDeclared, context.webSearchDeclared);
     // Tools are always offered: a source without native ones has them emulated.
     const description = { ...source.provider.describe(), tools: true };
-    return limitsFor(source.inheritModel ? { ...description, inherit: true } : description, context.imagesDeclared);
+    return limitsFor(source.inheritModel ? { ...description, inherit: true } : description, context.imagesDeclared, context.webSearchDeclared);
   }
 
   /** Runs one call; rejects with a {@link SampleFailure}. */
@@ -178,6 +183,8 @@ export class ModelGateway {
       const toolsProblem = sampleToolsProblem(options.tools);
       if (toolsProblem) throw new SampleFailure('invalid_request', toolsProblem);
     }
+    if (options.webSearch && !context.webSearchDeclared) throw new SampleFailure('web_search_unavailable', SAMPLE_SEARCH_UNAVAILABLE);
+    if (options.webSearch && tools.length) throw new SampleFailure('invalid_request', SAMPLE_SEARCH_WITH_TOOLS);
     const cacheOption = normalizeSampleCache(options.cache, tools.length > 0);
     if ('problem' in cacheOption) throw new SampleFailure('invalid_request', cacheOption.problem);
     if (sampleInputBytes(call.input) > SAMPLE_MAX_PROMPT_BYTES) throw new SampleFailure('prompt_too_large', `input: over ${SAMPLE_MAX_PROMPT_BYTES} bytes.`);
@@ -232,12 +239,15 @@ export class ModelGateway {
       throw source.problem;
     }
     if (images.length && !description.images) throw new SampleFailure('images_unavailable', `${description.label} does not take images.`);
+    const searching = options.webSearch === true && description.webSearch === true;
     const asked = { modelTier: call.modelTier, ...(options.model ? { model: options.model } : {}) };
     const resolution = resolveTierModel(asked, source);
     const effort = options.effort ?? source.effort;
     const applied = (result: SampleCallResult, used: TierResolution): SampleCallResult => {
       const out: SampleCallResult = { text: result.text, truncated: result.truncated, modelTierApplied: used.tierApplied };
       if (used.modelApplied) out.modelApplied = used.modelApplied;
+      if (result.sources) out.sources = result.sources;
+      if (result.jsonFrom) out.jsonFrom = result.jsonFrom;
       return out;
     };
 
@@ -252,6 +262,7 @@ export class ModelGateway {
           ...(options.model ? { model: options.model } : {}),
           ...(effort ? { effort } : {}),
           images,
+          webSearch: searching,
           ...(source.inheritModel ? { inheritModel: source.inheritModel } : {}),
           resolvedModel: resolution.model,
         })
@@ -291,13 +302,14 @@ export class ModelGateway {
         const rounds = async (used: TierResolution) => {
           const result = await runRounds({
             provider,
-            system: framingPrompt({ tools: tools.length > 0, json }),
+            system: framingPrompt({ tools: tools.length > 0, json, webSearch: searching }),
             turns: inputTurns(call.input, images),
             model: used.model,
             ...(effort ? { effort } : {}),
             maxOutputTokens: this.#maxOutputTokens,
             ...(tools.length ? { tools } : {}),
             ...(runTools ? { runTools } : {}),
+            ...(searching ? { webSearch: { maxSearches: SAMPLE_MAX_WEB_SEARCHES } } : {}),
             onDelta,
             signal: runSignal,
           });
@@ -317,11 +329,13 @@ export class ModelGateway {
           model: result.model,
           rounds: result.rounds,
           ...(result.usage ? { input: result.usage.input, output: result.usage.output, tokens: result.estimated ? 'estimated' : 'exact' } : {}),
+          ...(result.searches ? { searches: result.searches } : {}),
         };
-        if (json && (result.truncated || !parseSampleJson(tools.length ? result.lastText : result.text).ok)) {
+        if (json && (result.truncated || !parseSampleJson(tools.length || searching ? result.lastText : result.text).ok)) {
           throw new SampleFailure('invalid_json', result.truncated ? 'The JSON reply was cut short.' : 'The reply held no JSON value.', { text: result.text });
         }
-        const answer = applied({ text: result.text, truncated: result.truncated, modelTierApplied: used.tierApplied }, used);
+        const searched = searching ? { sources: result.sources ?? [], ...(json ? { jsonFrom: Math.max(0, result.text.lastIndexOf(result.lastText.trim())) } : {}) } : {};
+        const answer = applied({ text: result.text, truncated: result.truncated, modelTierApplied: used.tierApplied, ...searched }, used);
         if (cache && key) this.cache.set(key, answer, cache.gcTime);
         return answer;
       } finally {

@@ -5,6 +5,8 @@
  * - Tool choice is `auto`, or `none` on the last round.
  * - `stop_reason` is read before the content: `refusal` withdraws the answer, `max_tokens` marks it cut short.
  * - All of a round's tool results go back in one user message.
+ * - Web search is the endpoint's own tool, the version that takes a cap over the whole turn. A turn it pauses is sent back
+ *   as it is to be continued, at most {@link MAX_PAUSES} times.
  * - The SDK retries nothing (the gateway decides) and reads no credentials of its own: the key is always passed.
  */
 
@@ -13,6 +15,7 @@ import { DEFAULT_MODEL_BASE_URLS, type SampleToolCall } from '@openartifactsai/p
 import { cancelled, errorMessageOf, failureFromStatus, SampleFailure } from '../failure.ts';
 import type { ModelProvider, ProviderDescription, RoundRequest, RoundResult } from '../types.ts';
 import { describeKeySource, fetchOf, hostOf, type KeySourceOptions, NO_ARGUMENTS, noRedirectFetch, streamFailure, trimBase } from './http.ts';
+import { citedSources, searchesWeb, searchFailure, SearchText } from './web-search.ts';
 
 type MessageParam = Anthropic.MessageParam;
 type ContentBlockParam = Anthropic.ContentBlockParam;
@@ -20,6 +23,9 @@ type StreamParams = Anthropic.MessageStreamParams;
 
 /** What the SDK is given in place of a key for an endpoint that takes none (it would otherwise look for one). */
 const NO_KEY = 'none';
+
+/** How often a paused turn is continued; after that, what was written is the answer, cut short. */
+const MAX_PAUSES = 2;
 
 export class AnthropicProvider implements ModelProvider {
   readonly #options: KeySourceOptions;
@@ -49,7 +55,7 @@ export class AnthropicProvider implements ModelProvider {
   }
 
   describe(): ProviderDescription {
-    return describeKeySource(this.#options, this.#label, this.#base);
+    return { ...describeKeySource(this.#options, this.#label, this.#base), ...(searchesWeb('anthropic', this.#options) ? { webSearch: true } : {}) };
   }
 
   /** The request parameters of a round. */
@@ -81,12 +87,15 @@ export class AnthropicProvider implements ModelProvider {
     if (request.tools?.length) {
       params.tools = request.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: (tool.inputSchema ?? NO_ARGUMENTS) as Anthropic.Tool.InputSchema }));
       params.tool_choice = request.lastRound ? { type: 'none' } : { type: 'auto' };
+    } else if (request.webSearch) {
+      params.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: request.webSearch.maxSearches }];
     }
     return params;
   }
 
   async round(request: RoundRequest, onDelta: (text: string) => void, signal: AbortSignal): Promise<RoundResult> {
     if (signal.aborted) throw cancelled();
+    if (request.webSearch) return this.#searchRound(request, onDelta, signal);
     let text = '';
     let message: Anthropic.Message;
     try {
@@ -121,6 +130,46 @@ export class AnthropicProvider implements ModelProvider {
       result.native = message.content;
     }
     return result;
+  }
+
+  /** A round that may search: the text around the searches, the pages it cites, and the turn continued when paused. */
+  async #searchRound(request: RoundRequest, onDelta: (text: string) => void, signal: AbortSignal): Promise<RoundResult> {
+    const params = this.params(request);
+    const written = new SearchText(onDelta);
+    const cited: Array<{ url: string; title: string | null }> = [];
+    const usage = { input: 0, output: 0 };
+    let searches = 0;
+    let message: Anthropic.Message;
+    for (let pauses = 0; ; pauses++) {
+      try {
+        const stream = this.#client.messages.stream(params, { signal });
+        stream.on('streamEvent', (event) => {
+          if (event.type === 'content_block_start' && event.content_block.type === 'server_tool_use') written.searched();
+          else written.alive();
+        });
+        stream.on('text', (delta) => written.push(delta));
+        message = await stream.finalMessage();
+      } catch (error) {
+        throw searchFailure(this.#failure(error, signal));
+      }
+      usage.input += message.usage.input_tokens;
+      usage.output += message.usage.output_tokens;
+      searches += message.usage.server_tool_use?.web_search_requests ?? 0;
+      for (const block of message.content) {
+        if (block.type !== 'text') continue;
+        for (const citation of block.citations ?? []) if (citation.type === 'web_search_result_location') cited.push(citation);
+      }
+      if (message.stop_reason !== 'pause_turn' || pauses === MAX_PAUSES) break;
+      params.messages = [...params.messages, { role: 'assistant', content: message.content }];
+    }
+    const model = message.model || request.model;
+    const search = { searches, sources: citedSources(cited), answer: written.answer };
+    if (message.stop_reason === 'refusal') return { text: '', stop: 'refusal', model, usage, search };
+    if (message.stop_reason === 'model_context_window_exceeded' && !written.text.trim()) {
+      throw new SampleFailure('prompt_too_large', `${this.#label}: the conversation no longer fits the model's context.`);
+    }
+    const complete = message.stop_reason === 'end_turn' || message.stop_reason === 'stop_sequence';
+    return { text: written.text, stop: complete ? 'end' : 'length', model, usage, search };
   }
 
   #failure(error: unknown, signal: AbortSignal): SampleFailure {

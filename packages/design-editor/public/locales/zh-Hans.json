@@ -1989,5 +1989,9 @@
   "Export failed — try again": "导出失败，请重试",
   "Format": "格式",
   "Export PNG": "导出 PNG",
-  "Export JPEG": "导出 JPEG"
+  "Export JPEG": "导出 JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "为整个作品添加评论，或点按要评论的位置。",
+  "Resize comment box": "调整评论框宽度",
+  "Drag to resize": "拖动以调整宽度",
+  "Left and Right arrows resize this box": "按左右方向键调整此框的宽度"
 }

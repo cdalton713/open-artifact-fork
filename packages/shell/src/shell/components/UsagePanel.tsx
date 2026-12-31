@@ -198,6 +198,7 @@ export function UsagePanel() {
                     <th className="py-1 pr-3 text-right font-medium">{t('usageCalls')}</th>
                     <th className="py-1 pr-3 text-right font-medium">{t('usageInput')}</th>
                     <th className="py-1 text-right font-medium">{t('usageOutput')}</th>
+                    {periods.total.searches ? <th className="py-1 pl-3 text-right font-medium">{t('usageSearches')}</th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -207,6 +208,7 @@ export function UsagePanel() {
                       <td className="py-1.5 pr-3 text-right">{exactNumber(periods[period].calls, locale)}</td>
                       <td className="py-1.5 pr-3 text-right">{tokenCell(periods[period], 'input', locale)}</td>
                       <td className="py-1.5 text-right">{tokenCell(periods[period], 'output', locale)}</td>
+                      {periods.total.searches ? <td data-usage-searches="" className="py-1.5 pl-3 text-right">{exactNumber(periods[period].searches ?? 0, locale)}</td> : null}
                     </tr>
                   ))}
                 </tbody>

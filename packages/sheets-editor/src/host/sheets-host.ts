@@ -237,7 +237,7 @@ export async function connectSheetsHost(): Promise<SheetsHost> {
     return () => void statusListeners.delete(listener);
   };
   if (caps.comments !== null)
-    capabilities.comments = startPageComments({ capability: caps.comments, abilities, bridge, agentStatus: status, onAgentStatus, window });
+    capabilities.comments = startPageComments({ capability: caps.comments, abilities, bridge, agentStatus: status, onAgentStatus, artifactId: shell?.artifactId ?? undefined, window });
   const onWalkthrough = hearWalkthroughs(caps.sheet);
   return {
     caps,

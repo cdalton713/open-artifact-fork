@@ -215,6 +215,7 @@
   "usageHour": "{calls} / {limit} nesta hora",
   "usageHourNoLimit": "{calls} nesta hora (sem limite por hora)",
   "usageTokensInOut": "{input} de entrada · {output} de saída",
+  "usageSearchCount": "pesquisas na web: {count}",
   "usageEstimatedShort": "estimado",
   "usageNotReported": "não informado",
   "usageCached": "do cache",

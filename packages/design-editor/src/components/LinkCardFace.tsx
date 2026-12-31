@@ -5,12 +5,15 @@
 
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { AppWindow, ArrowUpRight, ChartLine, CirclePlay, Loader2, NotebookText, Palette, Presentation, Shapes, Table2, type LucideIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { CanvasNote, LinkKind } from '@openartifactsai/design-core';
 import { linkCardKind, linkCardSubtitle, linkCardTitle, linkWithoutQuery } from '../lib/link-card.ts';
 import { useDocument } from '../state/document.ts';
 import { useInlinePage, useLinkedArtifact } from '../services/linked-artifacts.ts';
-import { useCardPart } from '@openartifactsai/editor-kit/react';
+import { useCardInput, useCardPart } from '@openartifactsai/editor-kit/react';
+import { watchCardEscape } from '@openartifactsai/editor-kit/part-report';
+import { escapeCard } from '../services/card-in-use.ts';
+import { activeEngine } from '../services/engine.ts';
 
 const KIND_ICONS: Record<LinkKind, LucideIcon> = {
   slides: Presentation,
@@ -72,6 +75,17 @@ export function InlineLink({ note }: { note: CanvasNote }) {
   const source = page && known ? cardAddress(page, known.type, enabled) : null;
   const part = useCardPart(source);
   const [loaded, setLoaded] = useState<string | null>(null);
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  const { ref: partRef } = part;
+  const shown = useCallback((next: HTMLIFrameElement | null) => {
+    partRef(next);
+    setFrame(next);
+  }, [partRef]);
+  // The engine moves the card, by the mouse it captured on its canvas.
+  useCardInput(frame, source, { keys: false, wheel: enabled, zoom: enabled, drag: enabled }, undefined, () => activeEngine()?.canvas ?? null);
+  useEffect(() => {
+    if (frame && source && enabled) return watchCardEscape(frame, source, escapeCard);
+  }, [frame, source, enabled]);
   if (!page || !known || !source) return <LinkCardFace note={note} />;
   return (
     <div className="absolute inset-0 flex flex-col overflow-hidden rounded-lg bg-white text-black">
@@ -91,7 +105,7 @@ export function InlineLink({ note }: { note: CanvasNote }) {
         </div>
       ) : null}
       <iframe
-        ref={part.ref}
+        ref={shown}
         data-card-frame=""
         onLoad={() => setLoaded(source)}
         src={source}

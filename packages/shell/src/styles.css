@@ -68,3 +68,32 @@ body,
 .oa-shell-move .oa-dialog-actions {
   flex-wrap: wrap;
 }
+
+/* The browser's own print, from its menu: the artifact's page alone, as tall as it says it is (`printed-height.ts`). */
+@media print {
+  :root {
+    color-scheme: light;
+  }
+  body:has(iframe[name="open-artifacts-shell"]) {
+    & :not(iframe, :has(iframe[name="open-artifacts-shell"])),
+    & iframe:not([name="open-artifacts-shell"]) {
+      display: none !important;
+    }
+    &,
+    & :has(iframe[name="open-artifacts-shell"]) {
+      display: block !important;
+      position: static !important;
+      height: auto !important;
+      overflow: visible !important;
+      background: none !important;
+    }
+    & iframe[name="open-artifacts-shell"] {
+      position: static !important;
+      height: var(--printed-page-height, 100vh) !important;
+    }
+  }
+  html:has(iframe[name="open-artifacts-shell"]) {
+    height: auto;
+    background: none;
+  }
+}

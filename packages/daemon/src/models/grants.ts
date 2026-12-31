@@ -46,13 +46,13 @@ export class GrantStore {
   }
 
   /** The permission that governs an artifact's `sample` calls. */
-  lookup(artifactId: string, typeId: string, imagesDeclared: boolean, ownOnly = false): SampleGrantLookup {
-    return lookupSampleGrant(this.read(), artifactId, typeId, imagesDeclared, ownOnly);
+  lookup(artifactId: string, typeId: string, imagesDeclared: boolean, ownOnly = false, webSearchDeclared = false): SampleGrantLookup {
+    return lookupSampleGrant(this.read(), artifactId, typeId, imagesDeclared, ownOnly, webSearchDeclared);
   }
 
-  /** Records "allowed, with this source" in a tier. An artifact grant says whether the page declared images then. */
-  allow(scope: GrantScope, target: { artifactId: string; typeId: string }, provider: ProviderRef, imagesDeclared: boolean, who?: { identity?: string; title?: string }): void {
-    this.#write(allowGrant(this.read(), scope, target, provider, imagesDeclared, undefined, who));
+  /** Records "allowed, with this source" in a tier. It says what the dialog told of then: images (an artifact grant), web search. */
+  allow(scope: GrantScope, target: { artifactId: string; typeId: string }, provider: ProviderRef, imagesDeclared: boolean, who?: { identity?: string; title?: string }, webSearchDeclared = false): void {
+    this.#write(allowGrant(this.read(), scope, target, provider, imagesDeclared, undefined, who, webSearchDeclared));
   }
 
   /**

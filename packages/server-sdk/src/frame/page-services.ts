@@ -42,7 +42,8 @@ export type PageMe = Omit<LocalUser, 'id'> & { id: string | null };
 export interface PagePerson extends Pick<LocalUser, 'id' | 'name' | 'avatarUrl' | 'color' | 'email'> {
   isMe: boolean;
   guest: boolean;
-  roles: null;
+  /** Role words, when `profiles` was asked for them and may tell; else null. */
+  roles: readonly string[] | null;
 }
 export interface PageUser {
   me(): Promise<PageMe>;
@@ -53,7 +54,7 @@ export interface PageUser {
   isOwner(): Promise<boolean>;
   canEdit(): Promise<boolean>;
   can(permission: string): Promise<boolean | null>;
-  profiles(ids: string | string[]): Promise<Record<string, PagePerson> | null>;
+  profiles(ids: string | string[], options?: { roles?: boolean }): Promise<Record<string, PagePerson> | null>;
   access(ids: string | string[]): Promise<Record<string, FrameLevel | null> | null>;
   search(query: string): Promise<PagePerson[] | null>;
 }

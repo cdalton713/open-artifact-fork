@@ -38,10 +38,12 @@ import {
 import type {
   FrameMcpState,
   PageMcpListResult,
+  PageMcpAppResource,
   PageMcpToolDescription,
   PageMcpToolResult,
   TypeApiMcpCallRequest,
   TypeApiMcpPageCallRequest,
+  TypeApiMcpPageAppRequest,
   TypeApiMcpPageDescribeRequest,
   TypeApiMcpPageToolsRequest,
   TypeApiMcpToolsResponse,
@@ -430,6 +432,11 @@ export class TypeApi {
   /** A page's `mcp.describeTool`. */
   mcpPageDescribe(body: TypeApiMcpPageDescribeRequest): Promise<PageMcpToolDescription> {
     return this.call<PageMcpToolDescription>(TYPE_API_ROUTES.mcpPageDescribe, { body, timeoutMs: 60_000 });
+  }
+
+  /** What a connector tool's app is made of, for a page that shows it. */
+  mcpPageApp(body: TypeApiMcpPageAppRequest): Promise<PageMcpAppResource> {
+    return this.call<PageMcpAppResource>(TYPE_API_ROUTES.mcpPageApp, { body, timeoutMs: 60_000 });
   }
 
   /** Whether each declared connector of a page is allowed (`permissions.state("mcp:<server>")`), never asking. */

@@ -2165,5 +2165,9 @@
   "Move to a new section": "Hamishia sehemu mpya",
   "Move {1} slides to a new section": "Hamisha slaidi {1} kwenye sehemu mpya",
   "Row deleted": "Safu mlalo imefutwa",
-  "Column deleted": "Safu wima imefutwa"
+  "Column deleted": "Safu wima imefutwa",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Toa maoni kuhusu kazi yote au bofya sehemu unayotaka kutolea maoni.",
+  "Resize comment box": "Badilisha ukubwa wa kisanduku cha maoni",
+  "Drag to resize": "Buruta ili kubadilisha ukubwa",
+  "Left and Right arrows resize this box": "Mishale ya kushoto na kulia hubadilisha ukubwa wa kisanduku hiki"
 }

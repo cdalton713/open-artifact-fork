@@ -2165,5 +2165,9 @@
   "Move to a new section": "Ilipat sa isang bagong seksyon",
   "Move {1} slides to a new section": "Ilipat ang {1} na slide sa isang bagong seksyon",
   "Row deleted": "Binura ang hilera",
-  "Column deleted": "Binura ang kolum"
+  "Column deleted": "Binura ang kolum",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Magkomento sa buong artifact o i-click ang lugar na gusto mong komentuhan.",
+  "Resize comment box": "Baguhin ang laki ng kahon ng komento",
+  "Drag to resize": "I-drag para baguhin ang laki",
+  "Left and Right arrows resize this box": "Binabago ng kaliwa at kanang arrow ang laki ng kahong ito"
 }

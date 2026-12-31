@@ -11,6 +11,7 @@ import {
   compactNumber,
   DEFAULT_USAGE_SORT,
   mediaUsageText,
+  searchesText,
   sortUsageRows,
   tokensText,
   usageCsv,
@@ -35,12 +36,14 @@ function UsageCell({ totals, media }: { totals: UsageRow['total']; media?: Param
   const made = mediaUsageText(media, t, lang);
   if (!totals.calls && !made) return <span className="oa-set-faint">—</span>;
   const tokens = totals.calls ? tokensText(totals, t, lang) : null;
+  const searches = searchesText(totals.searches, t, lang);
   return (
     <span className="oa-set-cell">
       {totals.calls > 0 && (
         <>
           <span>{t('modelsCellCalls', { count: compactNumber(totals.calls, lang) })}</span>
           <span className={tokens ? 'oa-set-muted' : 'oa-set-faint'}>{tokens ?? t('usageNotReported')}</span>
+          {searches && <span className="oa-set-muted">{searches}</span>}
         </>
       )}
       {made && (

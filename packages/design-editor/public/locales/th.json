@@ -1989,5 +1989,9 @@
   "Export failed — try again": "ส่งออกไม่สำเร็จ โปรดลองอีกครั้ง",
   "Format": "รูปแบบ",
   "Export PNG": "ส่งออก PNG",
-  "Export JPEG": "ส่งออก JPEG"
+  "Export JPEG": "ส่งออก JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "แสดงความคิดเห็นต่อผลงานทั้งหมดหรือคลิกตำแหน่งที่ต้องการแสดงความคิดเห็น",
+  "Resize comment box": "ปรับขนาดกล่องความคิดเห็น",
+  "Drag to resize": "ลากเพื่อปรับขนาด",
+  "Left and Right arrows resize this box": "ลูกศรซ้ายและขวาใช้ปรับขนาดกล่องนี้"
 }

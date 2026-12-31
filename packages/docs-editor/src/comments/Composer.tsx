@@ -185,7 +185,8 @@ export function Composer({ value, onChange, onSubmit, onCancel, label, placehold
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      submit();
+      // A key still down from before (the Enter that opened the field) is not an answer.
+      if (!event.repeat) submit();
       return;
     }
     if (event.key === 'Escape') {

@@ -3,7 +3,7 @@
  * slide, a Docs tab or block, a sheet. Pure, so it runs under `node --test`.
  */
 
-import { BOARD_PAGE_FRAGMENT, DESIGN_PLACE_FRAGMENT, isDashboardAnchor, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, PAGE_FRAGMENT, SLIDE_FRAGMENT, type ChromeCommand, type PageToShell, type ShellBoot } from '@openartifactsai/protocol';
+import { BOARD_PAGE_FRAGMENT, DESIGN_PLACE_FRAGMENT, isDashboardAnchor, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, SLIDE_FRAGMENT, isPagePlace, type ChromeCommand, type PageToShell, type ShellBoot } from '@openartifactsai/protocol';
 import { designPlaceFragment, designShownFragment, sheetPageFragment } from './model.ts';
 
 /** The fragment a page message reports as its place, or null when it reports none. */
@@ -30,7 +30,7 @@ export function placeOf(type: ShellBoot['type'], message: PageToShell): string |
 
 export function acceptsAnchor(type: string | undefined, hash: string): boolean {
   if (type === 'data') return isDashboardAnchor(hash);
-  return type === 'page' && PAGE_FRAGMENT.test(hash);
+  return type === 'page' && isPagePlace(hash);
 }
 
 /** What the page is told to show for a fragment the host sent, or null when the fragment is not a place of this type. */

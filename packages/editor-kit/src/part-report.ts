@@ -100,14 +100,16 @@ export function watchCardPart(frame: HTMLIFrameElement, url: string, changed: (f
  */
 export function watchCardEscape(frame: HTMLIFrameElement, url: string, pressed: () => void): () => void {
   const origin = new URL(url).origin;
+  // A show in a window of its own frames its cards there.
+  const view = frame.ownerDocument.defaultView ?? window;
   const onMessage = (event: MessageEvent): void => {
     if (event.source !== frame.contentWindow || event.origin !== origin) return;
     if ((event.data as { openArtifacts?: unknown } | null)?.openArtifacts !== 'embed_escape' || navigator.vendor?.startsWith('Apple')) return;
-    window.focus();
+    view.focus();
     pressed();
   };
-  window.addEventListener('message', onMessage);
-  return () => window.removeEventListener('message', onMessage);
+  view.addEventListener('message', onMessage);
+  return () => view.removeEventListener('message', onMessage);
 }
 
 /** Watches for someone at work in the page: a pointer held down, or keys just typed. */

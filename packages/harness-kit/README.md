@@ -253,7 +253,8 @@ It answers `skill.get` (the protocol's template for your caps) and `commands.lis
   `onSaved` and `saved` give the page's save state, `onViewEnded` says that a top-level view ended and could
   not be taken back after a restart (ask for a new one with `harness.view`), `onModelUse` and `onModelNotice` what the hidden Shell bar's AI
   mark and notice would show, `sidebar`, `setSidebar` and `onSidebar` let a page hide and show the app's sidebar with
-  its own side panel, `language` and `setLanguage` show the page in the app's language) and
+  its own side panel, `shown` and `setShown` pause what a page plays while the app has its panel closed, `language` and
+  `setLanguage` show the page in the app's language) and
   `embedLibrary` (the home page, or with `view: 'templates'` its Templates view alone; with `onOpenArtifact` and
   `onMessage`, a template starts in the conversation beside it; `language` as above). `withLanguage(url, language)` puts the language on
   the address of a view that loads by itself. Store each artifact's `onPlace` hash intact and replay it with `goto(hash)`.

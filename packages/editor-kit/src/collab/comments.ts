@@ -21,6 +21,7 @@ import type { AnchorState } from './pins.ts';
 import { createAnnotate, type AnnotateController } from '../annotate/controller.ts';
 import type { AnnotateSurface } from '../annotate/surface.ts';
 import type { CommentAnnotationInput, CommentPlace } from '../annotate/types.ts';
+import { sendChoice } from './send-choice.ts';
 
 /**
  * Longest comment, in UTF-8 bytes of the trimmed text: claude.ai's comment boxes take as much. The boxes also set it
@@ -123,6 +124,11 @@ export interface CommentsAdapter<A> {
   sendToAgent?(thread: CommentThread, anchor: A, to?: AppliedTarget | null): Promise<boolean>;
   /** Told of threads as the host hands them over: the list, every change and every write. */
   heard?(threads: readonly CommentThread[]): void;
+  /**
+   * The artifact that keeps a "Send to agent" choice of its own for new comments (its id). Without it they start as the
+   * person last left the box anywhere (`send-choice.ts`).
+   */
+  sendChoiceOf?(): string | undefined;
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */
   opensCreated?(sent: boolean): boolean;
   /**
@@ -169,7 +175,7 @@ export interface CommentsState<A> {
   draft: A | null;
   /** Show resolved threads (pins and list). */
   showResolved: boolean;
-  /** The new-comment composer's "Send to agent" box (starts off; kept while the composer is moved to another spot). */
+  /** The new-comment composer's "Send to agent" box (starts as last left; kept while the composer moves to another spot). */
   sendNew: boolean;
   /** The new-comment composer's text (kept while it is moved to another spot). */
   draftText: string;
@@ -198,7 +204,8 @@ export interface CommentsState<A> {
   setActive(id: string | null): void;
   setDraft(draft: A | null): void;
   setShowResolved(show: boolean): void;
-  setSendNew(send: boolean): void;
+  /** `remember`: the next new comments start so too. */
+  setSendNew(send: boolean, remember?: boolean): void;
   setDraftText(text: string): void;
   setReply(id: string, reply: { text: string; send: boolean }): void;
   /** Starts or ends editing a message, or says whether its words changed. */
@@ -412,6 +419,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   const isWhole = (thread: Pick<CommentThread, 'anchor'>): boolean => isWholeKey(thread.anchor);
   const isWholeAnchor = (anchor: A): boolean => isWholeKey(adapter.serialize(anchor));
   const sameSpot = (a: A, b: A): boolean => adapter.serialize(a) === adapter.serialize(b);
+  const lastChoice = (): ReturnType<typeof sendChoice> => sendChoice(adapter.sendChoiceOf?.());
+  /** A composer with nothing written in it. */
+  const emptyComposer = (): Pick<CommentsState<A>, 'draftText' | 'sendNew'> => ({ draftText: '', sendNew: lastChoice().last() });
 
   const store = create<CommentsState<A>>()((set, get) => ({
     available: false,
@@ -433,7 +443,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     setOn(on) {
       // Leaving comment mode closes the composer, and its words go with it: they were written for that spot, and the
       // next comment, begun anywhere, starts empty. A comment set aside (`parked`) keeps its words on its pin.
-      set(on ? { on, draft: null } : { on, draft: null, draftText: '', sendNew: false });
+      set(on ? { on, draft: null } : { on, draft: null, ...emptyComposer() });
       adapter.onModeChange?.(on);
     },
     setListOpen(listOpen) {
@@ -455,13 +465,13 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         draft: null,
         ...(state.editing && state.editing.thread !== active ? { editing: null } : {}),
         ...(parks ? { parked: { anchor: page, text: state.draftText, send: state.sendNew } } : {}),
-        ...(parks || panel ? { draftText: '', sendNew: false } : {}),
+        ...(parks || panel ? emptyComposer() : {}),
       });
     },
     setDraft(draft) {
       const state = get();
       // Dropped: its text and box go too.
-      if (draft === null) return set({ draft, active: null, editing: null, draftText: '', sendNew: false });
+      if (draft === null) return set({ draft, active: null, editing: null, ...emptyComposer() });
       const panel = state.draft !== null && isWholeAnchor(state.draft);
       if (isWholeAnchor(draft)) {
         // The panel's composer: a comment begun on the page is set aside when it has words in it.
@@ -473,7 +483,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           draft,
           active: null,
           editing: null,
-          ...(panel || carries ? {} : { draftText: '', sendNew: false }),
+          ...(panel || carries ? {} : emptyComposer()),
           ...(parks ? { parked: { anchor: page, text: state.draftText, send: state.sendNew } } : {}),
         });
       }
@@ -486,14 +496,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         if (!sameSpot(parked.anchor, draft)) return;
         return set({ draft: parked.anchor, active: null, editing: null, parked: null, draftText: parked.text, sendNew: parked.send });
       }
-      // Moved to another spot: its text and box stay. From the panel's empty composer: a fresh one.
-      set({ draft, active: null, editing: null, ...(panel ? { draftText: '', sendNew: false } : {}) });
+      // Moved to another spot: its text and box stay. From the panel's empty composer, or with none open: a fresh one.
+      const fresh = panel || (state.draft === null && state.draftText === '');
+      set({ draft, active: null, editing: null, ...(fresh ? emptyComposer() : {}) });
     },
     setShowResolved(showResolved) {
       set({ showResolved });
     },
-    setSendNew(sendNew) {
+    setSendNew(sendNew, remember = false) {
       set({ sendNew });
+      if (remember) lastChoice().keep(sendNew);
     },
     setDraftText(draftText) {
       set({ draftText });
@@ -730,10 +742,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         const carried = written === wordsRevision && store.getState().draftText.trim() === text.trim();
         keep(threads, submitted === composerRevision ? {
           draft: null,
-          draftText: '',
-          sendNew: false,
+          ...emptyComposer(),
           active: adapter.opensCreated?.(sends) === false ? null : thread.id,
-        } : { ...(sentAside ? { parked: null } : {}), ...(carried ? { draftText: '', sendNew: false } : {}) });
+        } : { ...(sentAside ? { parked: null } : {}), ...(carried ? emptyComposer() : {}) });
         adapter.heard?.([thread]);
         dropAgentTarget('new');
         if (sends) await controller.sendToAgent(thread.id, undefined, to);

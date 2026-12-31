@@ -3,12 +3,11 @@
  * from the page's own origin. It stays small on purpose: it checks what the page passed, carries each call to the
  * inner shell, and turns the answer into what the page gets: a result with `payload`, or a rejection (a tool that ran
  * and failed is `tool_error`, its answer on the error's `result`). The cache, the sharing of identical calls and the
- * scheduling of watches are the inner shell's (mcp-shell.ts).
- *
- * A plain script: nothing is imported but types.
+ * scheduling of watches are the inner shell's (mcp-shell.ts). It also runs a tool's app for `embed` (mcp-app.ts).
  */
 
-import type { PageMcpCacheOptions, PageMcpCallResult, PageMcpError, PageMcpErrorCode, PageMcpListResult, PageMcpToolDescription, PageMcpWatchEvent } from '@openartifactsai/protocol/page-mcp';
+import { runApp, type AppView, type RunningApp } from './mcp-app.ts';
+import type { PageMcpAppResource, PageMcpCacheOptions, PageMcpCallResult, PageMcpError, PageMcpErrorCode, PageMcpListResult, PageMcpToolDescription, PageMcpWatchEvent } from '@openartifactsai/protocol/page-mcp';
 
 /** What the frame runtime hands this script. */
 export interface McpPageHost {
@@ -31,6 +30,8 @@ export interface McpPageModule {
   describeTool(server: unknown, tool: unknown): Promise<PageMcpToolDescription>;
   watchTool(server: unknown, tool: unknown, input: unknown, handler: unknown, options?: unknown): () => void;
   invalidate(server?: unknown, tool?: unknown, input?: unknown): void;
+  /** Calls a declared tool and shows its app in `view`; null when the call is refused (`view` heard why). */
+  app(server: string, tool: string, input: unknown, view: AppView): RunningApp | null;
   /** A `__frame_mcp_watch` message of the inner shell. */
   watchEvent(message: Record<string, unknown>): void;
   /** The artifact was updated under the page (`gone`: and `mcp` is no longer granted). */
@@ -215,6 +216,27 @@ export interface McpPageModule {
       return ask<PageMcpToolDescription>('describeTool', [p.server, p.tool], p.server, p.tool);
     }
 
+    function app(server: string, tool: string, input: unknown, view: AppView): RunningApp | null {
+      const p = parts(server, tool, input);
+      if ('code' in p) {
+        view.failed(p);
+        return null;
+      }
+      const envelope = ({ payload: _p, cache: _c, ...result }: PageMcpCallResult): Record<string, unknown> => result;
+      return runApp(p.tool, p.input, {
+        call: async (name, args) => {
+          try {
+            return envelope(await callTool(p.server, name, args));
+          } catch (error) {
+            // The tool ran and says it failed: the app shows that.
+            if (isRecord(error) && error.code === 'tool_error' && isRecord(error.result)) return error.result;
+            throw error;
+          }
+        },
+        resource: (uri) => ask<PageMcpAppResource>('app', [p.server, p.tool, uri ?? null], p.server, p.tool),
+      }, view);
+    }
+
     interface Watch {
       server: string;
       tool: string;
@@ -286,6 +308,7 @@ export interface McpPageModule {
       describeTool,
       watchTool,
       invalidate,
+      app,
       watchEvent: (m) => {
         const id = typeof m.watch === 'string' ? m.watch : '';
         const w = watches.get(id);

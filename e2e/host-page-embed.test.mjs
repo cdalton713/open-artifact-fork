@@ -370,6 +370,24 @@ describe('a page on the site that embeds other artifacts of the site', { skip: s
     assert.deepEqual(ctx.page.problems, []);
   });
 
+  it('keeps an embed the person used running a moment after it is taken away, out of reach', T, async () => {
+    // An earlier test opened a tab over this one.
+    await ctx.page.cdp('Page.bringToFront');
+    await inReport(ctx.page, "(document.getElementById('whole').scrollIntoView({ block: 'start' }), true)");
+    // The overlay takes the pointer once it has stayed in place a moment.
+    await sleep(900);
+    const whole = (await overlays(ctx.page)).find(o => new URL(o.src).pathname === `/a/${ctx.totals}` && !new URL(o.src).hash);
+    await ctx.page.click(whole.x + 200, whole.y + 60);
+    assert.ok(await poll(async () => (await inTotals(ctx.page, 'document.hasFocus()')).includes(true)), 'the press went into the embed');
+    await sleep(400);
+    await inReport(ctx.page, '(window.views.whole.remove(), true)');
+    await sleep(300);
+    assert.equal((await inTotals(ctx.page, 'true')).length, 2, 'it was cut off at once');
+    assert.deepEqual(await inTotals(ctx.page, 'document.hasFocus()'), [false, false], 'it gave the keyboard back');
+    assert.ok(await inReport(ctx.page, "document.getElementById('whole-link').getBoundingClientRect().height > 0"), 'the element shows its own words meanwhile');
+    assert.ok(await poll(async () => (await inTotals(ctx.page, 'true')).length === 1, 9000), 'it was never taken away');
+  });
+
   it('shows a viewer only what they may open themselves', T, async () => {
     // The report shared by link as viewer: the guest opens it, but the totals page and the sheet are not shared with
     // them, so their embeds are refused (as an artifact that is not there), and the elements' own words show.

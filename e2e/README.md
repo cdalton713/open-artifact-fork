@@ -798,6 +798,14 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A real daemon, started in the test's own process from source in a temporary home, with one sample artifact of each type but `design-system`, each shown by a page of an app on another origin through `harness-kit`'s `embedArtifact`.
 - The app asks for a place the artifact does not open at (a slide, a tab, a sheet, a page of a canvas or a board, a moment, a card, a heading), once in `onReady` and once right after `embedArtifact`: every type opens there. Before, no type did: the editor in the frame was still loading and never heard it.
 
+**Going to a place in a page, its links, and what it plays** (`page-parts.test.mjs`, Chrome only)
+
+- A real daemon, started in the test's own process from source in a temporary home, with `page` artifacts shown by a page of an app on another origin through `harness-kit`'s `embedArtifact`.
+- A place in a closed `<details>` of an unselected tab, and one in a view behind the page's buttons, open and come to the top, clear of the page's pinned header: asked by the app, by the page's own link and while the page loads. Only controls that are off are pressed (one that switches on `mousedown` too), and none in comment mode.
+- `#delivery-weekend` goes to the shortest heading with those words and `#open-orders` to the view its button shows; a name nothing has moves nothing. A page that draws a view for each fragment is left at the view's start, and its own `navigation.navigate` reaches the app as a `place`.
+- With the real mouse: an email link opens in its app unless the page prevented the click; a held Enter from outside presses nothing; a link and a form to a page that is not there, and a form that posts, are told and leave the page where it is; links the page's router takes are not looked at. A window opens once from an ordinary page, and is told from a page of somebody else's template.
+- `setShown(false)` stops audio in the document, in a shadow tree, in a frame, outside the document and on `autoplay`, and an `AudioContext`; `play()` called meanwhile waits. `setShown(true)` goes on with all of it but a one-second chime. A page that loads in a closed panel starts nothing until it is shown.
+
 **The language an editor opens in** (`shell-language.test.mjs`, Chrome only)
 
 - A real daemon, started in the test's own process from source in a temporary home, with a design and a whiteboard.
@@ -827,6 +835,18 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - The button in an open comment's header, with the keyboard alone: Enter opens the menu, the arrows move, Enter chooses, the reply box has the keyboard, and Enter in it hands the thread on without posting an empty reply.
 - In dark mode and in a 390 px wide window the menu and the note under the box stay inside the window (a doc and a deck).
 - A comment posted without sending it (a deck and a page): `ArtifactComments` reads it with no `agent`; a reply and a resolve write nothing and name `asked_in: "chat"`. With it, the reply shows in the open page, the thread closes (the comments button no longer counts it) and opens again, and no session was woken.
+- With `OA_E2E_SHOTS=<folder>` it saves a picture of each step there.
+
+**Comment cards** (`comment-cards.test.mjs`, Chrome only)
+
+- A real daemon, started in the test's own process from source in a temporary home, with an app that has a session, and the built types in the Shell. Each case starts a browser that has kept nothing.
+- A deck: a comment box opens 330 wide. Its right edge dragged 200 left stops at 330, then 123 right makes it 453, with its left and top edges where they were and the keyboard still in the comment; the edge under the pointer says "Drag to resize". Escape during a drag puts the width back and closes nothing, with the keyboard in the comment and with it on the page. The posted comment, the next one and the next visit are as wide; ArrowLeft on the right edge takes 16, Shift and ArrowRight adds 64.
+- A page, whose comments its frame draws: the same drag, the same Escape.
+- A comment whose slide was deleted, opened from All comments: it stands clear of the list, its right edge holds while the left one is dragged, and opened again it is back at the list with the width it was left with.
+- **Send to** ticked and posted: the next comment starts ticked, and so does one in another deck on the next visit; cleared, the next starts cleared. Backspace in an empty comment clears that one alone. An Enter that repeats (held down from before) posts nothing; a new press does.
+- All comments with nothing in it says how to comment only while comment mode is on.
+- A sheet: a comment on the last whole row shows whole above the window's lower edge and keeps its left and top edges as it is resized; the posted comment's taller card slides up to show whole too. Another sheet has the width but not the **Send to** choice.
+- A whiteboard zoomed in until its pins are out of view has tabs for them at the edges; in a browser with a phone's user agent it has none.
 - With `OA_E2E_SHOTS=<folder>` it saves a picture of each step there.
 
 **The Shell's bar in a snapshot view** (`shell-snapshot.test.mjs`, Chrome only)
@@ -1781,11 +1801,58 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A sign-up form that ends with the field-keeping script, read as written from `artifact-types/page/SKILL.md`: a name and notes typed with the real keys, a size chosen, the checkbox clicked and a password typed, then a press on a button. After the agent rewrites the page, every field is back but the password, which stays empty. Without the script all of them were lost: only a focused draft came back.
 - A page's `#name` view follows into the Shell's address and back, and a link with it opens that view.
 
+**Where a comment lands on a page** (`page-pins.test.mjs`, a real daemon run from source on a temporary home and one `page` artifact, `lib/commented-page.mjs`, Chrome only, with the real mouse and keys)
+
+- Presses that make no click: a disabled button, and an element the page removes before the button is let go.
+- An area: its element, its words (`only body row 1 to 2 of 4`) and its box, an element that stands out of a short page, and a drag whose release never came.
+- Selected words: the quote, which of several equal places it is, and a long table told by the beginning of each row.
+- Enter on a tab stop of the page's own, and none when the page answers the key. Alt held with the comment mode off, and an area drawn with it that stays on the page until the composer closes. The words over a canvas that fills the window.
+- After the agent puts a section before it, a pin is at its words. A pin on a slide that is not open is hidden, and showing the comment turns the slideshow, with its arrow keys or its `goTo`. A pin on the page itself stays with its screen, none shows behind an open dialog, and words that change by themselves keep their comment with `data-comment-live`.
+- The page has back what commenting took: the focus after a comment from the keyboard, and the pointer it held. With `data-comment-alt="off"` it keeps Alt.
+
+**What a page says about itself** (`page-review.test.mjs`, the same rig)
+
+- What the agent is told when it looks: nothing that is there unseen, text that a box cuts off or that runs into a bottom margin, and no word of text that is out of its box on purpose.
+- The names of languages the browser's translator is asked for (a stand-in for it), then the page's own.
+- Export > Markdown saves the page with what the person typed and ticked, and without a password or a card number.
+
+**A page replaced by a new version of itself** (`page-reload.test.mjs`, a real daemon run from source, one `page` artifact the agent rewrites, Chrome only; `lib/gate.mjs` is a small proxy between Chrome and the daemon that holds a file back or cuts it off)
+
+- Text and a picture added above: the paragraph the person was reading is where it was, also after the picture, held back at first, arrives, and after its own words changed. Once the person turns the wheel, the late picture no longer moves the page back.
+- With a script of the new version held back, the last version stays in front with its words on the screen; what is typed there and how far it is scrolled are in the new version, whose field has the focus. A second change while the first still loads keeps the draft too.
+- A change that comes while an input method composes waits, and the finished text is in the new version. (The composition's events are dispatched by the test: DevTools composes only in the tab's own document.)
+- A picture and a style sheet cut off as the page loads: the page asks for its own address, and once that is answered both are there. A picture the server does not have is asked for once.
+- The page's own behaviors script cut off once: it is there a second later, with one script element.
+- A request sent from the Ask pane, then a longer paragraph far down: it is brought onto the screen. When the person scrolled after sending, the page stays where they are.
+
+**The keyboard and the focus between a page and the Shell** (`page-input.test.mjs`, a real daemon run from source on a temporary home, one `page` artifact the agent rewrites between the cases, Chrome only)
+
+- Typed in a field, then the Shell's title menu opened and closed: once the page's frame has the focus, typing goes on at the caret, twice in a row, in a text field and a number field. The page's camera button has the focus again when the Shell's question is closed with Escape.
+- In a host's frame that refuses a page's own `focus()` (`focus-without-user-activation 'none'`), the field the page asked for has the focus once the host focuses its frame.
+- Escape in the page ends comment mode and closes All comments, unless the page prevents the key. Alt+C works with a Russian keyboard's `с`.
+- In a page that indents with Tab, Escape twice and Tab tell the shell to take the keyboard back; until the person returns, the page's scripts cannot focus anything, and neither can those of a frame in the page, also after it loaded another document.
+- Cmd+P (Ctrl+P) prints the page (a stand-in for `window.print` in the frame's shell) from the page and from the bar, and not where the page uses the key.
+- A word selected with a double click offers Comment over its middle; the comment posted names the word. Nothing is offered on `data-uncommentable`, and a press takes the offer away. Selected with the keyboard, the offer stays while its button has the focus, and Escape on it gives the page the keyboard back.
+- A page that scrolls and has nothing to focus keeps one `tabindex` on its body for as long as that is so, while the page changes.
+- With Safari's user agent and vendor a box that scrolls is a tab stop until a link is in it. With an Android app's, in German and in Berlin's time zone, `1,5` typed in a decimal number field is `1.5`, and in one of whole numbers `15`.
+
+**Printing a page** (`page-print.test.mjs`, Chrome only)
+
+- The page laid out for paper: each case is a page of its own in a frame with a stand-in for the frame's shell (`lib/print-stage.mjs`), against the built page scripts. It checks the height the page answers and that of its sheets, where each part begins, what shows and in which colors, and that the markup, the styles and every scroll place are afterwards as they were. Panes, lists and folded panels; breaks; window heights; portrait, landscape and to the edge; decks (one slide at a time, scaled, scrolling, going on by themselves, with notes); what comes in on scroll; dark pages; wide charts; shadow roots; a page still at work; drawings by hand.
+- The browser's own print (`beforeprint` and the print medium), and what only Safari or a phone needs, with a script in the page that stands in for that browser.
+- From the Shell, with a real daemon: Export > PDF, the print shortcut in the page and in the Shell, a browser that opens no dialog, a page that lists `print` itself, and a real PDF of the browser's own print. `window.print` is replaced by a function that sends `beforeprint`; the test sends `afterprint`.
+
 **A page's devices** (`page-devices.test.mjs`, Chrome only, with a fake camera and microphone and Chrome's own prompt granted)
 
 - The page's frame has no camera until the person allows it: a click on the page's button asks in the Shell, Allow loads the page again with the camera and nothing else, and it works.
 - "Decline" is remembered and the page is not asked about again; decisions outlast a reload of the tab.
 - The Permissions panel takes the camera back at once, lifts a decline and gives location, motion sensors and MIDI: each reaches the page through both frames. Screen capture is only checked in the frame's policy, never opened.
+
+**What a page saves in its database** (`page-capabilities.test.mjs`, Chrome only)
+
+- One page open in two views. `set(data, { merge: true })`, called on `window.openArtifacts.use('db')` and on the module `/_/openartifacts:db`, creates the document and then keeps the fields it does not name. The other view's listener shows the result, the file on disk holds it, and `ArtifactData` reads it.
+- `set` without the option, or with a `merge` that is not `true`, replaces the document. A `Map`, a `Blob` or bytes in the data is refused with `invalid_argument`, and nothing is written.
+- The page's address opened by itself, outside the Shell, shows the page with no error; `use('db')` answers `null`.
 
 **A page on the local network** (`page-network.test.mjs`, Chrome only; skipped on a computer with no network address)
 
@@ -1822,6 +1889,16 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A real mouse click on **Open**, at the right of the whole embed's footer (inside the element's closed shadow root), opens the totals page's Shell in a new tab, without `open_artifacts_embed`.
 - The report itself and a missing id are `blocked` (`self`, `not_found`) and their elements show their own words. Inside an embed, `embedded` is `true` and `render` answers `blocked`; `remove()` takes an embed's page away and shows the element's words again. No problems in the page.
 
+**A live card and its board, and a page in another page** (`page-embed-keys.test.mjs`, Chrome only)
+
+- A daemon in the test's process, a page with a list that scrolls, a free place and a field, a doc and a dashboard. Real keys, wheel turns and drags go into a live card.
+- In a show, the arrows and Page Up at the top of the doc turn the slides; Page Down scrolls the doc first and turns nothing; Escape gives the keyboard back to the show. On a slide being edited, a drag moves the card, a wheel turn with Ctrl zooms the stage, and Escape leaves the page.
+- On a whiteboard and on a design canvas, the wheel scrolls the list where it can and pans the board elsewhere, Ctrl with it zooms, a drag that starts on nothing moves the card (its file changes), and Escape comes back to the board.
+- In another page, a link with `#costs` shows that element alone and out of its column, `#setup` a heading with its section, `#people` the whole page (a tab leads there), `#nowhere` is `part_missing`; `?path=` with a route opens that page at that route, and a path that is not there opens the first page. The embedded page reads its host's id.
+- The page around stays where it is for what a script of the embedded page does, and follows a press, `scrollTo`, a link to a place or to the top, and the focus a closed dialog gives back.
+- Of 16 embeds those near the view run and two to four wait (`over_cap`); the last one runs when it is near. One the person used runs on for a moment after `remove()`. With `frame-src 'none'` in the page, the reason is `unsupported` with `cause: 'csp'`.
+- A connector (`fixtures/page-embed-keys/board-mcp.mjs`, an MCP server on stdio) whose tool has an app: the person is asked first; the app gets the tool's input and result, calls the declared tool and reads its `ui://` resource, and is refused an undeclared tool, one not meant for apps, another address, the page around it and a request. A tool without an app is `fallback` (`failed`).
+
 **A page asks a model** (`page-sample.test.mjs`, Chrome only)
 
 - A daemon in the test's process (its consent cooldown shortened to 2.5 s through the `sampleConsentCooldownMs` option; 30 s otherwise) and the model gateway's fake model server (`@openartifactsai/model-gateway/testing`), which speaks the OpenAI, Anthropic and Gemini streaming protocols and records every request. Each page is made the way an agent makes one (`Artifact` publish declaring `sample`, then `fixtures/page-sample/index.html`: a text box, Summarize, Cancel, JSON and With tool, and every run recorded in `window.runs`). Each run asks about a text of its own, since the gateway answers a repeated question from its cache.
@@ -1832,8 +1909,9 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A 401 from the source rejects `session_expired`, a 429 `rate_limited`, and the source answers again afterwards. Sources of the other two protocols (added with `models.set` from the Shell, the page switched to each with `grants.revoke` and `provider`) answer through the fake's Anthropic and Gemini endpoints with their own auth headers.
 - "Allow all Page artifacts" and "Always allow" (the split button's menu): a new artifact's first call opens no dialog. `grants.revoke`: the next call asks again; a second Shell of the artifact opened while the question waits shows the dialog too (it reads the open questions with `grants.list`), and answering there closes the first one's.
 - The inner shell opened alone, with no Shell listening: the call waits, the page shows the "Allow in Open Artifacts" link to the artifact's Shell, and once that Shell's dialog is answered the call goes on and the link goes.
+- Web search: a page declaring `{sample: {webSearch: true}}`, allowed before, is asked about again, and the dialog says that the model may search the web. The sources at OpenAI's and Anthropic's own addresses are answered by the fake (the test process's `fetch` is pointed at it and refuses any other host): the answer comes with its sources (an address that is not `http(s)` left out), the request has the capped search tool, and the panel counts the searches. With a compatible endpoint, and on a page that does not declare it, no search tool is sent and the result has no `sources`.
 - The key never comes back out: not in what the page's origin and the inner shell's can fetch (their own routes and the daemon's Library reads), not in the Shell's reads, not in an event sent to the Shells, not in a log line or `daemon.log`; the fake saw each key only in its protocol's auth header. `models.set`, `models.test`, `grants.revoke` and `grants.answer` with `X-Open-Artifacts-Agent` are refused (403), and `models.test` then sends nothing.
-- `OA_E2E_SHOTS=<folder>` saves screenshots of the steps a person sees, in a 1280×800 viewport in the light theme: `01-page-before.png` … `11-inner-shell-ask-link.png` (the empty dialog, the form, the fetched models, the selected source, mid-stream, done, refused, the tool round, the Allow menu, the inner shell's link). Unset, none is taken. `page.screenshot(file)` and `screenshots()` in `lib/browser.mjs` do it.
+- `OA_E2E_SHOTS=<folder>` saves screenshots of the steps a person sees, in a 1280×800 viewport in the light theme: `01-page-before.png` … `13-usage-web-search.png` (the empty dialog, the form, the fetched models, the selected source, mid-stream, done, refused, the tool round, the Allow menu, the inner shell's link, the dialog and the panel of a page that searches). Unset, none is taken. `page.screenshot(file)` and `screenshots()` in `lib/browser.mjs` do it.
 
 The daemon is started with `harnessCli: async () => []`, so no agent app's command line on the machine running the
 suite becomes a source and the first dialog has none.
@@ -2013,7 +2091,7 @@ suite becomes a source and the first dialog has none.
 - The totals page whole, its `#totals` part (with input), a view-only copy and the sheet all go `live`. Their Shells are overlays in the report's own Shell document (`/a/<id>?…open_artifacts_embed=1`, two with `open_artifacts_card=read`), not frames of the page; the sheet's editor shows. The whole one grows past 1,000 px, the part keeps about 480 px plus the footer.
 - Each overlay sits where its element is, and follows it after a real mouse wheel over the part scrolls the report.
 - The part's input reaches the embedded page, whose `emit` reaches the report's `onMessage`; `update` does it again. The vote saves in the editable embed and is refused in the view-only one.
-- **Open** in an overlay's footer opens the totals page's Shell in a new tab. The report itself and a missing id are `blocked` (`self`, `not_found`), and an embed cannot embed again; `remove()` takes the overlay away.
+- **Open** in an overlay's footer opens the totals page's Shell in a new tab. The report itself and a missing id are `blocked` (`self`, `not_found`), and an embed cannot embed again; `remove()` takes the overlay away. One the person typed in stays for 5 seconds first, out of sight and out of reach.
 - A guest who opens the report by its viewer share link sees every embed `blocked` (`not_found`), the elements' own words, and no overlay.
 
 **Cloudflare: a page artifact on the product Worker** (`cloudflare-page.test.mjs`, Chrome; `wrangler dev`)

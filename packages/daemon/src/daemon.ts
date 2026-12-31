@@ -4668,12 +4668,12 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       }
       case TYPE_API_ROUTES.sampleLimits: {
         const record = theirs(url.searchParams.get('id'));
-        return sendJson(res, 200, await this.models.limits(this.sampleArtifact(record), url.searchParams.get('images') === '1'));
+        return sendJson(res, 200, await this.models.limits(this.sampleArtifact(record), url.searchParams.get('images') === '1', url.searchParams.get('webSearch') === '1'));
       }
       case TYPE_API_ROUTES.sampleState: {
         // Read only: whether a call would go ahead without a consent dialog. A decline for one view is not counted here.
         const artifact = this.sampleArtifact(theirs(url.searchParams.get('id')));
-        return sendJson(res, 200, { state: this.models.grants.lookup(artifact.id, artifact.typeId, artifact.imagesDeclared === true, artifact.ownOnly).state });
+        return sendJson(res, 200, { state: this.models.grants.lookup(artifact.id, artifact.typeId, artifact.imagesDeclared === true, artifact.ownOnly, artifact.webSearchDeclared).state });
       }
       default:
         throw new OpenArtifactsError('not_found', `No Type API call ${name}.`);
@@ -4790,7 +4790,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
   private sampleArtifact(record: ArtifactRecord): SampleArtifact {
     const type = this.typeOf(record);
     const declared = record.capabilities?.sample;
-    const images = !!declared && typeof declared === 'object' && (declared as { images?: unknown }).images === true;
+    const declares = (what: 'images' | 'webSearch'): boolean => !!declared && typeof declared === 'object' && (declared as Record<string, unknown>)[what] === true;
     let typeNotice: string | undefined;
     if (type && type.scope !== 'builtin' && !type.trusted) {
       typeNotice =
@@ -4806,7 +4806,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       id: record.id,
       typeId: record.type,
       title: record.title,
-      imagesDeclared: images,
+      imagesDeclared: declares('images'),
+      ...(declares('webSearch') ? { webSearchDeclared: true } : {}),
       ...(record.guestEditedAt ? { ownOnly: true } : {}),
       ...(typeNotice ? { typeNotice } : {}),
       ...(owner ? { owner } : {}),

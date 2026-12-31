@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Bir yapıtın bağlantısını yapıştırın",
   "Search results": "Arama sonuçları",
   "No matches. Try a link to the artifact.": "Eşleşme yok. Yapıtın bağlantısını deneyin.",
-  "1 minute": "1 dakika"
+  "1 minute": "1 dakika",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Tüm çalışma hakkında yorum ekleyin veya yorum yapmak istediğiniz noktaya tıklayın.",
+  "Resize comment box": "Yorum kutusunu yeniden boyutlandır",
+  "Drag to resize": "Yeniden boyutlandırmak için sürükleyin",
+  "Left and Right arrows resize this box": "Sol ve sağ oklar bu kutuyu yeniden boyutlandırır"
 }

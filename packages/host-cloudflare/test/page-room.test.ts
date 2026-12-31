@@ -328,7 +328,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
 
   it("sample: the viewer's Shell answers it (OA_SAMPLE=viewer-key, the default); with OA_SAMPLE=off it is not served", async () => {
     const files = (artifact: ArtifactRow): Record<string, string> => ({
-      '.artifact.json': JSON.stringify({ type: 'page', id: artifact.id, capabilities: { sample: {} } }),
+      '.artifact.json': JSON.stringify({ type: 'page', id: artifact.id, capabilities: { sample: { webSearch: true } } }),
       'index.html': '<!doctype html><title>Ask</title>',
     });
     const asking = await catalog.createArtifact({ type: 'page', title: 'Ask', ownerUser: ada.id });
@@ -336,6 +336,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const on = await sessionOf(asking, user(ada), 'owner');
     assert.equal(on.sampleBy, 'shell');
     assert.ok((on.grants as string[]).includes('sample'));
+    assert.equal('webSearch' in on.configs.sample, false, 'nobody searches the web on a site');
     const kept = config;
     config = { ...config, sample: { mode: 'off' } };
     try {
@@ -587,15 +588,19 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     files['.artifact.json'] = JSON.stringify({ type: 'page', id: art.id, capabilities: { user: { scopes: ['profile'] } } });
     await objectOf(art, files);
 
-    const access = async (who: UserRecord) => {
+    const access = async (who: UserRecord, method = 'access', more: object = {}) => {
       const path = `${await shellPath(art, user(who), 'editor')}api/frame/cap`;
-      const body = JSON.stringify({ cap: 'user', method: 'access', args: { ids: [bob.id, cam.id, eve.id] } });
+      const body = JSON.stringify({ cap: 'user', method, args: { ids: [bob.id, cam.id, eve.id], ...more } });
       const answer = await at(art, contentHost(art.id), path, { 'content-type': 'application/json' }, { method: 'POST', body });
       assert.equal(answer.status, 200, answer.body);
       return JSON.parse(answer.body).result;
     };
     assert.deepEqual(await access(cam), { [bob.id]: 'admin', [cam.id]: 'admin', [eve.id]: 'admin' });
     assert.deepEqual(await access(eve), { [bob.id]: 'view', [cam.id]: null, [eve.id]: 'admin' });
+    const roles = async (who: UserRecord) => Object.fromEntries(Object.entries<{ roles: string[] | null }>(await access(who, 'profiles', { roles: true })).map(([id, person]) => [id, person.roles]));
+    const editor = ['viewer', 'contributor', 'editor', 'commenter'];
+    assert.deepEqual(await roles(cam), { [bob.id]: editor, [cam.id]: null, [eve.id]: editor });
+    assert.deepEqual(await roles(eve), { [bob.id]: ['viewer'], [eve.id]: null });
   });
 
   it('link guests and public visitors see only the page owner and themselves, even with user scopes', async () => {

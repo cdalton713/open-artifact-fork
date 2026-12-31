@@ -143,6 +143,26 @@ describe('embedArtifact in a frame', () => {
     view.destroy();
   });
 
+  it('tells that the host put the view away, and that it shows it again', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const view = embedArtifact(frame, { window: win });
+    view.setShown(true);
+    view.setShown(false);
+    assert.equal(frame.sent.length, 0, 'nothing before the Shell said hello');
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[0]!.message.shown, false);
+    view.setShown(false);
+    assert.equal(frame.sent.length, 1, 'no change: nothing sent');
+    view.setShown(true);
+    assert.equal('shown' in frame.sent[1]!.message, false, 'shown is what a hello that says nothing means');
+
+    const away = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    embedArtifact(away, { window: win, shown: false });
+    win.dispatch(shellHello, SHELL, away.contentWindow);
+    assert.equal(away.sent[0]!.message.shown, false, 'loaded in a panel that is closed');
+  });
+
   it('tells the host\'s sidebar in its hello, again when it opens or closes, and hears the page\'s ask', () => {
     const win = new FakeWindow();
     const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);

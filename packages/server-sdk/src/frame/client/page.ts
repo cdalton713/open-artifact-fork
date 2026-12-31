@@ -2,350 +2,63 @@
  * The page's own behaviors, loaded right after the Frame Runtime (client/runtime.ts) in every page the server sends.
  * The runtime carries the capabilities; this carries what the person feels while using the page in the shell:
  *
- * - the window's scroll position, kept per tab and per page of the artifact, and from one visit to the next;
- * - what a reload after a file change puts back (scroll boxes, focus, the selection, input typed meanwhile);
+ * - the place the person was reading, kept per tab and per page of the artifact, and from one visit to the next;
+ * - what a reload after a file change puts back (scroll boxes, focus, the selection, input typed meanwhile), when the
+ *   new version can be looked at, and going to what it changed for the request the person waits for;
+ * - style sheets and pictures that were lost while the server could not be reached;
  * - links, forms and downloads, which leave the frame through the shell;
  * - the host's keyboard shortcuts, the body's tab stop and its focus ring;
- * - print layout, a fragment that does not jump, the guard on focus while the shell is hidden, and taps on touch screens;
- * - the review and translation modules, loaded when the shell first asks for them.
+ * - a fragment that does not jump, the guard on focus while the shell is hidden, and taps on touch screens;
+ * - whose the keyboard is: the focus the page gets back from the shell, an Escape nobody used, the way out of Tab;
+ * - the print, review and translation modules, loaded when the shell first asks for them.
  *
- * A plain script: types are imported, nothing else, so Node can serve it from source with its types stripped, and
- * esbuild builds it as one IIFE.
+ * What the behaviors share is in page/frame.ts; a behavior large enough for a file of its own is beside it. Served as
+ * one classic script: esbuild bundles the files, or from source the server joins them (`clientScriptFromSource`).
  */
 
-import type { FrameBoot } from '../wire.ts';
+import { closesSomething } from '@openartifactsai/runtime/unused-keys';
+import { typesLetter } from './letter-key.ts';
+import { arriveAt, followFragment } from './page/arrival.ts';
+import { passUnusedInput } from './page/card-input.ts';
+import { commaTypesPoint } from './page/decimal-point.ts';
+import { tellWhenDrawn } from './page/drawn.ts';
+import { passEscapeOn } from './page/escape.ts';
+import { giveFocusBack } from './page/focus-back.ts';
+import { followChanges } from './page/follow-changes.ts';
+import { find, fragmentTarget, framed, fromShell, hash, inFront, isRecord, listenToShell, loaded, named, nested, nextFrame, openedPath, pagePath, parsed, post, readStored, scrollBoxTo, store, tab, unstore } from './page/frame.ts';
+import { followLinks, isChromium } from './page/links.ts';
+import { loadLostFilesAgain } from './page/lost-files.ts';
+import { keepEarlyErrors, onDemand } from './page/modules.ts';
+import { setAway, watchPlayback } from './page/playback.ts';
+import { followPrints } from './page/print-pass.ts';
+import { keepReadingPlace } from './page/reading-place.ts';
+import { setCommenting } from './page/reveal.ts';
+import { letGoOfFocusInSafari } from './page/safari-focus.ts';
+import { stopObserversOnLeave } from './page/safari-observers.ts';
+import { stopAtScrollers, unhurried } from './page/scroller-stops.ts';
+import { offerSelectedText } from './page/selected-text.ts';
+import { shownInside } from './page/shown-inside.ts';
+import { openTabWayOut } from './page/tab-way-out.ts';
+import { keepTouchTextInside } from './page/touch-text.ts';
+import { caretToEnd, typeInto } from './page/type-on.ts';
+import { readAgainOnceShown } from './page/voice-over.ts';
 
 (() => {
   'use strict';
   const w = window as Window & {
-    __OPEN_ARTIFACTS_FRAME?: FrameBoot;
     __openArtifactsPage?: true;
     /** What init said, kept by the runtime for when init came before this script started. */
-    __openArtifactsShellInit?: { hostKeys: unknown; hostVisible: unknown };
+    __openArtifactsShellInit?: Record<string, unknown>;
   };
   if (w.__openArtifactsPage) return;
   w.__openArtifactsPage = true;
+  listenToShell();
+  shownInside();
+  stopObserversOnLeave();
 
-  const boot: Partial<FrameBoot> = w.__OPEN_ARTIFACTS_FRAME || {};
-  const SHELL = boot.shellOrigin || '';
-  const parentWin = window.parent;
-  const framed = !!SHELL && !!parentWin && parentWin !== window;
-  /** Inside another page of the artifact (a frame of the same origin), not straight in the shell's frame. */
-  const nested = ((): boolean => {
-    try {
-      return window.frameElement !== null;
-    } catch {
-      return true;
-    }
-  })();
+  // ---- the window's place, kept per tab and from one visit to the next -------------------------------------------------
 
-  type Fields = Record<string, unknown>;
-  const isRecord = (value: unknown): value is Fields => value !== null && typeof value === 'object';
-
-  function post(msg: Fields): void {
-    if (!framed || nested) return;
-    try {
-      parentWin.postMessage(msg, SHELL);
-    } catch {
-      // the shell went away
-    }
-  }
-
-  /** Handlers of the shell's messages, by the key that marks them. */
-  const fromShell = new Map<string, (message: Fields) => void>();
-  window.addEventListener('message', (ev: MessageEvent<unknown>) => {
-    if (ev.source !== parentWin || ev.origin !== SHELL || !isRecord(ev.data)) return;
-    for (const [key, handle] of fromShell) {
-      if (key in ev.data) {
-        try {
-          handle(ev.data);
-        } catch {
-          // one behavior failing leaves the others working
-        }
-        return;
-      }
-    }
-  });
-
-  const session: Storage | null = (() => {
-    try {
-      return window.sessionStorage;
-    } catch {
-      return null;
-    }
-  })();
-  function readStored(key: string): unknown {
-    try {
-      const raw = session?.getItem(key);
-      return raw == null ? null : JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-  function store(key: string, value: unknown): void {
-    try {
-      session?.setItem(key, JSON.stringify(value));
-    } catch {
-      // full, or no storage in this context
-    }
-  }
-  function unstore(key: string): void {
-    try {
-      session?.removeItem(key);
-    } catch {
-      // no storage
-    }
-  }
-
-  const nextFrame: (fn: () => void) => void = typeof requestAnimationFrame === 'function' ? (fn) => requestAnimationFrame(() => fn()) : (fn) => setTimeout(fn, 16);
-  const loaded: Promise<void> = document.readyState === 'complete' ? Promise.resolve() : new Promise((done) => addEventListener('load', () => done(), { once: true }));
-  const parsed: Promise<void> = document.readyState !== 'loading' ? Promise.resolve() : new Promise((done) => document.addEventListener('DOMContentLoaded', () => done(), { once: true }));
-
-  /** This page within the artifact: its path under `/_f/<ver>/`, `index.html` left off. */
-  const pagePath = ((): string => {
-    const m = /^\/_f\/[^/]{1,128}\/(.*)$/.exec(location.pathname);
-    return (m ? m[1]! : location.pathname).replace(/(^|\/)index\.html$/, '$1');
-  })();
-
-  /**
-   * The shell names this frame's window `{"tab": "<id>"}`: each tab of the shell keeps its own position. `keep`: this
-   * is the person's own view of the artifact, so where they are is also remembered from one visit to the next.
-   */
-  const named = ((): Fields => {
-    try {
-      const value: unknown = JSON.parse(window.name);
-      return isRecord(value) ? value : {};
-    } catch {
-      return {};
-    }
-  })();
-  const tab = typeof named.tab === 'string' && /^[0-9a-z]{1,32}$/.test(named.tab) ? named.tab : null;
-
-  /**
-   * The address has a fragment that says where to be. A page with `<meta name="open-artifacts:fragment" content="no-jump">`
-   * keeps its own state there: a fragment that names nothing on it is no place to go (a comment's still is).
-   */
-  const hasFragment = (): boolean => {
-    try {
-      const hash = location.hash;
-      return hash.length > 1 && (hash.startsWith('#comment-') || !fragmentIsState(hash.slice(1)));
-    } catch {
-      return true;
-    }
-  };
-  function fragmentIsState(fragment: string): boolean {
-    const metas = document.querySelectorAll('meta[name="open-artifacts:fragment" i]');
-    if (metas[metas.length - 1]?.getAttribute('content')?.trim().toLowerCase() !== 'no-jump') return false;
-    return fragmentIds(fragment).every((id) => document.getElementById(id) === null && document.getElementsByName(id).length === 0);
-  }
-  /**
-   * The ids a fragment may name, as the browser looks for them: as written, then decoded. A fragment that does not
-   * decode (`#100%`) names only itself.
-   */
-  function fragmentIds(fragment: string): string[] {
-    try {
-      const decoded = decodeURIComponent(fragment);
-      return decoded === fragment ? [fragment] : [fragment, decoded];
-    } catch {
-      return [fragment];
-    }
-  }
-  /** The element the address's fragment names, if it says where to be and is short enough to keep for a reload. */
-  function fragmentTarget(): Element | null {
-    if (!hasFragment() || location.hash.length > 129) return null;
-    for (const id of fragmentIds(location.hash.slice(1))) {
-      const el = document.getElementById(id);
-      if (el) return el;
-    }
-    return null;
-  }
-
-  function scrollWindowTo(top: number): void {
-    try {
-      window.scrollTo({ top, left: 0, behavior: 'instant' });
-    } catch {
-      window.scrollTo(0, top);
-    }
-  }
-
-  function scrollBoxTo(box: Element, top: number, left: number): void {
-    try {
-      box.scrollTo({ top, left, behavior: 'instant' });
-    } catch {
-      box.scrollTop = top;
-      box.scrollLeft = left;
-    }
-  }
-
-  /** A selector that finds this element again in the same document: ids where there are some, else child positions. */
-  function pathTo(el: Element): string | null {
-    const steps: string[] = [];
-    for (let at: Element | null = el, depth = 0; at && at !== document.documentElement && depth < 32; at = at.parentElement, depth++) {
-      if (at.id && at.id.length <= 128) {
-        steps.unshift(`#${CSS.escape(at.id)}`);
-        return steps.join(' > ');
-      }
-      const parent: Element | null = at.parentElement;
-      if (!parent) break;
-      steps.unshift(`${at.localName}:nth-child(${Array.prototype.indexOf.call(parent.children, at) + 1})`);
-    }
-    return steps.length ? `:root > ${steps.join(' > ')}` : null;
-  }
-
-  function find(selector: unknown): Element | null {
-    if (typeof selector !== 'string' || !selector || selector.length > 2048) return null;
-    try {
-      return document.querySelector(selector);
-    } catch {
-      return null;
-    }
-  }
-
-  // ---- the window's scroll position, per tab -------------------------------------------------------------------------
-
-  /** What a tab keeps of this window's position: the page it is on, its top, and the elements at the top then. */
-  interface KeptScroll {
-    p: string;
-    y: number;
-    a?: [string, number][];
-  }
-  const SCROLL_KEY = tab ? `open-artifacts:scroll:${tab}` : 'open-artifacts:scroll';
-  /** Where the person last was in this artifact, kept in their browser. */
-  const LAST_KEY = named.keep === true && boot.id ? `open-artifacts:last-scroll:${boot.id}` : null;
-  const SCROLL_SAVE_MS = 150;
-
-  function readLast(): unknown {
-    if (!LAST_KEY) return null;
-    try {
-      const raw = window.localStorage.getItem(LAST_KEY);
-      return raw == null ? null : JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-  function storeLast(value: KeptScroll): void {
-    if (!LAST_KEY) return;
-    try {
-      window.localStorage.setItem(LAST_KEY, JSON.stringify(value));
-    } catch {
-      // full, or no storage in this context
-    }
-  }
-
-  const isRoot = (el: Element): boolean => el === document.body || el === document.documentElement;
-
-  /** Stays where it is while the page scrolls (a header fixed or stuck to the top): no place to measure from. */
-  function pinned(el: Element): boolean {
-    for (let at: Element | null = el; at && !isRoot(at); at = at.parentElement) {
-      const { position } = getComputedStyle(at);
-      if (position === 'fixed' || position === 'sticky') return true;
-    }
-    return false;
-  }
-
-  /** Up to three elements at the viewport's top, each with how far above the top it starts: they outlast a reflow. */
-  function topAnchors(): [string, number][] {
-    const out: [string, number][] = [];
-    if (!innerWidth || !innerHeight) return out;
-    for (const x of [innerWidth / 2, innerWidth / 4, (innerWidth * 3) / 4]) {
-      // Lower down where the top line holds only a gap, or a header covering what is there.
-      for (const y of [1, 80, 160]) {
-        const el = document.elementsFromPoint(x, y).find((found) => !pinned(found));
-        if (!el || isRoot(el) || el.getBoundingClientRect().height > innerHeight * 2) continue;
-        const path = pathTo(el);
-        if (path && !out.some(([p]) => p === path)) out.push([path, Math.round(-el.getBoundingClientRect().top)]);
-        break;
-      }
-    }
-    return out;
-  }
-
-  function keptScroll(value: unknown): KeptScroll | null {
-    if (!isRecord(value) || typeof value.y !== 'number' || !Number.isFinite(value.y) || value.y < 0 || typeof value.p !== 'string') return null;
-    const anchors = Array.isArray(value.a)
-      ? value.a.filter((a): a is [string, number] => Array.isArray(a) && typeof a[0] === 'string' && typeof a[1] === 'number' && Number.isFinite(a[1])).slice(0, 3)
-      : undefined;
-    return { p: value.p, y: value.y, ...(anchors?.length ? { a: anchors } : {}) };
-  }
-
-  /** Where the kept position is now: below the first of its anchors still on the page, else its plain top. */
-  function keptTop(kept: KeptScroll): number {
-    for (const [path, into] of kept.a ?? []) {
-      const el = find(path);
-      if (el) return Math.max(0, Math.round(el.getBoundingClientRect().top + scrollY + into));
-    }
-    return kept.y;
-  }
-
-  if (!nested) {
-    let saveTimer: ReturnType<typeof setTimeout> | undefined;
-    let ownScroll = false;
-    let personScrolled = false;
-    const save = (): void => {
-      clearTimeout(saveTimer);
-      saveTimer = undefined;
-      const y = Math.round(scrollY);
-      const kept = { p: pagePath, y, ...(y > 0 ? { a: topAnchors() } : {}) };
-      store(SCROLL_KEY, kept);
-      storeLast(kept);
-    };
-    addEventListener(
-      'scroll',
-      () => {
-        if (ownScroll) {
-          ownScroll = false;
-          return;
-        }
-        personScrolled = true;
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(save, SCROLL_SAVE_MS);
-      },
-      { passive: true },
-    );
-    addEventListener('pagehide', () => {
-      if (saveTimer !== undefined) save();
-    });
-
-    const restore = (kept: KeptScroll): void => {
-      // Not laid out (a frame not shown yet): nothing has a place to measure, and nothing can scroll.
-      if (!innerHeight) return;
-      const top = keptTop(kept);
-      if (Math.round(scrollY) === top) return;
-      ownScroll = true;
-      scrollWindowTo(top);
-    };
-    void parsed.then(() => {
-      const here = keptScroll(readStored(SCROLL_KEY));
-      // A browser tab new to the artifact goes back to where the person last was in it.
-      const kept = here ?? keptScroll(readLast());
-      // Another page of the artifact (or one never scrolled) starts at the top.
-      if (!kept || kept.p !== pagePath) {
-        store(SCROLL_KEY, { p: pagePath, y: 0 });
-        return;
-      }
-      // A fragment says where to be.
-      if (hasFragment()) return;
-      if (!here) store(SCROLL_KEY, kept);
-      restore(kept);
-      const again = (): void => {
-        if (!personScrolled) restore(kept);
-      };
-      // The page had no size yet, or was not tall enough: once it has one, or has loaded.
-      if (!innerHeight) addEventListener('resize', again, { once: true });
-      if (!innerHeight || Math.round(scrollY) !== keptTop(kept)) void loaded.then(() => nextFrame(again));
-    });
-
-    // A window opened in the background has no height yet: it goes to its fragment once it has one.
-    if (!innerHeight) {
-      addEventListener(
-        'resize',
-        () => {
-          if (document.readyState === 'complete') document.querySelector(':target')?.scrollIntoView({ behavior: 'instant' });
-        },
-        { once: true },
-      );
-    }
-  }
+  if (!nested) keepReadingPlace();
 
   // ---- what a reload after a file change puts back -------------------------------------------------------------------
 
@@ -359,8 +72,8 @@ import type { FrameBoot } from '../wire.ts';
     path: string;
     /** The last input recorded when this was taken: what came after is played into the new page. */
     seq: number;
-    /** Scrolled elements with an id: id, top, left. */
-    boxes?: [string, number, number][];
+    /** Scrolled elements with an id: id, top, left, and whether the page before never got to scroll it there. */
+    boxes?: [string, number, number, true?][];
     /** Scrolled elements without one, above the fragment's target: how many steps up, its tag, top, left. */
     above?: [number, string, number, number][];
     focus?: { id: string; control?: ControlMark; value?: string; draftBase?: number; inactive?: true; sel?: [number, number] };
@@ -464,11 +177,6 @@ import type { FrameBoot } from '../wire.ts';
       squeeze(el.getAttribute('placeholder'))
     );
   }
-  function hash(text: string): number {
-    let h = 0x811c9dc5;
-    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-    return h >>> 0;
-  }
   function markOf(el: Element): ControlMark {
     const role = roleOf(el);
     const within: number[] = [];
@@ -507,7 +215,10 @@ import type { FrameBoot } from '../wire.ts';
     const state: ReloadState = { gen, at: Date.now(), path: pagePath, seq };
     const offset = (el: Element): [number, number] => [Math.round(el.scrollTop), Math.round(el.scrollLeft)];
     const scrolled = [...document.querySelectorAll('[id]')].filter((el) => el.id.length <= 128 && offset(el).some(Boolean) && !isWindowScroller(el));
-    if (scrolled.length) state.boxes = scrolled.slice(0, MAX_BOXES).map((el) => [el.id, ...offset(el)]);
+    const boxes: NonNullable<ReloadState['boxes']> = scrolled.map((el) => [el.id, ...offset(el)]);
+    // A change right after another: what this page has not put back yet goes on to the next one, once.
+    for (const [id, top, left] of notPutBack()) if (!boxes.some(([had]) => had === id)) boxes.push([id, top, left, true]);
+    if (boxes.length) state.boxes = boxes.slice(0, MAX_BOXES);
     // Scrolled boxes without an id hold the fragment's target: found again by their steps up from it.
     const target = fragmentTarget();
     const above: [number, string, number, number][] = [];
@@ -545,23 +256,32 @@ import type { FrameBoot } from '../wire.ts';
     return state;
   }
 
-  function takeReload(): ReloadState | null {
-    const value = readStored(RELOAD_KEY);
+  /** What a reload left has been put back, or is of no use any more. */
+  function forgetReload(): void {
     unstore(RELOAD_KEY);
+    unstore(INPUT_KEY);
+  }
+  /** Read only: a page whose files change once more before it is in front leaves it all to the version after it. */
+  function readReload(): ReloadState | null {
+    const value = readStored(RELOAD_KEY);
     if (!isRecord(value) || value.path !== pagePath || typeof value.at !== 'number' || Date.now() - value.at > RELOAD_FRESH_MS) {
-      unstore(INPUT_KEY);
+      forgetReload();
       return null;
     }
     return value as unknown as ReloadState;
   }
 
-  function takeInputs(): RecordedInput[] {
+  function readInputs(): RecordedInput[] {
     const value = readStored(INPUT_KEY);
-    unstore(INPUT_KEY);
     return Array.isArray(value)
       ? value.filter((e): e is RecordedInput => isRecord(e) && typeof e.seq === 'number' && typeof e.type === 'string' && INPUT_TYPES.includes(e.type)).slice(0, MAX_INPUTS)
       : [];
   }
+
+  /** The scrolled boxes this page was handed and has not come to: none once the person has done something. */
+  let notPutBack = (): NonNullable<ReloadState['boxes']> => [];
+  /** Puts back what still waits for the page's load, for a page that is replaced before it. */
+  let putBackNow = (): void => undefined;
 
   /** Puts the scrolled boxes back; true once every one is where it was (or gone from the page). */
   function restoreBoxes(state: ReloadState, done: WeakSet<Element>, force: boolean): boolean {
@@ -601,6 +321,7 @@ import type { FrameBoot } from '../wire.ts';
   function focusAgain(el: HTMLElement | SVGElement): void {
     if (!document.hasFocus()) heldFocus = el;
     else if (document.activeElement !== el) el.focus({ preventScroll: true });
+    caretToEnd(el);
   }
 
   function restoreFocus(state: ReloadState): void {
@@ -618,13 +339,29 @@ import type { FrameBoot } from '../wire.ts';
       edited.add(el);
       if (!document.hasFocus()) backgroundDraft = el;
     }
-    if (sel && (value === undefined || el.value === value)) {
-      try {
-        el.setSelectionRange(sel[0], sel[1]);
-      } catch {
-        // the field cannot select now
-      }
+    if (!sel) return;
+    try {
+      if (value === undefined || el.value === value) el.setSelectionRange(sel[0], sel[1]);
+      // The page has another text there: only a caret nobody has placed yet goes where the person's was.
+      else if (el.selectionEnd === 0) el.setSelectionRange(...caretIn(el.value, value, sel));
+    } catch {
+      // the field cannot select now
     }
+  }
+
+  /** The place in `text` of the caret `was` had: before the same ending, else after the same beginning, else the end. */
+  function caretIn(text: string, was: string, [from, to]: [number, number]): [number, number] {
+    const at = text.endsWith(was.slice(to)) ? text.length - (was.length - to) : text.startsWith(was.slice(0, from)) ? from : text.length;
+    return [at, at];
+  }
+
+  /** A key of a person who was typing when the page was replaced, and has not turned to anything else since. */
+  function typesOn(ev: KeyboardEvent, state: ReloadState): boolean {
+    const field = focusTargetOf(state);
+    if (ev.key === 'Escape' || !field || state.focus?.inactive) return false;
+    if (document.activeElement !== field && (document.activeElement !== document.body || ev.target !== document.body)) return false;
+    const press = readInputs().findLast((input) => input.type === 'pointerdown');
+    return !press || press.id === field.id;
   }
 
   const CLICKABLE = 'a[href],area[href],button,input[type=submit],input[type=reset],input[type=image],input[type=file]';
@@ -777,79 +514,137 @@ import type { FrameBoot } from '../wire.ts';
     );
   }
 
+  /** Text an input method has not settled yet would be lost with the page: a reload waits for it, up to a second and a half. */
+  const COMPOSING_MS = 1500;
+  let composing = false;
+  if (!nested) {
+    addEventListener('compositionstart', () => (composing = true), true);
+    addEventListener('compositionend', () => (composing = false), true);
+  }
+
   fromShell.set('__frame_hot_capture', (m) => {
     const gen = typeof m.gen === 'number' ? m.gen : 0;
-    if (!nested) {
-      try {
-        store(RELOAD_KEY, captureReload(gen, inputSeq));
-      } catch {
-        unstore(RELOAD_KEY);
+    let taken = false;
+    const take = (): void => {
+      if (taken) return;
+      taken = true;
+      if (!nested) {
+        try {
+          putBackNow();
+          store(RELOAD_KEY, captureReload(gen, inputSeq));
+        } catch {
+          unstore(RELOAD_KEY);
+        }
+        startRecording();
       }
-      startRecording();
-    }
-    post({ __frame_hot_state: true, gen });
+      post({ __frame_hot_state: true, gen });
+    };
+    if (!composing) return take();
+    post({ __frame_hot_held: true, gen });
+    // The field's own `input` event may still follow the end of the composition.
+    addEventListener('compositionend', () => setTimeout(take), { capture: true, once: true });
+    setTimeout(take, COMPOSING_MS);
   });
 
   if (!nested) {
     addEventListener('input', (ev) => {
       if ((ev.isTrusted || replayed.has(ev)) && isTextField(ev.target)) edited.add(ev.target);
     }, true);
-    const state = takeReload();
-    if (state) {
-      // The person acting on the new page first takes over: nothing is put back after that.
-      let personActed = false;
-      for (const type of ['keydown', 'pointerdown']) addEventListener(type, (ev) => {
-        if (ev.isTrusted) {
-          personActed = true;
-          backgroundDraft = null;
+    const state = readReload();
+    if (state) putBack(state);
+  }
+
+  /** Puts back what the last version of the page left for this one, until the person acts here. */
+  function putBack(state: ReloadState): void {
+    let personActed = false;
+    let played = state.seq;
+    let pageSet: Set<string> | undefined;
+    const stopped = new Set<Element>();
+    /** Plays what the person did on the last page after its state was taken, each input once. */
+    const playInputs = (): void => {
+      const later = readInputs().filter((input) => input.seq > played);
+      if (!later.length) return;
+      played = later.at(-1)!.seq;
+      pageSet ??= fieldsThePageSet(state);
+      for (const input of later) {
+        try {
+          replay(input, pageSet, stopped);
+        } catch {
+          // one input that cannot play does not stop the rest
         }
-      }, { capture: true, passive: true });
-      const done = new WeakSet<Element>();
-      void parsed.then(() => {
-        let frames = 0;
-        const step = (): void => {
-          if (personActed) return;
-          if (restoreBoxes(state, done, false)) return;
-          if (++frames < RESTORE_FRAMES) nextFrame(step);
-          else void loaded.then(() => nextFrame(() => !personActed && restoreBoxes(state, done, true)));
-        };
-        step();
-      });
-      // Hidden tabs may not get an animation frame until the person comes back.
-      void loaded.then(() => {
-        const restore = (): void => {
-          if (personActed) {
-            unstore(INPUT_KEY);
-            return;
-          }
-          restoreFocus(state);
-          const later = takeInputs().filter((input) => input.seq > state.seq);
-          if (!later.length) return;
-          const pageSet = fieldsThePageSet(state);
-          const stopped = new Set<Element>();
-          for (const input of later) {
-            try {
-              replay(input, pageSet, stopped);
-            } catch {
-              // one input that cannot play does not stop the rest
-            }
-          }
-        };
-        if (document.hidden) restore();
-        else nextFrame(restore);
-      });
+      }
+    };
+    // This script came after the page was up (its first request failed): the person is at work there already.
+    if (document.readyState === 'complete') {
+      delete state.focus;
+      forgetReload();
     }
+    const catchUp = (): void => {
+      restoreFocus(state);
+      playInputs();
+    };
+    // The person acting on the new page first takes over: nothing is put back after that.
+    for (const type of ['keydown', 'pointerdown']) addEventListener(type, (ev) => {
+      if (!ev.isTrusted) return;
+      if (!personActed) {
+        // Someone who types on before the field is ready for them: it takes this key too, after what they typed so far.
+        if (ev instanceof KeyboardEvent && typesOn(ev, state)) {
+          if (document.activeElement === document.body) typeInto(ev, catchUp);
+          else catchUp();
+        }
+        forgetReload();
+      }
+      personActed = true;
+      backgroundDraft = null;
+    }, { capture: true });
+    const done = new WeakSet<Element>();
+    notPutBack = () =>
+      personActed || Date.now() - state.at > RELOAD_FRESH_MS
+        ? []
+        : (state.boxes ?? []).filter(([id, , , handedOn]) => {
+            const box = document.getElementById(id);
+            return !handedOn && !(box && done.has(box));
+          });
+    void parsed.then(() => {
+      let frames = 0;
+      const step = (): void => {
+        if (personActed) return;
+        if (restoreBoxes(state, done, false)) return;
+        if (++frames < RESTORE_FRAMES) nextFrame(step);
+        else void loaded.then(() => nextFrame(() => !personActed && restoreBoxes(state, done, true)));
+      };
+      step();
+      // The field and its draft do not wait for the last picture of a page that takes long to load.
+      if (!document.hidden) nextFrame(() => !personActed && restoreFocus(state));
+    });
+    putBackNow = () => {
+      if (!personActed) catchUp();
+    };
+    // Hidden tabs may not get an animation frame until the person comes back.
+    void loaded.then(() => {
+      const restore = (): void => {
+        if (personActed) return;
+        putBackNow();
+        // The last page writes on in this tab's storage for as long as it is the one in front.
+        window.addEventListener('storage', (ev) => {
+          if (ev.key === INPUT_KEY && !personActed) playInputs();
+        });
+        void inFront.then(forgetReload);
+      };
+      if (document.hidden) restore();
+      else nextFrame(restore);
+    });
   }
 
   // ---- the page's fragment, mirrored on the shell's address ------------------------------------------------------------
 
   /**
-   * The artifact's first page names the view it shows in its fragment (`#costs-emea`): it tells the shell each time that
-   * changes, so the address there (and a link copied from it) opens the same view, and it goes to the view the shell
-   * asks for (`__frame_anchor_goto`) when the address changes there.
+   * The page the shell's address opens names the view it shows in its fragment (`#costs-emea`, `#/orders/7`): it tells the
+   * shell each time that changes, so the address there (and a link copied from it) opens the same view, and it goes to
+   * the view the shell asks for (`__frame_anchor_goto`) when the address changes there.
    */
-  const ANCHOR = /^[A-Za-z0-9._~-]{1,128}$/;
-  if (!nested && pagePath === '') {
+  const ANCHOR = /^(?:[A-Za-z0-9._~-]{1,128}|\/[^#\\]{0,1023})$/;
+  if (!nested && pagePath === openedPath) {
     const anchorNow = (): string => {
       const fragment = location.hash.slice(1);
       return ANCHOR.test(fragment) ? fragment : '';
@@ -865,6 +660,9 @@ import type { FrameBoot } from '../wire.ts';
     };
     addEventListener('hashchange', reportAnchor);
     addEventListener('popstate', reportAnchor);
+    // A page that routes with `navigation.intercept` changes its address without either.
+    const { navigation } = window as Window & { navigation?: EventTarget };
+    if (navigation instanceof EventTarget) navigation.addEventListener('currententrychange', reportAnchor);
     void parsed.then(reportAnchor);
     // A page that routes with replaceState or pushState changes its fragment without a hashchange.
     for (const method of ['pushState', 'replaceState'] as const) {
@@ -893,272 +691,16 @@ import type { FrameBoot } from '../wire.ts';
         }
       }
       reportAnchor();
-    });
-  }
-
-  // ---- links, forms and files ----------------------------------------------------------------------------------------
-
-  /** The artifact's pages are served under `/_f/<version>/`. */
-  const VERSIONED = /^\/_f\/[^/]{1,128}\//;
-  /** Read each time: a page that takes a change of its files in place (`hot.accept`) moves to the new version. */
-  const pageRoot = (): URL | null => {
-    const m = VERSIONED.exec(location.pathname);
-    return m ? new URL(m[0], location.origin) : null;
-  };
-  const isChromium = ((): boolean => {
-    try {
-      const brands = (navigator as Navigator & { userAgentData?: { brands?: { brand: string }[] } }).userAgentData?.brands;
-      return Array.isArray(brands) && brands.some((b) => b?.brand === 'Chromium');
-    } catch {
-      return false;
-    }
-  })();
-
-  /** The link an event went through, if any (an SVG `<a>` may hold its link as `xlink:href`). */
-  function linkOf(ev: Event): Element | null {
-    for (const at of ev.composedPath ? ev.composedPath() : [ev.target]) {
-      if (at instanceof Element && hrefOf(at) !== null) return at;
-    }
-    return null;
-  }
-  function hrefOf(el: Element): string | null {
-    if (el.localName !== 'a' && el.localName !== 'area') return null;
-    const href = el.getAttribute('href');
-    if (href === null && el.namespaceURI === 'http://www.w3.org/2000/svg') return el.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
-    return href;
-  }
-  const targetOf = (el: Element): string => (el.getAttribute('target') ?? document.querySelector('base[target]')?.getAttribute('target') ?? '').toLowerCase();
-  /** Cmd, Ctrl or Shift, or the middle button: the person asked for a new tab. */
-  const asksNewTab = (ev: MouseEvent): boolean => ev.type === 'auxclick' || ev.metaKey || ev.ctrlKey || ev.shiftKey;
-  const opensElsewhere = (ev: MouseEvent, el: Element): boolean => asksNewTab(ev) || ev.altKey || !['', '_self', '_top', '_parent'].includes(targetOf(el));
-  const plainClick = (ev: MouseEvent, el: Element): boolean =>
-    ev.button === 0 && !(ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) && !(el instanceof HTMLElement && el.isContentEditable);
-  function hasFrameNamed(name: string, win: Window = window): boolean {
-    try {
-      for (let i = 0; i < win.length; i++) {
-        const child = win[i];
-        if (child && (child.name.toLowerCase() === name || hasFrameNamed(name, child))) return true;
-      }
-      return false;
-    } catch {
-      return true;
-    }
-  }
-  /** A plain click on a link that would open a new tab: `_blank`, or a target that names no frame of this page. */
-  function opensNewTab(ev: MouseEvent, el: Element): boolean {
-    const target = targetOf(el);
-    if (!plainClick(ev, el) || el.hasAttribute('download')) return false;
-    return target === '_blank' || (!['', '_self'].includes(target) && (['_top', '_parent'].includes(target) || !hasFrameNamed(target)));
-  }
-  /** Read past any getter the page may have put on its own events. */
-  const prevented = (ev: Event): boolean => Reflect.get(Event.prototype, 'defaultPrevented', ev) === true;
-  function urlOf(href: string, base: string = document.baseURI): URL | null {
-    try {
-      return new URL(href, base);
-    } catch {
-      return null;
-    }
-  }
-
-  let lastBlocked = 0;
-  /** Tells the shell a link, form or file could not open here, so it can say so to the person (once a second at most). */
-  function blocked(kind: 'link' | 'form' | 'file'): void {
-    const now = Date.now();
-    if (now - lastBlocked < 1000) return;
-    lastBlocked = now;
-    post({ __frame_blocked: true, kind });
-  }
-
-  /** Whether the last input was a key: a link followed with Enter keeps focus on the keyboard path in the shell. */
-  let byKey = false;
-  const noteInput = (ev: Event): void => {
-    if (!(ev as KeyboardEvent).repeat) byKey = ev.type === 'keydown';
-  };
-
-  const OUTSIDE = /^https?:$/;
-  /** Links handed to another app; a sandboxed frame cannot follow them itself. */
-  const APP = /^(mailto|tel|sms):$/;
-
-  /**
-   * A link off the page's origin opens through the shell (a web page in a new tab, an email or phone link in its
-   * app): the frame never leaves the artifact.
-   */
-  function onOutsideLink(ev: MouseEvent): void {
-    if (ev.type === 'auxclick' && ev.button !== 1) return;
-    const el = linkOf(ev);
-    const href = el && hrefOf(el);
-    if (!el || !href || href.trim()[0] === '#') return;
-    const url = urlOf(href);
-    if (!url || !(OUTSIDE.test(url.protocol) || APP.test(url.protocol)) || url.origin === location.origin) return;
-    Event.prototype.preventDefault.call(ev);
-    post({ __frame_nav: true, url: url.href, rawHref: href, newTab: opensElsewhere(ev, el), ...(asksNewTab(ev) ? { newTabGesture: true } : {}), ...(ev.isTrusted ? { byKey } : {}) });
-  }
-
-  /** A fragment link is told to the shell, which opens it in a new tab when the person asked for one. */
-  function onFragmentLink(ev: MouseEvent): void {
-    if (prevented(ev) || (ev.type === 'auxclick' && ev.button !== 1)) return;
-    const el = linkOf(ev);
-    const href = el && hrefOf(el);
-    if (!el || !href || href[0] !== '#' || href.length < 2) return;
-    const url = urlOf(href);
-    if (url && url.origin === location.origin) post({ __frame_nav: true, url: url.href, rawHref: href, newTab: asksNewTab(ev) || ev.altKey });
-  }
-
-  /** Under a `<base href>`, a fragment link would leave the page: it goes to the fragment of this page instead. */
-  function onBasedFragment(ev: MouseEvent): void {
-    if (prevented(ev)) return;
-    const el = linkOf(ev);
-    if (!el || !plainClick(ev, el) || el.hasAttribute('download')) return;
-    const href = hrefOf(el)?.trim();
-    if (!href || href[0] !== '#' || !['', '_self'].includes((el.getAttribute('target') ?? '').toLowerCase())) return;
-    const here = urlOf(href, location.href);
-    const based = urlOf(href);
-    if (!here || !based || here.href === based.href) return;
-    ev.preventDefault();
-    location.assign(here.href);
-  }
-
-  /** Opens another page of the artifact in this frame; what cannot open here is told to the shell. */
-  function openInArtifact(url: URL): void {
-    const root = pageRoot();
-    if (!root) return;
-    const fromRoot = !url.pathname.startsWith('/_');
-    const to = fromRoot ? new URL(`.${url.pathname}${url.search}${url.hash}`, root) : url;
-    const toPath = to.pathname.replace(VERSIONED, '').replace(/(^|\/)index\.html$/, '$1');
-    const samePage = to.search === '' && VERSIONED.test(to.pathname) && toPath === pagePath;
-    if (samePage && (fromRoot || to.hash !== '')) location.assign(new URL(to.hash || '#', location.href).href);
-    else if (samePage || !VERSIONED.test(to.pathname)) blocked('link');
-    else if (/\.html?$|\/$/i.test(to.pathname)) void openIfThere(to.href);
-    else blocked(fromRoot ? 'link' : 'file');
-  }
-  async function openIfThere(href: string): Promise<void> {
-    try {
-      if ((await fetch(href, { method: 'HEAD' })).ok) {
-        location.assign(href);
-        return;
-      }
-    } catch {
-      // not served
-    }
-    blocked('link');
-  }
-
-  /**
-   * Links between the artifact's pages stay in it: a root-relative link (`/about.html`) opens that page of the
-   * artifact, and a link that would open a new tab opens its page here.
-   */
-  function onArtifactLink(ev: MouseEvent): void {
-    if (prevented(ev) || !pageRoot() || nested) return;
-    const el = linkOf(ev);
-    const href = el && hrefOf(el)?.trim();
-    if (!el || !href) return;
-    const newTab = opensNewTab(ev, el);
-    if (href[0] === '#') {
-      if (newTab) {
-        ev.preventDefault();
-        location.assign(new URL(href, location.href).href);
-      }
-      return;
-    }
-    const url = urlOf(href);
-    if (!url || url.host !== location.host) return;
-    if (newTab) {
-      ev.preventDefault();
-      openInArtifact(url);
-      return;
-    }
-    const sameDocument = url.hash !== '' && url.pathname === location.pathname && url.search === location.search;
-    const leaves = !VERSIONED.test(url.pathname) && !/^\/_(?!f(\/|$))/.test(url.pathname) && !sameDocument;
-    if (leaves && plainClick(ev, el) && !el.hasAttribute('download') && ['', '_self'].includes(targetOf(el))) unlessRouted(ev, url, () => openInArtifact(url));
-  }
-
-  type Navigating = Event & {
-    destination: { url: string };
-    navigationType: string;
-    downloadRequest: string | null;
-    formData: FormData | null;
-    sourceElement?: Element | null;
-    intercept(...args: unknown[]): void;
-  };
-  const navigation = (window as Window & { navigation?: EventTarget }).navigation;
-  const routed = new WeakSet<Event>();
-  let watchedProto: { intercept(...args: unknown[]): void } | null = null;
-  /** The page's own router (one that calls `navigation.intercept`) gets the link first; else `fallback` opens it. */
-  function unlessRouted(ev: MouseEvent, url: URL, fallback: () => void): void {
-    const proto = (window as Window & { NavigateEvent?: { prototype: Navigating } }).NavigateEvent?.prototype;
-    if (!(navigation instanceof EventTarget) || !proto || typeof proto.intercept !== 'function') {
-      ev.preventDefault();
-      fallback();
-      return;
-    }
-    if (watchedProto !== proto) {
-      watchedProto = proto;
-      const intercept = proto.intercept;
-      proto.intercept = function (this: Navigating, ...args: unknown[]) {
-        intercept.apply(this, args);
-        routed.add(this);
-      };
-    }
-    const onNavigate = (event: Event): void => {
-      const nav = event as Navigating;
-      if (nav.destination.url !== url.href) return;
-      navigation.removeEventListener('navigate', onNavigate);
-      queueMicrotask(() => {
-        if (routed.has(nav) || prevented(nav) || prevented(ev)) return;
-        nav.preventDefault();
-        fallback();
-      });
-    };
-    navigation.addEventListener('navigate', onNavigate);
-    setTimeout(() => navigation.removeEventListener('navigate', onNavigate), 1000);
-  }
-
-  /** A PDF of the artifact opened in the frame would replace the page with a viewer that does not work here. */
-  function onPdfLink(ev: MouseEvent): void {
-    if (prevented(ev)) return;
-    const el = linkOf(ev);
-    const href = el && hrefOf(el)?.trim();
-    if (!el || !href || el.hasAttribute('download') || !plainClick(ev, el)) return;
-    const target = targetOf(el);
-    if (!['', '_self', '_blank'].includes(target) || (target !== '_blank' && !isChromium)) return;
-    const url = urlOf(href);
-    if (!url || url.origin !== location.origin || !/\.pdf$/i.test(url.pathname)) return;
-    ev.preventDefault();
-    blocked('file');
-  }
-
-  /**
-   * Whatever else would take the frame off the artifact (a script setting `location`, a form sent elsewhere) is
-   * stopped where the browser has the Navigation API: a link goes to the shell to open, a form is told to the person.
-   */
-  function watchNavigations(): void {
-    if (!(navigation instanceof EventTarget) || !('currentEntry' in navigation)) return;
-    const web = /^https?:$/;
-    const caught = /^(https?|about|data|blob):$/;
-    navigation.addEventListener('navigate', (event) => {
-      const nav = event as Navigating;
-      if (nav.defaultPrevented || !nav.cancelable || nav.navigationType === 'traverse' || nav.downloadRequest !== null) return;
-      const url = urlOf(nav.destination.url);
-      if (!url || !(isChromium || caught.test(url.protocol)) || (url.protocol === location.protocol && url.host === location.host)) return;
-      nav.preventDefault();
-      const source = nav.sourceElement;
-      const form = nav.formData !== null || (source === undefined ? web.test(url.protocol) && url.search !== '' : source !== null && source.localName === 'form');
-      if (!form && (web.test(url.protocol) || APP.test(url.protocol))) post({ __frame_nav: true, url: url.href, rawHref: url.href, newTab: false });
-      else if ((navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive !== false) blocked(form ? 'form' : 'link');
+      if (fragment !== null) void arriveAt(fragment);
     });
   }
 
   if (framed && !nested) {
-    addEventListener('keydown', noteInput, true);
-    addEventListener('pointerdown', noteInput, true);
-    addEventListener('click', onOutsideLink, true);
-    addEventListener('auxclick', onOutsideLink, true);
-    addEventListener('click', onFragmentLink);
-    addEventListener('auxclick', onFragmentLink);
-    addEventListener('click', onBasedFragment);
-    addEventListener('click', onArtifactLink);
-    addEventListener('click', onPdfLink);
-    watchNavigations();
+    followFragment();
+    fromShell.set('__open_artifacts_comments', (m) => {
+      if (m.op === 'mode') setCommenting(m.on === true);
+    });
+    followLinks();
   }
 
   // ---- the shell's shortcuts, the body's tab stop and its focus ring -------------------------------------------------
@@ -1211,7 +753,7 @@ import type { FrameBoot } from '../wire.ts';
   /** An empty field marked `data-frame-waiting-field` leaves Alt and a letter to the shell. */
   function inWaitingField(ev: Event): boolean {
     const at = ev.composedPath()[0] ?? ev.target;
-    return at instanceof HTMLInputElement && at.hasAttribute('data-frame-waiting-field') && at.value === '';
+    return (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) && at.hasAttribute('data-frame-waiting-field') && at.value === '';
   }
   function hostKeyPressed(ev: KeyboardEvent, keys: HostKey[]): HostKey | null {
     if (ev.isComposing || ev.keyCode === 229 || typeof ev.key !== 'string') return null;
@@ -1220,7 +762,8 @@ import type { FrameBoot } from '../wire.ts';
         if (ev.metaKey !== (k.meta === true) || ev.ctrlKey !== (k.ctrl === true) || ev.shiftKey !== (k.shift === true) || ev.altKey !== (k.alt === true)) return false;
         if (k.alt && k.ctrl && ev.getModifierState?.('AltGraph')) return false;
         const letter = /^Key([A-Z])$/.exec(k.key)?.[1];
-        const same = !k.alt ? ev.key.toLowerCase() === k.key.toLowerCase() : letter && !k.meta ? letterOf(ev) === letter : ev.code.toLowerCase() === k.key.toLowerCase();
+        const plain = /^[a-z]$/i.test(k.key) ? typesLetter(ev, k.key) : ev.key.toLowerCase() === k.key.toLowerCase();
+        const same = !k.alt ? plain : letter && !k.meta ? letterOf(ev) === letter : ev.code.toLowerCase() === k.key.toLowerCase();
         return same && (!k.skipInEditable || !typingIn(ev) || (onlyAlt(k) && inWaitingField(ev)));
       }) ?? null
     );
@@ -1236,6 +779,9 @@ import type { FrameBoot } from '../wire.ts';
   };
   /** Alt and a letter goes to the shell before the page sees it; a shortcut with Cmd or Ctrl only if the page lets it be. */
   function onHostKeyFirst(ev: KeyboardEvent): void {
+    // Behind the listeners the page added since: one of them may use a shortcut with Cmd or Ctrl itself.
+    removeEventListener('keydown', onHostKeyLast);
+    addEventListener('keydown', onHostKeyLast);
     const k = hostKeyPressed(ev, hostKeys.filter(onlyAlt));
     if (!k || ev.defaultPrevented || document.fullscreenElement) return;
     ev.stopImmediatePropagation();
@@ -1250,71 +796,16 @@ import type { FrameBoot } from '../wire.ts';
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
     return el;
   };
-  /** Something is open that the browser itself closes on Escape. */
-  function closesOnEscape(roots: ParentNode[]): boolean {
-    if (document.fullscreenElement || document.pointerLockElement) return true;
-    return ['dialog:modal', '[popover]:not([popover=manual]):popover-open'].some((selector) => {
-      try {
-        return roots.some((root) => root.querySelector(selector) !== null);
-      } catch {
-        return false;
-      }
-    });
-  }
-  /**
-   * A board that shows this page as a live card takes the keyboard back on Escape, so the shell hears of one the page
-   * made nothing of: not typed in a field, not prevented, and after every listener ran the page and its focus are as they
-   * were. `watchUnusedEscape` of @openartifactsai/runtime is the same for the editors.
-   */
-  function passUnusedEscape(): void {
-    let pressed: KeyboardEvent | undefined;
-    let changes: MutationObserver | undefined;
-    let focus: Element | null = null;
-    // Marks of focus, and what the root and the body carry, are no use of the key.
-    const used = (records: MutationRecord[]): boolean =>
-      records.some(({ attributeName, target }) => attributeName === null || (!attributeName.includes('focus') && target !== document.documentElement && target !== document.body));
-    const settle = (ev: KeyboardEvent): void => {
-      queueMicrotask(() => {
-        if (ev !== pressed) return;
-        const changed = used(changes?.takeRecords() ?? []);
-        changes?.disconnect();
-        pressed = undefined;
-        if (!changed && !ev.defaultPrevented && focus === focusedElement()) post({ __frame_embed_escape: true });
-      });
-    };
-    addEventListener(
-      'keydown',
-      (ev: KeyboardEvent) => {
-        if (ev.key !== 'Escape' || ev.repeat || ev.isComposing || ev.keyCode === 229 || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
-        changes?.disconnect();
-        pressed = undefined;
-        const roots = [document, ...ev.composedPath().filter((at) => at instanceof ShadowRoot)];
-        if (typingIn(ev) || closesOnEscape(roots)) return;
-        pressed = ev;
-        focus = focusedElement();
-        changes = new MutationObserver((records) => {
-          if (!used(records)) return;
-          changes?.disconnect();
-          pressed = undefined;
-        });
-        for (const root of roots) changes.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
-        // Moved behind the listeners the page added since the last press.
-        removeEventListener('keydown', settle);
-        addEventListener('keydown', settle);
-      },
-      true,
-    );
-  }
   /** The shell took the keyboard (comment mode turned on by its shortcut): the field the person was typing in lets go. */
   fromShell.set('__frame_leave_field', () => {
     heldFocus = null;
+    forgetFocus();
     const el = focusedElement();
     if (el instanceof HTMLElement && (el.closest(TYPING_FIELD) !== null || el.isContentEditable)) el.blur();
   });
 
   const FOCUSABLE =
-    'a[href],area[href],button,input:not([type=hidden]),select,textarea,iframe,object,embed,summary,audio[controls],video[controls],[contenteditable]:not([contenteditable=false]),[tabindex]';
-  const TAB_STOP_DELAY_MS = 200;
+    'a[href],area[href],button,input:not([type=hidden]),select,textarea,iframe,object,embed,summary,audio[controls],video[controls],[contenteditable]:not([contenteditable=false]),[tabindex]:not(body)';
   const scroller = (): Element => document.scrollingElement ?? document.documentElement;
   const scrollsOwnBox = (el: Element): boolean => {
     const style = getComputedStyle(el);
@@ -1323,7 +814,9 @@ import type { FrameBoot } from '../wire.ts';
   /** The window scrolls: there is something to reach with the arrow keys. */
   function windowScrolls(): boolean {
     const root = scroller();
-    const style = getComputedStyle(root);
+    let style = getComputedStyle(root);
+    // The window's overflow is the body's when the root says nothing of its own.
+    if (style.overflowX === 'visible' && style.overflowY === 'visible' && document.body) style = getComputedStyle(document.body);
     const hidden = (axis: string): boolean => /hidden|clip/.test(axis);
     const down = root.scrollHeight > root.clientHeight && !hidden(style.overflowY);
     const across = root.scrollWidth > root.clientWidth && !hidden(style.overflowX);
@@ -1344,10 +837,10 @@ import type { FrameBoot } from '../wire.ts';
    * it from the keyboard.
    */
   function keepTabStop(): void {
-    if (!isChromium || matchMedia('(pointer: coarse)').matches) return;
+    if (matchMedia('(pointer: coarse)').matches) return;
+    if (!isChromium) return stopAtScrollers(FOCUSABLE, scrollsOwnBox);
     let ours: HTMLElement | null = null;
     let ring = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
     let done = false;
     let keptScroll: { top: number; left: number } | null = null;
     let pointing = false;
@@ -1359,12 +852,10 @@ import type { FrameBoot } from '../wire.ts';
     const leave = (): void => {
       done = true;
       showRing(false);
-      if (timer) clearTimeout(timer);
       watcher.disconnect();
       sizes.disconnect();
     };
     const check = (): void => {
-      timer = null;
       const body = document.body;
       if (done || !body) return;
       if (body !== ours && body.hasAttribute('tabindex')) return leave();
@@ -1378,9 +869,7 @@ import type { FrameBoot } from '../wire.ts';
       ours = want ? body : null;
       watcher.takeRecords();
     };
-    const later = (): void => {
-      if (!done && !timer) timer = setTimeout(check, TAB_STOP_DELAY_MS);
-    };
+    const later = unhurried(check);
     const watcher = new MutationObserver((records) => {
       // The page set the body's tabindex itself: it is the page's to manage.
       if (records.some((r) => r.target === document.body && r.attributeName === 'tabindex')) leave();
@@ -1431,210 +920,24 @@ import type { FrameBoot } from '../wire.ts';
     later();
   }
 
-
-  // ---- laid out for print --------------------------------------------------------------------------------------------
-
-  /** How often the page is looked at while it settles for print, and how long it may keep changing before it prints. */
-  const PRINT_LOOK_MS = 250;
-  const PRINT_SETTLE_LIMIT_MS = 50_000;
-
-  type Undo = () => void;
-  /** What puts the page back once it is printed: run last to first. */
-  let printUndo: Undo[] = [];
-  let printTimer: ReturnType<typeof setTimeout> | undefined;
-  /** What `afterprint` says (its `detail`): whether the sheets went to the print dialog. */
-  let sentToPrint = false;
-
-  /** Every media list and declaration block of these sheets and rules, imported sheets and nested rules included. */
-  function* styleParts(sources: Iterable<CSSStyleSheet | CSSRule>): Generator<MediaList | CSSStyleDeclaration> {
-    for (const source of sources) {
-      const own = source as { media?: unknown; style?: unknown };
-      if (own.media instanceof MediaList) yield own.media;
-      if (own.style instanceof CSSStyleDeclaration) yield own.style;
-      const inner = source instanceof CSSImportRule ? source.styleSheet : source;
-      let rules: CSSRuleList | undefined;
-      try {
-        rules = (inner as { cssRules?: CSSRuleList } | null)?.cssRules;
-      } catch {
-        // a sheet from another origin keeps its rules to itself
-      }
-      if (rules) yield* styleParts(Array.from(rules));
-    }
-  }
-
-  /**
-   * A query that asks about the medium, or about a height the frame loses once it is as tall as the page, is answered
-   * once, as on paper: `print` holds, `screen` does not.
-   */
-  function answerAsOnPaper(media: MediaList, undo: Undo[]): void {
-    const written = media.mediaText;
-    if (!/print|screen|height|orientation|aspect/.test(written)) return;
-    const holds = matchMedia(written.replace(/print/g, 'all').replace(/screen/g, 'tty')).matches;
-    media.mediaText = holds ? 'all' : 'not all';
-    undo.push(() => {
-      media.mediaText = written;
-    });
-  }
-
-  /** Lengths in viewport heights become the pixels they are now: the frame is about to grow to the page's height. */
-  function pinViewportHeights(style: CSSStyleDeclaration, undo: Undo[]): void {
-    for (const name of Array.from(style)) {
-      const written = style.getPropertyValue(name);
-      if (!/\d[dsl]?vh/.test(written)) continue;
-      const priority = style.getPropertyPriority(name);
-      style.setProperty(name, written.replace(/([\d.]+)[dsl]?vh/g, (_all, amount: string) => `${(Number(amount) * innerHeight) / 100}px`), priority);
-      undo.push(() => style.setProperty(name, written, priority));
-    }
-  }
-
-  /** Boxes that scroll their content show all of it, so it all reaches the paper. */
-  function unrollScrollers(undo: Undo[]): void {
-    for (const box of document.querySelectorAll('body, body *')) {
-      if (!(box instanceof HTMLElement) || box.scrollHeight <= box.clientHeight || !/auto|scroll/.test(getComputedStyle(box).overflowY)) continue;
-      const { height, maxHeight } = box.style;
-      box.style.height = 'auto';
-      box.style.maxHeight = 'none';
-      undo.push(() => {
-        box.style.height = height;
-        box.style.maxHeight = maxHeight;
-      });
-    }
-  }
-
-  /** The page as it prints: its style answered as on paper, its scroll boxes open. Run again while the page settles. */
-  function asOnPaper(undo: Undo[]): void {
-    const parts = [...styleParts([...document.styleSheets, ...(document.adoptedStyleSheets ?? [])])];
-    for (const el of document.querySelectorAll('[style*=vh]')) if (el instanceof HTMLElement || el instanceof SVGElement) parts.push(el.style);
-    for (const part of parts) {
-      if (part instanceof MediaList) answerAsOnPaper(part, undo);
-      else pinViewportHeights(part, undo);
-    }
-    unrollScrollers(undo);
-  }
-
-  /**
-   * Cuts the page into sheets of one height, the tallest stretch between its forced page breaks (`break-before: page`),
-   * each break pushed down to where a sheet starts. Returns the page's new height and the sheet's.
-   */
-  function cutIntoSheets(undo: Undo[]): { h: number; page: number } {
-    const topOf = (el: Element): number => el.getBoundingClientRect().top + scrollY;
-    const breaks: HTMLElement[] = [];
-    const starts = [0];
-    for (const el of document.body?.querySelectorAll('*') ?? []) {
-      if (!(el instanceof HTMLElement) || getComputedStyle(el).breakBefore !== 'page') continue;
-      const top = topOf(el);
-      if (top > starts[starts.length - 1]!) {
-        breaks.push(el);
-        starts.push(top);
-      }
-    }
-    const end = document.documentElement.scrollHeight;
-    const page = Math.ceil(Math.max(...starts.map((top, i) => (starts[i + 1] ?? end) - top)));
-    breaks.forEach((el, i) => {
-      const written = el.style.marginTop;
-      undo.push(() => {
-        el.style.marginTop = written;
-      });
-      // With a margin taller than any it collapses with, the break starts that far below where its margin does.
-      el.style.marginTop = `${page}px`;
-      const marginStart = topOf(el) - page;
-      el.style.marginTop = `${(i + 1) * page - marginStart}px`;
-    });
-    return { h: (breaks.length + 1) * page, page };
-  }
-
-  /** Puts the page back as it was before it was laid out for print, then says `afterprint`. */
-  function unprint(): void {
-    clearTimeout(printTimer);
-    removeEventListener('pointerdown', unprint, true);
-    const steps = printUndo;
-    printUndo = [];
-    while (steps.length) steps.pop()!();
-  }
-
-  /**
-   * The shell prints the frame as one tall sheet of paper per page: the page shows everything (no scroll boxes, no
-   * viewport heights, its print rules on), says `beforeprint`, waits until it stops changing and nothing is
-   * `aria-busy`, lines its page breaks up with the sheets, and tells the shell the height to print. It stays laid out
-   * until the shell says printing ended, or the person presses on it.
-   */
-  function layOutForPrint(request: string): void {
-    unprint();
-    sentToPrint = false;
-    const undo = printUndo;
-    undo.push(() => dispatchEvent(new CustomEvent('afterprint', { detail: sentToPrint })));
-    for (const el of document.querySelectorAll('*')) {
-      const { scrollTop } = el;
-      if (scrollTop)
-        undo.push(() => {
-          el.scrollTop = scrollTop;
-        });
-    }
-    const root = document.documentElement.style;
-    for (const [name, value] of [
-      ['scrollbar-width', 'none'],
-      ['print-color-adjust', 'exact'],
-    ] as const) {
-      const written = root.getPropertyValue(name);
-      const priority = root.getPropertyPriority(name);
-      root.setProperty(name, value);
-      undo.push(() => root.setProperty(name, written, priority));
-    }
-    // Nothing on the page can be pressed or typed into while it settles.
-    const body = document.body;
-    const wasInert = body?.inert ?? false;
-    const letGo = (): void => {
-      if (body) body.inert = wasInert;
-    };
-    if (body) {
-      body.inert = true;
-      undo.push(letGo);
-    }
-    asOnPaper(undo);
-    dispatchEvent(new Event('beforeprint'));
-    const giveUpAt = Date.now() + PRINT_SETTLE_LIMIT_MS;
-    let lastHeight = -1;
-    const look = (): void => {
-      asOnPaper(undo);
-      const height = document.querySelector('[aria-busy=true]') ? -1 : document.documentElement.scrollHeight;
-      const still = height !== -1 && height === lastHeight;
-      lastHeight = height;
-      if (!still && Date.now() < giveUpAt) {
-        printTimer = setTimeout(look, PRINT_LOOK_MS);
-        return;
-      }
-      const sheets = cutIntoSheets(undo);
-      printTimer = setTimeout(() => {
-        letGo();
-        sentToPrint = true;
-        post({ __frame_print_ready: true, request, ...sheets });
-        addEventListener('pointerdown', unprint, true);
-      }, PRINT_LOOK_MS);
-    };
-    printTimer = setTimeout(look, PRINT_LOOK_MS);
-  }
-
-  // Print, the shell's own or one the page declared among its formats: either way the page is laid out as on paper.
-  fromShell.set('__frame_chrome_cmd', (m) => {
-    if (m.cmd === 'export' && m.format === 'print' && typeof m.request === 'string') layOutForPrint(m.request);
-  });
-  fromShell.set('__frame_print_done', (m) => {
-    sentToPrint = m.printed === true;
-    unprint();
-  });
-
   // ---- focus while the shell is hidden -------------------------------------------------------------------------------
 
-  /** The shell is not on screen (its tab is in the background). */
+  /** The shell is not on screen (its tab is in the background, or the app around it put it away). */
   let shellHidden = false;
   /**
    * What gets the focus when the window does: the field a script tried to focus while the shell was hidden, or what had
    * it before a reload ({@link focusAgain}).
    */
   let heldFocus: Element | null = null;
+  /** Forgets what had the focus before the person turned to the Shell. */
+  let forgetFocus: () => void = () => {};
+  /** Asked before a script's focus(): the person may have left the page by its way out of Tab. */
+  let mayTakeFocus: () => boolean = () => true;
 
   type FrameWindow = Window & typeof globalThis & { MathMLElement?: { prototype: object } };
-  const guardedWindows = new WeakSet<object>();
+  /** By document: a frame that loads another one keeps its window, with a focus() that is the browser's own again. */
+  const guardedDocuments = new WeakSet<Document>();
+  const guards = new WeakSet<object>();
   const isElement = (value: unknown): value is Element => isRecord(value) && (value as Partial<Node>).nodeType === 1;
   const takesTyping = (el: Element): boolean => el.matches(TYPING_FIELD) || (el as Partial<HTMLElement>).isContentEditable === true;
 
@@ -1651,22 +954,40 @@ import type { FrameBoot } from '../wire.ts';
     }
   }
 
+  const FOCUS_FEATURE = 'focus-without-user-activation';
+  /**
+   * Where the page around the Shell lets no frame take the focus by itself, the browser refuses a script's focus():
+   * the element has it once the person's focus comes to the page, unless they have used the page by then.
+   */
+  function waitIfRefused(el: unknown): void {
+    const { featurePolicy } = document as Document & { featurePolicy?: { features(): string[]; allowsFeature(name: string): boolean } };
+    if (!isElement(el) || document.hasFocus() || !featurePolicy?.features().includes(FOCUS_FEATURE) || featurePolicy.allowsFeature(FOCUS_FEATURE)) return;
+    if (el.isConnected && el.ownerDocument === document && document.activeElement !== el && navigator.userActivation?.hasBeenActive !== true) heldFocus = el;
+  }
+
   /**
    * While the shell is hidden, a script cannot take the focus (it would take it from wherever the person is when they
    * come back): focus() and select() wait, unless the window has the focus or the person is acting on the page. In this
    * window and the artifact's frames inside it.
    */
   function guardFocus(win: FrameWindow): void {
-    if (guardedWindows.has(win)) return;
-    guardedWindows.add(win);
+    if (guardedDocuments.has(win.document)) return;
+    guardedDocuments.add(win.document);
     const wrap = (owner: object | undefined, method: 'focus' | 'select'): void => {
       const original: unknown = owner ? Reflect.get(owner, method) : undefined;
-      if (!owner || typeof original !== 'function') return;
-      Reflect.set(owner, method, function (this: unknown, ...args: unknown[]): unknown {
-        if (!shellHidden || document.hasFocus() || navigator.userActivation?.isActive === true) return Reflect.apply(original, this, args);
+      if (!owner || typeof original !== 'function' || guards.has(original)) return;
+      const guard = function (this: unknown, ...args: unknown[]): unknown {
+        if (method === 'focus' && !mayTakeFocus()) return undefined;
+        if (!shellHidden || document.hasFocus() || navigator.userActivation?.isActive === true) {
+          const answer: unknown = Reflect.apply(original, this, args);
+          if (method === 'focus') waitIfRefused(this);
+          return answer;
+        }
         holdFocus(this, method);
         return undefined;
-      });
+      };
+      guards.add(guard);
+      Reflect.set(owner, method, guard);
     };
     // window.focus() only while it is the browser's own.
     if (/\{\s*\[native code\]\s*\}$/.test(String(win.focus))) wrap(win, 'focus');
@@ -1714,12 +1035,19 @@ import type { FrameBoot } from '../wire.ts';
     if (!isRecord(init)) return;
     takeHostKeys(init.hostKeys);
     if (typeof init.hostVisible === 'boolean') shellHidden = !init.hostVisible;
+    if (typeof init.hostShown === 'boolean') setAway(!init.hostShown);
+    if (init.inFront === true) fromShell.get('__frame_in_front')?.({});
+    if (init.asked !== undefined) fromShell.get('__frame_asked')?.({ id: init.asked });
   }
+  if (framed && !nested) watchPlayback();
   takeInit(w.__openArtifactsShellInit);
   fromShell.set('__frame_init', (m) => takeInit(m.__frame_init));
+  fromShell.set('__frame_host_keys', (m) => takeHostKeys(m.__frame_host_keys));
   fromShell.set('__frame_host_visible', (m) => {
-    const shown = isRecord(m.__frame_host_visible) ? m.__frame_host_visible.visible : undefined;
-    if (typeof shown === 'boolean') shellHidden = !shown;
+    if (!isRecord(m.__frame_host_visible)) return;
+    const { visible, shown } = m.__frame_host_visible;
+    if (typeof visible === 'boolean') shellHidden = !visible;
+    if (typeof shown === 'boolean') setAway(!shown);
   });
 
   // ---- taps on touch screens -----------------------------------------------------------------------------------------
@@ -1835,77 +1163,16 @@ import type { FrameBoot } from '../wire.ts';
     check();
   }
 
-  // ---- the review and translation modules ----------------------------------------------------------------------------
+  // ---- the print, review and translation modules ---------------------------------------------------------------------
 
-  /** How long a module's script has to hand over its handler. */
-  const MODULE_LOAD_MS = 15_000;
-  /** What a module gets when it starts. */
-  interface ModuleEnv {
-    send: (message: Fields) => void;
-    /** Script errors the page had before the module came (the first ten), for the module that takes them. */
-    errors: string[];
-  }
-  type Command = (message: Fields) => void;
-
-  const earlyErrors: string[] = [];
-  const noteEarlyError = (error: unknown): void => {
-    if (earlyErrors.length < 10) earlyErrors.push(error instanceof Error ? error.message : String(error));
-  };
-  const onEarlyError = (ev: ErrorEvent): void => noteEarlyError(ev.message);
-  const onEarlyRejection = (ev: PromiseRejectionEvent): void => noteEarlyError(ev.reason);
-
-  /**
-   * A module of the page's origin, loaded the first time the shell sends it a command. Its script hands its handler to
-   * a one-time global; commands that come meanwhile wait for it (at most 32). One that never loads drops them, and the
-   * next command tries again.
-   */
-  function onDemand(slot: string, src: string, takesErrors = false): Command {
-    let handle: Command | null = null;
-    let waiting: Fields[] | null = null;
-    return (command) => {
-      if (handle) return handle(command);
-      if (waiting) {
-        if (waiting.length < 32) waiting.push(command);
-        return;
-      }
-      waiting = [command];
-      let over = false;
-      const done = (): void => {
-        if (over) return;
-        over = true;
-        clearTimeout(timer);
-        Reflect.deleteProperty(window, slot);
-        if (!handle) waiting = null;
-      };
-      const timer = setTimeout(done, MODULE_LOAD_MS);
-      Object.defineProperty(window, slot, {
-        configurable: true,
-        value: (start: (env: ModuleEnv) => Command) => {
-          if (handle || over) return;
-          if (takesErrors) {
-            removeEventListener('error', onEarlyError);
-            removeEventListener('unhandledrejection', onEarlyRejection);
-          }
-          const started = start({ send: post, errors: takesErrors ? earlyErrors.splice(0) : [] });
-          handle = started;
-          const queued = waiting ?? [];
-          waiting = null;
-          done();
-          for (const m of queued) started(m);
-        },
-      });
-      const script = document.createElement('script');
-      script.src = src;
-      script.async = true;
-      const gone = (): void => {
-        script.remove();
-        done();
-      };
-      script.addEventListener('load', gone);
-      script.addEventListener('error', gone);
-      (document.head || document.documentElement).append(script);
-    };
-  }
+  const print = onDemand('__openArtifactsPrint', '/_runtime/open-artifacts-print.js', false, framed && !nested ? followPrints() : {});
+  // Print, the shell's own or one the page declared among its formats: either way the page is laid out as on paper.
+  fromShell.set('__frame_chrome_cmd', (m) => {
+    if (m.cmd === 'export' && m.format === 'print' && typeof m.request === 'string') print(m);
+  });
+  fromShell.set('__frame_print_done', (m) => print(m));
+  const markdown = onDemand('__openArtifactsMarkdown', '/_runtime/open-artifacts-markdown.js');
+  fromShell.set('__frame_markdown_ask', (m) => markdown({ request: m.request, isSecret }));
 
   const review = onDemand('__openArtifactsReview', '/_runtime/open-artifacts-review.js', true);
   fromShell.set('__fr_cmd', (m) => {
@@ -1923,12 +1190,23 @@ import type { FrameBoot } from '../wire.ts';
   if (framed && !nested) {
     addEventListener('keydown', onHostKeyFirst, true);
     addEventListener('keydown', onHostKeyLast);
-    passUnusedEscape();
+    passEscapeOn((ev) => typingIn(ev) || closesSomething([document, ...ev.composedPath().filter((at) => at instanceof ShadowRoot)]));
     keepTabStop();
+    const wayOut = openTabWayOut();
+    mayTakeFocus = wayOut.mayTakeFocus;
+    passUnusedInput(wayOut.leave);
     guardFocus(window as FrameWindow);
+    forgetFocus = giveFocusBack({ wait: (el) => (heldFocus = el), takesTyping });
     keepHeldFocus();
+    letGoOfFocusInSafari();
+    offerSelectedText(takesTyping);
+    commaTypesPoint();
     tapsAtOnceOnTouch();
-    addEventListener('error', onEarlyError);
-    addEventListener('unhandledrejection', onEarlyRejection);
+    keepTouchTextInside();
+    readAgainOnceShown();
+    keepEarlyErrors();
+    loadLostFilesAgain();
+    followChanges(w.__openArtifactsShellInit?.asked);
+    tellWhenDrawn();
   }
 })();

@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Вставте посилання на артефакт",
   "Search results": "Результати пошуку",
   "No matches. Try a link to the artifact.": "Нічого не знайдено. Спробуйте вставити посилання на артефакт.",
-  "1 minute": "1 хвилина"
+  "1 minute": "1 хвилина",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Прокоментуйте весь матеріал або натисніть місце, якого стосується коментар.",
+  "Resize comment box": "Змінити розмір вікна коментаря",
+  "Drag to resize": "Перетягніть, щоб змінити розмір",
+  "Left and Right arrows resize this box": "Стрілки вліво та вправо змінюють розмір цього вікна"
 }

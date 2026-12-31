@@ -196,6 +196,7 @@ export function Tooltip({
   delay = 300,
   sideOffset = 4,
   maxWidth,
+  follow,
   children,
 }: {
   content?: ReactNode;
@@ -209,12 +210,14 @@ export function Tooltip({
   sideOffset?: number;
   /** Its widest (px; default 240). */
   maxWidth?: number;
+  /** The direction it goes along with the pointer, over a trigger that is long that way. */
+  follow?: 'x' | 'y';
   children: ReactElement;
 }) {
   const { container } = useCdsRoot();
   if (content === undefined || content === null || content === '' || content === false) return children;
   return (
-    <BaseTooltip.Root disabled={disabled} onOpenChange={passEscapeOn}>
+    <BaseTooltip.Root disabled={disabled} trackCursorAxis={follow ?? 'none'} onOpenChange={passEscapeOn}>
       <BaseTooltip.Trigger delay={delay} render={children} />
       <BaseTooltip.Portal container={container}>
         <BaseTooltip.Positioner side={side} sideOffset={sideOffset} collisionPadding={6} positionMethod="fixed" data-cds="Tooltip" className="data-[anchor-hidden]:invisible">
@@ -575,7 +578,8 @@ export function PlainEditor({ ref, value, onChange, onSubmit, onKeyDown, rows = 
     }
     if (event.shiftKey || event.altKey || native.isComposing || native.keyCode === 229) return;
     event.preventDefault();
-    onSubmit(event.currentTarget.value, { modifierKey: event.metaKey || event.ctrlKey });
+    // A key still down from before (the Enter that opened the field) is not an answer.
+    if (!event.repeat) onSubmit(event.currentTarget.value, { modifierKey: event.metaKey || event.ctrlKey });
   };
   const hasMinHeight = /(^|\s)min-h-/.test(className ?? '');
   return (

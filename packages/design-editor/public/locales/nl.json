@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Exporteren mislukt — probeer het opnieuw",
   "Format": "Indeling",
   "Export PNG": "PNG exporteren",
-  "Export JPEG": "JPEG exporteren"
+  "Export JPEG": "JPEG exporteren",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Plaats een opmerking bij het hele werk of klik op de plek waarbij je iets wilt opmerken.",
+  "Resize comment box": "Formaat van opmerkingenvak wijzigen",
+  "Drag to resize": "Sleep om het formaat te wijzigen",
+  "Left and Right arrows resize this box": "Met pijl-links en pijl-rechts wijzig je het formaat van dit vak"
 }

@@ -63,6 +63,8 @@ export interface SampleArtifact {
   ownOnly?: boolean;
   /** The page declares `sample: {images: true}` (as its record says; the Type API request says it for a call). */
   imagesDeclared?: boolean;
+  /** The page declares `sample: {webSearch: true}` (as its record says). */
+  webSearchDeclared?: boolean;
   /** The app whose session owns the artifact (its Harness source is offered first). */
   owner?: { harness: string; session?: string | null; workspace?: string | null };
   /** The apps that opened a view of it. */
@@ -312,6 +314,8 @@ export class ModelService {
       typeId: artifact.typeId,
       // What the artifact record declares, never what the request says of itself.
       imagesDeclared: artifact.imagesDeclared === true,
+      // An editor has no page declaring it, so its calls never search.
+      webSearchDeclared: artifact.webSearchDeclared === true && body.runtime !== 'editor',
       view,
       title: artifact.title,
       ...(artifact.ownOnly ? { ownOnly: true } : {}),
@@ -377,13 +381,14 @@ export class ModelService {
   }
 
   /** `type.sample.limits`: a view's {@link SampleLimits}, asking nobody. */
-  async limits(artifact: SampleArtifact, images: boolean): Promise<SampleLimits> {
+  async limits(artifact: SampleArtifact, images: boolean, webSearch = false): Promise<SampleLimits> {
     await this.refreshHarnesses();
     const context: Omit<DaemonCallContext, 'view'> = {
       artifactId: artifact.id,
       typeId: artifact.typeId,
-      // Only what the artifact record declares: a request never adds images to it.
+      // Only what the artifact record declares: a request never adds images or web search to it.
       imagesDeclared: images && artifact.imagesDeclared === true,
+      webSearchDeclared: webSearch && artifact.webSearchDeclared === true,
       title: artifact.title,
       ...(artifact.ownOnly ? { ownOnly: true } : {}),
       ...(artifact.owner ? { owner: artifact.owner } : {}),
@@ -513,7 +518,9 @@ export class ModelService {
     const pending = this.consent.pending().filter((ask) => !artifact || ask.artifactId === artifact.id);
     if (!artifact) return { grants, pending };
     const imagesDeclared = artifact.imagesDeclared === true;
-    return { grants, effective: { artifactId: artifact.id, ...this.grants.lookup(artifact.id, artifact.typeId, imagesDeclared, artifact.ownOnly) }, imagesDeclared, pending };
+    const webSearchDeclared = artifact.webSearchDeclared === true;
+    const effective = { artifactId: artifact.id, ...this.grants.lookup(artifact.id, artifact.typeId, imagesDeclared, artifact.ownOnly, webSearchDeclared) };
+    return { grants, effective, imagesDeclared, ...(webSearchDeclared ? { webSearchDeclared } : {}), pending };
   }
 
   /** `usage.summary`, every artifact's or one's. */

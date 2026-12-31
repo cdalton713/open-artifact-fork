@@ -2165,5 +2165,9 @@
   "Move to a new section": "Mover para uma nova seção",
   "Move {1} slides to a new section": "Mover {1} slides para uma nova seção",
   "Row deleted": "Linha excluída",
-  "Column deleted": "Coluna excluída"
+  "Column deleted": "Coluna excluída",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Comente o artefato inteiro ou clique no ponto que você quer comentar.",
+  "Resize comment box": "Redimensionar a caixa de comentário",
+  "Drag to resize": "Arraste para redimensionar",
+  "Left and Right arrows resize this box": "As setas esquerda e direita redimensionam esta caixa"
 }

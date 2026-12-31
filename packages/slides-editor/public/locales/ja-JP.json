@@ -2165,5 +2165,9 @@
   "Move to a new section": "新しいセクションに移動",
   "Move {1} slides to a new section": "{1} 枚のスライドを新しいセクションに移動",
   "Row deleted": "行を削除しました",
-  "Column deleted": "列を削除しました"
+  "Column deleted": "列を削除しました",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "作品全体にコメントするか、コメントしたい場所をクリックします。",
+  "Resize comment box": "コメントボックスのサイズを変更",
+  "Drag to resize": "ドラッグしてサイズを変更",
+  "Left and Right arrows resize this box": "左右の矢印キーでこのボックスのサイズを変更できます"
 }

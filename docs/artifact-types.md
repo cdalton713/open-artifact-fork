@@ -26,6 +26,8 @@ rename leaves the HTML intact. Editing the page's `<title>` gives it a new name.
 | `motion` | [Motion](types/motion.md) | Animated stories, continuous software demos, launch videos, explainers, title cards and GIFs | Live doc store (`db/film/meta.json`) | Images, fonts, narration, sound effects, video, film source ZIP, optional screen and camera recording | MP4 and GIF, optionally MOV, standalone HTML and source ZIP with SRT | Yes |
 | `page` | [Page](types/page.md) | Small interactive pages no other type fits: widgets, tools, calculators, mini games, explainer pages, polls and checklists; a web page translated, rebuilt or copied from its URL | The folder itself (`index.html`, capabilities in `.artifact.json`) | Any files the page loads; a page shared on claude.ai, from its link; a web page mirrored from its URL on this computer (`capture`) | — (publishes to a Node or Cloudflare site) | No |
 
+A `page` that declares no export formats of its own can still be saved as a PDF, with the print dialog, or as Markdown.
+
 To start from a PowerPoint file or a PDF, drop it into an empty [Slides deck](types/slides.md). PowerPoint layouts can be reused. Each PDF page becomes an image. Choose **Import the rest** with the same file to finish a partially saved import. Editable PowerPoint can retain timed builds, and offline HTML plays styled transitions.
 
 On a Design page with many artboards, click a preview to load that artboard first. To save a single element, select it in Layers and use **Properties → Export**. Choose PNG to keep transparency. To preview a saved artboard offline, download HTML by its title, unpack the ZIP and open the `.dc.html` file.
@@ -140,6 +142,17 @@ stays disabled until the hand-over finishes. Refreshing the page or switching ar
 
 When you hand an empty artifact to a local session, the agent gets your brief and instructions for taking over.
 Your message in Ask history shows just the brief, even in a new tab.
+
+### Resizing a comment box
+
+Drag the left or right edge of a comment box to make it wider or narrower, on the artifact or beside **All comments**.
+The other edge stays where it is, and **Esc** during the drag puts the box back. With the keyboard, move to the edge with
+**Tab** and use the left and right arrow keys (Shift for bigger steps). A box gets no narrower than it first was, and
+every comment box opens at the width you left, in other artifacts and on your next visit too. A touch screen has no
+edges to drag, and the comments beside a doc keep the width of its margin.
+
+A new comment's **Send to** box starts the way you last left it (in Sheets, the way you last left it in that spreadsheet).
+Taking the agent out of one comment with Backspace, or picking a session from the menu below, changes that comment only.
 
 ### Choosing who gets a comment
 

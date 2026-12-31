@@ -70,6 +70,7 @@ function add(totals: SampleUsageTotals, record: SampleUsageRecord): void {
   totals.calls += n;
   totals.input += record.input ?? 0;
   totals.output += record.output ?? 0;
+  if (record.searches) totals.searches = (totals.searches ?? 0) + record.searches;
   if (record.tokens === 'estimated') totals.estimated += n;
   // A replayed answer spent nothing: there was nothing to report.
   else if (record.tokens === 'unreported' && !record.cached) {
@@ -113,6 +114,7 @@ export function compactUsage(records: SampleUsageRecord[], now: number, options:
       if (sent) had.sentCount = (had.sentCount ?? 0) + sent;
       if (record.input !== undefined) had.input = (had.input ?? 0) + record.input;
       if (record.output !== undefined) had.output = (had.output ?? 0) + record.output;
+      if (record.searches) had.searches = (had.searches ?? 0) + record.searches;
       if (record.units) had.units = sumUnits(had.units, record.units);
       had.ms += record.ms;
       if (Date.parse(record.at) > Date.parse(had.at)) had.at = record.at;
@@ -131,6 +133,7 @@ export function compactUsage(records: SampleUsageRecord[], now: number, options:
       ...(sent ? { sentCount: sent } : {}),
       ...(record.input !== undefined ? { input: record.input } : {}),
       ...(record.output !== undefined ? { output: record.output } : {}),
+      ...(record.searches ? { searches: record.searches } : {}),
       ...(record.cached ? { cached: true } : {}),
       ...(record.kind ? { kind: record.kind } : {}),
       ...(record.units ? { units: { ...record.units } } : {}),

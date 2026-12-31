@@ -27,6 +27,7 @@ import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
+  MCP_APP_RESOURCE_MAX_BYTES,
   MCP_CALL_TIMEOUT_MS,
   MCP_CONFIRM_INPUT_MAX_BYTES,
   MCP_HOST_PREFIX,
@@ -53,6 +54,7 @@ import {
   type McpServerGrant,
   type McpStreamEvent,
   type McpUsageCount,
+  type PageMcpAppResource,
   type PageMcpError,
   type PageMcpErrorCode,
   type PageMcpLibraryEvent,
@@ -197,17 +199,22 @@ interface ToolMeta {
   annotations?: PageMcpToolAnnotations;
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
+  /** The page it shows its answers in, and whether that page may not call it. */
+  app?: string;
+  forApps?: boolean;
 }
 
 const metaOf = (tool: ConnectorToolInfo | HarnessMcpListToolsResult['servers'][number]['tools'][number]): ToolMeta => {
   const annotations = annotationsOf((tool as { annotations?: unknown }).annotations);
-  const t = tool as { name: string; description?: unknown; inputSchema?: unknown; outputSchema?: unknown };
+  const t = tool as { name: string; description?: unknown; inputSchema?: unknown; outputSchema?: unknown; app?: unknown; forApps?: unknown };
   return {
     name: t.name,
     ...(typeof t.description === 'string' ? { description: t.description } : {}),
     ...(annotations ? { annotations } : {}),
     ...(t.inputSchema && typeof t.inputSchema === 'object' ? { inputSchema: t.inputSchema as Record<string, unknown> } : {}),
     ...(t.outputSchema && typeof t.outputSchema === 'object' ? { outputSchema: t.outputSchema as Record<string, unknown> } : {}),
+    ...(typeof t.app === 'string' ? { app: t.app } : {}),
+    ...(t.forApps === false ? { forApps: false } : {}),
   };
 };
 
@@ -215,6 +222,8 @@ const metaOf = (tool: ConnectorToolInfo | HarnessMcpListToolsResult['servers'][n
 const TOOLS_TTL_MS = 60_000;
 /** How long an adapter's `mcp.listTools` may take, ms. */
 const HOST_LIST_TIMEOUT_MS = 15_000;
+/** How long a connector may take to give a page of an app, ms. */
+const MCP_APP_READ_TIMEOUT_MS = 30_000;
 const CLOSED_KEPT = 200;
 export const MCP_ASK_PREFIX = 'mcpask_';
 
@@ -456,16 +465,21 @@ export class PageMcpService {
     return { servers };
   }
 
-  /** `mcp.page.describe`: a declared tool's schemas, once the person allowed its connector. */
-  async describe(artifact: McpArtifact, server: string, tool: string): Promise<PageMcpToolDescription> {
+  /** A declared tool, once the person allowed its connector. */
+  async #allowedTool(artifact: McpArtifact, server: string, tool: string): Promise<ToolMeta> {
     if (!mcpToolDeclared(this.#declared(artifact), server, tool)) throw fail('not_in_manifest', `The page does not declare ${tool} of ${server}.`);
     this.#checkServer(server);
     const lentName = hostServerName(server);
     const lender = lentName ? (await this.#hostOf(artifact, lentName).catch((error) => { throw hostFailure(error, server); })).host : null;
     if (!this.#grantNow(artifact.id, server, lender)) throw fail('consent_required', `The person has not allowed this page to use ${server} yet; a callTool asks them.`);
-    const meta = await this.#toolMeta(artifact, server, tool).catch((error) => {
-      throw hostServerName(server) ? hostFailure(error, server) : connectorFailure(error, server);
+    return this.#toolMeta(artifact, server, tool).catch((error) => {
+      throw lentName ? hostFailure(error, server) : connectorFailure(error, server);
     });
+  }
+
+  /** `mcp.page.describe`: a declared tool's schemas, once the person allowed its connector. */
+  async describe(artifact: McpArtifact, server: string, tool: string): Promise<PageMcpToolDescription> {
+    const meta = await this.#allowedTool(artifact, server, tool);
     return {
       name: meta.name,
       ...(meta.description ? { description: meta.description } : {}),
@@ -473,6 +487,29 @@ export class PageMcpService {
       inputSchema: meta.inputSchema ?? { type: 'object' },
       ...(meta.outputSchema ? { outputSchema: meta.outputSchema } : {}),
     };
+  }
+
+  /**
+   * `mcp.page.app`: the page a declared tool shows its answers in, or another resource (`uri`) that page asks for,
+   * once the person allowed the connector. Only what a connector offers as an app's (`ui://`): its other resources are
+   * nothing the page declared. An agent app lends its tools without their apps.
+   */
+  async app(artifact: McpArtifact, server: string, tool: string, uri?: string): Promise<PageMcpAppResource> {
+    if (hostServerName(server)) throw fail('bad_request', `${server} is lent by an agent app, which lends its tools without their apps.`);
+    const { app } = await this.#allowedTool(artifact, server, tool);
+    if (!app) throw fail('bad_request', `${tool} of ${server} has no app.`);
+    const address = uri ?? app;
+    if (!address.startsWith('ui://')) throw fail('bad_request', `${address.slice(0, 200)} is not a resource of an app (ui://).`);
+    this.#perHour(artifact.id, server);
+    try {
+      const contents = await this.connectors.readResource(server, address, { timeoutMs: MCP_APP_READ_TIMEOUT_MS });
+      if (Buffer.byteLength(JSON.stringify(contents)) > MCP_APP_RESOURCE_MAX_BYTES) throw fail('upstream_error', `${address} of ${server} is larger than ${MCP_APP_RESOURCE_MAX_BYTES} bytes.`);
+      const { tools } = await this.#connectorTools(server);
+      const declared = this.#declared(artifact).find((s) => s.server === server)?.tools ?? [];
+      return { contents, notForApps: declared.filter((name) => tools.get(name)?.forApps === false) };
+    } catch (error) {
+      throw connectorFailure(error, server);
+    }
   }
 
   /**
@@ -1152,6 +1189,9 @@ export async function routePageMcp(service: PageMcpService, name: string, ctx: P
       case 'mcp.page.describe':
         method('POST');
         return ctx.send(200, await service.describe(ctx.artifact(body.id), String(body.server ?? ''), String(body.tool ?? '')));
+      case 'mcp.page.app':
+        method('POST');
+        return ctx.send(200, await service.app(ctx.artifact(body.id), String(body.server ?? ''), String(body.tool ?? ''), typeof body.uri === 'string' ? body.uri : undefined));
       case 'mcp.page.state':
         method('GET');
         return ctx.send(200, service.state(ctx.artifact(query.get('id')), query.get('view') ?? ''));

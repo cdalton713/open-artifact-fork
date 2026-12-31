@@ -22,6 +22,8 @@
   #out { display: block; min-height: 48px; white-space: pre-wrap; overflow-wrap: anywhere; }
   #tools { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
   #tools:empty { display: none; }
+  #sources { margin: 10px 0 0; padding-left: 18px; font-size: 13px; }
+  #sources:empty { display: none; }
 </style>
 </head>
 <body>
@@ -34,11 +36,13 @@
     <button id="cancel" disabled>Cancel</button>
     <button id="json">JSON</button>
     <button id="tool">With tool</button>
+    <button id="search">Search</button>
   </div>
   <div class="card">
     <p id="status">Ready</p>
     <output id="out" aria-live="polite"></output>
     <p id="tools"></p>
+    <ul id="sources"></ul>
   </div>
 </main>
 <script>
@@ -59,6 +63,7 @@
       $('status').textContent = 'Working…';
       $('out').textContent = '';
       $('tools').textContent = '';
+      $('sources').replaceChildren();
       const onText = ({ text, delta }) => {
         if (run.ended) run.late++;
         run.updates.push({ text, delta });
@@ -112,6 +117,19 @@
         },
       }];
       finish(run, s(`How many words are in this text? Use the tool.\n\n${$('text').value}`, { ...options, tools }), (r) => ($('out').textContent = r.text));
+    });
+    $('search').addEventListener('click', async () => {
+      const { run, options } = start('search');
+      const s = await sample;
+      run.limits = await s.limits();
+      finish(run, s(`What is known about this? Name your sources.\n\n${$('text').value}`, { ...options, webSearch: true }), (r) => {
+        $('out').textContent = r.text;
+        for (const { url, title } of r.sources ?? []) {
+          const item = document.createElement('li');
+          item.append(Object.assign(document.createElement('a'), { href: url, textContent: title, target: '_blank', rel: 'noopener' }));
+          $('sources').append(item);
+        }
+      });
     });
     $('cancel').addEventListener('click', () => controller && controller.abort());
     $('status').dataset.ready = '1';

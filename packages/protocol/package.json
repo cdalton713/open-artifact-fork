@@ -19,7 +19,8 @@
     "./media-kinds": "./src/media-kinds.ts",
     "./network": "./src/network.ts",
     "./language": "./src/language.ts",
-    "./send": "./src/send.ts"
+    "./send": "./src/send.ts",
+    "./card-input": "./src/card-input.ts"
   },
   "license": "Apache-2.0"
 }

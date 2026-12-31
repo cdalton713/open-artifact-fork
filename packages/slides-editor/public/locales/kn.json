@@ -2165,5 +2165,9 @@
   "Move to a new section": "ಹೊಸ ವಿಭಾಗಕ್ಕೆ ಸರಿಸಿ",
   "Move {1} slides to a new section": "{1} ಸ್ಲೈಡ್‌ಗಳನ್ನು ಹೊಸ ವಿಭಾಗಕ್ಕೆ ಸರಿಸಿ",
   "Row deleted": "ಸಾಲು ಅಳಿಸಲಾಗಿದೆ",
-  "Column deleted": "ಕಾಲಮ್ ಅಳಿಸಲಾಗಿದೆ"
+  "Column deleted": "ಕಾಲಮ್ ಅಳಿಸಲಾಗಿದೆ",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "ಇಡೀ ಕೃತಿಗೆ ಕಾಮೆಂಟ್ ಸೇರಿಸಿ ಅಥವಾ ನೀವು ಕಾಮೆಂಟ್ ಮಾಡಲು ಬಯಸುವ ಸ್ಥಳದ ಮೇಲೆ ಕ್ಲಿಕ್ ಮಾಡಿ.",
+  "Resize comment box": "ಕಾಮೆಂಟ್ ಬಾಕ್ಸ್‌ನ ಗಾತ್ರ ಬದಲಿಸಿ",
+  "Drag to resize": "ಗಾತ್ರ ಬದಲಿಸಲು ಎಳೆಯಿರಿ",
+  "Left and Right arrows resize this box": "ಎಡ ಮತ್ತು ಬಲ ಬಾಣದ ಕೀಲಿಗಳು ಈ ಬಾಕ್ಸ್‌ನ ಗಾತ್ರ ಬದಲಿಸುತ್ತವೆ"
 }

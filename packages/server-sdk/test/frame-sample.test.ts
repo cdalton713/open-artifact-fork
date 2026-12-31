@@ -10,16 +10,14 @@
  * call ends early (its signal, a rewire, the page closing, a silent shell).
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { stripTypeScriptTypes } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, afterEach, before, describe, it, mock } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { sampleScriptFromSource } from '../src/frame/local.ts';
+import { clientScriptFromSource } from '../src/frame/local.ts';
 import { FrameCore, mountFrameCore, replyBytes } from '../src/frame/core.ts';
 import type { FrameEnv, FrameReply, FrameRequest, FrameSampleService, FrameSampleStream, FrameViewer } from '../src/frame/env.ts';
 import { PLAIN_GUARD } from '../src/frame/files.ts';
@@ -32,7 +30,7 @@ type Any = any;
 
 const SECRET = 'test-secret-0123456789';
 const CLIENT = 'testclient01';
-const ARTS = { plain: 'art_sampleplain1', images: 'art_sampleimgs01', none: 'art_samplenone01' } as const;
+const ARTS = { plain: 'art_sampleplain1', images: 'art_sampleimgs01', search: 'art_samplesrch01', none: 'art_samplenone01' } as const;
 
 interface Streamed {
   status: number;
@@ -165,6 +163,7 @@ describe('frame-host sample routes, in front of the daemon', () => {
     for (const [name, capabilities] of [
       ['plain', { sample: true }],
       ['images', { sample: { images: true } }],
+      ['search', { sample: { webSearch: true } }],
       ['none', { db: true }],
     ] as const) {
       const root = join(tmp, name);
@@ -191,7 +190,7 @@ describe('frame-host sample routes, in front of the daemon', () => {
         }
         if (url.pathname === '/api/open-artifacts.type.sample.limits') {
           limits.push(Object.fromEntries(url.searchParams));
-          return res.end(JSON.stringify({ maxPromptBytes: 262144, images: { maxCount: 4, maxInputBytes: 20971520, mediaTypes: ['image/png'] }, modelTiers: ['default', 'quick'] }));
+          return res.end(JSON.stringify({ maxPromptBytes: 262144, images: { maxCount: 4, maxInputBytes: 20971520, mediaTypes: ['image/png'] }, webSearch: { maxSearches: 5 }, modelTiers: ['default', 'quick'] }));
         }
         if (url.pathname === '/api/open-artifacts.type.artifact') return res.end(JSON.stringify({ id: url.searchParams.get('id') }));
         if (url.pathname === '/api/open-artifacts.type.presence') return res.end(JSON.stringify({ presence: 'online', canSend: true, canSendSession: true, busy: false }));
@@ -244,6 +243,7 @@ describe('frame-host sample routes, in front of the daemon', () => {
     assert.equal(Object.hasOwn(session.stubs, 'sample'), false);
     assert.deepEqual(session.configs.sample, { images: true });
     assert.deepEqual((await http(port, { path: `${pages.get(ARTS.plain)}api/frame/session` })).json.configs.sample, { images: false });
+    assert.deepEqual((await http(port, { path: `${pages.get(ARTS.search)}api/frame/session` })).json.configs.sample, { images: false, webSearch: true });
     const script = await http(port, { path: '/_runtime/open-artifacts-sample.js', host: `${ARTS.plain}.frame.localhost:${port}` });
     assert.equal(script.status, 200);
     assert.match(script.type, /javascript/);
@@ -322,6 +322,23 @@ describe('frame-host sample routes, in front of the daemon', () => {
     assert.equal(ok.events.at(-1).t, 'done');
     assert.equal(calls.at(-1).images, true);
     assert.deepEqual(calls.at(-1).options.images, [image]);
+  });
+
+  it('web search: only for a page that declares it, never with tools, and only `true` travels', async () => {
+    const before = calls.length;
+    const undeclared = onlyError(await call(ARTS.plain, { input: 'text', options: { webSearch: true } }));
+    assert.deepEqual([undeclared.code, undeclared.message], ['web_search_unavailable', "web search isn't available in this view"]);
+    const both = onlyError(await call(ARTS.search, { input: 'text', options: { webSearch: true, tools: [{ name: 'look', description: 'd' }] } }));
+    assert.deepEqual([both.code, both.message], ['invalid_request', "a call can't have both tools and webSearch, so search in a separate call"]);
+    assert.equal(calls.length, before, 'the daemon was asked nothing');
+    await call(ARTS.search, { input: 'text', options: { webSearch: true } });
+    assert.equal(calls.at(-1).webSearch, true);
+    assert.deepEqual(calls.at(-1).options, { webSearch: true });
+    await call(ARTS.search, { input: 'text', options: { webSearch: 'yes' } });
+    assert.deepEqual(calls.at(-1).options, {});
+    const allowed = await http(port, { path: `${pages.get(ARTS.search)}api/frame/sample/limits?client=${CLIENT}` });
+    assert.deepEqual(allowed.json.webSearch, { maxSearches: 5 });
+    assert.deepEqual(limits.at(-1), { id: ARTS.search, view: CLIENT, webSearch: '1' });
   });
 
   it('a snapshot visit may read the limits but not call', async () => {
@@ -506,8 +523,8 @@ describe('frame core: sample without and with a service', () => {
 // ---- the page side, in a vm ----------------------------------------------------------------------------------------
 
 const CLIENT_DIR = join(import.meta.dirname, '..', 'src', 'frame', 'client');
-const RUNTIME_SRC = stripTypeScriptTypes(readFileSync(join(CLIENT_DIR, 'runtime.ts'), 'utf8'));
-const SAMPLE_SCRIPT = sampleScriptFromSource(join(CLIENT_DIR, 'sample.ts'), fileURLToPath(import.meta.resolve('@openartifactsai/protocol/sample')));
+const RUNTIME_SRC = clientScriptFromSource(join(CLIENT_DIR, 'runtime.ts'));
+const SAMPLE_SCRIPT = clientScriptFromSource(join(CLIENT_DIR, 'sample.ts'));
 const PAGE_SHELL = 'http://127.0.0.1:1';
 
 interface Page {
@@ -530,7 +547,7 @@ interface Page {
 const openPages: Page[] = [];
 
 /** The frame runtime in a vm with `sample` granted; its sample script runs when the runtime adds its tag. */
-function page(opts: { images?: boolean; framed?: boolean; broken?: () => boolean; gate?: Promise<void>; grants?: string[] } = {}): Page {
+function page(opts: { images?: boolean; webSearch?: boolean; framed?: boolean; broken?: () => boolean; gate?: Promise<void>; grants?: string[] } = {}): Page {
   const sent: Any[] = [];
   const warns: string[] = [];
   const errors: string[] = [];
@@ -601,7 +618,7 @@ function page(opts: { images?: boolean; framed?: boolean; broken?: () => boolean
     pagehide: () => listeners.get('pagehide')?.forEach((fn) => fn({ persisted: false })),
   };
   openPages.push(p);
-  p.shell({ __frame_init: { capabilities: { sample: { config: { images: opts.images === true } } }, brokerGen: 1, client: 'c1', capBudgets: { sample: { sample: 330_000 } } } });
+  p.shell({ __frame_init: { capabilities: { sample: { config: { images: opts.images === true, ...(opts.webSearch ? { webSearch: true } : {}) } } }, brokerGen: 1, client: 'c1', capBudgets: { sample: { sample: 330_000 } } } });
   return p;
 }
 
@@ -790,6 +807,64 @@ describe('the page side of sample', () => {
     assert.deepEqual(await c.result, { ok: false, error: { code: 'upstream_error', message: 'The answer does not continue what had streamed.', text: 'Hello' } });
   });
 
+  it('webSearch: sent as true where the page may search, else noted once and left out', async () => {
+    const may = page({ webSearch: true });
+    await may.run('openArtifacts.use("sample")');
+    assert.equal((await started(may, 'openArtifacts.sample("a", {webSearch: true})')).args[2].webSearch, true);
+    for (const value of ['false', 'undefined', 'null', '0']) {
+      assert.equal('webSearch' in (await started(may, `openArtifacts.sample("b", {webSearch: ${value}})`)).args[2], false, value);
+    }
+    assert.deepEqual(may.warns, []);
+    for (let i = 0; i < 2; i++) assert.equal('webSearch' in (await started(may, 'openArtifacts.sample("c", {webSearch: "yes"})')).args[2], false);
+    assert.equal(may.warns.length, 1);
+    assert.match(may.warns[0]!, /option "webSearch" ignored: use true or false$/);
+    const sent = may.posted('sample').length;
+    const both = outcome(may.run('openArtifacts.sample("d", {webSearch: true, tools: [{name: "t", description: "d", execute() {}}]})'));
+    await turns();
+    assert.equal(may.posted('sample').length, sent, 'refused in the page');
+    assert.deepEqual(await both, { ok: false, error: { code: 'invalid_request', message: "a call can't have both tools and webSearch, so search in a separate call" } });
+
+    const not = page();
+    await not.run('openArtifacts.use("sample")');
+    for (const value of ['true', '"yes"']) {
+      const c = await started(not, `openArtifacts.sample("e", {webSearch: ${value}})`);
+      assert.equal('webSearch' in c.args[2], false);
+      answer(not, c.id, { text: 'From memory.', truncated: false, modelTierApplied: 'default' });
+      assert.deepEqual(await c.result, { ok: true, value: { text: 'From memory.', truncated: false, modelTierApplied: 'default' } });
+    }
+    assert.equal(not.warns.length, 1);
+    assert.match(not.warns[0]!, /option "webSearch" ignored: not available in this view$/);
+  });
+
+  it('webSearch: sources a page may link; none from a source that cannot search, with the note', async () => {
+    const p = page({ webSearch: true });
+    await p.run('openArtifacts.use("sample")');
+    let c = await started(p, 'openArtifacts.sample("a", {webSearch: true})');
+    const good = { url: 'https://a.example/', title: 'A' };
+    answer(p, c.id, { text: 'Yes.', truncated: false, modelTierApplied: 'default', sources: [{ ...good, extra: 1 }, { url: 'javascript:alert(1)', title: 'B' }, { url: 'https://b.example/' }, null, 'x'] });
+    assert.deepEqual(((await c.result) as Any).value.sources, [good]);
+    c = await started(p, 'openArtifacts.sample("b", {webSearch: true})');
+    answer(p, c.id, { text: 'Yes.', truncated: false, sources: [] });
+    assert.deepEqual(((await c.result) as Any).value.sources, []);
+    assert.deepEqual(p.warns, []);
+    c = await started(p, 'openArtifacts.sample("c", {webSearch: true})');
+    answer(p, c.id, { text: 'From memory.', truncated: false });
+    assert.equal('sources' in ((await c.result) as Any).value, false);
+    assert.match(p.warns[0]!, /option "webSearch" ignored: not available in this view$/);
+    c = await started(p, 'openArtifacts.sample("d")');
+    answer(p, c.id, { text: 'Plain.', truncated: false, sources: [good] });
+    assert.equal('sources' in ((await c.result) as Any).value, false, 'only a call that searches has sources');
+  });
+
+  it('webSearch: json is the value alone, read after the last search', async () => {
+    const p = page({ webSearch: true });
+    await p.run('openArtifacts.use("sample")');
+    const c = await started(p, 'openArtifacts.sample.json("a", {webSearch: true})');
+    const text = 'Looking for {"draft": true}\n\n{"final": 2}';
+    answer(p, c.id, { text, truncated: false, sources: [], jsonFrom: text.indexOf('{"final') });
+    assert.deepEqual(await c.result, { ok: true, value: { final: 2 } });
+  });
+
   it('json: a fenced value, a cut-short reply, no value, and only the last round after tools', async () => {
     const p = page();
     await p.run('openArtifacts.use("sample")');
@@ -898,15 +973,16 @@ describe('the page side of sample', () => {
 
   it('limits: asked of the shell, images only where declared, an error as its code', async () => {
     for (const images of [false, true]) {
-      const p = page({ images });
+      const p = page({ images, webSearch: images });
       const got = outcome(p.run('openArtifacts.sample.limits()'));
       await turns();
       const [asked] = p.posted('limits');
       assert.deepEqual(JSON.parse(JSON.stringify(asked.args)), []);
-      p.shell({ __frame_cap_r: true, id: asked.id, result: { maxPromptBytes: 262144, images: { maxCount: 4 }, modelTiers: ['default'] } });
+      p.shell({ __frame_cap_r: true, id: asked.id, result: { maxPromptBytes: 262144, images: { maxCount: 4 }, webSearch: { maxSearches: 5 }, modelTiers: ['default'] } });
       const value = ((await got) as Any).value;
       assert.equal(value.maxPromptBytes, 262144);
       assert.equal('images' in value, images);
+      assert.deepEqual(value.webSearch, images ? { maxSearches: 5 } : undefined);
     }
     const p = page();
     const failed = outcome(p.run('openArtifacts.sample.limits()'));

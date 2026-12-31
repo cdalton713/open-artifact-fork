@@ -3,7 +3,7 @@
  * store, so it runs under `node --test`.
  */
 
-import { ASK_ATTACHMENT_MAX, BOARD_PAGE_FRAGMENT, DASHBOARD_PIECES, isDashboardAnchor, DESIGN_PART_FRAGMENT, DESIGN_PLACE_FRAGMENT, DESIGN_PREVIEW_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, PAGE_FRAGMENT, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, VIEW_TICKET_PARAM, adoptLegacyEnvelope, hostToShellOf, type ArtifactRequest, type RequestState, type TypeView } from '@openartifactsai/protocol';
+import { ASK_ATTACHMENT_MAX, BOARD_PAGE_FRAGMENT, DASHBOARD_PIECES, isDashboardAnchor, DESIGN_PART_FRAGMENT, DESIGN_PLACE_FRAGMENT, DESIGN_PREVIEW_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, INLINE_VIEW_FRAGMENT, LEGACY_SHELL_PARAMS, SLIDE_FRAGMENT, TAKE_OVER_OTHER_HOME, VIEW_TICKET_PARAM, adoptLegacyEnvelope, hostToShellOf, isPagePlace, pagePathOf, type ArtifactRequest, type RequestState, type TypeView } from '@openartifactsai/protocol';
 import {
   CHROME_PEER_KEY,
   FRAME_DENIED_REASONS,
@@ -101,6 +101,8 @@ export interface HostInfo {
   destinations: HostDestination[];
   /** The host's sidebar beside the artifact: shown or hidden; `null` when it has none or did not say. */
   sidebar: boolean | null;
+  /** The host shows the artifact, or has put it away and keeps it loaded (`false`). One that does not say shows it. */
+  shown: boolean;
   /** The language the host speaks, which the pages follow; `null` when it did not say. */
   language: string | null;
 }
@@ -132,6 +134,7 @@ export function hostOf(message: unknown, origin: string, declared: boolean, via:
     theme: hello.theme ?? null,
     destinations: declared ? (hello.destinations ?? []) : [],
     sidebar: hello.sidebar ?? null,
+    shown: hello.shown ?? true,
     language: hello.language ?? null,
   };
 }
@@ -468,9 +471,15 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
     }
     if (embedded && shell.searchParams.get('open_artifacts_card') === 'read') at.searchParams.set('open_artifacts_card', 'read');
     // A page artifact shows this Shell inside one of its elements: the page in the frame is the embedded one.
-    if (embedded && shell.searchParams.get(SHELL_PARAMS.embed) === '1') at.searchParams.set(SHELL_PARAMS.embed, '1');
+    if (embedded && shell.searchParams.get(SHELL_PARAMS.embed) === '1') {
+      at.searchParams.set(SHELL_PARAMS.embed, '1');
+      const embedder = shell.searchParams.get(SHELL_PARAMS.embedder);
+      if (embedder) at.searchParams.set(SHELL_PARAMS.embedder, embedder);
+    }
     if (boot.type === 'page') {
-      if (PAGE_FRAGMENT.test(shell.hash)) at.hash = shell.hash;
+      if (isPagePlace(shell.hash)) at.hash = shell.hash;
+      const path = pagePathOf(shell.searchParams.get(SHELL_PARAMS.path));
+      if (path !== null) at.searchParams.set(SHELL_PARAMS.path, path);
       // An editable board card may measure this page without entering the embedded page mode.
       const query = shell.searchParams;
       const local = !boot.cloud && !boot.snapshot && (!boot.typeServer || ['owner', 'editor'].includes(boot.typeServer.role));
@@ -625,6 +634,11 @@ export function deliveryOfState(state: RequestState): Delivery {
 function imagesOf(value: unknown): string[] | undefined {
   const names = Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string' && name !== '').slice(0, ASK_ATTACHMENT_MAX) : [];
   return names.length ? names : undefined;
+}
+
+/** The newest message the agent has not answered yet, by its request's id: what the person waits for beside the page. */
+export function askedNow(list: readonly SentMessage[]): string | null {
+  return list.findLast((m) => m.id !== undefined && !m.settled && m.delivery !== 'failed')?.id ?? null;
 }
 
 const settledOfState = (state: RequestState): SentMessage['settled'] =>
@@ -836,7 +850,7 @@ export function normalizeReport(raw: unknown): ChromeReport {
   const out: ChromeReport = {};
   if (typeof raw.title === 'string') out.title = raw.title.trim().slice(0, 256);
   for (const key of ['comments', 'agent'] as const) if (isRecord(raw[key])) (out as Record<string, unknown>)[key] = raw[key];
-  for (const key of ['ready', 'history', 'share', 'shareOn', 'exports', 'leaveLosesWork', 'hasContent'] as const) {
+  for (const key of ['ready', 'history', 'share', 'shareOn', 'exports', 'prints', 'leaveLosesWork', 'hasContent'] as const) {
     if (typeof raw[key] === 'boolean') out[key] = raw[key];
   }
   if (SAVED.includes(raw.saved as ChromeSaved)) out.saved = raw.saved as ChromeSaved;

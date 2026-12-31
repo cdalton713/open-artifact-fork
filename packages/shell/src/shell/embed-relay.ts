@@ -9,7 +9,7 @@
  * Pure (the windows are `send`).
  */
 
-import { SHELL_PARAMS, hostToShellOf, pageEmbedOf, type ShellToHost, type ShellToPage } from '@openartifactsai/protocol';
+import { SHELL_PARAMS, hostToShellOf, pageEmbedOf, type EmbedSize, type ShellToHost, type ShellToPage } from '@openartifactsai/protocol';
 
 /** Most `embed_emit` messages kept while no `embed_input` has named the page that embeds the Shell. */
 export const MAX_HELD_EMITS = 32;
@@ -83,8 +83,8 @@ export function createEmbedRelay(send: EmbedSend): EmbedRelay {
   let origin: string | null = null;
   /** The last input, once one came. */
   let input: { value: unknown } | null = null;
-  /** The last height while no origin is known (`undefined`: none came). */
-  let heldSize: number | null | undefined;
+  /** The last size while no origin is known (`undefined`: none came). */
+  let heldSize: EmbedSize | undefined;
   const heldEmits: unknown[] = [];
   /** Whether the part is there, while no origin is known (`undefined`: the page said nothing). */
   let heldPart: boolean | undefined;
@@ -101,7 +101,7 @@ export function createEmbedRelay(send: EmbedSend): EmbedRelay {
       origin = from;
       input = { value: parsed.input };
       passInput();
-      if (heldSize !== undefined) send.toParent({ openArtifacts: 'embed_size', height: heldSize }, origin);
+      if (heldSize !== undefined) send.toParent(heldSize, origin);
       heldSize = undefined;
       for (const data of heldEmits.splice(0)) send.toParent({ openArtifacts: 'embed_emit', data }, origin);
       if (heldPart !== undefined) send.toParent({ openArtifacts: 'embed_part', found: heldPart }, origin);
@@ -113,7 +113,7 @@ export function createEmbedRelay(send: EmbedSend): EmbedRelay {
       const parsed = pageEmbedOf(message);
       if (!parsed) return false;
       if (origin) send.toParent(parsed, origin);
-      else if (parsed.openArtifacts === 'embed_size') heldSize = parsed.height;
+      else if (parsed.openArtifacts === 'embed_size') heldSize = parsed;
       else if (parsed.openArtifacts === 'embed_part') heldPart = parsed.found;
       else if (heldEmits.length < MAX_HELD_EMITS) heldEmits.push(parsed.data);
       return true;

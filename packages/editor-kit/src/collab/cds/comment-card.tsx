@@ -54,6 +54,8 @@ export interface SendBoxSpec {
   label: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  /** Also told when the person ticks or clears the box itself, rather than by Backspace or by choosing who gets it. */
+  onTick?: (checked: boolean) => void;
   /** Which draft it is, where the person can choose who gets it (`agent-target.ts`); without it there is no choice. */
   draft?: string;
 }
@@ -69,9 +71,13 @@ export function SendBox({ box, disabled = false, lockedBy, target }: { box: Send
   const around = choice && aroundName(name => uiFormat`Send to ${name}`);
   const label = choice ? { label: around!.before, name: uiFormat`Send to ${choice.name}` } : { label: box.label };
   const reason = lockedBy === undefined ? undefined : uiFormat`Your comment mentions @${lockedBy}. Remove the mention to uncheck.`;
+  const tick = (checked: boolean): void => {
+    box.onCheckedChange(checked);
+    box.onTick?.(checked);
+  };
   const checkbox =
     reason === undefined ? (
-      <Checkbox {...label} checked={box.checked} disabled={disabled} onCheckedChange={box.onCheckedChange} />
+      <Checkbox {...label} checked={box.checked} disabled={disabled} onCheckedChange={tick} />
     ) : (
       <Tooltip content={reason}>
         <span data-send-locked="" className="inline-flex min-w-0 shrink-0">

@@ -69,6 +69,8 @@ export interface FramePerson {
   avatarUrl: string | null;
   color?: string;
   level: FrameLevel;
+  /** May comment, where the level alone does not say so (a commenter's is `view`). */
+  canComment?: boolean;
   /** A guest of the local network ({@link FrameViewer.network}). */
   guest?: boolean;
 }

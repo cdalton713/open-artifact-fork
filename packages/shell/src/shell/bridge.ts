@@ -23,7 +23,8 @@
  *   `saved_file`, `saved` (the page's save state, after `shell_ready` and
  *   on each change) and `sidebar` (the page's `host_sidebar`, for a host that
  *   told its sidebar) to the host's origin; the host may send `goto` with a
- *   place, and `host_hello` again when its theme or sidebar changes. `host_hello` is
+ *   place, and `host_hello` again when its theme or sidebar changes, or when it
+ *   puts the artifact away or shows it again. `host_hello` is
  *   taken only from an origin a connected adapter declared
  *   (`caps.open.origins`, read from `/api/open-artifacts.embed` each time; a
  *   failed read keeps the last list read, and only the last hello counts);
@@ -83,23 +84,26 @@ import { appLanguage, viewerLanguage } from '../lib/language.ts';
 import { portalTargets } from '../lib/portal.ts';
 import { call as brokerCall, setPageEndedListener, setPageNotOpenListener, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
+import { createCardInput } from './card-input.ts';
 import { createEarlyGoto } from './early-goto.ts';
 import { createEmbedOverlays } from './embed-overlay.ts';
 import { createOverlayView } from './embed-overlay-view.ts';
 import { createEmbedRelay, embedChannelOpen, isBoardCard, parentOnOwnOrigin, type EmbedRelay } from './embed-relay.ts';
 import {
-  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, browserAddress, designShownFragment, exportRequestId, frameDeniedReason,
+  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, askedNow, browserAddress, designShownFragment, exportEntries, exportRequestId, frameDeniedReason,
   hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
   savedMessage, shownTitle, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
 import { pageBehindDialog } from './page-inert.ts';
+import { watchPrintKey } from './print-key.ts';
 import { acceptsAnchor, gotoCommand, placeOf } from './place.ts';
+import { setPrintedHeight } from './printed-height.ts';
 import { onDevices } from './device-shell.ts';
 import { onSamplePermission } from './sample-permission.ts';
 import { nothingUnsaved } from './saved.ts';
 import { onSampleCall } from './site-sample.ts';
 import { onMediaCall } from './site-media.ts';
-import { useShell } from './store.ts';
+import { exportAllowed, useShell } from './store.ts';
 import { onTranslateStatus, onTranslateText, resetTranslation, startProbing } from './translate.ts';
 import { holdsView, startViewChannel, viewSend } from './view-channel.ts';
 
@@ -129,8 +133,8 @@ let leaving = false;
 /** Export requests waiting for `chrome_exports`, by id. */
 const exportsWaiting = new Map<string, (items: ChromeExportItem[]) => void>();
 let exportSeq = 0;
-/** `export_format` requests in flight, by request id: what the toast names, and whether it prints. */
-const formatsWaiting = new Map<string, { label: string; prints: boolean }>();
+/** `export_format` requests in flight, by request id: what the toast names, whether it prints, and the toast that says so. */
+const formatsWaiting = new Map<string, { label: string; prints: boolean; preparing?: string }>();
 /** `rename` requests waiting for `chrome_rename`, by request id. */
 const renamesWaiting = new Map<string, (state: ChromeRenameState) => void>();
 /** The declared-host list for each `host_hello`, in order (`lib/host-origins.ts`). */
@@ -156,6 +160,13 @@ export const embedded = window.parent !== window;
 let viaView = false;
 /** The embed channel, while it is open (`embed-relay.ts`). */
 let embedRelay: EmbedRelay | null = null;
+/** What the board that shows this Shell as a live card takes of its page's unused input. */
+const cardInput = createCardInput({
+  toBoard: (message) => {
+    if (onBoardCard()) window.parent.postMessage(message, '*');
+  },
+  toPage: (message) => toPage(message),
+});
 /** The page last said the part it was opened at is not there. */
 let partMissing = false;
 /**
@@ -266,6 +277,7 @@ export function frameLoaded(): void {
   sendChromeHello();
   // An embedded artifact's new document gets the input the embedding page gave.
   embedRelay?.pageLoaded();
+  cardInput.pageLoaded();
   // A new document says nothing about a place that is there, so whoever was told it was missing hears it is back.
   if (partMissing) passPart({ openArtifacts: 'embed_part', found: true });
   if (hasReport) return;
@@ -283,25 +295,29 @@ function sendChromeHello(): void {
   const host = useShell.getState().host;
   const theme = host?.theme ?? embedTheme;
   const sidebar = host?.sidebar ?? null;
-  const { agentTarget, agentWaiting } = agentWords();
+  const { agentTarget, agentWaiting, asked } = agentWords();
   toPage({
     openArtifacts: 'chrome_hello',
     draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign),
     ...(clipboard ? { clipboard: true } : {}),
     ...(theme ? { theme } : {}),
     ...(sidebar !== null ? { sidebar } : {}),
+    ...(host?.shown === false ? { shown: false } : {}),
     ...(agentTarget ? { agentTarget } : {}),
     ...(agentWaiting ? { agentWaiting } : {}),
+    ...(asked ? { asked } : {}),
   });
 }
 
 /** What the page's buttons say where the person chooses which session gets their comments; not in an embed. */
 const agentTargetOffer = (): AgentTargetOffer | null => (embedRelay || onBoardCard() ? null : targetOffer(useShell.getState()));
 
-/** What `chrome_hello` says of the agent: the choice, or on a site only what comments wait for. */
-function agentWords(): { agentTarget: AgentTargetOffer | null; agentWaiting: AgentWaiting | null } {
+/** What `chrome_hello` says of the agent: the choice, or on a site only what comments wait for; and what it was asked. */
+function agentWords(): { agentTarget: AgentTargetOffer | null; agentWaiting: AgentWaiting | null; asked: string | null } {
   const agentTarget = agentTargetOffer();
-  return { agentTarget, agentWaiting: agentTarget || embedRelay || onBoardCard() ? null : waitingOf(useShell.getState()) };
+  const elsewhere = !!embedRelay || onBoardCard();
+  const state = useShell.getState();
+  return { agentTarget, agentWaiting: agentTarget || elsewhere ? null : waitingOf(state), asked: elsewhere ? null : askedNow(state.sent) };
 }
 
 /** Sends a chrome message to the page. */
@@ -352,6 +368,20 @@ export function exportFormat(entry: ExportEntry): void {
 }
 
 /**
+ * Prints the page, for the print shortcut pressed in the Shell: the page's own shell sees to it and says itself when it
+ * can not, or it is the print export of an editor that has one. `again`: the key is held, and it is printing already.
+ */
+function printPage(again: boolean): boolean {
+  const state = useShell.getState();
+  if (pageBehindDialog(state)) return false;
+  const { prints } = state.report;
+  const entry = !prints && state.pageReady && exportAllowed(state) ? exportEntries(state.report).find((e) => e.prints && !e.disabled) : undefined;
+  if (prints && !again) command({ cmd: 'print' });
+  else if (entry && !again) exportFormat(entry);
+  return prints === true || entry !== undefined;
+}
+
+/**
  * Renames the artifact through its page (one that keeps its own title) and says whether the page saved the new title.
  * A page that does not answer in time counts as having saved it when the title it reports by then is the new one.
  */
@@ -378,23 +408,30 @@ function renameState(request: unknown, state: unknown): void {
   settle(renameAnswer(state));
 }
 
-const EXPORT_FAILURE: Partial<Record<ChromeExportState, 'exportBusy' | 'exportUnsupported' | 'exportFailed'>> = {
+const EXPORT_FAILURE: Partial<Record<ChromeExportState, 'exportBusy' | 'exportUnsupported' | 'exportFailed' | 'printBlocked'>> = {
   busy: 'exportBusy',
   unsupported: 'exportUnsupported',
   failed: 'exportFailed',
+  blocked: 'printBlocked',
 };
+/** The longest a page takes to lay itself out for paper. */
+const PREPARING_MS = 60_000;
 
 /** `chrome_export`: forgets finished requests and says why one did not run. */
 function exportState(request: unknown, state: unknown, reason: unknown): void {
   if (typeof request !== 'string') return;
   const waiting = formatsWaiting.get(request);
   if (waiting === undefined) return;
-  if (state === 'started') return;
+  if (state === 'started') {
+    if (waiting.prints) waiting.preparing = toast.add({ title: t('printPreparing'), timeout: PREPARING_MS });
+    return;
+  }
   formatsWaiting.delete(request);
+  if (waiting.preparing) toast.close(waiting.preparing);
   const failed = EXPORT_FAILURE[state as ChromeExportState];
   if (!failed) return; // done; declined is the person's own choice
-  // Printing has one way to fail that matters to the person: the page was not ready for paper.
-  const key = waiting.prints && failed !== 'exportBusy' ? 'printNotReady' : failed;
+  // Printing fails in two ways that matter to the person: the page was not ready for paper, or no dialog opened.
+  const key = waiting.prints && failed !== 'exportBusy' && failed !== 'printBlocked' ? 'printNotReady' : failed;
   const detail = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 200) : '';
   toast.add({ title: t(key, { label: waiting.label }), ...(detail ? { description: detail } : {}) });
 }
@@ -490,7 +527,7 @@ function acceptHost(host: HostInfo): void {
   const before = store.host;
   store.setHost(host);
   applyTheme(host);
-  if (host.theme || host.sidebar !== (before?.sidebar ?? null)) sendChromeHello();
+  if (host.theme || host.sidebar !== (before?.sidebar ?? null) || host.shown !== (before?.shown ?? true)) sendChromeHello();
   const boot = store.boot;
   if (!boot) return;
   const ready: ShellToHost = { openArtifacts: 'shell_ready', artifact: boot.url };
@@ -679,6 +716,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
         if (helloOnFirstReport) {
           helloOnFirstReport = false;
           sendChromeHello();
+          cardInput.pageLoaded();
         }
         if (store.boot) places.reported(store.boot.type, message.report.ready !== false);
       }
@@ -711,6 +749,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       // As sample: media is made in this window (the viewer's key, or the site's own source); the inner shell stores it.
       onMediaCall(message, toPage);
       break;
+    case 'page_height':
+      setPrintedHeight(message.height);
+      break;
     case 'embed_size': {
       // An embedded page's height, for the page that embeds it or the canvas or slide that shows it as a live card.
       const said = pageEmbedOf(message);
@@ -727,6 +768,10 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'embed_escape':
       if (onBoardCard()) window.parent.postMessage({ openArtifacts: 'embed_escape' }, '*');
+      break;
+    case 'card_key':
+    case 'card_gesture':
+      cardInput.fromPage(message);
       break;
     case 'embed_frame':
     case 'embed_place':
@@ -824,6 +869,10 @@ function onMessage(event: MessageEvent): void {
     embedRelay?.input(message, event.origin);
     return;
   }
+  if (message.openArtifacts === 'card_takes') {
+    if (onBoardCard()) cardInput.fromBoard(message.takes);
+    return;
+  }
   if (message.openArtifacts === 'goto') {
     const host = useShell.getState().host;
     if (!host || host.via !== 'frame' || event.origin !== host.origin) return;
@@ -858,12 +907,17 @@ function onViewCommand(message: unknown): void {
   if (host) acceptHost(host);
 }
 
+/** The person is pressing something in this window: the focus that comes with it is no host's gift. */
+let pressing = false;
+const notePress = (event: PointerEvent): void => void (pressing = event.type === 'pointerdown');
+const PRESSES = ['pointerdown', 'pointerup', 'pointercancel'] as const;
+
 /**
  * Shown as a live card, this window has nothing of its own to press: the keyboard it is given goes to the page, once the
- * page shows.
+ * page shows. So does the focus a host gives this window as a whole, not one of its controls.
  */
 export function passFocus(): void {
-  if (!onBoardCard()) return;
+  if (!onBoardCard() && (!embedded || pressing)) return;
   // Not while the focus is still on its way here, or the page is marked as having it without getting it.
   setTimeout(() => {
     const { activeElement } = document;
@@ -929,6 +983,8 @@ export function startBridge(): () => void {
   window.addEventListener('message', onMessage);
   window.addEventListener('blur', onBlur);
   window.addEventListener('focus', passFocus);
+  for (const type of PRESSES) window.addEventListener(type, notePress, true);
+  const stopPrintKey = watchPrintKey(printPage);
   window.addEventListener('beforeunload', onBeforeUnload);
   const boot = useShell.getState().boot;
   const hello: ShellToHost | null = boot && !boot.cloud
@@ -953,6 +1009,7 @@ export function startBridge(): () => void {
     const greeting: ShellToHost = { openArtifacts: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title: boot.title, type: boot.type };
     window.parent.postMessage(withLegacyEnvelope(greeting), location.origin);
   }
+  cardInput.ready();
   const stopPortal = tellPortal();
   // Exports the page's server saved: the declared host hears where.
   setSavedFileListener((path) => void toHost({ openArtifacts: 'saved_file', path }));
@@ -978,7 +1035,7 @@ export function startBridge(): () => void {
     sendChromeHello();
   };
   const stopOffer = useShell.subscribe((state, previous) => {
-    if (state.artifact === previous.artifact && state.boot === previous.boot && state.host === previous.host) return;
+    if (state.artifact === previous.artifact && state.boot === previous.boot && state.host === previous.host && state.sent === previous.sent) return;
     tellOffer();
   });
   // Words with a time in them ("Synced … 5 minutes ago") read differently as it passes.
@@ -1002,6 +1059,8 @@ export function startBridge(): () => void {
     window.removeEventListener('message', onMessage);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('focus', passFocus);
+    for (const type of PRESSES) window.removeEventListener(type, notePress, true);
+    stopPrintKey();
     window.removeEventListener('beforeunload', onBeforeUnload);
   };
 }

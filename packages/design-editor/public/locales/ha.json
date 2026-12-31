@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Fitarwa ta gaza — a sake gwadawa",
   "Format": "Tsari",
   "Export PNG": "Fitar da PNG",
-  "Export JPEG": "Fitar da JPEG"
+  "Export JPEG": "Fitar da JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Yi sharhi kan aikin duka ko danna wurin da kake son yin sharhi a kai.",
+  "Resize comment box": "Sauya girman akwatin sharhi",
+  "Drag to resize": "Ja don sauya girma",
+  "Left and Right arrows resize this box": "Kibiyoyin hagu da dama suna sauya girman wannan akwatin"
 }

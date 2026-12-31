@@ -43,18 +43,21 @@ const rect = (x: number, y: number, width: number, height: number): EmbedRect =>
 describe('embed overlay: addresses and words', () => {
   it('builds the framed Shell’s address from checked parts: no bar, no Ask, the embed channel, view-only unless editable', () => {
     assert.equal(
-      embedFrameAddress(APP, B, '#totals', false),
+      embedFrameAddress(APP, B, { part: '#totals' }, false, null),
       `${APP}/a/${B}?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_card=read#totals`,
     );
-    assert.equal(embedFrameAddress(APP, B, '', true), `${APP}/a/${B}?toolbar=0&ask=0&open_artifacts_embed=1`);
+    assert.equal(embedFrameAddress(APP, B, { part: '' }, true, OWN), `${APP}/a/${B}?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_host=${OWN}`);
+    const deep = new URL(embedFrameAddress(APP, B, { part: '#/orders/7', path: 'guide/a b.html?x=1&y=2' }, true, null));
+    assert.deepEqual([deep.searchParams.get('path'), deep.searchParams.has('y'), deep.hash], ['guide/a b.html?x=1&y=2', false, '#/orders/7']);
     // The id is a path segment, whatever it holds; the origin is the Shell's own, never another.
-    assert.equal(new URL(embedFrameAddress(APP, '../x?y#z', '', true)).pathname, '/a/..%2Fx%3Fy%23z');
-    assert.equal(new URL(embedFrameAddress(APP, B, '', true)).origin, APP);
+    assert.equal(new URL(embedFrameAddress(APP, '../x?y#z', { part: '' }, true, null)).pathname, '/a/..%2Fx%3Fy%23z');
+    assert.equal(new URL(embedFrameAddress(APP, B, { part: '' }, true, null)).origin, APP);
   });
 
   it('opens the artifact’s own Shell at the part in a new tab', () => {
-    assert.equal(embedOpenAddress(APP, B, '#slide-3'), `${APP}/a/${B}#slide-3`);
-    assert.equal(embedOpenAddress(APP, B, ''), `${APP}/a/${B}`);
+    assert.equal(embedOpenAddress(APP, B, { part: '#slide-3' }), `${APP}/a/${B}#slide-3`);
+    assert.equal(embedOpenAddress(APP, B, { part: '' }), `${APP}/a/${B}`);
+    assert.equal(embedOpenAddress(APP, B, { part: '#setup', path: 'guide.html' }), `${APP}/a/${B}?path=guide.html#setup`);
   });
 
   it('names the kind as the page does on this computer', () => {
@@ -254,7 +257,7 @@ describe('embed overlays', () => {
     assert.equal(draws.length, 0, 'nothing shows: no frame yet');
     overlays.fromPage(placeMessage());
     const drawn = last()!;
-    assert.equal(drawn.src, `${APP}/a/${B}?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_card=read#totals`);
+    assert.equal(drawn.src, `${APP}/a/${B}?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_card=read&open_artifacts_host=${OWN}#totals`);
     assert.equal(drawn.gen, 1);
     assert.deepEqual(drawn.rect, rect(40, 148, 600, 400), 'moved by the page frame’s offset in the layer');
     assert.deepEqual(drawn.clip, rect(40, 148, 600, 400));
@@ -275,7 +278,7 @@ describe('embed overlays', () => {
     const { overlays, last } = setup();
     overlays.fromPage(frameMessage({ editable: true, part: '', title: '' }));
     overlays.fromPage(placeMessage());
-    assert.equal(last()!.src, `${APP}/a/${B}?toolbar=0&ask=0&open_artifacts_embed=1`);
+    assert.equal(last()!.src, `${APP}/a/${B}?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_host=${OWN}`);
     assert.equal(last()!.frameTitle, 'Dashboard', 'no title: the kind');
   });
 
@@ -680,6 +683,43 @@ describe('embed overlay view', () => {
     clip.fire('scroll');
     assert.deepEqual(scrolls.at(-1), [KEY, -(EMBED_SCROLL_RECENTER + 1), 0]);
     assert.equal(clip.scrollLeft, EMBED_SCROLL_MIDDLE, 'gone far: put back at once');
+    view.destroy?.();
+  });
+
+  it('keeps an embed the person used for 5 seconds after it is taken away, unless it keeps the focus', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const { doc, layer, content } = fakeDocument();
+    const focus = doc as { activeElement?: unknown };
+    const view = createOverlayView({ layer: layer as never, contentFrame: () => content as never, onScroll: () => {}, onResize: () => {} });
+    const take = (key: string, blur: () => void): FakeNode => {
+      view.draw(key, drawing());
+      const clip = layer.children.at(-1)!;
+      const frame = clip.findTag('iframe')!;
+      Object.assign(frame, { blur });
+      focus.activeElement = frame;
+      return clip;
+    };
+    const used = take('used-embed', () => assert.fail('it had no focus to give back'));
+    t.mock.timers.tick(250);
+    focus.activeElement = null;
+    view.remove('used-embed');
+    assert.equal(view.frameWindow('used-embed'), null, 'nothing of it is heard');
+    assert.deepEqual([used.dataset.shown, Reflect.get(used, 'inert')], ['false', true]);
+
+    const focused = take('focused-embed', () => (focus.activeElement = null));
+    view.draw('focused-embed', drawing({ gen: 2 }));
+    assert.equal(layer.children.length, 3, 'beside the artifact that takes its place');
+    const stubborn = take('stubborn-one', () => undefined);
+    view.remove('stubborn-one');
+    assert.ok(!layer.children.includes(stubborn));
+
+    t.mock.timers.tick(4_999);
+    assert.ok(layer.children.includes(used) && layer.children.includes(focused));
+    t.mock.timers.tick(1);
+    assert.ok(!layer.children.includes(used) && !layer.children.includes(focused));
+    assert.equal(layer.children.length, 1);
+    view.destroy?.();
+    assert.equal(layer.children.length, 0);
   });
 
   it('measures the page frame again only after a change of size', () => {

@@ -2165,5 +2165,9 @@
   "Move to a new section": "Pindahkan ke bagian baru",
   "Move {1} slides to a new section": "Pindahkan {1} slide ke bagian baru",
   "Row deleted": "Baris dihapus",
-  "Column deleted": "Kolom dihapus"
+  "Column deleted": "Kolom dihapus",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Komentari seluruh artefak atau klik titik yang ingin Anda komentari.",
+  "Resize comment box": "Ubah ukuran kotak komentar",
+  "Drag to resize": "Seret untuk mengubah ukuran",
+  "Left and Right arrows resize this box": "Panah kiri dan kanan mengubah ukuran kotak ini"
 }

@@ -391,6 +391,7 @@ key 是运营者自己的，写在站点的配置里。
 - **`OA_SAMPLE_ENDPOINTS`**：看的人只能用这些 endpoint，用逗号分隔的源（`https://api.openai.com,https://gateway.example.com`）。
   不设就是任意 https endpoint。应用源的 `connect-src` 放行这个列表（或 `https:`）；页面自己的源从不放宽。
 - 站点的服务器从不调用模型：类型在服务端的 `sample` 在站点上会被拒绝。
+- 站点上的页面从不搜索网页，看的人用什么 key 都一样：`sample` 在那里忽略 `webSearch`，`limits()` 里也没有它。
 - 站点不提供连接器：页面的 `use("mcp")` 仍会拿到它的命名空间，但每次调用都以 `server_not_connected` 拒绝。连接器只在
   所有者自己的电脑上。
 

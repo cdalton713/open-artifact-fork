@@ -100,7 +100,7 @@ test('hello: answers the negotiated protocol and the features list; no overlap i
 });
 
 test('features: only implemented features are listed', () => {
-  for (const done of ['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'embed.language']) {
+  for (const done of ['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'embed.language', 'embed.shown']) {
     assert.ok(HARNESS_FEATURES.includes(done as never), `${done} is implemented and listed`);
   }
 });

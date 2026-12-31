@@ -98,6 +98,7 @@ export const PROTOCOL_MAX = 1;
  *   install by itself, and takes `install.requests` and `install.answer`.
  * - `embed.language`: the pages an app shows speak the language it says: `lang` on their address, and `language` in
  *   `host_hello`.
+ * - `embed.shown`: a page an app put away and keeps loaded (`shown: false` in `host_hello`) plays nothing meanwhile.
  */
 export type HarnessFeature =
   | 'hello.profile'
@@ -131,6 +132,7 @@ export type HarnessFeature =
   | 'media.create'
   | 'install.request'
   | 'embed.language'
+  | 'embed.shown'
   | 'view.resume';
 
 /**
@@ -138,7 +140,7 @@ export type HarnessFeature =
  * the kit's fake daemon (`@openartifactsai/harness-kit/testing`) answers the same list. A name goes in when the code
  * that answers it lands, never before, so an adapter can trust every name it reads.
  */
-export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.orca', 'session.start', 'session.models', 'wake.comment.marks', 'wake.request.attachments', 'media.create', 'install.request', 'embed.language', 'view.resume'] as const);
+export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.orca', 'session.start', 'session.models', 'wake.comment.marks', 'wake.request.attachments', 'media.create', 'install.request', 'embed.language', 'embed.shown', 'view.resume'] as const);
 
 /** How a harness shows pages in its own UI: in a frame of its page, or in a top-level view (a webview). */
 export interface AdapterOpenCaps {

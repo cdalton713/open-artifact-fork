@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "アーティファクトのリンクを貼り付け",
   "Search results": "検索結果",
   "No matches. Try a link to the artifact.": "一致するものがありません。アーティファクトのリンクをお試しください。",
-  "1 minute": "1 分"
+  "1 minute": "1 分",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "作品全体にコメントするか、コメントしたい場所をクリックします。",
+  "Resize comment box": "コメントボックスのサイズを変更",
+  "Drag to resize": "ドラッグしてサイズを変更",
+  "Left and Right arrows resize this box": "左右の矢印キーでこのボックスのサイズを変更できます"
 }

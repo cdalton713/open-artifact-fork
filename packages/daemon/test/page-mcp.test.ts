@@ -18,6 +18,8 @@ import { PageMcpService, mcpPublishCheck, type McpArtifact, type McpHostAdapter,
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SERVER = resolve(here, '../../../e2e/fixtures/page-mcp/notes-mcp.mjs');
+/** One whose tool shows its answer in an app. */
+const BOARD = resolve(here, '../../../e2e/fixtures/page-embed-keys/board-mcp.mjs');
 const dirs: string[] = [];
 const services: PageMcpService[] = [];
 after(async () => {
@@ -110,6 +112,26 @@ describe('PageMcpService', () => {
     const described = await service.describe(artifact(), 'notes', 'add_note');
     assert.deepEqual(described.inputSchema.required, ['text']);
     assert.equal(service.state(artifact(), 'v1').servers.notes, 'granted');
+  });
+
+  it("a tool's app: its page and what it asks for, once the person allowed the connector", async () => {
+    const { service, call, nextAsk, dir } = setup();
+    writeFileSync(join(dir, 'connectors.json'), JSON.stringify({ mcpServers: { board: { command: process.execPath, args: [BOARD] } } }));
+    const a = artifact({ capabilities: { mcp: { servers: [{ server: 'board', tools: ['show_board', 'count', 'forget'] }, { server: 'host:lent', tools: ['peek'] }] } } });
+    await assert.rejects(service.app(a, 'board', 'show_board'), codeOf('consent_required'));
+    const shown = call('board', 'show_board', {}, {}, undefined, a);
+    service.answer({ ask: (await nextAsk(1)).ask, allow: true });
+    await shown.done;
+
+    const page = await service.app(a, 'board', 'show_board');
+    assert.deepEqual(page.contents.map(({ uri, mimeType }) => [uri, mimeType]), [['ui://board/page', 'text/html;profile=mcp-app']]);
+    assert.deepEqual(page.notForApps, ['forget']);
+    assert.equal((await service.app(a, 'board', 'show_board', 'ui://board/names')).contents[0]!.text, '["Ann"]');
+    // Only what a connector offers as an app's, of a declared tool that has one.
+    await assert.rejects(service.app(a, 'board', 'show_board', 'file:///private'), codeOf('bad_request'));
+    await assert.rejects(service.app(a, 'board', 'count'), codeOf('bad_request'));
+    await assert.rejects(service.app(a, 'board', 'other'), codeOf('not_in_manifest'));
+    await assert.rejects(service.app(a, 'host:lent', 'peek'), codeOf('bad_request'));
   });
 
   it('a write is confirmed with its arguments; once asks again, tool and server remember', async () => {

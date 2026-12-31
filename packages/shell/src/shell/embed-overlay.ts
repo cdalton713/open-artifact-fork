@@ -62,21 +62,30 @@ export interface EmbedAt {
 
 // ---- addresses
 
+/** Where in an artifact an embed opens: its page (`path`; absent: the first) and the fragment there (`''`: none). */
+export interface EmbedPlaceIn {
+  part: string;
+  path?: string | undefined;
+}
+
 /**
  * The address of the framed Shell for artifact `id` on `origin`: no bar, no Ask, the embed channel open, view-only
- * unless `editable`, at `part` (`''` or a `#…` fragment). Built here from checked parts only.
+ * unless `editable`, at its place `at`, told which artifact's page shows it (`embedder`). Built here from checked parts
+ * only.
  */
-export function embedFrameAddress(origin: string, id: string, part: string, editable: boolean): string {
-  const url = new URL('/a/' + encodeURIComponent(id), origin);
+export function embedFrameAddress(origin: string, id: string, at: EmbedPlaceIn, editable: boolean, embedder: string | null): string {
+  const url = new URL(embedOpenAddress(origin, id, at));
   url.search = `toolbar=0&ask=0&${SHELL_PARAMS.embed}=1${editable ? '' : '&open_artifacts_card=read'}`;
-  url.hash = part;
+  if (embedder) url.searchParams.set(SHELL_PARAMS.embedder, embedder);
+  if (at.path) url.searchParams.set(SHELL_PARAMS.path, at.path);
   return url.href;
 }
 
-/** The address the footer's Open button opens in a new tab: the artifact's own Shell, at `part`. */
-export function embedOpenAddress(origin: string, id: string, part: string): string {
+/** The address the footer's Open button opens in a new tab: the artifact's own Shell, at the same place. */
+export function embedOpenAddress(origin: string, id: string, at: EmbedPlaceIn): string {
   const url = new URL('/a/' + encodeURIComponent(id), origin);
-  url.hash = part;
+  if (at.path) url.searchParams.set(SHELL_PARAMS.path, at.path);
+  url.hash = at.part;
   return url.href;
 }
 
@@ -345,7 +354,7 @@ export function createEmbedOverlays(env: OverlayEnv): EmbedOverlays {
     if (!e.src) {
       // It loads only once it shows.
       if (!at.clip) return;
-      e.src = embedFrameAddress(env.origin, e.frame.id, e.frame.part, e.frame.editable);
+      e.src = embedFrameAddress(env.origin, e.frame.id, e.frame, e.frame.editable, env.ownId());
       e.gen++;
       e.heard = false;
     }
@@ -363,7 +372,7 @@ export function createEmbedOverlays(env: OverlayEnv): EmbedOverlays {
       frameTitle: e.frame.title || kind,
       kind,
       title: e.frame.title,
-      open: embedOpenAddress(env.origin, e.frame.id, e.frame.part),
+      open: embedOpenAddress(env.origin, e.frame.id, e.frame),
       scheme: e.frame.scheme,
       rect: at.rect,
       clip: at.clip,
@@ -394,7 +403,7 @@ export function createEmbedOverlays(env: OverlayEnv): EmbedOverlays {
     }
     const before = e.frame;
     e.frame = message;
-    if (before.id !== message.id || before.part !== message.part || before.editable !== message.editable) {
+    if (before.id !== message.id || before.part !== message.part || before.path !== message.path || before.editable !== message.editable) {
       // Another artifact, part or right: the frame goes, and another one shows (and settles) anew once any of it shows.
       if (e.src) {
         view?.remove(e.key);
@@ -467,7 +476,7 @@ export function createEmbedOverlays(env: OverlayEnv): EmbedOverlays {
       }
       if (!e.heard) return true;
       const said = pageEmbedOf(value);
-      if (said?.openArtifacts === 'embed_size') tell({ openArtifacts: 'embed_event', key: e.key, event: 'size', height: said.height });
+      if (said?.openArtifacts === 'embed_size') tell({ openArtifacts: 'embed_event', key: e.key, event: 'size', height: said.height, ...(said.fills ? { fills: true } : {}) });
       else if (said?.openArtifacts === 'embed_emit') tell({ openArtifacts: 'embed_event', key: e.key, event: 'emit', data: said.data });
       else if (said?.openArtifacts === 'embed_part') tell({ openArtifacts: 'embed_event', key: e.key, event: 'part', found: said.found });
       return true;

@@ -38,6 +38,9 @@ import { authorColors, pinBadgeColors, pinBadgeText, pinBadgeWidth, pinBox, pinC
 import { AnnotateLayer } from '../annotate/AnnotateLayer.tsx';
 import type { AnnotatePress } from '../annotate/controller.ts';
 import { cardBesideMarks, leastCovering, type CardBands, type CardBox } from './card-place.ts';
+import { CARD_MARGIN, openingWidth, roomBeside, widestCard, type CardEdge, type Span } from './card-width.ts';
+import { useCardEdges, type EdgeHandlers } from './use-card-edges.tsx';
+import { isPhone } from './page-fit.ts';
 import { AnnotationAttachment } from '../annotate/AnnotationPicture.tsx';
 import { MarksCanvas } from '../annotate/MarksCanvas.tsx';
 import { drawMarks } from '../annotate/draw.ts';
@@ -432,7 +435,7 @@ function AreaOutline({ area, start }: { area: Box; start: Point }): ReactNode {
 /* -------------------------------------------------------------------------- */
 
 
-const EDGE = 8;
+const EDGE = CARD_MARGIN;
 /** A thread's card and the composer: 330px wide, 6px from the pin. */
 const CARD_WIDTH = 330;
 const CARD_GAP = 6;
@@ -458,15 +461,25 @@ function cardMaxHeight(pin: PinBox, viewport: Size): number {
   return Math.min(cardCap(viewport.height), Math.max(0, room));
 }
 
+/** A place for a card's top edge. */
+export interface CardCorner extends Point {
+  /** The part of the edge that is at `x`, however wide the card is (default its left end). */
+  align?: 'left' | 'center' | 'right';
+  /** A card taller than the room under `y` slides up to show whole; without it, it is cut to that room and scrolls. */
+  slides?: boolean;
+}
+
 export interface CommentPopoverProps {
   /** Beside this pin… */
   pin?: PinBox;
-  /** …or with its top-left corner here (a page that marks its threads itself). */
-  corner?: Point;
+  /** …or here (a page that marks its threads itself). */
+  corner?: CardCorner;
   /** The surface it is kept inside (px, from the layer's top-left corner). */
   viewport: Size;
-  /** Its width (px; default 330). */
+  /** Its width (px; default 330) until the person resizes the cards; it gets no narrower. */
   width?: number;
+  /** Told how tall the card is and how wide it opened, as they change; `null` once it is gone. */
+  onSize?(size: Size | null): void;
   onEscape(): void;
   /** A function gets the height the card may take, and the popover keeps to it. */
   children: ReactNode | ((maxHeight: number) => ReactNode);
@@ -490,7 +503,13 @@ function toolbarBoxes(card: HTMLElement): CardBox[] {
 }
 
 
-export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WIDTH, onEscape, children, marks, bands, avoid: bars }: CommentPopoverProps): ReactNode {
+/** Where a card `width` wide stands from its corner, before it is kept on the surface. */
+function cornerLeft({ x, align }: CardCorner, width: number): number {
+  if (align === 'right') return x - width;
+  return align === 'center' ? x - width / 2 : x;
+}
+
+export function CommentPopover({ pin, corner, viewport, width: own = CARD_WIDTH, onSize, onEscape, children, marks, bands, avoid: bars }: CommentPopoverProps): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -501,20 +520,27 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const width = Math.max(0, Math.min(wanted, viewport.width - 2 * EDGE));
+  const at: CardCorner = corner ?? { x: EDGE, y: EDGE };
+  const byPin = pin !== undefined && corner === undefined;
+  const standsBy: Span = byPin ? { left: pin.left, width: pin.width ?? PIN } : { left: at.x, width: 0 };
+  const edges = useCardEdges(own, standsBy, viewport.width);
+  const room = byPin ? roomBeside(standsBy, CARD_GAP, viewport.width) : at.align === 'right' ? at.x - EDGE : undefined;
+  // Its place is the one for the width it opened with: a card being resized does not move under the pointer.
+  const width = edges.moved?.openedAt ?? openingWidth(own, edges.chosen, viewport.width, room);
+  const onSurface = (x: number, wide: number): number => Math.max(EDGE, Math.min(x, viewport.width - EDGE - wide));
   let left: number;
   let top: number;
   let maxHeight: number | undefined;
-  if (corner || !pin) {
-    const at = corner ?? { x: EDGE, y: EDGE };
-    left = Math.max(EDGE, Math.min(at.x, viewport.width - EDGE - width));
+  if (!byPin) {
+    left = onSurface(cornerLeft(at, width), width);
     top = Math.max(EDGE, Math.min(at.y, viewport.height - EDGE - height));
-    if (typeof children === 'function') maxHeight = Math.min(cardCap(viewport.height), Math.max(CARD_MIN_ROOM, viewport.height - EDGE - Math.max(EDGE, at.y)));
+    const highest = at.slides ? EDGE : Math.max(EDGE, at.y);
+    if (typeof children === 'function') maxHeight = Math.min(cardCap(viewport.height), Math.max(CARD_MIN_ROOM, viewport.height - EDGE - highest));
   } else {
     left = pin.left + (pin.width ?? PIN) + CARD_GAP;
     if (left + width > viewport.width - EDGE) {
       const before = pin.left - CARD_GAP - width;
-      left = before >= EDGE ? before : Math.max(EDGE, viewport.width - EDGE - width);
+      left = before >= EDGE ? before : onSurface(left, width);
     }
     top = pin.up ? pin.top + PIN + 2 - height : pin.top - 2;
     top = Math.max(EDGE, Math.min(top, viewport.height - EDGE - height));
@@ -531,29 +557,96 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
       ({ left, top } = beside ?? leastCovering(allowed, card, marks, place));
     }
   }
+  const drawn: Span = { left, width };
+  if (edges.moved) {
+    drawn.width = openingWidth(own, edges.chosen, viewport.width);
+    drawn.left = onSurface(edges.moved.left, drawn.width);
+  }
+  const opened = Math.round(width);
+  const tall = Math.round(height);
+  useEffect(() => {
+    if (tall > 0) onSize?.({ width: opened, height: tall });
+  }, [onSize, opened, tall]);
+  useEffect(() => () => onSize?.(null), [onSize]);
   // Unmeasured, it is see-through rather than hidden: a hidden textarea can't take focus.
   const style: CSSProperties & { '--comment-card-room'?: string } = {
     position: 'absolute',
-    left,
+    ...drawn,
     top,
-    width,
     pointerEvents: 'auto',
     ...(maxHeight === undefined ? {} : { maxHeight, '--comment-card-room': `${maxHeight}px`, display: 'flex', flexDirection: 'column' }),
     ...(height ? {} : { opacity: 0, pointerEvents: 'none' }),
   };
   return (
-    <div
-      ref={ref}
-      style={style}
-      data-comment-card=""
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) return;
-        event.preventDefault();
-        onEscape();
-      }}
-    >
-      {typeof children === 'function' ? children(maxHeight!) : children}
-    </div>
+    <>
+      {/* Under the card and over everything else: the pointer keeps its cursor wherever it goes with the edge. */}
+      {edges.held ? <div aria-hidden="true" className="pointer-events-auto fixed inset-0 cursor-ew-resize" /> : null}
+      <div
+        ref={ref}
+        style={style}
+        data-comment-card=""
+        data-resizing={edges.held ?? undefined}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent)) return;
+          event.preventDefault();
+          onEscape();
+        }}
+      >
+        {typeof children === 'function' ? children(maxHeight!) : children}
+        {edges.handlers
+          ? (['left', 'right'] as const).map((edge) => (
+              <EdgeHandle
+                key={edge}
+                edge={edge}
+                held={edges.held === edge}
+                // A pin right of the card keeps more of the room between them.
+                reach={edge === 'left' || (byPin && standsBy.left > drawn.left) ? 4 : 7}
+                width={drawn.width}
+                least={own}
+                most={widestCard(viewport.width)}
+                on={edges.handlers!(edge, drawn)}
+              />
+            ))
+          : null}
+      </div>
+    </>
+  );
+}
+
+/** What takes the press on a card's edge: a strip along it, `reach` px outside the card, with a line that shows in use. */
+function EdgeHandle({ edge, held, reach, width, least, most, on }: { edge: CardEdge; held: boolean; reach: number; width: number; least: number; most: number; on: EdgeHandlers }): ReactNode {
+  const { uiText } = useControlLabels();
+  const [focused, setFocused] = useState(false);
+  const help = useId();
+  const keys = uiText('Left and Right arrows resize this box');
+  return (
+    <Tooltip content={focused ? keys : uiText('Drag to resize')} follow="y">
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label={uiText('Resize comment box')}
+        aria-describedby={help}
+        aria-valuemin={Math.round(Math.min(least, most))}
+        aria-valuemax={Math.round(most)}
+        aria-valuenow={Math.round(width)}
+        data-card-edge={edge}
+        className="group/edge absolute touch-none cursor-ew-resize outline-none"
+        style={{ top: 16, bottom: 16, [edge]: -reach, width: reach + (edge === 'left' ? 4 : 1) }}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        {...on}
+      >
+        <span
+          aria-hidden="true"
+          className={cn('absolute inset-y-0 w-px bg-fill-accent transition-opacity duration-fast forced-colors:bg-[Highlight]', !held && 'opacity-0 group-hover/edge:opacity-100 group-focus-visible/edge:opacity-100')}
+          style={{ [edge]: reach - 1 }}
+        />
+        <span id={help} className="sr-only">
+          {keys}
+        </span>
+      </div>
+    </Tooltip>
   );
 }
 
@@ -1016,7 +1109,8 @@ export function CommentPins<A>({ comments, hideIdle = false, camera, viewport, p
             />
           );
         })}
-        {pileSet ? (
+        {/* A phone has no room for the tabs: a pin out of view shows again when the page scrolls to it. */}
+        {pileSet && !isPhone(navigator.userAgent) ? (
           <div style={{ display: 'contents', pointerEvents: 'auto' }}>
             <EdgePiles
               piles={pileSet}
@@ -1502,7 +1596,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel }: CommentComposerP
       {...(whole ? { placeholder: uiText('Add a comment'), label: uiText('Add a comment') } : {})}
       value={text}
       onChange={(next) => comments.store.getState().setDraftText(next)}
-      sendBox={sendable ? { label: uiFormat`Send to ${agent.name}`, checked: send, onCheckedChange: (on) => comments.store.getState().setSendNew(on), draft: 'new' } : undefined}
+      sendBox={sendable ? { label: uiFormat`Send to ${agent.name}`, checked: send, onCheckedChange: (on) => comments.store.getState().setSendNew(on), onTick: (on) => comments.store.getState().setSendNew(on, true), draft: 'new' } : undefined}
       mentions={mentions}
       busy={busy || taking || pasted.state.status === 'busy'}
       allowEmpty={marks > 0 || pasted.state.status === 'ready'}
@@ -1718,5 +1812,35 @@ function ButtonBody<A>({ comments, shortcut, side }: Required<CommentsButtonProp
         </MenuPopup>
       </Menu.Root>
     </span>
+  );
+}
+
+export interface CommentOfferProps {
+  onComment(): void;
+  /** Escape on the button: the person wants none, and the keyboard back where it was. */
+  onLeave(): void;
+  /** The button is pressed or has the focus: it stays, whatever becomes of the selection meanwhile. */
+  onUse(using: boolean): void;
+}
+
+/** A button that offers a comment on what the person has just selected. */
+export function CommentOffer({ onComment, onLeave, onUse }: CommentOfferProps): ReactNode {
+  const { uiText } = useControlLabels();
+  return (
+    <CommentsLayer inline mark="data-comment-offer" onEscape={onLeave}>
+      <Button
+        variant="ghost"
+        icon={<Icon name="Comment" size="sm" />}
+        // A press takes neither the selection nor the focus away from what was selected.
+        onMouseDown={(event) => event.preventDefault()}
+        onPointerDown={(event) => onUse(event.button === 0)}
+        onPointerLeave={() => onUse(false)}
+        onFocus={() => onUse(true)}
+        onBlur={() => onUse(false)}
+        onClick={onComment}
+      >
+        {uiText('Comment')}
+      </Button>
+    </CommentsLayer>
   );
 }

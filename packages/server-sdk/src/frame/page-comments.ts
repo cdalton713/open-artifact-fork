@@ -6,6 +6,14 @@ export interface PageElementAnchor {
   path: string;
   x: number;
   y: number;
+  /** The element's tag and a print of its words: the pin follows them when the page around them changes. */
+  words?: { tag: string; print?: string };
+  /** The part of the element a person drew a box around, as shares of its box: left, top, right, bottom. */
+  area?: [number, number, number, number];
+  /** The words a person selected in the element, and how far into its text they start. */
+  quote?: { text: string; start: number };
+  /** On the page itself: the screen it showed, for a page that swaps what it shows. */
+  screen?: { view?: string; heading?: string; item?: string };
 }
 
 export interface PagePoint {

@@ -3,16 +3,15 @@
  * answer the way each says no; the ones the frame has stay the browser's. And what `permissions` sends for devices.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { afterEach, describe, it, mock } from 'node:test';
 import vm from 'node:vm';
+import { clientScriptFromSource } from '../src/frame/local.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 
-const RUNTIME_SRC = stripTypeScriptTypes(readFileSync(join(import.meta.dirname, '..', 'src', 'frame', 'client', 'runtime.ts'), 'utf8'));
+const RUNTIME_SRC = clientScriptFromSource(join(import.meta.dirname, '..', 'src', 'frame', 'client', 'runtime.ts'));
 const SHELL = 'http://127.0.0.1:1';
 const ALL = ['camera', 'microphone', 'speech', 'geolocation', 'motion', 'screenshare', 'midi'];
 

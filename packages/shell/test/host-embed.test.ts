@@ -55,6 +55,12 @@ describe('host handshake', () => {
     assert.deepEqual(toHostMessage(undeclared, { openArtifacts: 'sidebar', show: false }), { openArtifacts: 'sidebar', show: false });
   });
 
+  it('takes whether the host shows the artifact, or put it away', () => {
+    assert.equal(hostOf(hello({ shown: false }), 'app://host', true)!.shown, false);
+    assert.equal(hostOf(hello({ shown: true }), 'app://host', false)!.shown, true);
+    for (const no of [undefined, 'no', 0, null]) assert.equal(hostOf(hello({ shown: no }), 'app://host', true)!.shown, true, `${no}: it did not say`);
+  });
+
   it('sends an undeclared host no prompt or comment text, links or saved files', () => {
     const undeclared = hostOf(hello(), 'https://evil.example', false)!;
     const declared = hostOf(hello(), 'app://host', true)!;

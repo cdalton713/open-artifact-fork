@@ -148,6 +148,7 @@ describe('token accuracy', () => {
     assert.equal(recordTokensText(record({ tokens: 'estimated' }), say, 'en'), '1.2K in · 340 out · estimated');
     assert.equal(recordTokensText(record({ tokens: 'unreported', input: undefined, output: undefined }), say, 'en'), 'not reported');
     assert.equal(recordTokensText(record({ cached: true }), say, 'en'), 'from the cache');
+    assert.equal(recordTokensText(record({ searches: 2 }), say, 'en'), '1.2K in · 340 out · web searches: 2');
   });
 });
 
@@ -290,7 +291,7 @@ describe('a view without the bar: the host hears about model use', () => {
   });
 
   it('only a declared host hears it, and only while the bar is hidden; else the notice shows in the page', () => {
-    const host = (declared: boolean) => ({ origin: 'app://x', caps: {}, agentName: null, declared, via: 'frame' as const, theme: null, destinations: [], sidebar: null, language: null });
+    const host = (declared: boolean) => ({ origin: 'app://x', caps: {}, agentName: null, declared, via: 'frame' as const, theme: null, destinations: [], sidebar: null, shown: true, language: null });
     const use = modelUseMessage(used());
     assert.deepEqual(toHostMessage(host(true), use), use);
     assert.equal(toHostMessage(host(false), use), null);
@@ -417,6 +418,11 @@ describe('the usage table', () => {
     assert.equal(lines[0]!.split(',').slice(0, 5).join(','), 'artifact_id,title,source,today_calls,today_input');
     assert.equal(lines[0]!.split(',').length, 3 + 15);
     assert.ok(lines[2]!.startsWith('b,"Beta, ""the second""",,2,5000,'));
+    // Web searches are the last columns, only when a page made any.
+    const searched = usageCsv(rows.map((row, i) => (i ? row : { ...row, total: { ...row.total, searches: 4 } }))).trimEnd().split('\r\n');
+    assert.ok(searched[0]!.endsWith(',today_searches,month_searches,total_searches'));
+    assert.ok(searched[1]!.endsWith(',0,0,4'));
+    assert.ok(searched[2]!.endsWith(',0,0,0'));
     assert.equal(csvField('=HYPERLINK("x")'), `"'=HYPERLINK(""x"")"`);
     assert.equal(csvField('-1'), "'-1");
     assert.equal(csvField(12), '12');
@@ -471,7 +477,7 @@ describe('Settings → Models', () => {
 describe('words', () => {
   it('every word of model use is in Chinese too', () => {
     const keys = [
-      'usageToday', 'usageTokens', 'usageTokensApprox', 'usageBadgeTitle', 'usageBadgeRunning', 'usageEstimatedNote', 'usageUnreportedNote',
+      'usageToday', 'usageTokens', 'usageTokensApprox', 'usageSearches', 'usageSearchCount', 'usageBadgeTitle', 'usageBadgeRunning', 'usageEstimatedNote', 'usageUnreportedNote',
       'usageNoticeText', 'usageNoticeWhyType', 'usageNoticeWhyAll', 'usageManage', 'usageNotThisPage', 'usageNoticeDenied', 'aiModelsMenu',
       'aiModelsTitle', 'usageTierArtifact', 'usageTierType', 'usageTierAll', 'usageSubscription', 'usageNever', 'usageTextSource', 'usageMediaBadgeTitle', 'usageHour', 'usageStopPage',
       'usageStopType', 'usageStopAll', 'usageChangeSource', 'settings', 'modelsHeading', 'modelsAlwaysAllow', 'modelsAlwaysOn', 'modelsAlwaysOff',

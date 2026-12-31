@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Eksporten mislyktes — prøv igjen",
   "Format": "Format",
   "Export PNG": "Eksporter PNG",
-  "Export JPEG": "Eksporter JPEG"
+  "Export JPEG": "Eksporter JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Legg til en kommentar på hele artefakten, eller klikk på stedet du vil kommentere.",
+  "Resize comment box": "Endre størrelsen på kommentarfeltet",
+  "Drag to resize": "Dra for å endre størrelsen",
+  "Left and Right arrows resize this box": "Venstre og høyre pil endrer størrelsen på feltet"
 }

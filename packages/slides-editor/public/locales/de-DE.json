@@ -2165,5 +2165,9 @@
   "Move to a new section": "In einen neuen Abschnitt verschieben",
   "Move {1} slides to a new section": "{1} Folien in einen neuen Abschnitt verschieben",
   "Row deleted": "Zeile gelöscht",
-  "Column deleted": "Spalte gelöscht"
+  "Column deleted": "Spalte gelöscht",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Kommentiere das gesamte Artefakt oder klicke auf die Stelle, die du kommentieren möchtest.",
+  "Resize comment box": "Größe des Kommentarfelds ändern",
+  "Drag to resize": "Zum Ändern der Größe ziehen",
+  "Left and Right arrows resize this box": "Mit den Pfeiltasten links und rechts änderst du die Größe dieses Felds"
 }

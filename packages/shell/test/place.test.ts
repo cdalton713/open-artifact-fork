@@ -9,6 +9,9 @@ describe('the place the host is told about', () => {
     assert.equal(placeOf('docs', { openArtifacts: 'doc_place', hash: '#0123abcd-4567' }), '#0123abcd-4567');
     assert.equal(placeOf('sheets', { openArtifacts: 'sheet_page', page: 'Budget 2' }), '#page=Budget+2');
     assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '#pricing' }), '#pricing');
+    assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '#/orders/7' }), '#/orders/7');
+    assert.deepEqual(gotoCommand('page', '#/orders/7'), { cmd: 'goto_anchor', hash: '#/orders/7' });
+    assert.equal(gotoCommand('data', '#/orders/7'), null);
     assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '' }), null);
   });
 

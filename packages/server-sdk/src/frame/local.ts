@@ -168,7 +168,7 @@ function builtClientFile(name: string): string {
   return join(CLIENT_DIR, '..', '..', '..', '..', '..', 'dist', 'daemon', 'frame-host', 'client', name);
 }
 
-/** A client .ts as a browser script: types stripped by Node (no bundling: the client files import types only). */
+/** A TypeScript file with its types stripped by Node, kept until the file changes. */
 function scriptFromSource(file: string): string {
   const st = statSync(file);
   const have = stripped.get(file);
@@ -180,46 +180,64 @@ function scriptFromSource(file: string): string {
   return code;
 }
 
-/**
- * The page side of `sample` from source: client/sample.ts takes its checks and helpers from the protocol's
- * sample.ts (a build bundles the two), so here both are stripped and joined in one script, the protocol's part first
- * (its exports become plain declarations) and the client's import of it left out.
- */
-export function sampleScriptFromSource(clientFile: string, protocolFile: string): string {
-  const exports = /^export (?=(?:async function|const|function|let|class) )/gm;
-  const imports = /^import\s*\{[^}]*\}\s*from\s*'(?:@openartifactsai\/protocol\/sample|\.\/sample-images\.ts)';?[ \t]*$/gm;
-  const protocol = scriptFromSource(protocolFile).replace(exports, '');
-  // The image preparation sample.ts imports (client/sample-images.ts, beside it): joined after the protocol's part.
-  const images = scriptFromSource(join(dirname(clientFile), 'sample-images.ts')).replace(imports, '').replace(exports, '');
-  const client = scriptFromSource(clientFile).replace(imports, '');
-  return `(() => {\n'use strict';\n${protocol}\n${images}\n${client}\n})();\n`;
+/** `import { a, b as c } from '…'` and `import '…'`, the only two ways a client file takes a value from another. */
+const CLIENT_IMPORT = /^import\s*(?:\{([^}]*)\}\s*from\s*)?'([^']+)';?[ \t]*$/gm;
+const CLIENT_EXPORT = /^export (?=(?:async function|function|const|class)\b\*?\s*([\w$]+))/gm;
+
+/** The file an import of a client file names: beside it, or a module of this repository's packages. */
+function importedFile(from: string, specifier: string): string {
+  return specifier.startsWith('.') ? join(dirname(from), specifier) : fileURLToPath(import.meta.resolve(specifier));
 }
 
-/** Where the protocol's sample.ts is, from source. */
-function protocolSampleFile(): string {
-  return fileURLToPath(import.meta.resolve('@openartifactsai/protocol/sample'));
+/**
+ * A client script from source with what it imports, joined into one classic script as a build bundles it: every file
+ * once, after the files it imports, each in a function of its own that returns its exports. A client file exports
+ * functions, constants and classes where it declares them, and imports them by name.
+ */
+export function clientScriptFromSource(entry: string): string {
+  const parts: string[] = [];
+  const names = new Map<string, string>();
+  const open = new Set<string>();
+  const add = (file: string): string => {
+    const known = names.get(file);
+    if (known) return known;
+    if (open.has(file)) throw new Error(`${file} imports itself through another client file.`);
+    open.add(file);
+    const exported: string[] = [];
+    const body = scriptFromSource(file)
+      .replace(CLIENT_IMPORT, (_line, bindings: string | undefined, specifier: string) => {
+        const from = add(importedFile(file, specifier));
+        const taken = (bindings ?? '').split(',').map((name) => name.trim().replace(/\s+as\s+/, ': ')).filter(Boolean);
+        return taken.length ? `const { ${taken.join(', ')} } = ${from};` : '';
+      })
+      .replace(CLIENT_EXPORT, (_line, name: string) => {
+        exported.push(name);
+        return '';
+      });
+    open.delete(file);
+    const name = `module${names.size}`;
+    names.set(file, name);
+    parts.push(`const ${name} = (() => {\n${body}\nreturn { ${exported.join(', ')} };\n})();`);
+    return name;
+  };
+  add(entry);
+  return `(() => {\n'use strict';\n${parts.join('\n')}\n})();\n`;
 }
+
+/** The client scripts served from source when no build has made them (imports.js is a module, which stays as it is). */
+const SOURCE_SCRIPTS = new Set(['runtime.js', 'page.js', 'print.js', 'markdown.js', 'review.js', 'translate.js', 'shell.js', 'imports.js', 'sample.js', 'mcp.js', 'mcp-shell.js']);
 
 /** The client folder: the built scripts, or, from source, the .ts with its types stripped. */
 function localClientFile(name: string): FrameFile | null {
-  if (name === 'sample.js') {
+  if (SOURCE_SCRIPTS.has(name)) {
     const built = join(CLIENT_DIR, name);
     try {
       if (statSync(built).isFile()) return storedFile(built);
     } catch {
       // not built: from source
     }
-    const body = Buffer.from(sampleScriptFromSource(join(CLIENT_DIR, 'sample.ts'), protocolSampleFile()), 'utf8');
-    return { size: body.length, mtimeMs: null, body };
-  }
-  if (name === 'runtime.js' || name === 'page.js' || name === 'review.js' || name === 'translate.js' || name === 'shell.js' || name === 'imports.js' || name === 'mcp.js' || name === 'mcp-shell.js') {
-    const built = join(CLIENT_DIR, name);
-    try {
-      if (statSync(built).isFile()) return storedFile(built);
-    } catch {
-      // not built: from source
-    }
-    const body = Buffer.from(scriptFromSource(join(CLIENT_DIR, name.replace(/\.js$/, '.ts'))), 'utf8');
+    const source = join(CLIENT_DIR, name.replace(/\.js$/, '.ts'));
+    const body = Buffer.from(name === 'imports.js' ? scriptFromSource(source) : clientScriptFromSource(source), 'utf8');
     return { size: body.length, mtimeMs: null, body };
   }
   // media-shell.js imports the protocol's code (it runs only on a site, from the build): never from source.
@@ -244,6 +262,7 @@ function daemonMcp(daemon: TypeApi | null | undefined): FrameMcpService | undefi
     start: (body, signal) => daemon.mcpPageStream(body, signal),
     tools: (body) => daemon.mcpPageTools(body),
     describe: (body) => daemon.mcpPageDescribe(body),
+    app: (body) => daemon.mcpPageApp(body),
     state: (id, view) => daemon.mcpPageState(id, view),
   };
 }

@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Lẹ ìjápọ̀ sí iṣẹ́ kan",
   "Search results": "Àwọn èsì ìwákiri",
   "No matches. Try a link to the artifact.": "Kò sí ìbáramu. Gbìyànjú ìjápọ̀ sí iṣẹ́ náà.",
-  "1 minute": "Ìṣẹ́jú 1"
+  "1 minute": "Ìṣẹ́jú 1",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Fi àlàyé kún gbogbo iṣẹ́ náà, tàbí tẹ ibi tí o fẹ́ ṣàlàyé.",
+  "Resize comment box": "Yí ìwọ̀n àpótí àlàyé padà",
+  "Drag to resize": "Fà á láti yí ìwọ̀n padà",
+  "Left and Right arrows resize this box": "Àwọn ọfà òsì àti ọ̀tún ń yí ìwọ̀n àpótí yìí padà"
 }

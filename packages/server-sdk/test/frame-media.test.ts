@@ -6,8 +6,7 @@
  * `onProgress`, a signal that cancels, and failures that reject as an `Error` with a media code.
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, describe, it } from 'node:test';
@@ -16,6 +15,7 @@ import { FrameCore, mountFrameCore, replyBytes } from '../src/frame/core.ts';
 import type { FrameEnv, FrameMediaService, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from '../src/frame/env.ts';
 import { PLAIN_GUARD } from '../src/frame/files.ts';
 import { checkMediaBody, relayMedia } from '../src/frame/media-relay.ts';
+import { clientScriptFromSource } from '../src/frame/local.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -207,7 +207,7 @@ describe('frame core: media', () => {
 // ---- the page side, in a vm ----------------------------------------------------------------------------------------
 
 const CLIENT_DIR = join(import.meta.dirname, '..', 'src', 'frame', 'client');
-const RUNTIME_SRC = stripTypeScriptTypes(readFileSync(join(CLIENT_DIR, 'runtime.ts'), 'utf8'));
+const RUNTIME_SRC = clientScriptFromSource(join(CLIENT_DIR, 'runtime.ts'));
 const PAGE_SHELL = 'http://127.0.0.1:1';
 
 interface Page {

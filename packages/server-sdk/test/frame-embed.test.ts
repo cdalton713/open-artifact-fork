@@ -24,6 +24,7 @@ const SHELL = 'https://inner.embed.example.test';
 const PAGE = 'https://page.embed.example.test';
 const SELF = 'art_embedself01';
 const DECK: FrameEmbedTarget = { id: 'art_embeddeck01', type: 'slides', title: 'Spring deck' };
+const PAGE_ART: FrameEmbedTarget = { id: 'art_embedpage01', type: 'page', title: 'Shop' };
 const OWNER: FrameViewer = { id: 'local', name: 'Owner', email: null, avatarUrl: null, color: '#785ee8', level: 'owner', guest: false, canComment: true };
 
 const roots: string[] = [];
@@ -36,6 +37,7 @@ function lookups(): FrameEmbeds & { asked: string[] } {
   const known: Record<string, FrameEmbedTarget> = {
     [`open-artifacts://artifact/${DECK.id}`]: DECK,
     [`http://localhost:4319/a/${DECK.id}`]: DECK,
+    [`open-artifacts://artifact/${PAGE_ART.id}`]: PAGE_ART,
     [`open-artifacts://artifact/${SELF}`]: { id: SELF, type: 'page', title: 'Embedder' },
   };
   const asked: string[] = [];
@@ -120,6 +122,14 @@ describe('embed.resolve', () => {
     assert.deepEqual((await cap(core, 'embed', 'resolve', { link: `http://localhost:4319/a/${DECK.id}#totals` })).result, { ...DECK, part: '#totals' });
     // A bare id is its address.
     assert.deepEqual((await cap(core, 'embed', 'resolve', { link: `${DECK.id}#totals`, editable: false })).result, { ...DECK, part: '#totals' });
+    // A page artifact's link may name one of its pages, with a route in it.
+    const app = `open-artifacts://artifact/${PAGE_ART.id}`;
+    assert.deepEqual((await cap(core, 'embed', 'resolve', { link: `${PAGE_ART.id}?path=/shop/index.html#/orders/7` })).result, { ...PAGE_ART, part: '#/orders/7', path: 'shop/index.html' });
+    assert.deepEqual((await cap(core, 'embed', 'resolve', { link: `${DECK.id}?path=a.html` })).result, { ...DECK, part: '' }, 'a page artifact has pages, a deck does not');
+    for (const path of ['../a.html', 'https://evil.example/', 'a%20b']) {
+      assert.equal((await cap(core, 'embed', 'resolve', { link: `${PAGE_ART.id}?path=${path}` })).error.code, 'invalid_argument', path);
+    }
+    assert.deepEqual(embeds.asked.splice(4), [app, `open-artifacts://artifact/${DECK.id}`]);
     // The lookup never sees the part.
     assert.deepEqual(embeds.asked, [
       `open-artifacts://artifact/${DECK.id}`,
@@ -148,6 +158,38 @@ describe('embed.resolve', () => {
 
   it('is no method but resolve', async () => {
     assert.equal((await cap(core, 'embed', 'render', { link: DECK.id })).error.code, 'invalid_request');
+  });
+});
+
+describe('a page opened by its path', () => {
+  const root = pageRoot({});
+  mkdirSync(join(root, 'guide'));
+  writeFileSync(join(root, 'guide', 'setup.html'), '<!doctype html><html><head><title>Setup</title></head><body>steps</body></html>');
+  writeFileSync(join(root, 'notes.txt'), 'plain');
+  const core = mountFrameCore(root, envFor());
+  after(() => core.close());
+  /** The page origin's answer to a request, as the inner shell's frame (or, without a Referer, a link on the page) makes it. */
+  const get = async (path: string, headers: Record<string, string>): Promise<{ status: number; body: string; location: unknown; policy: unknown }> => {
+    const reply = (await core.contentRequest({ method: 'GET', url: `/_f/v1/${path}`, headers, body: async () => Buffer.alloc(0) })) as FrameReply;
+    return { status: reply.status, body: Buffer.from(replyBytes(reply.body) ?? '').toString('utf8'), location: reply.headers.Location, policy: reply.headers['Referrer-Policy'] };
+  };
+  const framed = { referer: `${SHELL}/`, 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'cross-site' };
+  const linked = { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'same-origin' };
+
+  it('runs as the first page does when the Shell opens it, and is a plain file to a link', async () => {
+    const opened = await get('guide/setup.html', framed);
+    assert.equal(opened.status, 200);
+    assert.match(opened.body, /<head><script>window\.__FRAME_PREAMBLE[^]*<title>Setup<\/title>/);
+    const followed = await get('guide/setup.html', linked);
+    assert.equal(followed.status, 200);
+    assert.doesNotMatch(followed.body, /__FRAME_PREAMBLE/);
+    assert.equal((await get('notes.txt', framed)).body, 'plain');
+  });
+
+  it('that is not there opens the artifact at its start; a broken link on the page stays a broken link', async () => {
+    assert.deepEqual(await get('gone.html', framed), { status: 302, body: '', location: '/_f/v1/', policy: 'origin' });
+    assert.equal((await get('gone.html', linked)).status, 404);
+    assert.equal((await get('gone.html', { ...framed, referer: 'https://elsewhere.example/' })).status, 404);
   });
 });
 

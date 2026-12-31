@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Liitä artefaktin linkki",
   "Search results": "Hakutulokset",
   "No matches. Try a link to the artifact.": "Ei osumia. Kokeile artefaktin linkkiä.",
-  "1 minute": "1 minuutti"
+  "1 minute": "1 minuutti",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Kommentoi koko työtä tai napsauta kohtaa, jota haluat kommentoida.",
+  "Resize comment box": "Muuta kommenttiruudun kokoa",
+  "Drag to resize": "Muuta kokoa vetämällä",
+  "Left and Right arrows resize this box": "Vasen ja oikea nuolinäppäin muuttavat ruudun kokoa"
 }

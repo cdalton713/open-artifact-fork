@@ -2165,5 +2165,9 @@
   "Move to a new section": "Verplaatsen naar een nieuwe sectie",
   "Move {1} slides to a new section": "{1} dia's verplaatsen naar een nieuwe sectie",
   "Row deleted": "Rij verwijderd",
-  "Column deleted": "Kolom verwijderd"
+  "Column deleted": "Kolom verwijderd",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Plaats een opmerking bij het hele werk of klik op de plek waarbij je iets wilt opmerken.",
+  "Resize comment box": "Formaat van opmerkingenvak wijzigen",
+  "Drag to resize": "Sleep om het formaat te wijzigen",
+  "Left and Right arrows resize this box": "Met pijl-links en pijl-rechts wijzig je het formaat van dit vak"
 }

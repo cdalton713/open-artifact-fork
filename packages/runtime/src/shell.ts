@@ -18,13 +18,20 @@ import {
   MAX_CHROME_PEERS,
   MAX_TOAST_PLACE,
   SHELL_PARAMS,
+  TAKES_NOTHING,
   adoptLegacyEnvelope,
+  cardGestureOf,
+  cardKeyOf,
+  cardTakesOf,
   withLegacyEnvelope,
   pinHostTheme,
   type AgentTarget,
   type AgentTargetOffer,
   type AgentWaiting,
   type AgentTargetResult,
+  type CardGesture,
+  type CardKey,
+  type CardTakes,
   type ChromeCommand,
   type ChromeDraw,
   type ChromeExportItem,
@@ -37,7 +44,8 @@ import {
   type EmbedRect,
 } from '@openartifactsai/protocol';
 import { createAgentTarget, type ShellAgentTarget } from './agent-target.ts';
-import { watchUnusedEscape } from './unused-escape.ts';
+import { unusedGestures } from './unused-gestures.ts';
+import { watchUnusedKeys } from './unused-keys.ts';
 
 /** A request the Shell never answered: it went away, or the page lost its line to it. */
 export class ShellNoAnswerError extends Error {
@@ -51,6 +59,7 @@ export class ShellNoAnswerError extends Error {
 export { createAgentTarget, type AgentTargetLink, type ShellAgentTarget } from './agent-target.ts';
 export type { AgentTarget, AgentTargetOffer, AgentTargetResult, AgentWaiting, ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport, ChromeToastPlace };
 export { CHROME_PEER_KEY, MAX_CHROME_PEERS, MAX_TOAST_PLACE };
+export { cardGestureOf, cardKeyOf, type CardGesture, type CardKey, type CardTakes };
 
 /** A connected Shell. */
 export interface ShellConnection {
@@ -216,6 +225,10 @@ export function connectShell(): ShellConnection | null {
   earlyInput?.stop();
   earlyInput = null;
 
+  /** Shown as a live card: what the board takes of the input this page has no use for. */
+  let boardTakes = TAKES_NOTHING;
+  const gestures = unusedGestures((gesture) => post({ openArtifacts: 'card_gesture', gesture }), false);
+
   const post = (message: Record<string, unknown>): void => {
     // Both envelope keys: a Shell from before the rename reads `openArtifact`.
     window.parent.postMessage(withLegacyEnvelope({ ...message, openArtifacts: String(message.openArtifacts) }), origin);
@@ -276,12 +289,20 @@ export function connectShell(): ShellConnection | null {
         for (const handler of inputHandlers) handler(data.input);
         break;
       }
+      case 'card_takes':
+        boardTakes = cardTakesOf(data.takes);
+        gestures.take(boardTakes);
+        break;
       default:
         break;
     }
   };
   window.addEventListener('message', onMessage);
-  watchUnusedEscape(() => post({ openArtifacts: 'embed_escape' }));
+  watchUnusedKeys({
+    escape: () => post({ openArtifacts: 'embed_escape' }),
+    key: (key) => post({ openArtifacts: 'card_key', key }),
+    wanted: () => boardTakes.keys,
+  });
 
   return {
     origin,

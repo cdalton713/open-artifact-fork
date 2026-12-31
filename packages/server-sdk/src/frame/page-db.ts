@@ -60,13 +60,18 @@ export type FrameLease =
   | { acquired: false; expiresAt?: number; holder?: string };
 export interface FrameLeaseOptions { holder?: string; ttlMs?: number; data?: FrameDocument }
 
+export interface FrameSetOptions {
+  /** Keep the fields the data does not name, by the rules of `update`; the document is made when there is none. */
+  merge?: boolean;
+}
+
 export interface FrameDocRef {
   readonly id: string;
   readonly path: string;
   readonly parent: FrameCollectionRef;
   collection(name: string): FrameCollectionRef;
   get(): Promise<FrameDocSnapshot>;
-  set(data: FrameDocument): Promise<void>;
+  set(data: FrameDocument, options?: FrameSetOptions): Promise<void>;
   update(data: FrameDocument): Promise<void>;
   delete(): Promise<void>;
   acquire(options?: FrameLeaseOptions): Promise<FrameLease>;

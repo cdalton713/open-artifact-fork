@@ -151,7 +151,7 @@ test('a card hears an Escape its page made nothing of, from its own frame only',
   let focused = 0;
   const window = Object.assign(new EventTarget(), { focus: () => (focused += 1) });
   Object.assign(globalThis, { window });
-  const frame = Object.assign(new EventTarget(), { contentWindow: {} });
+  const frame = Object.assign(new EventTarget(), { contentWindow: {}, ownerDocument: { defaultView: window } });
   let presses = 0;
   const stop = watchCardEscape(frame as unknown as HTMLIFrameElement, 'http://cards.test/a/x', () => (presses += 1));
   const say = (data: unknown, source: unknown = frame.contentWindow, origin = 'http://cards.test'): void => {

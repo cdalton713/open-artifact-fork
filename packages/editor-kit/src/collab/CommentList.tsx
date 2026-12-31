@@ -29,6 +29,7 @@ import { AnnotationThumb } from '../annotate/AnnotationPicture.tsx';
 import { authorColors, threadNumber } from './pin-face.ts';
 import { useAuthorColor } from './author-colors.tsx';
 import { useAgentTarget } from './use-agent-target.tsx';
+import { scrollbarInset } from './page-fit.ts';
 
 /** The panel: 300px, 12px from the right edge and from the bar above it. */
 const PANEL_WIDTH = 300;
@@ -192,6 +193,7 @@ function Panel<A>({ comments, agent, top, hint, fill, pages }: Required<Omit<All
   const shown = all.filter((t) => showResolved || t.status === 'open').sort((a, b) => firstAt(b).localeCompare(firstAt(a)));
   const resolved = all.filter((t) => t.status === 'resolved').length;
   const groups = pages === null ? null : pageGroups(shown, pages, (thread) => comments.anchorOf(thread));
+  const inset = scrollbarInset(window);
   const panel = useRef<HTMLElement>(null);
   useOpenPageInView(panel, pages?.open ?? null, groups !== null);
   const row = (thread: CommentThread): ReactNode => (
@@ -207,8 +209,9 @@ function Panel<A>({ comments, agent, top, hint, fill, pages }: Required<Omit<All
       className={cn(panelClass(true), 'fixed flex flex-col text-body text-primary')}
       style={{
         top,
-        right: PANEL_GAP,
-        width: PANEL_WIDTH,
+        // Off a scrollbar under it, its left edge where it was: what keeps clear of the panel (`ALL_COMMENTS_RIGHT`) still does.
+        right: PANEL_GAP + inset,
+        width: PANEL_WIDTH - inset,
         maxWidth: `calc(100vw - ${PANEL_GAP * 2}px)`,
         [fill ? 'height' : 'maxHeight']: `calc(100dvh - ${top + PANEL_GAP}px)`,
         zIndex: 40,
@@ -263,7 +266,7 @@ function Panel<A>({ comments, agent, top, hint, fill, pages }: Required<Omit<All
           <div data-comments-empty="" className="flex flex-1 flex-col items-center justify-center gap-xs px-lg text-center" style={{ paddingBlock: 'var(--cds-pad-xl)' }}>
             <span className="text-body font-medium text-secondary">{uiText('No comments yet')}</span>
             <span className="text-caption text-muted">
-              {compose ? uiText('Add a comment on the whole artifact, or press the comment button to comment on a specific spot.')
+              {compose ? (on ? uiText('Add a comment on the whole artifact, or click the spot you want to comment on.') : uiText('Add a comment on the whole artifact, or press the comment button to comment on a specific spot.'))
                 : comments.canComment() ? (hint ?? uiText('Press the comment button, then click anywhere on the artifact to add one.'))
                   : uiText('Only people with comment access can add one.')}
             </span>
@@ -314,7 +317,7 @@ function PinlessCard<A>({ comments, agent, thread, top, beside }: { comments: Co
     <div data-comments-whole-card="" style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 40 }}>
       <CommentPopover
         key={thread.id}
-        corner={{ x: viewport.width - (beside ? ALL_COMMENTS_RIGHT : PANEL_GAP) - PINLESS_CARD_WIDTH, y: top }}
+        corner={{ x: viewport.width - (beside ? ALL_COMMENTS_RIGHT : PANEL_GAP + scrollbarInset(window)), y: top, align: 'right' }}
         width={PINLESS_CARD_WIDTH}
         viewport={viewport}
         onEscape={close}

@@ -22,6 +22,7 @@
  * - `file-hashes.ts`: when a file's hash kept by its size and modification time may be used again.
  * - `steadily.ts`: reading files that another program may hold for a moment.
  * - `shell.ts`: the Shell's chrome and host `postMessage` protocols.
+ * - `card-input.ts`: the keys, wheel turns and drags a live card leaves to the board that shows it.
  * - `pwa.ts`: Web App Manifest, built-in PWA icon paths, theme colors and the app-origin Service Worker script.
  * - `tools.ts`: the agent tools' schemas.
  * - `offered-text.ts`: the texts an agent gets, without the built-in types that are not offered.
@@ -93,6 +94,7 @@ export * from './archive-paths.ts';
 export * from './file-hashes.ts';
 export * from './steadily.ts';
 export * from './shell.ts';
+export * from './card-input.ts';
 export * from './work-here.ts';
 export * from './pwa.ts';
 export * from './tools.ts';

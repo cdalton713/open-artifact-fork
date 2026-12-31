@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Vienti epäonnistui — yritä uudelleen",
   "Format": "Muoto",
   "Export PNG": "Vie PNG",
-  "Export JPEG": "Vie JPEG"
+  "Export JPEG": "Vie JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Kommentoi koko työtä tai napsauta kohtaa, jota haluat kommentoida.",
+  "Resize comment box": "Muuta kommenttiruudun kokoa",
+  "Drag to resize": "Muuta kokoa vetämällä",
+  "Left and Right arrows resize this box": "Vasen ja oikea nuolinäppäin muuttavat ruudun kokoa"
 }

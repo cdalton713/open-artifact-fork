@@ -3797,10 +3797,11 @@ describe(`${TYPE} comment marks`, { skip: skip() || browserSkip }, () => {
       await openCard();
       await click(inCard('Close'));
       await closed('Close');
-      // From the row, Escape closes the list first; the card stays, at the right edge, and the next Escape closes it.
+      // From the row, Escape closes the list first; the card stays, at the right edge (clear of the page's scrollbar where
+      // one takes room), and the next Escape closes it.
       await openCard();
       await key('Escape');
-      assert.ok(await p.waitFor(`!${list} && !!${card} && innerWidth - ${card}.getBoundingClientRect().right < 20`, 4000), `the card did not stay as the list closed: ${await seen()}`);
+      assert.ok(await p.waitFor(`!${list} && !!${card} && innerWidth - ${card}.getBoundingClientRect().right < 40`, 4000), `the card did not stay as the list closed: ${await seen()}`);
       await key('Escape');
       await closed('Escape on the page');
       assert.ok(await p.evaluate(commenting), 'closing the card left comment mode');

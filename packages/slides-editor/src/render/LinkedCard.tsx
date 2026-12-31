@@ -2,13 +2,15 @@
  * slide content remains available for print, export and disconnected hosts. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowUpRight, File, Link } from 'lucide-react';
-import { samePath, type ArtifactCard, type BoxNode, type NodePath } from '@openartifactsai/slides-core';
-import { useCardPart } from '@openartifactsai/editor-kit/react';
+import { isLocked, samePath, type ArtifactCard, type BoxNode, type NodePath } from '@openartifactsai/slides-core';
+import { useCardInput, useCardPart } from '@openartifactsai/editor-kit/react';
 import { watchCardEscape } from '@openartifactsai/editor-kit/part-report';
+import type { CardKey } from '@openartifactsai/runtime';
 import { uiFormat, uiText } from '../i18n/locale.ts';
 import { liveFace, rowColors } from '../lib/card-face.ts';
-import { cardDestination } from '../lib/cards.ts';
+import { cardDestination, coversSlide } from '../lib/cards.ts';
 import { walkedAddress } from '../lib/live-show.ts';
+import { leaveCard } from '../services/card-in-use.ts';
 import { useCoverShown } from '../services/card-cover.ts';
 import { useFramePlace } from '../services/card-turn.ts';
 import { useDeckWalk, type WalkedDeck } from '../services/deck-walk.ts';
@@ -37,12 +39,19 @@ const AROUND: CSSProperties = {
   flex: '1 1 auto', alignSelf: 'stretch', minWidth: 0, minHeight: 0, textDecoration: 'none', color: 'inherit',
 };
 
+/** The show around the frame turns on a key that the page in it had no use for, as on one pressed there. */
+function turnShow(frame: HTMLIFrameElement | null, key: CardKey): void {
+  frame?.closest('[data-open-artifacts-mode="present"]')?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+}
+
 /** The keyboard goes in and out of a frame in a show: Escape comes back to `stop`, and a frame that leaves the screen gives it back. */
-function useFrameKeyboard(frame: HTMLIFrameElement | null, url: string | undefined, on: boolean) {
+function useFrameKeyboard(frame: HTMLIFrameElement | null, url: string | undefined, on: boolean, editing: boolean) {
   const stop = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (frame && url && on) return watchCardEscape(frame, url, () => stop.current?.focus({ preventScroll: true }));
-  }, [frame, url, on]);
+    if (!frame || !url) return;
+    if (on) return watchCardEscape(frame, url, () => stop.current?.focus({ preventScroll: true }));
+    if (editing) return watchCardEscape(frame, url, leaveCard);
+  }, [frame, url, on, editing]);
   useLayoutEffect(() => {
     if (!frame || !on) return;
     return () => {
@@ -72,7 +81,16 @@ export function LinkedCard({ path, card, node, presenting, onScreen, walked, all
     setElement(next);
   }, [partRef]));
   useDeckWalk(element, frame, deck, onScreen);
-  const stop = useFrameKeyboard(element, frame, presenting && onScreen);
+  const shows = presenting && onScreen;
+  const held = !presenting && selected && !readOnly;
+  const current = useView(s => s.current);
+  const locked = useDeck(s => {
+    const slide = held && current ? s.slides[current]?.slide : undefined;
+    return slide !== undefined && isLocked(slide, path);
+  });
+  const stop = useFrameKeyboard(element, frame, shows, held);
+  // The wheel is not asked for: the stage scrolls by itself where the page in the card does not.
+  useCardInput(element, frame, { keys: shows, wheel: false, zoom: !presenting, drag: held && !locked && !coversSlide(node) }, (key) => turnShow(element, key));
   if (!info || !target) return draw(node);
   const usable = presenting || selected || readOnly;
   if (frame && missing !== frame) {

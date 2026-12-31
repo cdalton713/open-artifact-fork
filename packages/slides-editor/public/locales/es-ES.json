@@ -2165,5 +2165,9 @@
   "Move to a new section": "Mover a una nueva sección",
   "Move {1} slides to a new section": "Mover {1} diapositivas a una nueva sección",
   "Row deleted": "Fila eliminada",
-  "Column deleted": "Columna eliminada"
+  "Column deleted": "Columna eliminada",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Añade un comentario para todo el artefacto o haz clic en el punto que quieras comentar.",
+  "Resize comment box": "Cambiar el tamaño del cuadro de comentario",
+  "Drag to resize": "Arrastra para cambiar el tamaño",
+  "Left and Right arrows resize this box": "Las flechas izquierda y derecha cambian el tamaño de este cuadro"
 }

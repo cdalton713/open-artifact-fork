@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Вставьте ссылку на артефакт",
   "Search results": "Результаты поиска",
   "No matches. Try a link to the artifact.": "Ничего не найдено. Попробуйте вставить ссылку на артефакт.",
-  "1 minute": "1 минута"
+  "1 minute": "1 минута",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Прокомментируйте весь материал или нажмите место, к которому относится комментарий.",
+  "Resize comment box": "Изменить размер окна комментария",
+  "Drag to resize": "Перетащите, чтобы изменить размер",
+  "Left and Right arrows resize this box": "Стрелки влево и вправо меняют размер этого окна"
 }

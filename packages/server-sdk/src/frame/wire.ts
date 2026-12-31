@@ -178,6 +178,12 @@ export interface FrameInit {
   usable: string[];
   theme: 'light' | 'dark' | 'system';
   hostVisible: boolean;
+  /** False: the app around the artifact put it away and keeps it loaded, so it plays nothing. */
+  hostShown: boolean;
+  /** False: the version before this page is still the one shown; `{__frame_in_front: true}` follows. */
+  inFront: boolean;
+  /** The person's request that is being worked on, or null. Left out where the outer Shell does not say. */
+  asked?: string | null;
   hostOverlays: unknown[];
   hostSides: Record<string, unknown>;
   hostKeys: unknown[];
@@ -189,9 +195,9 @@ export interface FrameInit {
   client: string;
   /**
    * Only when another page artifact shows this one in an embed: the input it gave so far (JSON, or null). Later inputs
-   * come as `{__frame_embed_input: true, input}`.
+   * come as `{__frame_embed_input: true, input}`. `host`: that artifact's id, when its Shell said it.
    */
-  embed?: { embedded: boolean; input: unknown };
+  embed?: { embedded: boolean; input: unknown; host?: string };
 }
 
 /** A box in a window's viewport, px (the protocol's `EmbedRect`). */
@@ -231,7 +237,7 @@ export type FrameEmbedToShell =
  */
 export type FrameEmbedEvent = { __frame_embed_event: true; key: string } & (
   | { event: 'hello' }
-  | { event: 'size'; height: number | null }
+  | { event: 'size'; height: number | null; fills?: true }
   | { event: 'emit'; data: unknown }
   | { event: 'refused'; reason: string }
   | { event: 'scroll'; dx: number; dy: number }

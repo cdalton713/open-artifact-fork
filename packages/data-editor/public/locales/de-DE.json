@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Link zu einem Artefakt einfügen",
   "Search results": "Suchergebnisse",
   "No matches. Try a link to the artifact.": "Keine Treffer. Versuchen Sie es mit einem Link zum Artefakt.",
-  "1 minute": "1 Minute"
+  "1 minute": "1 Minute",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Kommentiere das gesamte Artefakt oder klicke auf die Stelle, die du kommentieren möchtest.",
+  "Resize comment box": "Größe des Kommentarfelds ändern",
+  "Drag to resize": "Zum Ändern der Größe ziehen",
+  "Left and Right arrows resize this box": "Mit den Pfeiltasten links und rechts änderst du die Größe dieses Felds"
 }

@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Uhamishaji umeshindikana — jaribu tena",
   "Format": "Umbizo",
   "Export PNG": "Hamisha PNG",
-  "Export JPEG": "Hamisha JPEG"
+  "Export JPEG": "Hamisha JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Toa maoni kuhusu kazi yote au bofya sehemu unayotaka kutolea maoni.",
+  "Resize comment box": "Badilisha ukubwa wa kisanduku cha maoni",
+  "Drag to resize": "Buruta ili kubadilisha ukubwa",
+  "Left and Right arrows resize this box": "Mishale ya kushoto na kulia hubadilisha ukubwa wa kisanduku hiki"
 }

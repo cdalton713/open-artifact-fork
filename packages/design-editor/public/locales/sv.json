@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Exporten misslyckades — försök igen",
   "Format": "Format",
   "Export PNG": "Exportera PNG",
-  "Export JPEG": "Exportera JPEG"
+  "Export JPEG": "Exportera JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Kommentera hela verket eller klicka på platsen du vill kommentera.",
+  "Resize comment box": "Ändra storlek på kommentarsrutan",
+  "Drag to resize": "Dra för att ändra storlek",
+  "Left and Right arrows resize this box": "Vänster- och högerpil ändrar rutans storlek"
 }

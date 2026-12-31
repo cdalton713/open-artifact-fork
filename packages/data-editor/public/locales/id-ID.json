@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Tempel tautan ke artefak",
   "Search results": "Hasil pencarian",
   "No matches. Try a link to the artifact.": "Tidak ada hasil. Coba tautan ke artefaknya.",
-  "1 minute": "1 menit"
+  "1 minute": "1 menit",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Komentari seluruh artefak atau klik titik yang ingin Anda komentari.",
+  "Resize comment box": "Ubah ukuran kotak komentar",
+  "Drag to resize": "Seret untuk mengubah ukuran",
+  "Left and Right arrows resize this box": "Panah kiri dan kanan mengubah ukuran kotak ini"
 }

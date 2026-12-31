@@ -2165,5 +2165,9 @@
   "Move to a new section": "Gbé lọ sí apá tuntun",
   "Move {1} slides to a new section": "Gbé síláìdì {1} lọ sí apá tuntun",
   "Row deleted": "A ti pa ìlà rẹ́",
-  "Column deleted": "A ti pa òpó rẹ́"
+  "Column deleted": "A ti pa òpó rẹ́",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Fi àlàyé kún gbogbo iṣẹ́ náà, tàbí tẹ ibi tí o fẹ́ ṣàlàyé.",
+  "Resize comment box": "Yí ìwọ̀n àpótí àlàyé padà",
+  "Drag to resize": "Fà á láti yí ìwọ̀n padà",
+  "Left and Right arrows resize this box": "Àwọn ọfà òsì àti ọ̀tún ń yí ìwọ̀n àpótí yìí padà"
 }

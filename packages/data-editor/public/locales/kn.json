@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "ಆರ್ಟಿಫ್ಯಾಕ್ಟ್‌ನ ಲಿಂಕ್ ಅಂಟಿಸಿ",
   "Search results": "ಹುಡುಕಾಟದ ಫಲಿತಾಂಶಗಳು",
   "No matches. Try a link to the artifact.": "ಹೊಂದಾಣಿಕೆಗಳಿಲ್ಲ. ಆರ್ಟಿಫ್ಯಾಕ್ಟ್‌ನ ಲಿಂಕ್ ಬಳಸಿ ಪ್ರಯತ್ನಿಸಿ.",
-  "1 minute": "1 ನಿಮಿಷ"
+  "1 minute": "1 ನಿಮಿಷ",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "ಇಡೀ ಕೃತಿಗೆ ಕಾಮೆಂಟ್ ಸೇರಿಸಿ ಅಥವಾ ನೀವು ಕಾಮೆಂಟ್ ಮಾಡಲು ಬಯಸುವ ಸ್ಥಳದ ಮೇಲೆ ಕ್ಲಿಕ್ ಮಾಡಿ.",
+  "Resize comment box": "ಕಾಮೆಂಟ್ ಬಾಕ್ಸ್‌ನ ಗಾತ್ರ ಬದಲಿಸಿ",
+  "Drag to resize": "ಗಾತ್ರ ಬದಲಿಸಲು ಎಳೆಯಿರಿ",
+  "Left and Right arrows resize this box": "ಎಡ ಮತ್ತು ಬಲ ಬಾಣದ ಕೀಲಿಗಳು ಈ ಬಾಕ್ಸ್‌ನ ಗಾತ್ರ ಬದಲಿಸುತ್ತವೆ"
 }

@@ -586,6 +586,14 @@ state as the card. A Page can subscribe to draft positions and save notification
 shell keeps draft text in its comment store and sends only the id, string anchor and open state. A registration ends
 when its controller is released, another replaces it or the page reloads.
 
+`CommentPopover` in `editor-kit` places every shared comment card and lets the person move its edges
+(`collab/use-card-edges.tsx`, with the numbers in `collab/card-width.ts`). The chosen width is the browser's, for every
+artifact of its origin (`open-artifacts:comment-card-width`); a card keeps the place it opened at while it is resized,
+and `onSize` reports the width it opened with, so a page that places its cards itself (Sheets) does not move one under
+the pointer. `collab/send-choice.ts` keeps what a new comment's **Send to** starts as: one choice for the editors, and
+one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the box itself is remembered
+(`setSendNew(send, true)`).
+
 - **Tools** (defined in `packages/protocol/src/tools.ts`, implemented in `packages/daemon/src/tools.ts`):
   - `Artifact`: `quickstart`, `list`, `publish`, `read`, `open`, `call`, `adopt`, `import`, `delete`, `share`. `import`
     (kind `write`, needs `create`) makes a local copy of an artifact shared to the web from its copy link
@@ -1064,6 +1072,16 @@ when its controller is released, another replaces it or the page reloads.
   reference is resolved in the daemon only, just before a call: the gateway never gets one, and a request that gives one
   as its key is refused. Runtimes up to 0.41.0 know nothing of references and send them as keys
   ([settings](../settings.md#where-your-keys-are-kept)).
+- **Web search** (`sample` with `webSearch`; model-gateway `providers/web-search.ts`): a source says in its description
+  (`ProviderDescription.webSearch`) that it can. The Messages provider (the `web_search_20250305` tool with
+  `max_uses`, a paused turn continued at most twice) and `OpenAIProvider` (the Responses API, `openai-responses.ts`,
+  `max_tool_calls`, `store: false`) do, only at the provider's own address. Gemini does not: its requests cannot cap the
+  searches, and its terms want search suggestions shown. A search tool is sent only when the call asks for it and the
+  context says the page declares it (`webSearchDeclared`), which the daemon sets from the artifact's record and never
+  for `runtime: 'editor'`, and `BrowserModels` never sets. The cap is `SAMPLE_MAX_WEB_SEARCHES`. A grant records that
+  the person was told (`SampleGrant.webSearch`, every tier); `lookupSampleGrant` answers `reask: 'webSearch'` without
+  it. Usage records carry `searches`; the `done` line carries `sources` and, for `json`, `jsonFrom` (where the text
+  after the last search starts).
 - **Daily limits**: `SampleLimiter`'s `days` counts per source over every artifact, from the usage records of the local
   day (`UsageBook.sourceCounter`, a record's `sent`) and the calls running now; only a source with a key passes one.
 - **A source's model and effort**: a key source's `effort` and `models.json`'s `harness.<name>` (`{models?, effort?}`,
@@ -1341,9 +1359,11 @@ when its controller is released, another replaces it or the page reloads.
   `mcpDeclarationProblem` at publish, which also notes declared connectors this computer lacks) is a thin module in the
   page (`frame/client/mcp.ts`) over a lazy inner-shell script (`frame/client/mcp-shell.ts`: the cache, sharing of
   identical read-only calls under way, watches with at least 30 s between polls, paused while hidden, 64 per view).
-  The inner shell asks frame-host's `/api/frame/mcp/{call,tools,describe,state}` (`frame/mcp-relay.ts`: shape,
+  The inner shell asks frame-host's `/api/frame/mcp/{call,tools,describe,state,app}` (`frame/mcp-relay.ts`: shape,
   declaration, broker generation, snapshot views), which relays to the Type API `mcp.page.call` (NDJSON of
-  `McpStreamEvent`: `wait`, `ask`, `done`, `error`), `mcp.page.tools`, `mcp.page.describe` and `mcp.page.state`. The
+  `McpStreamEvent`: `wait`, `ask`, `done`, `error`), `mcp.page.tools`, `mcp.page.describe`, `mcp.page.state` and
+  `mcp.page.app` (the page a tool shows its answer in, an MCP App's `ui://` resource, and the other `ui://` resources
+  that page reads: only for a declared and granted tool, counted with the calls, 10 MB each). The
   daemon checks in order: declaration (`not_in_manifest`), server (`server_not_found`; `host:<name>` with no lending
   adapter is `server_not_connected`, before any question), a "Don't allow" for this view, the per-artifact grant (a
   question on the Library stream, `mcp/ask`, answered by `grants.answer` with `remember`; a watch fails
@@ -2352,6 +2372,13 @@ when its controller is released, another replaces it or the page reloads.
   over: the inner shell (`frame/client/shell.ts`) sends `__frame_hot_capture`, the runtime runs the page's `snapshot`
   and keeps its JSON in the tab's session storage for the next view (`hot.data`, `hot.from`), and a page that
   registered `accept` is offered the change first (`__frame_hot_update`, answered `applied`, `deferred` or a reload).
+  Each version loads in a frame of its own behind the last one (`leaving` in `shell.ts`), which goes once the new page says
+  `__frame_drawn` (`page/drawn.ts`), at the latest `LAST_SHOWN_MS` after the new page connected; then the new page hears
+  `__frame_in_front`. Until that, or until the person acts in it, it leaves what the last page kept in session storage
+  there (`open-artifacts:reload`, `…:reload-input`), so a version that is itself replaced early loses nothing, and it
+  follows the last page's scrolling and input through the `storage` event. The reading place is kept as the words at
+  the top of the window (`page/reading-place.ts`). A page answers `__frame_hot_held` to a capture that comes while an input
+  method composes, and the shell waits up to `COMPOSING_MS`.
   A page's `#name` (`PAGE_FRAGMENT`) goes up as `page_anchor` to the Shell's address and the host's `place`, and
   comes back down as the `goto_anchor` chrome command. Motion uses `FILM_PLACE_FRAGMENT` for page and version
   links, watch mode and moment links. The Shell delivers a fragment such as `#page-dawn-t2` or
@@ -2382,6 +2409,61 @@ when its controller is released, another replaces it or the page reloads.
   card's links carry it (`LinkCopy`'s `places`: this network's card and a site's own panel). A site's links (`site`)
   have a QR code wherever a phone can open their address (`phoneCanOpen` in `share-link.ts`), the network's once it is
   open.
+- **The scripts of a page** (`server-sdk/src/frame/client/`): `runtime.ts` (the capabilities) and `page.ts` (what the person
+  feels while using the page) are in every page; `page.ts` loads `print.ts`, `markdown.ts`, `review.ts` and `translate.ts` when the shell first
+  asks for them (`page/modules.ts`). What the page's behaviors share is `page/frame.ts`; a large behavior has a file of its own
+  beside it. Placing comments without `customAnchors` is under `runtime/`: `pointer.ts` and `keys.ts` hear the person, `areas.ts`
+  and `quotes.ts` tell what was marked, `words.ts` and `screens.ts` find it again in a page that changed, `deck.ts` turns the
+  page's own slideshow, and `boxes.ts` measures. The anchor is `PageElementAnchor` (`frame/page-comments.ts`): a path and a point,
+  and optionally the marks of its words, area, quote or screen, so an older anchor stays valid. A page that declares no exports is
+  saved as Markdown by asking it (`__frame_markdown_ask`); its text comes back without the values of private fields. `scripts/build.mjs` bundles each script with esbuild; run from source, `clientScriptFromSource` (`frame/local.ts`)
+  strips the types and joins a script with the files it imports. So client files import by name only (`import { a } from`) and
+  export functions, constants and classes where they declare them (`frame-client-plain-scripts.test.ts`).
+  `page/lost-files.ts` loads the page's own pictures and style sheets again that a lost connection cut off, once a `HEAD` of
+  the page's address is answered; the runtime does the same for `page.ts` itself. `page/follow-changes.ts` brings the largest
+  change into view after a request from the Ask pane: `chrome_hello.asked` is the newest one without an answer, and the
+  inner shell passes it on (`__frame_asked`). `page/into-view.ts` scrolls to a part clear of the headers that stay put.
+- **Going to a place in a page** (`frame/client/page/arrival.ts`): `page/reveal.ts` opens what hides an element by the page's
+  own controls (`sized` first: in a frame without a size all of the page reads as hidden; then `reveal` and `whenShown`); it
+  is for whatever brings the reader somewhere, and presses nothing in comment mode (`setCommenting`). A fragment's element goes
+  to the top (`bringToTop`), as the browser has it. `page/parts.ts` finds a part by the words of a `goto` that is no id and
+  shows it with `page/into-view.ts`. A page
+  that draws something within 100 ms of its new fragment is taken for a router and its parts are not searched.
+  `page/links.ts` holds what links, forms and `window.open` do: a page the artifact does not have is asked for with a
+  `HEAD` first (at most 1.5 s), after the page's own router.
+- **An artifact its app put away** (`host_hello.shown`, feature `embed.shown`): the Shell passes it on in `chrome_hello`,
+  the inner shell in `__frame_host_visible` (`shown`, beside `visible`, which a background browser tab clears too) and
+  in the page's init. `page/playback.ts` pauses and resumes; it replaces `play`, `pause`, `resume`, `suspend`, `connect` and
+  `wakeLock.request` before the page's first script, in this window and the artifact's frames in it. `page/queued-sounds.ts`
+  drops the Web Audio beats that piled up.
+- **Keyboard and focus between a page and the Shell**: `page.ts` installs, from `client/page/`: `focus-back.ts` (what had the
+  focus when the window lost it), `escape.ts` (`__frame_escape`, an Escape the page made nothing of), `tab-way-out.ts` (Escape
+  twice, then Tab, as `__frame_embed_escape`), `type-on.ts` (a key pressed before a reload gave the focus back),
+  `safari-focus.ts`, `scroller-stops.ts` and `decimal-point.ts`. Focus that stops at the inner shell's own document goes on
+  to the page (`keyboardToPage` in `shell.ts`), which then hears `__frame_return_focus`; the outer Shell passes on what a
+  host gives it (`passFocus` in `shell/bridge.ts`). `__frame_host_keys` tells the page which shortcuts the shell takes: Alt+C
+  before the page sees it, Cmd+P (Ctrl+P) only if the page lets it be; the outer Shell's own is `shell/print-key.ts`. The
+  runtime starts before `page.js` and what the shell sends on `__frame_connect` can come too early for it: what `page.ts`
+  needs then is in the init message, and the rest is sent once the page shows.
+- **An offer to comment on selected text**: once a page artifact that takes comments shows, the inner shell sends
+  `__frame_selected_ask`, and the page answers with where the person's selection is (`__frame_selected`,
+  `client/page/selected-text.ts`). The shell draws the button (`comments-ui/selection-offer.tsx`); pressing it turns
+  comment mode on and sends `op: 'words'`, for which the runtime opens a new comment on the selection.
+- **Printing a page**: Export > PDF and ⌘P go the same way. The inner shell (`client/shell/print.ts`, `FramePrint`) sends the
+  page `__frame_chrome_cmd {cmd: 'export', format: 'print', request, plain?}`; `print.ts` lays the page out (`print/`, one file per
+  concern, led by `PaperLayout`) and answers `__frame_print_ready {request, h, page, bleed?}`, from which `sheetRules` makes the
+  `@page` and frame rules. A `plain` print, the Shell's own, first hears `{narrow: true, landscape?}` and makes the frame as wide as
+  letter paper (816 or 1056 px); it waits 3 s, then prints the page as it stands. A page that lists `print` among its own `exports`
+  is printed as wide as it is, and has a minute. `__frame_print_done {printed}` puts the page back. Everything changed on the page
+  goes through `Changes` (`print/undo.ts`), which takes it back in reverse. The export permission is asked again before the dialog
+  opens. When no `beforeprint` came and `print()` returned at once, the print ends as `blocked` (`ChromeExportState`), and the
+  key is the browser's from then on.
+  ⌘P: the inner shell takes the key from the page while it can print (`__frame_host_keys`, `takesPrintKey`); for one pressed in
+  the Shell around it, `chrome_report` says `prints` and the Shell sends `chrome_cmd {cmd: 'print'}`, or it starts the `print`
+  export of an editor that has one (`printPage` in `shell/bridge.ts`). A print the browser starts itself (its menu, a page's own `print()`)
+  gets no such layout: `page/print-pass.ts`, in every page, keeps window heights, drawings and scroll places through it, and the
+  print rules of both shells (`shell.css`, `shell/src/styles.css`) show the page's frame alone, as tall as the page says it is
+  (`__frame_page_height`, passed up as `page_height`). Tests: `frame-print.test.ts`, `e2e/page-print.test.mjs`.
 - **Embeds in a page** (`use('embed')`, on this computer and on a site): the runtime (`frame/client/runtime.ts`) asks `embed.resolve`
   through the inner shell, which answers `snapshot`, `nested` (its own address has `open_artifacts_embed=1`) and
   `unsupported` (no outer Shell it speaks to) itself and hands the rest to the frame core: `FrameEnv.embeds` (on this
@@ -2393,10 +2475,23 @@ when its controller is released, another replaces it or the page reloads.
   `embed_emit` back to that origin (`docs/spec/embed.md`), as well as the editor's `embed_part` when the part the
   address names is not there (`editor-kit/src/part-report.ts`; the page hides the frame under a line and Open, and a
   canvas's live card does the same). It hands its page no board port. New whiteboard cards can use an `embed_size`
-  report to adjust their height and a local page's optional `tall` hint to fit narrow content. A live card's Shell also passes up `embed_escape`,
-  an Escape its page made nothing of (`runtime/src/unused-escape.ts` in the editors, `frame/client/page.ts` in a page), and
-  a whiteboard takes the keyboard back on the card (`watchCardEscape`). A page artifact's inner
-  shell under `open_artifacts_card=read` adds `card=read` to every `/api/frame/*` request, and `viewerOf` serves it as
+  report to adjust their height and a local page's optional `tall` hint to fit narrow content.
+  The runtime keeps at most 12 embeds that left the view (`embedsAway`); the others wait (`over_cap`) and start again near
+  the view. A link may name a page of the artifact's folder (`?path=`) and a route (`#/…`): `embed.resolve` checks the
+  path (`pagePathOf`), and the route goes in through the address the Shell opens at, as any place does. A page that is
+  shown inside another (the inner shell says so in the frame's name, `within`) shows only the part its fragment names (`client/page/shown-part.ts`),
+  scrolls alone unless the person's own act leads somewhere (`stays-inside.ts` keeps focus and scrolling in,
+  `page-around.ts` takes the page around along), and has `data-embedded` on its root (`shown-inside.ts`). With
+  `{server, tool, input}` the embed shows a connector's app instead (`client/mcp-app.ts`): the page's `mcp` module calls the
+  tool and reads its `ui://` page, which runs from `srcdoc` in a frame without an origin and speaks MCP Apps' JSON-RPC
+  with the runtime.
+- **Input a live card leaves to its board**: a card's Shell passes up what its page made nothing of. `embed_escape` goes
+  up in any case, also for a Tab after two Escapes in a page that keeps Tab (`client/page/tab-way-out.ts`); keys that turn or scroll, wheel turns, pinches and drags only when the board takes them (`card_takes`;
+  `protocol/src/card-input.ts`, `shell/src/shell/card-input.ts`). What a page made nothing of is judged by
+  `runtime/src/unused-keys.ts` and `unused-gestures.ts`, over `scroll-room.ts`, in the editors and (from
+  `frame/client/page/card-input.ts`) in a page. In the editors `useCardInput` (`editor-kit/src/use-card-input.tsx`) hears
+  them: a show turns its slides, a board pans and zooms, the card is dragged, and Escape gives the keyboard back.
+- **Embeds view-only, and on a site**: a page artifact's inner shell under `open_artifacts_card=read` adds `card=read` to every `/api/frame/*` request, and `viewerOf` serves it as
   a `view` viewer that cannot comment, so view-only holds on the server (also for a page in a board's or design's card).
   On a site the page cannot frame the app origin (the page's frame is on a content domain, and the session cookie is
   SameSite=Lax), so the outer Shell draws the embedded Shell as an overlay. `FrameEnv.embeds.resolve(link, req)` on the
@@ -2408,7 +2503,8 @@ when its controller is released, another replaces it or the page reloads.
   `embed_place` and `embed_drop`. The Shell (`shell/embed-overlay.ts`) builds `/a/<id>?toolbar=0&ask=0&open_artifacts_embed=1`
   itself, draws it in a layer over its content frame with a footer, lets it take the pointer only at 160 × 120 px or
   more after 500 ms in place, and sends the embedded Shell's hello, size, emit and missing part, and wheel scrolls
-  over it, back as `embed_event`. The embedded Shell opens its channel only to a parent on its own origin. `/a/<id>` with
+  over it, back as `embed_event`. An overlay the person had the focus in is taken away 5 seconds later, out of sight
+  (`embed-overlay-view.ts`). The embedded Shell opens its channel only to a parent on its own origin. `/a/<id>` with
   `open_artifacts_embed=1` answers with `frame-ancestors 'self'` (plus the portals), every other answer stays `'none'`,
   and a Shell of an artifact allows `frame-src 'self'`.
 
@@ -2630,6 +2726,7 @@ when its controller is released, another replaces it or the page reloads.
     limit counts only readable rows), a refused write is `invalid_argument`, and change events reach a connection
     only for paths its viewer may read. A lease's holder is the viewer's id plus the page's string; a busy answer
     names the holder only when it is the viewer's own (another tab). Rules that break the grammar fail closed (only the owner reads or writes).
+    A `set` with `merge: true` is a write like any other, merged by `DbStore.merge` over the stored document, never in the page.
   - `artifact` publish, sync and edit: `admin` and up (`not_writer`); on a site `{artifact: {publish: false}}` makes
     them `not_granted` for everyone (locally the declaration is not read for it, as before). The `title` and
     `agent`/`activity` routes follow the same levels.
@@ -2647,6 +2744,8 @@ when its controller is released, another replaces it or the page reloads.
   - `user`: where `FrameEnv.withholdIdentity` (a site), name and avatar only under the `profile` scope, email only
     under `email` (in `session.me` too); `profiles`, `search` (only under `profile`, for a viewer who edits or
     comments) and `access` answer only about `FrameEnv.people()`. Locally as before: names, no email, an empty search.
+    `profiles` with `roles: true` adds `roleWords` (`access.ts`) from each person's level and `canComment`, for an editor under
+    `profile` and at most 32 people a call; a site fills `canComment` in `framePeople`, clipped to the roles the viewer may see.
   - `room`: on a site, `from` (and the publish echo's) is the viewer's own connection (a client id that is not one
     sends nothing; locally the id as given, as before); on a site `by` only
     when `user` is declared and names only under `profile`; topics are `admin`-only unless

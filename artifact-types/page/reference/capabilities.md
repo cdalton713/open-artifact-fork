@@ -34,6 +34,7 @@ const db = await window.openArtifacts.use('db');
 const doc = db.doc('settings/main');
 await doc.set({ theme: 'dark' });            // replace
 await doc.update({ counts: { visits: 1 } }); // merge into an existing document; {"__delete__": true} removes a field
+await doc.set({ font: 'serif' }, { merge: true }); // merge the same way, and create the document when there is none
 const snap = await doc.get();                // snap.exists, snap.data(), snap.get('theme')
 await doc.delete();
 
@@ -51,6 +52,8 @@ const stop = notes.onSnapshot((s) => render(s.docs), (err) => console.warn(err.c
 - `onSnapshot` on a document or a query calls back at once and on every change, from this view, other views or the
   agent. `docChanges()` on a query snapshot lists what was added, modified or removed. At most 64 live at once.
 - Snapshots and their document bodies are read-only. Clone a body before editing it. Unchanged documents keep the same identity between listener updates. Apply `docChanges()` in order; each index reflects any preceding changes.
+- Data is plain JSON. A `Map`, bytes, a `Blob` or a circular object is refused with `invalid_argument` and nothing is
+  written; store a file with `assets` and keep its `url` in the document.
 - `doc.acquire({ ttlMs })` / `doc.release()`: a short lease, so only one view does something at a time.
 
 ### `network`
@@ -92,6 +95,12 @@ On this computer the viewer is always the owner.
 
 - `me()`: `{ id, name, avatarUrl, color, email, isOwner, canEdit }` (here `email` is `null`).
 - `id()`, `name()`, `isOwner()`, `canEdit()`, `can(permission)`, `profiles(ids)`, `access(ids)`.
+- `profiles(ids, { roles: true })` also fills each entry's `roles` on a site, for a viewer who can edit, with `profile`
+  among the declared scopes. The words run from `viewer` through `contributor`, `editor` and `manager` to `owner`, and a
+  person has all of them up to their own, plus `commenter` when they may comment: `includes('editor')` is true for an
+  editor and for the owner. `roles` is `null` where nothing is said: roles not asked for, the viewer's own entry, a
+  guest of the local network, or a call that names over 32 people. An id without an entry is nobody this viewer can
+  see here. Use roles to decide what to offer; the host checks every write itself.
 
 ### `room`: live messages between open views
 
@@ -128,7 +137,17 @@ only for the page's own calls below.
 - `onSendToAgent(listener)` returns an unsubscribe function. Return `{ handled: true, reply }` to finish the send locally, or `{ reply }` to let it continue to the agent. On an unhandled send, the first valid reply (500 UTF-8 bytes) is kept; the agent gets only the person's comment.
 - `openComposer({ element })` opens a comment beside an element. Pass `anchorFor(element)` to `create` to anchor
   a comment there. The thread records a selector, label and bounds for the agent. Use `data-comment-pass` on controls
-  that must keep handling clicks in comment mode.
+  that must keep handling clicks in comment mode. Text the person selects offers a comment on those words, except inside
+  `data-comment-pass` and on a page that places its own pins.
+- A comment's `detail` says what the person marked in the element: `Marked area: only body row 1 to 3 of 8`, or
+  `Selected text: …` with the words. `target.bounds` is then the area's box.
+- A comment follows its words when you rewrite the page. Keep the `id` of what was commented on, and keep it on the same
+  content. Put `data-comment-live` on text that changes by itself, such as a clock or a score.
+- For a slideshow of your own, mark the slides as siblings (`class="slide"`, `data-deck-slide` or
+  `aria-roledescription="slide"`) and change them on the arrow keys, or give the element that holds them `goTo(index)`.
+  A comment on another slide can then be shown.
+- Holding Alt over the page comments with comment mode off. If the page uses Alt itself, set `data-comment-alt="off"` on
+  `<html>`.
 
 - **Comments.** Every page can be commented on without a declaration (the viewer clicks a target, or tabs to text and
   presses Enter): keep page content accessible. Declare `comments` only when the page itself calls the comments API:
@@ -170,14 +189,15 @@ const { text } = await sample('Summarize in one sentence:\n\n' + article, {
 const data = await sample.json('Give {"title", "tags"} for this text as JSON:\n\n' + article);
 ```
 
-- `sample(input, options?)` resolves `{ text, truncated, modelTierApplied, modelApplied? }`. `input` is a prompt
+- `sample(input, options?)` resolves `{ text, truncated, modelTierApplied, modelApplied?, sources? }`. `input` is a prompt
   string, or turns `[{ role: 'user' | 'assistant', content }]` that start and end with `user`; at most 256 KB of text
   and 1,000 turns. `truncated` means the answer hit the output length or the time limit.
 - `sample.json(input, options?)`: the same call, resolving with the reply read as one JSON value (the whole reply, the
   body of its one code fence, or the text from the first `{`/`[` to the last `}`/`]`). A reply without one rejects
   `invalid_json` with the raw reply on `text`.
 - `sample.limits()`: what this view can send, asking nobody: `maxPromptBytes`, `modelTiers`, `tools` (when the source
-  runs page tools) and `images` (when the page declares them and the source takes them).
+  runs page tools), `images` (when the page declares them and the source takes them) and `webSearch: { maxSearches }`
+  (when the page declares it and the source can search).
 - Options, all optional:
   - `onText({ text, delta })`: the answer as it is written. `text` is always the previous `text` plus `delta`; never
     called after the promise settles or the signal aborts; a cached answer, or a source that cannot stream, is one call.
@@ -197,10 +217,11 @@ const data = await sample.json('Give {"title", "tags"} for this text as JSON:\n\
     The page makes each one smaller before it leaves: about 1.2 megapixels, at most 1,568 px a side, at most 2 MB
     each and 5 MB for the call (JPEG for a photo, PNG or WebP with transparency). One that cannot be made small
     enough rejects `image_rejected`.
+  - `webSearch: true`: the model may search the web for this call; see "Web search" below. Not with `tools`.
 - A failed call rejects with a plain object `{ code, message, text? }` (not an `Error`); `text` is what had streamed.
   Codes: `cancelled`, `invalid_request`, `prompt_too_large`, `transform_error`, `queue_overflow`, `not_granted`,
   `sampling_disabled`, `not_declared`, `capability_disabled`, `capability_removed`, `images_unavailable`,
-  `tools_unavailable`, `rate_limited`, `session_expired`, `image_rejected`, `refused`, `empty_completion`,
+  `tools_unavailable`, `web_search_unavailable`, `rate_limited`, `session_expired`, `image_rejected`, `refused`, `empty_completion`,
   `invalid_json`, `upstream_error`. Treat a code you do not know as `upstream_error`; do not retry from code.
 - An artifact runs 2 calls at once (1 with images); 4 more wait their turn, and one more rejects `rate_limited`, as
   does a call over the person's limits (the artifact's hour, the source's day). Before the page side of `sample` has loaded, 6 calls may wait;
@@ -215,6 +236,38 @@ total or hourly limit; refusals of the same code in the same minute show as one 
 change the source or stop allowing the page. A source that reads files while it writes (an agent app's command line
 run read-only) can be allowed for this page only, and the dialog says so.
 Where no Open Artifacts window shows the page, the call waits on an "Allow in Open Artifacts" link instead.
+
+**Web search.** Declare `capabilities: {"sample": {"webSearch": true}}`, then ask for it call by call:
+
+```js
+if ((await sample.limits()).webSearch) searchButton.hidden = false;
+
+const { text, sources = [] } = await sample('What changed in the rules for e-bikes this year?', { webSearch: true });
+answer.textContent = text;
+for (const { url, title } of sources) {
+  const link = Object.assign(document.createElement('a'), { href: url, textContent: title, target: '_blank', rel: 'noopener' });
+  list.append(link);
+}
+```
+
+- Use it for a question about something recent, or one whose answer the reader will want to check. It takes longer, and
+  the provider charges the person's key for the searches on top of the tokens. A call makes at most 5
+  (`limits().webSearch.maxSearches`); the model decides whether it needs any and what to look for. It cannot be sent to
+  read an address you name.
+- `sources` holds the pages the answer cites, `{ url, title }` each, and is empty when it cites none. Put them beside
+  the answer as links. `sample.json` resolves with the value alone, so have the prompt ask for the addresses as a field
+  of it.
+- The answer, titles and addresses come from the web. Insert them with `textContent`, never as HTML; an address you took
+  out of a `json` value becomes a link only when it starts with `http://` or `https://`.
+- Only some sources can search: the person's own API key, for some providers and at the provider's own address. A
+  compatible endpoint, an agent app, and every source on a site cannot. There the option is ignored with a note in the
+  console: the model answers from what it knows and the result has no `sources`. So offer a search only when `limits()`
+  has `webSearch`, and tell an answer without `sources` apart in the page.
+- `tools` and `webSearch` in one call reject `invalid_request`: search in one call, then hand its text to another. A
+  source that refuses the search itself (switched off for the account) rejects `web_search_unavailable`.
+- The words searched for reach an outside search service. Keep private data out of a prompt that may search. The dialog
+  tells the person that the page can have the web searched, and asks again when they allowed the page, its type or every
+  artifact before it said so.
 
 Write the page so it works when the answer is `not_granted`: say that a model is needed, and offer a button that calls
 again (or `permissions.request('sample')`).
@@ -428,7 +481,12 @@ Always granted.
 ### `hot`: the page across a change of its files
 
 Always there, as `window.openArtifacts.hot` (and `use('hot')`), and never declared. When the artifact's files change,
-open views reload and keep the page's scroll and the scroll of boxes with an `id`. A focused `textarea` or text,
+open views reload. The old view stays on the screen until the new one has drawn, for at most 6 seconds, so a page needs
+no loading screen for this; what the person scrolls, types and presses meanwhile goes to the new view. The view stays on
+the words the person was reading, also when text or late pictures above them move the page, and boxes with an `id` keep
+their scroll. After a request the person sent from the Ask pane, the view goes to the largest change instead, unless the
+person scrolled, pressed or typed something since. Pictures and style sheets of the page's own that a lost connection cut
+off load again by themselves once it is back. A focused `textarea` or text,
 search, URL or telephone input with a stable `id` keeps the person's draft (up to 8,192 UTF-16 code units) and
 selection when its type, name and default are unchanged. A value set by the new page takes precedence. Sensitive
 fields, including those marked `autocomplete="off"`, are excluded. Restoring a draft does not dispatch an `input`
@@ -488,6 +546,9 @@ instead.
   `#<id>`, a doc's heading, a design's `#artboard-<name>` (that artboard alone and view-only; an interactive one
   plays). The whole artifact still loads, so a part hides nothing from the viewer. The form
   `{tool: 'render_artifact', input: {slug, input}}` (the tool-call form a page made elsewhere may use) works too.
+- A page shows the element its `#name` names and nothing beside it; for a heading, everything under that heading. A page
+  that routes by its address opens at `#/orders/7`. `?path=guide/setup.html`, before any `#`, opens another page of the
+  same artifact.
 - The element is a `div` or a `section`. The embed draws its own frame, so give the element no border, padding,
   background or shadow. Its children show where the embed does not (blocked, or embeds not running here): a link or a
   line that stands on its own. A link to an artifact of this computer leads nowhere on a site: on a site, link to the
@@ -496,20 +557,27 @@ instead.
   (`70vh`, `480px`) for an artifact made from a type (doc, sheet, deck, board, dashboard, design, film), for a page
   that fills its window (`height: 100vh`), and when you pass `input` to a page that does not call `embed.fit(true)`.
   Without a height or a reported one, the frame is 480px. The bottom 44px of the element is the embed's footer: the
-  artifact's kind and title, and **Open**, which opens it in a new tab.
+  artifact's kind and title, and **Open**, which opens it in a new tab. The element gets a `load` event each time the
+  embedded page says its height.
 - The person may edit it in the embed. To show it view-only, add `editable: false` beside `slug`: the embed then refuses
   saves, votes and forms included, and an embedded page's `user.canEdit()` is `false`.
 - An artifact made from a type matches the background behind the element, else the viewer's scheme; a page that is
-  always light or always dark adds `theme: 'light'` or `'dark'`. An embedded page keeps its own colors.
+  always light or always dark adds `theme: 'light'` or `'dark'`. An embedded page keeps its own colors. The embed
+  follows when the page switches its look.
 - `render(element, call)` never rejects: it resolves `{ status, reason, update(call), remove(), onStatus(fn),
   onMessage(fn) }`. `status` is `loading`, `live`, `blocked` or `fallback`, `reason` says why for the last two, and
-  `onStatus` hears each later `{ status, reason }`. `blocked` reasons: `not_found`
-  (no artifact by that link that the viewer may open), `self`, `nested` (this page is itself embedded), `too_many` (12 at
-  once), `element` (not an element that can hold one), `bad_call`, `timeout` (it did not start within 20 seconds).
-  `fallback` (`unsupported`, `snapshot`): embeds do not run in this view.
+  `onStatus` hears `{ status, reason }` now and at each change. `blocked` reasons: `not_found`
+  (no artifact by that link that the viewer may open), `self`, `nested` (this page is itself embedded), `element` (not an
+  element that can hold one), `bad_call`, `timeout` (it did not start within 30 seconds), `part_missing` (the artifact
+  has nothing by the name after `#`; it goes back to `live` when it does). `fallback` reasons: `unsupported` or
+  `snapshot` (embeds do not run in this view; with `cause: 'csp'`, the page's own `frame-src` keeps the frame out),
+  `over_cap` (see below).
+- A page can hold any number of embeds. Those near the view run, and so do the last 12 that left it; the others keep
+  their size, show the element's children (`fallback`, `over_cap`) and start again when they come near.
 - `update(call)` takes a whole call, as `render` does. Render once for each element, keep the element when the page
   redraws (no `innerHTML` over it), and call `remove()` before it leaves the page; `remove()` shows its children again
-  (status `fallback`, reason `removed`).
+  (status `fallback`, reason `removed`). A second `render` on an element takes over from the first (`replaced`).
+  Either takes a function that returns the call, too: it is asked each time the embed starts.
 - To pass data, add `input: {…}` (JSON) in the form the artifact documents, and change it with `update`. Its author's
   code reads it, so send nothing private. `onMessage(fn)` hears what the embedded page emits: untrusted.
 - On a site each viewer sees only what they may open themselves: an artifact not shared with them is `blocked`
@@ -518,12 +586,30 @@ instead.
   least 160 × 120 px, and the embed takes clicks only while that much of it shows and once it has stayed in place for
   half a second; a wheel over it scrolls the page. While comments are open on the page, the embeds are hidden.
 
-A page made to be embedded gives its parts stable ids (its `#name` views). There `use('embed')` gives, beside `render`:
+**A connector's app.** Some tools of connectors show their answer in an interactive page of their own (MCP Apps). Where
+[`mcp`](#mcp-tools-of-the-persons-connectors) is served, the page can show it: `embed.render(element, { server: 'crm', tool:
+'show_pipeline', input: { region: 'EU' } })`.
 
+- Declare the tool under `mcp`, and every tool its app calls: the app goes through the same declaration, questions and
+  limits as `mcp.callTool`. Only a tool that shows such a page in a conversation has an app. A connector lent by an agent
+  app (`host:…`) has none here.
+- The tool runs again, as the viewer, each time the embed starts or its input changes. Use it only for tools that
+  change nothing.
+- `blocked` with `needs_allow`: the person did not let the page use the connector. `fallback` with `failed`: the tool has
+  no app, or it did not start; with `unsupported`: no connectors in this view. An element with children shows them then.
+- The app runs in a frame of its own that can read nothing of the page, and loads only from the addresses its connector
+  names. A page with a content policy of its own passes that on to the app.
+
+A page made to be embedded gives its parts stable ids (its `#name` views). Shown in another artifact, its root element has
+the attribute `data-embedded`, for styles that apply only there. There `use('embed')` gives, beside `render`:
+
+- `host()`: `{ id }` of the page artifact that shows this one, or `null`.
 - `embedded`: whether a page embeds this one now. `input()`: the input it passed, or `null`. `onInput(fn)`: hears each
   new input (returns the function that stops it). Both untrusted.
 - Without input the element follows this page's height by itself. `fit(true)` makes it follow with input too, so call
-  it only where the height tells nothing private; `fit(false)` stops.
+  it only where the height tells nothing private; `fit(420)` asks for that height, px; `fit(false)` stops.
+- The page around moves for what the person does here, such as a press that scrolls to an element, and never for what a
+  script does by itself.
 - `emit(json)` (at most 64 KB) sends to the page that embeds this one, which can show it to people who cannot open this
   page: emit only what they may see. It returns `false` when nothing embeds the page.
 - To heed `editable: false`, hide editing controls when `user.canEdit()` is `false`.
@@ -539,7 +625,7 @@ Write the page so it still works.
 | `paste` | `capability_disabled` |
 
 On a site (a page published to a self-hosted Open Artifacts), `sample` runs with each viewer's own key, added in the
-same dialog and kept in their browser. A viewer may have none, and a site may turn it off, where every call rejects
+same dialog and kept in their browser, and never searches the web. A viewer may have none, and a site may turn it off, where every call rejects
 `tools_unavailable`: treat `not_granted` and `tools_unavailable` as outcomes the page shows, not as bugs.
 
 There, `media` is made only for the artifact's owner and editors, with their own key (kept in their browser) or the

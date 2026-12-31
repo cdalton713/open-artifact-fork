@@ -210,6 +210,22 @@ describe('shell model', () => {
     assert.equal(new URL(pageAddress({ ...boot, type: 'data' }, address, true)!).searchParams.get('open_artifacts_embed'), '1', 'every type, as the card');
   });
 
+  it('opens a page artifact at a name or a route, on the page its path names, and tells an embed who shows it', () => {
+    const boot = { id: 'art_b', page: 'http://127.0.0.1:4801/f/art_b/', type: 'page' };
+    const at = (rest: string, embedded = false, type = 'page'): URL => new URL(pageAddress({ ...boot, type }, `http://127.0.0.1:4801/a/art_b${rest}`, embedded)!);
+    for (const hash of ['#totals', '#/', '#/orders/7?tab=2']) assert.equal(at(hash).hash, hash);
+    for (const hash of ['#comment-1', '#a=b', '#settings', `#/${'x'.repeat(1024)}`]) assert.equal(at(hash).hash, '', hash);
+    assert.equal(at('#/orders/7', false, 'data').hash, '');
+    assert.equal(at('?path=guide.html#setup').searchParams.get('path'), 'guide.html');
+    assert.equal(at('?path=/guide/setup.html%3Fx=1').searchParams.get('path'), 'guide/setup.html?x=1');
+    for (const path of ['', '..%2Fx.html', 'a/../../x.html', 'https:%2F%2Fevil.example%2F', 'a%23b', 'a%5Cb', 'a%20b', 'x'.repeat(2001)]) {
+      assert.equal(at(`?path=${path}`).searchParams.has('path'), false, path);
+    }
+    assert.equal(at('?path=guide.html', false, 'docs').searchParams.has('path'), false);
+    assert.equal(at('?open_artifacts_embed=1&open_artifacts_host=art_a', true).searchParams.get('open_artifacts_host'), 'art_a');
+    assert.equal(at('?open_artifacts_host=art_a', true).searchParams.has('open_artifacts_host'), false, 'only an embed has one');
+  });
+
   it('hands a design its page or a readable place link, and nothing else', () => {
     const boot = { id: 'canvas', page: 'http://localhost:8000/', type: 'design' };
     const address = 'http://localhost:8100/a/canvas';
@@ -252,7 +268,7 @@ describe('shell model', () => {
     assert.equal(pageOf('#page=sht_a.0'), 'sht_a.0');
   });
   it('names the agent: host, then boot, then fallback', () => {
-    assert.equal(agentNameOf({ origin: 'x', caps: {}, agentName: 'Helper', declared: false, via: 'frame', theme: null, destinations: [], sidebar: null, language: null }, { agentName: 'Boot' }, 'Agent'), 'Helper');
+    assert.equal(agentNameOf({ origin: 'x', caps: {}, agentName: 'Helper', declared: false, via: 'frame', theme: null, destinations: [], sidebar: null, shown: true, language: null }, { agentName: 'Boot' }, 'Agent'), 'Helper');
     assert.equal(agentNameOf(null, { agentName: 'Boot' }, 'Agent'), 'Boot');
     assert.equal(agentNameOf(null, { agentName: '' }, 'Agent'), 'Agent');
   });
@@ -299,7 +315,7 @@ describe('shell model', () => {
   });
 
   it('opens sessions only with a sessions host and an owner session', () => {
-    const host = { origin: 'x', caps: { sessions: true }, agentName: null, declared: false, via: 'frame' as const, theme: null, destinations: [], sidebar: null, language: null };
+    const host = { origin: 'x', caps: { sessions: true }, agentName: null, declared: false, via: 'frame' as const, theme: null, destinations: [], sidebar: null, shown: true, language: null };
     assert.equal(canOpenSession(host, owner()), true);
     assert.equal(canOpenSession(host, owner({ session: null })), false);
     assert.equal(canOpenSession({ ...host, caps: {} }, owner()), false);

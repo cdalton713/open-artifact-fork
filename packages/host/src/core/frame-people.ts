@@ -12,6 +12,7 @@ interface FramePerson extends Pick<UserRecord, 'id' | 'name' | 'email'> {
   avatarUrl: string | null;
   color: string;
   level: FrameLevel;
+  canComment: boolean;
 }
 
 /** A level of the frame core for a role on the site. */
@@ -77,7 +78,7 @@ export async function framePeople(catalog: Catalog, config: HostConfig, access: 
   for (const [id, { role, showEmail }] of members) {
     const user = users.get(id);
     if (!user || user.disabledAt !== null) continue;
-    people.push({ id, name: user.name, email: showEmail ? user.email : null, avatarUrl: user.avatar, color: frameColorOf(id), level: frameLevelOf(role).level });
+    people.push({ id, name: user.name, email: showEmail ? user.email : null, avatarUrl: user.avatar, color: frameColorOf(id), ...frameLevelOf(role) });
   }
   return people;
 }

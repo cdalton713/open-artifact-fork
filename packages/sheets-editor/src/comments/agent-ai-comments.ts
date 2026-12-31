@@ -386,7 +386,8 @@ export function createHostComments(
         setUi?.({
           composer: {
             ...composer,
-            sendToAgent: isForAgent,
+            // Otherwise it opens as the person last left the box on this sheet.
+            ...(isForAgent && { sendToAgent: true }),
           },
         }).then((state) => {
           if (state?.composer?.anchor === composer.anchor) return state;

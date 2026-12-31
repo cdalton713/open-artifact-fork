@@ -164,14 +164,20 @@ export class ArtifactPane {
 
   focus(url) {
     this.current = url;
-    for (const [key, { view }] of this.views) view.setVisible(key === url);
+    for (const [key, { view, embed }] of this.views) {
+      view.setVisible(key === url);
+      embed.setShown(key === url);
+    }
     this.layout();
   }
 
-  /** Hides the pane; the views stay, with their state, for the next open. */
+  /** Hides the pane; the views stay, with their state, for the next open. What a page plays stops until then. */
   hide() {
     this.current = null;
-    for (const { view } of this.views.values()) view.setVisible(false);
+    for (const { view, embed } of this.views.values()) {
+      view.setVisible(false);
+      embed.setShown(false);
+    }
     this.layout();
   }
 

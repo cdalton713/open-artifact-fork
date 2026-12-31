@@ -13,8 +13,8 @@
  * locally. Deviations are marked "Here:". `sample` lives in sample.ts, which
  * this script loads on the page's first `use("sample")` or call.
  *
- * A plain script: types are imported, nothing else, so Node can serve it from
- * source with its types stripped, and esbuild builds it as one IIFE.
+ * Served as one classic script: esbuild bundles it with the few modules it
+ * imports, or from source the server joins them (`clientScriptFromSource`).
  */
 
 import type { CommentPlace } from '@openartifactsai/protocol';
@@ -36,13 +36,23 @@ import type {
 import type { SampleFunction, SampleLimits } from '@openartifactsai/protocol/sample';
 import type { SampleHost, SampleModule } from './sample.ts';
 import type { McpPageHost, McpPageModule } from './mcp.ts';
+import type { RunningApp } from './mcp-app.ts';
+import { selectedWords } from './page/selection.ts';
+import { areaInWords, boxOfShares, elementOfArea, heldChildren, readShares, sharesOf, SMALLEST_AREA } from './runtime/areas.ts';
+import { isSeen, visibleMiddle, wordsOverScene, type Box } from './runtime/boxes.ts';
+import { turnToSlideOf } from './runtime/deck.ts';
+import { enterOnOwnStops, watchAlt } from './runtime/keys.ts';
+import { watchPointer } from './runtime/pointer.ts';
+import { findKept, keep, placeAmong, quoteOf, readKept } from './runtime/quotes.ts';
+import { isOtherScreen, readScreen, screenNow } from './runtime/screens.ts';
+import { markOf, readMark, wordFinder } from './runtime/words.ts';
 
 (() => {
   'use strict';
   const w = window as Window & {
     __OPEN_ARTIFACTS_FRAME?: FrameBoot;
     /** What init said that the page module (client/page.ts) uses: it may start after init came. */
-    __openArtifactsShellInit?: { hostKeys: unknown; hostVisible: unknown };
+    __openArtifactsShellInit?: Record<string, unknown>;
     openArtifacts?: FramePageRuntime & { __openArtifactsFrame?: boolean };
   };
   function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,6 +75,9 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   const SAMPLE_SRC = '/_runtime/open-artifacts-sample.js';
   const SAMPLE_LOAD_MS = 15_000;
   const MCP_SRC = '/_runtime/open-artifacts-mcp.js';
+  const PAGE_SRC = '/_runtime/open-artifacts-page.js';
+  const BEHAVIOR_WAIT_MS = 1000;
+  const MAX_BEHAVIOR_TRIES = 4;
   /** The protocol's SAMPLE_MAX_QUEUED_BEFORE_START (a plain script: no values imported; a test holds them equal). */
   const SAMPLE_MAX_EARLY = 6;
   const grants: string[] = Array.isArray(boot.grants) ? boot.grants.slice() : [];
@@ -155,7 +168,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     initDone = true;
     if (packet) {
       if (typeof packet.brokerGen === 'number') brokerGen = packet.brokerGen;
-      w.__openArtifactsShellInit = { hostKeys: packet.hostKeys, hostVisible: packet.hostVisible };
+      const { hostKeys, hostVisible, hostShown, inFront, asked } = packet;
+      w.__openArtifactsShellInit = { hostKeys, hostVisible, hostShown, inFront, asked };
       const grants = new Set<string>();
       if (isRecord(packet.capabilities)) {
         for (const [name, grant] of Object.entries(packet.capabilities)) {
@@ -171,7 +185,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       };
       shimDevices();
       // Another page shows this one in an embed: its input, and the height reporting, start now.
-      if (isRecord(packet.embed) && packet.embed.embedded === true) startEmbedded(packet.embed.input);
+      if (isRecord(packet.embed) && packet.embed.embedded === true) startEmbedded(packet.embed.input, packet.embed.host);
       else if (packet.measureCard === true) {
         measureCard = true;
         followHeight();
@@ -258,6 +272,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   let anchorSerial = 0;
   let anchors: { callbacks: FrameAnchorCallbacks; registration: number; draftIds: Set<string> } | null = null;
   let commentsMode = false;
+  /** This person can comment here. */
+  let commentsOffered = false;
 
   window.addEventListener('message', (ev: MessageEvent<unknown>) => {
     if (ev.source !== parentWin || ev.origin !== SHELL) return;
@@ -326,6 +342,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     if (d.__frame_hot_capture === true) return onHotCapture(d);
     if (d.__frame_hot_update === true) return onHotUpdate(d);
     if (d.__open_artifacts_comments === true) onCommentsEvent(d);
+    if (d.__frame_comments === true) commentsOffered = d.available === true;
   });
 
   
@@ -454,6 +471,28 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   const dbCall = <M extends keyof DbReply>(method: M, arg: unknown): Promise<DbReply[M]> =>
     call<DbReply[M]>('db', method, arg, 'DbError');
 
+  /** The name of a value whose content JSON would drop without a word (a Map, bytes, a File), else ''. */
+  function droppedByJson(value: unknown): string {
+    if (typeof value !== 'object' || value === null) return '';
+    const kind = Object.prototype.toString.call(value).slice(8, -1);
+    if (/^(Object|Array|String|Number|Boolean)$/.test(kind)) return '';
+    return ArrayBuffer.isView(value) || Object.keys(value).length === 0 ? kind : '';
+  }
+  /** A call that carries a document's data: what JSON cannot carry is refused here, before anything leaves. */
+  function dbSave<M extends 'set' | 'update' | 'add' | 'acquire'>(method: M, data: FrameDocument | undefined, arg: (json: FrameDocument | undefined) => unknown): Promise<DbReply[M]> {
+    let lost = '';
+    try {
+      const text = JSON.stringify(data, (_field, value: unknown) => {
+        lost ||= droppedByJson(value);
+        return value;
+      });
+      if (!lost) return dbCall(method, arg(data === undefined ? data : JSON.parse(text) as FrameDocument));
+    } catch (error) {
+      lost = error instanceof Error ? error.message : String(error);
+    }
+    return Promise.reject(frameError('invalid_argument', `Document data must be plain JSON data (${lost}).`, null, 'DbError'));
+  }
+
   function observer<T>(next: FrameSnapshotListener<T>, error?: (reason: FrameDbError) => void) {
     const handler = typeof next === 'function' ? next : next?.next?.bind(next);
     if (typeof handler !== 'function') throw new TypeError('onSnapshot needs a callback.');
@@ -519,12 +558,12 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       },
       collection: (sub: string) => collectionRef(`${full}/${sub}`),
       get: () => dbCall('get', { path: full }).then((r) => docSnap(ref, r && r.exists ? r.data : undefined)),
-      set: (data) => dbCall('set', { path: full, data: clone(data) }).then(() => {}),
-      update: (data) => dbCall('update', { path: full, data: clone(data) }).then(() => {}),
+      set: (data, options) => dbSave('set', data, (json) => ({ path: full, data: json, ...(options?.merge === true ? { merge: true } : {}) })).then(() => {}),
+      update: (data) => dbSave('update', data, (json) => ({ path: full, data: json })).then(() => {}),
       delete: () => dbCall('delete', { path: full }).then(() => {}),
       acquire: (opts) => {
         const o = opts || {};
-        return dbCall('acquire', { path: full, options: { holder: o.holder || holderId(), ttlMs: o.ttlMs === undefined ? 30000 : o.ttlMs, data: o.data } });
+        return dbSave('acquire', o.data, (data) => ({ path: full, options: { holder: o.holder || holderId(), ttlMs: o.ttlMs === undefined ? 30000 : o.ttlMs, data } }));
       },
       release: (h?: string) => dbCall('release', { path: full, holder: h || holderId() }),
       onSnapshot: (next, error) => {
@@ -631,7 +670,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
         if (typeof key !== 'string' || !SEG.test(key)) throw new TypeError('A document id must be one path segment.');
         return docRef(`${full}/${key}`);
       },
-      add: (data: FrameDocument) => dbCall('add', { path: full, data: clone(data) }).then((r) => docRef(r.path)),
+      add: (data: FrameDocument) => dbSave('add', data, (json) => ({ path: full, data: json })).then((r) => docRef(r.path)),
     });
   }
 
@@ -945,7 +984,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     name: () => profile().then((p) => p?.name ?? '', () => ''),
     avatarUrl: () => profile().then((p) => p?.avatarUrl ?? null, () => null),
     email: () => userConfig().then((c) => (c.email === true ? call<string | null>('user', 'email', {}) : null)).catch(() => null),
-    profiles: (ids: unknown) => call<Record<string, PagePerson> | null>('user', 'profiles', { ids: Array.isArray(ids) ? ids : [ids] }).catch(() => ({})),
+    profiles: (ids: unknown, options) =>
+      call<Record<string, PagePerson> | null>('user', 'profiles', { ids: Array.isArray(ids) ? ids : [ids], ...(options?.roles === true ? { roles: true } : {}) }).catch(() => ({})),
     access: (ids: unknown) => call<Record<string, FrameLevel | null> | null>('user', 'access', { ids: Array.isArray(ids) ? ids : [ids] }).catch(() => ({})),
     search: (q: unknown) => call<PagePerson[] | null>('user', 'search', { q: String(q || '') }).catch(() => []),
   };
@@ -1070,8 +1110,10 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     const r = anchorBounds(el);
     const x = ev && r.width ? (ev.clientX - r.left) / r.width : 0.5;
     const y = ev && r.height ? (ev.clientY - r.top) / r.height : 0.5;
-    return { path: cssPath(el), x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+    const at = { path: cssPath(el), x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+    return isPageItself(el) ? { ...at, screen: screenNow() } : { ...at, words: markOf(el) };
   }
+  const isPageItself = (el: Element): boolean => el === document.body || el === document.documentElement;
   function labelFor(el: Element | null): string {
     const text = String((el && (el.getAttribute('aria-label') || el.textContent)) || '')
       .replace(/\s+/g, ' ')
@@ -1189,14 +1231,11 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       return undefined;
     }
   }
-  /** The element a fallback anchor (`{path}`) names now, else null. */
+  const finder = wordFinder(() => onPlaceMove());
+  /** The element a fallback anchor names now: at its path, or where its words went; else null. */
   function anchorElement(anchor: unknown): Element | null {
     if (!isRecord(anchor) || typeof anchor.path !== 'string') return null;
-    try {
-      return anchor.path ? document.querySelector(anchor.path) : document.body;
-    } catch {
-      return null;
-    }
+    return anchor.path ? finder.find(anchor.path, readMark(anchor.words)) : document.body;
   }
   /** The element at a viewport point, else null. */
   const elementAt = (p: PagePoint | null): Element | null => (p && Number.isFinite(p.x) && Number.isFinite(p.y) ? document.elementFromPoint(p.x, p.y) : null);
@@ -1235,17 +1274,23 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
 
   function pinsShown(): boolean {
     if (anchors) return !!placedDoc && (commentsMode || (anchors.callbacks.pinsOutsideMode === true && shellThreads.length > 0));
-    return fallbackOn;
+    return fallbackOn || !!fallbackDraft;
+  }
+  /** The element an anchor's pin is on, while it shows: not in a hidden part, behind a dialog, or on another screen. */
+  function shownAnchorElement(anchor: unknown): Element | null {
+    if (!isRecord(anchor)) return null;
+    const el = anchor.path ? anchorElement(anchor) : document.documentElement;
+    if (!el) return null;
+    if (isPageItself(el)) {
+      const made = readScreen(anchor.screen);
+      return made && isOtherScreen(made, screenNow()) ? null : el;
+    }
+    const dialog = Array.from(document.querySelectorAll('dialog:modal')).pop();
+    return isSeen(el) && (!dialog || dialog.contains(el)) ? el : null;
   }
   function fallbackPoint(anchor: unknown): PagePoint | null {
-    if (!isRecord(anchor)) return null;
-    let el: Element | null = null;
-    try {
-      el = anchor.path ? document.querySelector(String(anchor.path)) : document.documentElement;
-    } catch {
-      el = null;
-    }
-    if (!el) return null;
+    const el = shownAnchorElement(anchor);
+    if (!el || !isRecord(anchor)) return null;
     const r = anchorBounds(el);
     if (!r.width && !r.height) return null;
     const fx = typeof anchor.x === 'number' && Number.isFinite(anchor.x) ? anchor.x : 0.5;
@@ -1262,6 +1307,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     } else {
       for (const t of shellThreads) map[t.id] = fallbackPoint(t.anchor);
       if (fallbackDraft) map.composer = fallbackPoint(fallbackDraft);
+      markOpenAnchor();
     }
     post({ __open_artifacts_comments_placed: true, map, registration: anchors?.registration });
   }
@@ -1283,13 +1329,22 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   /** The fallback's pins follow the page's layout while comment mode is on. */
   function watchLayout(on: boolean): void {
     if (on && !placeObserver && typeof MutationObserver === 'function' && document.body) {
-      placeObserver = new MutationObserver(onPlaceMove);
+      placeObserver = new MutationObserver((changes) => {
+        if (changes.some((change) => change.type !== 'attributes')) finder.changed();
+        onPlaceMove();
+      });
+      finder.changed();
       placeObserver.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      // What fades or slides in changes nothing in the document while it does.
+      for (const type of MOVED) document.addEventListener(type, onPlaceMove);
     } else if (!on && placeObserver) {
       placeObserver.disconnect();
       placeObserver = null;
+      for (const type of MOVED) document.removeEventListener(type, onPlaceMove);
+      finder.stop();
     }
   }
+  const MOVED = ['transitionrun', 'transitionend', 'animationend'];
 
   const sendListeners = new Set<PageCommentListener>();
 
@@ -1326,6 +1381,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       cursor = `url("data:image/svg+xml,${encodeURIComponent(svg)}") 3 25, crosshair`;
     }
     return `*, *::before, *::after { cursor: ${cursor} !important; }
+      ::highlight(${QUOTE_HIGHLIGHT}) { background-color: rgba(245, 158, 11, 0.35); }
       iframe, object, embed, ::part(artifact-frame) { pointer-events: none !important; }`;
   }
   let cursorStyle: HTMLStyleElement | null = null;
@@ -1344,21 +1400,53 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       if (hoverBox) hoverBox.style.display = 'none';
       return;
     }
-    if (!hoverBox) {
-      hoverBox = document.createElement('div');
-      hoverBox.setAttribute('aria-hidden', 'true');
-      Object.assign(hoverBox.style, {
-        position: 'fixed',
-        zIndex: '2147483647',
-        pointerEvents: 'none',
-        boxSizing: 'border-box',
-        border: '2px solid rgba(245, 158, 11, 0.8)',
-        borderRadius: '2px',
-      });
-      document.documentElement.append(hoverBox);
+    hoverBox ??= frameOnPage('solid');
+    showFrame(hoverBox, el.getBoundingClientRect());
+  }
+  /** A frame over the page in the comments' colour, which no press lands on. */
+  function frameOnPage(line: 'solid' | 'dashed'): HTMLDivElement {
+    const frame = document.createElement('div');
+    frame.setAttribute('aria-hidden', 'true');
+    Object.assign(frame.style, {
+      position: 'fixed',
+      zIndex: '2147483647',
+      pointerEvents: 'none',
+      boxSizing: 'border-box',
+      border: `2px ${line} rgba(245, 158, 11, 0.8)`,
+      borderRadius: '2px',
+    });
+    document.documentElement.append(frame);
+    return frame;
+  }
+  function showFrame(frame: HTMLDivElement, r: Box): void {
+    Object.assign(frame.style, { display: 'block', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  }
+
+  /** The box a person draws, and the area of the comment that is being written or is open. */
+  let areaBox: HTMLDivElement | null = null;
+  let drawing = false;
+  const QUOTE_HIGHLIGHT = 'open-artifacts-comment';
+  function showArea(box: Box | null): void {
+    if (!box) return void (areaBox && (areaBox.style.display = 'none'));
+    if (!areaBox) {
+      areaBox = frameOnPage('dashed');
+      areaBox.setAttribute('data-comment-area', '');
+      areaBox.style.background = 'rgba(245, 158, 11, 0.12)';
     }
-    const r = el.getBoundingClientRect();
-    Object.assign(hoverBox.style, { display: 'block', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    showFrame(areaBox, box);
+  }
+  /** Shows what the open comment is on, when that is less than its element: an area, or words. */
+  function markOpenAnchor(): void {
+    const anchor = fallbackDraft ?? shellThreads.find((t) => t.active)?.anchor;
+    const el = isRecord(anchor) && (anchor.area || anchor.quote) ? shownAnchorElement(anchor) : null;
+    const { area, quote } = isRecord(anchor) && el ? anchor : {};
+    const shares = readShares(area);
+    if (!drawing) showArea(el && shares ? boxOfShares(shares, anchorBounds(el)) : null);
+    if (typeof Highlight !== 'function' || !CSS.highlights) return;
+    const kept = readKept(quote);
+    const words = el && kept ? findKept(kept, el) : null;
+    if (words) CSS.highlights.set(QUOTE_HIGHLIGHT, new Highlight(words));
+    else CSS.highlights.delete(QUOTE_HIGHLIGHT);
   }
   function fallbackMove(ev: MouseEvent): void {
     const target = fallbackTarget(ev);
@@ -1369,24 +1457,72 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     hoverTarget = null;
     if (hoverBox) hoverBox.style.display = 'none';
   }
-  function composeAt(el: Element | null, x: number, y: number): void {
+  interface Composed {
+    label: string;
+    detail?: string;
+    /** Drawn or selected on purpose: it takes the place of a comment being written. */
+    area?: boolean;
+    place: CommentPlace | undefined;
+  }
+  function compose(anchor: PageElementAnchor, at: PagePoint, { place, ...what }: Composed): void {
     fallbackLeave();
-    const anchor = anchorFor(el, { clientX: x, clientY: y });
-    call<{ opened: boolean }>('comments', 'compose', { anchor, at: { x, y }, label: labelFor(el), click: true, ...withPlace(placeOf(el)) })
+    call<{ opened: boolean }>('comments', 'compose', { anchor, at, click: true, ...what, ...withPlace(place) })
       .then((r) => {
-        if (!fallbackOn) return;
-        if (r.opened) fallbackDraft = anchor;
+        // Alt may be let go before the composer has opened; what it is on still shows until it closes.
+        if (!fallbackOn && !composing) return;
+        if (r.opened) {
+          fallbackDraft = anchor;
+          watchLayout(true);
+        }
         queuePlaced();
       })
       .catch(() => {});
   }
-  function fallbackClick(ev: MouseEvent): void {
-    const el = fallbackTarget(ev);
-    if (!fallbackOn || el?.closest('[data-comment-pass]')) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    composeAt(el, ev.clientX, ev.clientY);
+  function composeAt(el: Element | null, x: number, y: number): void {
+    if (el?.closest('[data-uncommentable]')) return;
+    compose(anchorFor(el, { clientX: x, clientY: y }), { x, y }, { label: labelFor(el), place: placeOf(el) });
   }
+  /** A comment on a drawn box: on the element it is of, with the box as its place. */
+  function composeArea(drawn: Box, x: number, y: number): void {
+    if (drawn.width < SMALLEST_AREA || drawn.height < SMALLEST_AREA) return;
+    const el = elementOfArea(drawn, anchorBounds) ?? document.body;
+    const shares = sharesOf(drawn, el, anchorBounds);
+    if (!shares) return;
+    const at = anchorFor(el, { clientX: x, clientY: y });
+    const held = heldChildren(el, drawn, anchorBounds);
+    // The words of an area are those of its parts, and they may come and go.
+    const anchor: PageElementAnchor = { ...at, ...(at.words && held.length ? { words: { tag: at.words.tag } } : {}), area: shares };
+    const box = boxOfShares(shares, anchorBounds(el));
+    const parts = held.length ? ` \u00b7 ${held.length} element${held.length > 1 ? 's' : ''}` : '';
+    const name = isPageItself(el) ? 'the page' : labelFor(el);
+    const words = areaInWords(el, box, anchorBounds);
+    const place = placeOf(el);
+    if (place?.target) place.target.bounds = [tenth(box.left + window.scrollX), tenth(box.top + window.scrollY), tenth(box.width), tenth(box.height)];
+    compose(anchor, { x, y }, { label: `${name.slice(0, PLACE_LABEL_MAX - parts.length)}${parts}`, ...(words ? { detail: `Marked area: ${words}` } : {}), area: true, place });
+  }
+  /** A comment on selected words, quoted for the agent; false when they are in a field, or none show. */
+  function composeQuote(range: Range, x: number, y: number): boolean {
+    const quote = quoteOf(range);
+    const root = range.commonAncestorContainer;
+    const el = root.nodeType === 1 ? (root as Element) : root.parentElement;
+    if (!quote || !el || el.closest('[data-uncommentable]') || root.getRootNode() !== document) return false;
+    const kept = keep(range, el);
+    const place = placeAmong(range, el);
+    const which = place ? `\n(place ${place[0]} of ${place[1]} with these words in this element)` : '';
+    compose({ ...anchorFor(el, { clientX: x, clientY: y }), ...(kept ? { quote: kept } : {}) }, { x, y }, { label: labelFor(el), detail: `Selected text: ${quote}${which}`, area: true, place: placeOf(el) });
+    return true;
+  }
+  /** What the keyboard commented on last: the focus goes back there from the shell. */
+  let keyedStop: Element | null = null;
+  function composeByKey(el: Element, x: number, y: number): void {
+    keyedStop = el;
+    composeAt(el, x, y);
+  }
+  const giveFocusBack = (): void => {
+    const el = keyedStop;
+    keyedStop = null;
+    if (document.activeElement === document.body && (el instanceof HTMLElement || el instanceof SVGElement) && el.isConnected) el.focus({ preventScroll: true });
+  };
 
   // A distinct spelling of zero lets a page take back a stop by setting its own tabIndex, even to zero.
   const temporaryTab = '+0';
@@ -1435,11 +1571,10 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (ev.repeat) return;
-    const r = el.getBoundingClientRect();
-    if (r.top >= innerHeight || r.left >= innerWidth || r.bottom <= 0 || r.right <= 0) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    if (!visibleMiddle(el)) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     const box = el.getBoundingClientRect();
-    const middle = (start: number, end: number, limit: number) => (Math.max(start, 0) + Math.min(end, limit)) / 2;
-    composeAt(el, middle(box.left, box.right, innerWidth), middle(box.top, box.bottom, innerHeight));
+    const at = visibleMiddle(el) ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    composeByKey(el, at.x, at.y);
   }
   function commentFocus(ev: FocusEvent): void {
     const el = fallbackTarget(ev);
@@ -1448,6 +1583,43 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     hoverTarget = el;
     if (!hoverFrame) hoverFrame = requestAnimationFrame(paintHover);
   }
+  /** Ends the pointer's and the keys' part of the fallback. */
+  let endPlacing: (() => void) | null = null;
+  function placeByPointerAndKeys(): () => void {
+    const keys = new AbortController();
+    const endPointer = watchPointer({
+      leaves: (el) => el.closest('[data-comment-pass]') !== null,
+      press: (el, x, y, byKey) => {
+        keyedStop = null;
+        const box = el?.getBoundingClientRect();
+        const outside = !!box && (x < box.left || x > box.right || y < box.top || y > box.bottom);
+        const middle = byKey && outside && el ? visibleMiddle(el) : null;
+        if (byKey && el) composeByKey(el, middle?.x ?? x, middle?.y ?? y);
+        else composeAt((el && wordsOverScene(el)) ?? el, x, y);
+      },
+      drawing: (box) => {
+        drawing = !!box;
+        fallbackLeave();
+        showArea(box);
+      },
+      drawn: composeArea,
+      selected: composeQuote,
+    });
+    enterOnOwnStops(() => fallbackOn && !composing, composeByKey, keys.signal);
+    window.addEventListener('focus', giveFocusBack, { signal: keys.signal });
+    window.addEventListener('pointerdown', () => (keyedStop = null), { capture: true, signal: keys.signal });
+    // A page that holds the pointer, as a game does, gives it up to comment and has it back after.
+    const locked = document.pointerLockElement;
+    if (locked) document.exitPointerLock();
+    return () => {
+      endPointer();
+      keys.abort();
+      drawing = false;
+      showArea(null);
+      if (typeof Highlight === 'function') CSS.highlights?.delete(QUOTE_HIGHLIGHT);
+      if (locked?.isConnected && document.hasFocus()) void Promise.resolve(locked.requestPointerLock()).catch(() => {});
+    };
+  }
   function setFallback(on: boolean): void {
     if (on === fallbackOn) {
       if (cursorStyle) cursorStyle.textContent = cursorRules();
@@ -1455,7 +1627,7 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
     fallbackOn = on;
     if (on) {
-      document.addEventListener('click', fallbackClick, true);
+      endPlacing = placeByPointerAndKeys();
       document.addEventListener('mousemove', fallbackMove, true);
       document.addEventListener('mouseleave', fallbackLeave);
       document.addEventListener('scroll', fallbackLeave, true);
@@ -1468,7 +1640,8 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       watchLayout(true);
       queuePlaced();
     } else {
-      document.removeEventListener('click', fallbackClick, true);
+      endPlacing?.();
+      endPlacing = null;
       document.removeEventListener('mousemove', fallbackMove, true);
       document.removeEventListener('mouseleave', fallbackLeave);
       document.removeEventListener('scroll', fallbackLeave, true);
@@ -1479,8 +1652,9 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       cursorStyle?.remove();
       cursorStyle = null;
       fallbackLeave();
-      watchLayout(false);
-      fallbackDraft = null;
+      if (!composing) fallbackDraft = null;
+      if (fallbackDraft) queuePlaced();
+      else watchLayout(false);
     }
   }
 
@@ -1534,9 +1708,17 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       if (composing) {
         clearCommentStops();
         fallbackLeave();
-      } else if (d.state === false) fallbackDraft = null;
+      } else if (d.state === false) {
+        fallbackDraft = null;
+        if (!current) markOpenAnchor();
+        if (!fallbackOn) watchLayout(false);
+      }
       const state = typeof d.state === 'boolean' ? d.state : null;
       if (cb && typeof cb.composing === 'function') safely(() => cb.composing?.(state));
+    } else if (d.op === 'words') {
+      // The person takes up the shell's offer to comment on the words they selected.
+      const words = current ? null : selectedWords();
+      if (words && !composeQuote(words.range, words.x, words.y)) composeAt(words.el, words.x, words.y);
     } else if (d.op === 'move') {
       void answerMove(cb, d);
     } else if (d.op === 'send') {
@@ -1548,18 +1730,24 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     }
   }
 
-  /** A fallback thread brought into view: its element scrolled to, then its pin follows. */
+  /** A fallback thread brought into view: its slide turned to, its element scrolled to, then its pin follows. */
   function revealFallback(id: unknown): void {
     const t = shellThreads.find((x) => x.id === id);
     if (!t || !isRecord(t.anchor)) return;
-    try {
-      const el = t.anchor.path ? document.querySelector(String(t.anchor.path)) : null;
-      el?.scrollIntoView({ block: 'center', inline: 'nearest' });
-    } catch {
-      // a path this page no longer has
-    }
-    queuePlaced(true);
+    const { anchor } = t;
+    const show = (): void => {
+      if (anchor.path) anchorElement(anchor)?.scrollIntoView({ block: 'center', inline: 'nearest' });
+      queuePlaced(true);
+    };
+    const el = anchor.path ? anchorElement(anchor) : null;
+    if (!el || !turnToSlideOf(el, show)) show();
   }
+
+  // Alt held over the page comments with the mode off. The composer it opens stays when Alt is let go.
+  watchAlt({
+    ready: () => commentsOffered && !anchors && !commentsMode,
+    held: (on) => setFallback(!anchors && (on || commentsMode)),
+  });
 
   /** A pin dropped at a viewport point: the page's `move` callback names the anchor there (within two seconds). */
   async function answerMove(cb: FrameAnchorCallbacks | null, d: Record<string, unknown>): Promise<void> {
@@ -1583,11 +1771,6 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
       refuse();
     }
   }
-
-  // Escape in comment mode reaches the shell (cards, the list, then the mode close there).
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && commentsMode && !ev.defaultPrevented) post({ __frame_escape: true });
-  });
 
   const comments: FrameComments = {
     openComposer: (opts) => {
@@ -1900,13 +2083,28 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
   const EMBED_INPUT_MAX = 262_144;
   const EMBED_EMIT_MAX = 65_536;
   const EMBED_SIZE_MAX = 100_000;
-  /** Embeds at once (each one is a whole Shell and editor). */
+  /** Embeds kept running out of view (each one is a whole Shell and editor), and on a site all it draws at once. */
   const EMBED_MAX = 12;
-  const EMBED_HELLO_MS = 20_000;
+  const EMBED_HELLO_MS = 30_000;
+  /** How far outside the view an element still counts as near it. */
+  const EMBED_NEAR = '400px';
+  /** How long the page's look has to hold still before the embeds take its scheme. */
+  const EMBED_SCHEME_MS = 400;
+  /** How often the page looks whether an embed has the focus, and how long one that had it stays once it is taken away. */
+  const EMBED_FOCUS_MS = 250;
+  /** The narrowest a page shown inside another is laid out (client/page/shown-inside.ts), px. */
+  const EMBED_MIN_LAYOUT = 200;
+  const EMBED_LINGER_MS = 5_000;
+  /** The tab's storage for the size each embed last had, by its link: a page that loads again starts at those. */
+  const EMBED_SIZES = 'open-artifacts:embed-sizes';
   /** The frame's height before (or without) a reported one, and the range a reported one is held to, px. */
   const EMBED_HEIGHT = 480;
   const EMBED_HEIGHT_MIN = 40;
   const EMBED_HEIGHT_MAX = 20_000;
+  /** The most that the margins around a part as high as the window take. */
+  const AROUND_WINDOW_MAX = 100;
+  /** The height for a page that takes whatever height it gets. */
+  const EMBED_FILL = 'max(320px, 80vh)';
   /** The protocol's EMBED_KEY (a site's key for an embed the Shell draws) and MAX_EMBED_RECT (px). */
   const EMBED_KEY = /^[A-Za-z0-9_-]{8,64}$/;
   const EMBED_RECT_MAX = 1_000_000;
@@ -1919,12 +2117,16 @@ import type { McpPageHost, McpPageModule } from './mcp.ts';
     not_found: 'The artifact to show here was not found.',
     self: 'A page cannot show itself here.',
     nested: 'A page shown inside another cannot show an artifact itself.',
-    too_many: `This page already shows ${EMBED_MAX} artifacts, the most it can.`,
     element: 'This element cannot hold an artifact.',
     bad_call: 'The artifact to show here was not named correctly.',
     timeout: 'The artifact did not start in time.',
     unsupported: 'This kind of embed does not run here.',
+    needs_allow: 'This page may not use the connector whose app shows here.',
   };
+  /** What `mcp` answers a call the person did not allow. */
+  const EMBED_APP_REFUSED = ['not_granted', 'consent_required', 'approval_required'];
+  /** How long an app's input holds still before its tool runs again, ms. */
+  const EMBED_APP_INPUT_MS = 300;
   const EMBED_NOTICE = 'The artifact cannot be shown here.';
   const EMBED_CSS = `
 .box, .notice {
@@ -1954,6 +2156,8 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
 .open:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .notice { margin: 0 0 8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .missing { display: flex; align-items: center; gap: 8px; white-space: normal; }
+.link { color: inherit; }
+.box[data-waiting] { border-color: transparent; background: transparent; }
 .box[data-away="true"] { position: absolute; visibility: hidden; left: -10000px; width: 640px; }
 .box[data-overlay] { border-color: transparent; background: transparent; min-width: 160px; min-height: 120px; }
 .spacer { display: block; flex: 1 1 auto; min-height: 0; width: 100%; }
@@ -1987,19 +2191,12 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
   // ---- embed: this page, shown in another's element
 
   let embedded = false;
+  /** The id of the page artifact that shows this one, when its Shell says it. */
+  let embedHost: string | null = null;
+  const inputListeners = new Set<(input: Json | null) => void>();
   let embedInput: Json | null = null;
   /** Counts the input's changes: a listener added since hears the current input once, unless a change reached it first. */
   let embedInputGen = 0;
-  const inputListeners = new Set<(input: Json | null) => void>();
-  /** `fit(true)`: report the height with an input too. */
-  let fitting = false;
-  let sizing = false;
-  let measureCard = false;
-  let sizeObserver: ResizeObserver | null = null;
-  let sizeFrame = 0;
-  let sizeOnLoad = false;
-  /** The height last reported (null: the embedder's own), undefined before the first. */
-  let sizeSent: number | null | undefined;
 
   function setInput(value: unknown): void {
     const text = jsonText(value === undefined ? null : value, Infinity);
@@ -2012,8 +2209,9 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
   }
 
   /** Init said a page shows this one in an embed. */
-  function startEmbedded(input: unknown): void {
+  function startEmbedded(input: unknown, host: unknown): void {
     embedded = true;
+    embedHost = typeof host === 'string' ? host : null;
     setInput(input);
     followHeight();
   }
@@ -2022,20 +2220,41 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     if (embedded) setInput(input);
   }
 
+  /** `fit(true)` or a height: report it with an input too; `fit(false)`: report none. */
+  let fitting: boolean | null = null;
+  let sizeFrame = 0;
+  let sizeObserver: ResizeObserver | undefined;
+  let sizing = false;
+  let fitHeight: number | null = null;
+  let measureCard = false;
+  let sizeOnLoad = false;
+  /** The height last reported (null: the embedder's own; `fills`: whatever it gets), undefined before the first. */
+  let sizeSent: number | 'fills' | null | undefined;
+  /** How much the page is higher than its frame however high that is: the margins around a part as high as the window. */
+  let aroundWindow = 0;
+  /** How often in a row the page has outgrown the frame it asked for, and has grown by just what its window did. */
+  let outgrown = 0;
+  let grewAlong = 0;
+  /** The page is as high as whatever window it gets: an embed that followed such a height would grow without end. */
+  let followsWindow = false;
+
   /**
-   * While embedded with no input, or with one after `fit(true)`, the page's height goes to the embed: watched on the
-   * document's root, sent once a frame at most, and only when it moved by a pixel or more. When that ends after a
-   * height was sent, `null` hands the embed back its own height.
+   * While embedded with no input, or with one after `fit(true)`, the page's height (or the one it gave `fit`) goes to the
+   * embed: watched on the document's root, sent once a frame at most, and only when it moved by a pixel or more. When
+   * that ends after a height was sent, `null` hands the embed back its own height.
    */
   function followHeight(): void {
-    const on = measureCard || (embedded && (embedInput === null || fitting));
+    const on = fitting !== false && (measureCard || (embedded && (embedInput === null || fitting === true)));
     if (on === sizing) return;
     sizing = on;
     if (on) {
       if (typeof ResizeObserver === 'function') {
         sizeObserver ||= new ResizeObserver(queueHeight);
         sizeObserver.observe(document.documentElement);
+        window.addEventListener('resize', onSized);
       }
+      // A part shown alone changed, or its size did (client/page/shown-part.ts).
+      document.addEventListener('open-artifacts:part', queueHeight);
       if (document.readyState === 'complete') queueHeight();
       else if (!sizeOnLoad) {
         sizeOnLoad = true;
@@ -2044,7 +2263,9 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
       return;
     }
     sizeObserver?.disconnect();
-    if (typeof sizeSent === 'number') {
+    window.removeEventListener('resize', onSized);
+    document.removeEventListener('open-artifacts:part', queueHeight);
+    if (typeof sizeSent === 'number' || sizeSent === 'fills') {
       sizeSent = null;
       post({ __frame_embed_size: true, height: null });
     }
@@ -2054,21 +2275,85 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     if (sizing && !sizeFrame) sizeFrame = requestAnimationFrame(sendHeight);
   }
 
+  /** `body` or a part right in it is as high as the window. */
+  function hasPartOfWindow(): boolean {
+    return [document.body, ...document.body.children].some((part) => {
+      const { height, minHeight } = getComputedStyle(part);
+      return [height, minHeight].some((value) => Math.abs(parseFloat(value) - innerHeight) <= 1);
+    });
+  }
+
+  /** What is left out of the height can still be scrolled to: without a scroll bar. */
+  function leaveOut(more: number): void {
+    if (more === aroundWindow) return;
+    aroundWindow = more;
+    document.documentElement.style.scrollbarWidth = more ? 'none' : '';
+  }
+
+  /**
+   * The frame is as high as the page asked for. A page with parts sized by the window is higher again, and would grow
+   * without end: the margins around them no longer count, and one that grows by more has no height of its own.
+   */
+  function onSized(): void {
+    if (!sizing || fitHeight !== null || typeof sizeSent !== 'number' || Math.abs(innerHeight - sizeSent) > 1) return;
+    const more = document.documentElement.getBoundingClientRect().height - innerHeight;
+    if (more <= 1 || !hasPartOfWindow()) return void (outgrown = 0);
+    if (more <= AROUND_WINDOW_MAX) leaveOut(more);
+    else if (++outgrown === 2) {
+      followsWindow = true;
+      queueHeight();
+    }
+  }
+
   function sendHeight(): void {
     sizeFrame = 0;
     if (!sizing) return;
-    const measured = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    // Narrower than a page is laid out: its height would say nothing of it at a width it can have.
+    if (embedded && document.documentElement.clientWidth < EMBED_MIN_LAYOUT) return;
+    let measured = fitHeight ?? contentHeight();
     if (!Number.isFinite(measured)) return;
+    if (fitHeight === null) {
+      if (Math.abs(measured - innerHeight - aroundWindow) > 1) leaveOut(0);
+      followsWindow ||= growsAlong(Math.ceil(measured));
+      if (followsWindow) {
+        if (sizeSent === 'fills') return;
+        sizeSent = 'fills';
+        return post({ __frame_embed_size: true, height: null, ...(embedded ? { fills: true } : {}) });
+      }
+      measured -= aroundWindow;
+    }
+    measured = Math.ceil(measured);
     const height = Math.min(EMBED_SIZE_MAX, Math.max(0, measured));
     if (typeof sizeSent === 'number' && Math.abs(height - sizeSent) < 1) return;
     sizeSent = height;
     post({ __frame_embed_size: true, height });
   }
 
+  /** The height of what the page shows: its root's, or down to the end of a part shown alone that its root does not hold. */
+  function contentHeight(): number {
+    const root = document.documentElement.getBoundingClientRect();
+    let { height } = root;
+    for (const part of document.querySelectorAll('[data-shown-part]')) height = Math.max(height, part.getBoundingClientRect().bottom - root.top);
+    return height;
+  }
+
+  let measuredIn = 0;
+  let measuredLast = 0;
+  /** Whether the page's height moved by just what the window's did, twice, where nothing is left out for that already. */
+  function growsAlong(measured: number): boolean {
+    const by = innerHeight - measuredIn;
+    if (measuredIn && by && aroundWindow === 0 && measured - measuredLast === by) grewAlong++;
+    measuredIn = innerHeight;
+    measuredLast = measured;
+    return embedded && grewAlong > 1;
+  }
+
   // ---- embed: another artifact, shown in this page's element
 
   interface EmbedCall {
+    /** The artifact's link; for a connector tool's app, a name for it no link has. */
     link: string;
+    app: { server: string; tool: string } | null;
     editable: boolean;
     theme: 'light' | 'dark' | null;
     input: Json | null;
@@ -2087,13 +2372,18 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     root: ShadowRoot | null;
     status: PageEmbedStatus;
     reason: string | undefined;
+    cause: PageEmbedState['cause'];
     /** Counts calls and removal: an answer for an older one is dropped. */
     gen: number;
     removed: boolean;
+    /** What the page last asked for, as it gave it (a function is asked again each time the embed starts). */
+    asked: unknown;
     /** The page's last call, and the one whose artifact the frame shows (a lookup for another may be under way). */
     call: EmbedCall | null;
     shown: EmbedCall | null;
     target: EmbedTarget | null;
+    /** The connector tool's app it shows, when it is one. */
+    app: RunningApp | null;
     frame: HTMLIFrameElement | null;
     /** The frame's box with its footer; on a site, the placeholder the Shell draws the artifact over. */
     box: HTMLElement | null;
@@ -2104,8 +2394,15 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     sentShow: string;
     sentPlace: string;
     scheme: 'light' | 'dark';
-    /** The height the embedded page reported, px; null: none. */
+    /** The height the embedded page reported, px; null: none, or (`fills`) it takes whatever height it gets. */
     height: number | null;
+    fills: boolean;
+    /** The element is in view or near it. Where the browser cannot say, it always is. */
+    near: boolean;
+    /** Not running, its place kept: it starts when it comes near the view. */
+    waiting: boolean;
+    /** The person had the focus in its frame. */
+    used: boolean;
     /** While the embedded artifact says the part asked for is not there: the line shown in its place. */
     missing: { line: HTMLElement; slot: HTMLElement } | null;
     timer: ReturnType<typeof setTimeout> | null;
@@ -2116,7 +2413,9 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
 
   /** Each element's shadow root (kept for the next render on it) and the embed it shows now. */
   const embedRoots = new WeakMap<Element, { root: ShadowRoot; embed: Embed | null }>();
-  /** The embeds that count toward the limit: being looked up, loading or live. */
+  /** Every embed the page has now, by its element. */
+  const pageEmbeds = new Map<Element, Embed>();
+  /** Those running (being looked up, loading or live), the ones that crossed the edge of the view last at the end. */
   const embedSlots = new Set<Embed>();
   /** The embeds that show a frame: the only windows this page hears embed messages from. */
   const embedFrames = new Set<Embed>();
@@ -2133,9 +2432,16 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     if (!isPlain(raw)) return 'bad_call';
     let slug = raw.slug;
     let input = raw.input;
-    if (raw.tool !== undefined && raw.tool !== null) {
+    let app: EmbedCall['app'] = null;
+    if (raw.tool !== undefined && raw.tool !== null && raw.tool !== 'render_artifact') {
+      // A tool of a connector: its app.
+      const { server, tool } = raw;
+      if (typeof server !== 'string' || !server || typeof tool !== 'string' || !tool) return 'unsupported';
+      if (input !== undefined && !isPlain(input)) return 'bad_call';
+      app = { server, tool };
+      slug = `app ${server} ${tool}`;
+    } else if (raw.tool === 'render_artifact') {
       // The tool-call form a page made elsewhere may use: the artifact (and its input) are the tool's input.
-      if (raw.tool !== 'render_artifact') return 'unsupported';
       if (!isPlain(raw.input)) return 'bad_call';
       slug = raw.input.slug;
       input = raw.input.input;
@@ -2148,6 +2454,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     if (inputText === null) return 'bad_call';
     return {
       link,
+      app,
       editable: raw.editable !== false,
       theme: raw.theme === 'light' || raw.theme === 'dark' ? raw.theme : null,
       input: JSON.parse(inputText) as Json | null,
@@ -2250,45 +2557,121 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     return node;
   }
 
-  function setStatus(e: Embed, status: PageEmbedStatus, reason?: string): void {
-    if (e.status === status && e.reason === reason) return;
+  const stateOf = (e: Embed): PageEmbedState =>
+    Object.freeze({ status: e.status, ...(e.reason === undefined ? {} : { reason: e.reason }), ...(e.cause === undefined ? {} : { cause: e.cause }) });
+
+  function setStatus(e: Embed, status: PageEmbedStatus, reason?: string, cause?: PageEmbedState['cause']): void {
+    if (e.status === status && e.reason === reason && e.cause === cause) return;
     e.status = status;
     e.reason = reason;
-    const state: PageEmbedState = Object.freeze(reason === undefined ? { status } : { status, reason });
+    e.cause = cause;
+    const state = stateOf(e);
     for (const fn of [...e.statusFns]) if (e.statusFns.has(fn)) hear('onStatus', fn, state);
   }
 
-  /** The element's own children again, under a line that says why when the embed is blocked. */
-  function showChildren(e: Embed, notice?: string): void {
+  /** The element's own children again, under a line that says why when the embed is blocked, or `link` when it has none. */
+  function showChildren(e: Embed, notice: string | undefined, link: HTMLElement | null): void {
     if (!e.root) return;
-    const nodes: Node[] = [];
+    const nodes: Node[] = notice !== undefined || link ? [embedNode('style', undefined, EMBED_CSS)] : [];
     if (notice !== undefined) {
       const line = embedNode('div', 'notice', notice);
       line.setAttribute('data-scheme', e.scheme);
-      nodes.push(embedNode('style', undefined, EMBED_CSS), line);
+      nodes.push(line);
     }
     nodes.push(document.createElement('slot'));
+    if (link) nodes.push(link);
     e.root.replaceChildren(...nodes);
   }
 
-  const frameHeight = (height: number | null): number =>
-    height === null ? EMBED_HEIGHT : Math.min(EMBED_HEIGHT_MAX, Math.max(EMBED_HEIGHT_MIN, height));
+  const hasNoWords = (e: Embed): boolean => !e.el?.firstElementChild && !e.el?.textContent?.trim();
+
+  /** For an element with no words of its own: a link to the artifact, where its address is known. */
+  function linkToArtifact(e: Embed): HTMLElement | null {
+    const href = e.target?.open ?? e.call?.link ?? '';
+    if (!hasNoWords(e) || !/^https?:\/\//i.test(href)) return null;
+    const link = embedNode('a', 'link', `Open ${e.el?.getAttribute('title') || e.target?.title || 'artifact'}`);
+    link.setAttribute('href', href);
+    link.setAttribute('target', '_blank');
+    link.setAttribute('rel', 'noreferrer');
+    // In a closed shadow root the page's link handling does not see it: the shell opens it, as for the footer's Open.
+    link.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      openInTab(href);
+    });
+    return link;
+  }
+  const openInTab = (url: string): void => void post({ __frame_nav: true, url, rawHref: url, newTab: true }, true);
+
+  const heightOf = (e: Embed): string => {
+    if (e.fills) return EMBED_FILL;
+    return `${e.height === null ? EMBED_HEIGHT : Math.min(EMBED_HEIGHT_MAX, Math.max(EMBED_HEIGHT_MIN, e.height))}px`;
+  };
+
+  type LastSize = Pick<Embed, 'height' | 'fills'>;
+  /** The size each embed of this tab last had, by its link (read once, when one is first asked for). */
+  let lastSizes: Record<string, LastSize> | null = null;
+  function sizesKnown(): Record<string, LastSize> {
+    if (lastSizes) return lastSizes;
+    lastSizes = {};
+    try {
+      const kept: unknown = JSON.parse(sessionStorage.getItem(EMBED_SIZES) ?? '{}');
+      if (isPlain(kept)) {
+        for (const [link, size] of Object.entries(kept)) {
+          if (isPlain(size) && (size.height === null || Number.isFinite(size.height))) lastSizes[link] = { height: size.height as number | null, fills: size.fills === true };
+        }
+      }
+    } catch {
+      // no storage here, or it holds something else
+    }
+    return lastSizes;
+  }
+
+  /** The embedded page said its size: the embed takes it, and the next load of this page starts at it. */
+  function resize(e: Embed, size: LastSize): void {
+    e.height = size.height;
+    e.fills = size.fills;
+    const sized = e.frame ?? e.spacer;
+    if (sized) sized.style.height = heightOf(e);
+    if (e.shown) {
+      sizesKnown()[e.shown.link] = size;
+      try {
+        sessionStorage.setItem(EMBED_SIZES, JSON.stringify(lastSizes));
+      } catch {
+        // no storage here, or it is full
+      }
+    }
+    e.el?.dispatchEvent(new Event('load'));
+  }
 
   function drawFrame(e: Embed, target: EmbedTarget): void {
     const kind = kindOf(target.type);
-    const box = embedNode('div', 'box');
-    box.setAttribute('data-scheme', e.scheme);
     const frame = embedNode('iframe');
-    // The page's comment mode reaches it by this name (the frame takes no clicks while the person comments).
-    frame.setAttribute('part', 'artifact-frame');
     frame.setAttribute('title', target.title || kind);
     frame.setAttribute('loading', 'lazy');
-    frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.setAttribute('src', target.url);
-    frame.style.height = `${frameHeight(e.height)}px`;
-    const open = openButton(e);
+    drawBox(e, frame, embedNode('span', 'kind', kind), embedNode('span', 'title', target.title), openButton(e));
+  }
+
+  /** A connector tool's app: its document, in a frame without an origin. */
+  function drawApp(e: Embed, server: string, html: string): HTMLIFrameElement {
+    const frame = embedNode('iframe');
+    frame.setAttribute('title', e.el?.getAttribute('title') || server);
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.setAttribute('srcdoc', html);
+    drawBox(e, frame, embedNode('span', 'kind', 'App'), embedNode('span', 'title', server));
+    return frame;
+  }
+
+  /** The frame, over a footer of these. */
+  function drawBox(e: Embed, frame: HTMLIFrameElement, ...footer: HTMLElement[]): void {
+    const box = embedNode('div', 'box');
+    box.setAttribute('data-scheme', e.scheme);
+    // The page's comment mode reaches it by this name (the frame takes no clicks while the person comments).
+    frame.setAttribute('part', 'artifact-frame');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.style.height = heightOf(e);
     const foot = embedNode('div', 'foot');
-    foot.append(embedNode('span', 'kind', kind), embedNode('span', 'title', target.title), open);
+    foot.append(...footer);
     box.append(frame, foot);
     e.root!.replaceChildren(embedNode('style', undefined, EMBED_CSS), box);
     e.box = box;
@@ -2297,6 +2680,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     if (!embedListening) {
       embedListening = true;
       window.addEventListener('message', onEmbedMessage);
+      focusTimer = setInterval(noteFocus, EMBED_FOCUS_MS);
     }
   }
 
@@ -2309,7 +2693,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     box.setAttribute('data-overlay', '');
     box.setAttribute('data-scheme', e.scheme);
     const spacer = embedNode('div', 'spacer');
-    spacer.style.height = `${frameHeight(e.height)}px`;
+    spacer.style.height = heightOf(e);
     box.append(spacer, embedNode('div', 'foot-space'));
     e.root!.replaceChildren(embedNode('style', undefined, EMBED_CSS), box);
     e.box = box;
@@ -2464,8 +2848,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
       if (typeof d.found === 'boolean') showPart(e, d.found);
     } else if (d.event === 'size') {
       if (d.height !== null && (typeof d.height !== 'number' || !Number.isFinite(d.height))) return;
-      e.height = d.height;
-      if (e.spacer) e.spacer.style.height = `${frameHeight(e.height)}px`;
+      resize(e, { height: d.height, fills: d.fills === true });
     } else if (d.event === 'emit') {
       const text = jsonText(d.data, Infinity);
       if (text === null) return;
@@ -2485,7 +2868,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
   }
 
   /**
-   * The frame's Shell has 20 seconds to say hello, counted from when the frame (or on a site the placeholder) comes into
+   * The frame's Shell has 30 seconds to say hello, counted from when the frame (or on a site the placeholder) comes into
    * view: it loads only then.
    */
   function awaitHello(e: Embed): void {
@@ -2511,6 +2894,10 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
 
   function dropFrame(e: Embed): void {
     stopHelloWait(e);
+    e.app?.close();
+    e.app = null;
+    if (e.used && e.frame) linger(e.frame);
+    e.used = false;
     e.frame = null;
     e.box = null;
     e.spacer = null;
@@ -2519,7 +2906,168 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     if (!embedFrames.size && embedListening) {
       embedListening = false;
       window.removeEventListener('message', onEmbedMessage);
+      clearInterval(focusTimer);
     }
+  }
+
+  // The focus: an embed the person wrote in may still be saving when the page takes it away.
+
+  let focusTimer: ReturnType<typeof setInterval> | undefined;
+  /** Focus that goes from one frame straight to another tells this page nothing, so it is looked at every so often. */
+  function noteFocus(): void {
+    for (const e of embedFrames) if (e.frame && e.root?.activeElement === e.frame && !e.el?.closest('[inert]')) e.used = true;
+  }
+
+  /** Takes the focus out of a frame; false when it has it still, or a listener took the frame away meanwhile. */
+  function takeFocusFrom(frame: HTMLIFrameElement): boolean {
+    const root = frame.getRootNode();
+    if (!(root instanceof ShadowRoot) || root.activeElement !== frame) return frame.isConnected;
+    frame.blur();
+    return frame.isConnected && root.activeElement !== frame;
+  }
+
+  /**
+   * Keeps a frame that is being taken away running for a moment, out of sight and out of reach, so that what the person
+   * did there last can be saved. Only where the browser can move a frame without loading it again, and never one that
+   * keeps the focus: that one goes at once.
+   */
+  function linger(frame: HTMLIFrameElement): void {
+    if (!frame.isConnected) return;
+    const { offsetWidth, offsetHeight } = frame;
+    const aside = embedNode('div');
+    // Not in every browser, nor in every version of the DOM's types.
+    const root: ShadowRoot & { moveBefore?(node: Node, before: Node | null): void } = aside.attachShadow({ mode: 'closed' });
+    if (!root.moveBefore || !takeFocusFrom(frame)) return;
+    aside.inert = true;
+    aside.style.cssText = `all: initial; position: fixed; inset: 0 auto auto 0; width: ${offsetWidth}px; height: ${offsetHeight}px; opacity: 0; pointer-events: none;`;
+    document.documentElement.append(aside);
+    root.moveBefore(frame, null);
+    const until = Date.now() + EMBED_LINGER_MS;
+    const timer = setInterval(() => {
+      if (Date.now() < until && root.activeElement !== frame && root.fullscreenElement === null) return;
+      clearInterval(timer);
+      aside.remove();
+    }, 100);
+  }
+
+  // Which embeds run: all near the view, and the last ones that left it.
+
+  let nearWatch: IntersectionObserver | null = null;
+  /** Watches the element against the view; with nothing to watch with, the embed counts as near it. */
+  function watchNear(e: Embed, el: Element): void {
+    if (typeof IntersectionObserver !== 'function') {
+      e.near = true;
+      return;
+    }
+    // `scrollMargin` is not in every browser, nor in every version of the DOM's types.
+    const options: IntersectionObserverInit & { scrollMargin: string } = { root: document, rootMargin: EMBED_NEAR, scrollMargin: EMBED_NEAR };
+    nearWatch ??= new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        const seen = pageEmbeds.get(target);
+        if (!seen) continue;
+        seen.near = isIntersecting;
+        if (embedSlots.delete(seen)) embedSlots.add(seen);
+      }
+      tendEmbeds();
+    }, options);
+    nearWatch.observe(el);
+  }
+
+  /** The running embeds out of view, the one that left it first in front. */
+  const embedsAway = (): Embed[] => [...embedSlots].filter((e) => !e.near);
+
+  /** Starts the embeds that wait near the view, and has the ones longest out of it wait, all but the last twelve. */
+  function tendEmbeds(): void {
+    for (const e of pageEmbeds.values()) if (e.waiting && e.near) void applyEmbed(e, e.asked);
+    for (const e of embedsAway().slice(0, -EMBED_MAX)) wait(e);
+  }
+
+  /** The embed does not run now: the element keeps its size, with its own children, until it comes near the view. */
+  function wait(e: Embed): void {
+    e.gen++;
+    dropFrame(e);
+    dropOverlay(e);
+    embedSlots.delete(e);
+    const box = embedNode('div', 'box');
+    box.setAttribute('data-waiting', '');
+    const space = embedNode('div', 'spacer');
+    space.style.height = heightOf(e);
+    const link = linkToArtifact(e);
+    space.append(document.createElement('slot'), ...(link ? [link] : []));
+    box.append(space, embedNode('div', 'foot-space'));
+    e.root!.replaceChildren(embedNode('style', undefined, EMBED_CSS), box);
+    e.target = null;
+    e.shown = null;
+    e.box = box;
+    e.waiting = true;
+    setStatus(e, 'fallback', 'over_cap');
+  }
+
+  // What the page as a whole tells its embeds.
+
+  /** When the page's look last changed. */
+  let lookChangedAt = 0;
+  let lookPending = false;
+  /** The embeds whose scheme follows the page look again once its look has held still. */
+  function followLook(): void {
+    const wait = lookChangedAt + EMBED_SCHEME_MS - Date.now();
+    lookPending = wait > 0;
+    if (lookPending) return void setTimeout(followLook, wait);
+    for (const e of pageEmbeds.values()) if (e.shown && !e.shown.theme) takeScheme(e);
+  }
+  /** A page switches its look by any attribute of its root or body: a class, a theme's name, a style. */
+  function watchLook(): void {
+    const changed = (): void => {
+      lookChangedAt = Date.now();
+      if (!lookPending) followLook();
+    };
+    matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', changed);
+    if (typeof MutationObserver !== 'function') return;
+    const attributes = new MutationObserver(changed);
+    attributes.observe(document.documentElement, { attributes: true });
+    attributes.observe(document.body, { attributes: true });
+  }
+
+  let watchingPage = false;
+  function followPage(): void {
+    if (watchingPage) return;
+    watchingPage = true;
+    watchLook();
+    window.addEventListener('blur', () => setTimeout(noteFocus));
+    window.addEventListener('pointerdown', noteFocus, true);
+    // Back on the network: what could not be found or started without it is tried again.
+    window.addEventListener('online', () => {
+      for (const e of pageEmbeds.values()) {
+        if (e.status === 'blocked' && (e.reason === 'timeout' || e.reason === 'upstream_error')) void applyEmbed(e, e.asked);
+      }
+    });
+    document.addEventListener('securitypolicyviolation', (ev) => {
+      if (ev.disposition !== 'enforce' || ev.effectiveDirective !== 'frame-src') return;
+      for (const e of embedFrames) {
+        if (e.status === 'loading' && e.target && isAddressOf(ev.blockedURI, e.target.origin)) settle(e, 'fallback', 'unsupported', 'csp');
+      }
+    });
+  }
+
+  /** Whether a blocked address the browser reports is of `origin`: it may name no more than the scheme (`https`). */
+  function isAddressOf(blocked: string, origin: string): boolean {
+    if (`${blocked}:` === new URL(origin).protocol) return true;
+    try {
+      return new URL(blocked).origin === origin;
+    } catch {
+      return false;
+    }
+  }
+
+  function takeScheme(e: Embed): void {
+    const scheme = schemeOf(e);
+    if (scheme === e.scheme) return;
+    e.scheme = scheme;
+    e.box?.setAttribute('data-scheme', scheme);
+    e.missing?.line.setAttribute('data-scheme', scheme);
+    if ((e.status === 'live' || e.missing) && e.target) sayHello(e);
+    e.app?.schemeChanged();
+    showOverlay(e);
   }
 
   /**
@@ -2559,15 +3107,18 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
   }
 
   /** The embed does not run: its frame (or the Shell's drawing) goes, its slot is free, and the element's children show. */
-  function settle(e: Embed, status: 'blocked' | 'fallback', reason: string): void {
+  function settle(e: Embed, status: 'blocked' | 'fallback', reason: string, cause?: PageEmbedState['cause']): void {
     dropFrame(e);
     dropOverlay(e);
     embedSlots.delete(e);
+    e.waiting = false;
+    e.scheme = schemeOf(e);
+    const notice = Object.hasOwn(EMBED_NOTICES, reason) ? EMBED_NOTICES[reason] : EMBED_NOTICE;
+    const missingApp = e.call?.app && status === 'fallback' && hasNoWords(e) ? `${e.el?.getAttribute('title') || e.call.app.server} can\u2019t be shown here.` : undefined;
+    showChildren(e, status === 'blocked' ? notice : missingApp, status === 'fallback' || reason === 'timeout' ? linkToArtifact(e) : null);
     e.target = null;
     e.shown = null;
-    e.scheme = schemeOf(e);
-    showChildren(e, status === 'blocked' ? (Object.hasOwn(EMBED_NOTICES, reason) ? EMBED_NOTICES[reason] : EMBED_NOTICE) : undefined);
-    setStatus(e, status, reason);
+    setStatus(e, status, reason, cause);
   }
 
   /** To the framed Shell, at the frame's origin only, under both envelope keys. */
@@ -2602,8 +3153,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
         if (typeof d.found === 'boolean') showPart(e, d.found);
       } else if (kind === 'embed_size') {
         if (d.height !== null && (typeof d.height !== 'number' || !Number.isFinite(d.height))) return;
-        e.height = d.height;
-        e.frame.style.height = `${frameHeight(e.height)}px`;
+        resize(e, { height: d.height, fills: d.fills === true });
       } else if (kind === 'embed_emit') {
         const text = jsonText(d.data, Infinity);
         if (text === null) return;
@@ -2614,9 +3164,21 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
   }
 
   /** `render` and `update`: checks the call, then shows the artifact, or passes on a new theme or input to the one shown. */
-  async function applyEmbed(e: Embed, raw: unknown): Promise<void> {
+  async function applyEmbed(e: Embed, asked: unknown): Promise<void> {
     if (e.removed || !e.root) return;
     const gen = ++e.gen;
+    e.asked = asked;
+    e.waiting = false;
+    let raw = asked;
+    if (typeof asked === 'function') {
+      try {
+        raw = await (asked as () => unknown)();
+      } catch (error) {
+        console.error('openArtifacts.embed: the function that gives the call threw:', error);
+        raw = null;
+      }
+      if (gen !== e.gen) return;
+    }
     const next = embedCallOf(raw);
     if (typeof next === 'string') {
       e.call = null;
@@ -2624,17 +3186,20 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     }
     const shown = e.shown;
     e.call = next;
+    if (e.app && shown?.link === next.link) {
+      const same = shown.inputText === next.inputText;
+      if (same) e.shown = next;
+      takeScheme(e);
+      if (same) return;
+      // The tool runs again for another input, once the page is done changing it.
+      await new Promise((done) => setTimeout(done, EMBED_APP_INPUT_MS));
+      return gen === e.gen ? startApp(e, next, gen) : undefined;
+    }
     if ((e.target || e.key) && shown && shown.link === next.link && shown.editable === next.editable) {
       // The artifact the frame shows (a lookup for another one, if any, is dropped). A Shell still loading hears the
       // theme and the input with its hello.
       e.shown = next;
-      const scheme = schemeOf(e);
-      if (scheme !== e.scheme) {
-        e.scheme = scheme;
-        e.box?.setAttribute('data-scheme', scheme);
-        e.missing?.line.setAttribute('data-scheme', scheme);
-        if ((e.status === 'live' || e.missing) && e.target) sayHello(e);
-      }
+      takeScheme(e);
       // On a site the Shell keeps the newest and gives it to the embedded Shell with each hello.
       if (e.key) showOverlay(e);
       else if (shown.inputText !== next.inputText && (e.status === 'live' || e.missing)) sendInput(e);
@@ -2643,12 +3208,18 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     await whenInit();
     if (gen !== e.gen) return;
     if (embedded) return settle(e, 'blocked', 'nested');
+    if (shown?.link !== next.link) {
+      const { height, fills } = sizesKnown()[next.link] ?? { height: null, fills: false };
+      e.height = height;
+      e.fills = fills;
+    }
     if (!embedSlots.has(e)) {
-      if (embedSlots.size >= EMBED_MAX) return settle(e, 'blocked', 'too_many');
+      if (!e.near && embedsAway().length >= EMBED_MAX) return wait(e);
       embedSlots.add(e);
     }
     // On a site the Shell stops drawing the artifact shown now; its empty placeholder keeps the place meanwhile.
     dropOverlay(e);
+    if (next.app) return startApp(e, next, gen);
     // Nothing shows while the link is looked up (an artifact already shown stays until the next one is found).
     if (!e.box) e.root.replaceChildren();
     let answer: unknown;
@@ -2658,6 +3229,13 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
       if (gen !== e.gen) return;
       const code = isRecord(error) && typeof error.code === 'string' && error.code ? error.code : 'upstream_error';
       if (code === 'unsupported' || code === 'snapshot') return settle(e, 'fallback', code);
+      if (code === 'too_many') {
+        // A site draws only so many at once: one out of view gives its place to one that is near it.
+        const away = embedsAway().find((other) => other.key);
+        if (!e.near || !away) return wait(e);
+        wait(away);
+        return applyEmbed(e, asked);
+      }
       return settle(e, 'blocked', code === 'invalid_argument' ? 'bad_call' : code);
     }
     const key = overlayKeyOf(answer);
@@ -2672,31 +3250,64 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     e.target = target;
     e.shown = next;
     e.scheme = schemeOf(e);
-    e.height = null;
     if (key) drawPlaceholder(e, key);
     else drawFrame(e, target!);
     setStatus(e, 'loading');
     awaitHello(e);
   }
 
-  function removeEmbed(e: Embed): void {
+  /** Runs a connector's tool and shows its app, where this view has connectors. */
+  async function startApp(e: Embed, call: EmbedCall, gen: number): Promise<void> {
+    if (!call.app) return;
+    const { server, tool } = call.app;
+    const module = (await whenInit())?.grants.has('mcp') ? await loadMcp() : null;
+    if (gen !== e.gen) return;
+    if (!module) return settle(e, 'fallback', 'unsupported');
+    dropFrame(e);
+    e.root?.replaceChildren();
+    e.target = null;
+    e.shown = call;
+    e.scheme = schemeOf(e);
+    setStatus(e, 'loading');
+    e.app = module.app(server, tool, call.input, {
+      draw: (html) => drawApp(e, server, html),
+      scheme: () => e.scheme,
+      live: () => setStatus(e, 'live'),
+      height: (px) => resize(e, { height: px, fills: false }),
+      open: openInTab,
+      failed: (error) => {
+        const code = isRecord(error) && typeof error.code === 'string' ? error.code : '';
+        console.warn(`openArtifacts.embed: ${tool} of ${server}:`, error);
+        if (EMBED_APP_REFUSED.includes(code)) settle(e, 'blocked', 'needs_allow');
+        else settle(e, 'fallback', code.startsWith('capability_') ? 'unsupported' : 'failed');
+      },
+    });
+  }
+
+  function removeEmbed(e: Embed, reason: 'removed' | 'replaced' = 'removed'): void {
     if (e.removed) return;
     e.removed = true;
     e.gen++;
     dropFrame(e);
     dropOverlay(e);
     embedSlots.delete(e);
+    e.waiting = false;
     e.target = null;
     e.shown = null;
-    e.statusFns.clear();
+    if (reason === 'removed') e.statusFns.clear();
     e.messageFns.clear();
+    if (e.el && pageEmbeds.get(e.el) === e) {
+      pageEmbeds.delete(e.el);
+      nearWatch?.unobserve(e.el);
+    }
     const held = e.el ? embedRoots.get(e.el) : undefined;
     if (held && held.embed === e) {
       held.embed = null;
       held.root.replaceChildren(document.createElement('slot'));
     }
-    e.status = 'fallback';
-    e.reason = 'removed';
+    setStatus(e, 'fallback', reason);
+    e.statusFns.clear();
+    tendEmbeds();
   }
 
   function listenTo<T>(set: Set<T>, fn: unknown, name: string): () => void {
@@ -2713,17 +3324,26 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
       get reason() {
         return e.reason;
       },
+      get cause() {
+        return e.cause;
+      },
       update: (next: unknown) => applyEmbed(e, next),
       remove: () => removeEmbed(e),
-      onStatus: (fn: unknown) => listenTo(e.statusFns, fn, 'onStatus'),
+      onStatus(fn: unknown) {
+        const stop = listenTo(e.statusFns, fn, 'onStatus');
+        if (e.removed) stop();
+        hear('onStatus', fn as (state: PageEmbedState) => void, stateOf(e));
+        return stop;
+      },
       onMessage: (fn: unknown) => listenTo(e.messageFns, fn, 'onMessage'),
     });
   }
 
   async function renderEmbed(el: unknown, raw: unknown): Promise<PageEmbedView> {
     const e: Embed = {
-      el: null, root: null, status: 'loading', reason: undefined, gen: 0, removed: false, call: null, shown: null, target: null,
-      frame: null, box: null, key: null, spacer: null, sentShow: '', sentPlace: '', scheme: 'light', height: null, missing: null, timer: null,
+      el: null, root: null, status: 'loading', reason: undefined, cause: undefined, gen: 0, removed: false, asked: null, call: null,
+      shown: null, target: null, app: null, frame: null, box: null, key: null, spacer: null, sentShow: '', sentPlace: '', scheme: 'light',
+      height: null, fills: false, near: false, waiting: false, used: false, missing: null, timer: null,
       watch: null, statusFns: new Set(), messageFns: new Set(),
     };
     const view = viewOf(e);
@@ -2734,7 +3354,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     e.el = el;
     let held = embedRoots.get(el);
     // One embed per element: the next one takes the place (and the shadow root) of the one before.
-    if (held?.embed) removeEmbed(held.embed);
+    if (held?.embed) removeEmbed(held.embed, 'replaced');
     if (!held) {
       try {
         held = { root: el.attachShadow({ mode: 'closed' }), embed: null };
@@ -2746,6 +3366,9 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     }
     held.embed = e;
     e.root = held.root;
+    pageEmbeds.set(el, e);
+    followPage();
+    watchNear(e, el);
     await applyEmbed(e, raw);
     return view;
   }
@@ -2755,6 +3378,7 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     get embedded() {
       return embedded;
     },
+    host: () => (embedHost === null ? null : { id: embedHost }),
     input: () => clone(embedInput),
     onInput(fn: unknown): () => void {
       if (typeof fn !== 'function') throw embedFail('onInput(listener) takes a function.');
@@ -2771,10 +3395,13 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
       }
       return () => void inputListeners.delete(listener);
     },
-    fit(on: unknown): void {
-      if (typeof on !== 'boolean') throw embedFail('fit(on) takes true or false.');
-      fitting = on;
+    fit(to: unknown): void {
+      const height = typeof to === 'number' && Number.isFinite(to) && to > 0 ? to : null;
+      if (typeof to !== 'boolean' && height === null) throw embedFail('fit(to) takes true, false or a height in px.');
+      fitting = to !== false;
+      fitHeight = height;
       followHeight();
+      queueHeight();
     },
     emit(data: unknown): boolean {
       const text = jsonText(data, EMBED_EMIT_MAX);
@@ -3288,6 +3915,27 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
     window.addEventListener('error', (ev) => relay('error', [ev.error || ev.message]));
     window.addEventListener('unhandledrejection', (ev) => relay('error', ['unhandled rejection:', ev.reason]));
   }
+
+  /** Asks for the page's behaviors once more, after a while: one second, then two, four and eight. */
+  function loadBehaviorsAgain(tries = 0): void {
+    if (tries >= MAX_BEHAVIOR_TRIES) return;
+    setTimeout(() => {
+      const script = document.createElement('script');
+      script.src = PAGE_SRC;
+      script.addEventListener('error', () => loadBehaviorsAgain(tries + 1));
+      // Not left in the document, which a page may save as it is.
+      for (const over of ['load', 'error']) script.addEventListener(over, () => script.remove());
+      (document.head || document.documentElement).append(script);
+    }, BEHAVIOR_WAIT_MS * 2 ** tries);
+  }
+  // They come with the script right after this one. When the server went away in between, links and forms would not
+  // leave the frame, and a reload would lose the person's place.
+  const onBehaviorsLost = (ev: Event): void => {
+    if (!(ev.target instanceof HTMLScriptElement) || ev.target.getAttribute('src') !== PAGE_SRC) return;
+    window.removeEventListener('error', onBehaviorsLost, true);
+    loadBehaviorsAgain();
+  };
+  window.addEventListener('error', onBehaviorsLost, true);
 
   // On leaving, the page's subscriptions end.
   window.addEventListener('pagehide', (event) => {

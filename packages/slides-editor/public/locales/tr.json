@@ -2165,5 +2165,9 @@
   "Move to a new section": "Yeni bir bölüme taşı",
   "Move {1} slides to a new section": "{1} slaytı yeni bir bölüme taşı",
   "Row deleted": "Satır silindi",
-  "Column deleted": "Sütun silindi"
+  "Column deleted": "Sütun silindi",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Tüm çalışma hakkında yorum ekleyin veya yorum yapmak istediğiniz noktaya tıklayın.",
+  "Resize comment box": "Yorum kutusunu yeniden boyutlandır",
+  "Drag to resize": "Yeniden boyutlandırmak için sürükleyin",
+  "Left and Right arrows resize this box": "Sol ve sağ oklar bu kutuyu yeniden boyutlandırır"
 }

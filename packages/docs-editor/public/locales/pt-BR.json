@@ -2759,5 +2759,9 @@
   "“{1}” isn’t a supported file type. Use a PNG, JPEG, GIF, WebP, or SVG image, or an MP4 or WebM video.": "“{1}” não é um tipo de arquivo aceito. Use uma imagem PNG, JPEG, GIF, WebP ou SVG, ou um vídeo MP4 ou WebM.",
   "“{1}” wasn’t brought back. Add it again from the dropdown’s menu.": "“{1}” não voltou. Adicione de novo pelo menu da lista suspensa.",
   "“{1}” wasn’t saved. {2}": "“{1}” não foi salvo. {2}",
-  "−Link": "−Link"
+  "−Link": "−Link",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Comente o artefato inteiro ou clique no ponto que você quer comentar.",
+  "Resize comment box": "Redimensionar a caixa de comentário",
+  "Drag to resize": "Arraste para redimensionar",
+  "Left and Right arrows resize this box": "As setas esquerda e direita redimensionam esta caixa"
 }

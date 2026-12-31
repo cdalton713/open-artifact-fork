@@ -2165,5 +2165,9 @@
   "Move to a new section": "Перемістити до нового розділу",
   "Move {1} slides to a new section": "Перемістити слайди до нового розділу: {1}",
   "Row deleted": "Рядок видалено",
-  "Column deleted": "Стовпець видалено"
+  "Column deleted": "Стовпець видалено",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Прокоментуйте весь матеріал або натисніть місце, якого стосується коментар.",
+  "Resize comment box": "Змінити розмір вікна коментаря",
+  "Drag to resize": "Перетягніть, щоб змінити розмір",
+  "Left and Right arrows resize this box": "Стрілки вліво та вправо змінюють розмір цього вікна"
 }

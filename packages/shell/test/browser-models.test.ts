@@ -259,6 +259,21 @@ describe('BrowserModels against a fake model', () => {
     assert.equal(await other.transport(ARTIFACT).readState(), 'none');
   });
 
+  it('a page never searches the web on a site, whatever it asks and wherever the key is good', async () => {
+    const official = (input: Parameters<typeof fetch>[0], init?: RequestInit) => fetch(String(input).replace('https://api.openai.com/v1', fake.baseUrls.openai), init);
+    const models = make(memoryStorage(), { fetch: official });
+    models.modelsSet({ name: 'official', provider: { ...source(), baseUrl: 'https://api.openai.com/v1' }, makeDefault: true });
+    const before = fake.requests.length;
+    const { last, asks } = await run(models, 'What is new?', { webSearch: true });
+    assert.equal((last as { code?: string }).code, 'web_search_unavailable');
+    assert.equal(asks.length, 0);
+    assert.equal(fake.requests.length, before);
+    assert.equal('webSearch' in (await models.transport(ARTIFACT).readLimits()), false);
+    fake.script({ text: 'Plain' });
+    assert.equal((await run(models, 'Hello')).last.t, 'done');
+    assert.equal(fake.requests.at(-1)!.body.tools, undefined);
+  });
+
   it("one hourly budget for every tab: another tab's call counts here once its write is heard", async () => {
     const storage = memoryStorage();
     const events = storageEvents();

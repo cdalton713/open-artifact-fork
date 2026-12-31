@@ -177,6 +177,11 @@ export interface EmbedArtifactOptions {
    */
   sidebar?: boolean;
   /**
+   * `false` when the view starts put away: loaded in a panel that is closed. Tell its changes with
+   * {@link EmbeddedArtifact.setShown}. A runtime that knows it lists the feature `embed.shown`.
+   */
+  shown?: boolean;
+  /**
    * The language the app speaks (a BCP 47 tag, `zh-Hans`): the toolbar, the editor and the notices follow it, over the
    * person's Open Artifacts setting and the browser's; where they have no words in it they are in English. Left out:
    * the page keeps its own. Tell a switch with {@link EmbeddedArtifact.setLanguage}. A runtime that knows it lists the
@@ -248,6 +253,11 @@ export interface EmbeddedArtifact {
   /** The host's sidebar opened (`true`) or closed (sends `host_hello` again when it changed). */
   setSidebar(shown: boolean): void;
   /**
+   * The host put the view away without unloading it (`false`: its panel closed, another tab came in front), or shows it
+   * again. The sound and video of a page artifact stop meanwhile and go on when it is back.
+   */
+  setShown(shown: boolean): void;
+  /**
    * The person switched the app's language (sends `host_hello` again when it changed): the page loads again in it, at
    * its place, once nothing in it is unsaved.
    */
@@ -310,6 +320,7 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
 
   let theme = options.theme;
   let sidebar = options.sidebar;
+  let inView = options.shown !== false;
   let language = languageTagOf(options.language);
   let info: EmbedReadyInfo | null = null;
   let place: string | null = null;
@@ -365,6 +376,7 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
       ...(theme ? { theme } : {}),
       ...(options.destinations?.length ? { destinations: options.destinations.slice(0, MAX_HOST_DESTINATIONS).map((d) => ({ id: d.id, label: d.label })) } : {}),
       ...(typeof sidebar === 'boolean' ? { sidebar } : {}),
+      ...(inView ? {} : { shown: false }),
       ...(language ? { language } : {}),
     };
   };
@@ -506,6 +518,11 @@ export function embedArtifact(target: EmbedFrame | EmbedTransport, options: Embe
     setSidebar(shown) {
       if (sidebar === shown) return;
       sidebar = shown;
+      if (helloed) send(hello());
+    },
+    setShown(shown) {
+      if (inView === shown) return;
+      inView = shown;
       if (helloed) send(hello());
     },
     setLanguage(next) {

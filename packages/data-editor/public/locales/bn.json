@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "আর্টিফ্যাক্টের লিংক পেস্ট করুন",
   "Search results": "অনুসন্ধানের ফলাফল",
   "No matches. Try a link to the artifact.": "কোনো মিল নেই। আর্টিফ্যাক্টের লিংক দিয়ে দেখুন।",
-  "1 minute": "১ মিনিট"
+  "1 minute": "১ মিনিট",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "পুরো কাজের ওপর মন্তব্য যোগ করুন অথবা যে স্থানে মন্তব্য করতে চান সেখানে ক্লিক করুন।",
+  "Resize comment box": "মন্তব্য বক্সের আকার বদলান",
+  "Drag to resize": "আকার বদলাতে টানুন",
+  "Left and Right arrows resize this box": "বাম ও ডান তীর কী দিয়ে এই বক্সের আকার বদলায়"
 }

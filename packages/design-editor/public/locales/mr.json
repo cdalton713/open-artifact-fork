@@ -1989,5 +1989,9 @@
   "Export failed — try again": "एक्सपोर्ट अयशस्वी झाले — पुन्हा प्रयत्न करा",
   "Format": "फॉरमॅट",
   "Export PNG": "PNG एक्सपोर्ट करा",
-  "Export JPEG": "JPEG एक्सपोर्ट करा"
+  "Export JPEG": "JPEG एक्सपोर्ट करा",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "संपूर्ण कलाकृतीवर टिप्पणी करा किंवा ज्या जागेवर टिप्पणी करायची आहे तिथे क्लिक करा.",
+  "Resize comment box": "टिप्पणी बॉक्सचा आकार बदला",
+  "Drag to resize": "आकार बदलण्यासाठी ओढा",
+  "Left and Right arrows resize this box": "डावा आणि उजवा बाण या बॉक्सचा आकार बदलतात"
 }

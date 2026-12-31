@@ -3577,5 +3577,9 @@
   "Search": "검색",
   "No matches": "검색 결과 없음",
   "Scroll forward": "앞으로 스크롤",
-  "Scroll back": "뒤로 스크롤"
+  "Scroll back": "뒤로 스크롤",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "전체 작업물에 댓글을 추가하거나 댓글을 달 지점을 클릭하세요.",
+  "Resize comment box": "댓글 상자 크기 조절",
+  "Drag to resize": "드래그하여 크기 조절",
+  "Left and Right arrows resize this box": "왼쪽 및 오른쪽 화살표 키로 이 상자의 크기를 조절합니다"
 }

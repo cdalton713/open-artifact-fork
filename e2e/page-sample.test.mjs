@@ -6,7 +6,7 @@
 // frame-host, the daemon's Type API, the model gateway, the fake. The person answers the consent dialog in the Shell
 // with the real mouse and keyboard, and adds the model source from the dialog's own form.
 //
-// OA_E2E_SHOTS=<folder> saves screenshots of the steps a person sees (01-page-before.png … 11-inner-shell-ask-link.png).
+// OA_E2E_SHOTS=<folder> saves screenshots of the steps a person sees (01-page-before.png … 13-usage-web-search.png).
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -101,8 +101,8 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
   const waitNoDialog = async page => assert.ok(await page.cdp('Page.bringToFront', {}).then(() => true) && await page.waitFor("window === window.top && !document.querySelector('[role=dialog]')", 10000), 'the consent dialog closes');
 
   /** A page artifact made from the fixture, the way an agent makes one. */
-  async function makeArtifact(title) {
-    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title, capabilities: { sample: true }, open: 'never' });
+  async function makeArtifact(title, sample = true) {
+    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title, capabilities: { sample }, open: 'never' });
     await call('Artifact', { action: 'publish', url: made.url, files: { 'index.html': fs.readFileSync(FIXTURE, 'utf8') } });
     const id = ctx.daemon.store.require(made.url).id;
     return { ...made, id, view: `${ctx.daemon.origin}/a/${id}` };
@@ -525,6 +525,71 @@ describe('a page asks a model (sample)', { skip: skip() }, () => {
     assert.ok(await page.waitFor("window === window.top && !document.querySelector('#sampleAsk')?.getClientRects().length", 5000), 'the link goes');
     ctx.pageA = shown;
     await page.close();
+  });
+
+  it('web search: asked about though the page was allowed before, answered with sources, and never sent for a page or a source that may not', T, async () => {
+    // The providers' own addresses, the only ones that search, answered by the fake: nothing leaves this computer.
+    const real = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const local = url.replace('https://api.openai.com/v1', ctx.fake.baseUrls.openai).replace('https://api.anthropic.com', ctx.fake.baseUrls.anthropic);
+      assert.ok(['127.0.0.1', 'localhost'].includes(new URL(local).hostname), `a request to ${url}`);
+      return real(local, init);
+    };
+    try {
+      const asker = await makeArtifact('Look it up', { webSearch: true });
+      const shell = ctx.pageA;
+      for (const kind of ['openai', 'anthropic']) {
+        const set = await shellApi(shell, 'models.set', { name: `own-${kind}`, provider: { kind, label: `Own ${kind}`, apiKey: 'sk-e2e-search-31', models: { default: 'fake-default' } } });
+        assert.equal(set.status, 200, JSON.stringify(set.body));
+      }
+      // Allowed before anyone was told that the page searches.
+      assert.equal((await shellApi(shell, 'grants.revoke', { scope: 'artifact', artifactId: asker.id, provider: 'own-openai' })).status, 200);
+      const page = await openShell(asker);
+      const cites = [{ url: 'https://a.example/report', title: 'The report' }, { url: 'javascript:alert(1)', title: 'Not a page' }];
+      ctx.fake.script({ search: { before: 'Let me look.', count: 2, cites }, text: ['Known ', 'since 2026.'] });
+      const n = await run(page, '#search');
+      await waitDialog(page);
+      assert.equal(ctx.grantAsks.at(-1).webSearch, true);
+      assert.match(await page.evaluate("document.querySelector('[role=dialog]').textContent"), /may also search the web.*outside search service.*charge your key/);
+      await tap(page, rowOf('Own openai'), 'the source');
+      await shots(page, '12-consent-web-search.png');
+      await tap(page, byText('Allow this page'), 'Allow this page');
+      await waitNoDialog(page);
+      const found = await ended(page, n);
+      assert.equal(found.result?.text, 'Let me look.\n\nKnown since 2026.', JSON.stringify(found.error));
+      assert.deepEqual(found.result.sources, [{ url: 'https://a.example/report', title: 'The report' }]);
+      assert.equal(await inPage(page, "[...document.querySelectorAll('#sources a')].map(a => a.href + ' ' + a.textContent).join()"), 'https://a.example/report The report');
+      const asked = ctx.fake.requests.at(-1);
+      assert.equal(asked.path, '/v1/responses');
+      assert.deepEqual([asked.body.tools, asked.body.max_tool_calls, asked.body.store], [[{ type: 'web_search' }], 5, false]);
+      const before = asksNow();
+
+      assert.equal((await shellApi(page, 'grants.revoke', { scope: 'artifact', artifactId: asker.id, provider: 'own-anthropic' })).status, 200);
+      ctx.fake.script({ search: { cites }, text: 'Also known.' });
+      const second = await ended(page, await run(page, '#search'));
+      assert.deepEqual(second.limits.webSearch, { maxSearches: 5 });
+      assert.deepEqual([second.result?.text, second.result?.sources.length], ['Also known.', 1], JSON.stringify(second.error));
+      assert.deepEqual(ctx.fake.requests.at(-1).body.tools, [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }]);
+      assert.equal((await shellApi(page, `usage.summary?id=${asker.id}`)).body.artifacts[0].total.searches, 3);
+
+      // A compatible endpoint, and a page that does not declare it: the model answers without a search.
+      assert.equal((await shellApi(page, 'grants.revoke', { scope: 'artifact', artifactId: asker.id, provider: 'fake-anthropic' })).status, 200);
+      for (const tab of [page, shell]) {
+        ctx.fake.script({ text: 'From memory.' });
+        const plain = await ended(tab, await run(tab, '#search'));
+        assert.deepEqual([plain.result?.text, plain.result && 'sources' in plain.result, plain.limits.webSearch], ['From memory.', false, undefined], JSON.stringify(plain.error));
+        assert.doesNotMatch(JSON.stringify(ctx.fake.requests.at(-1).body), /web_search/);
+      }
+      assert.equal(asksNow(), before, 'told once');
+      await page.cdp('Page.bringToFront', {});
+      await tap(page, "document.querySelector('[data-shell-ai-badge]')", 'the AI mark');
+      assert.ok(await page.waitFor("[...document.querySelectorAll('[data-usage-searches]')].map(e => e.textContent).join() === '3,3,3'", 5000), 'the panel counts the searches');
+      await shots(page, '13-usage-web-search.png');
+      await page.close();
+    } finally {
+      globalThis.fetch = real;
+    }
   });
 
   it('the API key never comes back out: not to the page, the inner shell, the Shells or the log; only in the auth header', T, async () => {

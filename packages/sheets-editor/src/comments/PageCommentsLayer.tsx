@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AllComments, CommentComposer, CommentPopover, CommentsLayer, ThreadCard } from '@openartifactsai/editor-kit/react';
+import { AllComments, CommentComposer, CommentPopover, CommentsLayer, ThreadCard, type CardCorner } from '@openartifactsai/editor-kit/react';
 import { useToasts } from '../kit/toast.tsx';
 import { watchMarkingGrid } from './annotate.ts';
 import { COMMENT_CARD_WIDTH } from './card-places.ts';
@@ -14,6 +14,7 @@ import {
   setCommentNotifier,
   useCommentCards,
   useComments,
+  type CardSize,
   type PagePoint,
 } from './page-comments.ts';
 
@@ -40,30 +41,19 @@ function useViewFrame(): ViewFrame {
   return frame;
 }
 
-const inView = (at: PagePoint, frame: ViewFrame): PagePoint => ({ x: at.x - frame.scrollX, y: at.y - frame.scrollY });
+/** The page's place for a card. A tall card slides up from a low one: cut short there, it would be told as that short and stay so. */
+const inView = (at: PagePoint, frame: ViewFrame): CardCorner => ({ x: at.x - frame.scrollX, y: at.y - frame.scrollY, slides: true });
 
 interface CardFrameProps {
   children: ReactNode;
 }
 
-/** The open card's frame: tells its height and whether the mouse is on it. */
+const tellSize = (size: CardSize | null): void => useCommentCards.setState({ size });
+
+/** The open card's frame: tells whether the mouse is on it. */
 function CardFrame({ children }: CardFrameProps): ReactNode {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (element === null) return;
-    const measure = (): void => {
-      const height = Math.round(element.getBoundingClientRect().height);
-      if (height > 0 && useCommentCards.getState().height !== height) useCommentCards.setState({ height });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   return (
     <div
-      ref={ref}
       style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: '1 1 auto' }}
       onPointerEnter={() => useCommentCards.setState({ hovered: true })}
       onPointerLeave={() => useCommentCards.setState({ hovered: false })}
@@ -109,7 +99,7 @@ export function PageCommentsLayer(): ReactNode {
       <SheetMarks />
       <CommentsLayer mark={COMMENTS_LAYER_MARK} style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 45 }} onEscape={closeTop}>
         {thread !== undefined && cardAt !== null ? (
-          <CommentPopover key={thread.id} corner={inView(cardAt, frame)} viewport={viewport} width={COMMENT_CARD_WIDTH} onEscape={closeCommentCard}>
+          <CommentPopover key={thread.id} corner={inView(cardAt, frame)} viewport={viewport} width={COMMENT_CARD_WIDTH} onSize={tellSize} onEscape={closeCommentCard}>
             {(maxHeight) => (
               <CardFrame>
                 <ThreadCard comments={pageComments} agent={agent} thread={thread} maxHeight={maxHeight} onClose={closeCommentCard} />
@@ -118,7 +108,7 @@ export function PageCommentsLayer(): ReactNode {
           </CommentPopover>
         ) : null}
         {composing && draft !== null && composerShownAt !== null ? (
-          <CommentPopover key="composer" corner={inView(composerShownAt, frame)} viewport={viewport} width={COMMENT_CARD_WIDTH} onEscape={closeCommentComposer}>
+          <CommentPopover key="composer" corner={inView(composerShownAt, frame)} viewport={viewport} width={COMMENT_CARD_WIDTH} onSize={tellSize} onEscape={closeCommentComposer}>
             <CommentComposer comments={pageComments} agent={agent} anchor={draft} onCancel={closeCommentComposer} />
           </CommentPopover>
         ) : null}

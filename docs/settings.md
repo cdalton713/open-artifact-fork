@@ -413,7 +413,7 @@ in an artifact's folder, so an export or a copy carries none of it.
 | --- | --- | --- |
 | `models.json` (`$OPEN_ARTIFACTS_MODELS` names another path) | Your key sources (with each one's effort), the default one, the limits, the model and effort you chose for each agent app's command line (`harness`), and your media sources (`media`, [below](#media-sound-pictures-and-video)). Written with mode `0600`. Your keys are in this computer's key store, and here is what stands for each ([below](#where-your-keys-are-kept)); a key may be written `${ENV_VAR}` to read it from the environment. No route ever answers a key: lists show its last four characters. | **Settings → Models** on the home page; the consent dialog's **Add a model source…** |
 | `grants.json` | What you allowed: one artifact, every artifact of a type, or every artifact (**Always allow**); a page refused with **Not this page**; each artifact's connector permissions; and the devices (camera, microphone, …) you allowed or declined for a page. A deleted artifact's entries go with it. | The dialog a page's first call opens; the page's **AI models** and **Permissions** panels; **Settings → Access & limits** |
-| `usage/models.jsonl` | One line per model call: when, which artifact, source, model, tokens (exact, estimated or not reported), duration, result. A media call's line has its `kind` and `units` instead of tokens. Never the prompt or the answer, and never a key. A call you refused is kept too, as "not allowed", and counts toward no total; refusals of one artifact with the same code in the same minute are one line with a count (×N in the panel). Lines older than 400 days are folded into one total per artifact, and past 50,000 lines the oldest days are folded into one total per day, so the file stays small and the totals stay right. | Nothing: a record (shown in **Settings → Usage**) |
+| `usage/models.jsonl` | One line per model call: when, which artifact, source, model, tokens (exact, estimated or not reported), web searches, duration, result. A media call's line has its `kind` and `units` instead of tokens. Never the prompt or the answer, and never a key. A call you refused is kept too, as "not allowed", and counts toward no total; refusals of one artifact with the same code in the same minute are one line with a count (×N in the panel). Lines older than 400 days are folded into one total per artifact, and past 50,000 lines the oldest days are folded into one total per day, so the file stays small and the totals stay right. | Nothing: a record (shown in **Settings → Usage**) |
 | `connectors.json` (`$OPEN_ARTIFACTS_CONNECTORS` names another path) | Your connectors: the MCP servers pages and Data dashboards may call. | By hand ([Data](types/data.md)) |
 | `connector-usage.json` | Each artifact's calls per connector and tool: counts, failures, the last call. Never arguments or results. | Nothing: a record |
 
@@ -450,7 +450,26 @@ Choosing a source's model and effort, in **Settings → Models**:
   other pages use it too); **Don’t allow** keeps nothing. An app answering through its adapter or MCP connection has
   nothing to choose there.
 
-Allowing and taking back:
+### Web search
+
+A page that declares it may let the model search the web while it answers (`sample` with `webSearch: true`).
+
+- Only your own API key at the provider's own address can search, for OpenAI (`https://api.openai.com/v1`) and
+  Anthropic (`https://api.anthropic.com`). A Gemini key, a compatible endpoint or proxy, and an agent app cannot. The
+  model then answers from what it knows, and no search is sent.
+- **It costs more.** The provider charges your key for the searches, on top of the tokens. One call makes at most 5, and
+  nothing here repeats a search that failed. `limits.perArtifactPerHour` and `limits.perSourcePerDay` count calls, not
+  searches: a page at its limit can have made five times as many searches. The provider's own spending limit is what
+  bounds the bill.
+- **The words searched for leave the provider** for an outside search service, and the model takes them from what the page
+  sends. Do not type private things into a page that searches.
+- The dialog says that the page can have the web searched. A page you allowed before it declared this, by itself, by its
+  type or with **Always allow**, asks once more.
+- **Settings → Usage**, the **AI models** panel and the CSV (`today_searches`, `month_searches`, `total_searches`, at the
+  end of each row) show the searches the provider counted, once a page has made any.
+- Pages on a site and the built-in editors never search.
+
+### Allowing and taking back
 
 - A page's first call opens a dialog in the Open Artifacts window: pick a source, then **Allow this page**, **Allow all
   <type> artifacts** or **Always allow, don’t ask again**. **Don’t allow** refuses it. A page allowed by its type or by

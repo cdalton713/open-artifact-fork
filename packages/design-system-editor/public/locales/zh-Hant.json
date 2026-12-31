@@ -782,5 +782,9 @@
   "Paste a link to an artifact": "貼上作品連結",
   "Search results": "搜尋結果",
   "No matches. Try a link to the artifact.": "沒有符合的項目。請試試貼上作品連結。",
-  "1 minute": "1 分鐘"
+  "1 minute": "1 分鐘",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "新增針對整個工件的留言，或點擊要留言的位置。",
+  "Resize comment box": "調整留言框寬度",
+  "Drag to resize": "拖曳以調整寬度",
+  "Left and Right arrows resize this box": "按左右方向鍵調整此框的寬度"
 }

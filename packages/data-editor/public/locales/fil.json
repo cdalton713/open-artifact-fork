@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Mag-paste ng link sa artifact",
   "Search results": "Mga resulta ng paghahanap",
   "No matches. Try a link to the artifact.": "Walang tugma. Subukan ang link sa artifact.",
-  "1 minute": "1 minuto"
+  "1 minute": "1 minuto",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Magkomento sa buong artifact o i-click ang lugar na gusto mong komentuhan.",
+  "Resize comment box": "Baguhin ang laki ng kahon ng komento",
+  "Drag to resize": "I-drag para baguhin ang laki",
+  "Left and Right arrows resize this box": "Binabago ng kaliwa at kanang arrow ang laki ng kahong ito"
 }

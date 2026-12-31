@@ -280,7 +280,7 @@ export function CommentLayer(): ReactElement | null {
         <RangeMarkNote />
         {unplaced === undefined ? null : (
           <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
-            <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2 - 165, y: 48 }} viewport={viewport} onEscape={close}>
+            <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2, y: 48, align: 'center' }} viewport={viewport} onEscape={close}>
               {(maxHeight) => <ThreadCard comments={filmComments} agent={agent} thread={unplaced} maxHeight={maxHeight} />}
             </CommentPopover>
           </CommentsLayer>

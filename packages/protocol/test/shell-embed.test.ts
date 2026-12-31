@@ -13,6 +13,7 @@ import {
   MAX_EMBED_HEIGHT,
   MAX_EMBED_INPUT_BYTES,
   MAX_EMBED_RECT,
+  MAX_PAGE_PATH,
   SHELL_PARAMS,
   embedEventOf,
   embedHeightOf,
@@ -20,7 +21,9 @@ import {
   embedOverlayOf,
   embedRectOf,
   hostToShellOf,
+  isPagePlace,
   pageEmbedOf,
+  pagePathOf,
   shellToHostOf,
 } from '../src/shell.ts';
 
@@ -69,6 +72,13 @@ describe('embed messages', () => {
     assert.equal(pageEmbedOf({ ...valid, height: -10 }), null);
   });
 
+  it('embed_size: `fills` for a page that takes any height, only when it is true', () => {
+    for (const read of [pageEmbedOf, shellToHostOf]) {
+      assert.deepEqual(read({ openArtifacts: 'embed_size', height: null, fills: true }), { openArtifacts: 'embed_size', height: null, fills: true });
+      for (const fills of [false, 1, 'yes', null]) assert.deepEqual(read({ openArtifacts: 'embed_size', height: null, fills }), { openArtifacts: 'embed_size', height: null });
+    }
+  });
+
   it('embed_escape: says nothing more', () => {
     assert.deepEqual(shellToHostOf({ openArtifacts: 'embed_escape', key: 'Escape' }), { openArtifacts: 'embed_escape' });
     assert.equal(pageEmbedOf({ openArtifacts: 'embed_escape' }), null, 'no message of an embedded page to the page around it');
@@ -107,6 +117,21 @@ describe('embed messages', () => {
   });
 });
 
+describe('where a page artifact opens', () => {
+  it('a path: a page in the folder, its query kept, no leading slash', () => {
+    const paths: [unknown, string | null][] = [
+      ['guide/setup.html', 'guide/setup.html'], ['/guide/setup.html?lang=en', 'guide/setup.html?lang=en'], ['guide/', 'guide/'],
+      ['', null], [7, null], ['../up.html', null], ['a/../../up.html', null], ['//example.com/a', 'example.com/a'], ['https://example.com/', null], ['a\\b', null],
+      ['x'.repeat(MAX_PAGE_PATH + 1), null],
+    ];
+    for (const [value, path] of paths) assert.equal(pagePathOf(value), path, String(value).slice(0, 60));
+  });
+  it('a fragment: a name or a route', () => {
+    for (const hash of ['#totals', '#/', '#/orders/7?tab=paid']) assert.ok(isPagePlace(hash), hash);
+    for (const hash of ['', '#', '#a b', '#/a#b', '#/a\\b', '#comment-1', '#settings', `#/${'x'.repeat(1024)}`]) assert.ok(!isPagePlace(hash), hash.slice(0, 40));
+  });
+});
+
 describe('embed overlay messages (a site)', () => {
   const key = 'k3y_abc-DEF0';
   const rect = { x: -10.5, y: 20, width: 300, height: 524 };
@@ -135,6 +160,9 @@ describe('embed overlay messages (a site)', () => {
       assert.equal(embedOverlayOf({ ...frame, ...bad }), null, JSON.stringify(bad));
     }
     assert.equal((embedOverlayOf({ ...frame, title: 'x'.repeat(600) }) as { title: string }).title.length, 500);
+    // The page of a page artifact, and the route in it.
+    assert.deepEqual(embedOverlayOf({ ...frame, part: '#/orders/7?tab=paid', path: '/shop/index.html' }), { ...frame, part: '#/orders/7?tab=paid', path: 'shop/index.html' });
+    assert.equal(embedOverlayOf({ ...frame, path: '../secret.html' }), null);
   });
 
   it('embed_place: a finite rect, a clip or null, inert only when true', () => {

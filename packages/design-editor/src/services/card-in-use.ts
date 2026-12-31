@@ -9,8 +9,16 @@ export const useCardInUse = create<{ note: string | null }>()(() => ({ note: nul
 
 let watch: ReturnType<typeof watchCardInUse> | null = null;
 
+const focusCanvas = (): void => document.querySelector<HTMLElement>('[data-canvas-surface]')?.focus({ preventScroll: true });
+
 /** Done: back to the canvas. */
 export const leaveCard = (): void => watch?.done();
+
+/** Escape in a card's page, also one pressed before the card counts as in use. */
+export function escapeCard(): void {
+  if (useCardInUse.getState().note) leaveCard();
+  else focusCanvas();
+}
 
 export function startCardInUse(): () => void {
   const started = watchCardInUse({
@@ -22,7 +30,7 @@ export function startCardInUse(): () => void {
       useCardInUse.setState({ note });
       if (note) useView.getState().select({ kind: 'objects', boards: [], notes: [note] });
     },
-    leave: () => document.querySelector<HTMLElement>('[data-canvas-surface]')?.focus({ preventScroll: true }),
+    leave: focusCanvas,
   });
   watch = started;
   return () => {

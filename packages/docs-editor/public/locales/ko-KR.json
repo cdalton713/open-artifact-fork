@@ -2759,5 +2759,9 @@
   "“{1}” isn’t a supported file type. Use a PNG, JPEG, GIF, WebP, or SVG image, or an MP4 or WebM video.": "“{1}” 파일은 지원하지 않는 형식입니다. PNG, JPEG, GIF, WebP, SVG 이미지나 MP4, WebM 동영상을 사용해 주세요.",
   "“{1}” wasn’t brought back. Add it again from the dropdown’s menu.": "“{1}” 옵션은 복원되지 않았습니다. 드롭다운 메뉴에서 다시 추가해 주세요.",
   "“{1}” wasn’t saved. {2}": "“{1}” 내용이 저장되지 않았습니다. {2}",
-  "−Link": "−링크"
+  "−Link": "−링크",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "전체 작업물에 댓글을 추가하거나 댓글을 달 지점을 클릭하세요.",
+  "Resize comment box": "댓글 상자 크기 조절",
+  "Drag to resize": "드래그하여 크기 조절",
+  "Left and Right arrows resize this box": "왼쪽 및 오른쪽 화살표 키로 이 상자의 크기를 조절합니다"
 }

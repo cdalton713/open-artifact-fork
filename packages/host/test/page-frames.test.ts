@@ -519,7 +519,7 @@ describe('page artifacts on the site', () => {
     const asking = await catalog.createArtifact({ type: 'page', title: 'Ask', ownerUser: ada.id });
     const root = rooms.rootOf(asking.id);
     await mkdir(root, { recursive: true });
-    await writeFile(join(root, '.artifact.json'), JSON.stringify({ type: 'page', id: asking.id, capabilities: { sample: {} } }));
+    await writeFile(join(root, '.artifact.json'), JSON.stringify({ type: 'page', id: asking.id, capabilities: { sample: { webSearch: true } } }));
     await writeFile(join(root, 'index.html'), '<!doctype html><title>Ask</title><script src="app.js"></script>');
     await writeFile(join(root, 'app.js'), '/* ask */');
     await catalog.upsertGrant({ artifactId: asking.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
@@ -528,6 +528,7 @@ describe('page artifacts on the site', () => {
       assert.equal(session.sampleBy, 'shell', role);
       assert.ok((session.grants as string[]).includes('sample'), role);
       assert.equal(session.stubs.sample, undefined, role);
+      assert.equal('webSearch' in session.configs.sample, false, 'nobody searches the web on a site');
     }
     const { host, ver } = await pageHostFor(asking, user(ada), 'owner');
     assert.equal((await at(host, `/_f/${ver}/app.js`)).headers['content-security-policy'], installedTypeCsp([]));
@@ -733,6 +734,18 @@ describe('page artifacts on the site', () => {
     const manager = await ask(ada, 'profiles', { ids: [ada.id, pat.id] });
     assert.equal(manager[ada.id].email, ada.email);
     assert.equal(manager[pat.id].email, pat.email);
+    // Role words, as far as the asker may see the roles: Eve cannot open the folder that makes Bob an editor.
+    const kim = await catalog.createUser({ name: 'Kim', email: 'kim@example.com' });
+    await catalog.upsertGrant({ artifactId: art.id, subjectKind: 'user', subject: kim.id, role: 'commenter', createdBy: ada.id });
+    await rooms.refresh(art.id);
+    const rolesFor = async (who: UserRecord) => {
+      const people: Record<string, { roles: string[] | null }> = await ask(who, 'profiles', { ids: [ada.id, bob.id, eve.id, pat.id, kim.id], roles: true });
+      return Object.fromEntries(Object.entries(people).map(([id, person]) => [id, person.roles]));
+    };
+    const editor = ['viewer', 'contributor', 'editor', 'commenter'];
+    const owner = ['viewer', 'contributor', 'editor', 'manager', 'owner', 'commenter'];
+    assert.deepEqual(await rolesFor(ada), { [ada.id]: null, [bob.id]: editor, [eve.id]: editor, [pat.id]: ['viewer'], [kim.id]: ['viewer', 'commenter'] });
+    assert.deepEqual(await rolesFor(eve), { [ada.id]: owner, [bob.id]: ['viewer'], [eve.id]: null, [kim.id]: ['viewer', 'commenter'] });
     const admin = await catalog.createUser({ name: 'Sam', email: 'sam@example.com', siteRole: 'admin' });
     const adminView = await ask(admin, 'profiles', { ids: [admin.id, pat.id] });
     assert.equal(adminView[admin.id].email, admin.email);

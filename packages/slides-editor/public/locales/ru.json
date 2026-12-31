@@ -2165,5 +2165,9 @@
   "Move to a new section": "Переместить в новый раздел",
   "Move {1} slides to a new section": "Переместить слайды в новый раздел: {1}",
   "Row deleted": "Строка удалена",
-  "Column deleted": "Столбец удалён"
+  "Column deleted": "Столбец удалён",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Прокомментируйте весь материал или нажмите место, к которому относится комментарий.",
+  "Resize comment box": "Изменить размер окна комментария",
+  "Drag to resize": "Перетащите, чтобы изменить размер",
+  "Left and Right arrows resize this box": "Стрелки влево и вправо меняют размер этого окна"
 }

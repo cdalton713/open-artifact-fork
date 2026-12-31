@@ -173,7 +173,7 @@ export function CommentLayer(): ReactElement | null {
       <CommentPins comments={pageComments} camera={CAMERA} viewport={viewport} place={place} agent={agent} revision={revision} movable={false} insets={{ top: LIST_TOP }} />
       {unplaced === undefined ? null : (
         <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
-          <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2 - 165, y: 80 }} viewport={viewport} onEscape={close}>
+          <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2, y: 80, align: 'center' }} viewport={viewport} onEscape={close}>
             {(maxHeight) => <ThreadCard comments={pageComments} agent={agent} thread={unplaced} maxHeight={maxHeight} />}
           </CommentPopover>
         </CommentsLayer>

@@ -249,7 +249,7 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
   });
 
   it('Export > PDF lays the page out as on paper, prints the frame at its full height, then puts the page back', T, async () => {
-    await inShell('(window.print = () => { window.__printed = `printed, marked: ${!!document.querySelector("#stage iframe[data-printing]")}`; }, true)');
+    await inShell('(window.print = () => { window.__printed = `printed, marked: ${!!document.querySelector("#stage iframe[data-printing]")}`; dispatchEvent(new Event("beforeprint")); }, true)');
     await pickExport(ctx.page, 'PDF');
     assert.equal(await until('window.__printed', 15000, inShell), 'printed, marked: true', 'the frame\'s shell printed the page\'s frame');
     assert.match(String(await inShell('[...document.querySelectorAll("style")].map(s => s.textContent).join("")')), /@media print\{[^]*iframe\[data-printing\]\{[^}]*height:\d+px!important/);
@@ -393,6 +393,8 @@ describe("the frame, for the person viewing a page", { skip: skip() }, () => {
     await inPage('(window.__before = true, location.replace(location.href), true)');
     assert.ok(await until("!window.__before && document.readyState === 'complete' && document.getElementById('agree')?.checked ? true : undefined", 10000), 'the press was not played');
     assert.deepEqual(await inPage("({ name: document.getElementById('name').value, level: document.getElementById('level').value, tint: document.getElementById('tint').value })"), { name: 'Ms Ada', level: '3', tint: '#ff0000' });
+    // The page keeps it until it is the one in front, for a file change that comes before that.
+    assert.ok(await until("sessionStorage.getItem('open-artifacts:reload') === null ? true : undefined", 5000), 'the page still keeps what it put back');
     // A reload the shell did not ask for puts nothing back.
     await inPage('(window.__before = true, location.replace(location.href), true)');
     assert.ok(await until("!window.__before && document.readyState === 'complete' && document.getElementById('name') ? true : undefined", 10000), 'the page did not load again');

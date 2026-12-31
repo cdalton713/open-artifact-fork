@@ -391,6 +391,15 @@ export class DbStore extends EventEmitter {
     return { bytes: Buffer.byteLength(text) };
   }
 
+  /** A `set` that keeps what `patch` does not name: {@link mergePatch} over the document, or over nothing when there is none. */
+  merge(p: string, patch: unknown): { bytes: number; created: boolean } {
+    if (!isPlain(patch)) throw dbError('invalid_argument', 'Document data is a JSON object.');
+    const have = this.readDoc(p);
+    // A file half-written by hand reads as no document: replacing it would lose the fields this write means to keep.
+    if (!have && existsSync(this.fileOf(splitPath(p, 'doc')))) throw dbError('invalid_argument', `set(): the file of ${p} is not a JSON object, so there is nothing to merge into.`);
+    return this.set(p, mergePatch(have, patch));
+  }
+
   delete(p: string): { existed: boolean } {
     const segs = splitPath(p, 'doc');
     let existed = true;

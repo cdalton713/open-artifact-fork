@@ -405,6 +405,90 @@ test('grants.list says whether the page declares images', async () => {
   assert.equal(listed.imagesDeclared, false);
 });
 
+const searchPage = (): string => daemon.store.create({ root: join(workspace, `s-${++n}`), type: 'greeter', owner, title: `Search ${n}`, capabilities: { sample: { webSearch: true } } }).id;
+
+/** `fetch` as the daemon uses it, with OpenAI's own address answered by the fake. */
+async function withOfficialOpenAI(run: () => Promise<void>): Promise<void> {
+  const real = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.startsWith('https://api.openai.com/v1')) return real(url.replace('https://api.openai.com/v1', fake.baseUrls.openai), init);
+    assert.match(url, /^http:\/\/(127\.0\.0\.1|localhost)[:/]/, 'a request left this computer');
+    return real(input, init);
+  };
+  try {
+    await library('models.set', { name: 'official', provider: { kind: 'openai', apiKey: KEY, models: { default: 'fake-default' } } });
+    await run();
+  } finally {
+    globalThis.fetch = real;
+    await library('models.remove', { name: 'official' });
+  }
+}
+
+test('a page that declares web search is asked about it, also when it was allowed before; the answer has its sources', () =>
+  withOfficialOpenAI(async () => {
+    const id = searchPage();
+    allow(id, 'official');
+    assert.deepEqual((await library(`grants.list?id=${id}`)).json.effective, { artifactId: id, state: 'none', reask: 'webSearch' });
+    assert.equal((await library(`grants.list?id=${id}`)).json.webSearchDeclared, true);
+    fake.script({ search: { count: 2, cites: [{ url: 'https://a.example/', title: 'A' }] }, text: 'Found.' });
+    const call = await sample(id, { options: { cache: false, webSearch: true } });
+    const asked = await until(() => asksOf(id)[0]);
+    assert.equal(asked.webSearch, true);
+    await library('grants.answer', { ask: asked.ask, allow: true, provider: 'official' });
+    const done = (await call.end) as Extract<SampleStreamEvent, { t: 'done' }>;
+    assert.equal(done.t, 'done', JSON.stringify(done));
+    assert.deepEqual(done.sources, [{ url: 'https://a.example/', title: 'A' }]);
+    assert.deepEqual(fake.requests.at(-1)!.body.tools, [{ type: 'web_search' }]);
+    // Told once: the next call asks nobody, and its searches count.
+    fake.script({ text: 'Known.' });
+    const second = await sample(id, { options: { cache: false, webSearch: true } });
+    await until(() => second.lines.some((l) => l.t === 'done'));
+    assert.equal(asksOf(id).length, 1);
+    assert.equal(((await library(`usage.summary?id=${id}`)).json as UsageSummaryResponse).artifacts[0]!.today.searches, 2);
+    const limits = async (query: string) => (await (await fetch(`${state.url}/api/open-artifacts.type.sample.limits?id=${id}&view=v${query}`, { headers: typeHeaders() })).json()) as { webSearch?: unknown };
+    assert.deepEqual((await limits('&webSearch=1')).webSearch, { maxSearches: 5 });
+    assert.equal((await limits('')).webSearch, undefined);
+  }));
+
+test('no search leaves for a page that does not declare it, nor for an editor', () =>
+  withOfficialOpenAI(async () => {
+    const plain = artifact();
+    // Allowed when it still declared web search.
+    daemon.models.grants.allow('artifact', { artifactId: plain, typeId: 'greeter' }, 'official', false, undefined, true);
+    const before = fake.requests.length;
+    const refused = (await (await sample(plain, { options: { cache: false, webSearch: true } })).end) as { code: string };
+    assert.equal(refused.code, 'web_search_unavailable');
+    const id = searchPage();
+    daemon.models.grants.allow('artifact', { artifactId: id, typeId: 'greeter' }, 'official', false, undefined, true);
+    const response = await fetch(`${state.url}/api/open-artifacts.type.sample`, {
+      method: 'POST',
+      headers: typeHeaders(),
+      body: JSON.stringify({ id, view: 'v', runtime: 'editor', images: false, input: 'Hello', modelTier: 'default', options: { cache: false, webSearch: true } }),
+    });
+    assert.match(await response.text(), /"code":"web_search_unavailable"/);
+    assert.equal(fake.requests.length, before);
+    const limits = async (of: string) => (await (await fetch(`${state.url}/api/open-artifacts.type.sample.limits?id=${of}&view=v&webSearch=1`, { headers: typeHeaders() })).json()) as object;
+    assert.equal('webSearch' in (await limits(id)), true);
+    assert.equal('webSearch' in (await limits(plain)), false, 'the record decides, not the request');
+  }));
+
+test('a page that comes to declare web search while its question is open is asked again', async () => {
+  const id = artifact();
+  const first = await sample(id);
+  const asked = await until(() => asksOf(id)[0]);
+  daemon.store.setCapabilities(id, { sample: { webSearch: true } });
+  const second = await sample(id);
+  await second.next('wait');
+  await library('grants.answer', { ask: asked.ask, allow: true, provider: 'oa' });
+  assert.equal((await first.end).t, 'done');
+  const again = await until(() => asksOf(id)[1]);
+  assert.equal(again.webSearch, true);
+  assert.equal(second.lines.some((l) => l.t === 'done'), false);
+  await library('grants.answer', { ask: again.ask, allow: true, provider: 'oa' });
+  assert.equal((await second.end).t, 'done');
+});
+
 test("a recorded source that is gone asks again instead of using another", async () => {
   const id = artifact();
   allow(id, 'gone');

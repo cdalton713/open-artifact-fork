@@ -2165,5 +2165,9 @@
   "Move to a new section": "புதிய பிரிவுக்கு நகர்த்தவும்",
   "Move {1} slides to a new section": "{1} ஸ்லைடுகளைப் புதிய பிரிவுக்கு நகர்த்தவும்",
   "Row deleted": "வரிசை நீக்கப்பட்டது",
-  "Column deleted": "நிரல் நீக்கப்பட்டது"
+  "Column deleted": "நிரல் நீக்கப்பட்டது",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "படைப்பு முழுவதற்கும் கருத்திடவும் அல்லது கருத்திட விரும்பும் இடத்தைக் கிளிக் செய்யவும்.",
+  "Resize comment box": "கருத்துப் பெட்டியின் அளவை மாற்று",
+  "Drag to resize": "அளவை மாற்ற இழுக்கவும்",
+  "Left and Right arrows resize this box": "இடது, வலது அம்புக்குறிகள் இந்தப் பெட்டியின் அளவை மாற்றும்"
 }

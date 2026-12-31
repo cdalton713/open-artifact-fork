@@ -193,9 +193,18 @@ export function mediaUsageText(totals: Partial<Record<MediaKind, MediaUsageTotal
   return parts.join(' · ');
 }
 
-/** The tokens of one recent call: `1.2K in · 340 out`, with `estimated`, or `not reported`; cached calls say so. */
+/** The web searches of a call or of totals: `web searches: 3`, or `null` when there were none. */
+export function searchesText(searches: number | undefined, say: Say, lang: string): string | null {
+  return searches ? say('usageSearchCount', { count: compactNumber(searches, lang) }) : null;
+}
+
+/** The tokens of one recent call: `1.2K in · 340 out`, with `estimated`, or `not reported`, then its web searches; cached calls say so. */
 export function recordTokensText(record: SampleUsageRecord, say: Say, lang: string): string {
   if (record.cached) return say('usageCached');
+  return [tokensOfRecord(record, say, lang), searchesText(record.searches, say, lang)].filter(Boolean).join(' · ');
+}
+
+function tokensOfRecord(record: SampleUsageRecord, say: Say, lang: string): string {
   if (record.tokens === 'unreported' || (record.input === undefined && record.output === undefined)) return say('usageNotReported');
   const text = say('usageTokensInOut', { input: compactNumber(record.input ?? 0, lang), output: compactNumber(record.output ?? 0, lang) });
   return record.tokens === 'estimated' ? `${text} · ${say('usageEstimatedShort')}` : text;
@@ -385,10 +394,13 @@ export function usageCsv(rows: readonly UsageRow[]): string {
   const columns = PERIODS.flatMap((period) => kinds.flatMap((kind) => MEDIA_FIELDS[kind].map((field) => ({ period, kind, field }))));
   const header = ['artifact_id', 'title', 'source', ...PERIODS.flatMap((p) => FIELDS.map((f) => `${p}_${f}`))];
   header.push(...columns.map(({ period, kind, field }) => `${period}_media_${kind}_${field}`));
+  const searched = rows.some((row) => row.total.searches) ? PERIODS : [];
+  header.push(...searched.map((period) => `${period}_searches`));
   const lines = rows.map((row) => [
     row.artifactId, row.title, row.source,
     ...PERIODS.flatMap((p) => FIELDS.map((f) => row[p][f])),
     ...columns.map(({ period, kind, field }) => row.media?.[period][kind]?.[field] ?? 0),
+    ...searched.map((period) => row[period].searches ?? 0),
   ].map(csvField).join(','));
   return `${[header.join(','), ...lines].join('\r\n')}\r\n`;
 }

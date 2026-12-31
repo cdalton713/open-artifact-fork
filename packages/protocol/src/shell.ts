@@ -41,6 +41,7 @@ import type { DeviceCapability, DeviceStates } from './page-capabilities.ts';
 import { languageTagOf } from './language.ts';
 import { adoptLegacyEnvelope } from './legacy-wire.ts';
 import { ARTIFACT_ID } from './refs.ts';
+import { cardGestureOf, cardKeyOf, cardTakesOf, type CardGesture, type CardKey, type CardTakes } from './card-input.ts';
 
 /** Path of the daemon's Shell page for an artifact: `/a/<id>`. */
 export function shellPath(id: string): string {
@@ -66,6 +67,10 @@ export const SHELL_PARAMS = {
    * page.
    */
   embed: 'open_artifacts_embed',
+  /** With {@link SHELL_PARAMS.embed}: the id of the page artifact that shows this one (its page's `embed.host()`). */
+  embedder: 'open_artifacts_host',
+  /** The page of a page artifact to open, by its path in the folder ({@link pagePathOf}); absent: `index.html`. */
+  path: 'path',
 } as const;
 
 /**
@@ -125,6 +130,27 @@ export const FILM_PLACE_FRAGMENT = /^#(?:(?:page|version)-[a-z][a-z0-9]{0,15}(?:
  * `sidebar`, `settings`, `customize`, `upgrade`, `downloads`) are not a page's.
  */
 export const PAGE_FRAGMENT = /^#(?!comment-)(?!(?:sidebar|settings|customize|upgrade|downloads)$)[A-Za-z0-9._~-]{1,128}$/;
+
+/** A place in a page artifact that finds its own way by the fragment (`#/orders/7`): a slash, then up to 1023 characters. */
+export const PAGE_ROUTE = /^#\/[^#\\]{0,1023}$/;
+
+/** A view a page artifact opens at: a name ({@link PAGE_FRAGMENT}) or a route ({@link PAGE_ROUTE}). */
+export const isPagePlace = (hash: string): boolean => PAGE_FRAGMENT.test(hash) || PAGE_ROUTE.test(hash);
+
+/** Longest `path` ({@link SHELL_PARAMS.path}). */
+export const MAX_PAGE_PATH = 2000;
+
+/**
+ * The page a `path` names in a page artifact's folder (`guide/setup.html`, a query of its own allowed), without a
+ * leading slash; `null` when it names none, or one outside the folder.
+ */
+export function pagePathOf(value: unknown): string | null {
+  if (typeof value !== 'string' || !value || value.length > MAX_PAGE_PATH || /[\s#\\]/.test(value)) return null;
+  const root = 'http://page.invalid/folder/';
+  const at = new URL(value.replace(/^\/+/, './'), root);
+  if (!at.href.startsWith(root) || at.pathname === '/folder/') return null;
+  return at.href.slice(root.length);
+}
 
 /** A Docs tab, optionally followed by a block id or heading slug in that tab. */
 export const DOC_FRAGMENT = /^#[0-9a-f]{8}-[0-9a-f]{4}(?:\.[^\s#]{1,500})?$/;
@@ -245,12 +271,13 @@ export interface ChromePeer {
 
 /**
  * What became of an `export_format` request:
- * `started` (the page took it), `done` (the file was saved), `busy`
+ * `started` (the page took it), `done` (the file was saved, or the print dialog is open), `busy`
  * (another export is running, or the last was under 250 ms ago),
  * `unsupported` (the format or variant is not offered, or is disabled),
- * `declined` (the page refused or the person cancelled), `failed`.
+ * `declined` (the page refused or the person cancelled), `failed`, `blocked`
+ * (nothing opened the browser's print dialog here).
  */
-export type ChromeExportState = 'started' | 'done' | 'busy' | 'unsupported' | 'declined' | 'failed';
+export type ChromeExportState = 'started' | 'done' | 'busy' | 'unsupported' | 'declined' | 'failed' | 'blocked';
 
 /**
  * What became of a `rename` that carried a `request`: `done` (the title is saved, or already was the title),
@@ -323,6 +350,8 @@ export interface ChromeReport {
   shareOn?: boolean;
   /** The page has export items (fetched with the `exports` command). */
   exports?: boolean;
+  /** The page prints itself on ⌘P (Ctrl+P): the Shell sends `print` when the key is pressed outside the page. */
+  prints?: boolean;
   /** Save state; absent while the page has none (loading, or nothing to save). */
   saved?: ChromeSaved;
   /** Why edits wait (with `saved: 'waiting'`; at most 300 characters): the Shell shows it on its save state and reads it out. */
@@ -391,7 +420,7 @@ export type ChromeCommand =
   | { cmd: 'goto_moment'; hash: string }
   /** A design canvas shows a place: a {@link DESIGN_PLACE_FRAGMENT}, or a page as `#page=<id>`. */
   | { cmd: 'goto_design'; hash: string }
-  /** A page or dashboard shows the view its fragment names ({@link PAGE_FRAGMENT}). */
+  /** A page or dashboard shows the view its fragment names ({@link isPagePlace}, {@link isDashboardAnchor}). */
   | { cmd: 'goto_anchor'; hash: string }
   /** Comment mode on or off; `tool` picks the mark tool it starts with, on a page that reports `comments.annotate`. */
   | { cmd: 'comments_mode'; on?: boolean; anchor?: string; tool?: AnnotateTool }
@@ -414,6 +443,8 @@ export type ChromeCommand =
    * {@link CHROME_REQUEST}; the page answers with `chrome_export`.
    */
   | { cmd: 'export_format'; request: string; format: string; variant?: string }
+  /** Prints the page, for the print shortcut. Only sent where the report has `prints`. */
+  | { cmd: 'print' }
   /**
    * Follows the view of the peer with this key (one the report lists), or
    * stops following with `null`. Only sent where the report has `following`.
@@ -559,13 +590,17 @@ export type ShellToPage =
    * `theme`: the embedding host's colour scheme, when it gave one: the page follows it (`data-theme` on its root).
    * `sidebar`: the embedding host has a sidebar beside the artifact, shown (`true`) or hidden (`false`); absent when it
    * has none or did not say. Sent again when that changes; the page may ask with `host_sidebar`.
+   * `shown`: the embedding host has put the artifact away and keeps it loaded (`false`: a closed panel); absent when
+   * it did not say or it is shown. Sent again when that changes. A page artifact stops its sound and video meanwhile.
    * `agentTarget`: the person can choose here which agent session gets their comments (`agent_target`); absent where
    * they cannot (a site, a shared page, a snapshot, an embed, an older Shell). Sent again when it changes.
    * `agentWaiting`: on a site, to the artifact's owner: what their comments wait for, and how to go on on their
    * computer, though there is no choice of sessions here; to everyone who may comment, when the owner's computer syncs
    * from time to time (`later`). Sent again when it changes.
+   * `asked`: the id of the newest request the person sent the agent from the Ask pane, while it is being worked on: a
+   * page may go to what a new version changed for it. Absent when there is none. Sent again when it changes.
    */
-  | { openArtifacts: 'chrome_hello'; draws?: ChromeDraw[]; clipboard?: boolean; theme?: HostTheme; sidebar?: boolean; agentTarget?: AgentTargetOffer; agentWaiting?: AgentWaiting }
+  | { openArtifacts: 'chrome_hello'; draws?: ChromeDraw[]; clipboard?: boolean; theme?: HostTheme; sidebar?: boolean; shown?: boolean; agentTarget?: AgentTargetOffer; agentWaiting?: AgentWaiting; asked?: string }
   /** The answer to an `agent_target`. */
   | { openArtifacts: 'agent_target_r'; id: string; result: AgentTargetResult }
   /** The choice `target.pick` reads differently now (its app has said which models it offers). */
@@ -613,6 +648,8 @@ export type ShellToPage =
    * shell reads it.
    */
   | { openArtifacts: 'embed_input'; input: unknown }
+  /** Shown as a live card: what the board takes of the input the page has no use for (`card-input.ts`). */
+  | { openArtifacts: 'card_takes'; takes: CardTakes }
   /**
    * On a site, about an embed the Shell draws over the page ({@link EmbedOverlayMessage}), for the inner shell to pass
    * on to the page: the framed Shell said hello (`hello`), the embedded page's height (`size`) and message (`emit`), the
@@ -646,6 +683,8 @@ export interface EmbedAspect {
 export interface EmbedSize {
   openArtifacts: 'embed_size';
   height: number | null;
+  /** With no height: the page is as tall as whatever it is given (`height: 100vh`), so its embed picks a height. */
+  fills?: true;
   tall?: EmbedAspect;
 }
 
@@ -655,7 +694,7 @@ export interface EmbedSize {
  */
 export type EmbedEvent =
   | { openArtifacts: 'embed_event'; key: string; event: 'hello' }
-  | { openArtifacts: 'embed_event'; key: string; event: 'size'; height: number | null }
+  | { openArtifacts: 'embed_event'; key: string; event: 'size'; height: number | null; fills?: true }
   | { openArtifacts: 'embed_event'; key: string; event: 'emit'; data: unknown }
   | { openArtifacts: 'embed_event'; key: string; event: 'refused'; reason: string }
   | { openArtifacts: 'embed_event'; key: string; event: 'scroll'; dx: number; dy: number }
@@ -665,9 +704,9 @@ export type EmbedEvent =
  * A site's inner shell, for a page that shows another artifact of the site in one of its elements: on a site the page
  * cannot frame the app origin, so the Shell draws that artifact's Shell itself, over the page, where the element is.
  *
- * - `embed_frame`: draw artifact `id` (of `type`, called `title`) at `part` (`''` or a `#…` fragment), view-only
- *   unless `editable`, in the colour scheme `scheme`, with the page's `input`. Sent again when the scheme or input
- *   changes; another id, part or editable replaces the frame.
+ * - `embed_frame`: draw artifact `id` (of `type`, called `title`) at `part` (`''` or a `#…` fragment) of its page `path`
+ *   (absent: its first), view-only unless `editable`, in the colour scheme `scheme`, with the page's `input`. Sent again
+ *   when the scheme or input changes; another id, path, part or editable replaces the frame.
  * - `embed_place`: where the element is (`rect`) and the part of it that shows (`clip`, `null`: none), in the inner
  *   shell's viewport; `inert`: the page is in comment mode, and the embed takes no pointer.
  * - `embed_drop`: the embed is gone (`key: null`: every one, as when the page frame loads another document).
@@ -680,6 +719,7 @@ export type EmbedOverlayMessage =
       type: string;
       title: string;
       part: string;
+      path?: string;
       editable: boolean;
       scheme: 'light' | 'dark';
       input: unknown;
@@ -713,7 +753,7 @@ export type PageToShell =
   | { openArtifacts: 'design_page'; page: string | null; hash?: string }
   | { openArtifacts: 'doc_place'; hash: string }
   | { openArtifacts: 'current_slide'; hash: string }
-  /** The view a page or dashboard shows, as its fragment ({@link PAGE_FRAGMENT}), or `''` for its start view. */
+  /** The view a page or dashboard shows, as its fragment ({@link isPagePlace}), or `''` for its start view. */
   | { openArtifacts: 'page_anchor'; hash: string }
   | { openArtifacts: 'copy_dashboard_link'; hash: string }
   | { openArtifacts: 'copy_slide_link'; hash: string }
@@ -739,6 +779,8 @@ export type PageToShell =
   | { openArtifacts: 'chrome_rename'; request: string; state: ChromeRenameState }
   /** The page applied `files_changed` itself; the Shell does not reload it. */
   | { openArtifacts: 'files_changed_ok' }
+  /** How tall the page is, px: the Shell's own document prints it whole (the browser's File > Print). */
+  | { openArtifacts: 'page_height'; height: number }
   /**
    * Sent to `*` by the small document a page server answers a framed navigation with when it cannot show the page
    * ({@link FRAME_DENIED_REASONS}). It carries no secret. The Shell takes it only from its own frame, asks for the
@@ -825,6 +867,9 @@ export type PageToShell =
   | { openArtifacts: 'embed_part'; found: boolean }
   /** Escape was pressed in the page and nothing there took it. A Shell drawn as a live card passes it on to its board. */
   | { openArtifacts: 'embed_escape' }
+  /** What the page left of the input its board takes (`card_takes`). A Shell drawn as a live card passes it on. */
+  | { openArtifacts: 'card_key'; key: CardKey }
+  | { openArtifacts: 'card_gesture'; gesture: CardGesture }
   /** On a site: an embed for the Shell to draw over the page ({@link EmbedOverlayMessage}). */
   | EmbedOverlayMessage
   | CapToShell;
@@ -960,8 +1005,8 @@ export const MAX_EMBEDS = 12;
 /** An embed's key on a site ({@link EmbedOverlayMessage}): the inner shell's name for it. */
 export const EMBED_KEY = /^[A-Za-z0-9_-]{8,64}$/;
 
-/** The part of an artifact an embed shows: a fragment of its address, `#` included. */
-export const EMBED_PART = /^#[^\s#]{1,512}$/;
+/** The part of an artifact an embed shows, or a page's route ({@link PAGE_ROUTE}): a fragment of its address, `#` included. */
+export const EMBED_PART = /^#(?:[^\s#]{1,512}|\/[^\s#]{0,1023})$/;
 
 /** The largest coordinate or size of an {@link EmbedRect}, px. */
 export const MAX_EMBED_RECT = 1_000_000;
@@ -989,6 +1034,12 @@ export type HostToShell =
        */
       sidebar?: boolean;
       /**
+       * The host shows the artifact (`true`), or has put it away and keeps it loaded (`false`: a closed panel, another
+       * tab of the app). Send `host_hello` again when that changes. What a page artifact plays stops while it is away
+       * and goes on when it is back. Left out: it is shown.
+       */
+      shown?: boolean;
+      /**
        * The language the host speaks (a BCP 47 tag, `zh-Hans`): the page follows it, over the person's setting and the
        * browser's. Send `host_hello` again when the person switches; the page loads again in it once nothing is unsaved.
        * Left out: the host has no opinion. Put it on the page's address too (`?lang=`), so its first load is in it.
@@ -1003,7 +1054,9 @@ export type HostToShell =
    * Shell whose address has {@link SHELL_PARAMS.embed} and that holds no view ticket, only from its parent window;
    * that window's origin then gets the Shell's `embed_size` and `embed_emit`.
    */
-  | { openArtifacts: 'embed_input'; input: unknown };
+  | { openArtifacts: 'embed_input'; input: unknown }
+  /** A board's, to its live card's Shell: what it takes of the input the card's page has no use for. */
+  | { openArtifacts: 'card_takes'; takes: CardTakes };
 
 /** Shell → host. */
 export type ShellToHost =
@@ -1088,6 +1141,11 @@ export type ShellToHost =
   | { openArtifacts: 'embed_part'; found: boolean }
   /** A live card's, to its parent window (`*`): its page made nothing of an Escape, so the board takes the keyboard back. */
   | { openArtifacts: 'embed_escape' }
+  /** A live card's, to its parent window (`*`): it hears `card_takes` from now on. */
+  | { openArtifacts: 'card_ready' }
+  /** A live card's, to its parent window (`*`): input of the kinds its board takes that its page had no use for. */
+  | { openArtifacts: 'card_key'; key: CardKey }
+  | { openArtifacts: 'card_gesture'; gesture: CardGesture }
   /** A live card's, to its parent window (`*`): the slide its deck shows now, on load and at each turn. */
   | { openArtifacts: 'embed_turn'; hash: string };
 
@@ -1144,7 +1202,7 @@ export function pageEmbedOf(received: unknown): Extract<PageToShell, { openArtif
   if (value.openArtifacts === 'embed_size') {
     const height = embedHeightOf(value.height);
     if (height === undefined) return null;
-    const size: EmbedSize = { openArtifacts: 'embed_size', height };
+    const size: EmbedSize = { openArtifacts: 'embed_size', height, ...(height === null && value.fills === true ? { fills: true } : {}) };
     if (height !== null && isRecord(value.tall)) {
       const { shape, across, room } = value.tall;
       if (typeof shape === 'number' && shape > 0 && Number.isFinite(shape)
@@ -1185,7 +1243,8 @@ export function embedOverlayOf(received: unknown): EmbedOverlayMessage | null {
     case 'embed_frame': {
       if (!key || typeof value.id !== 'string' || !ARTIFACT_ID.test(value.id)) return null;
       const part = value.part === undefined || value.part === '' ? '' : typeof value.part === 'string' && EMBED_PART.test(value.part) ? value.part : null;
-      if (part === null || typeof value.editable !== 'boolean' || (value.scheme !== 'light' && value.scheme !== 'dark')) return null;
+      const path = value.path === undefined ? undefined : pagePathOf(value.path);
+      if (part === null || path === null || typeof value.editable !== 'boolean' || (value.scheme !== 'light' && value.scheme !== 'dark')) return null;
       const input = value.input === undefined ? null : embedJsonOf(value.input, MAX_EMBED_INPUT_BYTES);
       if (input === undefined) return null;
       return {
@@ -1195,6 +1254,7 @@ export function embedOverlayOf(received: unknown): EmbedOverlayMessage | null {
         type: hostText(value.type, 100),
         title: hostText(value.title, 500),
         part,
+        ...(path !== undefined ? { path } : {}),
         editable: value.editable,
         scheme: value.scheme,
         input,
@@ -1224,7 +1284,8 @@ export function embedEventOf(received: unknown): EmbedEvent | null {
       return { openArtifacts: 'embed_event', key, event: 'hello' };
     case 'size': {
       const height = embedHeightOf(value.height);
-      return height === undefined ? null : { openArtifacts: 'embed_event', key, event: 'size', height };
+      if (height === undefined) return null;
+      return { openArtifacts: 'embed_event', key, event: 'size', height, ...(height === null && value.fills === true ? { fills: true } : {}) };
     }
     case 'emit': {
       const data = embedJsonOf(value.data, MAX_EMBED_EMIT_BYTES);
@@ -1315,6 +1376,16 @@ export function shellToHostOf(received: unknown): ShellToHost | null {
       return pageEmbedOf(value);
     case 'embed_escape':
       return { openArtifacts: 'embed_escape' };
+    case 'card_ready':
+      return { openArtifacts: 'card_ready' };
+    case 'card_key': {
+      const key = cardKeyOf(value.key);
+      return key && { openArtifacts: 'card_key', key };
+    }
+    case 'card_gesture': {
+      const gesture = cardGestureOf(value.gesture);
+      return gesture && { openArtifacts: 'card_gesture', gesture };
+    }
     default:
       return null;
   }
@@ -1333,6 +1404,7 @@ export function hostToShellOf(received: unknown): HostToShell | null {
     const input = value.input === undefined ? null : embedJsonOf(value.input, MAX_EMBED_INPUT_BYTES);
     return input === undefined ? null : { openArtifacts: 'embed_input', input };
   }
+  if (value.openArtifacts === 'card_takes') return { openArtifacts: 'card_takes', takes: cardTakesOf(value.takes) };
   if (value.openArtifacts !== 'host_hello') return null;
   const caps = isRecord(value.caps) ? value.caps : {};
   const hello: Extract<HostToShell, { openArtifacts: 'host_hello' }> = {
@@ -1366,6 +1438,7 @@ export function hostToShellOf(received: unknown): HostToShell | null {
     if (library.harness || library.workspace) hello.library = library;
   }
   if (typeof value.sidebar === 'boolean') hello.sidebar = value.sidebar;
+  if (typeof value.shown === 'boolean') hello.shown = value.shown;
   const language = languageTagOf(value.language);
   if (language) hello.language = language;
   return hello;

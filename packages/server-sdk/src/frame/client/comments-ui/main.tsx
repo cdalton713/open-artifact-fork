@@ -20,6 +20,8 @@
 
 import './styles.css';
 import type { PageAnchorDraft } from '../../page-comments.ts';
+import type { SelectedText } from '../page/selection.ts';
+import { SelectionOffer } from './selection-offer.tsx';
 import { StrictMode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { applyAgentTarget, COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, followAgentTarget, type CommentsController, type PinPlace } from '@openartifactsai/editor-kit';
@@ -70,6 +72,9 @@ export interface FrameCommentsBridge {
   /** The Shell around this page, for choosing who gets a comment: its last hello, and a message to it. */
   shellHello(): Extract<ShellToPage, { openArtifacts: 'chrome_hello' }> | null;
   toShell(message: Extract<PageToShell, { openArtifacts: 'agent_target' }>): void;
+  /** The person took up the offer to comment on the text they selected, or put it away with Escape. */
+  commentOnSelection(): void;
+  leaveOffer(): void;
 }
 
 /** How the views are mounted. */
@@ -108,6 +113,8 @@ export interface FrameCommentsUi {
   setPageButton(drawn: boolean): void;
   /** Pins can be dragged (the page moves threads). */
   setMovable(movable: boolean): void;
+  /** Offers a comment on the text the person selected in the page; null for none. */
+  offer(text: SelectedText | null): void;
   /** The thread in a card. */
   active(): string | null;
   /** A card or composer is open. */
@@ -382,6 +389,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
   }
   let pageButton = false;
   let movable = false;
+  let selected: SelectedText | null = null;
   let version = 0;
   const viewListeners = new Set<() => void>();
   const bump = (): void => {
@@ -443,6 +451,16 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       <>
         <CommentPins comments={comments} camera={CAMERA} viewport={viewport} place={place} agent={agent} revision={version} movable={movable} onMove={bridge.move} />
         <AllComments comments={comments} agent={agent} top={12} hint="Turn on commenting and click the page." />
+        <SelectionOffer
+          text={selected}
+          view={viewport}
+          onComment={bridge.commentOnSelection}
+          onLeave={() => {
+            selected = null;
+            bump();
+            bridge.leaveOffer();
+          }}
+        />
         {options.launcher && !pageButton ? (
           <div className="frame-comments-launcher">
             <CommentsButton comments={comments} side="top" />
@@ -541,6 +559,11 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     setMovable(next) {
       if (movable === next) return;
       movable = next;
+      bump();
+    },
+    offer(text) {
+      if (selected === text) return;
+      selected = text;
       bump();
     },
     active: () => comments.store.getState().active,

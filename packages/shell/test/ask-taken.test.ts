@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appendSent, deliveryOfState, isWorking, ownerState, parseSent, sentAfterRequests, takenSent, type Owner, type SentMessage } from '../src/shell/model.ts';
+import { appendSent, askedNow, deliveryOfState, isWorking, ownerState, parseSent, sentAfterRequests, takenSent, type Owner, type SentMessage } from '../src/shell/model.ts';
 
 test('taken: waiting messages become delivered, the others stay', () => {
   const list: SentMessage[] = [
@@ -132,4 +132,18 @@ test("a request typed in an editor's own Ask field joins the pane's messages, in
     { id: '2bc0d42ea3b6', kind: 'request', state: 'done', at: '2026-12-21T10:03:00.000Z', reply: 'Fixed.' },
   ]);
   assert.deepEqual(shown.map((m) => [m.text, m.reply, m.settled]), [['Shorter title', 'Shortened it.', 'done'], ['Asked here', undefined, undefined]]);
+});
+
+test('what the person waits for beside the page: the newest message that got out and has no answer yet', () => {
+  const list: SentMessage[] = [
+    { text: 'first', at: '1', delivery: 'delivered', id: 'ask_1' },
+    { text: 'second', at: '2', delivery: 'inbox', id: 'ask_2' },
+  ];
+  assert.equal(askedNow(list), 'ask_2');
+  assert.equal(askedNow([...list, { text: 'did not get out', at: '3', delivery: 'failed', id: 'ask_3' }]), 'ask_2');
+  assert.equal(askedNow([...list, { text: 'from an older host', at: '3', delivery: 'inbox' }]), 'ask_2', 'one the host does not follow by id ends nothing');
+  const answered = sentAfterRequests(list, [{ id: 'ask_2', state: 'done' }]);
+  assert.equal(askedNow(answered), 'ask_1', 'the earlier one is still open');
+  assert.equal(askedNow(sentAfterRequests(answered, [{ id: 'ask_1', state: 'stopped' }])), null);
+  assert.equal(askedNow([]), null);
 });

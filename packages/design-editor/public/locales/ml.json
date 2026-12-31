@@ -1989,5 +1989,9 @@
   "Export failed — try again": "എക്‌സ്‌പോർട്ട് പരാജയപ്പെട്ടു — വീണ്ടും ശ്രമിക്കുക",
   "Format": "ഫോർമാറ്റ്",
   "Export PNG": "PNG എക്‌സ്‌പോർട്ട് ചെയ്യുക",
-  "Export JPEG": "JPEG എക്‌സ്‌പോർട്ട് ചെയ്യുക"
+  "Export JPEG": "JPEG എക്‌സ്‌പോർട്ട് ചെയ്യുക",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "സൃഷ്ടി മുഴുവൻ സംബന്ധിച്ച് അഭിപ്രായമിടുക അല്ലെങ്കിൽ അഭിപ്രായമിടേണ്ട ഇടത്ത് ക്ലിക്ക് ചെയ്യുക.",
+  "Resize comment box": "അഭിപ്രായ ബോക്സിന്റെ വലുപ്പം മാറ്റുക",
+  "Drag to resize": "വലുപ്പം മാറ്റാൻ വലിക്കുക",
+  "Left and Right arrows resize this box": "ഇടത്, വലത് അമ്പടയാള കീകൾ ഈ ബോക്സിന്റെ വലുപ്പം മാറ്റുന്നു"
 }

@@ -54,6 +54,16 @@ export const SAMPLE_IMAGES_MAX_TOTAL_BYTES = 5 * 1024 * 1024;
 /** The image types a call may carry, as sent and as {@link SampleImageLimits.mediaTypes} lists them. */
 export const SAMPLE_IMAGE_MEDIA_TYPES = Object.freeze(['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const);
 
+/**
+ * Most web searches one call may make (`webSearch`): enough for a question with several parts, and a bound on what one
+ * call can cost, since a source charges the person's key for each search.
+ */
+export const SAMPLE_MAX_WEB_SEARCHES = 5;
+/** Why a call with both page tools and `webSearch` is refused (`invalid_request`). */
+export const SAMPLE_SEARCH_WITH_TOOLS = "a call can't have both tools and webSearch, so search in a separate call";
+/** Why a call that asks to search is refused where the page may not (`web_search_unavailable`). */
+export const SAMPLE_SEARCH_UNAVAILABLE = "web search isn't available in this view";
+
 /** Most tools one call may offer. */
 export const SAMPLE_MAX_TOOLS = 16;
 /** What a tool's `name` must match. */
@@ -220,6 +230,12 @@ export interface SampleOptions {
   tools?: SampleTool[];
   /** Images shown with the final user turn; the declaration must say `capabilities: {sample: {images: true}}`. */
   images?: Blob | Blob[] | ArrayLike<Blob>;
+  /**
+   * Lets the model search the web while it answers; it decides whether to, and for what. The declaration must say
+   * `capabilities: {sample: {webSearch: true}}`; never with `tools`. Where the view cannot search it is ignored: the
+   * model answers from what it knows, and the result has no {@link SampleResult.sources}.
+   */
+  webSearch?: boolean;
   /** Which model family answers; default `default`. */
   modelTier?: SampleModelTier;
   /** A model by name: it answers only when the person's source allows it, else the tier does, without an error. */
@@ -228,6 +244,12 @@ export interface SampleOptions {
   fast?: SampleFast | null;
   /** Answer caching, on by default: `true`, `false`, or {@link SampleCacheOptions}. */
   cache?: boolean | SampleCacheOptions;
+}
+
+/** A web page an answer cites: both come from the web, the address always `http:` or `https:`. */
+export interface SampleSource {
+  url: string;
+  title: string;
 }
 
 /** What `sample()` resolves with. */
@@ -243,6 +265,8 @@ export interface SampleResult {
   modelTierApplied: ModelTier;
   /** The model the page named, exactly as named, when that model answered. */
   modelApplied?: string;
+  /** With `webSearch`, where the view can search: the pages the answer cites, each once (none: an empty list). */
+  sources?: SampleSource[];
 }
 
 /** The image part of {@link SampleLimits}. */
@@ -267,6 +291,12 @@ export interface SampleToolLimits {
   maxCount: number;
 }
 
+/** The web search part of {@link SampleLimits}. */
+export interface SampleWebSearchLimits {
+  /** Most searches one call may make ({@link SAMPLE_MAX_WEB_SEARCHES}). */
+  maxSearches: number;
+}
+
 /**
  * What `sample.limits()` resolves with: free, local, asks nobody. Before the person chose a source it answers for the
  * one the consent dialog would preselect.
@@ -277,6 +307,8 @@ export interface SampleLimits {
   images?: SampleImageLimits;
   /** Only when the source can run page tools. */
   tools?: SampleToolLimits;
+  /** Only when the page declares web search and the source can search. */
+  webSearch?: SampleWebSearchLimits;
   /** The tiers the source has a model for (`default` always), plus `inherit` when the source can name the host's model. */
   modelTiers?: SampleModelTier[];
 }
@@ -310,6 +342,8 @@ export const SAMPLE_ERROR_CODES = Object.freeze([
   'images_unavailable',
   /** The source cannot run page tools. */
   'tools_unavailable',
+  /** The call asks to search the web and the page does not declare it, or the source refused the search. */
+  'web_search_unavailable',
   /** Too many calls at once or this hour, or the source's own rate limit. */
   'rate_limited',
   /** The source refused the key: the person must fix it in the model settings. */
@@ -403,6 +437,8 @@ export interface SampleWireOptions {
   model?: string;
   effort?: SampleEffort;
   fast?: SampleFast;
+  /** The model may search the web. */
+  webSearch?: true;
 }
 
 /** `args` of the `sample` method: `[input, modelTier, options]`. */
@@ -450,7 +486,10 @@ export interface FrameCapProgress<P = SampleProgress> {
 }
 
 /** `__frame_cap_r.result` of a `sample` call (for `json` too: the page reads the value from `text`). */
-export type SampleCallResult = SampleResult;
+export interface SampleCallResult extends SampleResult {
+  /** `json` with `webSearch`: where in `text` the reply starts, after what the model wrote between its searches. */
+  jsonFrom?: number;
+}
 
 // ---- inner shell ⇄ frame-host (HTTP, the inner shell's origin) ----------------------------------------------------
 
@@ -537,6 +576,8 @@ export interface TypeApiSampleRequest {
   runtime: 'page' | 'editor';
   /** The page declares `{sample: {images: true}}` (frame-host checked it): images may be passed. */
   images: boolean;
+  /** The page declares `{sample: {webSearch: true}}`: a call may ask to search the web. */
+  webSearch?: boolean;
   input: SampleInput;
   modelTier: SampleModelTier;
   options: SampleWireOptions;
@@ -548,13 +589,14 @@ export interface TypeApiSampleToolRequest extends FrameSampleToolRequest {
 }
 
 /**
- * `GET /api/open-artifacts.type.sample.limits?id=&view=&images=1`: the view's {@link SampleLimits} (`images=1` when the
- * page declares images).
+ * `GET /api/open-artifacts.type.sample.limits?id=&view=&images=1&webSearch=1`: the view's {@link SampleLimits}
+ * (`images=1` when the page declares images, `webSearch=1` when it declares web search).
  */
 export interface TypeApiSampleLimitsQuery {
   id: string;
   view: string;
   images?: '1';
+  webSearch?: '1';
 }
 
 // ---- normalized turns, and the Harness API's `sample.create` --------------------------------------------------------
@@ -760,6 +802,11 @@ export interface SampleGrant {
    * images later is asked again. The `types` and `all` tiers cover text and images alike and leave it out.
    */
   images?: boolean;
+  /**
+   * Every tier: the dialog said the page can have the model search the web. Without it the permission does not cover a
+   * page that declares web search, which is asked about again.
+   */
+  webSearch?: true;
   /** ISO time. */
   at: string;
 }
@@ -828,27 +875,39 @@ export type GrantScope = 'artifact' | 'type' | 'all';
 export type SampleGrantLookup =
   | { state: 'granted'; scope: GrantScope; grant: SampleGrant }
   | { state: 'denied'; at: string }
-  /** Nothing recorded, or only an artifact grant without images while the page now declares them. */
-  | { state: 'none'; reask?: 'images' };
+  /**
+   * Nothing recorded that covers the page. `reask`: it was allowed before, without images or without web search, and
+   * declares them now.
+   */
+  | { state: 'none'; reask?: 'images' | 'webSearch' };
 
 /**
  * The permission that governs an artifact's `sample` calls: its own entry first (a denial wins over everything), then
- * its type's, then `all`. An artifact grant recorded without images does not cover a page that declares them now.
+ * its type's, then `all`. An artifact grant recorded without images does not cover a page that declares them now, nor
+ * does a grant of any tier recorded without web search cover a page that declares that.
  * `ownOnly`: the wider tiers do not cover this artifact (a guest changed its page, `ArtifactRecord.guestEditedAt`).
  */
-export function lookupSampleGrant(file: GrantsFile | null | undefined, artifactId: string, typeId: string, imagesDeclared = false, ownOnly = false): SampleGrantLookup {
+export function lookupSampleGrant(file: GrantsFile | null | undefined, artifactId: string, typeId: string, imagesDeclared = false, ownOnly = false, webSearchDeclared = false): SampleGrantLookup {
   const own = file?.artifacts?.[artifactId]?.sample;
-  let reask: 'images' | undefined;
+  let reask: 'images' | 'webSearch' | undefined;
+  const searches = (grant: SampleGrant): boolean => !webSearchDeclared || grant.webSearch === true;
   if (own && 'denied' in own && own.denied === true) return { state: 'denied', at: own.at };
   if (own && 'provider' in own && typeof own.provider === 'string') {
-    if (!imagesDeclared || own.images === true) return { state: 'granted', scope: 'artifact', grant: own };
-    reask = 'images';
+    const pictures = !imagesDeclared || own.images === true;
+    if (pictures && searches(own)) return { state: 'granted', scope: 'artifact', grant: own };
+    reask = pictures ? 'webSearch' : 'images';
   }
   if (ownOnly) return reask ? { state: 'none', reask } : { state: 'none' };
   const type = file?.types?.[typeId]?.sample;
-  if (type && typeof type.provider === 'string') return { state: 'granted', scope: 'type', grant: type };
+  if (type && typeof type.provider === 'string') {
+    if (searches(type)) return { state: 'granted', scope: 'type', grant: type };
+    reask ??= 'webSearch';
+  }
   const all = file?.all?.sample;
-  if (all && typeof all.provider === 'string') return { state: 'granted', scope: 'all', grant: all };
+  if (all && typeof all.provider === 'string') {
+    if (searches(all)) return { state: 'granted', scope: 'all', grant: all };
+    reask ??= 'webSearch';
+  }
   return reask ? { state: 'none', reask } : { state: 'none' };
 }
 
@@ -1007,6 +1066,8 @@ export interface GrantsListResponse {
    * itself, for `permissions.request("sample")`, tells the person, as a call's {@link GrantAskEvent.images} does).
    */
   imagesDeclared?: boolean;
+  /** With `id`: the page declares `sample: {webSearch: true}`, for the same dialog ({@link GrantAskEvent.webSearch}). */
+  webSearchDeclared?: boolean;
   /** The questions open now (with `id`, that artifact's): a Shell that loaded after one went out opens its dialog. */
   pending?: GrantAskEvent[];
   /** The connector questions open now (page-mcp.ts), as {@link pending} lists the model ones. */
@@ -1037,7 +1098,7 @@ export interface GrantsAnswerRequest {
  * `typeId`. `deny: true` (artifact only) records "not this page" instead of removing the entry. `provider` (never with
  * `deny`) changes the source instead: the tier's permission is recorded again with that source, replacing what it had
  * (an artifact's own permission keeps its `images`, or gets them with `images: true`; one that had none, or a denial,
- * becomes one without images). With `provider`, an `artifactId` at the `type` or `all` tier names the page whose
+ * becomes one without images; `webSearch` likewise, at every tier). With `provider`, an `artifactId` at the `type` or `all` tier names the page whose
  * `permissions.request("sample")` the person answered: being an explicit answer, it never brings the notice that the
  * page started using a model without asking.
  */
@@ -1053,6 +1114,8 @@ export interface GrantsRevokeRequest {
    * `permissions.request("sample")` that declares them), so the permission is recorded with `images`.
    */
   images?: boolean;
+  /** With `provider`: the person was told the page can have the model search the web, so the permission covers that. */
+  webSearch?: boolean;
   /**
    * With `scope: 'artifact'`: take back the artifact's permission for this connector (page-mcp.ts) instead of its model
    * permission; with `tool`, only that tool's remembered confirmation.
@@ -1070,6 +1133,8 @@ export interface SampleUsageTotals {
   estimated: number;
   /** Calls whose source reported no numbers. */
   unreported: number;
+  /** Web searches the calls made, which a source charges for apart from tokens (absent: none). */
+  searches?: number;
   /**
    * The sources of the calls counted in {@link unreported}, each once: a note names the source only when there is one
    * (an artifact may have changed sources within the period).
@@ -1167,6 +1232,8 @@ export interface GrantAskEvent {
   media?: MediaGrantAsk;
   /** The page declares images: the dialog says the page can send them. */
   images: boolean;
+  /** The page declares web search: the dialog says the model can search the web with what the page sends. */
+  webSearch?: boolean;
   /** The artifact's title. */
   title: string;
   /** For a page of a third-party type: the line saying it is not one of Open Artifacts' own. */
@@ -1235,6 +1302,8 @@ export interface SampleUsageRecord {
   /** Totals of every round. Absent with `tokens: 'unreported'`. */
   input?: number;
   output?: number;
+  /** Web searches the call made, as its source counted them (absent: none). */
+  searches?: number;
   tokens: SampleTokenAccuracy;
   /** Duration, ms. */
   ms: number;

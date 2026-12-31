@@ -14,6 +14,9 @@
  * for the page to scroll by, and the proxy is put back to its middle when the scroll stops (or sooner, when it has
  * gone far), so it never runs out of room. Putting it back mid-scroll could cut a smooth scroll short, which is why it
  * waits.
+ *
+ * An embed the person used stays a moment after the page takes it away, out of sight and out of reach, so that what
+ * they did there last can be saved.
  */
 
 import type { EmbedRect } from '@openartifactsai/protocol';
@@ -31,6 +34,10 @@ import {
 
 /** How long after its last scroll a proxy is put back to its middle, ms. */
 const SCROLL_IDLE_MS = 150;
+/** How long an embed the person used stays after it is taken away, ms. */
+const USED_STAYS_MS = 5_000;
+/** How often to look which embed has the focus, ms: focus that goes from frame to frame tells this document nothing. */
+const FOCUS_LOOK_MS = 250;
 
 const STYLE_ID = 'oa-embed-overlay-style';
 
@@ -98,6 +105,8 @@ interface Drawn {
   /** Where the proxy was when its scroll was last told. */
   told: ScrollAt;
   idle: ReturnType<typeof setTimeout> | undefined;
+  /** The person had the focus in its frame. */
+  used: boolean;
 }
 
 const px = (value: number): string => `${value}px`;
@@ -126,6 +135,8 @@ export function createOverlayView(options: OverlayViewOptions): OverlayView {
     doc.head.append(style);
   }
   const drawn = new Map<string, Drawn>();
+  /** Those taken away that stay a moment, with what ends that. */
+  const leaving = new Map<Drawn, ReturnType<typeof setTimeout>>();
   /**
    * The page frame's box in the layer, measured once until either changes size: a page that scrolls places its embeds
    * on every frame, and measuring for each would lay the Shell out again each time. The two boxes move together.
@@ -167,6 +178,29 @@ export function createOverlayView(options: OverlayViewOptions): OverlayView {
     else if (at.left !== EMBED_SCROLL_MIDDLE || at.top !== EMBED_SCROLL_MIDDLE) d.idle = setTimeout(() => recenter(d), SCROLL_IDLE_MS);
   }
 
+  const hasFocus = (d: Drawn): boolean => d.frame !== null && doc.activeElement === d.frame;
+  function lookAtFocus(): void {
+    for (const d of drawn.values()) if (hasFocus(d)) d.used = true;
+  }
+  /** Looks for it while there is an embed. */
+  let looking: ReturnType<typeof setInterval> | undefined;
+
+  /** Takes an embed out of the layer: at once, or after a moment out of reach when the person used it. */
+  function takeAway(d: Drawn): void {
+    clearTimeout(d.idle);
+    if (hasFocus(d)) {
+      d.used = true;
+      d.frame?.blur();
+    }
+    if (!d.used || hasFocus(d)) return d.clip.remove();
+    d.clip.inert = true;
+    d.clip.dataset.shown = 'false';
+    leaving.set(d, setTimeout(() => {
+      leaving.delete(d);
+      d.clip.remove();
+    }, USED_STAYS_MS));
+  }
+
   function make(key: string): Drawn {
     const clip = node('div', 'oa-embed-clip');
     const spacer = node('div', 'oa-embed-spacer');
@@ -188,7 +222,7 @@ export function createOverlayView(options: OverlayViewOptions): OverlayView {
     layer.append(clip);
     const d: Drawn = {
       clip, spacer, wrap, box, frame: null, gen: -1, kind, title, open, openUrl: '', placed: false,
-      told: { left: 0, top: 0 }, idle: undefined,
+      told: { left: 0, top: 0 }, idle: undefined, used: false,
     };
     // The Shell's own button: it opens the artifact in a tab of its own, and carries none of the page's say.
     open.addEventListener('click', () => void win?.open(d.openUrl, '_blank', 'noopener'));
@@ -217,12 +251,16 @@ export function createOverlayView(options: OverlayViewOptions): OverlayView {
 
     draw(key, drawing: EmbedDrawing) {
       let d = drawn.get(key);
+      if (d?.frame && d.gen !== drawing.gen) {
+        takeAway(d);
+        d = undefined;
+      }
       if (!d) {
         d = make(key);
         drawn.set(key, d);
+        looking ??= setInterval(lookAtFocus, FOCUS_LOOK_MS);
       }
-      if (!d.frame || d.gen !== drawing.gen) {
-        d.frame?.remove();
+      if (!d.frame) {
         const frame = node('iframe', 'oa-embed-frame');
         // No `allow` and no `sandbox`: the framed Shell is this site's own page, under its own policy.
         frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -265,15 +303,23 @@ export function createOverlayView(options: OverlayViewOptions): OverlayView {
     remove(key) {
       const d = drawn.get(key);
       if (!d) return;
-      clearTimeout(d.idle);
-      d.clip.remove();
       drawn.delete(key);
+      takeAway(d);
+      if (drawn.size) return;
+      clearInterval(looking);
+      looking = undefined;
     },
 
     frameWindow: (key) => drawn.get(key)?.frame?.contentWindow ?? null,
 
     destroy() {
       resized?.disconnect();
+      clearInterval(looking);
+      for (const [d, timer] of leaving) {
+        clearTimeout(timer);
+        d.clip.remove();
+      }
+      leaving.clear();
       for (const d of drawn.values()) {
         clearTimeout(d.idle);
         d.clip.remove();

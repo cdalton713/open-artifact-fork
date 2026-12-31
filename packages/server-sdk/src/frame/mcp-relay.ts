@@ -16,10 +16,12 @@ import {
   type FrameMcpState,
   type McpDeclaredServer,
   type McpStreamEvent,
+  type PageMcpAppResource,
   type PageMcpError,
   type PageMcpErrorCode,
   type PageMcpListResult,
   type PageMcpToolDescription,
+  type TypeApiMcpPageAppRequest,
   type TypeApiMcpPageCallRequest,
   type TypeApiMcpPageDescribeRequest,
   type TypeApiMcpPageToolsRequest,
@@ -35,6 +37,8 @@ export interface FrameMcpService {
   start(body: TypeApiMcpPageCallRequest, signal: AbortSignal): Promise<AsyncIterable<Uint8Array>>;
   tools(body: TypeApiMcpPageToolsRequest): Promise<PageMcpListResult>;
   describe(body: TypeApiMcpPageDescribeRequest): Promise<PageMcpToolDescription>;
+  /** What a tool's app is made of; a service without it has no apps to show. */
+  app?(body: TypeApiMcpPageAppRequest): Promise<PageMcpAppResource>;
   state(id: string, view: string): Promise<FrameMcpState>;
 }
 
@@ -169,7 +173,7 @@ export class FrameMcp {
 
   /** The routes this answers, beside the streamed call. */
   static handles(path: string): boolean {
-    return path === FRAME_MCP_ROUTES.tools || path === FRAME_MCP_ROUTES.describe || path === FRAME_MCP_ROUTES.state;
+    return path === FRAME_MCP_ROUTES.tools || path === FRAME_MCP_ROUTES.describe || path === FRAME_MCP_ROUTES.app || path === FRAME_MCP_ROUTES.state;
   }
 
   #unusable(viewer: FrameViewer, forState = false): PageMcpError | null {
@@ -201,7 +205,7 @@ export class FrameMcp {
     return { status: 200, headers: { ...STREAM_HEADERS }, stream: relayMcp(this.#c.service()!, call, signal, (line) => this.#c.log(line)) };
   }
 
-  /** `tools`, `describe` (POST) and `state` (GET): `{result}` or `{error}`. */
+  /** `tools`, `describe`, `app` (POST) and `state` (GET): `{result}` or `{error}`. */
   async answer(path: string, body: Record<string, unknown>, query: URLSearchParams, viewer: FrameViewer): Promise<{ result: unknown } | { error: PageMcpError }> {
     const unusable = this.#unusable(viewer, path === FRAME_MCP_ROUTES.state);
     if (unusable) return { error: unusable };
@@ -214,9 +218,12 @@ export class FrameMcp {
       if (server !== undefined && !NAME.test(server)) return { error: mcpError('bad_request', 'server: a connector name.') };
       if (path === FRAME_MCP_ROUTES.tools) return { result: await service.tools({ id: this.#c.id(), view: client, ...(server === undefined ? {} : { server }) }) };
       const tool = String(body.tool ?? '');
-      if (!server || !NAME.test(tool)) return { error: mcpError('bad_request', 'describeTool(server, tool): both are names.') };
+      if (!server || !NAME.test(tool)) return { error: mcpError('bad_request', 'server and tool: both are names.') };
       if (!mcpToolDeclared(declaredMcpServers(this.#c.capabilities()), server, tool)) return { error: mcpError('not_in_manifest', `The page does not declare ${tool} of ${server}.`, { server, tool }) };
-      return { result: await service.describe({ id: this.#c.id(), view: client, server, tool }) };
+      const asked = { id: this.#c.id(), view: client, server, tool };
+      if (path !== FRAME_MCP_ROUTES.app) return { result: await service.describe(asked) };
+      if (!service.app) return { error: mcpError(MCP_UNSERVED, "Connectors' apps do not show here.", { server, tool }) };
+      return { result: await service.app({ ...asked, ...(typeof body.uri === 'string' ? { uri: body.uri } : {}) }) };
     } catch (error) {
       const e = error as { code?: unknown; message?: unknown } | null;
       const code = typeof e?.code === 'string' ? (e.code as PageMcpErrorCode) : 'upstream_error';

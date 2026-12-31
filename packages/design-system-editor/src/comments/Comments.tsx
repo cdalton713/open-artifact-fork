@@ -308,7 +308,7 @@ function PagesLayer({ agent }: { agent: AgentBadge }): ReactNode {
       <CommentPins comments={systemComments} camera={CAMERA} viewport={viewport} place={place} agent={agent} revision={revision} movable={false} />
       {unplaced === undefined ? null : (
         <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
-          <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2 - 165, y: 24 }} viewport={viewport} onEscape={close}>
+          <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2, y: 24, align: 'center' }} viewport={viewport} onEscape={close}>
             {(maxHeight) => <ThreadCard comments={systemComments} agent={agent} thread={unplaced} maxHeight={maxHeight} />}
           </CommentPopover>
         </CommentsLayer>

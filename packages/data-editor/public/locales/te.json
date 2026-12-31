@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "ఆర్టిఫాక్ట్ లింక్‌ను పేస్ట్ చేయండి",
   "Search results": "శోధన ఫలితాలు",
   "No matches. Try a link to the artifact.": "ఏమీ సరిపోలలేదు. ఆర్టిఫాక్ట్ లింక్‌తో ప్రయత్నించండి.",
-  "1 minute": "1 నిమిషం"
+  "1 minute": "1 నిమిషం",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "కృతి మొత్తంపై వ్యాఖ్య జోడించండి లేదా మీరు వ్యాఖ్యానించాలనుకునే చోట క్లిక్ చేయండి.",
+  "Resize comment box": "వ్యాఖ్య బాక్స్ పరిమాణం మార్చండి",
+  "Drag to resize": "పరిమాణం మార్చడానికి లాగండి",
+  "Left and Right arrows resize this box": "ఎడమ, కుడి బాణాలు ఈ బాక్స్ పరిమాణాన్ని మారుస్తాయి"
 }

@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Xuất không thành công — hãy thử lại",
   "Format": "Định dạng",
   "Export PNG": "Xuất PNG",
-  "Export JPEG": "Xuất JPEG"
+  "Export JPEG": "Xuất JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Bình luận về toàn bộ sản phẩm hoặc nhấp vào vị trí bạn muốn bình luận.",
+  "Resize comment box": "Đổi kích thước hộp bình luận",
+  "Drag to resize": "Kéo để đổi kích thước",
+  "Left and Right arrows resize this box": "Mũi tên trái và phải đổi kích thước hộp này"
 }

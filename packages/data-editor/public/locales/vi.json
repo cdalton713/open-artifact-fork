@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Dán liên kết đến sản phẩm",
   "Search results": "Kết quả tìm kiếm",
   "No matches. Try a link to the artifact.": "Không có kết quả. Hãy thử dán liên kết đến sản phẩm.",
-  "1 minute": "1 phút"
+  "1 minute": "1 phút",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Bình luận về toàn bộ sản phẩm hoặc nhấp vào vị trí bạn muốn bình luận.",
+  "Resize comment box": "Đổi kích thước hộp bình luận",
+  "Drag to resize": "Kéo để đổi kích thước",
+  "Left and Right arrows resize this box": "Mũi tên trái và phải đổi kích thước hộp này"
 }

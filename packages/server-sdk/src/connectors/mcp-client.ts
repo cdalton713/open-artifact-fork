@@ -2,7 +2,8 @@
  * A minimal MCP client: JSON-RPC 2.0 over stdio (newline-delimited) or over
  * Streamable HTTP (a POST per message, answered as JSON or as an event
  * stream, the session kept in `Mcp-Session-Id`). It does what the `mcp`
- * capability needs: `initialize`, `tools/list` (every page) and `tools/call`.
+ * capability needs: `initialize`, `tools/list` (every page), `tools/call` and,
+ * for the apps some tools show their answers in, `resources/read`.
  *
  * Failures are {@link McpError}s carrying the capability's codes: a server
  * that cannot be started or reached is `server_not_connected`, HTTP 401/403
@@ -27,10 +28,17 @@ export interface ConnectorToolInfo extends McpToolInfo {
   outputSchema?: JsonRecord;
   /** MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, ...). */
   annotations?: JsonRecord;
+  /** The address of the page it shows its answers in (MCP Apps, `ui://`). */
+  app?: string;
+  /** False when it says that app may not call it. */
+  forApps?: boolean;
 }
 
 /** The MCP revision this client speaks. */
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
+
+/** What this client can do. Servers that have apps for their tools say so only to one that shows them. */
+const CLIENT_CAPABILITIES = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
 
 /** How long starting a server and its `initialize` may take, ms. */
 export const MCP_CONNECT_TIMEOUT_MS = 60_000;
@@ -111,6 +119,17 @@ function raceSignal<T>(promise: Promise<T>, signal: AbortSignal | undefined): Pr
   });
 }
 
+/** A tool's app: the address of its page (or where older servers write it), and whether the app may call the tool. */
+function appOf(meta: unknown): Pick<ConnectorToolInfo, 'app' | 'forApps'> {
+  if (!isRecord(meta)) return {};
+  const ui = isRecord(meta.ui) ? meta.ui : {};
+  const address = ui.resourceUri ?? meta['ui/resourceUri'];
+  return {
+    ...(typeof address === 'string' && address ? { app: address } : {}),
+    ...(Array.isArray(ui.visibility) && !ui.visibility.includes('app') ? { forApps: false } : {}),
+  };
+}
+
 /** Keeps the fields of a `Tool` a page uses, and its hints. */
 function toolOf(value: unknown): ConnectorToolInfo | null {
   if (!isRecord(value) || typeof value.name !== 'string' || !value.name) return null;
@@ -121,6 +140,7 @@ function toolOf(value: unknown): ConnectorToolInfo | null {
     ...(isRecord(value.inputSchema) ? { inputSchema: value.inputSchema as JsonRecord } : {}),
     ...(isRecord(value.outputSchema) ? { outputSchema: value.outputSchema as JsonRecord } : {}),
     ...(isRecord(value.annotations) ? { annotations: value.annotations as JsonRecord } : {}),
+    ...appOf(value._meta),
   };
 }
 
@@ -135,7 +155,7 @@ function toolResultOf(name: string, value: unknown): McpToolResult {
 
 /**
  * The transport-independent part: request ids, answers, deadlines,
- * cancellation, the handshake and the two tool methods.
+ * cancellation, the handshake, the tools and the resources.
  */
 export abstract class McpClient {
   /** The connector's name in the configuration. */
@@ -197,7 +217,7 @@ export abstract class McpClient {
     await this.open();
     const result = await this.request(
       'initialize',
-      { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: this.clientInfo },
+      { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: CLIENT_CAPABILITIES, clientInfo: this.clientInfo },
       { timeoutMs: MCP_CONNECT_TIMEOUT_MS },
     );
     this.protocolVersion = isRecord(result) && typeof result.protocolVersion === 'string' ? result.protocolVersion : MCP_PROTOCOL_VERSION;
@@ -228,6 +248,15 @@ export abstract class McpClient {
   /** Calls one tool. */
   callTool(tool: string, args: Record<string, unknown>, control: McpRequestControl = {}): Promise<McpToolResult> {
     return this.session(control, async () => toolResultOf(this.name, await this.request('tools/call', { name: tool, arguments: args }, control)));
+  }
+
+  /** Reads one resource: its contents as the server gives them. */
+  readResource(uri: string, control: McpRequestControl = {}): Promise<Record<string, unknown>[]> {
+    return this.session(control, async () => {
+      const result = await this.request('resources/read', { uri }, control);
+      if (!isRecord(result) || !Array.isArray(result.contents)) throw new McpError('upstream_error', `${this.name} answered resources/read with something other than contents.`);
+      return result.contents.filter(isRecord);
+    });
   }
 
   /** Connects, runs `task`, and once more after an HTTP session expired. */

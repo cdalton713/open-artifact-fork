@@ -359,6 +359,8 @@ export const TYPE_API_ROUTES = {
   mcpPageTools: 'mcp.page.tools',
   /** `POST` `TypeApiMcpPageDescribeRequest` → `PageMcpToolDescription`. */
   mcpPageDescribe: 'mcp.page.describe',
+  /** `POST` `TypeApiMcpPageAppRequest` → `PageMcpAppResource`. */
+  mcpPageApp: 'mcp.page.app',
   /** `GET ?id=&view=` → `FrameMcpState`. */
   mcpPageState: 'mcp.page.state',
   /**

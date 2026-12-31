@@ -1989,5 +1989,9 @@
   "Export failed — try again": "Помилка експорту. Спробуйте ще раз",
   "Format": "Формат",
   "Export PNG": "Експортувати в PNG",
-  "Export JPEG": "Експортувати в JPEG"
+  "Export JPEG": "Експортувати в JPEG",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Прокоментуйте весь матеріал або натисніть місце, якого стосується коментар.",
+  "Resize comment box": "Змінити розмір вікна коментаря",
+  "Drag to resize": "Перетягніть, щоб змінити розмір",
+  "Left and Right arrows resize this box": "Стрілки вліво та вправо змінюють розмір цього вікна"
 }

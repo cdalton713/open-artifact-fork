@@ -2165,5 +2165,9 @@
   "Move to a new section": "Flyt til en ny sektion",
   "Move {1} slides to a new section": "Flyt {1} slides til en ny sektion",
   "Row deleted": "Række slettet",
-  "Column deleted": "Kolonne slettet"
+  "Column deleted": "Kolonne slettet",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Tilføj en kommentar til hele artefaktet, eller klik på det sted, du vil kommentere.",
+  "Resize comment box": "Tilpas størrelsen på kommentarfeltet",
+  "Drag to resize": "Træk for at ændre størrelsen",
+  "Left and Right arrows resize this box": "Venstre og højre pil ændrer feltets størrelse"
 }

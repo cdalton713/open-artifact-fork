@@ -71,27 +71,34 @@ export interface PageMedia {
 
 /**
  * Where an embed is: `loading` until the artifact's Shell answers, then `live`. `blocked`: embeds run here, but not this
- * one; `fallback`: embeds do not run in this view. In both the element's own children show.
+ * one; `fallback`: none runs in the element now. In both the element's own children show.
  */
 export type PageEmbedStatus = 'loading' | 'live' | 'blocked' | 'fallback';
 
 /**
  * Why an embed is `blocked` or `fallback`. `blocked`: `not_found` (no such artifact, or none this viewer may open),
- * `self`, `nested` (this page is itself embedded), `too_many` (12 at once), `element`, `bad_call`, `timeout` (no answer
- * within 20 seconds), `unsupported` (a call for another tool), or another error's code. `fallback`: `unsupported` (no
- * Open Artifacts Shell around this view), `snapshot`, or `removed` after `remove()`.
+ * `self`, `nested` (this page is itself embedded), `element`, `bad_call`, `timeout` (no answer within 30 seconds),
+ * `unsupported` (a call for a tool without its connector), `needs_allow` (the person did not let the page use the
+ * connector), or another error's code. `fallback`: `unsupported` (no Open Artifacts Shell around this view, no
+ * connectors in it, or with the cause `csp` the page's own policy blocks the frame), `snapshot`, `failed` (the
+ * connector's tool has no app, or it did not start), `over_cap` (out of view
+ * with many others: it runs when it comes near), `removed` after `remove()`, or `replaced` after another `render` on the
+ * same element.
  *
  * `blocked` with `part_missing`: the artifact is shown but has no part by the name the link gave. A line and Open stand
  * in for it, and it goes back to `live` when the part is there.
  */
 export type PageEmbedReason =
-  | 'not_found' | 'self' | 'nested' | 'too_many' | 'element' | 'bad_call' | 'timeout' | 'unsupported' | 'snapshot' | 'removed' | 'part_missing'
+  | 'not_found' | 'self' | 'nested' | 'element' | 'bad_call' | 'timeout' | 'unsupported' | 'snapshot' | 'over_cap' | 'removed' | 'replaced'
+  | 'part_missing' | 'needs_allow' | 'failed'
   | (string & {});
 
 /** What `onStatus` hears; `reason` only with `blocked` and `fallback`. */
 export interface PageEmbedState {
   readonly status: PageEmbedStatus;
   readonly reason?: PageEmbedReason;
+  /** With `unsupported`: the page's own `frame-src` policy blocks the frame. */
+  readonly cause?: 'csp';
 }
 
 /** What `render` shows: an artifact by its id or link (on a site, its address there too), a `#part` included. */
@@ -114,18 +121,30 @@ export interface PageEmbedToolCall {
   theme?: 'light' | 'dark';
 }
 
-export type PageEmbedCall = PageEmbedArtifactCall | PageEmbedToolCall;
+/**
+ * A connector's tool that shows its answer in an app of its own: the tool runs for the viewer each time the embed
+ * starts, so only name one that changes nothing. The page declares it, and what its app calls, under `mcp`.
+ */
+export interface PageEmbedAppCall {
+  server: string;
+  tool: string;
+  input?: Record<string, unknown>;
+  theme?: 'light' | 'dark';
+}
+
+export type PageEmbedCall = PageEmbedArtifactCall | PageEmbedToolCall | PageEmbedAppCall;
 
 /** One element's embed, as `render` resolves it. */
 export interface PageEmbedView {
   readonly status: PageEmbedStatus;
   /** Why it is `blocked` or `fallback`; absent while `loading` or `live`. */
   readonly reason: PageEmbedReason | undefined;
+  readonly cause: PageEmbedState['cause'];
   /** Takes a whole call, as `render` does: another artifact loads again, another theme or input is passed on. */
-  update(call: PageEmbedCall): Promise<void>;
+  update(call: PageEmbedCall | (() => PageEmbedCall | Promise<PageEmbedCall>)): Promise<void>;
   /** Takes the embed away; the element's own children show again. */
   remove(): void;
-  /** Hears each change of status; returns the function that stops it. */
+  /** Hears the status now and each change of it; returns the function that stops it. */
   onStatus(listener: (state: PageEmbedState) => void): () => void;
   /** Hears what the embedded page emits (untrusted JSON); returns the function that stops it. */
   onMessage(listener: (data: Json) => void): () => void;
@@ -134,17 +153,23 @@ export interface PageEmbedView {
 export interface PageEmbed {
   /**
    * Shows the artifact inside `element`, in a closed shadow root (on a site the Shell draws it over an empty box of the
-   * same size there); resolves once the artifact is looked up.
+   * same size there); resolves once the artifact is looked up. A function gives the call each time the embed starts,
+   * as when it comes back into view. The element has a `load` event each time the embedded page says its height.
    */
-  render(element: Element, call: PageEmbedCall): Promise<PageEmbedView>;
+  render(element: Element, call: PageEmbedCall | (() => PageEmbedCall | Promise<PageEmbedCall>)): Promise<PageEmbedView>;
   /** Whether a page shows this one in an embed. */
   readonly embedded: boolean;
+  /** The page artifact that shows this one, or null when none does (or it is not known). */
+  host(): { id: string } | null;
   /** The input the embedding page gave (untrusted), or null. */
   input(): Json | null;
   /** Hears each new input, the one this page started with included; returns the function that stops it. */
   onInput(listener: (input: Json | null) => void): () => void;
-  /** Has the embedding element follow this page's height with an input too (it does without one). */
-  fit(on: boolean): void;
+  /**
+   * Has the embedding element follow this page's height with an input too (it does without one), or be as high as the
+   * number says (px); `false`: neither.
+   */
+  fit(to: boolean | number): void;
   /** Sends JSON of at most 64 KB to the embedding page: true when sent, false when no page embeds this one. */
   emit(data: Json): boolean;
 }

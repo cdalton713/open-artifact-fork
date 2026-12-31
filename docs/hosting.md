@@ -471,6 +471,8 @@ configuration.
   (`https://api.openai.com,https://gateway.example.com`). Unset, any https endpoint. The app origin's `connect-src`
   allows this list (or `https:`); a page's own origin is never widened.
 - The site's server never calls a model: a type's server-side `sample` is refused there.
+- Pages on a site never search the web, whatever key the viewer has: `sample` ignores `webSearch` there, and
+  `limits()` leaves it out.
 - Connectors are not served on a site: a page's `use("mcp")` still gives its namespace, and every call rejects
   `server_not_connected`. The connectors stay on the owner's computer.
 

@@ -2165,5 +2165,9 @@
   "Move to a new section": "Siirrä uuteen osioon",
   "Move {1} slides to a new section": "Siirrä {1} diaa uuteen osioon",
   "Row deleted": "Rivi poistettu",
-  "Column deleted": "Sarake poistettu"
+  "Column deleted": "Sarake poistettu",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Kommentoi koko työtä tai napsauta kohtaa, jota haluat kommentoida.",
+  "Resize comment box": "Muuta kommenttiruudun kokoa",
+  "Drag to resize": "Muuta kokoa vetämällä",
+  "Left and Right arrows resize this box": "Vasen ja oikea nuolinäppäin muuttavat ruudun kokoa"
 }

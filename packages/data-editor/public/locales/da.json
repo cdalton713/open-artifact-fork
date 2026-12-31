@@ -1071,5 +1071,9 @@
   "Paste a link to an artifact": "Indsæt et link til et artefakt",
   "Search results": "Søgeresultater",
   "No matches. Try a link to the artifact.": "Ingen resultater. Prøv et link til artefaktet.",
-  "1 minute": "1 minut"
+  "1 minute": "1 minut",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "Tilføj en kommentar til hele artefaktet, eller klik på det sted, du vil kommentere.",
+  "Resize comment box": "Tilpas størrelsen på kommentarfeltet",
+  "Drag to resize": "Træk for at ændre størrelsen",
+  "Left and Right arrows resize this box": "Venstre og højre pil ændrer feltets størrelse"
 }

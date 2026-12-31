@@ -1989,5 +1989,9 @@
   "Export failed — try again": "ఎగుమతి విఫలమైంది — మళ్లీ ప్రయత్నించండి",
   "Format": "ఫార్మాట్",
   "Export PNG": "PNG ఎగుమతి చేయండి",
-  "Export JPEG": "JPEG ఎగుమతి చేయండి"
+  "Export JPEG": "JPEG ఎగుమతి చేయండి",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "కృతి మొత్తంపై వ్యాఖ్య జోడించండి లేదా మీరు వ్యాఖ్యానించాలనుకునే చోట క్లిక్ చేయండి.",
+  "Resize comment box": "వ్యాఖ్య బాక్స్ పరిమాణం మార్చండి",
+  "Drag to resize": "పరిమాణం మార్చడానికి లాగండి",
+  "Left and Right arrows resize this box": "ఎడమ, కుడి బాణాలు ఈ బాక్స్ పరిమాణాన్ని మారుస్తాయి"
 }

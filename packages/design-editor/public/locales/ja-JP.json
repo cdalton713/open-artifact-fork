@@ -1989,5 +1989,9 @@
   "Export failed — try again": "書き出しに失敗しました。もう一度お試しください",
   "Format": "形式",
   "Export PNG": "PNG を書き出す",
-  "Export JPEG": "JPEG を書き出す"
+  "Export JPEG": "JPEG を書き出す",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "作品全体にコメントするか、コメントしたい場所をクリックします。",
+  "Resize comment box": "コメントボックスのサイズを変更",
+  "Drag to resize": "ドラッグしてサイズを変更",
+  "Left and Right arrows resize this box": "左右の矢印キーでこのボックスのサイズを変更できます"
 }

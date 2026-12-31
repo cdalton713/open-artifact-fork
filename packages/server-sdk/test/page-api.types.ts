@@ -10,6 +10,8 @@ type Ref = ReturnType<Db['doc']>;
 type Query = Awaited<ReturnType<ReturnType<Db['collection']>['get']>>;
 type Lease = Awaited<ReturnType<Ref['acquire']>>;
 type Room = Extract<ReturnType<typeof at<'room'>>, { available: true }>;
+type PageUserApi = Extract<ReturnType<typeof at<'user'>>, { available: true }>;
+type PageUserPerson = NonNullable<Awaited<ReturnType<PageUserApi['profiles']>>>[string];
 type Hot = FramePageRuntime['hot'];
 
 export type PageTypeChecks = [
@@ -21,6 +23,9 @@ export type PageTypeChecks = [
   Expect<Equal<Query['docs'], readonly FrameDocSnapshot[]>>,
   Expect<Equal<ReturnType<Query['docChanges']>, readonly FrameDocumentChange[]>>,
   Expect<Equal<Extract<Lease, {acquired:true}>['version'], number>>,
+  Expect<Equal<NonNullable<Parameters<Ref['set']>[1]>['merge'], boolean | undefined>>,
+  Expect<Equal<PageUserPerson['roles'], readonly string[] | null>>,
+  Expect<Equal<NonNullable<Parameters<PageUserApi['profiles']>[1]>['roles'], boolean | undefined>>,
   Expect<Equal<NonNullable<Parameters<Ref['onSnapshot']>[1]>, (error: FrameDbError) => void>>,
   Expect<Equal<ReturnType<Ref['onSnapshot']>, () => void>>,
   Expect<Equal<Awaited<ReturnType<Extract<DbImport, {available:false}>['doc']>>, Ref>>,

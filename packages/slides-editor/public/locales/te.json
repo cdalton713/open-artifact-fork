@@ -2165,5 +2165,9 @@
   "Move to a new section": "కొత్త విభాగానికి తరలించండి",
   "Move {1} slides to a new section": "{1} స్లైడ్‌లను కొత్త విభాగానికి తరలించండి",
   "Row deleted": "వరుస తొలగించబడింది",
-  "Column deleted": "కాలమ్ తొలగించబడింది"
+  "Column deleted": "కాలమ్ తొలగించబడింది",
+  "Add a comment on the whole artifact, or click the spot you want to comment on.": "కృతి మొత్తంపై వ్యాఖ్య జోడించండి లేదా మీరు వ్యాఖ్యానించాలనుకునే చోట క్లిక్ చేయండి.",
+  "Resize comment box": "వ్యాఖ్య బాక్స్ పరిమాణం మార్చండి",
+  "Drag to resize": "పరిమాణం మార్చడానికి లాగండి",
+  "Left and Right arrows resize this box": "ఎడమ, కుడి బాణాలు ఈ బాక్స్ పరిమాణాన్ని మారుస్తాయి"
 }

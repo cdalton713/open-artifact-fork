@@ -50,6 +50,33 @@ test('images: true records an artifact permission with images (the dialog said s
   assert.ok(switched && 'provider' in switched && switched.provider === 'q' && switched.images === true);
 });
 
+test('a permission covers web search only when the person was told of it, at every tier', () => {
+  const grants = new GrantStore(join(tempDir(), 'grants.json'));
+  const searching = (id: string, images = false) => grants.lookup(id, 'page', images, false, true);
+  for (const scope of ['artifact', 'type', 'all'] as const) {
+    grants.revoke({ scope: 'all' });
+    grants.revoke({ scope: 'type', typeId: 'page' });
+    grants.allow(scope, { artifactId: 'art_s', typeId: 'page' }, 'p', false);
+    assert.equal(grants.lookup('art_s', 'page', false).state, 'granted', scope);
+    assert.deepEqual(searching('art_s'), { state: 'none', reask: 'webSearch' }, scope);
+    grants.allow(scope, { artifactId: 'art_s', typeId: 'page' }, 'p', false, undefined, true);
+    assert.equal((searching('art_s') as { scope?: string }).scope, scope);
+    // Another source, chosen in the panel, keeps what the person was told.
+    const target = scope === 'artifact' ? { artifactId: 'art_s' } : scope === 'type' ? { typeId: 'page' } : {};
+    grants.revoke({ scope, ...target, provider: 'q' });
+    assert.equal(searching('art_s').state, 'granted', scope);
+    grants.revoke({ scope: 'artifact', artifactId: 'art_s' });
+  }
+  // Images are asked about first; a wider permission that covers the page lets it through all the same.
+  grants.revoke({ scope: 'all' });
+  grants.allow('artifact', { artifactId: 'art_t', typeId: 'page' }, 'p', false);
+  assert.deepEqual(searching('art_t', true), { state: 'none', reask: 'images' });
+  grants.revoke({ scope: 'all', provider: 'p', webSearch: true });
+  assert.equal((searching('art_t', true) as { scope?: string }).scope, 'all');
+  grants.revoke({ scope: 'artifact', artifactId: 'art_t', deny: true });
+  assert.equal(searching('art_t').state, 'denied');
+});
+
 test('a source change needs a source, a target, and no deny', () => {
   const grants = new GrantStore(join(tempDir(), 'grants.json'));
   assert.throws(() => grants.revoke({ scope: 'all', provider: '' }), /provider/);

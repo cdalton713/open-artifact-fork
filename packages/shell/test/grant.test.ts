@@ -175,6 +175,15 @@ describe('the consent dialog’s rows', () => {
     assert.equal(say(bodyKey({ images: false })).includes('images'), false);
     assert.equal(say(bodyKey({ images: true })).includes('text and images'), true);
   });
+
+  it('says when the model may search the web', () => {
+    for (const images of [false, true]) {
+      const said = say(bodyKey({ images, webSearch: true }));
+      assert.ok(said.startsWith(say(bodyKey({ images }))));
+      assert.match(said, /search the web.*outside search service.*charge your key/);
+      assert.doesNotMatch(say(bodyKey({ images })), /search/);
+    }
+  });
 });
 
 describe('the consent dialog’s answers', () => {
@@ -202,6 +211,10 @@ describe('the consent dialog’s answers', () => {
     assert.deepEqual(coveredAsks(asks, shown, answerOf(shown, { allow: false, dismissed: true })).map((a) => a.ask), ['k2', 'k3', 'k4']);
     assert.deepEqual(withoutAsks(asks, ['k1', 'k2']).map((a) => a.ask), ['k3', 'k4', 'k5']);
     assert.equal(withAsk(asks, askOf({ cap: 'mcp' as 'sample', ask: 'k9' }), 'art_1'), asks);
+    // Nor does a yes to a page without web search answer one that declares it.
+    const searching = askOf({ ask: 'k6', webSearch: true });
+    assert.deepEqual(coveredAsks([shown, searching], shown, allow), []);
+    assert.deepEqual(coveredAsks([shown, searching], searching, allow).map((a) => a.ask), ['k1']);
   });
 });
 
@@ -351,6 +364,11 @@ describe('permissions.request("sample"): the dialog without a call', () => {
     assert.deepEqual(requestRecordOf({ allow: true, provider: 'work', scope: 'type' }, target, true), { scope: 'type', typeId: 'page', artifactId: 'art_1', provider: 'work' });
     assert.deepEqual(requestRecordOf({ allow: true, provider: 'work', scope: 'all' }, target), { scope: 'all', artifactId: 'art_1', provider: 'work' });
     assert.equal(requestRecordOf({ allow: false }, target), null, 'nothing is recorded for a no');
+    assert.equal('webSearch' in ask, false);
+    assert.equal(requestAskOf('a1.3', { id: 'art_1', title: 'Notes' }, models, false, true).webSearch, true);
+    for (const scope of ['artifact', 'type', 'all'] as const) {
+      assert.equal(requestRecordOf({ allow: true, provider: 'work', scope }, target, false, true)?.webSearch, true, scope);
+    }
     assert.equal(requestStateOf({ allow: true, provider: 'work', scope: 'artifact' }), 'granted');
     assert.equal(requestStateOf({ allow: false }), 'denied');
     assert.equal(requestStateOf({ allow: false, dismissed: true }), 'prompt');
@@ -388,7 +406,7 @@ describe('the sample routes and events', () => {
   });
 
   it('has every new word in Chinese too', () => {
-    const keys: MessageKey[] = ['grantTitle', 'grantBody', 'grantBodyImages', 'grantChoices', 'grantYourKey', 'grantYourKeyEnding', 'grantUnavailable', 'grantAddSource', 'grantDeny', 'grantAllowPage', 'grantAllowType', 'grantAllowAll', 'grantMoreWays', 'grantCouldNotAnswer', 'sourceFormTitle', 'sourceKind', 'sourceKindOpenai', 'sourceKindAnthropic', 'sourceKindGemini', 'sourceName', 'sourceNamePlaceholder', 'sourceEndpointHint', 'sourceKeyHint', 'sourceModels', 'sourceModelDefault', 'sourceModelQuick', 'sourceModelComplex', 'sourceModelSameAsDefault', 'sourceModelsHint', 'sourceFetchModels', 'sourceFetching', 'sourceModelsFound', 'sourceNoModelList', 'sourceTest', 'sourceTesting', 'sourceTestOk', 'sourceSave', 'sourceSaving', 'sourceNameMissing', 'sourceNameReserved', 'sourceNameTaken', 'sourceEndpointBad', 'sourceModelMissing', 'sourceCouldNotSave', 'sourceCouldNotReach'];
+    const keys: MessageKey[] = ['grantTitle', 'grantBody', 'grantBodyImages', 'grantBodySearch', 'grantBodyImagesSearch', 'grantChoices', 'grantYourKey', 'grantYourKeyEnding', 'grantUnavailable', 'grantAddSource', 'grantDeny', 'grantAllowPage', 'grantAllowType', 'grantAllowAll', 'grantMoreWays', 'grantCouldNotAnswer', 'sourceFormTitle', 'sourceKind', 'sourceKindOpenai', 'sourceKindAnthropic', 'sourceKindGemini', 'sourceName', 'sourceNamePlaceholder', 'sourceEndpointHint', 'sourceKeyHint', 'sourceModels', 'sourceModelDefault', 'sourceModelQuick', 'sourceModelComplex', 'sourceModelSameAsDefault', 'sourceModelsHint', 'sourceFetchModels', 'sourceFetching', 'sourceModelsFound', 'sourceNoModelList', 'sourceTest', 'sourceTesting', 'sourceTestOk', 'sourceSave', 'sourceSaving', 'sourceNameMissing', 'sourceNameReserved', 'sourceNameTaken', 'sourceEndpointBad', 'sourceModelMissing', 'sourceCouldNotSave', 'sourceCouldNotReach'];
     for (const key of keys) assert.notEqual(translate('zh-CN', key), translate('en', key), key);
     assert.equal(translate('en', 'sourceKeyHint', { example: '${OPENAI_API_KEY}' }).includes('${OPENAI_API_KEY}'), true);
   });

@@ -104,7 +104,7 @@ export interface SiteFrameTypes {
   client: FrameClientFiles;
 }
 
-const CLIENT_FILES = new Set(['runtime.js', 'page.js', 'review.js', 'translate.js', 'imports.js', 'shell.js', 'shell.html', 'shell.css', 'comments.js', 'comments.css', 'sample.js', 'mcp.js', 'mcp-shell.js', 'media-shell.js']);
+const CLIENT_FILES = new Set(['runtime.js', 'page.js', 'print.js', 'markdown.js', 'review.js', 'translate.js', 'imports.js', 'shell.js', 'shell.html', 'shell.css', 'comments.js', 'comments.css', 'sample.js', 'mcp.js', 'mcp-shell.js', 'media-shell.js']);
 
 /** The built frame client (`dist/daemon/frame-host/client`, what `scripts/build.mjs` `buildFrame` writes). */
 export function builtFrameClient(dir: string): FrameClientFiles {

@@ -50,3 +50,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   background: var(--card); color: var(--fg); border: 1px solid var(--line); box-shadow: var(--shadow); text-decoration: none;
 }
 .sample-ask:hover { border-color: var(--accent); color: var(--accent); }
+
+/* On paper there is the page alone, in a frame as tall as it (shell/print.ts). */
+@media print {
+  :root { color-scheme: light; }
+  html, body { height: auto; overflow: visible; background: none; }
+  body > :not(#stage) { display: none !important; }
+  #stage { position: static; }
+  #stage iframe { position: static; height: var(--page-height, 100vh); outline: none; }
+  /* The next version of the page, still loading. */
+  #stage iframe:has(~ iframe) { display: none; }
+}

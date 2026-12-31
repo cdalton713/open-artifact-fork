@@ -215,6 +215,7 @@
   "usageHour": "이번 시간 {calls} / {limit}",
   "usageHourNoLimit": "이번 시간 {calls}건(시간당 한도 없음)",
   "usageTokensInOut": "입력 {input} · 출력 {output}",
+  "usageSearchCount": "웹 검색 {count}회",
   "usageEstimatedShort": "추정",
   "usageNotReported": "보고 안 됨",
   "usageCached": "캐시 사용",
