@@ -18,7 +18,7 @@
     "test": "node scripts/run-tests.mjs",
     "test:unit": "node scripts/run-tests.mjs --unit",
     "test:integration": "node scripts/run-tests.mjs --isolated",
-    "test:packaging": "node --test e2e/agents.test.mjs e2e/doubao.test.mjs e2e/grok-bot.test.mjs e2e/minimax.test.mjs e2e/dsh-quit.test.mjs e2e/watch-exit.test.mjs e2e/legacy-runtime.test.mjs",
+    "test:packaging": "node --test e2e/agents.test.mjs e2e/doubao.test.mjs e2e/grok-bot.test.mjs e2e/minimax.test.mjs e2e/dsh-quit.test.mjs e2e/watch-exit.test.mjs e2e/legacy-runtime.test.mjs e2e/runtime-update.test.mjs",
     "check": "npm run typecheck && npm test",
     "e2e": "node e2e/run.mjs",
     "test:sea": "node --test e2e/sea/sea.test.mjs",

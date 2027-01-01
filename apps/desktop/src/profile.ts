@@ -191,7 +191,7 @@ export function resolveProfile({
   const testOnly = { locale: argValue(argv, 'locale'), theme: argValue(argv, 'theme'), appUpdate: argValue(argv, 'app-update') };
   if (testOnly.locale !== undefined && !/^(en|zh)$/.test(testOnly.locale)) problems.push(`--locale ${testOnly.locale}: en or zh.`);
   if (testOnly.theme !== undefined && !/^(light|dark)$/.test(testOnly.theme)) problems.push(`--theme ${testOnly.theme}: light or dark.`);
-  if (testOnly.appUpdate !== undefined && !/^\d+\.\d+\.\d+(,\d+\.\d+\.\d+)*$/.test(testOnly.appUpdate)) problems.push(`--app-update ${testOnly.appUpdate}: not a version.`);
+  if (testOnly.appUpdate !== undefined && !/^(full:)?\d+\.\d+\.\d+(,(full:)?\d+\.\d+\.\d+)*$/.test(testOnly.appUpdate)) problems.push(`--app-update ${testOnly.appUpdate}: not a version.`);
   const thumbnails = argv.includes('--thumbnails');
   const offline = argv.includes('--offline');
   for (const [name, given] of [
@@ -233,7 +233,7 @@ export function resolveProfile({
     thumbnails: testMode && thumbnails,
     /** Test mode: `--offline` refuses (and logs) every request a page makes off this computer (`offline.mjs`). */
     offline: testMode && offline,
-    /** Test mode: `--app-update <version>[,<version>…]` stands in for newer releases of this app (`app-update-electron.ts`). */
+    /** Test mode: `--app-update [full:]<version>[,…]` stands in for newer releases of this app (`app-update-electron.ts`). */
     appUpdate: testMode ? (testOnly.appUpdate?.split(',') ?? null) : null,
     problems,
   };

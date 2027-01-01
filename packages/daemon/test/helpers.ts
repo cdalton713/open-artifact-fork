@@ -50,6 +50,9 @@ process.env.OPEN_ARTIFACTS_APP_LINKS = 'off';
 // Runtime updates (runtime.ts) never reach the network or this computer's policy: a registry nothing listens on
 // (tests that update start their own), no machine policy file, no user .npmrc.
 process.env.OPEN_ARTIFACTS_REGISTRY = 'http://127.0.0.1:9/';
+// The media providers a command-line daemon downloads (`media/package.ts`) go in the cache: never the person's, whose
+// content decides whether an update downloads them too.
+process.env.XDG_CACHE_HOME = tempDir('open-artifacts-cache-');
 // The official site (`sites.ts`): an address nothing listens on, so reading what a site offers never reaches the web.
 process.env.OPEN_ARTIFACTS_OFFICIAL_SITE_URL = 'http://127.0.0.1:9';
 // GitHub, where the official marketplace is read (`marketplaces.ts`): addresses nothing listens on, so no test reads

@@ -82,9 +82,15 @@ jobs:
           npm ci
           npm exec -- install-electron
           npm run build
-          node --test --test-concurrency=1 test/acceptance.test.ts test/downloads.test.ts test/http-fixture.test.ts \
+          node --test --test-concurrency=1 test/acceptance.test.ts test/code-pack.test.ts test/downloads.test.ts test/http-fixture.test.ts \
             test/menu.test.ts test/navigation.test.ts test/offline.test.ts test/release.test.ts \
             test/settings.test.ts test/stale-tab.test.ts
+
+      # A release of the npm packages alone brings the newest Desktop release this runtime, and runs no Desktop workflow:
+      # npm waits for this check. Electron, the app and its runtime are built here already.
+      - name: Check the newest Desktop release with this runtime
+        if: matrix.suite == 'unit'
+        run: node scripts/desktop-compat.mjs --fetch
 
   # Keep the existing status check, including when a dependency fails or is skipped.
   check-windows:

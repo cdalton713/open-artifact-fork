@@ -39,9 +39,9 @@ import type { MenuType } from './menu.ts';
  *              [--test-mode --devtools-port <n> [--locale en|zh] [--theme light|dark] [--thumbnails] [--offline]
  *               [--app-update <x.y.z>]]
  */
-import { createHarness, readDaemon, runtimeInfo } from '@openartifactsai/harness-kit';
+import { createHarness, readDaemon, readRuntimePin, runtimeCandidates, runtimeInfo, selectRuntime } from '@openartifactsai/harness-kit';
 import { thumbnailStamp } from '@openartifactsai/library-page/library';
-import { LIBRARY_ROUTES } from '@openartifactsai/protocol';
+import { LIBRARY_ROUTES, PROTOCOL_MAX, PROTOCOL_MIN } from '@openartifactsai/protocol';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, session, shell, systemPreferences } from 'electron';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -50,6 +50,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { wordsFor } from '../renderer/src/words.ts';
 import { electronAppUpdates } from './app-update-electron.ts';
 import { updatesWithApp } from './app-update.ts';
+import { codePacks } from './code-pack.ts';
 import { desktopChangelog, releaseNotesSources } from './changelog.ts';
 import { daemonHostGone, daemonHostLive } from './daemon-host.ts';
 import { desktopPage, rendererUrl } from './development.ts';
@@ -90,7 +91,7 @@ import { promptIn } from './agent-contract.ts';
 import { Notice } from './notice.ts';
 import { blockOffline } from './offline.ts';
 import { bundleOfExecutable, daemonEnv, daemonOnDefaultPort, resolveProfile } from './profile.ts';
-import { newer, RuntimeUpdates, type RuntimeView } from './runtime.ts';
+import { newer, RuntimeUpdates } from './runtime.ts';
 import { Servers } from './servers.ts';
 import { siteOpening } from './sites.ts';
 import { Service } from './service.ts';
@@ -300,12 +301,15 @@ function settingsView(): SettingsSnapshot {
     libraryFolder: libraryDefaultFolder(profile.home, { workspace: profile.workspace }),
     /** The profile folder (the Open Artifacts home) and the versions, for the Advanced section. */
     home: profile.home,
-    versions: { app: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, runtime: carriedVersion },
+    versions: { app: packs.current.version, electron: process.versions.electron, chrome: process.versions.chrome, runtime: carriedVersion },
   };
 }
 
 /** The version of the runtime this app carries (read at start). */
 let carriedVersion: string | null = null;
+
+/** The code that runs, and the packs of newer code that replace it at the next start. */
+const packs = codePacks({ userData: app.getPath('userData'), appDir: app.getAppPath(), log });
 
 /** A folder the page may set as where new artifacts go: an absolute folder that exists. */
 function folderArg(value: unknown) {
@@ -342,7 +346,7 @@ async function start() {
   if (process.platform !== 'darwin') {
     app.setAboutPanelOptions({
       applicationName: 'Open Artifacts',
-      applicationVersion: app.getVersion(),
+      applicationVersion: packs.current.version,
       credits: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}`,
       iconPath: join(here, 'icon.png'),
     });
@@ -353,6 +357,17 @@ async function start() {
   const info = runtimeInfo(runtimeDir);
   if (!info?.version) throw new Error(`No Open Artifacts runtime in ${runtimeDir}: run npm run build in apps/desktop.`);
   carriedVersion = info.version;
+  /**
+   * The newest runtime here that may start, often newer than the one this app carries: the runtime is updated on its own.
+   * What reads a runtime's files or runs its command line (the plugins it installs, the doctor, a check) uses this one. A
+   * development run always uses its checkout's.
+   */
+  const own = { dir: runtimeDir, version: info.version };
+  const newestRuntime = (): { dir: string; version: string } => {
+    if (development) return own;
+    const found = selectRuntime(runtimeCandidates(profile.home, profile.sharedHome ? undefined : own), { protocols: { min: PROTOCOL_MIN, max: PROTOCOL_MAX }, pin: readRuntimePin(profile.home) });
+    return found?.dir ? { dir: found.dir, version: found.version } : own;
+  };
 
   // A daemon already runs for this home: a development or test run must not connect to one on 4800.
   if (profile.guarded && daemonOnDefaultPort(await readDaemon(profile.home))) {
@@ -483,12 +498,12 @@ async function start() {
   });
   const photographer = new Photographer({ allowlist, log });
   // The service panel and the runtime's updates: every call here, the page gets display data only. Where the app updates
-  // itself the page offers only that (the runtime comes with it).
+  // itself the page offers only that (the runtime is a part of it).
   const service = new Service({
     harness,
     library,
     profile,
-    runtimeDir,
+    runtimeDir: () => newestRuntime().dir,
     carried: info.version,
     log,
     actions: system,
@@ -497,21 +512,22 @@ async function start() {
       if (tabs) send();
     },
   });
-  /** Brings the app to a newer runtime already on this computer (set once the app's own updates are there). */
-  let followRuntime = (_view: RuntimeView) => {};
+  /** Tells the app's updates, which the runtime is a part of, that it changed (set once they are there). */
+  let runtimeChanged = () => {};
   const runtime = new RuntimeUpdates({
     harness,
-    runtimeDir,
+    runtimeDir: () => newestRuntime().dir,
     profile,
     carried: info.version,
+    app: packs.current.version,
     log,
     onChange: (view) => {
       if (!window.isDestroyed()) window.webContents.send('desktop:runtime', view);
-      followRuntime(view);
+      runtimeChanged();
     },
   });
   // The library page's release notes: where the app updates itself, its version and the one it is offered (the runtime
-  // comes with it); elsewhere the runtime's.
+  // is a part of both); elsewhere the runtime's.
   const changelog = desktopChangelog({
     file: join(here, 'CHANGELOG.md'),
     versions: () => {
@@ -749,9 +765,42 @@ async function start() {
     event.preventDefault();
     void confirmQuit();
   });
+  /** Starts the app again with the arguments it was started with. */
+  const relaunch = () => {
+    app.relaunch({ args: process.argv.slice(1) });
+    app.quit();
+  };
+  /**
+   * The service's restart that finishes an update: unsaved work is waited for, then asked about, as before a quit; the
+   * tabs load again once the service is back. `started` is called when it begins.
+   */
+  const restartUpdated = async (started: () => void) => {
+    const ids = unsavedTabs().map((tab) => tab.id);
+    await settled(ids, SAVE_WAIT_MS);
+    const left = unsavedTabs();
+    if (left.length && !(await ask('update', left.map((tab) => titleOf(tab.id))))) {
+      log('update: the service keeps running (unsaved work)');
+      return false;
+    }
+    started();
+    await service.restart();
+    // Its status is there once the kit is connected again.
+    const until = Date.now() + 20_000;
+    do await runtime.refresh(); while (runtime.view().unreadable && Date.now() < until && (await new Promise((done) => setTimeout(done, 200)), true));
+    return true;
+  };
+  // The code that runs works once the window's page is up and the start went through: only then is it kept for good.
+  let pageUp = false;
+  let started = false;
+  const codeWorks = () => { if (pageUp && started) packs.confirm(); };
   const appUpdates = electronAppUpdates({
+    packs,
+    runtime,
+    newestRuntime: () => newestRuntime().version,
     testMode: profile.testMode,
     testReleases: profile.appUpdate,
+    relaunch,
+    restartService: restartUpdated,
     preferences: () => ({ autoCheck: settings.get('appAutoCheck'), autoDownload: settings.get('appAutoDownload') }),
     save: (name, on) => settings.set(name === 'autoCheck' ? 'appAutoCheck' : 'appAutoDownload', on),
     confirmInstall: (install) => confirmQuit(install),
@@ -1074,27 +1123,28 @@ async function start() {
       return false;
     }
     log('relaunch');
-    app.relaunch({ args: process.argv.slice(1) });
-    app.quit();
+    relaunch();
     return true;
   });
   handle('desktop:reveal-home', () => system.reveal(profile.home));
 
   // ---- the service panel and the runtime's updates ----
-  handle('desktop:updates', () => appUpdates.view());
+  handle('desktop:updates', () => {
+    pageUp = true;
+    codeWorks();
+    return appUpdates.view();
+  });
   answer('desktop:updates-do', async (act, on) => {
     switch (act) {
-      case 'check': return appUpdates.check();
-      case 'download': return appUpdates.download();
+      case 'check': return appUpdates.check(true);
+      case 'download': return appUpdates.download(true);
       case 'cancel': return appUpdates.cancel();
       case 'install': return appUpdates.install();
       case 'notes': return appUpdates.notes();
       case 'checking':
       case 'auto-download':
         if (typeof on !== 'boolean') throw new Error('Expected an update preference');
-        appUpdates.setPreference(act === 'checking' ? 'autoCheck' : 'autoDownload', on);
-        followRuntime(runtime.view());
-        return appUpdates.view();
+        return appUpdates.setPreference(act === 'checking' ? 'autoCheck' : 'autoDownload', on);
       default: throw new Error(`not a desktop update action: ${act}`);
     }
   });
@@ -1323,7 +1373,7 @@ async function start() {
 
   // ---- Agent plugins (the window's page of that name): the carried `agents`, each argument checked against its list ----
   const agents = new AgentApps({
-    runtimeDir,
+    runtimeDir: () => newestRuntime().dir,
     profile,
     // Test mode: the engine looks at no Applications folder, no system command-line folder and no login shell of this
     // computer's, only what the test gives it (`OPEN_ARTIFACTS_AGENTS_*`) and the throwaway HOME.
@@ -1353,13 +1403,14 @@ async function start() {
   answer('desktop:agents-do', (request) => agents.do(request));
   window.on('focus', () => agents.focused());
   /**
-   * The first run of a new version of this app reads the list and, when an app's plugin can be updated or moved to the
-   * new name here, says so once (the notice's button opens the Agent plugins page). Nothing is installed by itself.
+   * The first run with a new version of the runtime, which the plugins come with, reads the list and, when an app's plugin
+   * can be updated or moved to the new name here, says so once (the notice's button opens the Agent plugins page). Nothing
+   * is installed by itself.
    */
   const agentsNotice = async () => {
     await agents.refresh();
     if (!agents.report || agents.closed) return;
-    const version = app.getVersion();
+    const { version } = newestRuntime();
     const count = noticeDue(settings.get('agentsNoticeVersion'), version, agents.report);
     settings.set('agentsNoticeVersion', version);
     if (!count) return;
@@ -1373,6 +1424,8 @@ async function start() {
     'open-url': undefined as ((url?: unknown) => boolean) | undefined,
     about: () => {
       log(`about${profile.testMode ? ' (test mode: not shown)' : ''}`);
+      // The one version the app says it is: its Info.plist has only the version of the app around the code.
+      app.setAboutPanelOptions({ applicationVersion: appUpdates.view().current });
       if (!profile.testMode) app.showAboutPanel();
       return true;
     },
@@ -1479,7 +1532,7 @@ async function start() {
     logs: () => service.openLogs(),
     'check-updates': () => {
       toPage('settings', { section: 'service' });
-      if (!appUpdates.view().unavailable) void appUpdates.check();
+      if (!appUpdates.view().unavailable) void appUpdates.check(true);
       return true;
     },
     doctor: async () => {
@@ -1555,6 +1608,7 @@ async function start() {
       bundlePath: app.isPackaged ? (bundleOfExecutable(process.execPath) ?? '') : '',
       executable: process.execPath,
       // What a copy is "stale" against: this app and the runtime it carries.
+      // What they are made from: the app around the code, never a code pack.
       version: () => `${app.getVersion()}+${carriedVersion}`,
     },
     packaged: app.isPackaged,
@@ -1729,6 +1783,21 @@ async function start() {
       await service.restart().catch((error: unknown) => log(`daemon restart: ${errorInfo(error).message ?? error}`));
     }
   }
+  // A code pack is made for a runtime the app around it does not carry. The service may still run an older one (the app
+  // was quit, not restarted, after the update): restarted now. With none new enough here (another home, a runtime that
+  // was removed), the app starts again on its own code.
+  const needs = packs.current.minRuntime;
+  if (harness.connected && needs && newer(needs, harness.client.state?.version)) {
+    const found = newestRuntime().version;
+    if (!newer(needs, found)) {
+      log(`code pack ${packs.current.version} needs runtime ${needs}: the service is restarted on ${found}`);
+      await service.restart().catch((error: unknown) => log(`daemon restart: ${errorInfo(error).message ?? error}`));
+    } else if (packs.stepBack(found)) {
+      log(`code pack ${packs.current.version} needs runtime ${needs}, the newest here is ${found}: back to the app's own code`);
+      quitAllowed = true;
+      return relaunch();
+    }
+  }
   if (harness.connected && !(await refreshOrigins())) return;
   tabs.setConnected(harness.connected);
   if (harness.connected) void service.refresh();
@@ -1739,9 +1808,12 @@ async function start() {
   if (harness.connected) void refreshTypes();
   if (harness.connected) servers.start();
   appUpdates.start();
-  // Running, or downloaded and waiting for the service to be idle: whichever is newer.
-  followRuntime = (view) => appUpdates.follow(newer(view.pending, view.running) ? view.pending : view.running);
-  followRuntime(runtime.view());
+  runtimeChanged = () => {
+    // A pack that waits for a newer runtime runs from the next start on once there is one.
+    if (packs.current.from === 'app') packs.stepBack(newestRuntime().version);
+    appUpdates.runtimeChanged();
+  };
+  runtimeChanged();
   void agentsNotice().catch((error: unknown) => log(`agents: notice: ${errorInfo(error).message ?? error}`));
 
   window.on('closed', () => app.quit());
@@ -1802,6 +1874,8 @@ async function start() {
   log(
     `ready ${JSON.stringify({ daemon: state ? { pid: state.pid, url: state.url, version: state.version } : null, features: harness.features.includes('view.open') })}`,
   );
+  started = true;
+  codeWorks();
   // What asked to be opened so far (the arguments, open-url, a second start), then what asks from now on.
   toFront = () => {
     if (window.isDestroyed()) return;

@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { readTarball } from '../../packages/daemon/src/runtime-download.ts';
 import { repoRoot } from './target.mjs';
 
 const SKILL = path.join(repoRoot, 'skills', 'open-artifacts');
@@ -69,4 +70,48 @@ export async function startRegistry(runtime) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   return { url: `http://127.0.0.1:${server.address().port}/`, requests, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+/**
+ * A fake npm registry that takes packages as npm does: `publish(tarball)` serves the version its own package.json names,
+ * with every field of it in the metadata, as `GET /<name>`, `GET /<name>/<version>` and its tarball. `asked` lists the
+ * requests and `sent` counts the tarball bytes since `forget()`.
+ */
+export async function startPublishing() {
+  const versions = new Map();
+  let base = '';
+  const registry = {
+    url: '',
+    asked: [],
+    sent: 0,
+    publish(data) {
+      const pkg = JSON.parse(readTarball(data).find(entry => entry.path === 'package.json').data.toString('utf8'));
+      const file = `${pkg.name}@${pkg.version}.tgz`;
+      versions.set(`${pkg.name}/${pkg.version}`, { data, file, manifest: { ...pkg, dist: { tarball: `${base}/tarballs/${file}`, integrity: `sha512-${createHash('sha512').update(data).digest('base64')}` } } });
+      return pkg;
+    },
+    unpublish: (name, version) => versions.delete(`${name}/${version}`),
+    forget() {
+      registry.asked = [];
+      registry.sent = 0;
+    },
+    close: () => new Promise(resolve => server.close(resolve)),
+  };
+  const server = createServer((req, res) => {
+    const asked = decodeURIComponent((req.url ?? '').slice(1));
+    registry.asked.push(asked);
+    const json = value => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+    const one = versions.get(asked);
+    if (one) return json(one.manifest);
+    const all = [...versions.values()].map(({ manifest }) => manifest).filter(({ name }) => name === asked);
+    if (all.length) return json({ name: asked, versions: Object.fromEntries(all.map(manifest => [manifest.version, manifest])) });
+    const packed = [...versions.values()].find(({ file }) => `tarballs/${file}` === asked);
+    if (!packed) return res.writeHead(404).end();
+    registry.sent += packed.data.length;
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(packed.data.length) }).end(packed.data);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+  registry.url = `${base}/`;
+  return registry;
 }

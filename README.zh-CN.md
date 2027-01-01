@@ -260,10 +260,10 @@ node scripts/build-wasm.mjs   # 需要 cargo + wasm32-unknown-unknown、wasm-bin
 `node scripts/publish-npm.mjs --legacy` 发布它们，之后 `node scripts/publish-npm.mjs --deprecate-legacy` 把旧名字标为 deprecated
 （见 [Build, test and release](docs/references/build-test-release.md#releasing)）。
 
-Open Artifacts Desktop 共用版本号，使用独立的 `desktop-v<版本>` tag。[Desktop release 工作流](.github/workflows/desktop-release.yml)
+Open Artifacts Desktop 共用版本号，使用独立的 `desktop-v<版本>` tag，只有 App 本身变了才发布。[Desktop release 工作流](.github/workflows/desktop-release.yml)
 为 macOS 应用完成 Developer ID 签名、Apple 公证并在 GitHub 发布 ZIP / DMG 和更新清单，同一个 release 里还有 Windows x64
-安装程序和免安装 ZIP（暂未做代码签名）。macOS Apple Silicon 正式签名版默认从
-GitHub 检查桌面应用更新；有更新时，侧边栏“设置”右边显示更新按钮，点击可查看下载进度并重启安装，本机服务随之一起更新，也可开启自动下载。
+安装程序和免安装 ZIP（暂未做代码签名）。macOS Apple Silicon 正式签名版默认会检查更新，
+只提供[一个更新](docs/settings.zh-CN.md#desktop-的更新)，并且只下载有变化的部分：服务和内置类型、App 自己的代码，小包换不了时才下载完整的 App。也可开启自动下载。
 Open Artifact Desktop 0.19.x 会原地更新到它，设置、登录状态、装成应用的作品和 `open-artifact://` 链接都保留。
 配置见[桌面应用发布指南](apps/desktop/RELEASING.zh-CN.md)。
 

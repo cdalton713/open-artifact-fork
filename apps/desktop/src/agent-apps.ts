@@ -261,7 +261,8 @@ export type AgentsAnswer =
   | { kind: 'ok' };
 
 export interface AgentAppsOptions {
-  runtimeDir: string;
+  /** The runtime whose command line is run: the newest here, which the plugins are installed from. */
+  runtimeDir(): string;
   profile: DaemonProfile;
   /** The environment the command line starts from (the daemon's is made from it). */
   env?: NodeJS.ProcessEnv;
@@ -517,7 +518,7 @@ interface Running {
 const MAX_PENDING = 8;
 
 export class AgentApps {
-  runtimeDir: string;
+  runtimeDir: () => string;
   profile: DaemonProfile;
   env: NodeJS.ProcessEnv;
   cli: NonNullable<AgentAppsOptions['cli']>;
@@ -614,7 +615,7 @@ export class AgentApps {
 
   /** The carried command line: `args`, its exit code and output (never throws on a non-zero exit). */
   run(args: string[], timeoutMs?: number) {
-    return this.cli({ runtimeDir: this.runtimeDir, profile: this.profile, env: this.env, args, signal: this.abort.signal, ...(timeoutMs ? { timeoutMs } : {}) });
+    return this.cli({ runtimeDir: this.runtimeDir(), profile: this.profile, env: this.env, args, signal: this.abort.signal, ...(timeoutMs ? { timeoutMs } : {}) });
   }
 
   /**

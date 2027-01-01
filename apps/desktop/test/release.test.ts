@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { notarize, signingConfig, signingPreflight, verifySignedApp } from '../scripts/macos-distribution.ts';
 import { ICO_SIZES, icoBytes } from '../scripts/placeholder-icon.ts';
-import { publishAssets, sha256, validateCandidate, validateVersion, validateWindowsCandidate, WINDOWS_REPORT, windowsAssets, writeUpdateFeed } from '../scripts/release.ts';
+import { publishAssets, releaseMarks, sha256, validateCandidate, validateVersion, validateWindowsCandidate, WINDOWS_REPORT, windowsAssets, writeDesktopManifest, writeUpdateFeed } from '../scripts/release.ts';
 import { UPDATE_FEED } from '../src/app-update-feed.ts';
+import { codeName, DESKTOP_MANIFEST, MAX_CODE_PACK, type DesktopManifest } from '../src/desktop-manifest.ts';
 import { LEGACY_UPDATE_FEED, legacyUpdateFeed, legacyUpdateZipOf } from '../src/legacy.ts';
 import { squirrelCommand, squirrelEvent } from '../src/squirrel.ts';
 
@@ -69,23 +70,25 @@ test('signature verification rejects a same-name certificate with another finger
   assert.throws(() => verifySignedApp('App.app', config, '0.17.0', '/tmp', verifier(identity)), /version differs/);
 });
 
+const marks = { importantSince: null, minRuntime: '0.16.0' };
 async function fixture() {
   const directory = mkdtempSync(join(tmpdir(), 'oa-release-test-'));
   const files = [];
-  for (const ext of ['zip', 'dmg']) {
-    const name = `Open-Artifacts-0.16.0-darwin-arm64.${ext}`;
-    writeFileSync(join(directory, name), `fixture ${ext} bytes`);
+  for (const name of ['Open-Artifacts-0.16.0-darwin-arm64.zip', 'Open-Artifacts-0.16.0-darwin-arm64.dmg', codeName('0.16.0')]) {
+    writeFileSync(join(directory, name), `fixture ${name} bytes`);
     const digest = await sha256(join(directory, name));
     writeFileSync(join(directory, `${name}.sha256`), `${digest}  ${name}\n`);
     files.push({ name, sha256: digest });
   }
   const report = { schema: 1, version: '0.16.0', arch: 'arm64', appId: 'dev.openartifact.desktop', sourceCommit: source,
-    signingSha1: identity, teamId: team, notarized: true, appSubmission: 'b'.repeat(36), dmgSubmission: 'c'.repeat(36), files };
+    signingSha1: identity, teamId: team, notarized: true, appSubmission: 'b'.repeat(36), dmgSubmission: 'c'.repeat(36), files,
+    shell: 'd'.repeat(64), codeId: 'e'.repeat(64) };
   writeFileSync(join(directory, 'release.json'), JSON.stringify(report));
   await writeUpdateFeed(directory, report.version);
+  await writeDesktopManifest(directory, report.version, report, marks);
   return { directory, report };
 }
-const expected = { tag: 'desktop-v0.16.0', source, identity, team };
+const expected = { tag: 'desktop-v0.16.0', source, identity, team, marks };
 
 test('batch publication checks existing bytes before upload, then the complete draft and anonymous downloads', async (t) => {
   const work = mkdtempSync(join(tmpdir(), 'oa-batch-'));
@@ -161,19 +164,22 @@ test('batch publication checks existing bytes before upload, then the complete d
 test('publication detects corrupted archives and checksum files before upload', async () => {
   const { directory, report } = await fixture();
   try {
-    // The ZIP, the DMG, their checksums, release.json, the feed, and the update of 0.19.x apps (the ZIP under its old
-    // name, the old feed: `legacy.ts`).
+    // The ZIP, the DMG, the code pack, their checksums, release.json, the feed of apps through 0.43.4, the manifest the
+    // apps since read, and the update of 0.19.x apps (the ZIP under its old name, the old feed: `legacy.ts`).
     assert.deepEqual((await validateCandidate(directory, expected)).names, [
       'Open-Artifacts-0.16.0-darwin-arm64.zip',
       'Open-Artifacts-0.16.0-darwin-arm64.dmg',
+      'Open-Artifacts-0.16.0-darwin-arm64-code.zip',
       'Open-Artifacts-0.16.0-darwin-arm64.zip.sha256',
       'Open-Artifacts-0.16.0-darwin-arm64.dmg.sha256',
+      'Open-Artifacts-0.16.0-darwin-arm64-code.zip.sha256',
       'release.json',
       UPDATE_FEED,
+      DESKTOP_MANIFEST,
       legacyUpdateZipOf('0.16.0'),
       LEGACY_UPDATE_FEED,
     ]);
-    assert.equal((await validateCandidate(directory, { ...expected, bridge: false })).names.length, 6);
+    assert.equal((await validateCandidate(directory, { ...expected, bridge: false })).names.length, 9);
     const file = join(directory, report.files[0].name);
     const bytes = readFileSync(file);
     writeFileSync(file, 'tampered');
@@ -199,6 +205,46 @@ test('publication requires update metadata matching the final ZIP, version, dige
       await assert.rejects(validateCandidate(directory, expected));
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }
+});
+
+test('publication requires the manifest to name the files as they are, the packaged ids and the marks of this source', async () => {
+  for (const [says, mutate] of [
+    [/differs from its release/, m => { m.version = '0.17.0'; }],
+    [/differs from its files/, m => { m.full.size++; }],
+    [/differs from its files/, m => { m.code!.sha256 = 'f'.repeat(64); }],
+    [/Invalid desktop release file/, m => { m.code!.name = '../outside.zip'; }],
+    [/differs from its files/, m => { m.code = null; }],
+    [/differs from its files/, m => { m.shell = 'f'.repeat(64); }],
+    [/differs from its files/, m => { m.codeId = 'f'.repeat(64); }],
+    [/differs from its files/, m => { m.minRuntime = '0.15.0'; }],
+    [/differs from its files/, m => { m.importantSince = '0.16.0'; }],
+  ] as [RegExp, (manifest: DesktopManifest) => void][]) {
+    const { directory } = await fixture();
+    try {
+      const file = join(directory, DESKTOP_MANIFEST);
+      const manifest = JSON.parse(readFileSync(file, 'utf8'));
+      mutate(manifest);
+      writeFileSync(file, JSON.stringify(manifest));
+      await assert.rejects(validateCandidate(directory, expected), says);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  }
+  const { directory, report } = await fixture();
+  try {
+    await assert.rejects(writeDesktopManifest(directory, '0.16.0', report, { ...marks, minRuntime: '0.17.0' }), /minRuntime/);
+    await assert.rejects(writeDesktopManifest(directory, '0.16.0', report, { ...marks, importantSince: '0.17.0' }), /importantSince/);
+    await assert.rejects(writeDesktopManifest(directory, '0.16.0', { shell: 'x', codeId: 'y' }, marks), /identity/);
+    writeFileSync(join(directory, codeName('0.16.0')), Buffer.alloc(MAX_CODE_PACK + 1));
+    await assert.rejects(writeDesktopManifest(directory, '0.16.0', report, marks), /too large/);
+    rmSync(join(directory, codeName('0.16.0')));
+    await assert.rejects(writeDesktopManifest(directory, '0.16.0', report, marks), /ENOENT/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('the code needs the runtime of its own release unless the app says an older one does', () => {
+  const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8'));
+  const { minRuntime, importantSince } = releaseMarks('9.9.9');
+  assert.equal(minRuntime, pkg.minRuntime ?? '9.9.9');
+  assert.ok(importantSince === null || /^\d+\.\d+\.\d+$/.test(importantSince));
 });
 
 test('publication rejects mismatched source/signer, unnotarized builds and unexpected asset paths', async () => {
@@ -234,7 +280,7 @@ test('publication requires the update of 0.19.x apps to be the signed ZIP itself
       mutate(directory);
       await assert.rejects(validateCandidate(directory, expected));
       // Without the bridge, neither is looked at.
-      assert.equal((await validateCandidate(directory, { ...expected, bridge: false })).names.length, 6);
+      assert.equal((await validateCandidate(directory, { ...expected, bridge: false })).names.length, 9);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   }
 });

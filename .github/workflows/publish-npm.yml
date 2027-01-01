@@ -12,7 +12,14 @@
 #
 # npm signs in by trusted publishing (OIDC): each package names this repository and this file as its trusted
 # publisher on npmjs.com (`npm trust github <package> --file publish-npm.yml --repo openartifactsai/open-artifacts --allow-publish`).
-# No npm token is stored here, and npm adds provenance. A new package is claimed once from a computer first:
+# No npm token is stored here, and npm adds provenance.
+#
+# `build` also makes the deltas from the last releases of the cli to this one (scripts/build-deltas.mjs), which a runtime
+# update downloads instead of the whole package, and `publish` publishes them after everything else, as versions of
+# @openartifactsai/cli-delta under the dist-tag `delta`. Updates do without them, so neither making nor publishing one
+# stops a release, and none are made while npm does not have that package.
+#
+# A new package is claimed once from a computer first:
 # `node scripts/publish-npm.mjs --claim` publishes the staged version of each package npm doesn't have (npm trusts
 # only a package it has, and refuses placeholder versions), then sets this workflow as its trusted publisher.
 #
@@ -76,6 +83,14 @@ jobs:
           node scripts/build-skill.mjs
           node scripts/build-npm.mjs
 
+      # The last releases are downloaded from npm and compared with this one; none of them is installed or run. It writes
+      # the deltas' sizes into the staged package.json of the cli, so it comes before that is packed for `publish`, and
+      # puts it back when it fails. Takes a minute or two.
+      - name: Build the deltas
+        continue-on-error: true
+        timeout-minutes: 10
+        run: node scripts/build-deltas.mjs
+
       - name: Package prebuilt plugins
         run: |
           node scripts/build-plugins.mjs --no-skill
@@ -86,7 +101,8 @@ jobs:
       - name: Pack the release candidate
         id: candidate
         run: |
-          tar -cf - dist/npm dist/plugins dist/plugin-zips skills/open-artifacts | zstd -T0 -6 --long=31 -o "$RUNNER_TEMP/release-candidate.tar.zst"
+          mkdir -p dist/npm-deltas
+          tar -cf - dist/npm dist/npm-deltas dist/plugins dist/plugin-zips skills/open-artifacts | zstd -T0 -6 --long=31 -o "$RUNNER_TEMP/release-candidate.tar.zst"
           echo "sha256=$(sha256sum "$RUNNER_TEMP/release-candidate.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the release candidate

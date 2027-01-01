@@ -4,7 +4,7 @@ import type { WordsProps } from './types.ts';
 // What the window's page draws about unsaved work and lost folders:
 //
 // - `UnsavedDialog`: the main process's question (`state.ask`) before work that is not saved is let go: a tab's close,
-//   the app's quit (every such tab named), a Reload of a tab kept as it was. The same question as the service panel's
+//   the app's quit or an update's finish (every such tab named), a Reload of a tab kept as it was. The same question as the service panel's
 //   (`Confirm`), on a scrim of its own; the artifact's view makes room for it (the overlay).
 // - `MissingFolder`: a tab whose artifact's folder is gone (moved, renamed or deleted outside Open Artifacts): where the
 //   library still has it, Relocate… (the folder picked with the system's dialog, the library told, the tab opened from
@@ -14,16 +14,16 @@ import { useEffect, useState } from 'react';
 import { Confirm } from './ServicePanel.tsx';
 import { listOf } from './service.ts';
 
-const ACTION = { close: 'unsaved.close', quit: 'unsaved.quit', reload: 'unsaved.reload' };
+const ACTION = { close: 'unsaved.close', quit: 'unsaved.quit', reload: 'unsaved.reload', update: 'unsaved.update' };
 
 export function UnsavedDialog({ t, ask }: WordsProps & { ask: DesktopQuestion }) {
   const answer = (yes: boolean) => void window.desktop.answer(ask.id, yes);
   const names = ask.names ?? [];
   const title =
-    ask.kind === 'quit' ? t('unsaved.quitTitle') : t(ask.kind === 'reload' ? 'unsaved.reloadTitle' : 'unsaved.closeTitle', { title: names[0] ?? '' });
+    ask.kind === 'quit' || ask.kind === 'update' ? t('unsaved.quitTitle') : t(ask.kind === 'reload' ? 'unsaved.reloadTitle' : 'unsaved.closeTitle', { title: names[0] ?? '' });
   const body =
-    ask.kind === 'quit'
-      ? t('unsaved.quitBody', { names: listOf(t, names), have: names.length > 1 ? 'have' : 'has' })
+    ask.kind === 'quit' || ask.kind === 'update'
+      ? t(ask.kind === 'quit' ? 'unsaved.quitBody' : 'unsaved.updateBody', { names: listOf(t, names), have: names.length > 1 ? 'have' : 'has' })
       : t(ask.kind === 'reload' ? 'unsaved.reloadBody' : 'unsaved.closeBody');
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

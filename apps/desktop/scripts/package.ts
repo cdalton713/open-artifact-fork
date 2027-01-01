@@ -9,9 +9,13 @@
  *
  * - The app's code is the build's `out/main.mjs`, `out/preload.cjs`, `out/notice-preload.cjs`,
  *   `out/artifact-preload.cjs`, `out/renderer/`, on Windows `out/icon.png` (the window's icon) and `out/CHANGELOG.md`
- *   (the library page's release notes) with a package.json naming the app, staged in `dist/stage/` and packed into
- *   `app.asar` (`Contents/Resources/` on macOS, `resources/` on Windows). Nothing from node_modules goes in: the
- *   main process is one bundle (only `electron` is left out of it, which Electron provides).
+ *   (the library page's release notes) with the entry `out/boot.mjs` and a package.json naming the app, staged in
+ *   `dist/stage/` and packed into `app.asar` (`Contents/Resources/` on macOS, `resources/` on Windows). Nothing from
+ *   node_modules goes in: the main process is one bundle (only `electron` is left out of it, which Electron provides).
+ * - macOS: the same code is also made into a code pack, which an installed app runs in place of its own
+ *   (`scripts/build-code-pack.ts`). The app's package.json says which ones it takes (`codePack`: the `shell` they must be
+ *   made for and the signature they must have). Locally it is signed ad hoc, in `dist/code/`; a release's is one of the
+ *   files in `dist/release/`, and `release.json` and `open-artifacts-desktop-darwin-arm64.json` name it.
  * - The runtime it carries (`resources/runtime`) is copied to the app's resources folder (`Contents/Resources/runtime`,
  *   `resources\runtime`), where `main.ts` looks for it when packaged (`process.resourcesPath`).
  * - The icon is drawn by `scripts/placeholder-icon.ts` (`.icns` on macOS, `.ico` on Windows); the icons of artifacts
@@ -34,16 +38,19 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { codeName } from '../src/desktop-manifest.ts';
 import { infoPlistAdditions, urlSchemeFromEnv } from './info-plist.ts';
+import { developerIdRequirement, finishCodePack, codeId, LOCAL_REQUIREMENT, MAC_PACKAGE, makeCodePack, shellId, shellInputs } from './build-code-pack.ts';
 import { writeIcns, writeIco, writeTypeIcons } from './placeholder-icon.ts';
-import { distributeMac, signingConfig, signingPreflight } from './macos-distribution.ts';
+import { distributeMac, run, signingConfig, signingPreflight } from './macos-distribution.ts';
+import { releaseMarks } from './release.ts';
 import { distributeWindows } from './windows-distribution.ts';
 
 const here = join(import.meta.dirname, '..');
 const dist = join(here, 'dist');
 const stage = join(dist, 'stage');
-const NAME = 'Open Artifacts';
-export const BUNDLE_ID = 'dev.openartifact.desktop';
+const NAME = MAC_PACKAGE.name;
+export const BUNDLE_ID = MAC_PACKAGE.appBundleId;
 
 const fail = (line: string) => {
   console.error(`package: ${line}`);
@@ -61,7 +68,7 @@ if (release && execFileSync('git', ['status', '--porcelain', '--untracked-files=
   fail('release packaging requires committed, clean sources.');
 const signing = release && !windows ? signingConfig() : null;
 if (signing) signingPreflight(signing);
-for (const path of ['out/main.mjs', 'out/preload.cjs', 'out/renderer/index.html', 'out/icon.png', 'out/CHANGELOG.md', 'resources/runtime/scripts/open-artifacts.mjs']) {
+for (const path of ['out/boot.mjs', 'out/main.mjs', 'out/preload.cjs', 'out/renderer/index.html', 'out/icon.png', 'out/CHANGELOG.md', 'resources/runtime/scripts/open-artifacts.mjs']) {
   if (!existsSync(join(here, path))) fail(`${path} is missing: run npm run build in apps/desktop first.`);
 }
 const pkg = readJson<{ name: string; version: string; description: string; license: string }>(join(here, 'package.json'));
@@ -74,13 +81,27 @@ const electronVersion = readJson<{ version: string }>(join(here, 'node_modules',
 // ---- the staged app: package.json and the build's output, nothing else ----
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(join(stage, 'out'), { recursive: true });
-for (const entry of ['main.mjs', 'preload.cjs', 'notice-preload.cjs', 'artifact-preload.cjs', 'renderer', ...(windows ? ['icon.png'] : []), 'CHANGELOG.md'])
+for (const entry of ['boot.mjs', 'main.mjs', 'preload.cjs', 'notice-preload.cjs', 'artifact-preload.cjs', 'renderer', ...(windows ? ['icon.png'] : []), 'CHANGELOG.md'])
   cpSync(join(here, 'out', entry), join(stage, 'out', entry), { recursive: true });
+const urlScheme = windows ? false : urlSchemeFromEnv();
+// The code packs this app takes: made for the same app around them, and signed with a release's own certificate. A local
+// build takes what it can sign itself (ad hoc), which no release does.
+const team = signing?.team ?? null;
+const requirement = team ? developerIdRequirement(team) : LOCAL_REQUIREMENT;
+const codePack = windows
+  ? null
+  : { shell: shellId(shellInputs({ electron: electronVersion, boot: readFileSync(join(here, 'out', 'boot.mjs'), 'utf8'), requirement, urlScheme })), team, requirement };
 // The desktop updater is macOS's (`app-update.ts`): a Windows package never checks, release or not.
 writeFileSync(
   join(stage, 'package.json'),
-  `${JSON.stringify({ name: pkg.name, productName: NAME, version: pkg.version, description: pkg.description, type: 'module', main: 'out/main.mjs', license: pkg.license, desktopUpdates: release && !windows }, null, 2)}\n`,
+  `${JSON.stringify({ name: pkg.name, productName: NAME, version: pkg.version, description: pkg.description, type: 'module', main: 'out/boot.mjs', license: pkg.license, desktopUpdates: release && !windows, ...(codePack ? { codePack } : {}) }, null, 2)}\n`,
 );
+const code = codePack
+  ? {
+      ...makeCodePack({ out: join(stage, 'out'), dir: join(dist, 'code'), version: pkg.version, shell: codePack.shell, minRuntime: releaseMarks(pkg.version).minRuntime }),
+      codeId: codeId(join(stage, 'out'), pkg.version),
+    }
+  : null;
 const icon = windows ? writeIco(join(dist, 'icon.ico')) : writeIcns(join(dist, 'icon.icns'));
 // The icons of artifacts installed as apps, one per type (`Contents/Resources/app-icons/<type>.icns`): macOS only.
 const appIcons = join(dist, 'app-icons');
@@ -98,7 +119,6 @@ function cachedZipDir() {
   return undefined;
 }
 const zipDir = cachedZipDir();
-const urlScheme = windows ? false : urlSchemeFromEnv();
 const extendInfo = infoPlistAdditions({ urlScheme, bundleId: BUNDLE_ID });
 if (urlScheme) console.log('package: OA_DESKTOP_URL_SCHEME=1: Info.plist declares open-artifacts://');
 console.log(`package: Electron ${electronVersion} ${platform}-${arch} ${zipDir ? `from the cache (${zipDir})` : 'downloaded by @electron/get'}`);
@@ -125,10 +145,7 @@ const [appDir] = await packager({
         },
       }
     : {
-        appBundleId: BUNDLE_ID,
-        helperBundleId: `${BUNDLE_ID}.helper`,
-        appCategoryType: 'public.app-category.productivity',
-        darwinDarkModeSupport: true,
+        ...MAC_PACKAGE,
         extendInfo,
       }),
   icon,
@@ -148,7 +165,12 @@ if (windows) {
   console.log(`package: ${join(appDir, `${NAME}.exe`)}`);
 } else {
   const app = join(appDir, `${NAME}.app`);
-  if (signing) await distributeMac(app, pkg.version, signing, dist);
-  else execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
+  if (signing) await distributeMac(app, pkg.version, signing, dist, code!);
+  else {
+    execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
+    const zip = join(dist, 'code', codeName(pkg.version));
+    await finishCodePack(code!, { app, zip, signing: null, command: run });
+    console.log(`package: ${zip}`);
+  }
   console.log(`package: ${app}`);
 }

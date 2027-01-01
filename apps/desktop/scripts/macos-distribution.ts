@@ -3,8 +3,10 @@ import { sign } from '@electron/osx-sign';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sha256, writeUpdateFeed } from './release.ts';
+import { finishCodePack, type CodePackBuild } from './build-code-pack.ts';
+import { sha256, writeDesktopManifest, writeUpdateFeed } from './release.ts';
 import { UPDATE_REPOSITORY } from '../src/app-update-feed.ts';
+import { codeName } from '../src/desktop-manifest.ts';
 
 export type Run = (program: string, args: string[]) => string;
 export const run: Run = (program, args) => {
@@ -65,7 +67,7 @@ export function notarize(file: string, config: Signing, work: string, label: str
   return result.id;
 }
 
-export async function distributeMac(app: string, version: string, config: Signing, dist: string) {
+export async function distributeMac(app: string, version: string, config: Signing, dist: string, code: CodePackBuild & { codeId: string }) {
   const work = mkdtempSync(join(dist, 'notary-'));
   // Only this directory is uploaded. Clear old public files before starting a new release.
   const output = join(dist, 'release');
@@ -79,6 +81,10 @@ export async function distributeMac(app: string, version: string, config: Signin
     optionsForFile: () => ({ entitlements: join(import.meta.dirname, '..', 'build', 'entitlements.mac.plist'), hardenedRuntime: true }),
   });
   verifySignedApp(app, config, version, work);
+  // Before the waits for Apple, which the code pack does not need: the signed app itself takes it, or nothing is released.
+  console.log('package: signing the code pack, and having the app take it');
+  const codeZip = join(output, codeName(version));
+  await finishCodePack(code, { app, zip: codeZip, signing: config, command: run });
   const submission = join(work, 'submission.zip');
   run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, submission]);
   console.log('package: submitting App to Apple notarization');
@@ -112,7 +118,7 @@ export async function distributeMac(app: string, version: string, config: Signin
   run('codesign', ['--verify', '--strict', dmg]);
   run('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', dmg]);
   const files = [];
-  for (const file of [zip, dmg]) {
+  for (const file of [zip, dmg, codeZip]) {
     const digest = await sha256(file);
     const name = file.slice(output.length + 1);
     writeFileSync(`${file}.sha256`, `${digest}  ${name}\n`);
@@ -122,11 +128,14 @@ export async function distributeMac(app: string, version: string, config: Signin
     schema: 1, version, arch: 'arm64', appId: 'dev.openartifact.desktop',
     sourceCommit: run('git', ['-C', join(import.meta.dirname, '..'), 'rev-parse', 'HEAD']).trim(),
     signingSha1: config.identity, teamId: config.team, notarized: true, appSubmission, dmgSubmission, files,
+    shell: code.shell, codeId: code.codeId,
   };
   writeFileSync(join(output, 'release.json'), `${JSON.stringify(report, null, 2)}\n`);
   // The feed, and while the bridge is on the update of the apps of before the rename (the same ZIP under their name and
   // their feed: `legacy.ts`).
   await writeUpdateFeed(output, version, process.env.GITHUB_REPOSITORY ?? UPDATE_REPOSITORY);
+  // What the apps of now read: the whole app and its code alone.
+  await writeDesktopManifest(output, version, code);
   rmSync(work, { recursive: true, force: true });
-  console.log(`package: signed and notarized ZIP, DMG and checksums in ${output}`);
+  console.log(`package: signed and notarized ZIP, DMG, code pack and checksums in ${output}`);
 }

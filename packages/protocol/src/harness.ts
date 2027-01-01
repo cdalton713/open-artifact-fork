@@ -271,6 +271,8 @@ export interface RuntimeStatus {
   check: RuntimeCheck | null;
   /** A newer runtime on this computer the daemon switches to once it is idle, or `null`. */
   pending: string | null;
+  /** The update this daemon downloads now: absent when none runs. `total` is `null` until the registry says it. */
+  download?: { version: string; received: number; total: number | null };
 }
 
 /** What the last registry check found. */
@@ -286,6 +288,12 @@ export interface RuntimeCheck {
    * Sigstore); the tarball is verified against the registry's integrity digest.
    */
   attestation?: { present: boolean; verified: false; predicateType?: string; url?: string };
+  /** The bytes an update to `available` downloads from here: the delta's when one fits a runtime here, else the package's. */
+  size?: number;
+  /** The newest runtime here is older than a version people should not stay below (`openArtifacts.importantSince`). */
+  important?: boolean;
+  /** What `available` needs beside it: the oldest Open Artifacts Desktop that works with it. */
+  requires?: { desktop?: string };
 }
 
 /** `runtime.update` result. */

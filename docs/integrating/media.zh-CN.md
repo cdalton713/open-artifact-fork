@@ -53,7 +53,7 @@ daemon 按下面的顺序找这个包，用找到的第一个：
 3. 这份检出（开发时）：`dist/media-providers/`（`npm run build`，或 `npm run build -- --only media`），没有就用包的源码；
 4. 缓存 `~/.cache/open-artifacts/media/<版本>/`（遵从 `$XDG_CACHE_HOME`）。命令行安装的 Open Artifacts 在第一次运行
    provider 来源时，从 npm registry 下载和运行时同版本的包，并用 registry 给的 sha512 校验；`open-artifacts media install`
-   现在就下载。
+   现在就下载。用过它的人[更新运行时](runtime.zh-CN.md#更新会下载什么)时，新版本的包也会下载到这里。
 
 连不上 npm registry 的电脑，照样可以用自己的程序做来源（`command`）。
 

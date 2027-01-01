@@ -78,7 +78,7 @@ frame-host 不只看 cookie：
 - 适配器不能设置会运行命令或指向文件的 profile 字段：`nudge`、`mcp`、`skillsDir`、`sessionWorkspace`、`sessionInfo` 只来自随 Open Artifacts 发布的 profile 或人自己添加的 profile。
 - nudge 不经过 shell 运行，参数作为独立的词填入。在 Windows 上只运行 `.exe`。
 - 远程类型绝不会拿到这台电脑上的路径、密钥，daemon 也不跟随它的重定向，它的回答有大小上限。
-- 运行时更新的 sha512 必须与注册表的完整性摘要一致，否则拒绝。
+- 运行时更新的 sha512 必须与注册表的完整性摘要一致，否则拒绝；用差分包拼出来的，每个文件都必须和发布的一样（[怎么校验](runtime.zh-CN.md#更新怎么校验)）。
 
 ### 沙箱里的 Agent：只用工作区里的目录
 

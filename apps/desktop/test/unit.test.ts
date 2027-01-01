@@ -690,7 +690,7 @@ describe('profile: test-mode looks', () => {
     const test = dev(['--test-mode', '--app-update', '0.99.0']);
     assert.deepEqual(test.problems, []);
     assert.deepEqual(test.appUpdate, ['0.99.0']);
-    assert.deepEqual(dev(['--test-mode', '--app-update', '0.99.0,0.99.1']).appUpdate, ['0.99.0', '0.99.1']);
+    assert.deepEqual(dev(['--test-mode', '--app-update', '0.99.0,full:0.99.1']).appUpdate, ['0.99.0', 'full:0.99.1']);
     assert.equal(dev(['--test-mode']).appUpdate, null);
     const refused = dev(['--app-update', '0.99.0']);
     assert.match(refused.problems.join(' '), /--app-update is for test mode only/);
@@ -1331,7 +1331,7 @@ describe('the service panel and the runtime, as the page is sent them', async ()
     const view = statusView({
       running: '0.14.6',
       policy: { update: 'prompt', source: 'adapter' },
-      check: { at: 't', available: 'not a version' },
+      check: { at: 't', available: 'not a version', size: -1, important: 'yes', requires: { desktop: 'any' } },
       pending: '0.15.0',
       token: 'x',
     });
@@ -1340,9 +1340,27 @@ describe('the service panel and the runtime, as the page is sent them', async ()
       selected: null,
       policy: { update: 'prompt', source: 'adapter' },
       pin: null,
-      check: { at: 't', available: null, error: null },
+      check: { at: 't', available: null, error: null, size: null, important: false, minDesktop: null },
       pending: '0.15.0',
     });
+    assert.deepEqual(statusView({ check: { at: 't', available: '0.16.0', size: 900, important: true, requires: { desktop: '0.15.0' } } })!.check, {
+      at: 't', available: '0.16.0', error: null, size: 900, important: true, minDesktop: '0.15.0',
+    });
+  });
+
+  it('a runtime that needs a newer app than this one is not offered by itself, and the view says which', () => {
+    const of = (app: string) => {
+      const runtime = new RuntimeUpdates({
+        harness: { connected: true, runtime: { status: async () => assert.fail('unused'), update: async () => assert.fail('unused') } },
+        runtimeDir: () => '/runtime', profile: { home: '/test-home', port: 4891 }, carried: '0.15.0', app,
+      });
+      runtime.status = statusView({ running: '0.15.0', policy: { update: 'prompt' }, check: { at: 't', available: '0.17.0', requires: { desktop: '0.16.0' } } });
+      const { available, canUpdate, needsDesktop } = runtime.view();
+      // The app's own update, which brings the app too, plans with it all the same.
+      return { available, canUpdate, needsDesktop, planned: runtime.offer().available?.version };
+    };
+    assert.deepEqual(of('0.15.0'), { available: null, canUpdate: false, needsDesktop: '0.16.0', planned: '0.17.0' });
+    assert.deepEqual(of('0.16.0'), { available: '0.17.0', canUpdate: true, needsDesktop: null, planned: '0.17.0' });
   });
 
   it('a runtime check with missing or malformed JSON reports failure even when the CLI exits zero', async () => {
@@ -1359,7 +1377,7 @@ describe('the service panel and the runtime, as the page is sent them', async ()
             },
           },
         },
-        runtimeDir: '/runtime',
+        runtimeDir: () => '/runtime',
         profile: { home: '/test-home', port: 4891 },
         carried: '0.15.0',
         cli: async () => ({ code: 0, stdout, stderr: '' }),
@@ -1368,6 +1386,48 @@ describe('the service panel and the runtime, as the page is sent them', async ()
       await assert.rejects(runtime.check(), /runtime status exited 0/, JSON.stringify(stdout));
       assert.equal(runtime.view().failure?.act, 'checking');
       assert.equal(runtime.view().busy, null);
+    }
+  });
+
+  it("RuntimeUpdates gives the app's update its part, and tells how the download goes", async () => {
+    let status: Record<string, unknown> = {};
+    let finish!: () => void;
+    const asked: (string | undefined)[] = [];
+    const runtime = new RuntimeUpdates({
+      harness: {
+        connected: true,
+        runtime: {
+          status: async () => status as never,
+          update: (version?: string) => {
+            asked.push(version);
+            return new Promise((done) => { finish = () => done({ status: 'pending', installed: '0.16.0' } as never); });
+          },
+        },
+      },
+      runtimeDir: () => '/runtime',
+      profile: { home: '/test-home', port: 4891 },
+      carried: '0.15.0',
+      cli: async () => ({ code: 0, stdout: '', stderr: '' }),
+    });
+    // Not known yet is not "may not".
+    assert.deepEqual(runtime.offer(), { allowed: true, pinned: false, available: null });
+    status = { running: '0.15.0', policy: { update: 'prompt', source: 'default' }, check: { at: 't', available: '0.16.0', size: 1000, requires: { desktop: '0.15.5' } } };
+    await runtime.refresh();
+    assert.deepEqual(runtime.offer(), { allowed: true, pinned: false, available: { version: '0.16.0', size: 1000, important: false, minDesktop: '0.15.5' } });
+    const seen: unknown[] = [];
+    const updating = runtime.update('0.16.0', (value) => { seen.push(value); });
+    status = { ...status, download: { version: '0.16.0', received: 400, total: 1000 } };
+    for (let waited = 0; !seen.length && waited < 5000; waited += 50) await new Promise((done) => setTimeout(done, 50));
+    assert.deepEqual(seen[0], { received: 400, total: 1000 });
+    status = { running: '0.15.0', policy: { update: 'prompt', source: 'default' }, pin: '0.16', pending: '0.16.0', check: null };
+    finish();
+    await updating;
+    assert.deepEqual(asked, ['0.16.0']);
+    assert.deepEqual(runtime.offer(), { allowed: true, pinned: true, available: null });
+    for (const update of ['off', 'bundled']) {
+      status = { running: '0.15.0', policy: { update, source: 'settings' }, check: { at: 't', available: '0.16.0' } };
+      await runtime.refresh();
+      assert.equal(runtime.offer().allowed, false, update);
     }
   });
 
@@ -1383,7 +1443,7 @@ describe('the service panel and the runtime, as the page is sent them', async ()
           },
         },
       },
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/test-home', port: 4891 },
       carried: '0.15.0',
       cli: async ({ args }) => {

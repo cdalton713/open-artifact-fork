@@ -375,11 +375,12 @@ It is a Harness API host like the examples, built on `@openartifactsai/harness-k
   1.5 s so a daemon another app started is shown, with Connect) and `daemon.start()`; the apps and editors come from
   the Library API's `harnesses` and `types.servers`, an editor's restart is `types.restart`. Runtime status and Update
   are `harness.runtime.status()`/`update()`; Check, the update policy setting (`runtime policy auto|prompt|bundled`)
-  and `doctor` run the carried runtime's command line with the app's executable as Node. Every one runs in the main
+  and `doctor` run the newest runtime's command line with the app's executable as Node. Every one runs in the main
   process; the page is sent display data picked field by field, never the token. The library's update offer is the
   shared `UpdatePanel` (`PageUpdates.restart` opens the service panel's restart question). Where the app updates itself,
-  its own update is the one offered instead, with no panel (`PageUpdates.quiet`, `updatesWithApp` in `app-update.ts`):
-  the app carries the runtime of its version, which replaces an older daemon on connect.
+  its own update is the one offered instead, with no panel (`PageUpdates.quiet`, `updatesWithApp` in `app-update.ts`),
+  and the runtime is a part of it (below, with the releases). What the app reads of a runtime or runs from one
+  comes from the newest one here (`newestRuntime` in `main.ts`), not from the one it carries.
 - **Window page**: `apps/desktop/renderer/` is a React app (bundled by `apps/desktop/build.ts` into
   `out/renderer/`, with `PAGE_CSS` and `UPDATE_CSS` written to `page.css`, and the Tailwind utilities of the
   `packages/ui` components it uses, the tab bar's `TabStrip` and its menus, compiled with no reset from
@@ -472,6 +473,14 @@ It is a Harness API host like the examples, built on `@openartifactsai/harness-k
   the settings), `--thumbnails`, `--offline` (every session's requests past this computer refused and listed).
 - **Packaging** (`apps/desktop/scripts/package.ts`): a folder-form arm64 `.app`, the code in `app.asar`, the runtime
   in `Contents/Resources/runtime` (found through `process.resourcesPath`), `RunAsNode` left on, signed ad hoc.
+- **Code packs** (macOS): the packaged app's entry is `out/boot.mjs` (`src/boot.ts`, with `src/code-state.ts` and nothing
+  else of the repository). It imports the app's own `out/main.mjs`, or that of a newer signed bundle in `<userData>/code/`
+  for the same `shell` (everything of the app but its code). `codesign` checks the bundle against the requirement in the
+  app's `package.json` before every start. `state.json` beside it counts starts: a pack that throws, or does not come up in
+  three, is marked bad and the app's own code runs. `src/code-pack.ts` is the app's side: `stage` puts a downloaded
+  pack in place, `confirm` says that the running one works, `stepBack` leaves it until a runtime it can use is here. Its
+  `current.version` is the version of the code that runs; Electron's `app.getVersion()` is that of the app around it. Windows,
+  development runs and artifacts installed as apps always run their own code.
 - **Artifacts installed as apps** (`apps/desktop/src/installed-apps.ts`, `installed-apps-macos.ts`,
   `artifact-app.ts`, `renderer/src/InstallAppDialog.tsx`): **Install as App…** in a card's More menu (the library
   page's `cardActions`), a sidebar row's and a tab's right-click menu and the File menu opens one dialog (unavailable,
@@ -507,11 +516,15 @@ states have concrete interfaces and discriminated unions in `src/installed-app-t
 Desktop packaging (`apps/desktop/scripts/package.ts`) keeps local ad hoc builds and offers `--release` for Developer ID
 signing and Apple notarization. `macos-distribution.ts` signs nested code inside out with hardened runtime and JIT
 entitlements, staples the accepted app before ZIP creation, checks the extracted package, and separately signs,
-notarizes and staples the DMG. `macos-ci-keychain.ts` isolates signing/notary secrets in a temporary keychain with a
+notarizes and staples the DMG. `build-code-pack.ts` makes the code pack from the same `out/`, works out its two ids (`shell`,
+and `codeId`, the code without its version) and has the built app's own checks take it; a release signs it with the app's
+Developer ID and does not notarize it. `macos-ci-keychain.ts` isolates signing/notary secrets in a temporary keychain with a
 real private-key signing probe and explicit cleanup. On Windows, `package.ts` packages x64 and `--release` makes a
 portable ZIP and a Squirrel.Windows installer (`windows-distribution.ts`, unsigned); the app answers the installer's
 `--squirrel-*` starts (shortcuts made or removed, then quit) before anything else (`src/squirrel.ts`). Desktop and
-runtime versions agree. `ci-windows.yml` checks selected Desktop release regressions on pull requests and main.
+runtime versions agree in the repository, but a release may leave Desktop out: `scripts/desktop-changed.mjs` compares the app
+with the newest `desktop-v*` tag's. `ci-windows.yml` checks selected Desktop release regressions on pull requests and main, and
+runs `scripts/desktop-compat.mjs`, the newest Desktop release's code on this runtime.
 The two stable tag builds overlap with main CI. `scripts/release-checks.mjs` reads Actions metadata for the exact
 commit. Both publishers require both main push checks. npm verifies its own tag and package only.
 Desktop also checks the npm tag and candidate upload. The npm run builds without rights and publishes without dependencies
@@ -531,20 +544,23 @@ The 0.27.0 and 0.28.0 manual retries use pinned Windows and macOS test fixes dur
 The 0.31.1 retry uses the library response type from `55c7f809` for TypeScript checks on both platforms and restores the
 tag before packaging. The development tests have their own unmodified copy of that tag. The release build
 requires a clean checkout of the tag. Its publisher (`scripts/release.ts`) validates tag/source/signer and hashes and uploads only public
-ZIP/DMG/checksums/report/update feed (plus the 0.19.x apps' ZIP and feed) and the Windows installer/ZIP/checksums/report
+ZIP/DMG/code ZIP/checksums/report/manifest/update feed (plus the 0.19.x apps' ZIP and feed) and the Windows installer/ZIP/checksums/report
 to an independent `desktop-v*` GitHub Release,
 preserving existing assets and npm's Latest release. It checks existing bytes before a batch upload, verifies
-the complete draft, and verifies anonymous downloads in a fresh directory after publication. `src/app-update.ts` owns desktop update state and scheduling;
-`app-update-feed.ts` validates stable desktop releases and the static Squirrel JSON feed shared with the publisher.
-`app-update-electron.ts` uses Chromium networking for GitHub discovery; `app-update-download.ts` streams the ZIP with
-real byte progress, verifies size/SHA-256, and hands it through a capability-protected loopback server to Electron's
-native updater for integrity/code-signature verification and installation. `desktop.updates` exposes checked,
-data-only IPC to Settings and the update window. A button to the right of Settings in the sidebar footer appears only
-with an update; clicking starts a download and shows progress. Checks default on (15 seconds after launch, then every
-6 hours), downloads default off; the
-runtime policy then only concerns other apps' pages. A daemon updated first (the command line, a plugin) makes the app
-download its own release of that version by itself while checks are on (`AppUpdates.follow`). Explicit installation passes through the unsaved-work quit
-guard; staged updates also install on normal quit. Development, ad hoc and test builds never update. Locally installed
+the complete draft, and verifies anonymous downloads in a fresh directory after publication.
+
+An installed app has one update, made only of what changed: `src/update-plan.ts` decides between the runtime (npm), this
+app's code (a signed pack of about 1 MB) and the whole app, from what is installed, the newest release's manifest
+(`desktop-manifest.ts`) and the runtime's own check. `app-update.ts` owns its state: one version, one download, one restart
+(of the app, or of the service alone), a notice at most once a day, and the wait for a runtime npm does not list yet.
+`desktop-release.ts` finds the newest Desktop from the tags, its release and its manifest; `app-update-electron.ts` is the
+adapter: Chromium networking, `app-update-download.ts` (streams a file with real byte progress, verifies size/SHA-256, and
+hands the whole app's ZIP through a capability-protected loopback server to Electron's native updater for
+integrity/code-signature verification and installation), `code-pack.ts` and the runtime. `app-update-feed.ts` is the static
+Squirrel JSON feed that the publisher still writes for apps up to 0.43.x. `desktop.updates` exposes checked, data-only IPC to
+Settings and the update window. Checks default on (15 seconds after launch, then every 6 hours), downloads default off. The
+runtime policy `bundled` or `off` makes every update the whole app. `apps/desktop/README.md` (Desktop application updates) has
+the rules. Development, ad hoc and test builds never update. Locally installed
 artifact apps keep their ad hoc outer signatures. See `apps/desktop/RELEASING.md` and `RELEASING.zh-CN.md`.
 
 ### Website
@@ -1145,7 +1161,8 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   `outDir`, `MEDIA_CHILD_ENV` plus `NO_COLOR` and the key in `OPEN_ARTIFACTS_MEDIA_KEY`, its own process group ended
   whole on cancel or `timeoutMs`, streaming UTF-8 decoding, the key scrubbed from both output streams). A `provider` source runs
   the providers package (`media/package.ts`: `OPEN_ARTIFACTS_MEDIA_PROVIDERS`, beside the runtime, this checkout, or
-  the cache `~/.cache/open-artifacts/media/<version>/`, downloaded from the npm registry with its sha512 checked); a
+  the cache `~/.cache/open-artifacts/media/<version>/`, downloaded from the npm registry with its sha512 checked, at the
+  first use or by a runtime update, `cacheProviders`); a
   `command` source runs the person's program. The daemon resolves links before reading files inside the run folder.
   `media-measure.ts` supplies the providers, daemon and site with file signatures and extensions. The daemon reads
   the format (`mediaContentType`), measures the file (`mediaMetadata`) and corrects a mismatched extension in a
@@ -3150,7 +3167,8 @@ Agent apps integrate through the Harness API, JSON-RPC 2.0 over the WebSocket `/
 | `harness-embed.ts`, `harness-view.ts` | Declared host origins and view tickets for top-level views; `view.open` (this daemon's own artifacts only, `localArtifactIdOf`; no session); `view.resume` (a view goes on with a new connection of its harness); `view.context` for the owner session. |
 | `ownership.ts`, `release-guard.ts` | Which session owns an artifact (and when that moves); artifacts written in a format newer than the installed type's release are read-only (`formatVersion`, [artifact types](artifact-types.md#version-formatversion-and-entry-what-integrators-see)). |
 | `runtime.ts`, `cli-runtime.ts`, `sea.ts` | Runtimes on this computer, update policy and checked updates, `open-artifacts runtime …` (`runtime pack` runs without a daemon, on the kit's `packRuntime`); the single executable's entry (`scripts/build-sea.mjs`). Updates always come from `@openartifactsai/cli`, also when the running runtime is the bridge `@open-artifact/cli` 0.23.0 (`REGISTRY_SCOPES`: an `.npmrc` registry for either scope, the new one first); a runtime registered by a 0.22 adapter is copied in as well. |
-| `runtime-download.ts` | Downloading and installing one runtime version, with nothing of the daemon (Node built-ins, the kit's runtime folders, the protocol's error), exported as `@openartifactsai/daemon/runtime-download`: the machine policy (`machineOff`), the registry of npm's configuration (`npmRegistryUrl`: `$npm_config_*`, the user `.npmrc`, then the global npmrc `$NPM_CONFIG_GLOBALCONFIG` names), https only but for loopback, `fetchPackument`, the sha512 check, the tarball reader (plain files and folders only), and `installVersion` (a staging folder renamed into `<home>/runtime/<version>/`; the second of two installs at once drops its own). `runtime.ts` and the light launcher share it. |
+| `runtime-download.ts` | Downloading and installing one runtime version, with nothing of the daemon (Node built-ins, the kit's runtime folders, the protocol's error), exported as `@openartifactsai/daemon/runtime-download`: the machine policy (`machineOff`), the registry of npm's configuration (`npmRegistryUrl`: `$npm_config_*`, the user `.npmrc`, then the global npmrc `$NPM_CONFIG_GLOBALCONFIG` names), https only but for loopback, `fetchPackument`, the sha512 check, the tarball reader (plain files and folders only), and `installVersion` (a staging folder renamed into `<home>/runtime/<version>/`; the second of two installs at once drops its own). `runtime.ts` and the light launcher share it; the launcher always takes the whole package. |
+| `runtime-delta.ts`, `runtime-content.ts`, `runtime-delta-build.ts` | An update by what changed. A version of `@openartifactsai/cli-delta` (`<to>-from.<from>`) holds `delta.json` (every file of the new version with its mode, size and sha256, and the old file it comes from) and `delta.bin` (zstd frames, each read with the old file as its dictionary). `planDelta` finds the smallest one from a version here, `installDelta` applies it to the first folder of that version whose files are the published ones, and `runtime.ts` takes the whole package when anything throws. `runtime-content.ts` defines the content digest (`openArtifacts.content`), once, for the scripts that publish it and the daemon that holds a delta against it: changing it ends the deltas of every daemon already installed. Files the carriers of a version have of their own (those at the package's root, the Shell's icons) always come whole (`shippedWhole`), so the folders of Desktop and of the agent plugins serve too. `runtime-delta-build.ts` makes deltas, for `scripts/build-deltas.mjs` and the tests; the daemon does not import it. |
 | `light-launcher.ts` | The launcher of a light plugin, exported as `@openartifactsai/daemon/light-launcher` and bundled with each plugin's settings (`LightPlugin`: harness, credential patterns, the lines for its agent, its folder) into the skill's `scripts/open-artifacts.mjs` (`plugins/doubao/src/`, `plugins/minimax/src/`): it picks the highest runtime here at least the plugin's version, within the pin and the Harness API range, downloads exactly that version when there is none (never for `hook`, which then exits 0), runs it with the plugin's harness and `OPEN_ARTIFACTS_PLUGIN_DIR`, the credentials taken out, and answers `runtime-path`. |
 | `plugin-off.ts` | What a plugin's commands answer in a session started with `OPEN_ARTIFACTS_PLUGIN=off`. |
 | `minimax-package.ts` | The rules MiniMax Code loads a local plugin by, read from its code (`miniMaxPluginProblems`, `MINIMAX_LIMITS`): its limits (1024 files, 2048 entries, 16 MiB a file, 64 MiB in all; no links), portable ASCII paths, its manifest `.minimax-plugin/plugin.json` and no root `plugin.json`, the MCP file's schema, the hooks (known events, `type: "command"`, an integer timeout of 1 to 10 seconds, no `args`/`shell`/`if`/`async`) and each skill's front matter; `MINIMAX_HOOK_VARIABLES`, the variables its hooks get. The build checks `dist/plugins/minimax/` and the skill's `vendor/agent-plugins/minimax/` with it. |

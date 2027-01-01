@@ -25,6 +25,7 @@ import { gunzipSync } from 'node:zlib';
 import { LEGACY_RUNTIME, RUNTIME_ENTRY, publishFolder, sharedCopyOf, sharedRuntimesOf, stagingFolder } from '@openartifactsai/harness-kit';
 import { OpenArtifactsError, type RuntimeCheck } from '@openartifactsai/protocol';
 import { legacyMachinePolicyFile, newOrLegacy } from './legacy.ts';
+import type { RuntimePackageFields } from './runtime-content.ts';
 
 /** The npm package a runtime is. */
 export const RUNTIME_PACKAGE = '@openartifactsai/cli';
@@ -32,7 +33,7 @@ export const RUNTIME_PACKAGE = '@openartifactsai/cli';
 export const DEFAULT_REGISTRY = 'https://registry.npmjs.org/';
 /** The largest tarball downloaded, and the most it may unpack to. */
 const MAX_TARBALL = 256 << 20;
-const MAX_UNPACKED = 1024 << 20;
+export const MAX_UNPACKED = 1024 << 20;
 /** The largest package metadata read. */
 const MAX_METADATA = 32 << 20;
 /** How long a staging folder may sit before it counts as left over by an install that was cut off. */
@@ -192,8 +193,11 @@ export interface PackageVersion {
   version: string;
   deprecated?: unknown;
   engines?: { node?: string };
-  /** The Harness API versions it speaks (`openArtifact.protocols` in versions published before the rename). */
-  openArtifacts?: { protocols?: unknown };
+  /**
+   * What the version says about itself: the Harness API versions it speaks (`openArtifact.protocols` in versions
+   * published before the rename), its content digest and the deltas to it.
+   */
+  openArtifacts?: RuntimePackageFields;
   dist?: { tarball?: string; integrity?: string; shasum?: string; unpackedSize?: number; attestations?: { url?: string; provenance?: { predicateType?: string } } };
 }
 
@@ -214,6 +218,23 @@ export async function fetchPackument(registry: string, name: string = RUNTIME_PA
   } catch {
     throw new OpenArtifactsError('download_failed', 'The package metadata is not JSON.');
   }
+}
+
+/**
+ * Fetches what `registry` says of one version of a package: a small answer however many versions there are. Throws
+ * `not_found` when the registry has no such package or version.
+ */
+export async function fetchPackageVersion(registry: string, name: string, version: string): Promise<PackageVersion> {
+  const response = await get(`${withSlash(registry)}${name.replace('/', '%2f')}/${version}`, 'application/json', 20_000);
+  const body = await readBody(response, MAX_METADATA, 'The package metadata');
+  let found: PackageVersion | null = null;
+  try {
+    found = JSON.parse(body.toString('utf8')) as PackageVersion | null;
+  } catch {
+    // below
+  }
+  if (found?.version !== version) throw new OpenArtifactsError('download_failed', `The registry's answer is not ${name}@${version}.`);
+  return found;
 }
 
 /** The sha512 digests an SRI string names (`sha512-<base64>`), base64. */
@@ -313,12 +334,13 @@ export function safeTarPath(raw: string): string[] {
 /**
  * Reads a tarball (gzip of ustar, pax and GNU long names as npm writes them) into its files and folders, with the
  * package's top folder (`package/`) taken off. Refuses links, devices and any other kind of entry, unsafe paths,
- * entries outside the one top folder, bad checksums and truncated data. Node built-ins only.
+ * entries outside the one top folder, bad checksums, truncated data and more than `limit` bytes unpacked. Node
+ * built-ins only.
  */
-export function readTarball(gz: Uint8Array): TarEntry[] {
+export function readTarball(gz: Uint8Array, limit: number = MAX_UNPACKED): TarEntry[] {
   let tar: Buffer;
   try {
-    tar = gunzipSync(gz, { maxOutputLength: MAX_UNPACKED });
+    tar = gunzipSync(gz, { maxOutputLength: limit });
   } catch (error) {
     throw new OpenArtifactsError('bad_archive', `The package is not a gzip tarball, or unpacks to too much: ${(error as Error)?.message ?? error}`);
   }
@@ -410,6 +432,8 @@ export interface InstallRecord {
   registry: string;
   installedAt: string;
   attestation: NonNullable<RuntimeCheck['attestation']>;
+  /** The delta it was made with, from a runtime of version `from` here: then the tarball above was not downloaded. */
+  delta?: { from: string; version: string; integrity: string; bytes: number };
 }
 
 /** Removes the staging folders of `version` (all of them when none is named) left by an install cut off over an hour ago. */
@@ -461,18 +485,37 @@ export async function installVersion(manifest: PackageVersion, registry: string,
   const staging = stagingFolder(options.home, version);
   try {
     writeEntries(entries, staging);
-    const pkg = readJsonFile<{ name?: unknown; version?: unknown } | null>(join(staging, 'package.json'), null);
-    if (pkg?.name !== RUNTIME_PACKAGE || pkg.version !== version) {
-      throw new OpenArtifactsError('bad_archive', `The tarball is not ${RUNTIME_PACKAGE}@${version} (its package.json says ${String(pkg?.name)}@${String(pkg?.version)}).`);
-    }
-    if (!existsSync(join(staging, RUNTIME_ENTRY))) throw new OpenArtifactsError('bad_archive', `The tarball has no ${RUNTIME_ENTRY.split(sep).join('/')}.`);
-    const record: InstallRecord = { version, integrity: String(manifest.dist!.integrity), tarball, registry, installedAt: new Date().toISOString(), attestation: attestationOf(manifest) };
-    writeFileSync(join(staging, '.install.json'), `${JSON.stringify(record, null, 2)}\n`);
-    const dir = publishFolder(options.home, staging, version);
-    options.log?.(`installed ${RUNTIME_PACKAGE}@${version} in ${dir} (sha512 verified; attestation ${record.attestation.present ? 'present, not verified' : 'absent'})`);
-    return dir;
+    return finishInstall(staging, manifest, registry, options);
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * The end of every install: checks that the staging folder holds this version of the package, writes its install record
+ * and renames it to `<home>/runtime/<version>/`, which it returns. What goes wrong is thrown, and the caller removes
+ * the folder.
+ */
+export function finishInstall(staging: string, manifest: PackageVersion, registry: string, options: Pick<InstallOptions, 'home' | 'log'>, delta?: InstallRecord['delta']): string {
+  const version = manifest.version;
+  const pkg = readJsonFile<{ name?: unknown; version?: unknown } | null>(join(staging, 'package.json'), null);
+  if (pkg?.name !== RUNTIME_PACKAGE || pkg.version !== version) {
+    throw new OpenArtifactsError('bad_archive', `The tarball is not ${RUNTIME_PACKAGE}@${version} (its package.json says ${String(pkg?.name)}@${String(pkg?.version)}).`);
+  }
+  if (!existsSync(join(staging, RUNTIME_ENTRY))) throw new OpenArtifactsError('bad_archive', `The tarball has no ${RUNTIME_ENTRY.split(sep).join('/')}.`);
+  const record: InstallRecord = {
+    version,
+    integrity: String(manifest.dist!.integrity),
+    tarball: String(manifest.dist!.tarball),
+    registry,
+    installedAt: new Date().toISOString(),
+    attestation: attestationOf(manifest),
+    ...(delta ? { delta } : {}),
+  };
+  writeFileSync(join(staging, '.install.json'), `${JSON.stringify(record, null, 2)}\n`);
+  const dir = publishFolder(options.home, staging, version);
+  const how = delta ? `made from ${delta.from} here and a delta of ${delta.bytes} bytes; content verified` : 'sha512 verified';
+  options.log?.(`installed ${RUNTIME_PACKAGE}@${version} in ${dir} (${how}; attestation ${record.attestation.present ? 'present, not verified' : 'absent'})`);
+  return dir;
 }

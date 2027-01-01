@@ -32,7 +32,7 @@ export interface ServiceOptions {
   };
   library: Pick<LibraryClient, 'call'>;
   profile: DaemonProfile;
-  runtimeDir: string;
+  runtimeDir(): string;
   carried: string;
   onChange?: (view: ServiceView) => void;
   log?: Log;
@@ -220,7 +220,7 @@ export class Service {
   harness: ServiceOptions['harness'];
   library: ServiceOptions['library'];
   profile: ServiceOptions['profile'];
-  runtimeDir: string;
+  runtimeDir: () => string;
   carried: string;
   onChange: NonNullable<ServiceOptions['onChange']>;
   log: Log;
@@ -433,7 +433,7 @@ export class Service {
     this.doctor = { running: true };
     this.changed();
     try {
-      const { code, stdout, stderr } = await this.cli({ runtimeDir: this.runtimeDir, profile: this.profile, args: ['doctor', '--json'] });
+      const { code, stdout, stderr } = await this.cli({ runtimeDir: this.runtimeDir(), profile: this.profile, args: ['doctor', '--json'] });
       const report = objectOf(jsonOf(stdout));
       this.doctor = report && Array.isArray(report.findings) ? { report: doctorView(report) } : { error: errorLine(stderr) || `doctor exited ${code}` };
     } catch (error) {

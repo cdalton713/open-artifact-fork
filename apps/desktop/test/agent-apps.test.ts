@@ -79,7 +79,7 @@ function fake(answer: (args: string[]) => CliResult | Promise<CliResult> = () =>
   let folder: string | null = '/projects/ferry';
   let now = 1_000_000;
   const agents = new AgentApps({
-    runtimeDir: '/runtime',
+    runtimeDir: () => '/runtime',
     profile: { home: '/test-oa-home', port: 4891 },
     env: { HOME },
     cli: async (options) => {
@@ -170,7 +170,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     let broken = false;
     const calls: string[] = [];
     const agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: async ({ args }) => (calls.push(args.join(' ')), broken ? { code: 1, stdout: '', stderr: 'Error: nope\n' } : ok(LIST)),
     });
@@ -538,7 +538,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     const calls: string[] = [];
     let agents: AgentApps;
     agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       env: { HOME: home },
       cli: async ({ args }) => {
@@ -586,7 +586,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.equal(view.results.length, 4);
     assert.equal(view.generation, 2);
     // Nothing picked: nothing runs.
-    const none = new AgentApps({ runtimeDir: '/r', profile: { home: '/h', port: 1 }, cli: async () => ok(LIST), pickMany: async () => [] });
+    const none = new AgentApps({ runtimeDir: () => '/r', profile: { home: '/h', port: 1 }, cli: async () => ok(LIST), pickMany: async () => [] });
     await none.open();
     assert.deepEqual(await none.do({ act: 'skill-project', subdir: '.agents/skills' }), { kind: 'cancelled' });
   });
@@ -595,7 +595,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     const seen: unknown[] = [];
     let agents: AgentApps;
     agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: async ({ args }) => (args[1] === 'list' ? ok(LIST) : (seen.push(agents.view().queue), ok({ ok: true, steps: [] }))),
       pickMany: async () => ['/p/a', '/p/b'],
@@ -823,7 +823,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     let reads = 0;
     const seen: (string | undefined)[] = [];
     const agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: async ({ args }) => {
         if (args[1] !== 'list') return ok({ ok: true, steps: [], app: done });
@@ -874,7 +874,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     let agents: AgentApps;
     const ran: string[] = [];
     agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: async ({ args }) => {
         if (args[1] === 'list') return ok(LIST);
@@ -904,7 +904,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     let signal: AbortSignal | undefined;
     const changes: number[] = [];
     const agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: (options) =>
         new Promise((resolve) => {

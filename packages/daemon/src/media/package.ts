@@ -7,10 +7,11 @@
  * 2. beside the runtime: `<runtime>/media-providers/`, the copy the Desktop app's runtime carries;
  * 3. this checkout: `dist/media-providers/`, else the package's sources (development);
  * 4. the cache: `$XDG_CACHE_HOME/open-artifacts/media/<version>/` (`~/.cache/...`), where a command-line install
- *    downloads it from the npm registry on first use ({@link installProviders}).
+ *    downloads it from the npm registry on first use ({@link installProviders}), and a runtime update puts the new
+ *    version's ahead of that for a person who has used it, or whose runtime carried it ({@link cacheProviders}).
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -113,18 +114,15 @@ export function providersState(env: NodeJS.ProcessEnv = process.env): MediaPacka
   return { available: false, reason: `Not downloaded yet: it comes from the npm registry (${MEDIA_PROVIDERS_PACKAGE}@${providersVersion()}) the first time a source of it runs.` };
 }
 
-let installing: Promise<ProvidersFound> | null = null;
+const downloading = new Map<string, Promise<ProvidersFound>>();
 
-/**
- * Downloads the package of this daemon's version from the npm registry into the cache (checked against the registry's
- * sha512), unless it is there already. One download at a time.
- */
-export function installProviders(env: NodeJS.ProcessEnv = process.env): Promise<ProvidersFound> {
-  const found = findProviders(env);
-  if (found) return Promise.resolve(found);
-  installing ??= (async () => {
-    const wanted = providersVersion();
-    const registry = npmRegistryUrl(env, env.OPEN_ARTIFACTS_REGISTRY);
+/** Downloads one version of the package into the cache (checked against the registry's sha512). One download of it at a time. */
+function downloadProviders(wanted: string, registry: string, env: NodeJS.ProcessEnv): Promise<ProvidersFound> {
+  const root = providersCache(env);
+  const dest = join(root, wanted);
+  const running = downloading.get(dest);
+  if (running) return running;
+  const started = (async () => {
     const packument = await fetchPackument(registry, MEDIA_PROVIDERS_PACKAGE);
     const manifest = packument.versions?.[wanted];
     if (!manifest?.dist?.tarball) {
@@ -135,9 +133,7 @@ export function installProviders(env: NodeJS.ProcessEnv = process.env): Promise<
     const response = await get(manifest.dist.tarball, 'application/octet-stream', 60_000);
     const data = await readBody(response, MAX_TARBALL, 'The media providers package');
     verifyIntegrity(data, manifest.dist.integrity);
-    const root = providersCache(env);
     const staging = join(root, `.staging-${process.pid}-${Date.now()}`);
-    const dest = join(root, wanted);
     try {
       writeEntries(readTarball(data), staging);
       mkdirSync(root, { recursive: true });
@@ -150,7 +146,38 @@ export function installProviders(env: NodeJS.ProcessEnv = process.env): Promise<
     if (!now) throw new OpenArtifactsError('bad_archive', `${MEDIA_PROVIDERS_PACKAGE}@${wanted} has no ${ENTRY}.`);
     return { ...now, from: 'cache' as const };
   })().finally(() => {
-    installing = null;
+    downloading.delete(dest);
   });
-  return installing;
+  downloading.set(dest, started);
+  return started;
+}
+
+/**
+ * Downloads the package of this daemon's version from the npm registry into the cache (checked against the registry's
+ * sha512), unless it is there already. One download at a time.
+ */
+export function installProviders(env: NodeJS.ProcessEnv = process.env): Promise<ProvidersFound> {
+  const found = findProviders(env);
+  if (found) return Promise.resolve(found);
+  return downloadProviders(providersVersion(), npmRegistryUrl(env, env.OPEN_ARTIFACTS_REGISTRY), env);
+}
+
+/**
+ * Whether the person gains from having the package before its first use: they have used it (some version is in the
+ * cache), or one of the runtime folders here carries it. An update from npm carries none, so without it the first
+ * picture or voice after the update would wait for a download it never waited for before.
+ */
+export function providersExpected(runtimes: readonly string[], env: NodeJS.ProcessEnv = process.env): boolean {
+  if (runtimes.some((dir) => existsSync(join(dir, 'media-providers', ENTRY)))) return true;
+  try {
+    const root = providersCache(env);
+    return readdirSync(root).some((name) => !name.startsWith('.') && !!entryIn(join(root, name)));
+  } catch {
+    return false;
+  }
+}
+
+/** Puts the package of runtime version `wanted` in the cache, unless it is there. */
+export async function cacheProviders(wanted: string, registry: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  if (!entryIn(join(providersCache(env), wanted))) await downloadProviders(wanted, registry, env);
 }

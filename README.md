@@ -310,11 +310,11 @@ was installed by them updates onto it: `node scripts/build-npm.mjs --legacy` sta
 them, and `node scripts/publish-npm.mjs --deprecate-legacy` then marks the old names deprecated (see
 [Build, test and release](docs/references/build-test-release.md#releasing)).
 
-Open Artifacts Desktop uses the same version, with separate `desktop-v<version>` tags. Its [Desktop release workflow](.github/workflows/desktop-release.yml)
+Open Artifacts Desktop shares the version numbers, with separate `desktop-v<version>` tags, and is released only when the app itself changed. Its [Desktop release workflow](.github/workflows/desktop-release.yml)
 signs the macOS app with Developer ID, notarizes it and publishes ZIP / DMG assets and update metadata to GitHub, with
 a Windows x64 installer and portable ZIP (not code signed yet) in the same release. The signed macOS Apple Silicon app
-checks GitHub for desktop updates by default; a button beside Settings in the sidebar offers download with progress
-and restart to install, and the update brings the matching local service with it. Automatic download is optional. Open
+checks for updates by default and offers [one update](docs/settings.md#updates-in-desktop) that downloads only what changed:
+the service and the built-in types, the app's own code, or the whole app when nothing smaller will do. Automatic download is optional. Open
 Artifact Desktop 0.19.x updates to it in place and keeps its settings, sign-ins, installed artifact apps and
 `open-artifact://` links.
 See [desktop release setup](apps/desktop/RELEASING.md).

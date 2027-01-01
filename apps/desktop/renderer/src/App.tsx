@@ -95,7 +95,7 @@ export function App({ initial }: { initial: DesktopState }) {
     if (update && ['available', 'error'].includes(update.phase)) void window.desktop.updates.do('download');
     else if (update?.phase === 'ready' && update.autoCheck) void window.desktop.updates.do('check');
   }, []);
-  // One offer, never two. Where the app updates itself (the runtime comes with it) it is the sidebar's button, and the
+  // One offer, never two. Where the app updates itself (the runtime is a part of it) it is the sidebar's button, and the
   // library only has a dot on its version. Elsewhere it is the runtime's, at the top of the library (the shared page's
   // update panel); "Restart now" is the service's restart, asked first as in the service panel. Until it is known which,
   // nothing is drawn.

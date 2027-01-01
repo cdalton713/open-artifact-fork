@@ -266,6 +266,7 @@ jobs:
             apps/desktop/dist/release/*.sha256
             apps/desktop/dist/release/release.json
             apps/desktop/dist/release/*-updates-darwin-arm64.json
+            apps/desktop/dist/release/open-artifacts-desktop-darwin-arm64.json
 
   build-windows:
     needs: plan

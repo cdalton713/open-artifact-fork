@@ -3,11 +3,15 @@ import { errorInfo, objectOf } from './errors.ts';
 import type { DaemonProfile } from './profile.ts';
 import type { CliOptions, CliResult } from './service.ts';
 import type { Log, MaybePromise } from './types.ts';
+import type { RuntimeOffer } from './update-plan.ts';
 export interface RuntimeOptions {
   harness: { connected: boolean; runtime: Pick<Harness['runtime'], 'status' | 'update'> };
-  runtimeDir: string;
+  /** The runtime whose command line is asked: the newest here, read at each call (one may have come since). */
+  runtimeDir(): string;
   profile: DaemonProfile;
   carried: string;
+  /** The version of this app's code: a runtime may need a newer one. */
+  app?: string;
   onChange?: (view: RuntimeView) => void;
   log?: Log;
   cli?: (options: CliOptions) => Promise<CliResult>;
@@ -29,6 +33,8 @@ export type RuntimeView = ReturnType<RuntimeUpdates['view']>;
  *   newer runtime is offered at the top of the library, nothing installs by itself) and `bundled` (off: no check, no
  *   offer); under `auto` or the computer's switch the setting is shown, not changed here.
  * - The daemon's own background check sends `runtime/update`; the status is read again then.
+ * - Where the app updates itself (`app-update.ts`), the runtime is a part of its one update: {@link RuntimeUpdates.offer}
+ *   is what it plans with, and Update is called from there.
  *
  * What the page is sent is picked field by field from the daemon's answers.
  */
@@ -37,6 +43,9 @@ import { errorLine, jsonOf, runCli } from './service.ts';
 const str = (value: unknown, max = 300) => (typeof value === 'string' ? value.slice(0, max) : '');
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const version = (value: unknown) => (typeof value === 'string' && VERSION.test(value) ? value : null);
+const bytes = (value: unknown) => (Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : null);
+/** How often the daemon is asked how its download goes, while one runs. */
+const PROGRESS_MS = 400;
 
 /** `a` is newer than `b` (x.y.z; a pre-release is older than its release). */
 export function newer(a: string | null | undefined, b: string | null | undefined) {
@@ -55,6 +64,12 @@ export function newer(a: string | null | undefined, b: string | null | undefined
   return x.pre > y.pre;
 }
 
+/** How the daemon's own download goes (`RuntimeStatus.download`); null when none runs. */
+function downloadOf(value: unknown) {
+  const { version: of, received, total } = objectOf(objectOf(value).download);
+  return version(of) && bytes(received) !== null ? { received: bytes(received)!, total: bytes(total) } : null;
+}
+
 /** The runtime status as the page shows it. */
 export function statusView(value: unknown) {
   if (!value || typeof value !== 'object') return null;
@@ -66,7 +81,16 @@ export function statusView(value: unknown) {
     selected: status.selected ? { version: version(objectOf(status.selected).version), source: str(objectOf(status.selected).source, 20) } : null,
     policy: { update: str(policy.update, 20) || 'prompt', source: str(policy.source, 20) || 'default' },
     pin: str(status.pin, 100) || null,
-    check: check ? { at: str(check.at, 40), available: version(check.available), error: str(check.error, 500) || null } : null,
+    check: check
+      ? {
+          at: str(check.at, 40),
+          available: version(check.available),
+          error: str(check.error, 500) || null,
+          size: bytes(check.size),
+          important: check.important === true,
+          minDesktop: version(objectOf(check.requires).desktop),
+        }
+      : null,
     pending: version(status.pending),
   };
 }
@@ -77,9 +101,10 @@ export function statusView(value: unknown) {
  */
 export class RuntimeUpdates {
   harness: RuntimeOptions['harness'];
-  runtimeDir: string;
+  runtimeDir: RuntimeOptions['runtimeDir'];
   profile: RuntimeOptions['profile'];
   carried: string;
+  app: string | undefined;
   onChange: NonNullable<RuntimeOptions['onChange']>;
   log: Log;
   cli: NonNullable<RuntimeOptions['cli']>;
@@ -91,11 +116,12 @@ export class RuntimeUpdates {
   dismissed = '';
   closedPending = '';
   closed = false;
-  constructor({ harness, runtimeDir, profile, carried, onChange = () => {}, log = () => {}, cli = runCli }: RuntimeOptions) {
+  constructor({ harness, runtimeDir, profile, carried, app, onChange = () => {}, log = () => {}, cli = runCli }: RuntimeOptions) {
     this.harness = harness;
     this.runtimeDir = runtimeDir;
     this.profile = profile;
     this.carried = carried;
+    this.app = app;
     this.onChange = onChange;
     this.log = log;
     this.cli = cli;
@@ -123,6 +149,17 @@ export class RuntimeUpdates {
     return found;
   }
 
+  /** What the app's own update plans with. Not known yet (not connected) is not "may not": the app waits for it then. */
+  offer(): RuntimeOffer {
+    const s = this.status;
+    const available = this.available();
+    return {
+      allowed: !s || this.allowed(),
+      pinned: !!s?.pin,
+      available: available ? { version: available, size: s?.check?.size ?? null, important: s?.check?.important === true, minDesktop: s?.check?.minDesktop ?? null } : null,
+    };
+  }
+
   /** Whether this app may check and update: not when the computer's switch is off or the person said `bundled`. */
   allowed() {
     const policy = this.status?.policy?.update;
@@ -132,6 +169,9 @@ export class RuntimeUpdates {
   view() {
     const s = this.status;
     const policy = s?.policy ?? null;
+    // Where the app has no updates of its own, a runtime that this version of it does not work with is not offered.
+    const minDesktop = this.available() && this.app && newer(s?.check?.minDesktop, this.app) ? s!.check!.minDesktop : null;
+    const available = minDesktop ? null : this.available();
     return {
       carried: this.carried,
       running: s?.running ?? null,
@@ -139,7 +179,9 @@ export class RuntimeUpdates {
       policy,
       pin: s?.pin ?? null,
       check: s?.check ?? null,
-      available: this.available(),
+      available,
+      /** The version of this app that the newer runtime needs, when this one is older. */
+      needsDesktop: minDesktop,
       pending: s?.pending ?? null,
       installed: this.installed,
       busy: this.busy,
@@ -147,7 +189,7 @@ export class RuntimeUpdates {
       unreadable: this.unreadable,
       // Only while the status is read from a connected daemon: one read before may not hold any more.
       canCheck: !!s && !this.unreadable && this.allowed() && !this.busy,
-      canUpdate: !!s && !this.unreadable && this.allowed() && !this.busy && !!this.available(),
+      canUpdate: !!s && !this.unreadable && this.allowed() && !this.busy && !!available,
       /** The switch "check for updates": `on`/`off` it may change, or `fixed` (shown with its source). */
       toggle: !policy ? null : policy.source === 'machine' || policy.update === 'auto' ? 'fixed' : policy.update === 'bundled' ? 'off' : 'on',
       dismissed: this.dismissed,
@@ -197,7 +239,7 @@ export class RuntimeUpdates {
     return this.run('checking', async () => {
       if (!this.allowed()) throw new Error('Updates are off here; nothing was checked.');
       if (this.unreadable) throw new Error('Not connected to the service; nothing was checked.');
-      const { code, stdout, stderr } = await this.cli({ runtimeDir: this.runtimeDir, profile: this.profile, args: ['runtime', 'status', '--json', '--check'] });
+      const { code, stdout, stderr } = await this.cli({ runtimeDir: this.runtimeDir(), profile: this.profile, args: ['runtime', 'status', '--json', '--check'] });
       const out = jsonOf(stdout);
       if (code !== 0 || !out) throw new Error(errorLine(stderr) || `runtime status exited ${code}`);
       const check = statusView(out)?.check ?? null;
@@ -206,10 +248,19 @@ export class RuntimeUpdates {
     });
   }
 
-  /** The person's Update: the daemon downloads the newer runtime; it takes effect when the service restarts. */
-  update() {
+  /**
+   * The person's Update: the daemon downloads the newer runtime (`wanted`: that one); it takes effect when the service
+   * restarts. `progress` is told how the download goes, as far as this daemon says.
+   */
+  update(wanted?: string, progress?: (value: { received: number; total: number | null }) => void) {
     return this.run('updating', async () => {
-      const result = await this.harness.runtime.update();
+      const timer = progress && setInterval(() => {
+        void this.harness.runtime.status().then((status) => {
+          const now = downloadOf(status);
+          if (now && this.busy === 'updating') progress(now);
+        }, () => {});
+      }, PROGRESS_MS);
+      const result = await this.harness.runtime.update(wanted).finally(() => clearInterval(timer));
       this.installed = version(result?.installed);
       this.closedPending = '';
       this.log(`runtime: update: ${str(result?.message, 500)}`);
@@ -222,7 +273,7 @@ export class RuntimeUpdates {
     return this.run('policy', async () => {
       if (this.view().toggle === 'fixed') throw new Error('This setting is not changed here.');
       const word = on ? 'prompt' : 'bundled';
-      const { code, stdout, stderr } = await this.cli({ runtimeDir: this.runtimeDir, profile: this.profile, args: ['runtime', 'policy', word, '--json'] });
+      const { code, stdout, stderr } = await this.cli({ runtimeDir: this.runtimeDir(), profile: this.profile, args: ['runtime', 'policy', word, '--json'] });
       const out = objectOf(jsonOf(stdout));
       if (code !== 0 || !out?.update) throw new Error(errorLine(stderr) || errorLine(stdout) || `runtime policy exited ${code}`);
       this.log(`runtime: policy ${word}: in effect ${out.update} (${out.source})`);
@@ -235,7 +286,7 @@ export class RuntimeUpdates {
     return this.run('policy', async () => {
       if (this.status?.policy?.source === 'machine') throw new Error('This setting is not changed here.');
       if (word !== 'auto' && word !== 'prompt' && word !== 'bundled') throw new Error(`Not a policy: ${String(word)}`);
-      const { code, stdout, stderr } = await this.cli({ runtimeDir: this.runtimeDir, profile: this.profile, args: ['runtime', 'policy', word, '--json'] });
+      const { code, stdout, stderr } = await this.cli({ runtimeDir: this.runtimeDir(), profile: this.profile, args: ['runtime', 'policy', word, '--json'] });
       const out = objectOf(jsonOf(stdout));
       if (code !== 0 || !out?.update) throw new Error(errorLine(stderr) || errorLine(stdout) || `runtime policy exited ${code}`);
       this.log(`runtime: policy ${word}: in effect ${out.update} (${out.source})`);

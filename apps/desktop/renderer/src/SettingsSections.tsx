@@ -11,7 +11,7 @@ import type { WordsProps } from './types.ts';
 // This app's own sections of the home page's settings view, drawn with the page's building blocks, around the shared
 // ones: General (the look, at once; the language, when the app opens again), Artifacts (where new ones go, the default
 // site, whether agents' artifacts open in this app), Service & updates (the shared service and its panel, and the
-// updates: one group where this app updates itself and the runtime with it, else the runtime's and the app's) and Advanced (the profile folder, the
+// updates: one group where this app updates itself, the runtime a part of it, else the runtime's and the app's) and Advanced (the profile folder, the
 // versions). The sites are the shared Settings → Sharing; the service panel and the update window stay dialogs:
 // buttons here open them.
 import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSegmented, SettingsSelect, SettingsSwitch } from '@openartifactsai/library-page';
@@ -194,7 +194,7 @@ function ArtifactsSection({ t, settings, servers, sites, onSharing }: DesktopSet
 
 /**
  * The "check for updates" setting of the runtime: a switch when this app may change it, else what is in effect and
- * where from. `withApp`: this app is updated on its own, and the setting is only what the other apps offer.
+ * where from. `withApp`: the app's one update stands above it, and the setting is whether the service may be updated alone.
  */
 function RuntimePolicyRow({ t, runtime, withApp = false }: Pick<DesktopSettingsData, 't' | 'runtime'> & { withApp?: boolean }) {
   const [policyError, setPolicyError] = useState('');

@@ -96,6 +96,9 @@ import { ARTIFACT_APP_FILE, bundleOfExecutable, daemonEnv, daemonOnDefaultPort, 
 import { serverHosts } from './servers.ts';
 import { chromiumLang, Settings } from './settings.ts';
 
+/** What it asks about unsaved work: it makes no updates, so never before one. */
+type AppQuestion = Exclude<QuestionKind, 'update'>;
+
 /** The harness an artifact's app is to the daemon (not the desktop app's: agents' opens never come here). */
 export const ARTIFACT_APP_HARNESS = 'open-artifacts-app';
 /** How long a close or a quit waits for unsaved work to be saved before it asks, ms (the desktop app's). */
@@ -400,7 +403,7 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
   const library = libraryClient({ state: () => harness?.client.state ?? null });
   let aw: ArtifactWindow | undefined;
   /** The question about unsaved work: `{ id, kind, done(yes) }`. */
-  let asking: { id: string; kind: QuestionKind; done(yes: boolean): void } | null = null;
+  let asking: { id: string; kind: AppQuestion; done(yes: boolean): void } | null = null;
   let askCount = 0;
   /** Before the window has an artifact: `connecting`, or a problem it was given. */
   const view = (): ArtifactAppState => {
@@ -537,7 +540,7 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
   }
 
   // ---- unsaved work: waited for, then asked about (one window: closing it quits) ----
-  const ask = (kind: QuestionKind) =>
+  const ask = (kind: AppQuestion) =>
     new Promise<boolean>((done) => {
       if (window.isDestroyed()) return done(false);
       if (asking) return done(false);
@@ -573,7 +576,7 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
   let quitAllowed = false;
   let quitting: Promise<boolean> | null = null;
   /** The window's close, ⌘W, ⌘Q, the Shell's close: with unsaved work, waited for, then asked about. */
-  function requestQuit(kind: QuestionKind) {
+  function requestQuit(kind: AppQuestion) {
     return (quitting ??= (async () => {
       if (window.isDestroyed() || !aw || !unsaved()) {
         quitAllowed = true;

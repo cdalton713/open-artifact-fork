@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import * as shipped from './lib/app-update-feed-0.19.2.ts';
-import { selectRelease, UPDATE_FEED, updateFeed, validateFeed } from '../src/app-update-feed.ts';
+import * as until0434 from './lib/app-update-feed-0.43.4.ts';
+import { UPDATE_FEED, updateFeed, validateFeed } from '../src/app-update-feed.ts';
 import { daemonHostGone } from '../src/daemon-host.ts';
 import { installDirOf } from '../src/installed-apps.ts';
 import {
@@ -311,11 +312,13 @@ describe('the update of 0.19.x apps (checked with the update check 0.19.2 shippe
   });
 
   it('the two feeds never mix: each app takes only its own', () => {
-    const ours = selectRelease([release()], '0.22.0');
+    const ours = until0434.selectRelease([release()], '0.22.0');
     assert.ok(ours);
     assert.equal(ours.feed, `https://github.com/openartifactsai/open-artifacts/releases/download/desktop-v${version}/${UPDATE_FEED}`);
     assert.notEqual(UPDATE_FEED, LEGACY_UPDATE_FEED);
-    assert.throws(() => validateFeed(legacyUpdateFeed(version, size, digest), ours), /ZIP differs/);
+    assert.throws(() => until0434.validateFeed(legacyUpdateFeed(version, size, digest), ours), /ZIP differs/);
+    // What a release publishes is what they take.
+    assert.deepEqual(until0434.validateFeed(updateFeed(version, size, digest), ours), validateFeed(updateFeed(version, size, digest), { version, size }));
     const theirs = shipped.selectRelease([release()], '0.19.2');
     assert.ok(theirs);
     assert.throws(() => shipped.validateFeed(updateFeed(version, size, digest), theirs), /ZIP differs/);

@@ -17,8 +17,10 @@
  * the newest version that is no pre-release, not deprecated, within the person's pin, runs on this Node, and speaks the
  * Harness API of every adapter seen lately. An update downloads its tarball, refuses it unless its sha512 matches the
  * registry's `dist.integrity`, unpacks it (runtime-download.ts's reader) into a staging folder and renames that to
- * `<home>/runtime/<version>/`. The daemon switches to a newer runtime only once it is idle (no open pages, no tool
- * call or long action running), or it is used at the next start.
+ * `<home>/runtime/<version>/`. When a version here is one of those the new one has a delta from, it downloads that
+ * instead (runtime-delta.ts: about 1 MB, not 40) and takes the whole tarball when anything about it is not right. The
+ * daemon switches to a newer runtime only once it is idle (no open pages, no tool call or long action running), or it
+ * is used at the next start.
  *
  * Provenance: the registry's attestation (`dist.attestations`) is recorded as present or not and shown by
  * `runtime status`; it is not verified (that takes Sigstore's trust root, certificate chain and transparency-log
@@ -61,6 +63,7 @@ import {
   runtimeInfo,
   runtimesFileOf,
   satisfies,
+  sharedCopyOf,
   sharedRuntimes,
   sharedRuntimesOf,
   trashFolder,
@@ -85,7 +88,9 @@ import {
   type RuntimeUpdateResult,
 } from '@openartifactsai/protocol';
 import { embeddingHost } from './embedding-host.ts';
+import { cacheProviders, providersExpected } from './media/package.ts';
 import { ensureDir, files, openArtifactsHome, readJson, writeJson } from './paths.ts';
+import { installDelta, planDelta, runtimeFolders } from './runtime-delta.ts';
 import {
   DEFAULT_REGISTRY,
   RUNTIME_PACKAGE,
@@ -95,6 +100,7 @@ import {
   machineOff,
   npmRegistryUrl,
   sha512Of,
+  type DownloadProgress,
   type PackageVersion,
   type Packument,
 } from './runtime-download.ts';
@@ -122,6 +128,8 @@ export const CHECK_INTERVAL_MS = 24 * 60 * 60_000;
 const ADAPTER_MEMORY_MS = 90 * 24 * 60 * 60_000;
 /** Shared runtimes kept in a home that several apps use, besides the one running. */
 const KEEP_SHARED = 3;
+/** An update waits at most this long for the media providers of the new version, which it downloads beside it. */
+const PROVIDERS_WAIT_MS = 5_000;
 /** Old shared runtimes are looked for this long after the daemon's start (the one before it has left by then)… */
 const PRUNE_DELAY_MS = 60_000;
 /** …and this often after that, for one that was still in use. */
@@ -286,13 +294,34 @@ export function chooseVersion(packument: Packument, options: { pin?: string | nu
 
 // ---- installing -----------------------------------------------------------------------------------------------------
 
+/** What {@link installFromRegistry} takes besides the version and the registry. */
+export interface RegistryInstallOptions {
+  /** The caller's own runtime: a delta may be applied to it. */
+  own?: OwnRuntime;
+  /** Told how the download goes. It starts again from 0 when a delta gives way to the whole package. */
+  progress?: DownloadProgress;
+  /** Whether a delta may be used (default: when this Node can read one). */
+  deltas?: boolean;
+}
+
 /**
- * Installs one version from the registry into the shared folder: downloads the tarball, verifies its sha512 against
- * the registry's integrity, unpacks it, checks it is that version of the package, then renames it into place.
- * Nothing is left behind when any step fails.
+ * Installs one version from the registry into the shared folder. With a runtime here that the version has a delta from,
+ * by that delta (`installDelta`); else, or when that fails in any way, by the version's tarball (`installVersion`).
+ * Either way what is installed is checked against the registry's metadata of the version, and nothing is left behind
+ * when a step fails. A version already there is not downloaded again.
  */
-export function installFromRegistry(manifest: PackageVersion, registry: string): Promise<string> {
-  return installVersion(manifest, registry, { home: openArtifactsHome(), log: runtimeLog });
+export async function installFromRegistry(manifest: PackageVersion, registry: string, options: RegistryInstallOptions = {}): Promise<string> {
+  const home = openArtifactsHome();
+  const install = { home, log: runtimeLog, ...(options.progress ? { progress: options.progress } : {}) };
+  const plan = sharedCopyOf(home, manifest.version) ? null : planDelta(manifest, { home, ...(options.own ? { own: options.own } : {}), ...(options.deltas === undefined ? {} : { readable: options.deltas }) });
+  if (plan) {
+    try {
+      return await installDelta(manifest, registry, plan, install);
+    } catch (error) {
+      runtimeLog(`no update to ${manifest.version} by a delta from ${plan.from}, downloading the whole package: ${(error as Error)?.message ?? error}`);
+    }
+  }
+  return installVersion(manifest, registry, install);
 }
 
 /** A copy being made is called this (`stagingFolder` in the kit). */
@@ -381,16 +410,31 @@ export function checkDue(now = Date.now()): boolean {
   return !Number.isFinite(at) || now - at >= CHECK_INTERVAL_MS || at > now;
 }
 
+/** What the last check says of the version it found, besides its number ({@link RuntimeCheck}). */
+function offerOf(manifest: PackageVersion, newest: string | null, options: { own?: OwnRuntime; deltas?: boolean }): Omit<RuntimeCheck, 'at' | 'available' | 'error'> {
+  const says = manifest.openArtifacts ?? {};
+  const delta = planDelta(manifest, { home: openArtifactsHome(), ...(options.own ? { own: options.own } : {}), ...(options.deltas === undefined ? {} : { readable: options.deltas }) });
+  const size = delta?.size ?? says.size;
+  const desktop = (says.requires as { desktop?: unknown } | null | undefined)?.desktop;
+  return {
+    attestation: attestationOf(manifest),
+    ...(Number.isSafeInteger(size) && (size as number) > 0 ? { size: size as number } : {}),
+    ...(newest && typeof says.importantSince === 'string' && parseVersion(says.importantSince) && compareVersions(newest, says.importantSince) < 0 ? { important: true } : {}),
+    ...(typeof desktop === 'string' && parseVersion(desktop) ? { requires: { desktop } } : {}),
+  };
+}
+
 /**
  * Asks the registry whether a compatible version newer than every runtime here exists, and records the answer
  * (also a failure) in `runtime-update.json`. Sends only the metadata request.
  */
-export async function checkForUpdate(options: { own?: OwnRuntime } = {}): Promise<RuntimeCheck & { manifest?: PackageVersion }> {
+export async function checkForUpdate(options: { own?: OwnRuntime; deltas?: boolean } = {}): Promise<RuntimeCheck & { manifest?: PackageVersion }> {
   const at = new Date().toISOString();
   try {
     const packument = await fetchPackument(registryUrl());
-    const manifest = chooseVersion(packument, { pin: runtimeSettings().pin ?? null, required: requiredProtocols(), newerThan: newestLocal(options.own) });
-    const check: RuntimeCheck = { at, available: manifest?.version ?? null, ...(manifest ? { attestation: attestationOf(manifest) } : {}) };
+    const newest = newestLocal(options.own);
+    const manifest = chooseVersion(packument, { pin: runtimeSettings().pin ?? null, required: requiredProtocols(), newerThan: newest });
+    const check: RuntimeCheck = { at, available: manifest?.version ?? null, ...(manifest ? offerOf(manifest, newest, options) : {}) };
     writeJson(runtimeCheckFile(), check);
     return { ...check, ...(manifest ? { manifest } : {}) };
   } catch (error) {
@@ -400,21 +444,43 @@ export async function checkForUpdate(options: { own?: OwnRuntime } = {}): Promis
   }
 }
 
+/** What {@link updateRuntime} takes. */
+export interface UpdateOptions {
+  /** Exactly this version; left out: the newest compatible one. */
+  version?: string;
+  own?: OwnRuntime;
+  /** The version of the daemon that runs. */
+  running?: string | null;
+  /** Told how the download of `version` goes ({@link RegistryInstallOptions.progress}); first before it starts. */
+  progress?: (version: string, received: number, total: number | null) => void;
+  /** Whether a delta may be used (default: when this Node can read one). */
+  deltas?: boolean;
+}
+
 /**
  * Installs the newest compatible version newer than every runtime here (or exactly `version`) into the shared folder.
  * Refused when updates are off for the whole computer. Errors (integrity, a bad tarball, an interrupted download) are
  * thrown and nothing is installed.
  */
-export async function updateRuntime(options: { version?: string; own?: OwnRuntime; running?: string | null } = {}): Promise<RuntimeUpdateResult> {
+export async function updateRuntime(options: UpdateOptions = {}): Promise<RuntimeUpdateResult> {
   const off = machineOff();
   if (off) throw new OpenArtifactsError('not_granted', `Runtime updates are switched off for this computer (${off}).`, { fix: 'Ask whoever manages this computer.' });
   const registry = registryUrl();
   const packument = await fetchPackument(registry);
   const newest = newestLocal(options.own);
   const manifest = chooseVersion(packument, { pin: runtimeSettings().pin ?? null, required: requiredProtocols(), newerThan: newest, ...(options.version ? { version: options.version } : {}) });
-  writeJson(runtimeCheckFile(), { at: new Date().toISOString(), available: manifest && (!newest || compareVersions(manifest.version, newest) > 0) ? manifest.version : null, ...(manifest ? { attestation: attestationOf(manifest) } : {}) } satisfies RuntimeCheck);
+  const available = manifest && (!newest || compareVersions(manifest.version, newest) > 0) ? manifest.version : null;
+  writeJson(runtimeCheckFile(), { at: new Date().toISOString(), available, ...(manifest ? offerOf(manifest, newest, options) : {}) } satisfies RuntimeCheck);
   if (!manifest) return { installed: null, pending: false, message: `Open Artifacts ${newest ?? ''} is the newest compatible runtime; nothing to update.`.replace('  ', ' ') };
-  const dir = await installFromRegistry(manifest, registry);
+  const progress = options.progress;
+  progress?.(manifest.version, 0, null);
+  const providers = fetchProviders(manifest.version, registry, options.own);
+  const dir = await installFromRegistry(manifest, registry, {
+    ...(options.own ? { own: options.own } : {}),
+    ...(options.deltas === undefined ? {} : { deltas: options.deltas }),
+    ...(progress ? { progress: (received: number, total: number | null) => progress(manifest.version, received, total) } : {}),
+  });
+  await providers;
   await pruneShared({ keep: [manifest.version], running: options.running ?? null, oneApp: !!embeddingHost() });
   const pending = !!options.running && compareVersions(manifest.version, options.running) > 0;
   return {
@@ -424,6 +490,20 @@ export async function updateRuntime(options: { version?: string; own?: OwnRuntim
       ? `Installed Open Artifacts ${manifest.version} in ${dir}; the daemon (${options.running}) switches to it once no page is open and no tool call runs.`
       : `Installed Open Artifacts ${manifest.version} in ${dir}; it starts the next time the daemon starts.`,
   };
+}
+
+/**
+ * Downloads the media providers of a new runtime version beside it, when this computer has had use for them
+ * (`providersExpected`): the npm package of a runtime carries none, and the daemon of that version looks for its own.
+ * Never throws: without them the daemon downloads them at their first use. Settles when they are there or cannot be had,
+ * and after {@link PROVIDERS_WAIT_MS} at the latest, so an update does not hang on them.
+ */
+async function fetchProviders(version: string, registry: string, own: OwnRuntime | undefined): Promise<void> {
+  if (!providersExpected(runtimeFolders(openArtifactsHome(), own))) return;
+  const cached = cacheProviders(version, registry).catch((error: unknown) => runtimeLog(`the media providers ${version} are downloaded at their first use: ${(error as Error)?.message ?? error}`));
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([cached, new Promise<void>((done) => (timer = setTimeout(done, PROVIDERS_WAIT_MS)))]);
+  clearTimeout(timer);
 }
 
 // ---- status ---------------------------------------------------------------------------------------------------------
@@ -466,7 +546,12 @@ export function runtimeStatusText(status: RuntimeStatus): string {
   else if (check.error) lines.push(`Last check: ${check.at}, failed: ${check.error}`);
   else if (check.available) {
     const att = check.attestation;
-    lines.push(`Last check: ${check.at}, ${check.available} is available (open-artifacts runtime update)`);
+    // The check stays as it was made until the next one: once the version is here, nothing is left to download.
+    const here = status.runtimes.some((runtime) => runtime.version === check.available);
+    const size = check.size && !here ? `, about ${Math.max(check.size / 1_000_000, 0.1).toFixed(1)} MB to download` : '';
+    lines.push(`Last check: ${check.at}, ${check.available} is available (open-artifacts runtime update)${size}`);
+    if (check.important && !here) lines.push('  Important: the runtimes here are older than a version you should not stay below.');
+    if (check.requires?.desktop && !here) lines.push(`  Needs Open Artifacts Desktop ${check.requires.desktop} or later, where it is installed.`);
     lines.push(`  Provenance attestation: ${att?.present ? `listed by the registry (${att.predicateType ?? 'unknown kind'}), not verified here` : 'none listed'}; the tarball is checked against the registry's sha512 integrity.`);
   } else lines.push(`Last check: ${check.at}, up to date`);
   return lines.join('\n');
@@ -512,6 +597,10 @@ export class RuntimeManager {
   private pruning: Promise<unknown> | null = null;
   private pruneAt = this.startedAt + PRUNE_DELAY_MS;
   private autoInstalling: Promise<unknown> | null = null;
+  /** The one install that runs: what was asked for (`null`: the newest), and its end. */
+  private updating: { version: string | null; done: Promise<RuntimeUpdateResult> } | null = null;
+  /** How far its download is (`RuntimeStatus.download`). */
+  private download: RuntimeStatus['download'] | null = null;
   private switching = false;
   private closed = false;
 
@@ -607,6 +696,7 @@ export class RuntimeManager {
     await this.copying;
     await this.checking;
     await this.autoInstalling;
+    await this.updating?.done.catch(() => undefined);
   }
 
   /** The protocol ranges a runtime this daemon switches to must speak: those of the adapters connected now. */
@@ -627,7 +717,10 @@ export class RuntimeManager {
 
   /** `runtime.status`. */
   status(): RuntimeStatus {
-    return runtimeStatus({ running: this.options.version, ...(this.options.own ? { own: this.options.own } : {}), pending: this.pendingSwitch()?.version ?? null });
+    return {
+      ...runtimeStatus({ running: this.options.version, ...(this.options.own ? { own: this.options.own } : {}), pending: this.pendingSwitch()?.version ?? null }),
+      ...(this.download ? { download: { ...this.download } } : {}),
+    };
   }
 
   /** Runs a registry check now (ignoring the once-a-day interval) and returns the updated status. Under `auto`, starts downloading an available update in the background. */
@@ -647,7 +740,7 @@ export class RuntimeManager {
       this.maybeSwitch();
       return;
     }
-    this.autoInstalling = this.runUpdate(version)
+    this.autoInstalling = this.update(version)
       .then((result) => {
         if (result.installed && !this.closed) {
           this.options.broadcast({ type: 'runtime/update', current: this.options.version, available: result.installed, installed: true }, bundledHarnesses());
@@ -719,16 +812,47 @@ export class RuntimeManager {
     };
   }
 
-  private async runUpdate(version?: string): Promise<RuntimeUpdateResult> {
-    const result = await updateRuntime({ ...(version ? { version } : {}), ...(this.options.own ? { own: this.options.own } : {}), running: this.options.version });
-    this.options.log(`runtime: ${result.message}`);
-    return result;
+  private async runUpdate(version: string | null): Promise<RuntimeUpdateResult> {
+    try {
+      const result = await updateRuntime({
+        ...(version ? { version } : {}),
+        ...(this.options.own ? { own: this.options.own } : {}),
+        running: this.options.version,
+        progress: (target, received, total) => {
+          this.download = { version: target, received, total };
+        },
+      });
+      this.options.log(`runtime: ${result.message}`);
+      return result;
+    } finally {
+      this.download = null;
+    }
   }
 
-  /** `runtime.update` from a host: downloads now (unless off for the computer); the switch follows once idle. */
+  /** Whether the install that runs is the one `version` asks for (`null`: the newest there is). */
+  private sameUpdate(version: string | null): boolean {
+    const running = this.updating!.version;
+    if (version === running) return true;
+    // One of the two named it: the newest the last check knows, or the version the running one turned out to install.
+    return version === null ? running === lastCheck()?.available : version === this.download?.version;
+  }
+
+  /**
+   * Downloads and installs now (`runtime.update` from a host or the home page, or the policy `auto`; unless off for the
+   * computer); the switch follows once idle. Who asks while it runs for the same version gets the same answer; another
+   * version waits for its turn.
+   */
   async update(version?: string): Promise<RuntimeUpdateResult> {
-    if (this.autoInstalling) await this.autoInstalling;
-    return this.runUpdate(version);
+    const wanted = version ?? null;
+    while (this.updating) {
+      if (this.sameUpdate(wanted)) return this.updating.done;
+      await this.updating.done.catch(() => undefined);
+    }
+    const done = this.runUpdate(wanted).finally(() => {
+      this.updating = null;
+    });
+    this.updating = { version: wanted, done };
+    return done;
   }
 
   /** Answers the Harness API's `runtime.*` calls. */

@@ -26,7 +26,7 @@ export interface FakeEntry {
   name: string;
   /** `0` file, `5` folder, `2` symlink, `1` hard link. */
   type?: '0' | '5' | '2' | '1';
-  data?: string;
+  data?: string | Buffer;
   link?: string;
   mode?: number;
 }
@@ -84,20 +84,42 @@ export interface RegistryVersion {
   deprecated?: string;
   protocols?: { min: number; max: number };
   attestations?: boolean;
-  /** Cut the download off half way. */
-  interrupt?: boolean;
+  /** Cut the download off half way: every time, or the first so many times. */
+  interrupt?: boolean | number;
+  /** What the version's `package.json` says in `openArtifacts` beside the protocols. */
+  says?: Record<string, unknown>;
 }
 
-/** A fake npm registry: `GET /@openartifactsai%2fcli` and `GET /tarballs/<version>.tgz`; counts the requests. */
+/** One version of another package the fake registry has (a delta, the media providers). */
+export interface RegistryPackage {
+  name: string;
+  version: string;
+  tarball: Buffer;
+  integrity?: string;
+  interrupt?: boolean | number;
+  /** What the registry answers when asked for the package, instead of its metadata. */
+  status?: number;
+}
+
+/**
+ * A fake npm registry: `GET /@openartifactsai%2fcli` and `GET /tarballs/<version>.tgz`; for the other packages
+ * `GET /<name>`, `GET /<name>/<version>` and `GET /tarballs/<name>@<version>.tgz`. Counts the requests and the bytes
+ * of the tarballs.
+ */
 export interface FakeRegistry {
   url: string;
   versions: Map<string, RegistryVersion>;
+  others: RegistryPackage[];
   /** Requests by path, in order. */
   requests: Array<{ path: string; headers: Record<string, string | string[] | undefined> }>;
+  /** The tarball bytes sent. */
+  sent: number;
+  /** Called before the second half of a tarball is sent, which waits for it. */
+  halfway?: (path: string) => Promise<unknown>;
   close(): Promise<void>;
 }
 
-export async function startRegistry(versions: RegistryVersion[]): Promise<FakeRegistry> {
+export async function startRegistry(versions: RegistryVersion[], others: RegistryPackage[] = []): Promise<FakeRegistry> {
   const map = new Map(versions.map((v) => [v.version, v]));
   const requests: FakeRegistry['requests'] = [];
   let url = '';
@@ -115,7 +137,7 @@ export async function startRegistry(versions: RegistryVersion[]): Promise<FakeRe
               version: v.version,
               ...(v.deprecated ? { deprecated: v.deprecated } : {}),
               engines: { node: '>=22.18' },
-              openArtifacts: { protocols: v.protocols ?? { min: 1, max: 1 } },
+              openArtifacts: { protocols: v.protocols ?? { min: 1, max: 1 }, ...v.says },
               dist: {
                 tarball: `${url}/tarballs/${v.version}.tgz`,
                 integrity: v.integrity ?? sri(v.tarball),
@@ -128,30 +150,54 @@ export async function startRegistry(versions: RegistryVersion[]): Promise<FakeRe
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify(packument));
     }
-    const match = /^\/tarballs\/(.+)\.tgz$/.exec(req.url ?? '');
-    const version = match ? map.get(match[1]!) : undefined;
-    if (!version) {
+    const json = (value: unknown): void => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(value));
+    };
+    const described = (p: RegistryPackage): object => ({ name: p.name, version: p.version, dist: { tarball: `${url}/tarballs/${p.name}@${p.version}.tgz`, integrity: p.integrity ?? sri(p.tarball) } });
+    const path = decodeURIComponent((req.url ?? '').slice(1));
+    const all = others.filter((p) => p.name === path);
+    const refused = all.find((p) => p.status);
+    if (refused) {
+      res.writeHead(refused.status!);
+      return res.end();
+    }
+    if (all.length) return json({ name: path, versions: Object.fromEntries(all.map((p) => [p.version, described(p)])) });
+    const one = others.find((p) => `${p.name}/${p.version}` === path);
+    if (one) return json(described(one));
+    const file = /^tarballs\/(.+)\.tgz$/.exec(path)?.[1];
+    const found = file ? (map.get(file) ?? others.find((p) => `${p.name}@${p.version}` === file)) : undefined;
+    if (!found) {
       res.writeHead(404);
       return res.end();
     }
-    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(version.tarball.length) });
-    if (version.interrupt) {
-      res.write(version.tarball.subarray(0, Math.floor(version.tarball.length / 2)));
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(found.tarball.length) });
+    const half = Math.floor(found.tarball.length / 2);
+    if (found.interrupt) {
+      if (typeof found.interrupt === 'number') found.interrupt--;
+      registry.sent += half;
+      res.write(found.tarball.subarray(0, half));
       setTimeout(() => res.destroy(), 20);
       return;
     }
-    res.end(version.tarball);
+    registry.sent += found.tarball.length;
+    if (!registry.halfway) return res.end(found.tarball);
+    res.write(found.tarball.subarray(0, half));
+    void registry.halfway(path).then(() => res.end(found.tarball.subarray(half)));
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return {
+  const registry: FakeRegistry = {
     url,
     versions: map,
+    others,
     requests,
+    sent: 0,
     close: () =>
       new Promise((done) => {
         server.closeAllConnections?.();
         server.close(() => done());
       }),
   };
+  return registry;
 }

@@ -8,7 +8,14 @@ import type { updateFeed } from './app-update-feed.ts';
 
 export interface UpdateProgress { received: number; total: number; stage: 'download' | 'verify' }
 export type UpdateZip = ReturnType<typeof updateFeed>['releases'][number]['updateTo'];
-export interface VerifiedUpdate { directory: string; file: string; size: number; sha256: string }
+export interface VerifiedUpdate {
+  directory: string;
+  file: string;
+  size: number;
+  sha256: string;
+  /** Removes the download. */
+  discard(): void;
+}
 
 export async function downloadUpdateZip(info: UpdateZip, options: {
   cache: string;
@@ -62,7 +69,7 @@ export async function downloadUpdateZip(info: UpdateZip, options: {
     if (digest !== info.sha256) throw new Error(`Update ZIP SHA-256 differs: received ${digest}, expected ${info.sha256}`);
     await output.close(); output = undefined;
     await rename(part, file);
-    return { directory, file, size: received, sha256: digest };
+    return { directory, file, size: received, sha256: digest, discard: () => rmSync(directory, { recursive: true, force: true }) };
   } catch (error) {
     await output?.close().catch(() => {}); output = undefined;
     rmSync(directory, { recursive: true, force: true });
@@ -99,7 +106,7 @@ export async function nativeUpdateServer(archive: VerifiedUpdate, info: UpdateZi
   });
   const close = () => {
     server.closeAllConnections(); server.close();
-    rmSync(archive.directory, { recursive: true, force: true });
+    archive.discard();
     signal.removeEventListener('abort', close);
   };
   try {

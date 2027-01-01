@@ -64,7 +64,8 @@ The daemon looks for the package in this order and uses the first it finds:
    package's sources;
 4. the cache, `~/.cache/open-artifacts/media/<version>/` (`$XDG_CACHE_HOME` is respected). A command-line install
    downloads the package of the runtime's own version from the npm registry the first time a provider source runs,
-   checked against the registry's sha512; `open-artifacts media install` downloads it now.
+   checked against the registry's sha512; `open-artifacts media install` downloads it now. A
+   [runtime update](runtime.md#what-an-update-downloads) brings the new version's here for who has used it.
 
 A computer that cannot reach the npm registry can still use sources of its own (`command`).
 

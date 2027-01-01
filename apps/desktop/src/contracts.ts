@@ -25,7 +25,7 @@ export type DesktopCommandValue =
   | { counts: Record<'ok' | 'warn' | 'fail' | 'n/a', number>; ok: boolean }
   | { error: string }
   | null;
-export type QuestionKind = 'close' | 'quit' | 'reload';
+export type QuestionKind = 'close' | 'quit' | 'reload' | 'update';
 export interface DesktopQuestion {
   id: string;
   kind: QuestionKind;

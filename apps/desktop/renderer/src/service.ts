@@ -87,7 +87,7 @@ export function timeOf(t: Translate, at: string) {
 
 /**
  * The runtime's line: the update state in words (one sentence), for the service panel and Settings. `withApp`: the app
- * updates itself here and the runtime with it, so the runtime's own checks are not told.
+ * updates itself here and the runtime is a part of that, so the runtime's own checks are not told.
  */
 export function runtimeLine(t: Translate, rt: RuntimeView | null, withApp = false) {
   if (!rt) return '';
@@ -103,6 +103,7 @@ export function runtimeLine(t: Translate, rt: RuntimeView | null, withApp = fals
   else if (rt.busy === 'checking') parts.push(t('runtime.checking'));
   else if (!rt.check) parts.push(t('runtime.never'));
   else if (rt.check.error) parts.push(t('runtime.checkFailed', { time: timeOf(t, rt.check.at), error: rt.check.error }));
+  else if (rt.needsDesktop) parts.push(t('runtime.needsDesktop', { version: rt.check.available ?? '', desktop: rt.needsDesktop }));
   else if (rt.available) parts.push(`${t('runtime.available', { version: rt.available })} · ${t('runtime.checkedAt', { time: timeOf(t, rt.check.at) })}`);
   else if (!rt.pending) parts.push(t('runtime.upToDate', { time: timeOf(t, rt.check.at) }));
   if (rt.pin) parts.push(t('runtime.pin', { pin: rt.pin }));
@@ -122,7 +123,7 @@ const OWN_WORDS: Partial<Record<UpdateWord, string>> = { available: 'appUpdate.n
 export function appUpdateState(view: AppUpdateView | null): UpdateState {
   if (!view) return NO_STATE;
   // Also while it is checked whether a newer one came out.
-  const ready = newestStaged(view) && ['ready', 'checking'].includes(view.phase);
+  const ready = newestStaged(view) && !view.quiet && ['ready', 'checking'].includes(view.phase);
   const offered = hasAppUpdate(view) && !!view.release && !ready;
   const downloadError = view.phase === 'error' && !!view.release;
   const checkError = view.phase === 'error' && !view.release ? view.error : null;

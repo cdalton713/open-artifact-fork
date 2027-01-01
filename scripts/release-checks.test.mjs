@@ -137,3 +137,20 @@ test('nothing installed from npm runs where something can be published', () => {
   // What `build` handed over is checked before anything of it is unpacked or used.
   assert.ok(publish.indexOf('sha256sum --check --strict') > 0 && publish.indexOf('sha256sum --check --strict') < publish.indexOf('tar -xf'));
 });
+
+test('the deltas are made where nothing can be published, before the candidate is packed, and never stop a release', () => {
+  const workflow = workflowOf('publish-npm');
+  const build = jobOf(workflow, 'build');
+  const step = build.slice(build.indexOf('- name: Build the deltas\n'));
+  assert.match(step, /^- name: Build the deltas\n +continue-on-error: true\n +timeout-minutes: \d+\n +run: node scripts\/build-deltas\.mjs\n/);
+  // Their sizes go into the package.json build-npm.mjs staged, and the candidate carries both.
+  const at = (text) => {
+    const found = build.indexOf(text);
+    assert.ok(found > 0, text);
+    return found;
+  };
+  assert.ok(at('node scripts/build-npm.mjs') < at('node scripts/build-deltas.mjs') && at('node scripts/build-deltas.mjs') < at('tar -cf - dist/npm dist/npm-deltas '));
+  // tar fails on a folder that is not there.
+  assert.ok(at('mkdir -p dist/npm-deltas') < at('tar -cf -'));
+  assert.doesNotMatch(jobOf(workflow, 'publish'), /build-deltas/);
+});

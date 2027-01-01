@@ -1,4 +1,6 @@
 // Shared by the desktop updater and the release publisher. Desktop tags are independent of npm's v* tags/Latest.
+// The feed file itself is read by the apps up to 0.43.4 only: this app reads the release's manifest
+// (`desktop-manifest.ts`) and gives Squirrel a feed it makes from that.
 export const UPDATE_REPOSITORY = 'openartifactsai/open-artifacts';
 // Not the feed name of before the rename (`desktop-updates-darwin-arm64.json`): a release carries that one too, for the
 // apps of before, and it names their ZIP in their repository (`legacy.ts`), which this app's check would refuse.
@@ -36,48 +38,8 @@ export function updateFeed(version: string, size: number, sha256: string, reposi
   };
 }
 
-export interface DesktopRelease {
-  version: string;
-  feed: string;
-  page: string;
-  notes: string;
-  size: number;
-}
-
-export async function githubReleases(fetchJson: (url: string, signal: AbortSignal) => Promise<unknown>, signal: AbortSignal) {
-  const all: unknown[] = [];
-  for (let page = 1; page <= 10; page++) {
-    const rows = await fetchJson(`https://api.github.com/repos/${UPDATE_REPOSITORY}/releases?per_page=100&page=${page}`, signal);
-    if (!Array.isArray(rows)) throw new Error('Invalid GitHub releases response');
-    all.push(...rows);
-    if (rows.length < 100) return all;
-  }
-  throw new Error('GitHub release history exceeds the update search limit');
-}
-
-/** Ignore drafts, prereleases, npm releases, older versions and older desktop releases without an update feed. */
-export function selectRelease(releases: unknown[], current: string): DesktopRelease | null {
-  let newest: DesktopRelease | null = null;
-  for (const input of releases) {
-    const release = record(input);
-    if (release.draft !== false || release.prerelease !== false || typeof release.tag_name !== 'string') continue;
-    const version = release.tag_name.startsWith('desktop-v') ? release.tag_name.slice(9) : '';
-    if (!stableVersion(version) || compareVersions(version, current) <= 0 || (newest && compareVersions(version, newest.version) <= 0)) continue;
-    const assets = Array.isArray(release.assets) ? release.assets.map(record) : [];
-    const feed = assets.find(asset => asset.name === UPDATE_FEED && asset.state === 'uploaded');
-    const zip = assets.find(asset => asset.name === `Open-Artifacts-${version}-darwin-arm64.zip` && asset.state === 'uploaded');
-    if (!feed || !zip || !Number.isSafeInteger(zip.size) || Number(zip.size) <= 0) continue;
-    newest = {
-      version, feed: `${releaseBase(version)}/${UPDATE_FEED}`,
-      page: `https://github.com/${UPDATE_REPOSITORY}/releases/tag/desktop-v${version}`,
-      notes: typeof release.body === 'string' ? release.body.slice(0, 100_000) : '', size: Number(zip.size),
-    };
-  }
-  return newest;
-}
-
-/** Fail closed before giving the immutable feed to Squirrel (which verifies the ZIP and code signature). */
-export function validateFeed(value: unknown, release: Pick<DesktopRelease, 'version' | 'size'>, repository = UPDATE_REPOSITORY) {
+/** Checks a published feed against its release (the publisher, before it uploads one). */
+export function validateFeed(value: unknown, release: { version: string; size: number }, repository = UPDATE_REPOSITORY) {
   const feed = record(value);
   if (feed.currentRelease !== release.version || !Array.isArray(feed.releases) || feed.releases.length !== 1) throw new Error('Update feed version differs');
   const entry = record(feed.releases[0]);

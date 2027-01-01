@@ -334,12 +334,37 @@ The old address of the home page, `/_open-artifacts/home/`, takes you to `/`.
 In Open Artifacts Desktop, **Settings** in the sidebar (or **Settings…**, `⌘,` in the app menu on macOS, `Ctrl+,` in the
 **File** menu on Windows) opens the same view in the home tab, with the app's own
 sections around these: General, Artifacts, Models, Access & limits, Usage, Types, Service & updates, Advanced. Where
-Desktop updates itself (macOS on Apple silicon), one update covers the app and the service on this computer. While a
-downloaded update waits for a restart, a newer release is still found and offered, so you restart only once; the one
-already downloaded can be installed first. There,
-**Offer updates in other apps** only decides what the library in the browser and your agent apps say. In
+Desktop updates itself (macOS on Apple silicon), there is [one update](#updates-in-desktop) for the app and the service on
+this computer. In
 DeepSeek Harness the runtime comes with the plugin, so About shows the plugin's update; the runtime is not updated
 from there on its own.
+
+### Updates in Desktop
+
+On macOS with Apple silicon, Desktop shows one version and offers one update. It downloads only what changed, and says how
+much that is before you start:
+
+- **The service and the built-in types** (the library, the editors, what your agents use): usually a small download. The
+  update finishes when the service is next idle, or at once with **Finish Update**. The app stays open; agent work under way
+  is cut off, and unsaved changes are asked about first.
+- **The app itself**: also a small download, finished with **Restart and Update** or the next time you quit.
+- **The whole app**, only when something a small download cannot replace has changed, such as the version of Electron.
+
+Desktop checks after launch and every 6 hours. It brings up a new version at most once a day, so several releases in a day
+are one notice; an important update is brought up at once. Settings → Service & updates always shows what there is, and
+**Check for Updates** tells you right away. Nothing is downloaded until you choose **Download Update**, unless you turn on
+**Automatically download updates**.
+
+While an update waits to be finished, a newer one is still found and can be downloaded too, so you finish only once. After
+the whole app was downloaded, the next check is made once it is installed.
+
+Other apps on this computer use the same service, and may update it first. Desktop then offers only its own part.
+**Update the service on its own** is on by default. When it is off, neither Desktop nor the other apps update the service by
+itself, and each update of Desktop is the whole app.
+
+On Windows, Linux and Intel Macs the app has no updates of its own: install a new version from the
+[releases](https://github.com/openartifactsai/open-artifacts/releases). The service is updated from the library's home page. A
+version of it that needs a newer app is not offered until that app is installed; Settings → Service & updates says so.
 
 **Agent plugins** is not a section of Settings but a page of its own, opened from its row in the sidebar (at the bottom, above Settings,
 with a dot while something there can be updated) or **Agent Plugins…** (in the app menu on macOS, the **File** menu on
