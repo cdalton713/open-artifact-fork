@@ -2478,7 +2478,27 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   gets no such layout: `page/print-pass.ts`, in every page, keeps window heights, drawings and scroll places through it, and the
   print rules of both shells (`shell.css`, `shell/src/styles.css`) show the page's frame alone, as tall as the page says it is
   (`__frame_page_height`, passed up as `page_height`). Tests: `frame-print.test.ts`, `e2e/page-print.test.mjs`.
-- **Embeds in a page** (`use('embed')`, on this computer and on a site): the runtime (`frame/client/runtime.ts`) asks `embed.resolve`
+- **A doc written in from a page**: the docs editor in an embed keeps the embed's input from the start
+  (`keepEmbedInput` in `main.tsx`) and reads it in `app/host.ts`: `tab` (the tab to show; another id changes tab in
+  place, `start.ts`, and the doc's own tab list is left out, `PageCards.tsx`) and `tools: 'writing'` (the foot
+  toolbar, the mode and the save state stay in sight with the bar's room, `FootBar.tsx`, `TabsFrame.tsx`; the caret
+  keeps clear of the toolbar, `editor/caret-room.ts`; each tab's place is kept for the visit, `tab-scroll.ts`).
+  `app/host-tell.ts` emits `{doc: {tab, words, documentWords, rev, saved, state}}` through `shell.embedEmit`, at most
+  every 200 ms. The lengths are `docs-core`'s `countWords` (`word-count.ts`: text with Han or kana by the character,
+  punctuation included, the rest by `Intl.Segmenter`'s words), the same function the More menu's third line, the docs
+  type server (`type-server/src/docs/word-count.ts`, `read project` with `{kind: 'count'}`) and the agent's `read`
+  use; the page adds the server's count of the other tabs to its own of the tabs it holds (`app/doc-words.ts`).
+  Tests: `docs-core/test/word-count.test.ts`, `docs-editor/test/host.test.ts` and `caret-room.test.ts`,
+  `type-server/test/docs-word-count.test.ts`, `e2e/type-embed.test.mjs`.
+- **Artifacts read without showing them** (`use('artifacts')`): a declared capability (`FRAME_BACKED_CAPABILITIES`,
+  the owner's only, never in a copied page or a restricted type's page), granted where `FrameEnv.artifacts` is
+  present, which is this computer. `artifacts.info` goes to the daemon's Type API `artifact.outline`
+  (`packages/daemon/src/artifact-outline.ts`), which finds the artifact as `artifact.info` does and, for a doc, asks
+  its type server for the count (`ArtifactOutline`: `id`, `type`, `title`, `version`, `updated`, `words`, `parts`);
+  `artifacts.watch` is the runtime asking again every few seconds while the page is in sight. Tests:
+  `server-sdk/test/frame-artifacts.test.ts`, `daemon/test/artifact-outline.test.ts`, `e2e/type-embed.test.mjs`.
+- **Embeds in a page** (`use('embed')`, on this computer and on a site; granted to every page artifact undeclared, and to
+  the page of a type people make when the type's declaration names `embed`, `FrameCore.applyDeclaration`): the runtime (`frame/client/runtime.ts`) asks `embed.resolve`
   through the inner shell, which answers `snapshot`, `nested` (its own address has `open_artifacts_embed=1`) and
   `unsupported` (no outer Shell it speaks to) itself and hands the rest to the frame core: `FrameEnv.embeds` (on this
   computer from the daemon's Type API `artifactInfo`, which now gives the target's `id`) turns the link into `{id, type, title,

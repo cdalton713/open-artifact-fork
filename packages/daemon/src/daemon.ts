@@ -93,6 +93,9 @@ import {
   type TypeApiArtifactInfo,
   type TypeApiArtifactSearchRequest,
   type TypeApiArtifactInfoRequest,
+  type TypeApiArtifactOutline,
+  type TypeApiArtifactOutlineRequest,
+  type ArtifactOutline,
   type TypeApiArtifactPictureRequest,
   type TypeApiSystemSource,
   type TypeApiSystemSourceRequest,
@@ -213,6 +216,7 @@ import { HarnessHub, SESSION_MODEL_TEXT_MAX, systemBrowse, systemLaunchDesktop, 
 import { embedOrigins, remoteOf, type ViewSink } from './harness-embed.ts';
 import { IdleWaits } from './idle-wait.ts';
 import { Inbox } from './inbox.ts';
+import { bareOutline, docOutline } from './artifact-outline.ts';
 import { linkedArtifacts, linkedRecord } from './linked-artifacts.ts';
 import { reportOf, RequestLedger } from './requests.ts';
 import { LinkHub, type RemoteArtifactStatus } from './link.ts';
@@ -1831,6 +1835,19 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
 
   private typeOf(record: ArtifactRecord): ListedType | null {
     return this.types.get(record.type, record.owner?.workspace ?? undefined);
+  }
+
+  /** What is read of an artifact without showing it: a doc on this computer tells its tabs and their words. */
+  private async outlineOf(record: ArtifactRecord): Promise<ArtifactOutline> {
+    const type = this.typeOf(record);
+    if (!type || type.scope !== 'builtin' || type.id !== 'docs') return bareOutline(record);
+    try {
+      const args = { call: { payload: { kind: 'count' } } };
+      return docOutline(record, await this.servers.call(type, 'POST', `${TYPE_SERVER_ROUTES.actions}read`, { id: record.id, root: this.store.authorizedRoot(record), args }, undefined, ACTION_CALL_MS));
+    } catch (error) {
+      this.log(`outline of ${record.id}: ${error instanceof Error ? error.message : String(error)}`);
+      return bareOutline(record);
+    }
   }
 
   private agentNameOf(record: ArtifactRecord): string {
@@ -4542,6 +4559,14 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
         theirs(request.id);
         const links = Array.isArray(request.links) ? request.links.filter((link): link is string => typeof link === 'string' && link.length <= 4096).slice(0, ARTIFACT_INFO_MAX_LINKS) : [];
         const answer: TypeApiArtifactInfo = { artifacts: links.length ? linkedArtifacts(links, this.store.list()) : {} };
+        return sendJson(res, 200, answer);
+      }
+      case TYPE_API_ROUTES.artifactOutline: {
+        const request = body as Partial<TypeApiArtifactOutlineRequest>;
+        theirs(request.id);
+        const link = typeof request.link === 'string' && request.link.length <= 4096 ? request.link : '';
+        const found = link ? linkedRecord(link, this.store.list()) : null;
+        const answer: TypeApiArtifactOutline = { outline: found ? await this.outlineOf(found) : null };
         return sendJson(res, 200, answer);
       }
       case TYPE_API_ROUTES.artifactSearch: {

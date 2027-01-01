@@ -2,7 +2,7 @@
  * A page's `embed`: `embed.resolve({link})` names the artifact a link on the page points at (its id, type and title,
  * and the place in it after `#`), or says why not (`invalid_argument`, `not_found`, `self`, `unsupported`), the lookup
  * being handed the call's request (a site looks the link up for its viewer); the grant reaches every page whose
- * environment looks artifacts up, declared or not, and no type's page; a request with `card=read` (an inner shell shown
+ * environment looks artifacts up, declared or not, and a type's page whose type declares it; a request with `card=read` (an inner shell shown
  * view-only) is a viewer at `view` who may not comment, on every route. Then the same on this computer: frame-host asks
  * the daemon's `artifact.info`, and a snapshot's visit is answered `snapshot`.
  */
@@ -289,7 +289,7 @@ describe('the embed grant', () => {
     }
   });
 
-  it('is not granted where nothing looks artifacts up, nor to a type\'s page', async () => {
+  it('is not granted where nothing looks artifacts up, nor to a type\'s page that does not declare it', async () => {
     const bare = mountFrameCore(pageRoot({}), envFor());
     const typed = mountFrameCore(pageRoot({}), envFor({ page: false, embeds: lookups() }));
     try {
@@ -299,6 +299,44 @@ describe('the embed grant', () => {
       }
     } finally {
       bare.close();
+      typed.close();
+    }
+  });
+
+  it('reaches the page of a type that declares it, with the refusals a page gets', async () => {
+    const declaring = (capabilities: Record<string, Record<string, never>>): FrameEnv['type'] => ({ ...envFor().type, declaration: () => ({ key: 'story', capabilities, monitoring: {} }) });
+    const embeds = lookups();
+    const typed = mountFrameCore(pageRoot({}), envFor({ page: false, embeds, type: declaring({ db: {}, embed: {} }) }));
+    const nowhere = mountFrameCore(pageRoot({}), envFor({ page: false, type: declaring({ embed: {} }) }));
+    try {
+      const s = await session(typed);
+      assert.ok(s.grants.includes('embed') && s.grants.includes('db'), JSON.stringify(s.grants));
+      assert.equal('embed' in s.stubs, false);
+      assert.deepEqual((await cap(typed, 'embed', 'resolve', { link: `${DECK.id}#slide-2` })).result, { ...DECK, part: '#slide-2' });
+      assert.equal((await cap(typed, 'embed', 'resolve', { link: SELF })).error.code, 'self');
+      assert.equal((await cap(typed, 'embed', 'resolve', { link: 'art_nothing00001' })).error.code, 'not_found');
+      // Nothing here looks artifacts up: the declaration alone grants nothing, and is no stub either.
+      const none = await session(nowhere);
+      assert.equal(none.grants.includes('embed'), false);
+      assert.equal('embed' in none.stubs, false);
+    } finally {
+      typed.close();
+      nowhere.close();
+    }
+  });
+
+  it('is the owner\'s alone on a type\'s page too: a guest of the network gets none', async () => {
+    const guest: FrameViewer = { ...OWNER, id: 'guest', level: 'admin', network: 'editor' };
+    const typed = mountFrameCore(pageRoot({}), envFor({
+      page: false,
+      embeds: lookups(),
+      viewer: () => guest,
+      type: { ...envFor().type, declaration: () => ({ key: 'story', capabilities: { embed: {} }, monitoring: {} }) },
+    }));
+    try {
+      assert.equal((await session(typed)).grants.includes('embed'), false);
+      assert.equal((await cap(typed, 'embed', 'resolve', { link: DECK.id })).error.code, 'not_granted');
+    } finally {
       typed.close();
     }
   });

@@ -5,9 +5,12 @@
  * wraps the lines anew: a phone unfolded, folded or turned.
  *
  * A place is the blocks at the top of the window, by their ids, so it holds when the text above them changes. This
- * browser tab's own place comes first, then the one last read in this browser. An editor inside a card keeps neither.
+ * browser tab's own place comes first, then the one last read in this browser. An editor inside a card keeps neither;
+ * one whose page asked for the writing tools keeps the places for as long as that page shows it, so going to another
+ * chapter and back returns to the line being written.
  */
 import { editorInCard, storedJson } from '@openartifactsai/editor-kit';
+import { useHost } from './host.ts';
 
 /** How long a tab may take to draw its kept place. */
 const SETTLE_MS = 5000;
@@ -24,6 +27,10 @@ const KEPT_BLOCKS = 3;
 type Anchor = [block: string, into: number, height?: number];
 /** Tab id to its place; a tab at its top has an empty one. */
 type Places = Record<string, Anchor[]>;
+
+/** The places of a doc shown for writing inside another artifact's page: that page's visit, kept nowhere else. */
+const visits = new Map<string, Places>();
+const inVisit = (artifactId: string) => ({ read: (): Places | null => visits.get(artifactId) ?? null, write: (places: Places): void => void visits.set(artifactId, places) });
 
 const isAnchor = (value: unknown): value is Anchor => Array.isArray(value) && typeof value[0] === 'string' && typeof value[1] === 'number';
 
@@ -107,10 +114,10 @@ export function keepTabScroll(scroller: HTMLElement, page: HTMLElement, artifact
   if (asked?.tab !== tab) asked = null;
   const inCard = editorInCard();
   const placesIn = (storage: () => Storage) => storedJson<Places>(`open-artifacts:tab-scroll:${artifactId}`, readPlaces, storage);
-  const stores = artifactId && !inCard ? [placesIn(() => globalThis.sessionStorage), placesIn(() => globalThis.localStorage)] : [];
+  const stores = !artifactId ? [] : !inCard ? [placesIn(() => globalThis.sessionStorage), placesIn(() => globalThis.localStorage)] : useHost.getState().writing ? [inVisit(artifactId)] : [];
   const kept = () => stores.map(store => store.read()?.[tab]).find(place => place) ?? [];
   const asking = asked ? asked.place ?? kept() : [];
-  if (inCard && !asking.length) return () => {};
+  if (inCard && !stores.length && !asking.length) return () => {};
 
   // Set while the text is still drawing down to a place, or wrapping anew around it: what scrolls meanwhile is not the person's.
   let returning: { place: Anchor[]; turned: boolean; observer: ResizeObserver; settle: ReturnType<typeof setTimeout>; from: EventTarget } | undefined;

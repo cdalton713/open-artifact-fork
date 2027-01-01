@@ -7,6 +7,7 @@ import { announce } from '@openartifactsai/editor-kit';
 import { ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, ALT, MOD } from '@openartifactsai/editor-kit/react';
 import { Check, History, Keyboard, Lock, LockOpen, MessageSquareOff, MessagesSquare, Pencil } from 'lucide-react';
 import { type ReactElement, type ReactNode, useEffect, useState } from 'react';
+import { otherTabsWordsNow } from '../app/doc-words.ts';
 import { maybeSession } from '../app/session.ts';
 import { setDocs, useDocs } from '../app/store.ts';
 import { toggleCommentList } from '../comments/list-view.ts';
@@ -17,7 +18,7 @@ import { LOCK_MENU_WORDS } from '../saving/words.ts';
 import { useHeldReason } from '../offline/held.ts';
 import { toggleShortcuts } from './ShortcutsDialog.tsx';
 import { setTopBar } from './store.ts';
-import { countEditor, countLines } from './word-count.ts';
+import { byCharacterLine, countEditor, countLines, documentLine } from './word-count.ts';
 import { uiText, uiFormat } from '@openartifactsai/ui/language';
 
 const ICON = 'size-4 text-chrome-muted';
@@ -28,22 +29,48 @@ const ICON = 'size-4 text-chrome-muted';
  */
 const toggleIcon = (on: boolean, icon: ReactNode): ReactNode => (on ? <Check className="size-4 text-chrome-accent" strokeWidth={2.25} /> : icon);
 
-/** The open tab’s words and characters (or the selection’s), counted as the menu opens; nothing while it can’t be edited. */
+/**
+ * The open tab’s words and characters (or the selection’s), counted as the menu opens; nothing while it can’t be edited.
+ * Under them, apart: the tab by the character when it holds Chinese or Japanese, and the whole doc when it has more
+ * tabs than this one (the others as the server counts them, so that line comes a moment later).
+ */
 export function WordCount(): ReactNode {
-  const [lines] = useState(() => {
+  const [count] = useState(() => {
     const { view } = useEditor.getState();
-    return view?.editable ? countLines(countEditor(view.state, chipWordsOnPage)) : null;
+    return view?.editable ? countEditor(view.state, chipWordsOnPage) : null;
   });
+  const lines = count ? countLines(count) : null;
+  const [others, setOthers] = useState<number | null>(null);
   useEffect(() => {
     if (lines) announce(uiFormat`${lines[0]}, ${lines[1]}`);
-  }, [lines]);
-  if (!lines) return null;
+    // Said once, as the menu opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const { project, activeTab } = useDocs.getState();
+    if (!count || (project?.files.length ?? 0) < 2) return;
+    let shown = true;
+    void otherTabsWordsNow(() => useDocs.getState().project?.files ?? [], activeTab).then(words => {
+      if (shown) setOthers(words);
+    });
+    return () => {
+      shown = false;
+    };
+  }, [count]);
+  if (!count || !lines) return null;
+  const byCharacter = byCharacterLine(count);
   return (
     <>
       <div className="flex flex-col gap-0.5 px-2.5 py-1 text-[13px] text-chrome-muted tabular-nums" data-doc-word-count="">
         <div>{lines[0]}</div>
         <div>{lines[1]}</div>
       </div>
+      {byCharacter !== null || others !== null ? (
+        <div className="flex flex-col gap-0.5 px-2.5 pb-1 text-[13px] text-chrome-muted tabular-nums" data-doc-word-count-more="">
+          {byCharacter !== null ? <div data-doc-words-by-character="">{byCharacter}</div> : null}
+          {others !== null ? <div data-doc-words-document="">{documentLine(others + count.tab.words)}</div> : null}
+        </div>
+      ) : null}
       <ChromeMenuSeparator />
     </>
   );

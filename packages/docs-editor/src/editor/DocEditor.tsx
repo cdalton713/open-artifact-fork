@@ -5,6 +5,7 @@ import { EditorView, type NodeViewConstructor } from 'prosemirror-view';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { type OpenTab, docClient } from '../app/doc-client.ts';
 import { useDocs } from '../app/store.ts';
+import { keepCaretClear } from './caret-room.ts';
 import { isSyncedTransaction } from './binding.ts';
 import { keepsIds } from './block-drag.ts';
 import { stripIds } from './commands.ts';
@@ -97,6 +98,7 @@ export function DocEditor({ tabId, actions }: { tabId: string; actions: EditorAc
           clipboardTextSerializer: clipboardWords,
           editable: () => useDocs.getState().writable && savingGoes(tabId),
           attributes: state => ({ class: 'doc-text', spellcheck: 'true', 'data-tab': tabId, ...scriptAttributes(state.doc) }),
+          handleScrollToSelection: keepCaretClear,
           // A block moved by its handle stays itself; anything else pasted or dropped is new.
           transformPasted: slice => (keepsIds(slice) ? slice : freshSlice(slice)),
           dispatchTransaction(tr) {

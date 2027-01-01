@@ -5,7 +5,7 @@
  * Platform neutral: no Node or DOM APIs.
  */
 
-import { FRAME_BACKED_CAPABILITIES, FRAME_STUBBED_CAPABILITIES, isDeviceCapability } from './page-capabilities.ts';
+import { FRAME_BACKED_CAPABILITIES, FRAME_STUBBED_CAPABILITIES, FRAME_UNDECLARED_CAPABILITIES, isDeviceCapability } from './page-capabilities.ts';
 import type { TypeScope } from './manifest.ts';
 import type { LinkTypeImportResult, LinkTypeUnpublishResult, SiteTypeVisibility } from './link.ts';
 import { manifestPackageProblems, TYPE_PACKAGE_LIMITS, TYPE_PACKAGE_REQUIRED } from './type-package.ts';
@@ -189,9 +189,12 @@ export interface TypesUnpublishResponse extends LinkTypeUnpublishResult {
 /** How a declared capability name is served by frame-host on this computer. */
 export type CapabilityStatus = 'backed' | 'stubbed' | 'config' | 'unknown';
 
-/** `self` is `artifact`; `flags` is not a capability but the list of feature flags the page reads. */
+/**
+ * `self` is `artifact`; `flags` is not a capability but the list of feature flags the page reads. `embed`, which a page
+ * has undeclared, is one a type declares for its own page.
+ */
 export function capabilityStatus(name: string): CapabilityStatus {
-  if (name === 'self' || FRAME_BACKED_CAPABILITIES.includes(name) || isDeviceCapability(name)) return 'backed';
+  if (name === 'self' || FRAME_BACKED_CAPABILITIES.includes(name) || FRAME_UNDECLARED_CAPABILITIES.includes(name) || isDeviceCapability(name)) return 'backed';
   if (Object.hasOwn(FRAME_STUBBED_CAPABILITIES, name)) return 'stubbed';
   if (name === 'flags') return 'config';
   return 'unknown';

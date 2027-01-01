@@ -10,6 +10,9 @@ import { lookForSnapshot } from '../topbar/copy-html.ts';
 import { returnToKeptScroll } from './tab-scroll.ts';
 import { getDocs, orderedTabs, setDocs, useDocs } from './store.ts';
 import { heldOffline } from '../offline/held.ts';
+import { inCard } from './embedded.ts';
+import { hearHost, useHost } from './host.ts';
+import { startTelling } from './host-tell.ts';
 
 const TAB_PARAM = 'tab';
 
@@ -39,7 +42,18 @@ export async function bootDocsApp(): Promise<void> {
     setDocClient(client);
     const files = orderedTabs(getDocs().project?.files ?? []);
     const tabs = lastSeen('tab', session.shell?.artifactId);
-    const wanted = tabInAddress();
+    // The page that shows this doc in itself names the tab: now, when its input came before the doc did, and later.
+    if (inCard) {
+      session.shell?.onEmbedInput?.(input =>
+        hearHost(input, tab => {
+          if (!getDocs().activeTab || !getDocs().project?.files.some(file => file.id === tab)) return;
+          // Back at the place it was being written at, as a tab chosen from the doc's own list.
+          if (tab !== getDocs().activeTab && showTab(tab)) returnToKeptScroll(tab);
+        }),
+      );
+    }
+    const asked = useHost.getState().tab;
+    const wanted = asked ?? tabInAddress();
     // A link to a tab or a place wins over the tab last open in this browser.
     const kept = wanted === null && location.hash.length < 2 ? tabs.read() : null;
     const first = files.find(file => file.id === (wanted ?? kept)) ?? files[0];
@@ -55,6 +69,7 @@ export async function bootDocsApp(): Promise<void> {
     }
     window.addEventListener('hashchange', () => followDocLink(location.hash));
     startDocShell();
+    if (inCard && session.shell) startTelling(session.shell);
     reportPlace();
     void lookForSnapshot();
     setDocs({ phase: { kind: 'ready' } });

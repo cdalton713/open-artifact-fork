@@ -2,11 +2,12 @@
  * How many words and characters the open tab holds, and how many of them are selected, as the More menu tells it.
  *
  * Counted as the page reads: a proposed insertion is not in the text yet, a block drawn as a picture (a diagram, a
- * formula, a table drawn from CSV) has no words of its own, nor has a formula in the text, and a chip counts as the words it shows. Words are told
- * apart by spaces and dashes; Chinese, Japanese, Thai and the other scripts written without spaces are split into
- * words by the browser's word segmenter. Characters are what a reader sees as one (an emoji with its modifiers is
- * one); line breaks are not characters. Pure.
+ * formula, a table drawn from CSV) has no words of its own, nor has a formula in the text, and a chip counts as the words it shows.
+ * The counting itself is docs-core's (word-count.ts), which the server uses for the tabs that are not open: `words` is
+ * the length a writer goes by (Chinese and Japanese by the character), the same number on every computer;
+ * `segmented` and `characters` are the menu's first two lines, as this reader's system splits and writes the text. Pure.
  */
+import { DATE_AS_WORD, countCharacters, countSegmentedWords, countWords } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorState } from 'prosemirror-state';
 import { uiFormat, uiLocale } from '@openartifactsai/ui/language';
@@ -15,7 +16,10 @@ import { formulasInBlock } from '../formula/formulas.ts';
 import { isBreakNode, schema } from '../editor/schema.ts';
 
 export interface TextCount {
+  /** docs-core's `countWords`, a date chip one word: what the doc tells a page that shows it, and the whole doc's count. */
   words: number;
+  /** The menu's words: scripts written without spaces split by this system's word segmenter. */
+  segmented: number;
   characters: number;
 }
 
@@ -33,62 +37,11 @@ interface Span {
   to: number;
 }
 
-const NO_SPACES = String.raw`\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}`;
-const HAS_NO_SPACE_SCRIPT = new RegExp(`[${NO_SPACES}]`, 'u');
-/** A run in those scripts, with what continues a word there: combining marks, the long vowel and repeat signs. */
-const NO_SPACE_RUN = new RegExp(String.raw`([${NO_SPACES}][${NO_SPACES}\p{M}ー々〆]*)`, 'u');
-const HAS_LETTER = /[\p{L}\p{N}]/u;
-const BETWEEN_WORDS = /[\s—]+/u;
-/** Zero-width characters: a zero-width space parts two words, and none of them is a character one sees. */
-const ZERO_WIDTH = /[\u200B\u2060\uFEFF]/gu;
-const LINE_BREAKS = /\n+/;
-
-type Granularity = 'word' | 'grapheme';
-const segmenters = new Map<Granularity, Intl.Segmenter | null>();
-function segmenter(granularity: Granularity): Intl.Segmenter | null {
-  if (!segmenters.has(granularity)) segmenters.set(granularity, typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity }) : null);
-  return segmenters.get(granularity) ?? null;
-}
-
-/** Words in a run of a script written without spaces: the segmenter's, else one per letter. */
-function wordsWithoutSpaces(run: string): number {
-  const words = segmenter('word');
-  if (!words) return [...run].filter(ch => HAS_LETTER.test(ch)).length;
-  let count = 0;
-  for (const part of words.segment(run)) if (part.isWordLike || HAS_LETTER.test(part.segment)) count++;
-  return count;
-}
-
-export function countWords(text: string): number {
-  let count = 0;
-  for (const piece of text.replace(/\u200B/gu, ' ').replace(ZERO_WIDTH, '').split(BETWEEN_WORDS)) {
-    if (!HAS_NO_SPACE_SCRIPT.test(piece)) {
-      if (HAS_LETTER.test(piece)) count++;
-      continue;
-    }
-    // Split keeps the runs at the odd places, so Latin written up against such a run ("Q3" before Han) is a word of its own.
-    piece.split(NO_SPACE_RUN).forEach((part, index) => {
-      if (index % 2) count += wordsWithoutSpaces(part);
-      else if (HAS_LETTER.test(part)) count++;
-    });
-  }
-  return count;
-}
-
-export function countCharacters(text: string): number {
-  const graphemes = segmenter('grapheme');
-  let count = 0;
-  for (const line of text.replace(ZERO_WIDTH, '').split(LINE_BREAKS)) {
-    if (!graphemes) count += [...line].length;
-    else for (const _ of graphemes.segment(line)) count++;
-  }
-  return count;
-}
-
-const textCount = (text: string): TextCount => ({ words: countWords(text), characters: countCharacters(text) });
+/** `shown` is the text as this reader sees it; `steady` the same with each date chip as one word. */
+const textCount = (shown: string, steady: string): TextCount => ({ words: countWords(steady), segmented: countSegmentedWords(shown), characters: countCharacters(shown) });
 
 /** A piece of the tab as it reads: text at a place, a chip's words (taken whole), or a break between lines. */
-type Piece = { kind: 'text'; text: string; at: number } | { kind: 'chip'; text: string; at: number; size: number } | { kind: 'break' };
+type Piece = { kind: 'text'; text: string; at: number } | { kind: 'chip'; text: string; steady: string; at: number; size: number } | { kind: 'break' };
 
 const proposed = (node: PMNode): boolean => (node.attrs.suggestOp === 'ins' && !isBreakNode(node)) || node.marks.some(mark => mark.type === schema.marks.suggestIns);
 const drawn = (node: PMNode): boolean => node.type === schema.nodes.codeBlock && liveKind(node.attrs.language as string | null) !== null;
@@ -121,23 +74,27 @@ export function countDoc(doc: PMNode, spans: readonly Span[], chipText: ChipText
     if (node.isText) pieces.push({ kind: 'text', text: node.text ?? '', at: pos });
     else {
       const words = node.type === schema.nodes.hardBreak ? null : chipText(node);
-      pieces.push(words ? { kind: 'chip', text: words, at: pos, size: node.nodeSize } : { kind: 'break' });
+      pieces.push(words ? { kind: 'chip', text: words, steady: node.type === schema.nodes.date ? DATE_AS_WORD : words, at: pos, size: node.nodeSize } : { kind: 'break' });
     }
     return false;
   });
 
   const whole = pieces.map(piece => (piece.kind === 'break' ? '\n' : piece.text)).join('');
-  if (!selecting.length) return { tab: textCount(whole), selected: null };
+  const tab = textCount(whole, pieces.map(piece => (piece.kind === 'break' ? '\n' : piece.kind === 'chip' ? piece.steady : piece.text)).join(''));
+  if (!selecting.length) return { tab, selected: null };
 
   let picked = '';
+  let pickedSteady = '';
   let lastEnd = -1;
-  const take = (text: string, from: number, to: number) => {
-    picked += (from === lastEnd ? '' : '\n') + text;
+  const take = (text: string, from: number, to: number, steady = text) => {
+    const gap = from === lastEnd ? '' : '\n';
+    picked += gap + text;
+    pickedSteady += gap + steady;
     lastEnd = to;
   };
   for (const piece of pieces) {
     if (piece.kind === 'chip') {
-      if (overlaps(selecting, piece.at, piece.at + piece.size)) take(piece.text, piece.at, piece.at + piece.size);
+      if (overlaps(selecting, piece.at, piece.at + piece.size)) take(piece.text, piece.at, piece.at + piece.size, piece.steady);
     } else if (piece.kind === 'text') {
       const end = piece.at + piece.text.length;
       for (const span of selecting) {
@@ -147,8 +104,8 @@ export function countDoc(doc: PMNode, spans: readonly Span[], chipText: ChipText
       }
     }
   }
-  const selected = textCount(picked);
-  return { tab: textCount(whole), selected: selected.characters > 0 || selectedSkipped ? selected : null };
+  const selected = textCount(picked, pickedSteady);
+  return { tab, selected: selected.characters > 0 || selectedSkipped ? selected : null };
 }
 
 /** The open tab's count with its selection (each cell of a cell selection is a range of its own). */
@@ -160,9 +117,9 @@ export function countEditor(state: EditorState, chipText: ChipText): TabCount {
 /** The menu's two lines: words, then characters, numbers grouped ("1,204"). */
 export function countLines({ tab, selected }: TabCount, locale = uiLocale()): [string, string] {
   const show = (n: number) => n.toLocaleString(locale);
-  const oneWord = tab.words === 1;
+  const oneWord = tab.segmented === 1;
   const oneCharacter = tab.characters === 1;
-  const words = show(tab.words);
+  const words = show(tab.segmented);
   const characters = show(tab.characters);
   if (!selected) {
     return [
@@ -170,10 +127,28 @@ export function countLines({ tab, selected }: TabCount, locale = uiLocale()): [s
       oneCharacter ? uiFormat`${characters} character` : uiFormat`${characters} characters`,
     ];
   }
-  const pickedWords = show(selected.words);
+  const pickedWords = show(selected.segmented);
   const pickedCharacters = show(selected.characters);
   return [
     oneWord ? uiFormat`${pickedWords} of ${words} word selected` : uiFormat`${pickedWords} of ${words} words selected`,
     oneCharacter ? uiFormat`${pickedCharacters} of ${characters} character` : uiFormat`${pickedCharacters} of ${characters} characters`,
   ];
+}
+
+/**
+ * The line under those two for a tab with Chinese or Japanese in it: its length counted by the character, which is
+ * what the whole document's count and a page that shows the doc go by. Null when it would repeat the first line.
+ */
+export function byCharacterLine({ tab, selected }: TabCount, locale = uiLocale()): string | null {
+  if (tab.words === tab.segmented && (!selected || selected.words === selected.segmented)) return null;
+  const all = tab.words.toLocaleString(locale);
+  if (!selected) return uiFormat`${all} counting each Chinese or Japanese character`;
+  const picked = selected.words.toLocaleString(locale);
+  return uiFormat`${picked} of ${all} counting each Chinese or Japanese character`;
+}
+
+/** The whole document's line, for a doc of several tabs: every tab's `words` together. */
+export function documentLine(words: number, locale = uiLocale()): string {
+  const shown = words.toLocaleString(locale);
+  return words === 1 ? uiFormat`${shown} word in the document` : uiFormat`${shown} words in the document`;
 }

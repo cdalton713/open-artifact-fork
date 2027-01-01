@@ -1949,6 +1949,18 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A real mouse click on **Open**, at the right of the whole embed's footer (inside the element's closed shadow root), opens the totals page's Shell in a new tab, without `open_artifacts_embed`.
 - The report itself and a missing id are `blocked` (`self`, `not_found`) and their elements show their own words. Inside an embed, `embedded` is `true` and `render` answers `blocked`; `remove()` takes an embed's page away and shows the element's words again. No problems in the page.
 
+**A type's page that embeds a doc** (`type-embed.test.mjs`, Chrome only)
+
+- A daemon in the test's process, a doc of three tabs, and the synthetic type `fixtures/story-desk`, placed four times: as it is (it declares `embed` and `artifacts`), with `embed` alone (`story-shows`), without a declaration (`story-plain`), and as a type of a project that is not trusted (`story-guest`). A desk's page shows the doc its `content.json` names, in an element as high as the window, beside a list of the doc's tabs with their word counts.
+- A desk goes `live` with the doc open at the tab its link names (`#<tab id>`); the doc scrolls inside the height the desk gave it; a real click in the text and real keys write in it, and the words are in the doc's folder.
+- A chapter picked in the desk's list changes the doc's tab through the embed's input: the doc's window is the same one (a mark left in it stays), its own tab list is left out, and the doc tells the desk the tab it shows.
+- The doc tells the desk the tab's and the doc's length as the person types (Chinese by the character), and that the words are saved; a message holds nothing but those. When the doc changes tab by itself the desk's input follows, so its list can still name the tab it asked for last.
+- With the writing tools asked for, twelve lines typed at the end of a chapter (some through an input method) each stay above the toolbar while the doc's own pane scrolls; bold and undo work by their shortcuts; a chapter left for another is returned to at the same place.
+- A page that declares `artifacts` reads the doc's tabs, their words and revisions without showing it, is refused `not_found` for a link that names nothing, and hears of a write its agent makes at its next look.
+- The type that declares only `embed` shows the doc with its own tab list, and gets `null` from `use('artifacts')`; the type without a declaration gets `null` from `use('embed')`, and its element's own words show.
+- A desk that names itself is `blocked` (`self`); a desk shown inside a page is `blocked` (`nested`) and runs no doc.
+- The untrusted project's desk runs restricted: its embed is `fallback` (`unsupported`, `cause: 'csp'`), no doc runs, the element's own words show, and `use('artifacts')` is `null` though the type declares it.
+
 **A live card and its board, and a page in another page** (`page-embed-keys.test.mjs`, Chrome only)
 
 - A daemon in the test's process, a page with a list that scrolls, a free place and a field, a doc and a dashboard. Real keys, wheel turns and drags go into a live card.

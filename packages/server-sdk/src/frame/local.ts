@@ -31,7 +31,7 @@ import { readDeclaration, type Declaration } from './declaration.ts';
 import { FRAME_MCP_ROUTES, FRAME_MEDIA_ROUTES, FRAME_SAMPLE_ROUTES } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
 import type { TypeApi } from '../daemon.ts';
-import type { FrameEmbeds, FrameEnv, FrameFile, FrameMediaService, FrameReply, FrameRequest, FrameSampleService, FrameSampleStream, FrameTypeSource, FrameViewer } from './env.ts';
+import type { FrameArtifacts, FrameEmbeds, FrameEnv, FrameFile, FrameMediaService, FrameReply, FrameRequest, FrameSampleService, FrameSampleStream, FrameTypeSource, FrameViewer } from './env.ts';
 import { FrameError, LINK_GUARD, staysInside } from './files.ts';
 import { FolderChanges } from './folder-changes.ts';
 import { FrameSharing } from './network.ts';
@@ -314,6 +314,12 @@ function daemonEmbeds(daemon: TypeApi | null | undefined, id: string): FrameEmbe
   };
 }
 
+/** The daemon's outlines (`artifact.outline`), for `artifacts`. A daemon from before them answers an error: nothing is read. */
+function daemonArtifacts(daemon: TypeApi | null | undefined, id: string): FrameArtifacts | undefined {
+  if (!daemon?.available) return undefined;
+  return { outline: async (link) => (await daemon.artifactOutline(id, link)).outline ?? null };
+}
+
 /**
  * frame-host's environment: this computer, its owner, the type folder, the client folder, `fs.watch`; `sharing`: and the
  * guests on the network the page is shared with.
@@ -461,6 +467,7 @@ export function localFrameEnv(root: string, ctx: SiteContext, options: LocalFram
     mcp: daemonMcp(ctx.daemon),
     media: daemonMedia(ctx.daemon),
     embeds: daemonEmbeds(ctx.daemon, ctx.id),
+    artifacts: daemonArtifacts(ctx.daemon, ctx.id),
     agentHook: ctx.agentHook,
     ...(ctx.agentName !== undefined ? { agentName: ctx.agentName } : {}),
     ...(ctx.agentWakesIdle !== undefined ? { agentWakesIdle: ctx.agentWakesIdle } : {}),

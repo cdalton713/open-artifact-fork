@@ -10,7 +10,7 @@
  * and core.ts, never local.ts.
  */
 
-import type { MediaOffers, MediaProvenanceResponse, RequestState, SampleLimits, ShareRole, TypeApiMediaRequest, TypeApiSampleLimitsQuery, TypeApiSampleRequest, TypeApiSampleToolRequest } from '@openartifactsai/protocol';
+import type { ArtifactOutline, MediaOffers, MediaProvenanceResponse, RequestState, SampleLimits, ShareRole, TypeApiMediaRequest, TypeApiSampleLimitsQuery, TypeApiSampleRequest, TypeApiSampleToolRequest } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
 import type { AgentHook } from '../serve.ts';
 import type { TypeApi } from '../daemon.ts';
@@ -231,6 +231,15 @@ export interface FrameEmbeds {
 }
 
 /**
+ * The `artifacts` capability's reads: what a page learns of another artifact of the person's without showing it. Local:
+ * the daemon's Type API (`artifact.outline`), over every artifact on this computer. A site has none yet.
+ */
+export interface FrameArtifacts {
+  /** The outline of the artifact `link` names (any address {@link FrameEmbeds.resolve} takes), or null when it names none here. */
+  outline(link: string, req?: FrameRequest): Promise<ArtifactOutline | null>;
+}
+
+/**
  * The answer to `POST /api/frame/sample` once its checks passed: a stream of NDJSON lines (`SampleStreamEvent`s),
  * ended after `done` or `error`. Answered by {@link FrameCore.sampleStream}; an adapter that cannot stream answers
  * through `FrameCore.request`, which says so in one `error` line.
@@ -362,12 +371,18 @@ export interface FrameEnv {
    */
   mcp?: FrameMcpService | undefined;
   /**
-   * What a page's `embed` shows: other artifacts, looked up by the links the page names them by. Page mode only, and
-   * granted to every page without a declaration where it is present: this computer (with its daemon), and a site,
-   * which looks each link up for the viewer who asks. Absent: the page is not granted `embed`, and `use("embed")` gives
-   * it null.
+   * What a page's `embed` shows: other artifacts, looked up by the links the page names them by. Where it is present
+   * (this computer with its daemon, and a site, which looks each link up for the viewer who asks), every page is granted
+   * `embed` without a declaration, and a type's page when its type declares it. Absent: no page is granted `embed`, and
+   * `use("embed")` gives it null.
    */
   embeds?: FrameEmbeds | undefined;
+  /**
+   * What a page's `artifacts` reads: the outlines of the person's other artifacts. Where it is present (this computer
+   * with its daemon), a page or a type's page that declares `artifacts` is granted it, its owner only, unless the
+   * page is restricted (a type somebody else wrote). Absent: none is, and `use("artifacts")` gives null.
+   */
+  artifacts?: FrameArtifacts | undefined;
   /**
    * Asked before a guest of the local network ({@link FrameViewer.network}) publishes the page's files: what the owner
    * allowed the page was for the page they knew, and is taken back first. Rejects: nothing is written.

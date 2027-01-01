@@ -60,6 +60,8 @@ import { CommentStore } from '@openartifactsai/server-sdk/comments';
 import { VisualError, copyTabDrawings, createVisual, decideVisuals, drawingIds, proposeVisuals, readVisual, updateVisual, visualOf } from './visuals.ts';
 import { docBlobType } from './blobs.ts';
 import { publishedVisuals } from './export-visuals.ts';
+import { DocPeople } from './people.ts';
+import { docChips, docLength } from './word-count.ts';
 import { type DeletedTabInfo, DocStore, type EnumDef, FIRST_TAB_NAME, LOCKED_WORDS, MANIFEST_FILE, RESTORED_TAB_NAME, SESSIONS_FILE, StoreError, TABS_DIR, type UndeleteResult } from './store.ts';
 
 /** Who a call is made by: the owner (and the agent acting for them) or a guest. */
@@ -500,6 +502,12 @@ class Runner {
   private readProject(payload: Json): Json {
     if (payload.kind === 'deleted') return payload.id === undefined ? { deleted: this.store.deletedTabs() as unknown as Json[] } : this.deletedTab(payload.id, payload.since);
     if (this.fromPage && payload.kind === 'restored') return { restored: isId(payload.id) ? (this.store.manifest.restored?.[payload.id] ?? null) : null };
+    // The doc's length: each tab's words and rev, in the order the doc shows its tabs (word-count.ts).
+    if (payload.kind === 'count') {
+      let people: DocPeople | undefined;
+      const length = docLength(this.store, docChips(this.store, id => (people ??= DocPeople.open(this.store)).nameOf(id) ?? null));
+      return { id: this.store.id, name: this.store.manifest.name, ...(length as unknown as Json) };
+    }
     return this.projectValue();
   }
 

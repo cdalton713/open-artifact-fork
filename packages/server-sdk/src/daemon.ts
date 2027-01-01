@@ -19,6 +19,7 @@ import {
   type TypeApiArtifact,
   type ArtifactMatches,
   type TypeApiArtifactInfo,
+  type TypeApiArtifactOutline,
   type TypeApiArtifactPictureRequest,
   type TypeApiSystemSource,
   type TypeApiEvent,
@@ -173,6 +174,11 @@ export class TypeApi {
   /** The id, title and type of the artifacts that `links` on artifact `id` point at; a link that names none is left out. */
   artifactInfo(id: string, links: string[]): Promise<TypeApiArtifactInfo> {
     return this.call<TypeApiArtifactInfo>(TYPE_API_ROUTES.artifactInfo, { body: { id, links } });
+  }
+
+  /** What is read of the artifact `link` names without showing it, for artifact `id`'s page; `outline` is null when it names none. */
+  artifactOutline(id: string, link: string): Promise<TypeApiArtifactOutline> {
+    return this.call<TypeApiArtifactOutline>(TYPE_API_ROUTES.artifactOutline, { body: { id, link } });
   }
 
   /** The artifacts on this computer by title, but `id`, the built-in editor's artifact that asks. */

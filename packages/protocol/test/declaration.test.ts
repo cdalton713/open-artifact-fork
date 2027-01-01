@@ -161,6 +161,8 @@ test('capabilityStatus: backed, stubbed, config and unknown names', () => {
   assert.equal(capabilityStatus('self'), 'backed');
   assert.equal(capabilityStatus('tts'), 'stubbed');
   assert.equal(capabilityStatus('camera'), 'backed');
+  // What a page has undeclared, a type declares for its own page.
+  assert.equal(capabilityStatus('embed'), 'backed');
   // A device is asked for when declared, not when only optional.
   assert.deepEqual(declaredDeviceCapabilities({ camera: true, midi: {}, speech: false, motion: { optional: true }, db: true }), ['camera', 'midi']);
   assert.equal(capabilityStatus('flags'), 'config');

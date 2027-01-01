@@ -14,6 +14,7 @@ import {
   DECLARATION_LINE,
   DeclarationError,
   FRAME_BACKED_CAPABILITIES,
+  FRAME_UNDECLARED_CAPABILITIES,
   FRAME_STUBBED_CAPABILITIES,
   GALLERY_CATEGORIES,
   OpenArtifactsError,
@@ -674,7 +675,10 @@ export function typeFromPage(record: ArtifactRecord, type: ListedType | null, ar
   const scope = scopeOf(args.scope);
   const name = nameOf(args.name ?? record.title, id);
   const project = typeof args.project === 'string' && args.project ? resolve(args.project) : (o.workspace ?? null);
-  const capabilities = record.capabilities && typeof record.capabilities === 'object' ? record.capabilities : {};
+  const declared = record.capabilities && typeof record.capabilities === 'object' ? record.capabilities : {};
+  // What a page has undeclared (`embed`), a type's page has only when the type declares it.
+  const undeclared = capabilitiesUsed(html).inferred.filter((name) => FRAME_UNDECLARED_CAPABILITIES.includes(name) && !Object.hasOwn(declared, name));
+  const capabilities = { ...declared, ...Object.fromEntries(undeclared.map((name) => [name, {}])) };
   const dir = makeFolder(authoringRoot(o.settings, scope, project), id);
   const uid = randomUUID();
   try {
@@ -791,7 +795,7 @@ function importedCapabilities(html: string): { name: string; offset: number }[] 
  * the others. `self` is `artifact`.
  */
 export function capabilitiesUsed(html: string): Omit<TypesFromCapabilities, 'declared'> {
-  const known = new Set([...FRAME_BACKED_CAPABILITIES, ...Object.keys(FRAME_STUBBED_CAPABILITIES)]);
+  const known = new Set([...FRAME_BACKED_CAPABILITIES, ...FRAME_UNDECLARED_CAPABILITIES, ...Object.keys(FRAME_STUBBED_CAPABILITIES)]);
   const inferred: string[] = [];
   const unknown: string[] = [];
   const sites = importedCapabilities(html);

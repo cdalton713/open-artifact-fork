@@ -527,6 +527,7 @@ hot?.accept(async (update) => {
 
 Never declared. On this computer and on an Open Artifacts site `use('embed')` gives it to every page; in a shared copy
 and anywhere else embeds do not run, it is `null`, so write `embed?.render?.(…)` and give the element words of its own.
+The page of a type people make has it only when the type's declaration names it (`"embed": {}`).
 
 A page can show another artifact of the same place (this computer, or the site the page is on: a page, a dashboard, a
 doc, a sheet, a deck, a design, a board, a film), or one part of one, running live inside one of its elements. When the person wants one of their artifacts in the
@@ -614,6 +615,60 @@ the attribute `data-embedded`, for styles that apply only there. There `use('emb
   page: emit only what they may see. It returns `false` when nothing embeds the page.
 - To heed `editable: false`, hide editing controls when `user.canEdit()` is `false`.
 
+**A doc to write in.** A doc takes `input` and emits, so a page can be the place a long text is written:
+
+```js
+const slug = `${doc}#${first}`;
+const input = { tab: first, tools: 'writing' };
+const view = await embed.render(element, { slug, input });
+const open = (tab) => view.update({ slug, input: Object.assign(input, { tab }) });
+let shown = first;
+view.onMessage(({ doc }) => {
+  if (!doc) return;
+  if (doc.tab !== shown && doc.tab !== input.tab) open(doc.tab);   // the doc changed tab by itself
+  shown = doc.tab;
+  show(doc.words, doc.documentWords, doc.saved);
+});
+```
+
+- `tab`: the id of the tab to show. Changing it in `update`, with the same `slug`, changes tab without loading the doc
+  again (a changed `slug` loads it again). While the input names a tab the doc leaves its own tab list out: show
+  yours. A tab's id is the part after `#` in its link, and [`artifacts`](#artifacts-what-another-artifact-holds) lists them.
+- The person can still change tab inside the doc (a link in its text to another tab). The doc then tells the tab it
+  shows: set your input's `tab` to it, as above. An `update` whose input says nothing new is sent to nobody, so a page
+  that skips this cannot name its last tab again.
+- `tools: 'writing'` keeps the doc's toolbar at the foot, its mode (Editing, Suggesting, Viewing) and whether the words
+  are saved in sight, and keeps the line being written clear of the toolbar. Without it the doc shows its text alone.
+- The doc emits `{ doc: { tab, words, documentWords, rev, saved, state } }` when it opens and as the person types:
+  the tab shown, its length, the whole doc's (`null` until known), the tab's revision, and `state` (`saved`, `saving`,
+  `unsaved`, `reconnecting`, `stopped`, `readonly`; `saved` is true for the first and the last). Lengths count each
+  Chinese or Japanese character and punctuation mark as one, and each Western word or number as one.
+
+### `artifacts`: what another artifact holds
+
+Declared (`{"artifacts": true}`; in a type's page `"artifacts": {}`), the owner's only, and served on this computer:
+elsewhere `use('artifacts')` is `null`, and so it is in the page of a type somebody else wrote (an installed type, or
+one of a project not trusted yet). It reads another artifact of the person's without showing it, for an overview
+that adds up a book's chapters or lists what changed since yesterday.
+
+```js
+const artifacts = await window.openArtifacts.use('artifacts');
+const info = await artifacts?.info('art_…');
+// { id, type: 'docs', title, version: '41', updated: '2031-03-04T05:06:07.000Z', words: 52310,
+//   parts: [{ id: 'a5c269d4-60e4', name: 'Chapter one', rev: 12, words: 3104 }, …] }
+const stop = artifacts?.watch('art_…', (info) => draw(info));
+```
+
+- `info(link)` takes any address of the artifact, or its id. Every artifact answers `id`, `type` and `title`. A doc
+  also answers `version` (another value after every write to it), `updated`, `words` and `parts`: its tabs in the
+  order the doc shows them, each with its `id`, `name`, `rev` (raised by each write to that tab), `words` and, for a
+  subtab, `parent`. Another type answers `version: ''` and no parts. It rejects `not_found` for a link that names no
+  artifact here.
+- `watch(link, fn, { every })` calls `fn` with the info now and after each change, looking every `every` milliseconds
+  (3000 by default, 1000 at least) while the page is in sight. It returns the function that stops it.
+- To tell what changed since the page last looked, keep each part's `rev` (in `db`, or the type's own content) and
+  compare. The text itself is not read this way: the agent reads it, or the person does in an [embed](#embed-another-artifact-live-in-the-page).
+
 ## Declared, but not served on this computer
 
 These names are accepted in `capabilities`, and `use()` gives a namespace, but every call rejects with this code.
@@ -638,8 +693,8 @@ already paid for), with or without a source, and a call rejects `unsupported` wi
 make it on a computer. Show the page without the clip rather than retrying.
 
 On the owner's local network (a page they share there), a guest is a viewer, commenter or editor, and `db` rules apply
-as on a site. What is the owner's never runs for a guest, an editor included: `use('media')` and `use('embed')` resolve
-to `null`, `sample` rejects `tools_unavailable` and `mcp` rejects `server_not_connected`. The address is plain http, so
+as on a site. What is the owner's never runs for a guest, an editor included: `use('media')`, `use('embed')` and
+`use('artifacts')` resolve to `null`, `sample` rejects `tools_unavailable` and `mcp` rejects `server_not_connected`. The address is plain http, so
 the browser gives no devices, clipboard, service worker or `crypto.subtle` (`crypto.randomUUID()` works). When a guest
 changes the page's files (`artifact.publish`), what the owner had allowed the page is taken back: their next call asks
 again. Show what people write (`db`, names, messages) as text (`textContent`), never as HTML: it runs as whoever opens

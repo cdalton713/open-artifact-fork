@@ -1,6 +1,7 @@
 import { usePanelWidth } from '@openartifactsai/editor-kit/react';
 import { createContext, type CSSProperties, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { inCard } from '../app/embedded.ts';
+import { useHost } from '../app/host.ts';
 import { NARROW_QUERY, PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDisplay, useDocs } from '../app/store.ts';
 import { writeDisplay } from '../page/display.ts';
@@ -64,12 +65,14 @@ export function TabsFrame({ children }: { children: ReactNode }): ReactNode {
   }, [icons]);
   const { auto, max } = tabsWidths(size.width, display.pageWidth === 'wide', zoom, icons);
   const panel = usePanelWidth('docs.tabs.left.width', auto, TAB_MIN, max);
+  // Inside another artifact the text starts at the top, unless its page asked for the writing tools: the mode and the save state then have the bar's room.
+  const writing = useHost(state => state.writing);
   const mode: Mode = phone || narrow || inCard || !fits ? 'menu' : display.tabsLocation === 'left' && size.room ? 'aside' : 'edge';
   const inset = mode === 'aside' ? Math.max(176, panel.width) + 20 : 0;
   return (
     <Context.Provider value={{ mode, ...panel, max }}>
       <div ref={frame} className="relative flex min-w-0 flex-1" data-tabs-mode={mode}
-        style={{ '--tabs-inset': `${inset}px`, '--doc-bar-height': phone || inCard ? '0px' : '36px' } as CSSProperties}>
+        style={{ '--tabs-inset': `${inset}px`, '--doc-bar-height': phone || (inCard && !writing) ? '0px' : '36px' } as CSSProperties}>
         {children}
       </div>
     </Context.Provider>

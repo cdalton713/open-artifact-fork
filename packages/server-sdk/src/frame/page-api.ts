@@ -4,6 +4,7 @@ import type { FrameComments } from './page-comments.ts';
 import type { Json } from './page-values.ts';
 import type { SampleFunction } from '@openartifactsai/protocol/sample';
 import type {
+  ArtifactOutline,
   ImageRequest,
   ImageResult,
   MediaOffers,
@@ -38,6 +39,26 @@ export interface PageCapabilities extends FrameServices {
    * computer). The first call of a kind asks the person.
    */
   media: PageMedia;
+  /**
+   * What the page may know of the person's other artifacts without showing them (the `artifacts` declaration; the
+   * owner's, on this computer): a doc's tabs and the words in each.
+   */
+  artifacts: PageArtifacts;
+}
+
+/**
+ * `use("artifacts")`. `info` rejects with an `Error` named `ArtifactsError` whose `code` is `invalid_argument` (no
+ * link), `not_found` (the link names no artifact here), `unsupported` or `upstream_error`.
+ */
+export interface PageArtifacts {
+  /** What is known of the artifact `link` names: any address of it, or its id. A part after `#` is not read. */
+  info(link: string): Promise<ArtifactOutline>;
+  /**
+   * Calls `handler` with the artifact's outline now, and again whenever it has changed: looked at every `every`
+   * milliseconds (3000 unless given; 1000 at least) while the page is in sight, and once when it comes back in sight.
+   * A look that fails is tried again at the next; the handler hears nothing of it. The result stops the watching.
+   */
+  watch(link: string, handler: (info: ArtifactOutline) => void, options?: { every?: number }): () => void;
 }
 
 /** Options of one media call. */

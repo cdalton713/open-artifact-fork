@@ -30,7 +30,7 @@ import type {
 } from '../page-db.ts';
 import type { FrameBoot, FrameEmbedToShell, Peer } from '../wire.ts';
 import type {
-  FramePageRuntime, PageCapabilities, PageEmbed, PageEmbedState, PageEmbedStatus, PageEmbedView, PageHot, PageHotHandoff,
+  FramePageRuntime, PageArtifacts, PageCapabilities, PageEmbed, PageEmbedState, PageEmbedStatus, PageEmbedView, PageHot, PageHotHandoff,
   PageHotOrigin, PageHotRestart, PageHotUpdate, PageNamespace,
 } from '../page-api.ts';
 import type { SampleFunction, SampleLimits } from '@openartifactsai/protocol/sample';
@@ -101,9 +101,11 @@ import { markOf, readMark, wordFinder } from './runtime/words.ts';
     embed: [20_000, 'upstream_error', 0],
     // A call is acked at once (it may wait for the person, and run ten minutes); its progress keeps it alive.
     media: [130_000, 'upstream_error', ACKED_MS],
+    // `info`: frame-host asks the daemon, which asks the artifact's own type.
+    artifacts: [20_000, 'upstream_error', 0],
   };
 
-  const PREFIX: Record<string, string> = { media: 'g', mcp: 'c', sample: 'a', downloads: 'd', assets: 'e', permissions: 'p', user: 'u', artifact: 's', room: 'r', comments: 'k', db: 'b', embed: 'm' };
+  const PREFIX: Record<string, string> = { media: 'g', mcp: 'c', sample: 'a', downloads: 'd', assets: 'e', permissions: 'p', user: 'u', artifact: 's', room: 'r', comments: 'k', db: 'b', embed: 'm', artifacts: 'o' };
   /** Calls sent with the user's activation. */
   const ACTIVATED: Record<string, true> = { 'permissions.request': true, 'sample.request': true, 'sample.manage': true, 'room.sendToAgentSession': true };
 
@@ -3518,7 +3520,60 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
       ),
   };
 
-  const namespaces = { db, artifact: self, assets, downloads, user, permissions, room, comments, network, embed, media } satisfies Omit<PageCapabilities, 'self' | 'hot' | 'sample'>;
+  // ---- artifacts: the person's other artifacts, read without showing them -------------------------------------------
+
+  const ARTIFACTS_WATCH_MS = 3000;
+  const ARTIFACTS_WATCH_MIN_MS = 1000;
+  const artifacts: PageArtifacts = {
+    info: (link: unknown) => call<Awaited<ReturnType<PageArtifacts['info']>>>('artifacts', 'info', { link: typeof link === 'string' ? link : '' }, 'ArtifactsError'),
+    watch(link: unknown, handler: unknown, options?: unknown) {
+      if (typeof handler !== 'function') throw frameError('invalid_argument', 'watch(link, handler, options?): handler is a function.', null, 'ArtifactsError');
+      const listener = handler as Parameters<PageArtifacts['watch']>[1];
+      const asked = isRecord(options) ? Number(options.every) : NaN;
+      const every = Math.max(ARTIFACTS_WATCH_MIN_MS, Number.isFinite(asked) ? asked : ARTIFACTS_WATCH_MS);
+      let stopped = false;
+      let last: string | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let looking = false;
+      const look = async (): Promise<void> => {
+        timer = undefined;
+        if (stopped || looking) return;
+        if (document.visibilityState !== 'hidden') {
+          looking = true;
+          try {
+            const info = await artifacts.info(link as string);
+            const seen = JSON.stringify(info);
+            if (!stopped && seen !== last) {
+              last = seen;
+              try {
+                listener(info);
+              } catch (e) {
+                console.error('openArtifacts.artifacts watch handler threw:', e);
+              }
+            }
+          } catch {
+            // Tried again at the next look.
+          }
+          looking = false;
+        }
+        if (!stopped) timer = setTimeout(() => void look(), every);
+      };
+      const back = (): void => {
+        if (stopped || document.visibilityState === 'hidden') return;
+        clearTimeout(timer);
+        void look();
+      };
+      document.addEventListener('visibilitychange', back);
+      void look();
+      return () => {
+        stopped = true;
+        clearTimeout(timer);
+        document.removeEventListener('visibilitychange', back);
+      };
+    },
+  };
+
+  const namespaces = { db, artifact: self, assets, downloads, user, permissions, room, comments, network, embed, media, artifacts } satisfies Omit<PageCapabilities, 'self' | 'hot' | 'sample'>;
   const mounted: Record<string, object> = Object.create(null);
   
   function namespaceOf(key: string): object | null {

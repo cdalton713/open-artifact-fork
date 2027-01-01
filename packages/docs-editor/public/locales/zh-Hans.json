@@ -2904,5 +2904,9 @@
   "Add a comment on the whole artifact, or click the spot you want to comment on.": "为整个作品添加评论，或点按要评论的位置。",
   "Resize comment box": "调整评论框宽度",
   "Drag to resize": "拖动以调整宽度",
-  "Left and Right arrows resize this box": "按左右方向键调整此框的宽度"
+  "Left and Right arrows resize this box": "按左右方向键调整此框的宽度",
+  "{1} counting each Chinese or Japanese character": "按字计共 {1} 字",
+  "{1} of {2} counting each Chinese or Japanese character": "按字计已选 {1}/{2} 字",
+  "{1} word in the document": "全文字数 {1}",
+  "{1} words in the document": "全文字数 {1}"
 }

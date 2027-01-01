@@ -18,6 +18,7 @@ export * from './article.ts';
 export * from './plain-text.ts';
 export * from './properties.ts';
 export * from './chip-text.ts';
+export * from './word-count.ts';
 export * from './contents.ts';
 export * from './styles.ts';
 export * from './web-fonts.ts';

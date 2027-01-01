@@ -619,9 +619,45 @@ export interface Embed {
   emit(data: Json): boolean;
 }
 
+/** One part of an artifact: a doc's tab. */
+export interface ArtifactPart {
+  id: string;
+  name: string;
+  /** The tab this one is a subtab of. */
+  parent?: string;
+  /** Raised by each write to the part. */
+  rev: number;
+  /** Its length: each Chinese or Japanese character and punctuation mark is one, each Western word or number one. */
+  words: number;
+}
+
+/** What `artifacts.info` tells of an artifact. */
+export interface ArtifactInfo {
+  id: string;
+  type: string;
+  title: string;
+  /** Another value after every write to a doc; empty for a type that tells no more than its title. */
+  version: string;
+  /** When it was last written to (ISO 8601). A doc's. */
+  updated?: string;
+  /** Every part's words together. A doc's. */
+  words?: number;
+  /** A doc's tabs, in the order it shows them. */
+  parts?: ArtifactPart[];
+}
+
+/** Declared; the owner's, on this computer. Rejects `not_found` for a link that names no artifact here. */
+export interface Artifacts {
+  /** What another artifact holds, without showing it. `link` is any address of it, or its id. */
+  info(link: string): Promise<ArtifactInfo>;
+  /** Calls `handler` now and after each change, looking every `every` ms (3000; 1000 at least) while the page is in sight. */
+  watch(link: string, handler: (info: ArtifactInfo) => void, options?: { every?: number }): Unsubscribe;
+}
+
 export interface Capabilities {
   /** Never declared; null where embeds do not run (a shared copy). */
   embed: Embed;
+  artifacts: Artifacts;
   network: Network;
   db: Db;
   artifact: ArtifactSelf;

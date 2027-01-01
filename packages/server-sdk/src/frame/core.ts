@@ -39,6 +39,7 @@ import {
   pagePathOf,
   readCommentPlace,
   titleInHtml,
+  type ArtifactOutline,
   type CommentPlace,
   type SampleError,
   type FrameSampleState,
@@ -75,8 +76,9 @@ import {
 export const CONTRACT = '0.2.92';
 
 /**
- * Capabilities with a local backend; a declared one is granted. `artifact` (self) and `permissions` always are, and
- * `embed` to every page where the environment looks artifacts up ({@link FrameEnv.embeds}), declared or not.
+ * Capabilities with a local backend; a declared one is granted. `artifact` (self) and `permissions` always are. Where
+ * the environment looks artifacts up ({@link FrameEnv.embeds}), `embed` is every page's, declared or not, and a type's
+ * page has it when the type declares it.
  */
 const BACKED = new Set(FRAME_BACKED_CAPABILITIES);
 /** Declared capabilities that answer, but only with an error code: nothing here can serve them. */
@@ -143,7 +145,7 @@ export function wireUser(viewer: FrameViewer, scopes: { profile: boolean; email:
  * What a page does with the owner's own: their models, connectors and media sources, and their other artifacts. Never a
  * guest's of the local network, whatever their role.
  */
-const OWNERS_CAPABILITIES: ReadonlySet<string> = new Set(['sample', 'mcp', 'media', 'embed']);
+const OWNERS_CAPABILITIES: ReadonlySet<string> = new Set(['sample', 'mcp', 'media', 'embed', 'artifacts']);
 
 /** What a request the environment does not admit is told. */
 const NOT_ADMITTED = 'This page is not open to you.';
@@ -258,8 +260,8 @@ export class FrameCore {
     return this.announced.ver;
   }
   /**
-   * What the declaration grants, and `embed` on a page where the environment looks artifacts up (each viewer gets those
-   * of these its level allows: {@link grantsFor}).
+   * What the declaration grants, and `embed` where the environment looks artifacts up: on every page, and on a type's
+   * page whose type declares it (each viewer gets those of these its level allows: {@link grantsFor}).
    */
   grants: string[] = [];
   stubs: Record<string, string> = {};
@@ -349,8 +351,16 @@ export class FrameCore {
     // `sample` is backed only where the environment serves it; elsewhere it answers as it did before it was.
     // `media` only where the daemon's media gateway is (this computer): elsewhere the page is not granted it.
     const served = (c: string): boolean =>
-      BACKED.has(c) && (c !== 'sample' || !!this.env.sample || this.env.sampleBy === 'shell') && (c !== 'mcp' || mcpServed(this.env.mcp, caps)) && (c !== 'media' || !!this.env.media || this.env.mediaBy === 'shell');
-    const embeds = this.pageMode && this.env.embeds ? ['embed'] : [];
+      BACKED.has(c) &&
+      (c !== 'sample' || !!this.env.sample || this.env.sampleBy === 'shell') &&
+      (c !== 'mcp' || mcpServed(this.env.mcp, caps)) &&
+      (c !== 'media' || !!this.env.media || this.env.mediaBy === 'shell') &&
+      // `artifacts` only where something reads the person's other artifacts (this computer's daemon), and never for a
+      // restricted page: somebody else's code would read their titles and lengths with nobody asked.
+      (c !== 'artifacts' || (!!this.env.artifacts && !this.restricted));
+    // A page is the person's own, or their agent's. A type's page is its author's: what it embeds is asked for in its
+    // declaration, which a person who installs the type is shown.
+    const embeds = this.env.embeds && (this.pageMode || Object.hasOwn(caps, 'embed')) ? ['embed'] : [];
     this.grants = [...new Set([...Object.keys(caps).filter(served), 'artifact', 'permissions', ...embeds])];
     this.stubs = Object.fromEntries(
       Object.keys(caps).flatMap((c) => (STUBBED[c] ? [[c, STUBBED[c]]] : c === 'sample' && !served(c) ? [[c, SAMPLE_UNSERVED]] : c === 'mcp' && !served(c) ? [[c, MCP_UNSERVED]] : [])),
@@ -1576,6 +1586,8 @@ export class FrameCore {
         return FrameCore.reachesAgent(viewer) && this.canSendSession();
       case 'embed.resolve':
         return this.resolveEmbed(a, req);
+      case 'artifacts.info':
+        return this.artifactOutline(a, req);
       default:
         throw new FrameError('invalid_request', `${cap}.${method} is not supported here.`);
     }
@@ -1608,6 +1620,26 @@ export class FrameCore {
     if (!found) throw new FrameError('not_found', 'The link names no artifact here.');
     if (found.id === this.id) throw new FrameError('self', 'A page does not embed itself.');
     return { id: found.id, type: found.type, title: found.title, part, ...(path && found.type === 'page' ? { path } : {}) };
+  }
+
+  /**
+   * `artifacts.info({link})`: what the page may know of another artifact of the person's without showing it: its id,
+   * type and title, a version that moves with every write, and a doc's tabs with each one's words. The link is any
+   * address of it (or its bare id); a part after `#` and a query are not read. The errors: `invalid_argument` (no
+   * link), `unsupported` (nothing here reads artifacts) and `not_found` (it names none).
+   */
+  private async artifactOutline(a: Args, req: FrameRequest | undefined): Promise<ArtifactOutline> {
+    const link = a.link;
+    if (typeof link !== 'string' || !link.length || link.length > EMBED_LINK_MAX) {
+      throw new FrameError('invalid_argument', `artifacts.info: a link of 1 to ${EMBED_LINK_MAX} characters.`);
+    }
+    const [bare = ''] = link.split('#', 1)[0]!.trim().split(/\?(.*)/s);
+    if (!bare) throw new FrameError('invalid_argument', 'artifacts.info: the link has no address.');
+    const artifacts = this.env.artifacts;
+    if (!artifacts) throw new FrameError('unsupported', 'Other artifacts are not read here.');
+    const found = await artifacts.outline(ARTIFACT_ID.test(bare) ? artifactUrl(bare) : bare, req);
+    if (!found) throw new FrameError('not_found', 'The link names no artifact here.');
+    return found;
   }
 
   /** The page's publish: its wire form (`{text}` | `{b64}` | null | `{delete:true}`, each with an optional ifMatch). */

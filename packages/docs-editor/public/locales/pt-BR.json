@@ -2904,5 +2904,9 @@
   "Add a comment on the whole artifact, or click the spot you want to comment on.": "Comente o artefato inteiro ou clique no ponto que você quer comentar.",
   "Resize comment box": "Redimensionar a caixa de comentário",
   "Drag to resize": "Arraste para redimensionar",
-  "Left and Right arrows resize this box": "As setas esquerda e direita redimensionam esta caixa"
+  "Left and Right arrows resize this box": "As setas esquerda e direita redimensionam esta caixa",
+  "{1} counting each Chinese or Japanese character": "{1} contando cada caractere chinês ou japonês",
+  "{1} of {2} counting each Chinese or Japanese character": "{1} de {2} contando cada caractere chinês ou japonês",
+  "{1} word in the document": "{1} palavra no documento",
+  "{1} words in the document": "{1} palavras no documento"
 }

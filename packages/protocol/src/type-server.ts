@@ -369,6 +369,12 @@ export const TYPE_API_ROUTES = {
    */
   artifactInfo: 'artifact.info',
   /**
+   * `POST` `TypeApiArtifactOutlineRequest` → `TypeApiArtifactOutline`: what a page that declares `artifacts` reads of
+   * the artifact a link names, without showing it: its id, type and title, a version that moves with every write, and
+   * for a doc its tabs with each one's words.
+   */
+  artifactOutline: 'artifact.outline',
+  /**
    * `POST` `TypeApiArtifactSearchRequest` → `ArtifactMatches` (artifact-search.ts): the artifacts on this computer by
    * title, for the picker of a built-in editor. An artifact of any other type is refused.
    */
@@ -402,6 +408,45 @@ export interface LinkedArtifactInfo {
   title: string;
   /** Its type's id (`slides`, `docs`, …). */
   type: string;
+}
+
+/** `POST /api/open-artifacts.type.artifact.outline`: `id` is the asking artifact, `link` any address of the one to read. */
+export interface TypeApiArtifactOutlineRequest {
+  id: string;
+  link: string;
+}
+
+/** A part of an artifact that a link can name after `#`: a doc's tab. */
+export interface ArtifactOutlinePart {
+  /** What names it in a link (`<artifact>#<id>`) and in a doc's embed input (`{tab: id}`). */
+  id: string;
+  name: string;
+  /** The part it sits under (a subtab's tab). */
+  parent?: string;
+  /** Raised by every write to the part. */
+  rev: number;
+  /** Its length (docs-core's `countWords`: Chinese and Japanese by the character, everything else by the word). */
+  words: number;
+}
+
+/** What is read of an artifact without showing it. */
+export interface ArtifactOutline {
+  id: string;
+  type: string;
+  title: string;
+  /** Changes whenever the artifact's content does, as far as its type tells; '' when the type tells nothing. */
+  version: string;
+  /** When it was last written to (ISO 8601), when known. */
+  updated?: string;
+  /** Every part's words together, for a type that counts them. */
+  words?: number;
+  /** Its parts in the order it shows them, for a type that has some: a doc's tabs. */
+  parts?: ArtifactOutlinePart[];
+}
+
+/** The answer to `artifact.outline`; `null` when the link names no artifact here. */
+export interface TypeApiArtifactOutline {
+  outline: ArtifactOutline | null;
 }
 
 /** The answer to `artifact.info`: by each link exactly as asked; links that name no artifact here are left out. */

@@ -188,6 +188,14 @@ describe('types check', () => {
     assert.ok(codes(checkType(folder('d2', good('d2', 'var key = "d2"; const capabilities = { db: {} };')), options())).errors.includes('declaration_lexical'));
     assert.ok(codes(checkType(folder('c1', good('c1', 'var key = "c1"; var capabilities = { files: {} };')), options())).errors.includes('capability_unknown'));
     assert.ok(codes(checkType(folder('c2', good('c2', 'var key = "c2"; var capabilities = { db: 3 };')), options())).errors.includes('capabilities_invalid'));
+    // `embed` is every page's undeclared, and a type's to declare.
+    const embeds = checkType(folder('c3', good('c3', 'var key = "c3"; var capabilities = { embed: {} };')), options());
+    assert.equal(embeds.ok, true, JSON.stringify(embeds.errors));
+    assert.deepEqual(embeds.capabilities, { backed: ['embed'], stubbed: [], unknown: [] });
+    // `artifacts` is declared by a page and by a type alike.
+    const reads = checkType(folder('c4', good('c4', 'var key = "c4"; var capabilities = { embed: {}, artifacts: {} };')), options());
+    assert.equal(reads.ok, true, JSON.stringify(reads.errors));
+    assert.deepEqual(reads.capabilities, { backed: ['embed', 'artifacts'], stubbed: [], unknown: [] });
     const noSkill = good('s1');
     delete noSkill['SKILL.md'];
     assert.ok(codes(checkType(folder('s1', noSkill), options())).errors.includes('skill_missing'));
@@ -304,6 +312,20 @@ describe('types from', () => {
     assert.equal(manifest.name, 'Lunch poll');
     assert.ok(manifest.uid);
     assert.match(readFileSync(join(from.dir, 'SKILL.md'), 'utf8'), /^---\nname: lunch-poll\n/);
+  });
+
+  test('a page that embeds another artifact becomes a type that declares embed', async () => {
+    const made = await api<ToolCallResult>(state, 'tools.call', {
+      name: 'Artifact',
+      arguments: { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Desk', capabilities: { db: true }, open: 'never' },
+      caller: { harness: 'dsh', session: 's-from', workspace },
+    });
+    assert.equal(made.error, undefined, JSON.stringify(made.error));
+    // A page has `embed` without declaring it; the type made from it has to ask.
+    writeFileSync(join(String(made.root), 'index.html'), `<!doctype html><html><head><title>Desk</title></head><body><div id="doc"></div><script>(async () => { const embed = await window.openArtifacts.use('embed'); await embed?.render(document.getElementById('doc'), { slug: 'art_x' }); })();</script></body></html>`);
+    const from = await api<TypesFromResponse>(state, R.typesFrom, { artifact: made.url, id: 'writing-desk' });
+    assert.equal(from.check.ok, true, JSON.stringify(from.check));
+    assert.deepEqual(readStaticDeclaration(readFileSync(join(from.dir, 'index.html'), 'utf8'))!.capabilities, { db: true, embed: {} });
   });
 
   test('refuses an artifact that is not a page', async () => {
@@ -525,6 +547,7 @@ ${o.notes === false ? '' : '<script type="text/plain" id="notes-for-claude">\nKe
     assert.equal(stripFrameRuntime(`a${RUNTIME}b${RUNTIME}c`), 'abc');
     assert.throws(() => stripFrameRuntime('<!-- frame-runtime -->x'), /no <!-- \/frame-runtime -->/);
     assert.deepEqual(capabilitiesUsed(`use('self'); x.use("room"); useCap('mcp'); use(name); use('hot'); claude.use('network')`), { inferred: ['artifact', 'room', 'mcp', 'network'], stubbed: [], unknown: [] });
+    assert.deepEqual(capabilitiesUsed(`openArtifacts.use('embed'); use('db')`), { inferred: ['embed', 'db'], stubbed: [], unknown: [] }, 'a type declares the embed its page uses');
     assert.deepEqual(capabilitiesUsed(`
       <p>import x from '/_/openartifacts:files'</p>
       <!-- <script type="module">import '/_/openartifacts:files';</script> -->

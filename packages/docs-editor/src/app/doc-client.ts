@@ -66,6 +66,14 @@ export function onLateEdits(listener: (tab: string, madeAt: number, wroteAt: num
   return () => lateListeners.delete(listener);
 }
 
+const writtenListeners = new Set<(tab: string, rev: number) => void>();
+
+/** Hears of every write to a tab, open here or not: the tab and the rev it is at now. */
+export function onTabWritten(listener: (tab: string, rev: number) => void): () => void {
+  writtenListeners.add(listener);
+  return () => writtenListeners.delete(listener);
+}
+
 const lostTabListeners = new Set<(tab: LostTab) => void>();
 
 /** Hears of tabs someone else deleted while edits made in them waited. */
@@ -276,6 +284,7 @@ export class DocClient {
         if (frame.by === 'agent') markTabChanged(frame.tab);
         if (frame.by === 'agent' && frame.withdrawn?.length) for (const listener of withdrawnListeners) listener(frame.withdrawn);
         const open = this.open.get(frame.tab);
+        for (const listener of writtenListeners) listener(frame.tab, frame.rev);
         // The person's own words in the blocks an agent's write names, to see once it is read whether it took them out.
         // A frame already read is in the shadow: its words are gone from it by now.
         if (open && frame.by === 'agent' && frame.blocks?.length && frame.rev > open.sync.serverRev) {

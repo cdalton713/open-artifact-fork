@@ -7,6 +7,7 @@ import {
   type DateStyle,
   type DocState,
   type OfflineSpan,
+  type ChipReading,
   type Writer,
   DecisionJournal,
   ErasedJournal,
@@ -28,6 +29,7 @@ import {
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { canEdit, type Viewer } from '@openartifactsai/runtime/capabilities';
 import { DocPeople } from './people.ts';
+import { docChips, docLength } from './word-count.ts';
 import type {
   DocCallAnswer,
   DocCallRequest,
@@ -111,11 +113,7 @@ function withdrawnIn(body: unknown, depth = 0): string[] {
 
 const deny = (reason: string, detail: string, extra: { index?: number; data?: DocJsonObject } = {}): DocCallAnswer => ({ verdict: 'deny', reason, detail, ...extra });
 
-/** What a tab's chips show, for {@link chipCount}: the doc's names, and the dates as the asking page writes them. */
-export interface ChipReading {
-  lookup: ChipLookup;
-  dates?: DateStyle;
-}
+export type { ChipReading };
 
 /**
  * How many times `text` is in a tab, counted as the editor's find bar counts the open tab: in each text block, along
@@ -484,6 +482,8 @@ export class DocHost {
         edit: canEdit(viewer.role),
         now: Date.now(),
       };
+    // The doc's length by tab: the page adds the tabs it does not show to the one it counts as it is typed.
+    if (member.verb === 'read' && object === 'project' && payload.kind === 'count') return { verdict: 'allow', ...(docLength(this.store, this.chipLookup()) as unknown as DocJsonObject) };
     if (member.verb === 'update' && object === 'project' && payload.kind === 'delete-file') {
       if (!canEdit(viewer.role)) return deny('not_writer', 'This link cannot edit the doc.');
       const result = deleteUpload(this.store, this.files(), typeof payload.file === 'string' ? payload.file : '', { id: viewer.id, owner: viewer.role === 'owner' });
@@ -548,12 +548,7 @@ export class DocHost {
 
   /** What the doc's chips name: its dropdown options, its tabs, and the people it knows (the names its pages get too). */
   private chipLookup(): ChipLookup {
-    const { enums, tabs } = this.store.manifest;
-    return {
-      option: (list, index) => (Object.hasOwn(enums, list) ? (enums[list]!.options[index]?.name ?? null) : null),
-      tab: id => (Object.hasOwn(tabs, id) ? tabs[id]!.name : null),
-      person: id => this.people.nameOf(id) ?? null,
-    };
+    return docChips(this.store, id => this.people.nameOf(id) ?? null);
   }
 
   /** The page's edit of a tab's prose: ops on the rev it holds, no hash guards, with its decisions kept for undo. */
