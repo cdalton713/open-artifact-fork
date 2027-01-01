@@ -127,25 +127,25 @@ export function d1Driver(db: D1Database): D1Driver {
   };
 }
 
-/** Migrations per database binding, once per isolate (a failed attempt is tried again on the next call). */
-const migrated = new WeakMap<object, Promise<void>>();
+/** The database bindings this isolate found migrated (a failed attempt is tried again on the next call). */
+const migrated = new WeakSet<object>();
 
 /**
- * Migrates the catalog once per isolate: after the first success every call is free. Safe when two isolates race:
- * each migration is one D1 batch (one transaction) with its `schema_migrations` row, so of two isolates applying the
- * same migration one commits and the other's batch fails whole (the table exists, or the version's primary key does);
- * the loser then reads the versions again and is done when every migration is recorded.
+ * Migrates the catalog once per isolate: after the first success every call is free. Safe when two isolates, or two
+ * requests of one, race: each migration is one D1 batch (one transaction) with its `schema_migrations` row, so of two
+ * applying the same migration one commits and the other's batch fails whole (the table exists, or the version's primary
+ * key does); the loser then reads the versions again and is done when every migration is recorded.
+ *
+ * Only the outcome is kept, never the promise: a promise belongs to the request that made it, and when that request's
+ * client leaves, Workers ends it and the promise never settles. Kept for the isolate, it failed every later request
+ * there ("This promise was created by a request that has since ended") until the isolate went.
  *
  * The fast path is one query: `SELECT version FROM schema_migrations` naming every version.
  */
-export function ensureMigrated(driver: SqlDriver, key: object = driver, migrations: readonly Migration[] = MIGRATIONS): Promise<void> {
-  let done = migrated.get(key);
-  if (!done) {
-    done = migrateRacing(driver, migrations);
-    done.catch(() => migrated.delete(key));
-    migrated.set(key, done);
-  }
-  return done;
+export async function ensureMigrated(driver: SqlDriver, key: object = driver, migrations: readonly Migration[] = MIGRATIONS): Promise<void> {
+  if (migrated.has(key)) return;
+  await migrateRacing(driver, migrations);
+  migrated.add(key);
 }
 
 async function recorded(driver: SqlDriver): Promise<Set<number> | null> {
@@ -167,7 +167,7 @@ async function migrateRacing(driver: SqlDriver, migrations: readonly Migration[]
       return;
     } catch (error) {
       lastError = error;
-      // Another isolate may have applied it meanwhile: done when every version is recorded now.
+      // Another isolate or request may have applied it meanwhile: done when every version is recorded now.
       if (all(await recorded(driver))) return;
       await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
     }

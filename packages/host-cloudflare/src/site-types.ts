@@ -166,23 +166,20 @@ export const policyOf = (row: Pick<SiteTypeRow, 'network'>): { contentSecurityPo
   allowedNetworkOrigins: [...row.network],
 });
 
-const tables = new WeakMap<object, Promise<void>>();
+/** The drivers whose package tables are made (not a promise: see `ensureMigrated` in `d1.ts`). */
+const tables = new WeakSet<object>();
 
 /** Makes the package tables, once per driver (a failure is tried again on the next call). */
-export function ensureTypeTables(driver: SqlDriver): Promise<void> {
-  let done = tables.get(driver);
-  if (!done) {
-    done = driver.batch([
-      {
-        sql: 'CREATE TABLE IF NOT EXISTS type_packages (uid TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, chunks INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0, written_at TEXT NOT NULL, PRIMARY KEY (uid, version))',
-      },
-      { sql: 'CREATE TABLE IF NOT EXISTS type_package_chunks (uid TEXT NOT NULL, version TEXT NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (uid, version, n))' },
-      { sql: 'CREATE TABLE IF NOT EXISTS type_skills (uid TEXT NOT NULL, version TEXT NOT NULL, skill TEXT, PRIMARY KEY (uid, version))' },
-    ]);
-    done.catch(() => tables.delete(driver));
-    tables.set(driver, done);
-  }
-  return done;
+export async function ensureTypeTables(driver: SqlDriver): Promise<void> {
+  if (tables.has(driver)) return;
+  await driver.batch([
+    {
+      sql: 'CREATE TABLE IF NOT EXISTS type_packages (uid TEXT NOT NULL, version TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, chunks INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0, written_at TEXT NOT NULL, PRIMARY KEY (uid, version))',
+    },
+    { sql: 'CREATE TABLE IF NOT EXISTS type_package_chunks (uid TEXT NOT NULL, version TEXT NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (uid, version, n))' },
+    { sql: 'CREATE TABLE IF NOT EXISTS type_skills (uid TEXT NOT NULL, version TEXT NOT NULL, skill TEXT, PRIMARY KEY (uid, version))' },
+  ]);
+  tables.add(driver);
 }
 
 const mib = (bytes: number): string => `${(bytes / MIB).toFixed(1)} MiB`;
