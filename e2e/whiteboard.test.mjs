@@ -6786,6 +6786,36 @@ describe(`whiteboard (part ${PART} of 2)`, { skip: skipFor('whiteboard') }, () =
       } finally { await p.close(); await run.run(['stop', board]); }
     });
 
+    // GitHub issue #246: the menu went away with its button as Rename page was chosen and gave the focus back to the
+    // button of the menu used before it, out of the name field: the rename ended at once.
+    it('Rename page lets the name be typed after another page\u2019s menu was open', { timeout: 60000 }, async () => {
+      const { board } = makeBoard('whiteboard-rename-menu', { a: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'first' } }, { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } });
+      const pages = () => JSON.parse(fs.readFileSync(path.join(board, 'db/board/pages.json'))).pages;
+      const item = `[...document.querySelectorAll('[role=menuitem]')].find(each => each.textContent.trim() === 'Rename page')`;
+      const p = await openBoard(board);
+      const menuOf = async id => {
+        await p.hover(...await p.evaluate(center(`[data-wb-page-row="${id}"]`)));
+        await clickStill(p, center(`[data-wb-page-row="${id}"] [data-wb-page-menu]`));
+        assert.ok(await p.waitFor(`!!${item}`, 3000), `the menu of ${id} is not open`);
+      };
+      try {
+        await clickStill(p, center('[data-wb-pages-button]'));
+        assert.ok(await p.waitFor(at('[data-wb-page-row="p2"] [data-wb-page-name]'), 3000));
+        await menuOf('p1');
+        await p.press('Escape');
+        assert.ok(await p.waitFor(`!${item}`, 3000), 'the first menu stays');
+        await menuOf('p2');
+        await clickStill(p, `(() => { const r = ${item}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+        assert.ok(await p.waitFor(`!${item}`, 3000), 'the menu stays');
+        await new Promise(resolve => setTimeout(resolve, 200));
+        assert.ok(await p.evaluate(`!!document.activeElement?.matches('[data-wb-page-rename]')`), 'the name cannot be typed over');
+        await p.type('Plans');
+        await p.press('Enter');
+        assert.ok(await until(() => pages().p2.name === 'Plans'), `the page has its new name: ${pages().p2.name}`);
+        assert.deepEqual(p.problems, []);
+      } finally { await p.close(); await run.run(['stop', board]); }
+    });
+
     it('keeps a page name being typed when the page is left', { timeout: 60000 }, async () => {
       const { board } = makeBoard('whiteboard-rename-leave', { a: { type: 'shape', kind: 'rect', x: 0, y: 0, w: 160, h: 100, color: 'yellow', text: 'first' } }, { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } });
       const pages = () => JSON.parse(fs.readFileSync(path.join(board, 'db/board/pages.json'))).pages;

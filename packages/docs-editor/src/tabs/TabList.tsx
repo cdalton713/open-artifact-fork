@@ -326,7 +326,11 @@ export function TabList({ variant, onOpened, className }: TabListProps): ReactNo
                     <PeerDots tabId={id} className="ml-1 inline-flex shrink-0" />
                   </button>
                 )}
-                {renaming !== id && <TabRowMenu tree={tree} id={id} name={name} writable={writable} onlyTab={onlyTab} onOpenChange={setMenuOpen} />}
+                {/* Out of sight, in its place, while the name is typed over. A menu taken away as its Rename is chosen gives
+                    the focus back after the name field has taken it, to whatever had it before, and that ends the rename. */}
+                <span className={renaming === id ? 'invisible absolute end-1' : 'contents'}>
+                  <TabRowMenu tree={tree} id={id} name={name} writable={writable} onlyTab={onlyTab} onOpenChange={setMenuOpen} />
+                </span>
               </div>
               {active && showHeadings && headings.length > 0 && (
                 <HeadingRows headings={headings} top={top} depth={depth} tabName={name} onJump={jump} current={current} compact={compact} />

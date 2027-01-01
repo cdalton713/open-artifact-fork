@@ -155,6 +155,51 @@ describe('docs in Chrome: small things', { skip: chromeSkip() || (!built && 'doc
     assert.deepEqual(doc.page.problems, []);
   });
 
+  // GitHub issue #246: the menu went away with its button as Rename was chosen and gave the focus back to whatever had it
+  // before (the button that opens the picker, another tab's menu button), out of the name field: the rename ended at once.
+  for (const [where, list, first] of [
+    ['in the tab picker', '[aria-label="Tabs panel"]', async doc => doc.click(`document.querySelector('[data-testid="tab-rail-trigger"]')`)],
+    ['beside the text, after another tab\u2019s menu was open', '[data-tabs-aside]', async (doc, menuOf) => {
+      await menuOf('Tab 1');
+      await doc.page.press('Escape');
+      await doc.sees(`!document.querySelector('[role="menu"]')`, 'the first menu stays');
+    }],
+  ]) {
+    it(`Rename in a tab's menu ${where} lets the name be typed`, T, async () => {
+      const doc = await open('menu-rename', { doc: { markdown: 'First tab.' }, batch: [{ verb: 'create', object: 'file', payload: { name: 'Notes' } }, ...(list === '[data-tabs-aside]' ? [TABS_AT_LEFT] : [])] });
+      const row = name => `[...document.querySelectorAll('${list} [data-tab-row]')].find(each => each.title === ${JSON.stringify(name)})`;
+      const typing = `document.activeElement?.getAttribute('aria-label') === 'Tab name'`;
+      const menuOf = async name => {
+        await doc.page.hover(...(await doc.place(row(name))));
+        await doc.click(`${row(name)}.closest('[data-tab-line]').querySelector('[data-tab-menu]')`);
+        await doc.sees(menuItem('Rename'), `the menu of ${name} is not open`);
+      };
+      await first(doc, menuOf);
+      await menuOf('Notes');
+      await doc.place(menuItem('Rename'));
+      await doc.inDoc(`(() => {
+        window.places = new window.Set();
+        const look = () => {
+          const box = document.querySelector('[role="menu"]')?.getBoundingClientRect();
+          if (!box) return;
+          window.places.add(Math.round(box.x) + ',' + Math.round(box.y));
+          window.requestAnimationFrame(look);
+        };
+        look();
+      })()`);
+      await doc.click(menuItem('Rename'));
+      await doc.sees(`!document.querySelector('[role="menu"]')`, 'the menu stays');
+      await pause(200);
+      assert.ok(await doc.inDoc(typing), 'the name cannot be typed over');
+      assert.equal((await doc.inDoc('[...window.places]')).length, 1, 'the menu moved as it went');
+      await doc.page.type('Plans');
+      await doc.page.press('Enter');
+      await doc.sees(row('Plans'), 'the list does not have the new name');
+      assert.ok(await until(async () => (await docs.json(['read', doc.root])).files.some(file => file.name === 'Plans'), 5000), 'the doc does not have the new name');
+      assert.deepEqual(doc.page.problems, []);
+    });
+  }
+
   it('the marks at the page edge open for a mouse that moves over them, not for one they appear under', T, async () => {
     const doc = await open('edge', { doc: { markdown: '# One\n\nText.\n\n## Two\n\nText.\n\n## Three\n\nText.' }, batch: [{ verb: 'create', object: 'file', payload: { name: 'Notes' } }, TABS_AT_LEFT] });
     const marks = `document.querySelector('[data-testid="edge-lines-door"]')`;

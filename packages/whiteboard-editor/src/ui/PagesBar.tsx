@@ -530,7 +530,6 @@ function PageRow(props: PageRowProps) {
   const stays = readOnly ? undefined : pageStays(page.id);
   const depth = Math.min(page.depth, MAX_INDENT);
   const underId = `wb-page-under-${page.id}`;
-  const showMenu = !renaming;
   const anyMove = moves.up !== undefined || moves.down !== undefined || moves.into !== undefined || moves.out !== undefined;
   return (
     <div
@@ -615,7 +614,9 @@ function PageRow(props: PageRowProps) {
           )}
         </>
       )}
-      {showMenu ? (
+      {/* Out of sight, in its place, while the name is typed over. A menu taken away as its Rename is chosen gives the
+          focus back after the name field has taken it, to whatever had it before, and that ends the rename. */}
+      <span className={renaming ? 'invisible absolute end-0' : 'contents'}>
         <ChromeMenu
           align="start"
           side="right"
@@ -664,7 +665,7 @@ function PageRow(props: PageRowProps) {
             </>
           )}
         </ChromeMenu>
-      ) : null}
+      </span>
     </div>
   );
 }
