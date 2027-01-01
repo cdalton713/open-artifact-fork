@@ -234,7 +234,12 @@ export interface WriteOptions {
   requireIfMatch?: boolean;
   /** Check the resulting document after patching and reading any file reference, before applying the batch. */
   documentProblem?: (path: string, next: unknown, previous: unknown) => string | undefined;
+  /** Name every document of the batch that {@link documentProblem} refuses, not only the first. */
+  everyProblem?: boolean;
 }
+
+/** How many refused documents one answer names. */
+const PROBLEMS_SHOWN = 10;
 
 function pageOf(opts: ReadOptions): { limit: number | null; offset: number } {
   let limit: number | null = null;
@@ -520,9 +525,12 @@ export class DbStore extends EventEmitter {
     const seen = new Set<string>();
     const conflicts: Record<string, unknown> = {};
     const unguarded: string[] = [];
+    const refused: string[] = [];
     const checkDocument = (path: string, next: unknown, before: unknown): void => {
       const problem = opts.documentProblem?.(path, next, before);
-      if (problem) throw dbError('invalid_argument', `${path}: ${problem} Nothing was written.`);
+      if (!problem) return;
+      if (!opts.everyProblem) throw dbError('invalid_argument', `${path}: ${problem} Nothing was written.`);
+      refused.push(`${path}: ${problem}`);
     };
     const plan = (writes as DbWrite[]).map((w) => {
       const op = w?.op;
@@ -586,6 +594,14 @@ export class DbStore extends EventEmitter {
       checkDocument(p, result, have);
       return { op, path: p, data };
     });
+    if (refused.length) {
+      const more = refused.length - PROBLEMS_SHOWN;
+      throw dbError(
+        'invalid_argument',
+        refused.length === 1 ? `${refused[0]} Nothing was written.` : `${refused.length} documents do not fit. ${refused.slice(0, PROBLEMS_SHOWN).join(' ')}${more > 0 ? ` And ${more} more.` : ''} Nothing was written.`,
+        { fix: 'Correct the fields named, then send the whole batch again.' },
+      );
+    }
     const conflicted = Object.keys(conflicts);
     if (conflicted.length) {
       throw dbError('conflict', `${conflicted.length === 1 ? `${conflicted[0]} changed` : `${conflicted.length} documents changed`} since you read it: nothing was written.`, {

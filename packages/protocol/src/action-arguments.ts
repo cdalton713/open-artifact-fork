@@ -37,7 +37,7 @@ export const ACTION_ARGUMENTS: Record<ToolName, Record<string, readonly string[]
     update: ['url', 'path', 'collection', 'doc_id', 'data', 'file_path', 'if_match'],
     delete: ['url', 'path', 'collection', 'doc_id', 'if_match'],
     str_replace: ['url', 'path', 'collection', 'doc_id', 'field', 'old', 'new', 'if_match'],
-    batch: ['url', 'writes'],
+    batch: ['url', 'writes', 'out_file'],
   },
   ArtifactComments: {
     read: ['url', 'thread_id', 'all', 'since'],

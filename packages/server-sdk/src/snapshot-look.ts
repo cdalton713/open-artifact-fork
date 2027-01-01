@@ -71,6 +71,8 @@ export interface InnerLook {
   motion?: { afterMs: number; changed: boolean };
   /** The camera's `read` once more after the last click/hover that worked; undefined without one. */
   readAfter?: unknown;
+  /** What can be clicked then, as {@link clickable}; with {@link readAfter}. */
+  clickableAfter?: string;
 }
 
 /** What {@link watchInnerPage} answers: optional pre-picture setup, then the watch finished after the first picture. */
@@ -241,8 +243,9 @@ function argText(arg: Record<string, unknown>): string {
 /**
  * Shared by the outline and the aim: what role and name an element has (a short form of the browser's own), whether
  * it shows, and how a selector finds it. A selector is `role=<role>`, with `[name="<words>"]` (any part of the name,
- * case ignored; `[name="<words>" s]`: the whole name, case kept), or any CSS selector; either may end in `>> nth=<n>`,
- * the n-th (from 0) of what it finds on screen. Anything after ` — ` outside quotes is an outline line's note.
+ * case ignored; `[name="<words>" s]`: the whole name, case kept), `text=<words>` (the innermost elements that show
+ * those words, case ignored; `text="<words>"`: whose words are exactly those), or any CSS selector; each may end in
+ * `>> nth=<n>`, the n-th (from 0) of what it finds on screen. Anything after ` — ` outside quotes is an outline line's note.
  */
 const FINDING = String.raw`
   const squash = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -317,6 +320,8 @@ const FINDING = String.raw`
     return line;
   };
   const ROLE = /^role=([a-z]+)(?:\[name=(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')(?:\s*([is]))?\])?$/i;
+  const TEXT = /^text=(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|(.+))$/i;
+  const NO_TEXT = /^(script|style|noscript|template|head|title|meta|link)$/;
   /** Everything the selector finds on screen, in the page's order; throws on a selector that is not one. */
   const findAll = (raw) => {
     let selector = selectorPart(String(raw)).trim();
@@ -338,6 +343,19 @@ const FINDING = String.raw`
         const has = nameOf(el);
         return exact ? has === squash(name) : has.toLowerCase().includes(squash(name).toLowerCase());
       });
+    } else if (TEXT.test(selector)) {
+      const text = TEXT.exec(selector);
+      const quoted = text[1] ?? text[2];
+      const want = squash((quoted ?? text[3]).replace(/\\(.)/g, '$1'));
+      const low = want.toLowerCase();
+      const has = (el) => {
+        if (NO_TEXT.test(el.localName) || !squash(el.textContent).toLowerCase().includes(low) || !shown(el)) return false;
+        const words = squash(el.innerText);
+        return quoted === undefined ? words.toLowerCase().includes(low) : words === want;
+      };
+      const all = new Set(want ? [...document.querySelectorAll('body, body *')].filter(has) : []);
+      // The innermost: an element none of whose children shows the words too.
+      found = [...all].filter((el) => ![...el.children].some((child) => all.has(child)));
     } else {
       found = [...document.querySelectorAll(selector)].filter(shown);
     }
@@ -710,6 +728,9 @@ export async function watchInnerPage(cdp: DevTools, top: string, page: InnerPage
           }
         }
         const readAfter = !screenOffsets && pictures.length && read ? await read() : undefined;
+        // What the clicks opened can be clicked in the next call: the list once more, as the page is now.
+        const frameAfter = readAfter === undefined ? null : await pageFrame().catch(() => null);
+        const clickableAfter = frameAfter ? String((await evaluate(frameAfter.session, CLICKABLE_SCRIPT).catch(() => '')) ?? '') : undefined;
         return {
           trouble: [...loads.values(), ...consoles.values()],
           leftOut,
@@ -721,6 +742,7 @@ export async function watchInnerPage(cdp: DevTools, top: string, page: InnerPage
           ...(failed ? { failed } : {}),
           ...(motion ? { motion } : {}),
           ...(readAfter === undefined ? {} : { readAfter }),
+          ...(clickableAfter === undefined ? {} : { clickableAfter }),
         };
       } finally {
         stop();

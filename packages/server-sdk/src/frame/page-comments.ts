@@ -98,6 +98,19 @@ export interface PageAnchorController {
   readonly areas: undefined;
 }
 
+/** Whether what a page sends to the agent can be sent, and whether anybody is there to take it. */
+export interface PageAgentStatus {
+  /** What `canSendToAgent()` answers. */
+  send: 'available' | 'no_session' | 'off' | 'writers_only';
+  /** The session that owns the artifact: connected, not connected, or there is none. */
+  session: 'online' | 'offline' | 'none';
+  /** True when what is sent now starts a turn in that session or reaches the one it runs; false: it is saved and waits. */
+  listening: boolean;
+  name: string | null;
+  /** How many of what pages sent still wait to be taken, where the host can tell. */
+  waiting?: number;
+}
+
 export interface FrameComments {
   openComposer(options?: { element?: Element }): Promise<Opened>;
   anchorFor(element: Element): PageElementAnchor;
@@ -109,6 +122,7 @@ export interface FrameComments {
   list(): Promise<PageCommentThread[]>;
   sendToAgent(options: PageCommentSend): Promise<{ status: 'handled'; reply?: string } | { status: WakeStatus | 'unknown'; threadId: string; commentId: string; thread: PageCommentThread; reply?: string }>;
   canSendToAgent(): Promise<'available' | 'no_session' | 'off' | 'writers_only'>;
+  agentStatus(): Promise<PageAgentStatus>;
   onSendToAgent(listener: PageCommentListener): () => void;
   customAnchors(callbacks?: FrameAnchorCallbacks): Promise<PageAnchorController>;
 }

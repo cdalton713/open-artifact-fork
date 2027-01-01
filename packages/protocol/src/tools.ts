@@ -284,7 +284,7 @@ export interface ArtifactDataArgs {
   where?: DataWhere[];
   /** query: one sort. */
   order_by?: { field: string; dir?: 'asc' | 'desc' };
-  /** list / query: page size (default 100, at most 1000). */
+  /** list / query: page size (default 100, at most 1000); 0 answers how many there are and no documents. */
   limit?: number;
   /** list / query: the `next_cursor` of the previous page. */
   cursor?: string;
@@ -293,7 +293,7 @@ export interface ArtifactDataArgs {
   field?: string;
   old?: string;
   new?: string;
-  /** get / list / query: write the result to this JSON file and return only its path and counts. */
+  /** get / list / query: write the result to this JSON file and return only its path and counts. batch: the row of each write goes there. */
   out_file?: string;
 }
 
@@ -617,9 +617,9 @@ const DATA_SCHEMA: ToolInputSchema = {
       description: 'query: [{field, op, value}], all must hold. op: ==, !=, <, <=, >, >=, in, not-in (up to 30 values), array-contains.',
     },
     order_by: { type: 'object', additionalProperties: true, description: 'query: {field, dir: "asc" | "desc"}.' },
-    limit: { type: 'integer', description: 'list / query: how many documents (default 100, at most 1000).' },
+    limit: { type: 'integer', description: 'list / query: how many documents (default 100, at most 1000). 0 answers only total, how many there are: to check what you wrote without reading it back.' },
     cursor: { type: 'string', description: 'list / query: the next_cursor of the previous page.' },
-    out_file: { type: 'string', description: 'get / list / query: write the result to this JSON file (absolute, or relative to the workspace) and return only its path and counts.' },
+    out_file: { type: 'string', description: 'get / list / query: write the result to this JSON file (absolute, or relative to the workspace) and return only its path and counts. batch: the row of each write goes there, and the answer has {written, ops}: how many were made and of which kind (a batch is written whole or not at all).' },
     writes: {
       type: 'array',
       items: { type: 'object', additionalProperties: true },
@@ -695,7 +695,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
     '- help {name?}: what an action takes, or one of the topics it lists without a name.',
   ].join('\n'),
   ArtifactData:
-    'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one; str_replace changes one passage of a long text field. Replacing or deleting an existing document needs if_match: the sha256 you read, or "*". Your writes show live on open pages.',
+    'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one; str_replace changes one passage of a long text field. The writes differ in what they need: set over an existing document and delete need if_match (the sha256 you read, or "*"), update and str_replace do not. Your writes show live on open pages.',
   ArtifactComments:
     'Comments and Ask-pane requests the person leaves on their artifact\'s page, kept on this computer (no outside service). read lists the threads, each with its stable number n (#12 on its pin); a message the person drew on carries annotation: marks in the artifact\'s own units (space), the things they touch (targets), and picture, the path of a PNG in the artifact folder with the marks on it (on this computer, open it with your file tools). reply answers one (thread_id is after ";thread=" in the message, the thread\'s "#12", or, for what the person typed in the Ask pane or on the page, the ID on the message\'s "Request:" line), with resolve: true when a comment thread is done; resolve and reopen change a thread\'s state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only what was sent to you, and threads the person asked you about in this conversation (for one that was not sent to you, pass asked_in: "chat"), in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.',
 };

@@ -127,6 +127,7 @@ import {
   HELP_ACTION,
   toolInput,
 } from '@openartifactsai/protocol';
+import { countDataRead, summarizeDataWrites } from '@openartifactsai/protocol';
 import type { InstallAsk } from './install-requests.ts';
 import { MediaFailure } from './media/command.ts';
 import { SendFailure } from './send/provider.ts';
@@ -300,6 +301,12 @@ const draftWords = (targets: readonly { drafts?: SendDrafts }[]): string[] => {
 };
 /** How many of a document's pictures an agent is told of, to pick a cover from. */
 const SEND_PICTURES_SHOWN = 30;
+
+/** A type whose page is its own and whose content is records: nothing is written into its folder by hand. */
+const recordsOnly = (type: Pick<TypeInfo, 'runtime' | 'store' | 'id'>): boolean => type.runtime === 'frame' && type.store === 'db' && !isPageType(type as TypeInfo);
+/** The same next step for such a type: records through ArtifactData where the others say files in root. */
+const forRecords = (next: string): string =>
+  next.replace('write the files they describe into root', 'write the records they describe with ArtifactData').replace('write the first playable batch into root', 'write the first batch of records with ArtifactData');
 
 const AFTER_CREATE = `Ask first whatever the instructions say to ask before a first build, then write the files they describe into root, then show it: ${SHOW_IT}.`;
 const AFTER_CREATE_EARLY_CHECK = `Ask first whatever the instructions say to ask before a first build, write the first playable batch into root, then show it right away so the person watches progress live (${SHOW_IT}) before finishing the rest and running Artifact {action: "call", url, name: "check"}.`;
@@ -844,6 +851,9 @@ export function capabilityNotes(capabilities: Record<string, unknown> | null | u
     ...(names.includes('mcp') ? mcpPublishCheck(capabilities).notes : []),
   ];
 }
+
+/** Where a type writes out the calls its artifacts take under the Artifact tool, for the agents of types that build on it. */
+const CALLS_REFERENCE = 'reference/calls.md';
 
 /** The files of a type's `reference/` folder (`reference/<name>`, sorted, one level); empty when it has none. */
 export function typeReferenceFiles(dir: string): string[] {
@@ -1597,7 +1607,9 @@ export class Tools {
    */
   private forHarness(top: TypeInfo, args: ArtifactArgs, caller: SessionRef, moreTemplates = 0): { steps: string; existing?: QuickstartArtifact[]; rules?: string; replaces: string[] } {
     const where = typeLocation(top);
-    const steps = quickstartSteps({ ...this.stepsOptions(caller), ...(where.remote && where.origin ? { remote: where.origin } : {}) });
+    // The steps name a check only for a type that has one, and files only for a type whose content is files.
+    const fill = { check: this.hasCheck(top, null), snapshot: !!(top.entry && top.entry.kind !== 'static' && top.entry.actions), records: recordsOnly(top) };
+    const steps = quickstartSteps({ ...this.stepsOptions(caller), ...(where.remote && where.origin ? { remote: where.origin } : {}), fill });
     const reuse = harnessProfile(caller.harness).policy?.reuse ?? 'workspace';
     const existing = reuse === 'none' ? null : this.similarTo(top, `${args.title ?? ''} ${args.intent ?? args.query ?? ''}`, caller, reuse);
     return {
@@ -1869,6 +1881,13 @@ export class Tools {
       typeReferenceFiles(type.dir).length
         ? `- The instructions below are the part every artifact needs. A reference/<file> they name is in ${join(type.dir, 'reference')}: read one when you reach the work it is for, with your file tool or Artifact {action: "read", type_url: "${typeUrl(type.id)}", path: "reference/<file>"}.`
         : null,
+      // A type it builds on (openArtifacts.uses) that writes out its calls: the agent reads them before its first call there.
+      ...type.uses.flatMap((use) => {
+        const used = this.o.types.get(use, caller?.workspace);
+        return used && typeReferenceFiles(used.dir).includes(CALLS_REFERENCE)
+          ? [`- This type builds on ${use}. Before your first call on a ${use} artifact, read Artifact {action: "read", type_url: "${typeUrl(use)}", path: "${CALLS_REFERENCE}"}: each call it takes, written out whole.`]
+          : [];
+      }),
       actions?.length ? "- The type's actions, run with Artifact call:" : null,
       ...(actions ?? []).map((a) => `  - ${a.name}: ${a.title} — Artifact {action: "call", url, name: "${a.name}"${argsShape(a.schema)}} (${a.effect ?? 'write'})`),
       !actions && declares
@@ -2244,7 +2263,7 @@ export class Tools {
       source: typeSourceOf(template ?? type).source,
       ...(template ? this.templateResult(template, type) : this.startResult(type)),
       next: this.showing(
-        opening === 'after_first_write'
+        (recordsOnly(type) ? forRecords : (next: string) => next)(opening === 'after_first_write'
           ? check
             ? AFTER_CREATE_OPENING_CHECK
             : AFTER_CREATE_OPENING
@@ -2258,7 +2277,7 @@ export class Tools {
                 : AFTER_CREATE_EARLY
               : check
                 ? AFTER_CREATE_CHECK
-                : AFTER_CREATE,
+                : AFTER_CREATE),
         caller,
       ),
       ...(isPageType(type) ? { capabilities: record.capabilities ?? {} } : {}),
@@ -3624,11 +3643,18 @@ export class Tools {
       return out;
     };
     const write = async (writes: Record<string, unknown>[]): Promise<ToolCallResult> => {
+      // Where the rows go is settled first: a file that is refused leaves the store as it was.
+      const file = args.out_file ? this.dataFile(record, args.out_file, base, this.workspaceDirectory(caller)) : null;
       // require_if_match: a set or delete over an existing document must say which version it replaces.
       const out = await db('open-artifacts.db.write', { writes, require_if_match: true });
       const results = Array.isArray(out.writes) ? (out.writes as Record<string, unknown>[]) : [];
       const shaKnown = results.every((r) => r.op === 'delete' || typeof r.sha256 === 'string');
-      return { url: artifactUrl(record.id), ...out, ...(shaKnown ? {} : { notes: [DATA_NO_SHA_NOTE] }) };
+      const notes = shaKnown ? {} : { notes: [DATA_NO_SHA_NOTE] };
+      if (!file) return { url: artifactUrl(record.id), ...out, ...notes };
+      // The row of each write is in the file; the answer says how many were made.
+      const text = `${JSON.stringify(out, null, 2)}\n`;
+      writeFileSync(file, text);
+      return { url: artifactUrl(record.id), out_file: file, bytes: Buffer.byteLength(text), ...summarizeDataWrites(out), ...notes };
     };
     switch (args.action) {
       case 'get':
@@ -3637,13 +3663,15 @@ export class Tools {
         if (args.action === 'query' && !docPath) throw new OpenArtifactsError('invalid_argument', 'query needs collection: the documents to search.');
         const read: Record<string, unknown> = { path: docPath || '' };
         if (args.action !== 'get') {
-          const limit = args.limit ?? (docPath ? DATA_PAGE : DATA_PAGE_MAX);
-          if (!Number.isInteger(limit) || limit < 1 || limit > DATA_PAGE_MAX) throw new OpenArtifactsError('invalid_argument', `limit: 1 to ${DATA_PAGE_MAX}.`);
+          // limit 0 asks how many there are: the whole page is read for its total, and no document is answered.
+          const limit = args.limit === 0 ? DATA_PAGE_MAX : (args.limit ?? (docPath ? DATA_PAGE : DATA_PAGE_MAX));
+          if (!Number.isInteger(limit) || limit < 1 || limit > DATA_PAGE_MAX) throw new OpenArtifactsError('invalid_argument', `limit: 0 (only the total), or 1 to ${DATA_PAGE_MAX}.`);
           read.limit = limit;
           if (args.cursor) read.cursor = args.cursor;
         }
         if (args.action === 'query') read.query = { where: args.where ?? [], ...(args.order_by ? { orderBy: args.order_by } : {}) };
-        const out = await db('open-artifacts.db.read', read);
+        const whole = await db('open-artifacts.db.read', read);
+        const out = args.action !== 'get' && args.limit === 0 ? countDataRead(whole) : whole;
         this.o.store.update(record.id, { agentSeenAt: now(), updatedAt: record.updatedAt });
         const notes: string[] = [];
         const docs = Array.isArray(out.docs) ? (out.docs as Record<string, unknown>[]) : null;
@@ -3668,12 +3696,18 @@ export class Tools {
     }
   }
 
-  /** A read's result written to a JSON file: the agent reads it from disk instead of its context. */
-  private dataToFile(record: ArtifactRecord, result: ToolCallResult, outFile: string, base: string, workspace: WorkspaceDirectory | null): ToolCallResult {
+  /** The file `out_file` names, its folder made: outside the artifact's folder, where a file would become part of the artifact. */
+  private dataFile(record: ArtifactRecord, outFile: string, base: string, workspace: WorkspaceDirectory | null): string {
     // In a workspace-confined daemon, the file is in the caller's workspace, its real path (a link there is followed).
     const file = workspace ? workspace.resolve(resolve(base, outFile)) : resolve(base, outFile);
     if (file === record.root || file.startsWith(record.root + sep)) throw new OpenArtifactsError('bad_path', 'out_file goes outside the artifact folder: a file there would become part of the artifact.');
     mkdirSync(dirname(file), { recursive: true });
+    return file;
+  }
+
+  /** A read's result written to a JSON file: the agent reads it from disk instead of its context. */
+  private dataToFile(record: ArtifactRecord, result: ToolCallResult, outFile: string, base: string, workspace: WorkspaceDirectory | null): ToolCallResult {
+    const file = this.dataFile(record, outFile, base, workspace);
     const { notes, url: _url, third_party_notice: notice, ...data } = result;
     const text = `${JSON.stringify(data, null, 2)}\n`;
     writeFileSync(file, text);

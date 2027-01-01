@@ -311,7 +311,8 @@ it, not from your own tool)`。还没有作品、只读类型时，标题是
 - **大作品文件清单分页**：`Artifact {action: "read", url}`（以及带 `path` 读取文件夹）每页最多返回 400 个文件，并附带 `total_files`。还有更多文件时会返回 `next_cursor`，传入 `cursor`（及可选 `limit`，上限 400）即可继续翻页。
 - **带上版本校验（`if_match` / revision）**：
   - `Artifact {action: "publish", url, files, if_match}`：传入上次读取得到的各文件 `sha256`。
-  - `ArtifactData` 对已有文档执行 `set` / `delete` 时传入 `if_match: "<sha256>"`。
+  - `ArtifactData` 对已有文档执行 `set` / `delete` 时传入 `if_match: "<sha256>"`（或 `"*"`，不管现在是什么都替换）。`update` 和 `str_replace` 不用带：它们改的是文档现在的字段。
+- **大量记录**：`ArtifactData` 的 `batch`（最多 500 条写入）要么整批写入，要么一条也不写，所以不会有“失败的那几条”：被拒绝时会说明哪里不对，什么也没写。带上 `out_file`，每条写入的结果行写进那个 JSON 文件，回答只有 `{written, ops}`（写了几条、各是哪种）。`list` 或 `query` 带 `limit: 0` 只回答 `total`，不带文档，用来核对写进去多少条就够了。
   - `sheets` / `docs` 执行 `update` 时传入当前版本号（`base` / `ifRev`）。
   - 遇到冲突（`conflict`）时，重新读取最新版本、合并修改后再写。冲突结果里的 `executionStatus: "not_executed"` 表示什么都没写。
 - **限定工作区的应用**：有些应用用 `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1` 启动 daemon。在那里，工作区外的目录或文件路径（动作的 `file` / `out`，ArtifactData 的 `file_path` / `out_file`）回答 `not_granted`；改用工作区里的路径。
@@ -470,6 +471,7 @@ open-artifacts types from-skill <文件夹> --base docs --id <id>             # 
 open-artifacts types check <id|文件夹> [--for-share]                      # 有错误时退出码为 1
 open-artifacts types list                                                 # scope、source、version、uid、dir
 open-artifacts types pack <id|文件夹> [--out <文件|文件夹>]               # 写出 <id>-<version>.zip，交给别人
+open-artifacts --sandbox <目录> [--types <目录>] daemon run | <命令> …    # 在 <目录> 里起一个独立实例，试类型时不动作品库
 ```
 
 把类型发布到网站（`open-artifacts types publish <id> [--remote <站点>] [--visibility private|site|link]`、

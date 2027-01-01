@@ -3,6 +3,7 @@ import { ChromeButton } from '@openartifactsai/editor-kit/react';
 import { isComposingKey } from '@openartifactsai/ui';
 import { ArrowUp, LoaderCircle, Sparkles, X } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
+import { useHost } from '../app/host.ts';
 import { useDocs } from '../app/store.ts';
 import { useRefused } from '../comments/refused.ts';
 import { useCommentUi } from '../comments/store.ts';
@@ -21,6 +22,7 @@ export function useAskOffered(): boolean {
   useCommentUi(state => state.agent);
   useDocs(state => state.writable);
   useProposedEdits();
+  useHost(state => state.askAgent);
   return canAskInText();
 }
 

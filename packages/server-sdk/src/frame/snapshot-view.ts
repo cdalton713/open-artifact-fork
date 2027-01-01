@@ -29,6 +29,7 @@ const READS: ReadonlySet<string> = new Set([
   'permissions.request',
   'comments.list',
   'comments.canSendToAgent',
+  'comments.agentStatus',
   'room.peers',
   'room.canSendToAgentSession',
 ]);

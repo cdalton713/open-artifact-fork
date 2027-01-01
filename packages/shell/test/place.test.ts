@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { gotoCommand, placeOf, previewPlace, sharedPlace } from '../src/shell/place.ts';
+import { gotoCommand, placeOf, placeType, previewPlace, sharedPlace } from '../src/shell/place.ts';
 
 describe('the place the host is told about', () => {
   it('takes the place a page reports for its own type', () => {
@@ -13,6 +13,21 @@ describe('the place the host is told about', () => {
     assert.deepEqual(gotoCommand('page', '#/orders/7'), { cmd: 'goto_anchor', hash: '#/orders/7' });
     assert.equal(gotoCommand('data', '#/orders/7'), null);
     assert.equal(placeOf('page', { openArtifacts: 'page_anchor', hash: '' }), null);
+  });
+
+  it('gives a custom type with a page of its own the places of a page artifact', () => {
+    const novel = { type: 'novel', pagePlaces: true as const };
+    assert.equal(placeType(novel), 'page');
+    assert.equal(placeType({ type: 'novel' }), 'novel');
+    assert.equal(placeType({ type: 'slides' }), 'slides');
+    assert.equal(placeType(null), undefined);
+    assert.equal(placeOf(placeType(novel), { openArtifacts: 'page_anchor', hash: '#/chapters/7' }), '#/chapters/7');
+    assert.deepEqual(gotoCommand(placeType(novel), '#scenes'), { cmd: 'goto_anchor', hash: '#scenes' });
+    assert.equal(sharedPlace(placeType(novel), '#scenes'), '#scenes');
+    assert.equal(sharedPlace(placeType(novel), '#settings'), '');
+    // Without it the type has no places, as before.
+    assert.equal(gotoCommand('novel', '#scenes'), null);
+    assert.equal(placeOf('novel', { openArtifacts: 'page_anchor', hash: '#scenes' }), null);
   });
 
   it('keeps a page\'s own views apart from the names the Shell keeps', () => {

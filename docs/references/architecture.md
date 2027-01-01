@@ -94,6 +94,24 @@ event. Only the window with the local session's tab should respond. It focuses t
 browser can open the page and replies with `opened`. The profile's `open: "browser"` applies if no window has
 checked in recently, the window reports failure or no answer arrives within eight seconds.
 
+#### The shapes of a page's records (`db.records`)
+
+A declaration may say what the records of a collection hold (`capabilities.db.records`, read by
+`compileRecordShapes` in `packages/protocol/src/db-records.ts`). `FrameCore` keeps the shapes, and the agent's write
+action (`open-artifacts.db.write`, behind `ArtifactData` on this computer and on a host) passes `recordProblem` to
+`writeDb` as its `documentProblem` with `everyProblem`, so every record of a batch that does not fit is named and
+nothing is written. The page's own writes (`db` capability calls) are not checked. `types check` reports a shape
+that does not read (`db_records_invalid`).
+
+#### An instance of its own (`--sandbox`)
+
+`open-artifacts --sandbox <dir> [--types <dir>] <command> …` (`packages/daemon/src/sandbox.ts`, read at the top of
+`executeCli`) runs any command against an instance kept whole in `<dir>`: it sets `OPEN_ARTIFACTS_HOME`
+(`<dir>/home`), `OPEN_ARTIFACTS_TYPE_SERVER_HOME` (`<dir>/type-servers`), `OPEN_ARTIFACTS_HOME_WORKSPACE`
+(`<dir>/workspace`) and `OPEN_ARTIFACTS_USER_TYPES` (`--types`, else `<dir>/types`), takes out
+`OPEN_ARTIFACTS_INSTALLED_TYPES` and `OPEN_ARTIFACTS_EXTRA_TYPES`, and turns off the browser, the desktop app and the
+statistics. The flag wins over the same variables in the environment, and a daemon the command starts inherits them.
+
 #### The `agents` command
 
 `open-artifacts agents …` (`packages/daemon/src/agent-apps/`, wired in `src/bin/open-artifacts.ts`) finds the agent apps on a
@@ -2394,7 +2412,9 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   the top of the window (`page/reading-place.ts`). A page answers `__frame_hot_held` to a capture that comes while an input
   method composes, and the shell waits up to `COMPOSING_MS`.
   A page's `#name` (`PAGE_FRAGMENT`) goes up as `page_anchor` to the Shell's address and the host's `place`, and
-  comes back down as the `goto_anchor` chrome command. Motion uses `FILM_PLACE_FRAGMENT` for page and version
+  comes back down as the `goto_anchor` chrome command. A custom type with a page of its own has the same places: its
+  boot says `pagePlaces` (the daemon for a `frame` type that is not a page type, a host for a published type), and the
+  Shell reads the type through `placeType`. Motion uses `FILM_PLACE_FRAGMENT` for page and version
   links, watch mode and moment links. The Shell delivers a fragment such as `#page-dawn-t2` or
   `#version-short-watch-t4.5` via `goto_moment`. The film chooses the cut before seeking and reports its
   lasting version and watch mode with `film_place`. The Shell updates its own URL and the host's `place`.
@@ -2483,9 +2503,13 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   place, `start.ts`, and the doc's own tab list is left out, `PageCards.tsx`) and `tools: 'writing'` (the foot
   toolbar, the mode and the save state stay in sight with the bar's room, `FootBar.tsx`, `TabsFrame.tsx`; the caret
   keeps clear of the toolbar, `editor/caret-room.ts`; each tab's place is kept for the visit, `tab-scroll.ts`).
+  `ask`, the page's mark for one asking, is said back as `asked`, and a new mark opens the named tab again
+  (`hearHost`); a tab asked for that the doc does not have is told as `missing` (`missingTab`); `askAgent: false`
+  takes the doc's own Ask Agent away (`offersAsk`'s `withheld`).
   `app/host-tell.ts` emits `{doc: {tab, words, documentWords, rev, saved, state}}` through `shell.embedEmit`, at most
   every 200 ms. The lengths are `docs-core`'s `countWords` (`word-count.ts`: text with Han or kana by the character,
-  punctuation included, the rest by `Intl.Segmenter`'s words), the same function the More menu's third line, the docs
+  punctuation included, the rest by `Intl.Segmenter`'s words; `countLength` gives with it how many of the words are
+  punctuation marks, told beside every count as `punctuation`), the same function the More menu's third line, the docs
   type server (`type-server/src/docs/word-count.ts`, `read project` with `{kind: 'count'}`) and the agent's `read`
   use; the page adds the server's count of the other tabs to its own of the tabs it holds (`app/doc-words.ts`).
   Tests: `docs-core/test/word-count.test.ts`, `docs-editor/test/host.test.ts` and `caret-room.test.ts`,
@@ -2495,7 +2519,10 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   present, which is this computer. `artifacts.info` goes to the daemon's Type API `artifact.outline`
   (`packages/daemon/src/artifact-outline.ts`), which finds the artifact as `artifact.info` does and, for a doc, asks
   its type server for the count (`ArtifactOutline`: `id`, `type`, `title`, `version`, `updated`, `words`, `parts`);
-  `artifacts.watch` is the runtime asking again every few seconds while the page is in sight. Tests:
+  `artifacts.watch` is the runtime asking again every few seconds while the page is in sight; a look that fails is
+  told to the watch's `onError`, once per kind of failure. `artifacts.open` is answered by the inner shell
+  (`openArtifact` in `client/shell.ts`): it reads the link with `artifacts.info` and follows the Shell's address of
+  the artifact in a new tab, only with a click behind the call. Tests:
   `server-sdk/test/frame-artifacts.test.ts`, `daemon/test/artifact-outline.test.ts`, `e2e/type-embed.test.mjs`.
 - **Embeds in a page** (`use('embed')`, on this computer and on a site; granted to every page artifact undeclared, and to
   the page of a type people make when the type's declaration names `embed`, `FrameCore.applyDeclaration`): the runtime (`frame/client/runtime.ts`) asks `embed.resolve`

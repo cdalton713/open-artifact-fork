@@ -1,8 +1,8 @@
 /**
  * Where each tab was being read: going back to a tab, reloading the page or opening the doc again returns there. Only
- * a tab opened by name returns; a link or a comment that goes to a place scrolls there itself. Turning Viewing on or
- * off, which draws the text anew, stays on the words being read, and so does a window that gets another width, which
- * wraps the lines anew: a phone unfolded, folded or turned.
+ * a tab opened by name returns, and shows from its top when no place is kept for it; a link or a comment that goes to
+ * a place scrolls there itself. Turning Viewing on or off, which draws the text anew, stays on the words being read,
+ * and so does a window that gets another width, which wraps the lines anew: a phone unfolded, folded or turned.
  *
  * A place is the blocks at the top of the window, by their ids, so it holds when the text above them changes. This
  * browser tab's own place comes first, then the one last read in this browser. An editor inside a card keeps neither;
@@ -117,6 +117,13 @@ export function keepTabScroll(scroller: HTMLElement, page: HTMLElement, artifact
   const stores = !artifactId ? [] : !inCard ? [placesIn(() => globalThis.sessionStorage), placesIn(() => globalThis.localStorage)] : useHost.getState().writing ? [inVisit(artifactId)] : [];
   const kept = () => stores.map(store => store.read()?.[tab]).find(place => place) ?? [];
   const asking = asked ? asked.place ?? kept() : [];
+  // Opened by name with no place kept: from its top. The text of the tab before may still be drawn, and a tab that
+  // takes its place before the window is laid out again would be left where that one was read. A tab drawn anew
+  // (`place` given, even when it names no block) stays where it is.
+  if (asked && !asked.place && !asking.length) {
+    scroller.scrollTop = 0;
+    asked = null;
+  }
   if (inCard && !stores.length && !asking.length) return () => {};
 
   // Set while the text is still drawing down to a place, or wrapping anew around it: what scrolls meanwhile is not the person's.

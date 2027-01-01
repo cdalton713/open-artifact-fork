@@ -52,7 +52,7 @@ describe('counting characters', () => {
 describe('counting a tab', () => {
   it('counts each block as its own line, so words at the edges of two blocks stay two', () => {
     const count = countDoc(doc(para('first line'), para('second')), [], chips);
-    assert.deepEqual(count, { tab: { words: 3, segmented: 3, characters: 16 }, selected: null });
+    assert.deepEqual(count, { tab: { words: 3, punctuation: 0, segmented: 3, characters: 16 }, selected: null });
   });
 
   it('counts code but not a block drawn as a picture, nor a table of contents', () => {
@@ -93,8 +93,8 @@ describe('counting a selection', () => {
   it('counts what the selection covers, across blocks', () => {
     // "two three" in the first paragraph, "four" in the second.
     const count = countDoc(sample, [{ from: 5, to: 20 }], chips);
-    assert.deepEqual(count.selected, { words: 3, segmented: 3, characters: 13 });
-    assert.deepEqual(count.tab, { words: 5, segmented: 5, characters: 22 });
+    assert.deepEqual(count.selected, { words: 3, punctuation: 0, segmented: 3, characters: 13 });
+    assert.deepEqual(count.tab, { words: 5, punctuation: 0, segmented: 5, characters: 22 });
   });
 
   it('has no selection for a caret', () => {
@@ -103,17 +103,17 @@ describe('counting a selection', () => {
   });
 
   it('counts half a word as a word', () => {
-    assert.deepEqual(countDoc(sample, [{ from: 2, to: 3 }], chips).selected, { words: 1, segmented: 1, characters: 1 });
+    assert.deepEqual(countDoc(sample, [{ from: 2, to: 3 }], chips).selected, { words: 1, punctuation: 0, segmented: 1, characters: 1 });
   });
 
   it('counts a chip whole once the selection touches it', () => {
     const d = doc(para('hi ', nodes.mention!.create({ label: 'Ada Lovelace' })));
-    assert.deepEqual(countDoc(d, [{ from: 4, to: 5 }], chips).selected, { words: 2, segmented: 2, characters: 13 });
+    assert.deepEqual(countDoc(d, [{ from: 4, to: 5 }], chips).selected, { words: 2, punctuation: 0, segmented: 2, characters: 13 });
   });
 
   it('says 0 selected over a proposed insertion alone', () => {
     const d = doc(para('keep ', schema.text('new', [marks.suggestIns!.create({ suggestId: 's1' })])));
-    assert.deepEqual(countDoc(d, [{ from: 6, to: 9 }], chips).selected, { words: 0, segmented: 0, characters: 0 });
+    assert.deepEqual(countDoc(d, [{ from: 6, to: 9 }], chips).selected, { words: 0, punctuation: 0, segmented: 0, characters: 0 });
   });
 
   it('counts each cell of a cell selection on its own', () => {
@@ -127,18 +127,18 @@ describe('counting a selection', () => {
       }
     });
     const state = EditorState.create({ doc: d, selection: CellSelection.create(d, first, last) });
-    assert.deepEqual(countEditor(state, chips).selected, { words: 4, segmented: 4, characters: 19 });
+    assert.deepEqual(countEditor(state, chips).selected, { words: 4, punctuation: 0, segmented: 4, characters: 19 });
   });
 });
 
 describe('the count in words', () => {
   it('says the tab’s words and characters, in the singular for one', () => {
-    assert.deepEqual(countLines({ tab: { words: 1204, segmented: 1204, characters: 1 }, selected: null }), ['1,204 words in this tab', '1 character']);
-    assert.deepEqual(countLines({ tab: { words: 1, segmented: 1, characters: 7 }, selected: null }), ['1 word in this tab', '7 characters']);
+    assert.deepEqual(countLines({ tab: { words: 1204, punctuation: 0, segmented: 1204, characters: 1 }, selected: null }), ['1,204 words in this tab', '1 character']);
+    assert.deepEqual(countLines({ tab: { words: 1, punctuation: 0, segmented: 1, characters: 7 }, selected: null }), ['1 word in this tab', '7 characters']);
   });
 
   it('says what is selected out of the whole', () => {
-    assert.deepEqual(countLines({ tab: { words: 30, segmented: 30, characters: 160 }, selected: { words: 2, segmented: 2, characters: 9 } }), ['2 of 30 words selected', '9 of 160 characters']);
+    assert.deepEqual(countLines({ tab: { words: 30, punctuation: 0, segmented: 30, characters: 160 }, selected: { words: 2, punctuation: 0, segmented: 2, characters: 9 } }), ['2 of 30 words selected', '9 of 160 characters']);
   });
 });
 

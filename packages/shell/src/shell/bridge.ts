@@ -96,7 +96,7 @@ import {
 } from './model.ts';
 import { pageBehindDialog } from './page-inert.ts';
 import { watchPrintKey } from './print-key.ts';
-import { acceptsAnchor, gotoCommand, placeOf } from './place.ts';
+import { acceptsAnchor, gotoCommand, placeOf, placeType } from './place.ts';
 import { setPrintedHeight } from './printed-height.ts';
 import { onDevices } from './device-shell.ts';
 import { onSamplePermission } from './sample-permission.ts';
@@ -551,7 +551,7 @@ function tellSaved(): void {
 function hostGoto(hash: unknown): void {
   const boot = useShell.getState().boot;
   if (!boot || typeof hash !== 'string') return;
-  const cmd = gotoCommand(boot.type, hash);
+  const cmd = gotoCommand(placeType(boot), hash);
   if (cmd) places.go(cmd);
   else tellPlace();
 }
@@ -563,12 +563,12 @@ function tellPlace(): void {
 
 function onPageMessage(message: PageToShell, event: MessageEvent): void {
   const store = useShell.getState();
-  const reported = store.boot ? placeOf(store.boot.type, message) : null;
+  const reported = store.boot ? placeOf(placeType(store.boot), message) : null;
   if (reported !== null) {
     place = reported;
     tellPlace();
     // Not the last words of a document the Shell is reloading away from.
-    if (!leaving) places.placed(store.boot!.type, reported);
+    if (!leaving) places.placed(placeType(store.boot!), reported);
   }
   switch (message.openArtifacts) {
     case 'request_comment_mode':
@@ -655,9 +655,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'page_anchor':
       // The view a page shows by its fragment: the address follows, so a reload or a copied link opens it again.
-      if ((store.boot?.type === 'page' || store.boot?.type === 'data') && typeof message.hash === 'string'
-        && (message.hash === '' || acceptsAnchor(store.boot.type, message.hash)) && location.hash !== message.hash) {
-        if (message.hash !== '' || acceptsAnchor(store.boot.type, location.hash)) history.replaceState(history.state, '', location.pathname + location.search + message.hash);
+      if ((placeType(store.boot) === 'page' || store.boot?.type === 'data') && typeof message.hash === 'string'
+        && (message.hash === '' || acceptsAnchor(placeType(store.boot), message.hash)) && location.hash !== message.hash) {
+        if (message.hash !== '' || acceptsAnchor(placeType(store.boot), location.hash)) history.replaceState(history.state, '', location.pathname + location.search + message.hash);
       }
       break;
     case 'current_slide': {
@@ -974,7 +974,7 @@ export function openedAsView(): boolean {
 /** Starts both protocols. Call once the boot is known; returns a function that stops them. */
 export function startBridge(): () => void {
   const followPage = (): void => {
-    const type = useShell.getState().boot?.type;
+    const type = placeType(useShell.getState().boot);
     if (type === undefined) return;
     const cmd: ChromeCommand | null = type === 'docs' && location.hash ? { cmd: 'goto_doc', hash: location.hash } : gotoCommand(type, location.hash);
     if (cmd) places.go(cmd);

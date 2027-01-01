@@ -427,7 +427,7 @@ const EDITORS_TOLD_A_LANGUAGE: ReadonlySet<string> = new Set(['data', 'design', 
  * person chose or the browser asks for. English is every editor's own default, so an English browser adds nothing;
  * English that was said or `chosen` does.
  */
-export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' | 'snapshot'>>, shellHref: string, embedded = false, viewer = '', chosen = false): string | null {
+export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<ShellBoot, 'type' | 'typeServer' | 'cloud' | 'snapshot' | 'pagePlaces'>>, shellHref: string, embedded = false, viewer = '', chosen = false): string | null {
   if (!boot.page) return null;
   const shell = new URL(shellHref);
   const thread = shell.searchParams.get(SHELL_PARAMS.comment);
@@ -478,6 +478,8 @@ export function pageAddress(boot: Pick<ShellBoot, 'page' | 'id'> & Partial<Pick<
       const embedder = shell.searchParams.get(SHELL_PARAMS.embedder);
       if (embedder) at.searchParams.set(SHELL_PARAMS.embedder, embedder);
     }
+    // A custom type's own page opens at the place in the address too, as a page artifact does.
+    if (boot.pagePlaces && boot.type !== 'page' && isPagePlace(shell.hash)) at.hash = shell.hash;
     if (boot.type === 'page') {
       if (isPagePlace(shell.hash)) at.hash = shell.hash;
       const path = pagePathOf(shell.searchParams.get(SHELL_PARAMS.path));

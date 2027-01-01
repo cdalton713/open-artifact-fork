@@ -292,16 +292,43 @@ const STEP_CREATE = `**Create it:** \`Artifact {action: "publish", type_url: "op
 const STEP_CREATE_QUICKSTART = `**Create it** with the \`create\` call of this answer, with a short title in place of \`<name>\`.
    ${FOLDER_RULE}`;
 
-const STEP_FILL = `**Fill it.** The result carries the artifact's \`url\`, its \`root\` folder, its \`view_url\` and the type's
-   \`instructions\`. Follow them exactly: they say which files to write into \`root\` (with your own file tools, or, when
-   you have none, with \`Artifact {action: "publish", url, files}\`) and how to check them
+/** What the Fill step says is written, and how it is checked: the parts {@link fillStep} says another way for a type that differs. */
+const FILL_FILES = `they say which files to write into \`root\` (with your own file tools, or, when
+   you have none, with \`Artifact {action: "publish", url, files}\`)`;
+const FILL_CHECK = ` and how to check them
    (\`Artifact {action: "call", url, name: "check"}\`); fix what the check reports. When you can look at images,
-   \`Artifact {action: "call", url, name: "snapshot"}\` returns a screenshot's path. Never run the type's own
+   \`Artifact {action: "call", url, name: "snapshot"}\` returns a screenshot's path.`;
+const FILL_RECORDS = `they say which records to write with \`ArtifactData\` (this type keeps its content as records,
+   not as files in \`root\`)`;
+const FILL_NO_CHECK = `. This type has no \`check\` action: do not call one. When you can look at images,
+   \`Artifact {action: "call", url, name: "snapshot"}\` returns a screenshot's path: look at what you made.`;
+const FILL_NO_ACTIONS = `. This type has no actions: call neither \`check\` nor \`snapshot\`.`;
+
+const STEP_FILL = `**Fill it.** The result carries the artifact's \`url\`, its \`root\` folder, its \`view_url\` and the type's
+   \`instructions\`. Follow them exactly: ${FILL_FILES}${FILL_CHECK} Never run the type's own
    \`scripts/cli.mjs open | serve | share | wait\`: the daemon serves the page. For pictures, speech, transcripts,
    music, sound effects and video the instructions start with what makes each now and how to call it (\`media\` with
    \`kind\` needs \`modify\`, even for transcription; a video answers as a task). A file you made with a tool of your own
    goes in with \`upload\`: add \`provenance: {kind, app: true, request?: {prompt?, text?}}\` for a tool your app has
    built in, or \`{kind, source, model?, request?}\` for another, never a key.`;
+
+/** What differs in the Fill step for the type an artifact is made from. */
+export interface FillOptions {
+  /** False for a type without a \`check\` action: the step names none. */
+  check?: boolean;
+  /** False for a type without actions at all: the step names no \`snapshot\` either. */
+  snapshot?: boolean;
+  /** True for a type whose content is records written with ArtifactData, not files in the folder. */
+  records?: boolean;
+}
+
+/** The Fill step for a type: the skill's own, but for what the type does another way. */
+export function fillStep(o: FillOptions = {}): string {
+  let step = STEP_FILL;
+  if (o.records) step = step.replace(FILL_FILES, FILL_RECORDS);
+  if (o.check === false) step = step.replace(FILL_CHECK, o.snapshot === false ? FILL_NO_ACTIONS : FILL_NO_CHECK);
+  return step;
+}
 
 const SHOW_HEAD = `**Show it.** If the create result says \`open: "after_first_write"\` (the default when your app shows pages), the
    page opens by itself in your app once you write. Otherwise, once the content is written — or right after the first
@@ -437,8 +464,11 @@ const TOPIC_ITEMS = {
   \`changed\`, \`read\` lists the files they touched in \`changed_files\`, and \`notes\` say so: read those files again
   before writing. When you write through the tools, pass the \`sha256\` you read as \`if_match\`
   (\`Artifact {action: "publish", url, files, if_match}\`; \`ArtifactData\` \`set\` and \`delete\` of an existing document
-  need it). On a \`conflict\`, merge your change into \`current\` and write again; \`executionStatus: "not_executed"\` on
-  it means nothing was written.`,
+  need it, \`update\` and \`str_replace\` do not). On a \`conflict\`, merge your change into \`current\` and write again;
+  \`executionStatus: "not_executed"\` on it means nothing was written.`,
+    `Many records: an \`ArtifactData\` \`batch\` is written whole or not at all, and with \`out_file\` its answer is
+  \`{written, ops}\` (the row of each write goes to the file). \`list\` or \`query\` with \`limit: 0\` answers \`total\`
+  and no documents: enough to check what you wrote.`,
     `Some apps keep you to your workspace: there a folder or a file path outside it (an action's \`file\` or \`out\`,
   ArtifactData's \`file_path\` or \`out_file\`) answers \`not_granted\`. Use a path inside the workspace instead.`,
   ],
@@ -880,10 +910,10 @@ export function skillTypesSection(types: readonly SkillTypeLine[] | null): strin
  * without choosing the type), how comments come back, what the app asks the person first, and its "Later". What an
  * agent needs only sometimes is in the topics of `help` ({@link helpTopic}).
  */
-export function quickstartSteps(o: SkillOptions & { comments?: CommentRoute; remote?: string }): string {
+export function quickstartSteps(o: SkillOptions & { comments?: CommentRoute; remote?: string; fill?: FillOptions }): string {
   const confirm = confirmNote(o.confirm);
   const parts = [
-    numbered([STEP_MATERIAL, STEP_CREATE_QUICKSTART, STEP_FILL, showStep(o), tellStep(o)]),
+    numbered([STEP_MATERIAL, STEP_CREATE_QUICKSTART, fillStep(o.fill), showStep(o), tellStep(o)]),
     o.remote ? remoteNote(o.remote) : null,
     PENDING,
     COMMENTS_ROUTE[o.comments ?? 'inbox'],

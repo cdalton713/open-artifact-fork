@@ -209,7 +209,7 @@ Page 没有独立的类型 CLI：页面需要守护进程来提供。
 | `screens` | `true`（最多 12 屏）或整数 `1`–`12`，从顶部到底部拍摄长页面：总高度不超过屏数上限时逐屏推进，更长时在顶部与底部之间均匀分布采样（不可与 `scroll`、`hovers`、`clicks`、`after_ms` 或 `compare_capture` 同时使用） | 无 |
 | `compare_capture` | `true`，按 `_agent/capture/capture.json` 记录的视口尺寸与每屏纵向偏移拍摄，返回 `pairs: [{screen, y, original, current}]` 便于逐屏对比（不可与 `screens`、`scroll`、`hovers`、`clicks` 或 `after_ms` 同时使用） | `false` |
 | `hovers` | 最多 10 个选择器（与 `clicks` 合计），用真实鼠标移动依次悬停，每次悬停后多拍一张 PNG | 无 |
-| `clicks` | 最多 10 个选择器（与 `hovers` 合计），在页面里依次点击，每点一次多拍一张 PNG：`clickable` 里的一行（`role=tab[name="Pricing"]`，第二个匹配写 `role=button >> nth=1`），或 CSS 选择器 | 无 |
+| `clicks` | 最多 10 个选择器（与 `hovers` 合计），在页面里依次点击，每点一次多拍一张 PNG：`clickable` 里的一行（`role=tab[name="Pricing"]`，第二个匹配写 `role=button >> nth=1`）、`text=<页面上显示的字>`（`text="保存"` 表示文字正好是这几个字），或 CSS 选择器。做完之后结果里多出 `outline_after` 和 `clickable_after`：点完之后页面上的文字和可以点的东西 | 无 |
 | `wait_ms` | 拍首张截图前额外等待稳定下来的毫秒数（0 到 5000） | 0 |
 | `after_ms` | 首张截图后再等指定毫秒（100 到 5000）拍第二张 PNG，并返回 `motion: {after_ms, changed}` 验证画面是否真的动了 | 无 |
 

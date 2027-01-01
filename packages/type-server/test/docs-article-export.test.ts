@@ -79,6 +79,15 @@ test('the action offers the format, which is how a target knows a doc can be sen
   assert.ok((action.schema.properties.format.enum as readonly string[]).includes('article'));
 });
 
+test('a relative out is refused before anything is written: it would be read against the type’s own folder', async () => {
+  for (const args of [{ out: 'chapter.md' }, { format: 'pdf', out: './out/doc.pdf' }, { format: 'article', out: 'article' }]) {
+    const answer = await runDocAction('export', args, { root: join(tmpdir(), 'no-such-doc'), owner });
+    assert.equal(answer.status, 400, JSON.stringify(args));
+    assert.match(JSON.stringify(answer.body), /bad_request/);
+    assert.match(JSON.stringify(answer.body), /out is an absolute path/);
+  }
+});
+
 test('every picture a service can’t take is made into one it can', { skip: noChrome }, async t => {
   const { root, out } = await example(t);
   const made = await article(root, out, { links: 'notes', pictures: { types: ['image/png', 'image/jpeg'], maxBytes: 1_000_000, maxWidth: 2160 } });

@@ -29,7 +29,7 @@ function writeFixtureType(dir: string): void {
     `<!doctype html><html><head><meta charset="utf-8"><title>t</title><script>(() => {
   // artifact.json
   var key = "fixture";
-  var capabilities = { artifact: {}, db: { rules: [{ path: "", write: "admin" }] }, comments: { customAnchors: true }, assets: {}, user: {}, mcp: {}, flags: { keys: ["fixture_flag"] } };
+  var capabilities = { artifact: {}, db: { rules: [{ path: "", write: "admin" }], records: { chapters: { required: ["title"], fields: { title: "string", order: "integer", status: ["draft", "done"] } } } }, comments: { customAnchors: true }, assets: {}, user: {}, mcp: {}, flags: { keys: ["fixture_flag"] } };
   var monitoring = { readyTimeoutS: 30 };
 
   // the rest of the page
@@ -285,6 +285,42 @@ describe('frame-host', () => {
     await capCall('db', 'set', { path: 'notes/b', data: { n: 5 } });
     assert.deepEqual(JSON.parse(readFileSync(join(root, 'db', 'notes', 'b.json'), 'utf8')), { n: 5 });
     assert.equal((await capCall('db', 'update', { path: 'notes/none', data: { n: 1 } })).error.code, 'invalid_argument');
+  });
+
+  it('db: an agent\'s record is held to the shape its collection declares, and the page\'s own is not', async () => {
+    const write = (writes: unknown[]) => openArtifacts('actions/open-artifacts.db.write', { id: ID, args: { writes } });
+    // One record that does not fit: the field is named, and nothing of the batch is written.
+    const one = await write([
+      { op: 'set', path: 'chapters/c1', data: { title: 'Arrival', order: 1, status: 'draft' } },
+      { op: 'set', path: 'chapters/c2', data: { title: 'Storm', order: 'two' } },
+    ]);
+    assert.equal(one.status, 400);
+    assert.equal(one.json.code, 'invalid_argument');
+    assert.equal(one.json.message, 'chapters/c2: order is "two"; it takes a whole number. Nothing was written.');
+    assert.equal(existsSync(join(root, 'db', 'chapters', 'c1.json')), false);
+    // Several: each is named in one answer.
+    const several = await write([
+      { op: 'set', path: 'chapters/c1', data: { order: 1 } },
+      { op: 'set', path: 'chapters/c2', data: { title: 'Storm', status: 'finished' } },
+      { op: 'set', path: 'notes/free', data: { anything: [1, 2] } },
+    ]);
+    assert.equal(several.json.message, '2 documents do not fit. chapters/c1: title is missing (a string). chapters/c2: status is "finished"; it takes one of "draft", "done". Nothing was written.');
+    assert.match(several.json.fix, /send the whole batch again/);
+    assert.equal(existsSync(join(root, 'db', 'notes', 'free.json')), false);
+    // Records that fit are written; a collection with no shape takes anything.
+    const good = await write([
+      { op: 'set', path: 'chapters/c1', data: { title: 'Arrival', order: 1, status: 'draft' } },
+      { op: 'set', path: 'notes/free', data: { anything: [1, 2] } },
+    ]);
+    assert.equal(good.status, 200, JSON.stringify(good.json));
+    // The page writes what its own code makes: a status the shape does not list.
+    await capCall('db', 'update', { path: 'chapters/c1', data: { status: 'wip' } });
+    assert.equal(JSON.parse(readFileSync(join(root, 'db', 'chapters', 'c1.json'), 'utf8')).status, 'wip');
+    // The agent may change another field of that record, and is held to the fields it changes.
+    assert.equal((await write([{ op: 'update', path: 'chapters/c1', data: { title: 'The arrival' } }])).status, 200);
+    const changed = await write([{ op: 'update', path: 'chapters/c1', data: { order: 1.5 } }]);
+    assert.equal(changed.json.message, 'chapters/c1: order is 1.5; it takes a whole number. Nothing was written.');
+    assert.equal((await write([{ op: 'delete', path: 'chapters/c1', if_match: '*' }])).status, 200);
   });
 
   it('self.publish writes files with ifMatch and answers conflict', async () => {

@@ -476,12 +476,43 @@ describe('site mode: several people of different levels on one instance', () => 
     }
   });
 
+  it('agentStatus tells whether anybody is there to take what is sent, beside whether it can be sent', async () => {
+    const { core } = mount();
+    const told = (core as unknown as { env: FrameEnv }).env;
+    const presence = (value: unknown): void => {
+      told.daemon = { available: true, touch: async () => ({}) as never, presence: async () => value as never };
+      (core as unknown as { presenceCache: unknown }).presenceCache = null;
+    };
+    const status = async () => (await cap(core, 'owner', 'comments', 'agentStatus', {})).result;
+    try {
+      // The owner's session is connected and is woken: somebody listens.
+      presence({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Codex', waiting: 0 });
+      assert.deepEqual(await status(), { send: 'available', session: 'online', listening: true, name: 'Codex', waiting: 0 });
+      // It went away: what is sent is saved (canSendToAgent still says available) and waits.
+      presence({ presence: 'offline', canSend: true, canSendSession: true, busy: false, agentName: 'Codex', waiting: 2 });
+      assert.deepEqual(await status(), { send: 'available', session: 'offline', listening: false, name: 'Codex', waiting: 2 });
+      assert.equal((await cap(core, 'owner', 'comments', 'canSendToAgent', {})).result, 'available');
+      // Connected, in an app that starts no turn by itself: not listening either.
+      presence({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Cursor', wakesIdle: false });
+      assert.deepEqual(await status(), { send: 'available', session: 'online', listening: false, name: 'Cursor' });
+      // No owner, and a host that tells less.
+      presence({ presence: 'none', canSend: true, canSendSession: false, busy: false, agentName: 'Agent' });
+      assert.deepEqual(await status(), { send: 'available', session: 'none', listening: false, name: 'Agent' });
+      presence({ canSend: false });
+      assert.deepEqual(await status(), { send: 'no_session', session: 'none', listening: false, name: null });
+    } finally {
+      core.close();
+    }
+  });
+
   it('the agent: only an editor who may comment reaches it', async () => {
     const { core, agent } = mount();
     try {
       assert.equal((await cap(core, 'viewer', 'comments', 'sendToAgent', { anchor: {}, text: 'do it' })).error.code, 'not_granted');
       assert.equal((await cap(core, 'member', 'comments', 'sendToAgent', { anchor: {}, text: 'do it' })).error.code, 'forbidden');
       assert.equal((await cap(core, 'member', 'comments', 'canSendToAgent', {})).result, 'writers_only');
+      // Nothing of the session is told to someone who may not send.
+      assert.deepEqual((await cap(core, 'member', 'comments', 'agentStatus', {})).result, { send: 'writers_only', session: 'none', listening: false, name: null });
       for (const who of ['viewer', 'member']) {
         assert.equal((await cap(core, who, 'room', 'sendToAgentSession', { data: { do: 'it' } })).error.code, 'not_permitted', who);
         assert.equal((await cap(core, who, 'room', 'canSendToAgentSession', {})).result, false);

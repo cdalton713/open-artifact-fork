@@ -43,9 +43,9 @@ export const DOC_ACTIONS = [
   },
   {
     name: 'update',
-    title: 'Ops on a tab body, or a change to a drawing, a tab, a dropdown list or the doc: {call: {ref, payload}}',
+    title: 'Ops on a tab body ({call: {tab?, ops, ifRev?}}), or a change to a drawing, a tab, a dropdown list or the doc: {call: {ref, payload}}',
     effect: 'write',
-    schema: { type: 'object', properties: { call: { type: 'object', description: '{ref: {object, id}, payload: {ops, ifRev?} | …}.' } }, required: ['call'] },
+    schema: { type: 'object', properties: { call: { type: 'object', description: '{tab?, ops, ifRev?} for a tab body, or {ref: {object, id}, payload: {ops, ifRev?} | …}.' } }, required: ['call'] },
   },
   {
     name: 'delete',
@@ -57,7 +57,7 @@ export const DOC_ACTIONS = [
     name: 'batch',
     title: 'Several members in one transaction: {call: {batch: [members]}} (tabs, drawings, dropdown lists, ops)',
     effect: 'write',
-    schema: { type: 'object', properties: { call: { type: 'object', description: '{batch: [{verb, object | ref, payload, $lid?}, …]}.' } }, required: ['call'] },
+    schema: { type: 'object', properties: { call: { type: ['object', 'array'], description: '{batch: [{verb, object | ref, payload, $lid?}, …]}, or the list of members alone.' } }, required: ['call'] },
   },
   {
     name: 'export',
@@ -144,6 +144,19 @@ function openStore(root: string): DocStore | DocActionAnswer {
   }
 }
 
+/**
+ * A call in the form the doc's calls take, from the shorter ones the command line takes too (SKILL.md, The calls):
+ * an update of a tab's body as `{tab?, ops, ifRev?, suggest?}` (without a tab, the first one), and a batch as the
+ * list of its members. So the JSON a command takes is what the action of the same name takes.
+ */
+function wholeCall(name: DocActionName, call: unknown): Json {
+  if (name === 'batch' && Array.isArray(call)) return { batch: call };
+  if (!isRecord(call)) return {};
+  if (name !== 'update' || isRecord(call.ref) || !(Array.isArray(call.ops) || isRecord(call.payload))) return call;
+  const { tab: _tab, ...payload } = isRecord(call.payload) ? call.payload : call;
+  return { ref: { object: 'node', id: typeof call.tab === 'string' ? call.tab : '' }, payload };
+}
+
 /** Runs one of the agent's calls on the doc in `root` and answers its JSON (`ok: false` with a code when refused). */
 export async function runDocAction(name: DocActionName, args: Json, context: DocActionContext): Promise<DocActionAnswer> {
   const { root, owner, host } = context;
@@ -172,7 +185,7 @@ export async function runDocAction(name: DocActionName, args: Json, context: Doc
     case 'update':
     case 'delete':
     case 'batch': {
-      const given = isRecord(args.call) ? args.call : {};
+      const given = wholeCall(name, args.call);
       if (name === 'read' && given.engine === 'widget' && isRecord(given.payload) && given.payload.kind === 'screenshot') {
         const store = host?.store ?? openStore(root);
         if (!(store instanceof DocStore)) return store;
@@ -202,8 +215,18 @@ export async function runDocAction(name: DocActionName, args: Json, context: Doc
   }
 }
 
+/**
+ * Why `out` is refused, or null. A relative path would be read against the folder this server runs in (the docs
+ * type's own), not against the caller's: the file would land where nobody looks for it. The command line resolves the
+ * path it is given before it asks.
+ */
+const RELATIVE_OUT = 'out is an absolute path: a relative one is not read against your folder. Give the whole path of the file to write.';
+const outRefusal = (args: Json): DocActionAnswer | null => (typeof args.out === 'string' && args.out && !path.isAbsolute(args.out) ? refused(400, 'bad_request', RELATIVE_OUT) : null);
+
 async function exportAction(args: Json, context: DocActionContext): Promise<DocActionAnswer> {
   const { root, owner, host, workspace, hosted } = context;
+  const relative = outRefusal(args);
+  if (relative) return relative;
   if (args.facts === true || args.format === 'article') return articleAction(args, context);
   const given = typeof args.format === 'string' ? (args.format === 'md' ? 'markdown' : args.format) : 'markdown';
   if (!isExportFormat(given)) return refused(400, 'bad_format', `No export as ${given}: markdown, docx, pdf, html or text.`);

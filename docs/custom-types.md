@@ -52,6 +52,26 @@ dialog then shows the type's folder and a prompt to give your agent, which build
   and save on the page. `--template data` keeps it in the artifact's database, which the page and the agent change
   together.
 - The scaffold works as written: you can make an artifact of it straight away.
+- The steps an agent gets when it makes an artifact follow the type. For a type that keeps its content in the
+  database (`"openArtifacts": {"store": "db"}` in `artifact-type.json`) they say to write records with `ArtifactData`,
+  not files into the folder. A type with a page of its own has no `check` action, so they name none and point the
+  agent to `snapshot` for a look at the page.
+- `detect` in `artifact-type.json` lists the files that mark a folder as this type's. Until one of them exists, a new
+  artifact shows Open Artifacts' own page that waits for the agent, and not your page. If your page has an empty
+  state of its own (a form to start from, a first-run guide), leave `detect` out and your page shows from the start.
+- A type that keeps records can say what a record holds, in its declaration block:
+  `var capabilities = { db: { records: { chapters: { required: ['title'], fields: { title: 'string', order: 'integer', status: ['draft', 'done'] }, closed: true } } } };`.
+  A record the agent writes that does not fit is then refused at once, with the field named (`chapters/c2: order is
+  "two"; it takes a whole number.`), and nothing of that batch is written, so a wrong record never sits unseen until
+  the page fails to show it. A field takes a kind (`string`, `number`, `integer`, `boolean`, `object`, `array`,
+  `string[]`, `number[]`) or the list of the values it may hold; `required` lists the fields every record has;
+  `closed: true` refuses fields that are not named; a collection under a record is written `'books/{id}/notes'`.
+  Only the agent's writes are checked, never what your own page writes, and `types check` reports a shape it cannot
+  read.
+- A page with several views keeps the view it shows in its address, after `#`: a name such as `#outline` or a route
+  such as `#/chapters/7`. The address of the artifact follows, so a reload or a copied link opens the same view, and
+  the page is told (a `hashchange`) when the address changes. `#settings`, `#sidebar`, `#customize`, `#upgrade`,
+  `#downloads` and anything starting with `#comment-` are not the page's.
 
 Your agent has a guide to building a type out: `/open-artifacts new-type` (it is in the skill, at
 `reference/new-type.md`). It covers the folder, the declaration block at the top of the page, the capabilities a page
@@ -159,13 +179,24 @@ view.onMessage(({ doc }) => {
 - A link in the text can still take the person to another tab. The doc tells you the tab it shows; set your input's
   `tab` to it, as the example does. An `update` that says nothing new is not sent, so without this your list could not
   name the tab it asked for last.
+- `ask` is a mark of your own for one asking: a string of up to 64 characters or a whole number, for example a
+  counter. The doc says it back as `asked` in every message from then on, so you can tell a message that answers
+  your asking from one sent just before it. An input with a new mark is a new asking: the doc opens the tab it names
+  again, even when your input before named the same tab.
+- A chapter whose tab was deleted: when the doc has no tab by the id your input names, it stays at the tab it shows
+  and its message has `missing`, the id you asked for. Show your own "this chapter's text is gone" then.
 - `tools: 'writing'` keeps the doc's toolbar at the foot, its mode (Editing, Suggesting, Viewing) and whether the words
   are saved in sight, and keeps the line being written clear of the toolbar. Comments, formatting and the doc's
   shortcuts work as in the doc itself. The embed's own footer has **Open**, which opens the doc on its own.
+- `askAgent: false` leaves the doc's own **Ask Agent** out. The doc's Ask Agent writes a comment on the doc, which the
+  agent session that owns the doc answers; a page with its own button for its own agent says `askAgent: false`, so
+  the person meets one way to ask, not two.
 - The doc tells your page, when it opens and as the person types, the tab it shows (`tab`), that tab's length
   (`words`), the whole doc's (`documentWords`, `null` until it is known), the tab's revision (`rev`), and whether every
   word is saved (`saved`, with `state` for why not). The lengths are the doc's own count by the character
-  ([Docs](types/docs.md), Word count).
+  ([Docs](types/docs.md), Word count); `punctuation` and `documentPunctuation` say how many of those are punctuation
+  marks, so your page can show the length with or without them. `asked` and `missing` are in the message only when
+  they have something to say.
 
 ### Read another artifact without showing it
 
@@ -182,11 +213,25 @@ const stop = artifacts.watch(doc, (info) => draw(info));
 
 - Every artifact answers its `id`, `type` and `title`. A doc also answers its tabs in order (`parts`: `id`, `name`,
   `rev`, `words`, and `parent` for a subtab), the words of all of them, when it was last written to (`updated`) and a
-  `version` that is another value after every write.
+  `version` that is another value after every write. Beside each `words` is `punctuation`, how many of them are
+  punctuation marks: Chinese writing is often measured without them, so show `words - punctuation` where that is what
+  your people go by.
 - `watch` calls you now and after each change (it looks every 3 seconds while your page is in sight). Keep each
   part's `rev` in your own content to tell later which chapters changed since you last brought them in.
+- When the doc can no longer be read (it was deleted, say), `watch` keeps trying and your handler hears nothing. Pass
+  `onError` to hear of it: `artifacts.watch(doc, draw, { onError: (error) => showGone(error.code) })`. It is called
+  once for as long as the looks fail the same way, and your handler is called again when one works.
+- `artifacts.open(link)` opens another artifact in a new tab: the whole doc beside your page, a map, another volume.
+  Add `#<tab id>` to open a doc at a tab. Call it in the handler of a click or a key press
+  (`button.onclick = () => artifacts.open(doc)`); without one it is refused. Your page cannot write such a link
+  itself, since it knows no web address of another artifact.
 - It reads only artifacts of the person's own on this computer, and only for the owner: on a site, in a shared copy
   and for a guest of your local network `use('artifacts')` is `null`. It never reads the text itself.
+- When the agent of your type also writes those docs, declare `"openArtifacts": {"uses": ["docs"]}` in
+  `artifact-type.json`. The instructions of each artifact of your type then send the agent to one page of the docs
+  type, `reference/calls.md`, where every call a doc takes under the Artifact tool is written out whole, so your
+  own `SKILL.md` need not repeat them and does not go stale. A doc's `update` takes the same JSON as the command
+  (`{"call": {"tab": "<tab>", "ops": [...]}}`), and a `batch` the list of its members.
 - A type somebody else wrote gets none: in an installed type, and in a type of a project you have not trusted, the
   declaration is shown at install and `use('artifacts')` is still `null`. Write the page so it works without it.
 
@@ -541,6 +586,13 @@ files, 16 MiB a file and 64 MiB in all.
 1. `open-artifacts types list` shows it with `"runnable": true`.
 2. Make an artifact of it: ask your agent, or press **New <type>** on its row in **Settings → Types**.
 3. Use the page, then ask your agent to fill it the way the type's `SKILL.md` says.
+
+To try a type without touching your library, give the commands a folder to keep everything in:
+`open-artifacts --sandbox <dir> --types <folder with your type> daemon run` starts an instance of its own there. Its
+home, its artifacts (`<dir>/workspace`) and the built-in types' files are all under `<dir>`, it opens no browser and
+counts no statistics, and your own daemon and library stay as they are. Give other commands the same `--sandbox <dir>`
+(`open-artifacts --sandbox <dir> artifact '{"action": "list"}'`, `… daemon stop`) and they work against that instance.
+Without `--types`, the types it tries are in `<dir>/types`. Delete the folder when you are done.
 
 Your agent can look at an artifact of the type too: every page-kind type has the `snapshot` action, a PNG of the page at a width, height and colour scheme it chooses (see [Page](types/page.md#a-picture-of-the-page-snapshot)). The snapshot only reads, so it is safe on any artifact.
 

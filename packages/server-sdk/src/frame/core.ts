@@ -36,10 +36,13 @@ import {
   artifactUrl,
   RESTRICTED_FRAME_SANDBOX,
   declaredCapabilities,
+  compileRecordShapes,
+  recordProblem,
   pagePathOf,
   readCommentPlace,
   titleInHtml,
   type ArtifactOutline,
+  type RecordShape,
   type CommentPlace,
   type SampleError,
   type FrameSampleState,
@@ -71,6 +74,7 @@ import {
   type LocalUser,
   type Peer,
 } from './wire.ts';
+import type { PageAgentStatus } from './page-comments.ts';
 
 /** The Frame Runtime contract reported to pages. */
 export const CONTRACT = '0.2.92';
@@ -267,6 +271,8 @@ export class FrameCore {
   stubs: Record<string, string> = {};
   /** The declaration's db rules, compiled. */
   dbRules: DbRules = compileDbRules(undefined);
+  /** The shapes the declaration gives its records (`db.records`): what an agent writes is checked against them. */
+  recordShapes: RecordShape[] = [];
 
   protected readonly env: FrameEnv;
   private readonly shellOrigins: Set<string>;
@@ -369,6 +375,9 @@ export class FrameCore {
     this.flagKeys = isObject(flags) && Array.isArray(flags.keys) ? flags.keys.filter((k): k is string => typeof k === 'string') : [];
     this.dbRules = compileDbRules(caps.db);
     if (this.dbRules.problem) this.log(`db rules refused (only the owner reads or writes): ${this.dbRules.problem}`);
+    const records = compileRecordShapes(caps.db);
+    this.recordShapes = records.shapes;
+    for (const problem of records.problems) this.log(`db records not checked: ${problem}`);
   }
 
   // ---- who may do what (access.ts holds the rules) ------------------------------------------------------------------
@@ -1553,6 +1562,8 @@ export class FrameCore {
         return this.sendToAgent(a, viewer, forShell);
       case 'comments.canSendToAgent':
         return FrameCore.reachesAgent(viewer) ? this.canSendToAgent() : FrameCore.edits(viewer) ? 'off' : 'writers_only';
+      case 'comments.agentStatus':
+        return this.agentStatus(viewer);
       case 'room.emit': {
         if (JSON.stringify(a.data ?? null).length > ROOM_LIMITS.maxBytes) throw new FrameError('too_large', `A room message is at most ${ROOM_LIMITS.maxBytes} bytes.`);
         const topic = String(a.topic ?? '');
@@ -1770,6 +1781,27 @@ export class FrameCore {
     const p = await this.presence();
     if (!p) return 'no_session';
     return p.canSend === false ? 'no_session' : 'available';
+  }
+
+  /**
+   * `canSendToAgent`'s word and, beside it, whether anybody is there to take what is sent: the owner's session
+   * (`online`, `offline`, or `none` when the artifact has no owner) and `listening`, true when what is sent now starts
+   * a turn there or reaches the one it runs. With `send: 'available'` and `listening: false` the comment is saved and
+   * waits for the agent's next turn. Someone who may not send hears nothing of the session.
+   */
+  private async agentStatus(viewer: FrameViewer): Promise<PageAgentStatus> {
+    if (!FrameCore.reachesAgent(viewer)) return { send: FrameCore.edits(viewer) ? 'off' : 'writers_only', session: 'none', listening: false, name: null };
+    const send = await this.canSendToAgent();
+    const p = (await this.presence()) as { presence?: unknown; wakesIdle?: boolean; waiting?: unknown; agentName?: unknown } | null;
+    const session = p?.presence === 'online' || p?.presence === 'offline' ? p.presence : 'none';
+    const name = (typeof p?.agentName === 'string' && p.agentName) || this.env.agentName || null;
+    return {
+      send,
+      session,
+      listening: send === 'available' && session === 'online' && p?.wakesIdle !== false,
+      name,
+      ...(typeof p?.waiting === 'number' ? { waiting: p.waiting } : {}),
+    };
   }
 
   /** Already saved by this person, including an attempt whose caller never heard the answer. */
@@ -2338,7 +2370,17 @@ export const frameActions: Record<string, ServerAction> = {
   'open-artifacts.db.read': { hidden: true, run: (artifact, a) => frameOf(artifact).db.readDb(a.path || undefined, { query: a.query, limit: a.limit, cursor: a.cursor }) },
   'open-artifacts.db.write': {
     hidden: true,
-    run: (artifact, a) => ({ writes: frameOf(artifact).db.writeDb(Array.isArray(a.writes) ? a.writes : [], { requireIfMatch: a.require_if_match === true }) }),
+    run: (artifact, a) => {
+      const site = frameOf(artifact);
+      // An agent's record is held to the shape its collection declares; the page's own writes are its author's code.
+      const shapes = site.recordShapes;
+      return {
+        writes: site.db.writeDb(Array.isArray(a.writes) ? a.writes : [], {
+          requireIfMatch: a.require_if_match === true,
+          ...(shapes.length ? { everyProblem: true, documentProblem: (path: string, next: unknown, previous: unknown) => recordProblem(shapes, path, next, previous) } : {}),
+        }),
+      };
+    },
   },
   'open-artifacts.comments.read': {
     hidden: true,

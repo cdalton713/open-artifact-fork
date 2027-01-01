@@ -16,7 +16,8 @@ and which reads find the place to change. How to write the change is in `referen
 The other reads of a tab are in `SKILL.md`, The calls. The long form of a tab's call, `{"ref": {"object": "node",
 "id": "<tab>"}, "payload": {"ops": [...], "ifRev"?: n}}` for `update` and `{"ref": …, "payload": {"kind": "outline" |
 "view" | "search" | "markdown" | "history" | "suggestions", …}}` for `read`, is what a host's `call` takes; the CLI
-takes it too.
+takes it too. A host's `update` also takes the short form, `{"call": {"tab": "<tab>", "ops": [...]}}`
+(`reference/calls.md`).
 
 ## Reading
 

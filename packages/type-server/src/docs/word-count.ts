@@ -2,7 +2,7 @@
  * A doc's length by tab, in docs-core's `countWords`: what the page adds to the tab it shows for the whole doc's
  * count, and what another artifact's page reads of a doc without showing it.
  */
-import { type ChipLookup, tabWords } from '@openartifactsai/docs-core';
+import { type ChipLookup, tabLength } from '@openartifactsai/docs-core';
 import type { DocStore } from './store.ts';
 
 export interface TabLength {
@@ -12,6 +12,8 @@ export interface TabLength {
   subtabOf?: string;
   rev: number;
   words: number;
+  /** Of `words`, the punctuation marks counted one each (in Chinese and Japanese text). */
+  punctuation: number;
 }
 
 export interface DocLength {
@@ -21,6 +23,8 @@ export interface DocLength {
   updated: string;
   /** Every tab's words together. */
   words: number;
+  /** Every tab's counted punctuation marks together. */
+  punctuation: number;
   /** The tabs in the order the doc shows them. */
   tabs: TabLength[];
 }
@@ -39,7 +43,8 @@ export function docLength(store: DocStore, chips: ChipLookup): DocLength {
   const tabs = store.tabIds().map((id): TabLength => {
     const tab = store.tab(id);
     const doc = store.doc(id);
-    return { id, name: tab.name, ...(tab.subtabOf ? { subtabOf: tab.subtabOf } : {}), rev: doc.rev, words: tabWords(doc, chips) };
+    return { id, name: tab.name, ...(tab.subtabOf ? { subtabOf: tab.subtabOf } : {}), rev: doc.rev, ...tabLength(doc, chips) };
   });
-  return { head: store.manifest.head, updated: store.manifest.updated, words: tabs.reduce((sum, tab) => sum + tab.words, 0), tabs };
+  const sum = (of: (tab: TabLength) => number) => tabs.reduce((total, tab) => total + of(tab), 0);
+  return { head: store.manifest.head, updated: store.manifest.updated, words: sum(tab => tab.words), punctuation: sum(tab => tab.punctuation), tabs };
 }

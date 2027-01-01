@@ -329,7 +329,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
     refreshAccess: (id) => rooms.refresh(id),
     refreshAccessMany: (ids) => rooms.refreshMany(ids),
     builtinTypes: () => [...Object.entries(TYPES).map(([id, { title }]) => ({ id, title })), ...(rooms.frames?.runs(PAGE_TYPE) ? [{ id: PAGE_TYPE, title: PAGE_TITLE }] : [])],
-    typeInfo: (type) => (isTypeName(type) ? { title: TYPES[type].title } : type === PAGE_TYPE && rooms.frames?.runs(type) ? { title: PAGE_TITLE } : rooms.frames?.runs(type) ? { title: rooms.siteTypes?.row(type)?.name ?? type } : null),
+    typeInfo: (type) => (isTypeName(type) ? { title: TYPES[type].title } : type === PAGE_TYPE && rooms.frames?.runs(type) ? { title: PAGE_TITLE } : rooms.frames?.runs(type) ? { title: rooms.siteTypes?.row(type)?.name ?? type, ownPage: true as const } : null),
     async archive(id, method) {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) throw httpError('not_found', `No artifact ${id}.`, { status: 404 });

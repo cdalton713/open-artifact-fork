@@ -78,7 +78,7 @@ const SHORT_TEXTS: Partial<Record<ToolName, ShortTexts>> = {
   },
   ArtifactData: {
     description:
-      'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one. Replacing or deleting a document needs if_match: the sha256 you read, or "*". Your writes show live on open pages.',
+      'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one. set over a document and delete need if_match; update, str_replace do not. Your writes show live on open pages.',
     arguments: {
       action: '',
       url: 'open-artifacts://artifact/<id>.',
@@ -93,9 +93,9 @@ const SHORT_TEXTS: Partial<Record<ToolName, ShortTexts>> = {
       new: 'str_replace: what replaces it.',
       where: 'query: [{field, op, value}], all must hold. op: ==, !=, <, <=, >, >=, in, not-in, array-contains.',
       order_by: 'query: {field, dir: "asc" | "desc"}.',
-      limit: 'list, query: default 100, at most 1000.',
+      limit: 'list, query: default 100, at most 1000; 0: only total.',
       cursor: 'next_cursor of the previous page.',
-      out_file: 'get, list, query: write the result to this JSON file; the answer has its path and counts.',
+      out_file: 'get, list, query, batch: write the result to this JSON file and answer its path and counts.',
       writes: 'batch: [{op, path, data | file_path, if_match?, field?, old?, new?}], at most 500.',
     },
   },

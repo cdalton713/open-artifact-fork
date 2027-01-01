@@ -18,9 +18,11 @@ export interface AskGate {
   writable: boolean;
   /** In Suggesting mode the chip would become a suggestion. */
   suggesting: boolean;
+  /** The page that shows the doc inside itself keeps asking the agent to itself. */
+  withheld?: boolean;
 }
 
-export const offersAsk = (gate: AskGate): boolean => gate.agentListening && gate.mayComment && gate.writable && !gate.suggesting;
+export const offersAsk = (gate: AskGate): boolean => gate.agentListening && gate.mayComment && gate.writable && !gate.suggesting && !gate.withheld;
 
 export interface AskStarter {
   label: string;

@@ -241,7 +241,7 @@ Cloudflare host runs pages as the Node site does ([Page artifacts](../hosting-cl
 | `screens` | `true` (up to 12 screens) or an integer `1`–`12` to photograph a long page from top to bottom, stepping screen by screen or spaced evenly when the page is taller than the screen limit (cannot be combined with `scroll`, `hovers`, `clicks`, `after_ms` or `compare_capture`) | none |
 | `compare_capture` | `true` to photograph at the exact viewport size and scroll positions of `_agent/capture/capture.json`, returning `pairs: [{screen, y, original, current}]` (cannot be combined with `screens`, `scroll`, `hovers`, `clicks` or `after_ms`) | `false` |
 | `hovers` | Up to 10 selectors (combined with `clicks`) hovered in turn with a real mouse move, a PNG after each | none |
-| `clicks` | Up to 10 selectors (combined with `hovers`) clicked in turn inside the page, a PNG after each: a line of `clickable` (`role=tab[name="Pricing"]`, `role=button >> nth=1` for the second) or a CSS selector | none |
+| `clicks` | Up to 10 selectors (combined with `hovers`) clicked in turn inside the page, a PNG after each: a line of `clickable` (`role=tab[name="Pricing"]`, `role=button >> nth=1` for the second), `text=<words it shows>` (`text="Save"` for exactly those words) or a CSS selector. The answer then has `outline_after` and `clickable_after`: the page's words and what can be clicked once they are made | none |
 | `wait_ms` | Extra settle delay in milliseconds (0 to 5000) before the first picture | 0 |
 | `after_ms` | Wait this many milliseconds (100 to 5000) after the first picture, take a second PNG, and report `motion: {after_ms, changed}` (whether the pixels changed) | none |
 

@@ -6,7 +6,9 @@
  * by the character: each of those characters is one, each punctuation mark is one, and each Western word or number
  * in it is one (`don't`, `3.5` and `re-use` are one word each). Any other stretch is one word when it has a letter or
  * a digit, and an em dash parts two words. So 「他说：“好。”」 is 7 and "He said: “fine.”" is 3. Nothing here asks
- * the system how to split Chinese or Japanese, so two computers give the same number.
+ * the system how to split Chinese or Japanese, so two computers give the same number. `countLength` gives with it how
+ * many of those words are punctuation marks counted by themselves, for a reader who goes by the characters alone: what
+ * a printer calls the length of a Chinese text leaves the marks out.
  *
  * `countSegmentedWords` is the count the More menu has always shown: the same for text without those scripts, and for
  * them the words the system's word segmenter finds, which differ from one system to the next.
@@ -76,36 +78,47 @@ const isMark = (ch: string): boolean => /\p{P}/u.test(ch) || (/[\u3001-\u303F\uF
 /** A letter or digit of a Western word: one not counted by itself. */
 const inWord = (ch: string | undefined): boolean => ch !== undefined && HAS_LETTER.test(ch) && !BY_ITSELF.test(ch);
 
+/** A text's length: its words, and how many of them are punctuation marks counted by themselves. */
+export interface TextLength {
+  words: number;
+  /** Of `words`, the punctuation marks that count as one each: those in a stretch with Chinese or Japanese in it. */
+  punctuation: number;
+}
+
 /** A stretch with Chinese or Japanese in it, by the character. */
-function byCharacter(stretch: string): number {
+function byCharacter(stretch: string, length: TextLength): void {
   const chars = [...stretch];
-  let count = 0;
   let run = '';
   const endRun = () => {
-    if (run) count += countSegmentedWords(run);
+    if (run) length.words += countSegmentedWords(run);
     run = '';
   };
   chars.forEach((ch, index) => {
     // A mark inside a Western word (don't, 3.5) is part of the word.
-    const counted = BY_ITSELF.test(ch) || (isMark(ch) && !(inWord(chars[index - 1]) && inWord(chars[index + 1])));
-    if (!counted) run += ch;
+    const mark = !BY_ITSELF.test(ch) && isMark(ch) && !(inWord(chars[index - 1]) && inWord(chars[index + 1]));
+    if (!mark && !BY_ITSELF.test(ch)) run += ch;
     else {
       endRun();
-      count++;
+      length.words++;
+      if (mark) length.punctuation++;
     }
   });
   endRun();
-  return count;
+}
+
+/** The length a writer goes by, with the punctuation marks in it that count by themselves (see the top). */
+export function countLength(text: string): TextLength {
+  const length: TextLength = { words: 0, punctuation: 0 };
+  for (const stretch of spaced(text).split(/\s+/u)) {
+    if (!stretch) continue;
+    if (BY_ITSELF.test(stretch)) byCharacter(stretch, length);
+    else length.words += countSegmentedWords(stretch);
+  }
+  return length;
 }
 
 /** The length a writer goes by: Chinese and Japanese by the character, everything else by the word (see the top). */
-export function countWords(text: string): number {
-  let count = 0;
-  for (const stretch of spaced(text).split(/\s+/u)) {
-    if (stretch) count += BY_ITSELF.test(stretch) ? byCharacter(stretch) : countSegmentedWords(stretch);
-  }
-  return count;
-}
+export const countWords = (text: string): number => countLength(text).words;
 
 export function countCharacters(text: string): number {
   const graphemes = segmenter('grapheme');
@@ -197,3 +210,6 @@ export function tabText(doc: DocState, chips: ChipReading): string {
 
 /** A tab's length in `countWords`, a date chip one word. */
 export const tabWords = (doc: DocState, lookup: ChipLookup): number => countWords(tabText(doc, { lookup }));
+
+/** The same with the punctuation marks in it. */
+export const tabLength = (doc: DocState, lookup: ChipLookup): TextLength => countLength(tabText(doc, { lookup }));

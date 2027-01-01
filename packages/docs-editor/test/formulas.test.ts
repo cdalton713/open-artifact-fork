@@ -235,7 +235,7 @@ describe('a formula and the rest of the page', () => {
 
   it('is not found in, nor counted', () => {
     assert.deepEqual(findMatches(page, 'alpha', false).map(match => match.from), [1]);
-    assert.deepEqual(countDoc(page, [], () => null).tab, { words: 2, segmented: 2, characters: 11 });
+    assert.deepEqual(countDoc(page, [], () => null).tab, { words: 2, punctuation: 0, segmented: 2, characters: 11 });
   });
 
   it('stays while the code button turns the words beside it to code, then turns to text with them, or on its own', () => {

@@ -97,7 +97,15 @@ installed from a package, the page reaches only the `https://` origins listed in
   another of the same id.
 - `description` and `when` are what an agent reads to choose the type: say plainly what it is for.
 - Raise `version` when you change the type in a way people will notice.
-- `openArtifacts: {"store": "db"}` (the data template has it) says that the content is in the database.
+- `detect` (optional) lists files that mark a folder as this type's (`["content.json"]`), so that adopting such a
+  folder finds the type. It also decides what a new artifact shows: until one of those files exists, the person sees
+  Open Artifacts' own page that waits for the agent, not the type's. A type whose page has an empty state of its own,
+  or starts from its own form, leaves `detect` out (its page then shows at once), or names a file that is there from
+  the first write.
+- `openArtifacts: {"store": "db"}` (the data template has it) says that the content is in the database. An agent
+  that makes an artifact of the type is then told to write records with `ArtifactData`, not files into the folder.
+  A type with a page of its own has the actions `snapshot` and `preview` and no `check`: the steps the agent gets
+  name none, so do not tell it to run one in your `SKILL.md`.
 - `media` (optional), such as `["image"]` or `["speech", "transcript"]`: the kinds of generated media the type uses
   most. It decides nothing about what an artifact may use: it puts those kinds first in the section on what the agent
   can generate, and makes Settings → Models name the type under each kind. `types check`
@@ -167,7 +175,16 @@ Any other name is an error in `types check`. The `page` type's `reference/capabi
 - **Database** (`data` template). The content is documents in collections. The page reads them live with
   `db.collection('items').onSnapshot(…)` and writes with `add`, `update`, `set` and `delete`; the agent uses
   `ArtifactData` (`list`, `set`, `update`, `delete`, `batch`). Good for lists and records that several people, or the
-  person and the agent, change at the same time. Do not write `db/` by hand.
+  person and the agent, change at the same time. Do not write `db/` by hand. Worth saying in the type's `SKILL.md`
+  when an agent writes many records: a `set` over a record that exists, and a `delete`, need `if_match` (the sha256
+  read, or `"*"`) while `update` needs none; a `batch` with `out_file` answers how many were written in place of a
+  row for each; `list` with `limit: 0` answers only how many there are.
+  Declare what a record holds, so a record the agent gets wrong is refused when it is written, with the field named,
+  not found broken on the page later: `var capabilities = { db: { records: { chapters: { required: ['title'],
+  fields: { title: 'string', order: 'integer', status: ['draft', 'done'] }, closed: true } } } };`. A field takes a
+  kind (`string`, `number`, `integer`, `boolean`, `object`, `array`, `string[]`, `number[]`) or the list of its
+  values; a collection under a record is `'books/{id}/notes'`. Only the agent's writes are checked, and `types check`
+  reports a shape it cannot read (`db_records_invalid`).
 
 Folder names that start with `.` or `_`, `db/`, `history/` and `comments.json` belong to Open Artifacts.
 
@@ -186,6 +203,11 @@ page:
   kind, and the answer's `media`), so say only what each kind is for here and what to do without it; only where the content needs it, a draft first,
   alt text on every generated picture, and never a kind the section does not list as set up. A type without an
   `upload` action gets the files in the artifact's folder, under `media/` (`ref`: `media/image-1.png`).
+- when the agent also works on artifacts of another type (a chapter kept in a doc), do not copy that type's calls
+  into this file: declare `"openArtifacts": {"uses": ["docs"]}` in `artifact-type.json`. The instructions of each
+  artifact then send the agent to the page where that type writes its calls out whole (`Artifact {"action": "read",
+  "type_url": "open-artifacts://type/docs", "path": "reference/calls.md"}`), which stays right when that type
+  changes. `uses` also makes quickstart list the person's artifacts of those types as `related`.
 
 Keep it short: an agent is given all of it with every artifact of the type it makes. Do not repeat what the Open
 Artifacts skill already says about calling the tools. What only some artifacts need (a rarely used field, a long
@@ -210,6 +232,10 @@ than a one-off page. The built-in `page` type carries the guidance: in its folde
   `prefers-color-scheme`; the page works from about 360px wide.
 - **The content is the person's.** The page shows what is in the artifact and nothing invented; example content
   belongs in the type's `SKILL.md` as an example for the agent, not baked into the page.
+- **Its views have addresses.** A page with more than one view keeps the view in `location.hash`: a name (`#outline`,
+  in letters, digits and `._~-`) or a route (`#/chapters/7`). On load and on `hashchange` show the view the hash
+  names. The address the person sees follows, so a reload, the back button and a copied link open the same view.
+  `#settings`, `#sidebar`, `#customize`, `#upgrade`, `#downloads` and `#comment-…` are taken.
 
 If the look of an artifact depends on what the agent writes (a colour per category, an image, a layout choice), say
 in the type's `SKILL.md` which values the page accepts and what makes a good one.
@@ -237,6 +263,13 @@ present, a list of `https://` origins. `types pack` (section 10) refuses a type 
 4. Look at it: `Artifact {"action": "call", "url": "<url>", "name": "snapshot", "args": {"width": 400, "height": 900}}`
    answers the path of a PNG of the page (every page-kind type has it; `scheme: "dark"` draws the dark theme). Take
    one narrow and one dark picture, of an empty artifact and of a filled one. The snapshot only reads.
+   To walk through the page, pass `clicks` (lines of the answer's `clickable`, or `text=<words>`): each adds a
+   picture, and `outline_after` has the words the page shows once they are made, to check without reading pixels.
+
+To try it apart from the person's library (their daemon, artifacts and installed types stay untouched), start an
+instance of its own in a folder: `open-artifacts --sandbox <dir> --types <folder holding the type> daemon run`, then
+give every other command the same `--sandbox <dir>` (`open-artifacts --sandbox <dir> artifact '<json>'`, `… daemon
+stop`). New artifacts land in `<dir>/workspace`; it opens no browser and counts no statistics.
 
 The person turns a type off and on with `open-artifacts types disable <id>` / `enable <id>` or the switch on its card
 in Settings → Types. A disabled type cannot make new artifacts.

@@ -37,6 +37,18 @@ describe('a doc’s outline', () => {
     });
   });
 
+  test('passes on how many of the words are punctuation marks, when the doc tells it for every tab', () => {
+    const tabs = [{ id: 'a', name: 'One', rev: 1, words: 7, punctuation: 4 }, { id: 'b', name: 'Two', rev: 1, words: 3, punctuation: 0 }];
+    const read = docOutline(BOOK, { head: 3, words: 10, punctuation: 4, tabs });
+    assert.deepEqual(read.parts?.map(part => part.punctuation), [4, 0]);
+    assert.equal(read.punctuation, 4);
+    assert.equal(docOutline(BOOK, { head: 3, tabs }).punctuation, 4, 'added up when the doc gives no total');
+    // An older docs server tells words alone: nothing is made up.
+    const older = docOutline(BOOK, { head: 3, tabs: [{ id: 'a', name: 'One', rev: 1, words: 7 }, tabs[1]] });
+    assert.equal('punctuation' in older, false);
+    assert.equal('punctuation' in older.parts![0]!, false);
+  });
+
   test('leaves out a tab that is not one, adds the words up when the doc does not, and lists no more than the most', () => {
     const tabs = [{ id: 'a', name: 'One', rev: 1, words: 2 }, { id: 'b', name: 'No count', rev: 1 }, 'x', { id: 'c', name: 'Three', rev: 2, words: 5 }];
     const read = docOutline(BOOK, { head: 3, updated: 'yesterday', tabs });

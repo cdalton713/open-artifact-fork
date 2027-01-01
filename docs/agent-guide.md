@@ -396,7 +396,8 @@ Users actively edit artifacts in the live browser page between turns. Always gua
 - **Large file lists**: `Artifact {action: "read", url}` (and folder reads with `path`) returns up to 400 files per page with `total_files`. When more files remain, it returns `next_cursor`; pass `cursor` (and optional `limit`, up to 400) to page through the rest.
 - **Pass `if_match`**:
   - On `Artifact {action: "publish", url, files, if_match}`: pass each file's `sha256` from your last read.
-  - On `ArtifactData` `set` / `delete` of an existing doc: pass `if_match: "<sha256>"`.
+  - On `ArtifactData` `set` / `delete` of an existing doc: pass `if_match: "<sha256>"` (or `"*"` to replace whatever is there). `update` and `str_replace` need none: they change fields of the document as it is now.
+- **Many records**: an `ArtifactData` `batch` (at most 500 writes) is written whole or not at all, so there is never a list of writes that failed: a refusal names what was wrong and nothing is written. With `out_file`, the row of each write goes to that JSON file and the answer is `{written, ops}` (how many were made, and of which kind). `list` or `query` with `limit: 0` answers `total` and no documents, which is enough to check what you wrote.
   - On `sheets` / `docs` `update`: pass the current revision (`base` / `ifRev`).
   - If a write returns a conflict, re-read the current state, merge your change, and retry. `executionStatus: "not_executed"` on it means nothing was written.
 - **Workspace-confined apps**: Some apps start the daemon with `OPEN_ARTIFACTS_WORKSPACE_FOLDERS_ONLY=1`. There a folder or a file path outside your workspace (an action's `file` / `out`, ArtifactData's `file_path` / `out_file`) answers `not_granted`; use a path inside the workspace.
@@ -589,6 +590,7 @@ open-artifacts types from-skill <folder> --base docs --id <id>                # 
 open-artifacts types check <id|folder> [--for-share]                          # errors exit with 1
 open-artifacts types list                                                     # scope, source, version, uid, dir
 open-artifacts types pack <id|folder> [--out <file|folder>]                   # <id>-<version>.zip, to give to others
+open-artifacts --sandbox <dir> [--types <dir>] daemon run | <command> …      # an instance of its own in <dir>, to try a type apart from the library
 ```
 
 Publishing a type to a site (`open-artifacts types publish <id> [--remote <site>] [--visibility private|site|link]`,

@@ -1351,6 +1351,12 @@ export interface ShellBoot {
   pageUrl: string | null;
   pageKind: ResolvedEntry['kind'] | null;
   /**
+   * The type's page is its own and is served as a page artifact's is (a custom type with an `index.html` and a
+   * declaration): like a page artifact it finds its place by the address's fragment (`#scenes`, `#/chapters/7`), so the
+   * Shell hands the fragment to it and keeps the address at the place it reports.
+   */
+  pagePlaces?: true;
+  /**
    * The page is still being opened (its type server may be starting): `page`, `pageUrl`, `pageKind` and `problem`
    * are not known yet. The Shell draws itself at once and asks {@link LIBRARY_ROUTES.boot} for the finished boot.
    */

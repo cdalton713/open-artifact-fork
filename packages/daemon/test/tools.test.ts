@@ -633,6 +633,22 @@ test('ArtifactData passes paging, queries, if_match and str_replace through, and
   await tool('ArtifactData', { action: 'batch', url, writes: [{ op: 'update', path: 'notes/b', file_path: 'b.json' }] });
   assert.equal((seen.write as any).writes[0].file_path, join(workspace, 'b.json'));
 
+  // Shorter answers: a count and no documents, and a batch's summary.
+  const counted = await tool('ArtifactData', { action: 'query', url, collection: 'notes', where: [], limit: 0 });
+  assert.deepEqual([counted.total, counted.docs, counted.query], [1, undefined, true]);
+  assert.equal((seen.read as any).limit, 1000);
+  // The rows of a batch go to out_file; the answer says how many writes were made and of which kind.
+  const summed = await tool('ArtifactData', { action: 'batch', url, out_file: 'written/rows.json', writes: [{ op: 'set', path: 'notes/c', data: {} }, { op: 'set', path: 'notes/d', data: {} }, { op: 'delete', path: 'notes/e', if_match: '*' }] });
+  assert.deepEqual([summed.written, summed.ops, summed.writes, summed.out_file], [3, { set: 2, delete: 1 }, undefined, join(workspace, 'written/rows.json')]);
+  assert.deepEqual(JSON.parse(readFileSync(join(workspace, 'written/rows.json'), 'utf8')).writes.map((row: { path: string }) => row.path), ['notes/c', 'notes/d', 'notes/e']);
+  assert.equal((seen.write as any).writes.some((w: Record<string, unknown>) => 'out_file' in w), false);
+  // A file inside the artifact is refused before anything is written.
+  seen.write = null;
+  const inside = join(String((await tool('Artifact', { action: 'read', url })).root), 'rows.json');
+  assert.equal((await tool('ArtifactData', { action: 'batch', url, out_file: inside, writes: [{ op: 'set', path: 'notes/c', data: {} }] })).error?.code, 'bad_path');
+  assert.equal(seen.write, null);
+  assert.equal(((await tool('ArtifactData', { action: 'batch', url, writes: [{ op: 'set', path: 'notes/c', data: {} }] })).writes as unknown[]).length, 1, 'a row for each write unless asked otherwise');
+
   const conflict = await tool('ArtifactData', { action: 'set', url, path: 'notes/a', data: {}, if_match: SHA_STALE });
   assert.equal(conflict.error?.code, 'conflict');
   assert.equal(conflict.executionStatus, 'not_executed');

@@ -285,13 +285,13 @@ export class Site {
    * The type of a known type id: a built-in one, `page`, or a type published to the site whose row this isolate read
    * lately ({@link publishedType}; the open and import paths read it first, a Library list may show the id).
    */
-  typeInfo(type: string): { title: string } | null {
+  typeInfo(type: string): { title: string; ownPage?: true } | null {
     const entry = this.#types.get(type);
     if (entry) return { title: entry.title };
     if (!this.pages) return null;
     if (type === PAGE_TYPE) return { title: PAGE_TITLE };
     const row = this.#typeRows.get(type)?.row;
-    return row ? { title: row.name || type } : null;
+    return row ? { title: row.name || type, ownPage: true } : null;
   }
 
   /** Whether `type` is one this site runs without a catalog row (built in, or `page`). */

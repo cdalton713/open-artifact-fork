@@ -26,6 +26,7 @@ import {
   TYPE_TEMPLATES,
   capabilitiesProblem,
   capabilityStatus,
+  compileRecordShapes,
   declarationSource,
   isTemplateManifest,
   manifestShareProblems,
@@ -553,6 +554,8 @@ export function checkType(dir: string, o: Options & { forShare?: boolean }): Typ
         }
         const problem = capabilitiesProblem(decl.capabilities);
         if (problem) add({ code: 'capabilities_invalid', file: 'index.html', message: problem }, 'error');
+        // A shape that does not read is not checked when an agent writes: the author would think it is.
+        for (const unread of compileRecordShapes(decl.capabilities.db).problems) add({ code: 'db_records_invalid', file: 'index.html', message: unread }, 'error');
         caps = { backed: [], stubbed: [], unknown: [] };
         for (const [name, config] of Object.entries(decl.capabilities)) {
           const status = capabilityStatus(name);

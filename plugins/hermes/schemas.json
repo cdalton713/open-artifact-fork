@@ -85,7 +85,7 @@
   },
   {
    "name": "ArtifactData",
-   "description": "Reads and writes the document store of an artifact whose instructions name this tool. Replacing or deleting a document needs if_match: the sha256 you read. What each action takes: {action: \"help\"}.",
+   "description": "Reads and writes the document store of an artifact whose instructions name this tool. set over a document and delete need if_match, the sha256 you read; update does not. What each action takes: {action: \"help\"}.",
    "inputSchema": {
     "type": "object",
     "properties": {

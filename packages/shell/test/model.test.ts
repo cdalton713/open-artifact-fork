@@ -219,6 +219,12 @@ describe('shell model', () => {
     for (const hash of ['#totals', '#/', '#/orders/7?tab=2']) assert.equal(at(hash).hash, hash);
     for (const hash of ['#comment-1', '#a=b', '#settings', `#/${'x'.repeat(1024)}`]) assert.equal(at(hash).hash, '', hash);
     assert.equal(at('#/orders/7', false, 'data').hash, '');
+    // A custom type with a page of its own opens at a name or a route too; another custom type does not, and no path.
+    const own = (rest: string, pagePlaces?: true): URL => new URL(pageAddress({ ...boot, type: 'novel', ...(pagePlaces ? { pagePlaces } : {}) }, `http://127.0.0.1:4801/a/art_b${rest}`)!);
+    for (const hash of ['#scenes', '#/chapters/7']) assert.equal(own(hash, true).hash, hash);
+    for (const hash of ['#comment-1', '#settings', '#a=b']) assert.equal(own(hash, true).hash, '', hash);
+    assert.equal(own('#scenes').hash, '');
+    assert.equal(own('?path=guide.html#scenes', true).searchParams.has('path'), false);
     assert.equal(at('?path=guide.html#setup').searchParams.get('path'), 'guide.html');
     assert.equal(at('?path=/guide/setup.html%3Fx=1').searchParams.get('path'), 'guide/setup.html?x=1');
     for (const path of ['', '..%2Fx.html', 'a/../../x.html', 'https:%2F%2Fevil.example%2F', 'a%23b', 'a%5Cb', 'a%20b', 'x'.repeat(2001)]) {

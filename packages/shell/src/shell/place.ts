@@ -6,6 +6,16 @@
 import { BOARD_PAGE_FRAGMENT, DESIGN_PLACE_FRAGMENT, isDashboardAnchor, DOC_FRAGMENT, ELEMENT_FRAGMENT, FILM_PLACE_FRAGMENT, GROUP_FRAGMENT, SLIDE_FRAGMENT, isPagePlace, type ChromeCommand, type PageToShell, type ShellBoot } from '@openartifactsai/protocol';
 import { designPlaceFragment, designShownFragment, sheetPageFragment } from './model.ts';
 
+/**
+ * The type whose places the artifact has: a custom type with a page of its own ({@link ShellBoot.pagePlaces}) finds
+ * its place by the fragment as a page artifact does.
+ */
+export function placeType(boot: Pick<ShellBoot, 'type' | 'pagePlaces'>): ShellBoot['type'];
+export function placeType(boot: Pick<ShellBoot, 'type' | 'pagePlaces'> | null | undefined): ShellBoot['type'] | undefined;
+export function placeType(boot: Pick<ShellBoot, 'type' | 'pagePlaces'> | null | undefined): ShellBoot['type'] | undefined {
+  return boot?.pagePlaces ? 'page' : boot?.type;
+}
+
 /** The fragment a page message reports as its place, or null when it reports none. */
 export function placeOf(type: ShellBoot['type'], message: PageToShell): string | null {
   switch (message.openArtifacts) {

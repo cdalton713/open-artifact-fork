@@ -163,6 +163,22 @@ test('skill: quickstart steps share the skill pieces and follow the comment rout
   assert.ok(quickstartSteps({ opens: 'host', comments: 'hook' }).includes('Your app shows the page by itself'));
 });
 
+test('skill: the Fill step names a check, a snapshot and files only for a type that has them', () => {
+  const plain = quickstartSteps({});
+  assert.equal(quickstartSteps({ fill: {} }), plain);
+  assert.equal(quickstartSteps({ fill: { check: true, snapshot: true, records: false } }), plain);
+  assert.ok(plain.includes('name: "check"') && plain.includes('which files to write into `root`'));
+  const noCheck = quickstartSteps({ fill: { check: false } });
+  assert.ok(!noCheck.includes('name: "check"') && noCheck.includes('has no `check` action') && noCheck.includes('name: "snapshot"'));
+  assert.ok(noCheck.includes('which files to write into `root`'));
+  const noActions = quickstartSteps({ fill: { check: false, snapshot: false } });
+  assert.ok(!noActions.includes('name: "check"') && !noActions.includes('name: "snapshot"') && noActions.includes('call neither `check` nor `snapshot`'));
+  const records = quickstartSteps({ fill: { check: false, records: true } });
+  assert.ok(records.includes('which records to write with `ArtifactData`') && !records.includes('which files to write into `root`'));
+  // The skill's own text is not a type's: it keeps the general step.
+  assert.ok(renderSkill().includes('how to check them'));
+});
+
 /** What each topic holds, a passage for each thing the skill and the steps said in full before there were topics. */
 const IN_TOPICS: Record<string, string[]> = {
   comments: [

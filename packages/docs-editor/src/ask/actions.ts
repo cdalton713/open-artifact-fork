@@ -3,6 +3,8 @@ import { toast } from '@openartifactsai/ui';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { docClient } from '../app/doc-client.ts';
+import { inCard } from '../app/embedded.ts';
+import { useHost } from '../app/host.ts';
 import { getDocs, setDocs } from '../app/store.ts';
 import { blockIdAt, idsOfRange } from '../comments/anchor-map.ts';
 import { askRefusedAsTooLong, createThread } from '../comments/actions.ts';
@@ -16,7 +18,7 @@ import { getAsk, setAsk, setDraft } from './store.ts';
 import { uiText } from '@openartifactsai/ui/language';
 
 export const canAskInText = (): boolean =>
-  offersAsk({ agentListening: canAskAgent(), mayComment: canComment(), writable: getDocs().writable, suggesting: suggestingNow() });
+  offersAsk({ agentListening: canAskAgent(), mayComment: canComment(), writable: getDocs().writable, suggesting: suggestingNow(), withheld: inCard && !useHost.getState().askAgent });
 
 /** Opens the prompt at `pos`, where the @ was typed. */
 export function openAsk(view: EditorView, pos: number): void {

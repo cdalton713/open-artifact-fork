@@ -174,6 +174,11 @@ describe('the page type', { skip: skip() }, () => {
     const after = readPng(fs.readFileSync(snap.images[1]));
     assert.deepEqual(before.pixel(300, 300), [10, 200, 30], 'the first picture shows the first tab');
     assert.deepEqual(after.pixel(300, 300), [200, 20, 160], 'the second picture shows the tab the click chose');
+    // What the page offers after the click is in the answer, not only in the picture; and words find what to click.
+    assert.ok(snap.clickable_after.split('\n').includes('role=tab[name="Yearly"] — selected'), snap.clickable_after);
+    assert.equal(typeof snap.outline_after, 'string');
+    const byWords = await tool({ action: 'call', url: made.url, name: 'snapshot', args: { width: 600, height: 400, clicks: ['text=yearly'] } });
+    assert.deepEqual(readPng(fs.readFileSync(byWords.images[1])).pixel(300, 300), [200, 20, 160], 'text= clicks what shows the words');
   });
 
   // The frame's shell opens its event stream before the page connects, and a page that reloads starts from nothing:

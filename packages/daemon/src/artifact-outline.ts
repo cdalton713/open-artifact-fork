@@ -27,13 +27,16 @@ export function docOutline(record: Pick<ArtifactRecord, 'id' | 'type' | 'title'>
     const rev = count(tab.rev);
     const words = count(tab.words);
     if (rev === null || words === null) continue;
-    parts.push({ id: tab.id, name: tab.name, ...(typeof tab.subtabOf === 'string' ? { parent: tab.subtabOf } : {}), rev, words });
+    const punctuation = count(tab.punctuation);
+    parts.push({ id: tab.id, name: tab.name, ...(typeof tab.subtabOf === 'string' ? { parent: tab.subtabOf } : {}), rev, words, ...(punctuation === null ? {} : { punctuation }) });
   }
+  const counted = parts.every(part => part.punctuation !== undefined);
   return {
     ...bare,
     version: head === null ? '' : String(head),
     ...(typeof answer.updated === 'string' && !Number.isNaN(Date.parse(answer.updated)) ? { updated: answer.updated } : {}),
     words: count(answer.words) ?? parts.reduce((sum, part) => sum + part.words, 0),
+    ...(counted ? { punctuation: count(answer.punctuation) ?? parts.reduce((sum, part) => sum + part.punctuation!, 0) } : {}),
     parts,
   };
 }

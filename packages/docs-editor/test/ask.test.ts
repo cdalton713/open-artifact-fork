@@ -31,6 +31,11 @@ describe('when the page offers Ask Agent', () => {
     assert.equal(offersAsk({ ...ready, mayComment: false }), false);
     assert.equal(offersAsk({ ...ready, suggesting: true }), false);
   });
+
+  it('holds it back when the page that shows the doc keeps asking the agent to itself', () => {
+    assert.equal(offersAsk({ ...ready, withheld: true }), false);
+    assert.equal(offersAsk({ ...ready, withheld: false }), true);
+  });
 });
 
 describe('the agent chip in the text', () => {

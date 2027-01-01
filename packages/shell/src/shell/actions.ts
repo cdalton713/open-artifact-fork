@@ -49,7 +49,7 @@ import { lookForPage } from './moved-page.ts';
 import { checkSignedIn } from './signed-out.ts';
 import { useShell, type WebShareState } from './store.ts';
 import { HOME_SCREEN_ATTRIBUTE, homeScreenInvitation, homeScreenStart } from './home-screen.ts';
-import { previewPlace, sharedPlace } from './place.ts';
+import { placeType, previewPlace, sharedPlace } from './place.ts';
 import { onSampleUsed, refreshUsage } from './usage-actions.ts';
 import { refreshShares, showSnapshotProgress } from './share-actions.ts';
 import { copyInFront, followCopy, readCopy } from './copy-actions.ts';
@@ -71,7 +71,7 @@ const bootOf = (): ShellBoot => {
 export function shellLink(fragment = location.hash): string {
   const boot = bootOf();
   const base = boot.typeServer ? location.origin + location.pathname : `${location.origin}/a/${encodeURIComponent(boot.id)}`;
-  return base + sharedPlace(boot.type, fragment);
+  return base + sharedPlace(placeType(boot), fragment);
 }
 
 /** Records a load phase (`window.__OPEN_ARTIFACTS_VITALS__`). */
@@ -584,7 +584,7 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null;
  * view, or `place` (a preview of it).
  */
 export function invitationAddress(which: string, url: string, place?: string): string {
-  return which === 'page' ? url : url + (place ?? sharedPlace(useShell.getState().boot?.type, location.hash));
+  return which === 'page' ? url : url + (place ?? sharedPlace(placeType(useShell.getState().boot), location.hash));
 }
 
 /** For a preview that can be kept on a phone's home screen: tells the phone the invitation its icon opens at (`home-screen.ts`). */

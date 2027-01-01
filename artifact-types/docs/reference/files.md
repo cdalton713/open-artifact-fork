@@ -170,6 +170,8 @@ below writes one `.md` whose pictures keep their `blob/<id>` addresses.
 - **Markdown** (the default): the doc on stdout, each tab under a `<!-- tab: name -->` line when there are
   several, chips as their words (a date, `@name`, the option's name, a tab link as a link), a pending section as
   `<!-- pending: intent -->`. With `--out f.md` it writes the file and answers `{ok, out, format, bytes}`.
+  Through `Artifact call`, `out` is the whole path of the file (`/Users/…/draft.md`): a relative one is refused
+  (`bad_request`), since it would not be read against your folder. The command reads `--out` against where you run it.
 - **Word** (`docx`), **PDF** (`pdf`) and a **page to print** (`html`), to send, attach or print: `{ok, out, format,
   bytes, pages?, notes?}`. `--out`'s extension also says which; with no `--out` the file goes into the folder's
   `exports/`, named after the doc. Several tabs are one file, each tab on its own page; `--tab` takes one. The

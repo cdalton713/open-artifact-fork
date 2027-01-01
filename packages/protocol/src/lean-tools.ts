@@ -56,7 +56,7 @@ const LEAN_TOOLS: Record<ToolName, LeanTool> = {
   },
   ArtifactData: {
     description:
-      'Reads and writes the document store of an artifact whose instructions name this tool. Replacing or deleting a document needs if_match: the sha256 you read. What each action takes: {action: "help"}.',
+      'Reads and writes the document store of an artifact whose instructions name this tool. set over a document and delete need if_match, the sha256 you read; update does not. What each action takes: {action: "help"}.',
     arguments: { action: '', url: '', path: '<collection>/<doc_id>, or <collection>', data: '', if_match: '', args: 'What is not listed here' },
   },
   ArtifactComments: {

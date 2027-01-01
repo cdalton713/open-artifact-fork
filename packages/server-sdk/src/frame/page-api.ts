@@ -56,9 +56,18 @@ export interface PageArtifacts {
   /**
    * Calls `handler` with the artifact's outline now, and again whenever it has changed: looked at every `every`
    * milliseconds (3000 unless given; 1000 at least) while the page is in sight, and once when it comes back in sight.
-   * A look that fails is tried again at the next; the handler hears nothing of it. The result stops the watching.
+   * A look that fails is tried again at the next; the handler hears nothing of it. `onError` hears it, with the
+   * `ArtifactsError` `info` rejects with (`not_found` once the artifact is deleted), once for as long as the looks
+   * fail the same way; the first look that works again calls `handler`. The result stops the watching.
    */
-  watch(link: string, handler: (info: ArtifactOutline) => void, options?: { every?: number }): () => void;
+  watch(link: string, handler: (info: ArtifactOutline) => void, options?: { every?: number; onError?: (error: Error & { code: string }) => void }): () => void;
+  /**
+   * Opens the artifact `link` names in a new tab, at the part after `#` when the link has one: what a link to
+   * another artifact does, which the page cannot write itself (it knows no web address of it). Call it from a click
+   * or a key press. Rejects `not_found`, `not_permitted` (no click behind it, or the page of a type that opens no
+   * links) or `unsupported` (no Shell around the page, or a snapshot).
+   */
+  open(link: string): Promise<{ id: string }>;
 }
 
 /** Options of one media call. */

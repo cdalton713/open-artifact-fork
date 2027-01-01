@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type Block, type ChipLookup, type DocState, countCharacters, countSegmentedWords, countWords, parseMarkdown, tabText, tabWords } from '../src/index.ts';
+import { type Block, type ChipLookup, type DocState, countCharacters, countLength, countSegmentedWords, countWords, parseMarkdown, tabLength, tabText, tabWords } from '../src/index.ts';
 
 let next = 1;
 const ids = { take: () => `t.${next++}` };
@@ -16,6 +16,22 @@ describe('the length a writer goes by', () => {
     assert.equal(countWords('カタカナのコーヒー'), 9);
     assert.equal(countWords('第一章　风起'), 5);
     assert.equal(countWords('等等……我——不行～'), 10);
+  });
+
+  it('says how many of the words are punctuation marks counted by themselves, so a reader can leave them out', () => {
+    assert.deepEqual(countLength('我们明天开会'), { words: 6, punctuation: 0 });
+    assert.deepEqual(countLength('他说：“好。”'), { words: 7, punctuation: 4 });
+    assert.deepEqual(countLength('等等……我——不行～'), { words: 10, punctuation: 5 });
+    // The long vowel sign is a character, not a mark; a mark inside a Western word is part of the word.
+    assert.deepEqual(countLength('カタカナのコーヒー'), { words: 9, punctuation: 0 });
+    assert.deepEqual(countLength('涨了3.5%。'), { words: 5, punctuation: 2 });
+    assert.deepEqual(countLength('他说don’t走'), { words: 4, punctuation: 0 });
+    // Marks beside words with no Chinese or Japanese never counted, so none is told.
+    assert.deepEqual(countLength('He said: “fine.”'), { words: 3, punctuation: 0 });
+    assert.deepEqual(countLength('“Hello,” 他说。'), { words: 4, punctuation: 1 });
+    assert.deepEqual(countLength(''), { words: 0, punctuation: 0 });
+    const doc = tab('# 第一章\n\n天亮了。他说：“走。”\n');
+    assert.deepEqual(tabLength(doc, lookup), { words: tabWords(doc, lookup), punctuation: 5 });
   });
 
   it('counts a Western word or number among them as one, whatever marks it holds inside', () => {

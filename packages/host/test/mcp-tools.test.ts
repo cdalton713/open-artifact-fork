@@ -554,6 +554,16 @@ describe('MCP tools', () => {
     assert.equal((none.error as { code: string }).code, 'unsupported');
     const outFile = await host.tool(adaToken, 'ArtifactData', { action: 'list', url, out_file: '/tmp/x.json' });
     assert.equal((outFile.error as { code: string }).code, 'unsupported');
+    // limit 0 asks how many there are: no document comes back.
+    const counted = await host.tool(adaToken, 'ArtifactData', { action: 'list', url, collection: 'dash', limit: 0 });
+    assert.ok(!counted.error, JSON.stringify(counted));
+    assert.equal(counted.docs, undefined);
+    assert.equal(host.actions.findLast((a) => a.name === 'open-artifacts.db.read' && a.id === row.id)!.args.limit, 1000);
+    // The rows of a batch cannot go to a file here, and nothing is written.
+    const before = host.actions.filter((a) => a.name === 'open-artifacts.db.write').length;
+    const rows = await host.tool(adaToken, 'ArtifactData', { action: 'batch', url, out_file: 'rows.json', writes: [{ op: 'set', path: 'dash/a', data: {} }] });
+    assert.equal((rows.error as { code: string }).code, 'unsupported');
+    assert.equal(host.actions.filter((a) => a.name === 'open-artifacts.db.write').length, before);
   });
 
   it('reads and answers comments, refusing a duplicate reply', async () => {

@@ -188,6 +188,11 @@ describe('types check', () => {
     assert.ok(codes(checkType(folder('d2', good('d2', 'var key = "d2"; const capabilities = { db: {} };')), options())).errors.includes('declaration_lexical'));
     assert.ok(codes(checkType(folder('c1', good('c1', 'var key = "c1"; var capabilities = { files: {} };')), options())).errors.includes('capability_unknown'));
     assert.ok(codes(checkType(folder('c2', good('c2', 'var key = "c2"; var capabilities = { db: 3 };')), options())).errors.includes('capabilities_invalid'));
+    // The shapes of its records: one that does not read is an error (it would not be checked), one that reads is not.
+    const shaped = checkType(folder('c2a', good('c2a', 'var key = "c2a"; var capabilities = { db: { records: { chapters: { fields: { title: "text" } } } } };')), options());
+    assert.ok(codes(shaped).errors.includes('db_records_invalid'));
+    assert.match(shaped.errors.find((e) => e.code === 'db_records_invalid')!.message, /db\.records\["chapters"\]\.fields\.title: one of string, number/);
+    assert.ok(!codes(checkType(folder('c2b', good('c2b', 'var key = "c2b"; var capabilities = { db: { records: { chapters: { required: ["title"], fields: { title: "string" } } } } };')), options())).errors.includes('db_records_invalid'));
     // `embed` is every page's undeclared, and a type's to declare.
     const embeds = checkType(folder('c3', good('c3', 'var key = "c3"; var capabilities = { embed: {} };')), options());
     assert.equal(embeds.ok, true, JSON.stringify(embeds.errors));
@@ -710,6 +715,40 @@ test('quickstart for new-type points to making a type', async () => {
   assert.match(String(error?.message), /not a type/);
   assert.match(String(error?.fix), /reference\/new-type\.md/);
   assert.match(String(error?.fix), /types new <id>/);
+});
+
+test('quickstart and the create result name what the type has: no check for a page of its own, records where its content is records', async () => {
+  const dir = join(userTypes, 'ledger');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: 'Ledger', description: 'A ledger of records.', openArtifacts: { store: 'db', uses: ['docs', 'design-system'] } }));
+  writeFileSync(join(dir, 'SKILL.md'), '---\nname: ledger\ndescription: A ledger of records.\n---\n# Ledger\n\nWrite `entries/<id>` records.\n');
+  writeFileSync(join(dir, 'index.html'), '<!doctype html><title>Ledger</title><script>\n// artifact.json\nvar key = "ledger";\nvar capabilities = { db: {} };\n// end\n</script>');
+  const caller = { harness: 'dsh', session: 's-ledger', workspace };
+  const quick = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'quickstart', intent: 'a ledger', type: 'ledger' }, caller });
+  assert.equal(quick.error, undefined, JSON.stringify(quick.error));
+  const steps = String(quick.steps);
+  assert.match(steps, /\*\*Fill it\.\*\*/);
+  assert.match(steps, /which records to write with `ArtifactData`/);
+  assert.match(steps, /has no `check` action: do not call one/);
+  assert.match(steps, /name: "snapshot"/);
+  assert.doesNotMatch(steps, /name: "check"/);
+  assert.doesNotMatch(steps, /which files to write into `root`/);
+  const made = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/ledger', title: 'March', open: 'never' }, caller });
+  assert.equal(made.error, undefined, JSON.stringify(made.error));
+  assert.match(String(made.next), /write the records they describe with ArtifactData/);
+  assert.doesNotMatch(String(made.next), /into root|name: "check"/);
+  // It builds on docs, which writes out its calls: the instructions send the agent there, and to no type that has no such page.
+  assert.match(String(made.instructions), /This type builds on docs\. Before your first call on a docs artifact, read Artifact \{action: "read", type_url: "open-artifacts:\/\/type\/docs", path: "reference\/calls\.md"\}/);
+  assert.doesNotMatch(String(made.instructions), /builds on design-system/);
+  const calls = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'read', type_url: 'open-artifacts://type/docs', path: 'reference/calls.md' }, caller });
+  assert.match(JSON.stringify(calls), /in `args\.call`/);
+  // Its page finds its place by the address's fragment: the Shell's boot says so, and a built-in type's does not.
+  const bootOf = async (id: string): Promise<{ pagePlaces?: boolean }> => (await fetch(`${state.url}/api/open-artifacts.${R.boot}?id=${id}`, { headers: { authorization: `Bearer ${state.token}` } })).json() as Promise<{ pagePlaces?: boolean }>;
+  assert.equal((await bootOf(String(made.id ?? String(made.url).split('/').pop()))).pagePlaces, true, JSON.stringify([made.id, made.url]));
+  // A built-in type with files and a check is told as before.
+  const deck = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'quickstart', intent: 'a deck', type: 'slides' }, caller });
+  assert.match(String(deck.steps), /which files to write into `root`/);
+  assert.match(String(deck.steps), /name: "check"/);
 });
 
 test('type.icon is a Library read, not the Type API', async () => {

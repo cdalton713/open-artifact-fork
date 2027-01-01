@@ -7,7 +7,7 @@
  * the length a writer goes by (Chinese and Japanese by the character), the same number on every computer;
  * `segmented` and `characters` are the menu's first two lines, as this reader's system splits and writes the text. Pure.
  */
-import { DATE_AS_WORD, countCharacters, countSegmentedWords, countWords } from '@openartifactsai/docs-core';
+import { DATE_AS_WORD, countCharacters, countLength, countSegmentedWords } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorState } from 'prosemirror-state';
 import { uiFormat, uiLocale } from '@openartifactsai/ui/language';
@@ -18,6 +18,8 @@ import { isBreakNode, schema } from '../editor/schema.ts';
 export interface TextCount {
   /** docs-core's `countWords`, a date chip one word: what the doc tells a page that shows it, and the whole doc's count. */
   words: number;
+  /** Of `words`, the punctuation marks counted one each. */
+  punctuation: number;
   /** The menu's words: scripts written without spaces split by this system's word segmenter. */
   segmented: number;
   characters: number;
@@ -38,7 +40,7 @@ interface Span {
 }
 
 /** `shown` is the text as this reader sees it; `steady` the same with each date chip as one word. */
-const textCount = (shown: string, steady: string): TextCount => ({ words: countWords(steady), segmented: countSegmentedWords(shown), characters: countCharacters(shown) });
+const textCount = (shown: string, steady: string): TextCount => ({ ...countLength(steady), segmented: countSegmentedWords(shown), characters: countCharacters(shown) });
 
 /** A piece of the tab as it reads: text at a place, a chip's words (taken whole), or a break between lines. */
 type Piece = { kind: 'text'; text: string; at: number } | { kind: 'chip'; text: string; steady: string; at: number; size: number } | { kind: 'break' };

@@ -37,8 +37,8 @@ export interface AppServices {
   refreshAccessMany?(artifactIds: string[]): Promise<void>;
   /** The built-in editors this site can open, independent of the remote agent's type manifests. */
   builtinTypes(): { id: string; title: string }[];
-  /** A known type's title, or null when the type is not installed. */
-  typeInfo(type: string): { title: string } | null;
+  /** A known type's title, or null when the type is not installed. `ownPage`: a published type, whose page is its own. */
+  typeInfo(type: string): { title: string; ownPage?: true } | null;
   /** The artifact's folder as a zip; `HEAD` answers the same headers (or 413 for a folder too big to zip) without zipping. */
   archive(artifactId: string, method: 'GET' | 'HEAD'): Promise<Response>;
   /**

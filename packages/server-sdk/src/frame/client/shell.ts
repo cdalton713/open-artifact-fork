@@ -1127,6 +1127,29 @@ type Any = any;
     return { id: found.id, type: String(found.type ?? ''), title: String(found.title ?? ''), url: url.href, open: open.href };
   }
 
+  /**
+   * `artifacts.open({link})`: the artifact a link names, opened in a new tab at the Shell's own address for it (at the
+   * part the link named). The page has no web address of another artifact, and this shell does. As for a link the
+   * page follows ({@link openFromPage}): a click is behind it, and the page of a type somebody else wrote opens none.
+   */
+  async function openArtifact(a: Any, gesture: boolean): Promise<{ id: string }> {
+    if (session?.snapshot) throw { code: 'unsupported', message: 'A snapshot opens no other artifact.' };
+    if (!outer) throw { code: 'unsupported', message: 'Another artifact opens only inside an Open Artifacts Shell.' };
+    if (session?.outsideLinks === false) {
+      tellBlocked('link');
+      throw { code: 'not_permitted', message: 'The page of this type opens no links.' };
+    }
+    const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+    if (!gesture && activation?.isActive !== true) throw { code: 'not_permitted', message: 'open() follows a click or a key press of the person.' };
+    const link = typeof a.link === 'string' ? a.link : '';
+    const found = await cap('artifacts', 'info', { link });
+    if (typeof found?.id !== 'string' || !found.id) throw { code: 'upstream_error', message: 'The artifact could not be found.' };
+    const at = link.indexOf('#');
+    const part = at < 0 ? '' : link.slice(at);
+    followLink(artifactAt(found.id, EMBED_PART.test(part) ? part : '').href, true);
+    return { id: found.id };
+  }
+
   /** The Shell's address of an artifact at a place in it. */
   function artifactAt(id: string, part: string, path?: string): URL {
     const url = new URL(`/a/${encodeURIComponent(id)}`, outerOrigin!);
@@ -1473,6 +1496,7 @@ type Any = any;
     if (ACKED.has(key)) toPage({ __frame_cap_ack: true, id: m.id });
     try {
       if (key === 'embed.resolve') return reply({ result: await resolveEmbed(a) });
+      if (key === 'artifacts.open') return reply({ result: await openArtifact(a, gesture) });
       if (key === 'db.subscribe') {
         if (typeof a.sub !== 'string') throw { code: 'invalid_argument', message: 'subscribe needs an id.' };
         subs.set(a.sub, { kind: a.kind === 'doc' ? 'doc' : 'query', path: String(a.path), spec: a.spec || null, gen: 0 });

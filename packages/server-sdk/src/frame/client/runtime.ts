@@ -107,7 +107,7 @@ import { markOf, readMark, wordFinder } from './runtime/words.ts';
 
   const PREFIX: Record<string, string> = { media: 'g', mcp: 'c', sample: 'a', downloads: 'd', assets: 'e', permissions: 'p', user: 'u', artifact: 's', room: 'r', comments: 'k', db: 'b', embed: 'm', artifacts: 'o' };
   /** Calls sent with the user's activation. */
-  const ACTIVATED: Record<string, true> = { 'permissions.request': true, 'sample.request': true, 'sample.manage': true, 'room.sendToAgentSession': true };
+  const ACTIVATED: Record<string, true> = { 'permissions.request': true, 'sample.request': true, 'sample.manage': true, 'room.sendToAgentSession': true, 'artifacts.open': true };
 
   interface Pending {
     cap: string;
@@ -1796,6 +1796,7 @@ import { markOf, readMark, wordFinder } from './runtime/words.ts';
     list: () => call<{ threads: PageCommentThread[] }>('comments', 'list', {}).then((r) => r.threads),
     sendToAgent: (o) => call('comments', 'sendToAgent', { ...clone(o || {}), ...withPlace(o && !o.threadId ? placeOfAnchor(o.anchor) : undefined) }),
     canSendToAgent: () => call('comments', 'canSendToAgent', {}),
+    agentStatus: () => call('comments', 'agentStatus', {}),
     onSendToAgent: (fn) => {
       sendListeners.add(fn);
       return () => sendListeners.delete(fn);
@@ -3526,13 +3527,17 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
   const ARTIFACTS_WATCH_MIN_MS = 1000;
   const artifacts: PageArtifacts = {
     info: (link: unknown) => call<Awaited<ReturnType<PageArtifacts['info']>>>('artifacts', 'info', { link: typeof link === 'string' ? link : '' }, 'ArtifactsError'),
+    open: (link: unknown) => call<{ id: string }>('artifacts', 'open', { link: typeof link === 'string' ? link : '' }, 'ArtifactsError'),
     watch(link: unknown, handler: unknown, options?: unknown) {
       if (typeof handler !== 'function') throw frameError('invalid_argument', 'watch(link, handler, options?): handler is a function.', null, 'ArtifactsError');
       const listener = handler as Parameters<PageArtifacts['watch']>[1];
       const asked = isRecord(options) ? Number(options.every) : NaN;
       const every = Math.max(ARTIFACTS_WATCH_MIN_MS, Number.isFinite(asked) ? asked : ARTIFACTS_WATCH_MS);
+      const onError = isRecord(options) && typeof options.onError === 'function' ? (options.onError as (error: unknown) => void) : null;
       let stopped = false;
       let last: string | null = null;
+      // The code of the failure last told, so the same one is told once, not at every look.
+      let failing: string | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let looking = false;
       const look = async (): Promise<void> => {
@@ -3543,16 +3548,27 @@ iframe { display: block; flex: 1 1 auto; min-height: 0; width: 100%; border: 0; 
           try {
             const info = await artifacts.info(link as string);
             const seen = JSON.stringify(info);
-            if (!stopped && seen !== last) {
+            // After a failure the handler hears the outline again, changed or not: the page said it was gone.
+            if (!stopped && (seen !== last || failing !== null)) {
               last = seen;
+              failing = null;
               try {
                 listener(info);
               } catch (e) {
                 console.error('openArtifacts.artifacts watch handler threw:', e);
               }
             }
-          } catch {
-            // Tried again at the next look.
+          } catch (error) {
+            // Tried again at the next look; told once for as long as it fails the same way.
+            const code = isRecord(error) && typeof error.code === 'string' ? error.code : 'upstream_error';
+            if (!stopped && onError && code !== failing) {
+              failing = code;
+              try {
+                onError(error);
+              } catch (e) {
+                console.error('openArtifacts.artifacts watch onError threw:', e);
+              }
+            }
           }
           looking = false;
         }

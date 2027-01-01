@@ -689,6 +689,23 @@ describe('frame-host snapshot', () => {
     assert.equal(r.json.problems[0], 'click 2 did not work, and the clicks after it were not made: #nothing-here (nothing on screen matches it)');
     assert.match(r.json.note, /images holds every picture/);
     assert.equal(site(TABS).snapshotVisits, 0, 'the visit ended');
+    // What the page shows and offers after the click that worked is in the answer too, beside the view before it.
+    assert.ok(String(r.json.clickable_after).split('\n').some((line) => /^role=tab\[name="Second.*"\] — selected$/.test(line)), r.json.clickable_after);
+    assert.ok(!String(r.json.clickable_after).split('\n').includes('role=tab[name="First"] — selected'), r.json.clickable_after);
+    assert.equal(typeof r.json.outline_after, 'string');
+    assert.match(r.json.note, /outline_after and clickable_after/);
+    // Without hovers or clicks there is no after.
+    const still = await action('snapshot', TABS, { width: 600, height: 400 });
+    assert.ok(!('outline_after' in still.json) && !('clickable_after' in still.json) && !/outline_after/.test(still.json.note));
+  });
+
+  it('clicks what shows some words (text=), the innermost element that has them', WITH_CHROME, async () => {
+    const r = await action('snapshot', TABS, { width: 600, height: 400, clicks: ['text=second', 'text="First"', 'text=No such words'] });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.images.length, 3, JSON.stringify(r.json.images));
+    assert.deepEqual(readPng(readFileSync(r.json.images[1]!)).pixel(300, 300), [200, 20, 160], 'the second tab, by a part of its words whatever their case');
+    assert.deepEqual(readPng(readFileSync(r.json.images[2]!)).pixel(300, 300), [10, 200, 30], 'the first tab, by its whole words');
+    assert.equal(r.json.problems[0], 'click 3 did not work, and the clicks after it were not made: text=No such words (nothing on screen matches it)');
   });
 
   it('supports scroll, screens, compare_capture, hovers, and after_ms motion verification', WITH_CHROME, async () => {

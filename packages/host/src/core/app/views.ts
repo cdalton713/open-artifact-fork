@@ -272,6 +272,8 @@ export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: P
     page: page.url,
     pageUrl: page.pageUrl,
     pageKind: 'server',
+    // A published type's own page finds its place by the fragment, as a page artifact does.
+    ...(type?.ownPage ? { pagePlaces: true as const } : {}),
     problem: type ? null : `The ${artifact.type} type is not installed on this host.`,
     empty: false,
     prompt: null,

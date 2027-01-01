@@ -2757,6 +2757,8 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
       // A restricted static type's page is framed by the Shell itself: the Shell sandboxes it (frame-host does that
       // for a frame type's page, inside its own page).
       ...(restrictedStatic(type) ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
+      // A custom type's own page finds its place by the fragment, as a page artifact does.
+      ...(type?.runtime === 'frame' && !isPageType(type) ? { pagePlaces: true as const } : {}),
       // The models panel is named for connectors too once the page declares one or has a connector permission.
       ...(declaredMcpServers(record.capabilities ?? null).length || Object.keys(this.models.grants.read().artifacts?.[record.id]?.mcp ?? {}).length ? { connectors: true } : {}),
       // A browser on another device reaches the daemon as the owner too (a forwarded port, a proxy): the Shell tells

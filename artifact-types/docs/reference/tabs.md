@@ -139,9 +139,15 @@ capabilities reference) and be the place its text is written. When you build suc
   tab list out, and keep its toolbar, its mode and the save state in sight.
 - The doc tells the page `{"doc": {"tab", "words", "documentWords", "rev", "saved", "state"}}` when it opens and as
   the person types. A link in the text can change the tab: have the page set its input's `tab` to the one told.
+- Give each asking a mark, `"ask": <a short string or a whole number>`: the doc says it back as `asked`, so the page
+  knows which asking a message is after, and a new mark opens the named tab again. When the doc has no tab by the id
+  asked for, it stays where it is and the message has `missing` with that id: have the page say so.
+- A page with its own button for asking its agent adds `"askAgent": false`, and the doc shows no Ask Agent of its
+  own. Have `artifacts.watch` take `onError`, which hears when the doc can no longer be read.
 - The page reads the tabs without showing the doc through `artifacts.info(<the doc's address>)`: `parts` holds each
   tab's `id`, `name`, `rev` and `words`, in the doc's order.
 
 You read the same lengths with `read` on the doc and `"payload": {"kind": "count"}`: `{id, name, head, updated, words,
-tabs: [{id, name, subtabOf?, rev, words}]}`. A length counts each Chinese or Japanese character and punctuation mark as one
+punctuation, tabs: [{id, name, subtabOf?, rev, words, punctuation}]}`. `punctuation` is how many of the words are
+punctuation marks; `words - punctuation` is the length without them. A length counts each Chinese or Japanese character and punctuation mark as one
 and each Western word or number as one; a date chip is one word, and text suggested for insertion is not counted.

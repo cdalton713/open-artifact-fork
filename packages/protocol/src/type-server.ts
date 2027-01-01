@@ -427,6 +427,8 @@ export interface ArtifactOutlinePart {
   rev: number;
   /** Its length (docs-core's `countWords`: Chinese and Japanese by the character, everything else by the word). */
   words: number;
+  /** Of `words`, the punctuation marks counted one each: `words - punctuation` is the length without them. */
+  punctuation?: number;
 }
 
 /** What is read of an artifact without showing it. */
@@ -440,6 +442,8 @@ export interface ArtifactOutline {
   updated?: string;
   /** Every part's words together, for a type that counts them. */
   words?: number;
+  /** Every part's counted punctuation marks together. */
+  punctuation?: number;
   /** Its parts in the order it shows them, for a type that has some: a doc's tabs. */
   parts?: ArtifactOutlinePart[];
 }

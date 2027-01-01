@@ -69,6 +69,8 @@ describe('a doc’s word count', () => {
     assert.equal(body.name, 'Book');
     assert.equal(body.words, 7);
     assert.deepEqual(body.tabs.map(tab => [tab.id, tab.words]), [[store.tabIds()[0], 7]]);
+    // Of the seven, the full stop is the one punctuation mark.
+    assert.deepEqual([(body as unknown as { punctuation: number }).punctuation, (body.tabs[0] as unknown as { punctuation: number }).punctuation], [1, 1]);
     const host = new DocHost({ root, owner: person, emit: () => {}, log: () => {} });
     const page = host.call({ sess: 'read', member: { verb: 'read', object: 'project', payload: { kind: 'count' } } }, 'page-a', reader) as unknown as { tabs: unknown; words: number; head: number };
     assert.deepEqual([page.tabs, page.words, page.head], [body.tabs, body.words, body.head]);

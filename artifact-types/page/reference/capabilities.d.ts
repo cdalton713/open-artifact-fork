@@ -541,6 +541,20 @@ export interface Comments {
     | { status: 'delivered' | 'resumed' | 'inbox' | 'failed' | 'unknown'; threadId: string; commentId: string; thread: unknown; reply?: string }
   >;
   canSendToAgent(): Promise<'available' | 'no_session' | 'off' | 'writers_only'>;
+  /**
+   * `canSendToAgent()`'s word as `send`, and whether anybody is there to take what is sent. With `send: 'available'`
+   * and `listening: false` the comment is saved and waits for the agent's next turn: say so on the button.
+   */
+  agentStatus(): Promise<{
+    send: 'available' | 'no_session' | 'off' | 'writers_only';
+    /** The session that owns the artifact: connected, not connected, or there is none. */
+    session: 'online' | 'offline' | 'none';
+    /** True when what is sent now starts a turn in that session or reaches the one it runs. */
+    listening: boolean;
+    name: string | null;
+    /** How many of what pages sent still wait to be taken, where the host can tell. */
+    waiting?: number;
+  }>;
 }
 
 // ---- the object -----------------------------------------------------------------------------------------------------
@@ -629,6 +643,8 @@ export interface ArtifactPart {
   rev: number;
   /** Its length: each Chinese or Japanese character and punctuation mark is one, each Western word or number one. */
   words: number;
+  /** Of `words`, the punctuation marks counted one each: `words - punctuation` is the length without them. */
+  punctuation?: number;
 }
 
 /** What `artifacts.info` tells of an artifact. */
@@ -642,6 +658,8 @@ export interface ArtifactInfo {
   updated?: string;
   /** Every part's words together. A doc's. */
   words?: number;
+  /** Every part's counted punctuation marks together. A doc's. */
+  punctuation?: number;
   /** A doc's tabs, in the order it shows them. */
   parts?: ArtifactPart[];
 }
@@ -650,8 +668,16 @@ export interface ArtifactInfo {
 export interface Artifacts {
   /** What another artifact holds, without showing it. `link` is any address of it, or its id. */
   info(link: string): Promise<ArtifactInfo>;
-  /** Calls `handler` now and after each change, looking every `every` ms (3000; 1000 at least) while the page is in sight. */
-  watch(link: string, handler: (info: ArtifactInfo) => void, options?: { every?: number }): Unsubscribe;
+  /**
+   * Calls `handler` now and after each change, looking every `every` ms (3000; 1000 at least) while the page is in sight.
+   * `onError` hears a look that fails (`error.code`: `not_found` once the artifact is deleted), once per kind of failure.
+   */
+  watch(link: string, handler: (info: ArtifactInfo) => void, options?: { every?: number; onError?: (error: Error & { code: string }) => void }): Unsubscribe;
+  /**
+   * Opens the artifact in a new tab, at the part after `#` when the link has one. Call it from a click or a key press.
+   * Rejects `not_found`, `not_permitted` (no click behind it, or a type that opens no links) or `unsupported`.
+   */
+  open(link: string): Promise<{ id: string }>;
 }
 
 export interface Capabilities {

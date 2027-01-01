@@ -206,7 +206,8 @@ describe("a type's page that embeds a doc", { skip: skip() }, () => {
       const told = () => inDesk(page, 'window.desk.told');
       // 第一章 is three and 天亮了。 four; the other tab has four words.
       assert.ok(await until(async () => (await told())?.documentWords === 11), `the doc tells its length: ${JSON.stringify(await told())}`);
-      assert.deepEqual({ ...(await told()), rev: 0 }, { tab: tabs[0], words: 7, documentWords: 11, rev: 0, saved: true, state: 'saved' });
+      // Of the seven, 。 is the one punctuation mark.
+      assert.deepEqual({ ...(await told()), rev: 0 }, { tab: tabs[0], words: 7, documentWords: 11, punctuation: 1, documentPunctuation: 1, rev: 0, saved: true, state: 'saved' });
       await page.click(420, 200);
       await page.press('End');
       await page.type('风停了，he said so.');
@@ -217,9 +218,9 @@ describe("a type's page that embeds a doc", { skip: skip() }, () => {
       assert.ok(await until(() => inDesk(page, "document.getElementById('total').textContent.startsWith('18') && document.getElementById('saved').textContent === 'Saved'")), 'the desk shows the doc’s length');
       const file = path.join(other.root, 'doc', 'tabs', `${tabs[0]}.json`);
       assert.ok(await until(() => fs.readFileSync(file, 'utf8').includes('风停了')), 'the doc on disk has what was typed');
-      // A message never says more than the doc shows: the tab, two counts, a rev, the save state.
+      // A message never says more than the doc shows: the tab, its counts, a rev, the save state.
       const messages = await inDesk(page, 'window.desk.messages');
-      assert.ok(messages.length >= 2 && messages.every(message => Object.keys(message).join() === 'doc' && Object.keys(message.doc).sort().join() === 'documentWords,rev,saved,state,tab,words'), JSON.stringify(messages.slice(-2)));
+      assert.ok(messages.length >= 2 && messages.every(message => Object.keys(message).join() === 'doc' && Object.keys(message.doc).sort().join() === 'documentPunctuation,documentWords,punctuation,rev,saved,state,tab,words'), JSON.stringify(messages.slice(-2)));
       // The doc goes to its other tab by itself, as a link in its text does: the desk hears of it, and its list can
       // still name the first tab, which is the one its input named last.
       await inDoc(page, `(location.hash = '#${tabs[1]}', true)`);
@@ -228,6 +229,53 @@ describe("a type's page that embeds a doc", { skip: skip() }, () => {
       await inDesk(page, `(document.querySelector('[data-tab="${tabs[0]}"]').click(), true)`);
       assert.ok(await until(async () => (await docText(page))?.startsWith('第一章')), 'the desk brings the doc back to the first tab');
       assert.ok(await until(() => inDesk(page, `window.desk.told?.tab === ${JSON.stringify(tabs[0])}`)));
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('says the desk’s mark back in what it tells, opens the tab again for a new mark, and says when the tab asked for is not there', T, async () => {
+    const desk = await make('story-desk', 'Asking desk', { 'content.json': JSON.stringify({ doc: ctx.doc.id, tab: ctx.doc.tabs[0].id }) });
+    const page = await open(desk.id);
+    const [one, two] = ctx.doc.tabs.map(tab => tab.id);
+    try {
+      const told = () => inDesk(page, 'window.desk.told');
+      assert.ok(await until(async () => (await told())?.tab === one), 'the doc tells the desk the tab it opened at');
+      assert.equal((await told()).asked, undefined, 'no mark was given yet');
+      await inDesk(page, `(window.desk.ask(${JSON.stringify(two)}, 'to-two'), true)`);
+      assert.ok(await until(async () => { const now = await told(); return now?.asked === 'to-two' && now.tab === two; }), `what it tells after the asking has the mark: ${JSON.stringify(await told())}`);
+      // No message with the mark names the tab left behind.
+      const marked = (await inDesk(page, 'window.desk.messages')).filter(message => message.doc?.asked === 'to-two');
+      assert.ok(marked.length > 0 && marked.every(message => message.doc.tab === two), JSON.stringify(marked));
+      // The person goes to another tab by a link; the desk asks for the same tab again with a new mark.
+      await inDoc(page, `(location.hash = '#${one}', true)`);
+      assert.ok(await until(async () => (await told())?.tab === one));
+      await inDesk(page, `(window.desk.ask(${JSON.stringify(two)}, 2), true)`);
+      assert.ok(await until(async () => { const now = await told(); return now?.asked === 2 && now.tab === two; }), 'a new mark opens the tab the input before named already');
+      assert.ok((await docText(page))?.startsWith('Chapter two'));
+      // A tab the doc does not have: it stays where it is and says which tab is missing, for an id and for other words.
+      for (const [gone, mark] of [['0badc0de-0000', 3], ['no-such-tab', 4]]) {
+        await inDesk(page, `(window.desk.ask(${JSON.stringify(gone)}, ${mark}), true)`);
+        assert.ok(await until(async () => (await told())?.asked === mark), `the doc answers the asking for ${gone}`);
+        assert.deepEqual([(await told()).missing, (await told()).tab], [gone, two], JSON.stringify(await told()));
+        assert.ok((await docText(page))?.startsWith('Chapter two'), 'the doc stays at the tab it shows');
+      }
+      await inDesk(page, `(window.desk.ask(${JSON.stringify(one)}, 5), true)`);
+      assert.ok(await until(async () => { const now = await told(); return now?.asked === 5 && now.tab === one && now.missing === undefined; }), 'a tab it has clears what was missing');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('says at once which tab is missing when the desk opens the doc at a tab it does not have', T, async () => {
+    const desk = await make('story-desk', 'Lost chapter desk', { 'content.json': JSON.stringify({ doc: ctx.doc.id, tab: '0badc0de-0000' }) });
+    const page = await open(desk.id);
+    try {
+      const told = () => inDesk(page, 'window.desk.told');
+      assert.ok(await until(async () => (await told())?.missing === '0badc0de-0000'), `the first thing told names the missing tab: ${JSON.stringify(await told())}`);
+      assert.equal((await told()).tab, ctx.doc.tabs[0].id, 'the doc shows its first tab');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
@@ -311,6 +359,7 @@ describe("a type's page that embeds a doc", { skip: skip() }, () => {
       assert.deepEqual({ id: info.id, type: info.type, title: info.title }, { id: ctx.doc.id, type: 'docs', title: 'Volume one' });
       assert.deepEqual(info.parts.map(part => [part.id, part.name]), ctx.doc.tabs.map(tab => [tab.id, tab.name]));
       assert.ok(info.parts.every(part => part.words > 100 && part.rev >= 1) && info.words === info.parts.reduce((sum, part) => sum + part.words, 0), JSON.stringify(info));
+      assert.ok(info.parts.every(part => Number.isInteger(part.punctuation)) && info.punctuation === info.parts.reduce((sum, part) => sum + part.punctuation, 0), 'and how many of the words are punctuation marks');
       assert.ok(info.version && !Number.isNaN(Date.parse(info.updated)), JSON.stringify(info));
       assert.equal(await read('window.read.missing'), 'ArtifactsError:not_found');
       assert.equal((await inDoc(page, 'true')).length, 0, 'the doc is read, not shown');
@@ -324,6 +373,88 @@ describe("a type's page that embeds a doc", { skip: skip() }, () => {
       assert.equal(now.words, before.words + 6);
       assert.equal(now.parts[0].words, before.parts[0].words + 6);
       assert.ok(now.parts[0].rev > before.parts[0].rev && now.parts[1].rev === before.parts[1].rev);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('tells a watcher once when the artifact cannot be read, and leaves Ask Agent out of the doc when the desk says it asks the agent itself', T, async () => {
+    const desk = await make('story-desk', 'Quiet desk', { 'content.json': JSON.stringify({ doc: ctx.doc.id, tab: ctx.doc.tabs[0].id, askAgent: false }) });
+    const plain = await make('story-desk', 'Asking-agent desk', { 'content.json': JSON.stringify({ doc: ctx.doc.id, tab: ctx.doc.tabs[0].id }) });
+    const page = await open(desk.id);
+    let other;
+    const askButtons = target => inDoc(target, "[...document.querySelectorAll('[data-doc-foot] button')].filter(button => /Ask Agent/.test(button.textContent ?? '')).length");
+    try {
+      // A link that names nothing: the handler never hears, onError hears `not_found` once however often it looks.
+      await inDesk(page, `(async () => {
+        const artifacts = await window.openArtifacts.use('artifacts');
+        window.lost = { seen: 0, errors: [] };
+        window.lost.stop = artifacts.watch('art_nothinghere0001', () => window.lost.seen++, { every: 1000, onError: (error) => window.lost.errors.push([error.name, error.code]) });
+        return true;
+      })()`);
+      assert.ok(await until(() => inDesk(page, 'window.lost.errors.length > 0')), 'onError hears the failed look');
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      assert.deepEqual(await inDesk(page, '[window.lost.seen, window.lost.errors]'), [0, [['ArtifactsError', 'not_found']]], 'told once, not at every look');
+      await inDesk(page, '(window.lost.stop(), true)');
+      // The desk's own watch of the doc goes on without an error.
+      assert.equal(await inDesk(page, 'String(window.desk.unread)'), 'undefined');
+      // Both desks show the writing toolbar; only the one that did not ask otherwise has the doc's own Ask Agent.
+      // (Opened now: a page out of sight does not look, so the watch above had to run in the page in front.)
+      other = await open(plain.id);
+      assert.ok(await until(() => inDoc(other, "!!document.querySelector('[data-doc-foot]')")) && await until(() => inDoc(page, "!!document.querySelector('[data-doc-foot]')")), 'the toolbar shows in both');
+      assert.ok(await until(async () => (await askButtons(other))[0] === 1), 'a doc embedded for writing offers Ask Agent by itself');
+      assert.deepEqual(await askButtons(page), [0], 'the desk that asks the agent itself has none in the doc');
+      assert.deepEqual(page.problems.concat(other.problems), []);
+    } finally {
+      await page.close();
+      await other?.close();
+    }
+  });
+
+  it('hands the place in the address to the type\'s page, and keeps the address at the place the page goes to', T, async () => {
+    const desk = await make('story-desk', 'Desk with places', { 'content.json': JSON.stringify({ doc: ctx.doc.id, tab: ctx.doc.tabs[0].id }) });
+    const ready = `${IN_DESK} && document.body.dataset.ready === 'yes'`;
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${desk.id}#/chapters/2`, { ready, ignore: [/favicon\.ico/] });
+    // The Shell's own document: the one at /a/<id>.
+    const outer = () => all(page, "location.pathname.startsWith('/a/') ? location.hash : undefined").then(found => found[0] ?? '');
+    try {
+      // Opened at a place: the page's own address has it, as a page artifact's would.
+      assert.equal(await until(() => inDesk(page, "location.hash === '#/chapters/2' && location.hash")), '#/chapters/2');
+      // The page goes somewhere else: the address the person sees (and copies) follows.
+      await inDesk(page, "(location.hash = '#outline', true)");
+      assert.ok(await until(async () => (await outer()) === '#outline'), `the address follows the page: ${await outer()}`);
+      // The address changes (a link, the back button): the page hears of it.
+      await all(page, "location.pathname.startsWith('/a/') ? (location.hash = '#/chapters/5', true) : undefined");
+      assert.ok(await until(() => inDesk(page, "location.hash === '#/chapters/5'")), 'the page goes where the address says');
+      // A name the Shell keeps for itself is not a place of the page: the address then names none, as for a page artifact.
+      await inDesk(page, "(location.hash = '#settings', true)");
+      assert.ok(await until(async () => (await outer()) === '' || null), `no place: ${await outer()}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('opens another artifact in a new tab for a click, at the part the link names', T, async () => {
+    const tab = ctx.doc.tabs[1].id;
+    const desk = await make('story-desk', 'Desk that opens', { 'content.json': JSON.stringify({ doc: ctx.doc.id, tab: ctx.doc.tabs[0].id }) });
+    const page = await open(desk.id);
+    try {
+      // What a link followed in a new tab would do, kept instead of done: the frame's shell follows links by a click on one.
+      await page.evaluateAll("(window.__followed = [], HTMLAnchorElement.prototype.click = function () { window.__followed.push([this.href, this.target]); }, true)");
+      const followed = async () => (await page.evaluateAll('window.__followed')).flat();
+      // No click behind it: refused, and nothing opens.
+      assert.equal(await inDesk(page, 'window.desk.openDoc()'), 'refused:not_permitted');
+      assert.deepEqual(await followed(), []);
+      // From a click: the doc's own address in the Shell, at the tab.
+      const opened = (await page.evaluateAll(`${IN_DESK} ? window.desk.openDoc(${JSON.stringify(tab)}) : undefined`, { userGesture: true })).filter(Boolean)[0];
+      assert.equal(opened, ctx.doc.id);
+      assert.deepEqual(await followed(), [[`${ctx.daemon.origin}/a/${ctx.doc.id}#${tab}`, '_blank']]);
+      // A link that names nothing.
+      const missing = (await page.evaluateAll(`${IN_DESK} ? window.openArtifacts.use('artifacts').then(a => a.open('art_nothinghere0001')).then(() => 'opened', e => e.name + ':' + e.code) : undefined`, { userGesture: true })).filter(Boolean)[0];
+      assert.equal(missing, 'ArtifactsError:not_found');
+      assert.equal((await followed()).length, 1);
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

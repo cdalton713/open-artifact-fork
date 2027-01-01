@@ -142,6 +142,8 @@ not read, and `openPage` refuses a template (`type_not_runnable`), since its art
 
 Types declaring `"uses": ["design-system"]` in `artifact-type.json` (`slides`, `design`, `data`, `motion`) can install a `design-system` artifact so their editors expose brand tokens, colors, fonts, and (for `design`) mounted component bundles.
 
+A custom type may declare `uses` too. Quickstart lists the person's artifacts of those types as `related`, and when a type it builds on ships `reference/calls.md` (the docs type does: every call a doc takes under the Artifact tool, written out whole), the instructions of each artifact send the agent to that page before its first call there (`hostNote` in `packages/daemon/src/tools.ts`).
+
 ## `version` and `entry`: what integrators see
 
 - **`version`** in `artifact-type.json` is recorded as the release that last wrote each artifact (`typeRelease`, and `release` in `.artifact.json`). On a computer whose installed type is older, that artifact is read-only: the agent's writes are refused with `newer_release`, the Shell says how to update, and the type server serves every visitor as a viewer (`packages/daemon/src/release-guard.ts`). Raise `version` when a change of format must not be written over by an older release.

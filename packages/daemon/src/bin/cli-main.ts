@@ -7,6 +7,7 @@
 
 import { PLUGIN_SWITCH, pluginOff } from '@openartifactsai/harness-kit';
 import { adoptLegacyEnv } from '@openartifactsai/harness-kit/legacy';
+import { useSandbox } from '../sandbox.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve as resolvePath, sep } from 'node:path';
@@ -121,6 +122,9 @@ them out (a lost phone) and disable to sign out every browser.
 The address and certificate paths persist across restarts. All these commands accept --json.`;
 
 export const USAGE = `open-artifacts daemon run [--port <n>] | ensure | status | stop | restart
+open-artifacts --sandbox <dir> [--types <dir>] <command> …   any command, against an instance of its own kept in <dir>
+                                                     (its home, artifacts and types; no browser, no statistics):
+                                                     to try a type without touching your library
 open-artifacts access enable --host <ip> --cert <pem> --key <pem> [--name <dns-or-ip>] [--port 4840] [--last-port 5864]
                                                      serve this entire library over HTTPS on a dedicated host
 open-artifacts access status | code | disable         inspect, issue a single-use browser sign-in code or close access
@@ -346,6 +350,15 @@ async function executeCli(rawArgs: readonly string[], ctx: CliContext): Promise<
   }
 
   const out = (value: unknown): void => void writeOut(`${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}\n`);
+
+  // `--sandbox <dir>` (and `--types <dir>` with it): this command works against an instance of its own kept in that
+  // folder (sandbox.ts). Set before anything reads the home.
+  const SANDBOX = argv.includes('--sandbox') ? (flag('sandbox') ?? '') : null;
+  if (SANDBOX !== null) {
+    if (!SANDBOX || SANDBOX.startsWith('--')) die('--sandbox needs a folder: --sandbox <dir> [--types <dir>] <command> …');
+    const types = flag('types');
+    useSandbox(resolveFromCwd(SANDBOX), types ? resolveFromCwd(types) : undefined);
+  }
 
   function die(message: string, code = 1): never {
     writeErr(`open-artifacts: ${message}\n`);
@@ -1024,6 +1037,7 @@ async function daemon(sub: string | undefined): Promise<void> {
       process.on('uncaughtException', (error) => started.log(`uncaught: ${error?.stack ?? error}`));
       process.on('unhandledRejection', (error) => started.log(`unhandled: ${(error as Error)?.stack ?? error}`));
       process.stderr.write(`open-artifacts daemon at ${started.origin}\n`);
+      if (SANDBOX) process.stderr.write(`Its sandbox is ${resolveFromCwd(SANDBOX)}: give other commands the same --sandbox ${SANDBOX} to work against it.\n`);
       return;
     }
     case 'ensure': {

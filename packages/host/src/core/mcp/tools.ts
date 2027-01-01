@@ -85,6 +85,7 @@ import {
   type WakeThread,
   isReservedActionName,
 } from '@openartifactsai/protocol';
+import { countDataRead } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
 import { checkArtifactMove, folderRoles, folderViews, movePreview } from '../authz/folders.ts';
 import type { CachedAccess } from '../authz/access.ts';
@@ -1562,13 +1563,15 @@ export class HostTools {
         if (action === 'query' && !docPath) throw invalid('query needs collection: the documents to search.');
         const read: Record<string, unknown> = { path: docPath || '' };
         if (action !== 'get') {
-          const limit = args.limit ?? (docPath ? DATA_PAGE : DATA_PAGE_MAX);
-          if (!Number.isInteger(limit) || limit < 1 || limit > DATA_PAGE_MAX) throw invalid(`limit: 1 to ${DATA_PAGE_MAX}.`);
+          // limit 0 asks how many there are: the whole page is read for its total, and no document is answered.
+          const limit = args.limit === 0 ? DATA_PAGE_MAX : (args.limit ?? (docPath ? DATA_PAGE : DATA_PAGE_MAX));
+          if (!Number.isInteger(limit) || limit < 1 || limit > DATA_PAGE_MAX) throw invalid(`limit: 0 (only the total), or 1 to ${DATA_PAGE_MAX}.`);
           read.limit = limit;
           if (args.cursor) read.cursor = args.cursor;
         }
         if (action === 'query') read.query = { where: args.where ?? [], ...(args.order_by ? { orderBy: args.order_by } : {}) };
-        const out = await db('open-artifacts.db.read', read);
+        const whole = await db('open-artifacts.db.read', read);
+        const out = action !== 'get' && args.limit === 0 ? countDataRead(whole) : whole;
         const notes: string[] = [];
         const docs = Array.isArray(out.docs) ? (out.docs as Record<string, unknown>[]) : null;
         if (action === 'query' && docs && out.query !== true) notes.push(DATA_QUERY_IGNORED_NOTE);
