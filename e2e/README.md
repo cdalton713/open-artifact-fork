@@ -72,7 +72,7 @@ tree, a file at the commit, the branches as git lists them, answered from folder
 
 `lib/fake-send-services.mjs` has fakes of what a doc is sent to (WeChat Official Account, Feishu, Google Docs with Drive,
 and a blog over Micropub, which can behave as a small, a WordPress, a static or a full endpoint does), on `127.0.0.1`: what each was asked and keeps, and `fail`, `drop` and `hold` for the next request at an
-address. The daemon's `send-*` unit tests, `docs-send.test.mjs`, `docs-send-blog.test.mjs` and `send-pages.test.mjs` use them. Nothing calls the real services.
+address. The daemon's `send-*` unit tests, `docs-send.test.mjs`, `docs-send-blog.test.mjs`, `send-pages.test.mjs` and `page-send.test.mjs` use them. Nothing calls the real services.
 
 No suite sends the anonymous statistics (`docs/statistics.md`). `lib/target.mjs` sets `OPEN_ARTIFACTS_STATISTICS=off`,
 and a daemon that reads its marketplaces from an address other than GitHub's sends nothing either. Only
@@ -1852,6 +1852,16 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - A doc with properties and a line that names its original, sent to a blog that asks for both: the form is filled in and says so, but **Publish at once** stays off though a property says `publish`. A title typed as the link is told when the field is left, not while typing, and Send leads back to it with nothing uploaded. When the site refuses the post, the form says that four files are there, and the next send uploads none.
 - A slide deck's Export page has no "Send to", and the page logs no error for having asked.
 - No secret and no token in the pages' markup, in the answers they got or in the daemon's log.
+
+**Sending a page to WeChat** (`page-send.test.mjs`, Chrome only)
+
+- A page whose script writes its article part (`data-oa-article`) 400 ms after the load: words, a picture of the folder, a background and an SVG with a picture and four animations. Beside it a page without such a part, which only names the attribute in a script. A real daemon (from source, temporary homes) sends to the fake Official Account of `lib/fake-send-services.mjs`, twice over as the doc above: ordinary, and confined to its workspace.
+- The first `read` names the account for the page with a part and not for the other. `article` finds no problem and counts the animations.
+- The draft's HTML is exactly what the script wrote, with the account's own addresses in `<img>`, `<image>` and the background. Title, summary and cover are those on the element. The draft is read back once, and nothing is said of it.
+- With an account that takes `animate` and `set` out, the command and an agent's `send` say which are gone and how many, and nothing of `animateTransform`. Names in lower case are no loss. When the draft cannot be read back, the send is done and says so.
+- The page without a part is refused, and no request goes out. So are an empty part, one still `aria-busy` after 10 seconds and one with an SVG file as its picture, each with its reason, for the command and for an agent.
+- A page type of the person's own (`style: "page"`) names the account on its first read, and its page makes the same draft.
+- In Chrome: the form says why an empty part is not sent. After that, the Export page of the first page has **Send to**, with title, summary and cover filled in and the cover shown, and Send makes the same draft. That of the other has none, and its page logs no error for having asked.
 
 **The page type** (`page.test.mjs`, Chrome only)
 

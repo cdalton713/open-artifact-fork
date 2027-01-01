@@ -169,6 +169,7 @@ test('Dockerfile and stage.sh include the frame client, page assets and type ref
         assert.ok(existsSync(join(out, 'dist/daemon/frame-host/client', file)), `missing staged frame-host client file: ${file}`);
       }
       assert.ok(existsSync(join(out, 'artifact-types/page/reference/capabilities.md')), 'missing staged artifact-types/page/reference');
+      assert.ok(existsSync(join(out, 'artifact-types/page/reference/article.md')), 'missing staged artifact-types/page/reference/article.md');
       assert.ok(existsSync(join(out, 'artifact-types/page/reference/from-a-page.md')), 'missing staged artifact-types/page/reference/from-a-page.md');
 
       const source = readMcpTypes(join(REPO, 'artifact-types'), { pages: true });

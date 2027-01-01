@@ -2319,6 +2319,16 @@ function frameOf(artifact: ArtifactRef): FrameCore {
   return site;
 }
 
+/** A page's article part is read and written out on the person's computer only. Hidden, as `capture` is below. */
+const articleElsewhere = (name: string): ServerAction => ({
+  hidden: true,
+  run: () => {
+    throw new FrameError('unsupported', `${name} runs only for a page artifact on the person's computer: a site runs no browser, and sends nothing.`, 400, {
+      fix: 'Work on the page in its folder on this computer (the working copy), and call it there.',
+    });
+  },
+});
+
 /**
  * The type's actions (`/__open-artifacts/actions/<name>`): `info` for Artifact `call`,
  * and the hidden `open-artifacts.db.*` and `open-artifacts.comments.*` that ArtifactData and
@@ -2355,6 +2365,9 @@ export const frameActions: Record<string, ServerAction> = {
       });
     },
   },
+  // Reading and writing out a page's article part (frame/article-action.ts) needs this computer's Chrome too.
+  article: articleElsewhere('article'),
+  export: articleElsewhere('export'),
   // A file the daemon's media gateway made for the page (`FRAME_MEDIA_STORE_ACTION`): kept as one of its uploads, which
   // the page loads as /_blob/<id>. Only the daemon calls it (reserved names are never an agent's to call).
   'open-artifacts.media.store': {

@@ -1352,6 +1352,15 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   never a switch), else from the field's default. `sendFieldsProblem` then checks every field, also in the form (`format: "url"`), before anything
   is converted or uploaded; a site's provider checks again with what the site says at that moment. One send runs per artifact and target, for 10 minutes at most; a cancel, a time limit and a
   connection that broke after the request went out (`uncertain`) are told apart, and nothing is sent again by itself.
+  - A page has an `article` format too, so that an animated SVG arrives as markup: `frame/article-action.ts` in
+    `server-sdk` (`article` and `export`, in `localPageActions` only; the core's `frameActions` refuse both, unlisted). The
+    source is asked first for its one `data-oa-article` element (`articleMarks` in the protocol's `article-html.ts`), with no
+    browser. `readInnerPage` (`src/snapshot.ts`) then opens the page as the camera does, as a read-only visitor, and reads the
+    element once it is not `aria-busy`. `frame/article.ts` is pure: what WeChat would do to the HTML, and the HTML sent. The
+    daemon asks the source as well (`send/page.ts`), for `send_targets` without a type server. A picture that is a file of the
+    folder has the reference `file/<path>` beside `blob/<id>`; `folderPicture` keeps it to the artifact's content.
+    `withPictureAddresses` puts addresses in `<img>`, `<image>` and styles, for WeChat and Micropub. The WeChat provider reads a
+    draft with an `<svg>` back and compares `svgCounts`. A failed look is a note, never a failed send.
   - Providers are `send/providers/` (WeChat, Feishu, Google Docs, and `micropub` for a blog or website; `index.ts` lists
     them, `SEND_PROVIDERS` in the protocol describes them) and `send/command.ts`, a program of the person's ([protocol](../integrating/send-program.md)), run by
     `runProgram` (`media/command.ts`) as a media source's program is, with its key in `OPEN_ARTIFACTS_SEND_KEY`.

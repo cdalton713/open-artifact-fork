@@ -15,7 +15,7 @@ sessions), read [Integrating Open Artifacts into an agent product](integrating.m
 | --- | --- |
 | Explicit `/open-artifacts <type or template> ...` or names a type ("put this on a whiteboard", "make this in slides") | **Open Artifacts** of that type, or made with that template. The first word is a type's id (`slides`), a template's id on this computer (`my-template`), or a marketplace's template (`translate@open-artifacts`): take it whole. |
 | Deliverable the user will inspect closely, keep, edit, comment on, share, or present (deck, UI mockup/options, brand kit, brainstorm/diagram, spreadsheet/budget, dashboard/report, living doc, short animation) | **Open Artifacts** of the fitting type (even if they will later export PDF/PPTX/Word/MP4 from the page). |
-| Send an existing doc to a service (e.g. “Make a cover and send this to my WeChat Official Account”) | Check `send_targets` in `Artifact {action: "read", url}` first. Use [`send`](#sending-a-doc-to-another-service-send) for a matching target before looking for another tool. WeChat gets a draft. |
+| Send an existing doc, or a page's article part, to a service (e.g. “Make a cover and send this to my WeChat Official Account”) | Check `send_targets` in `Artifact {action: "read", url}` first. Use [`send`](#sending-a-doc-to-another-service-send) for a matching target before looking for another tool. WeChat gets a draft. |
 | One-off explanation, summary, Q&A, or small inline diagram read once | **Chat reply**. |
 | User explicitly names a raw file format ("a `.pptx` file", "a `.csv`"), asks to edit an existing file in place ("fix typos in this `.docx`"), or asks for source code going into their repo | **Plain file**. |
 
@@ -329,7 +329,7 @@ with `media`, above.
 
 ### Sending a doc to another service (`send`)
 
-A doc on this computer has a `send` action that the daemon answers: it puts the doc into the drafts of a WeChat Official
+A doc on this computer, and a page with an article part, has a `send` action that the daemon answers: it puts the doc into the drafts of a WeChat Official
 Account, Feishu, Google Docs, the person's blog, or whatever a program of theirs does with it ([Sending a doc](send.md)). The
 places are **send targets**, which the person sets up. Send only when they ask.
 
@@ -368,12 +368,18 @@ example, an account with `provider: "wechat"` may have `to: "mp"`. Check `ready`
      other fields stay as they were then. A field with `default: true` is on unless you say `false`: WeChat's `comments`.
    - Omit `tab` if the answer has no `tabs`. Otherwise use the returned id or name, or `"all"` for the whole doc.
      The first tab is the default.
-   - A picture field takes `blob/<id>`, an upload of the doc, or an absolute path.
+   - A picture field takes `blob/<id>`, an upload of the doc, `file/<path>`, a file of a page's folder, or an absolute path.
    - `mode: "new"` makes another one where a send would replace the last, with whatever the person changed in it by hand. Ask
      which they want when they may have worked on it there.
 3. The answer is `{to, label, state, url?, notes?}`. `notes` says what did not go along: tell the person, with the `url`. A
    send that takes more than 20 seconds answers `{task, pending: true}`, and its result comes as an `[Artifact task
    finished]` message.
+
+**A page** is sent the same way when exactly one element of its `index.html` has `data-oa-article`: `send_targets` then
+lists the places that take it. Before sending, call `article` and fix its errors (the page type's `reference/article.md`,
+[The article part](types/page.md#the-article-part-article-export)). `pictures` then also has `file/<path>`, a file of the
+page's folder, which `cover` takes too. After an animated SVG went to WeChat, `notes` says which animations the draft lost,
+or that it could not be read back: tell the person.
 
 A failure is `{error: {code, message, fix?, data?}}`. Give the person the `message` and the `fix`: an address to allow at
 WeChat (`ip_not_allowed`), a sign-in (`needs_sign_in`), a title that is too long (`too_large`, with `data.limit`). On

@@ -51,6 +51,7 @@ import {
   type SendTestRequest,
   type SendTestResult,
   type TypeApiTask,
+  isOwnSendPicture,
 } from '@openartifactsai/protocol';
 import { applySendSet, readSend, sendBindingOf, sendPlaceOf, sendSecretsOf, sendSettingsOf, sendTargetFrom, sendTargetName, sendTargetOf, sendTargetView, withKeptSecrets, withSendTarget } from './config.ts';
 import { KeyKeeper, type KeyFile } from '../key-keeper.ts';
@@ -73,7 +74,7 @@ export interface SendSource {
   facts: boolean;
   /** Runs it. `warnings`: what the person should know besides, in words (a published doc that is behind its site). */
   export(args: Record<string, unknown>): Promise<{ answer: Record<string, unknown>; warnings: string[] }>;
-  /** The file of one of the artifact's uploads (`blob/<id>`). */
+  /** The file of one of the artifact's uploads (`blob/<id>`), or of its folder (`file/<path>`). */
   picture(ref: string): Promise<string>;
   /** Where its export may write when that is not anywhere (an artifact confined to a workspace): a folder of its own. */
   folder?: string;
@@ -564,7 +565,7 @@ export class SendService {
     return { facts: { ...facts, tabs: whole.tabs }, part: found.id };
   }
 
-  /** A picture the form shows: an upload of the artifact, or one the form uploaded. */
+  /** A picture the form shows: an upload of the artifact, a file of its folder, or one the form uploaded. */
   async picture(artifact: string, ref: string): Promise<{ bytes: Buffer; mime: string }> {
     const source = await this.#source(artifact);
     const path = await this.#pictureFile(source, ref, {});
@@ -580,13 +581,14 @@ export class SendService {
   async #pictureFile(source: SendSource, ref: string, caller: SendCaller): Promise<string> {
     const blob = /^\/?_?blob\/([0-9a-f]{32})$/.exec(ref);
     if (blob) return source.picture(`blob/${blob[1]}`);
+    if (ref.startsWith('file/')) return source.picture(ref);
     if (/^upload\/[0-9a-f]{32}$/.test(ref)) {
       const path = this.#uploads.path(ref);
       if (path) return path;
       throw invalid('This picture was uploaded too long ago. Choose it again.');
     }
     if (caller.file) return caller.file(ref);
-    throw invalid('A picture is an upload of the artifact (blob/<id>) or one the form uploaded.');
+    throw invalid('A picture is an upload of the artifact (blob/<id>), a file of its folder (file/<path>) or one the form uploaded.');
   }
 
   // ---- a send -------------------------------------------------------------------------------------------------------
@@ -791,7 +793,7 @@ export class SendService {
         // summary that was the document's first words. What counted only for the first send is still how it was made.
         fields: Object.fromEntries([
           ...Object.entries(previous?.fields ?? {}).filter(([field]) => idle.has(field)),
-          ...Object.entries(given).filter(([field, text]) => !(field in pictures) || /^\/?_?blob\//.test(text as string)),
+          ...Object.entries(given).filter(([field, text]) => !(field in pictures) || isOwnSendPicture(text as string)),
         ]),
         at: new Date().toISOString(),
       };

@@ -2,7 +2,8 @@
  * Sending to a WeChat Official Account (`send/providers/wechat.ts`) against a fake one
  * (`e2e/lib/fake-send-services.mjs`): a new draft and an update, each picture uploaded once, the cover reused, what is
  * refused before anything goes out, WeChat's refusals in the protocol's codes, a token taken again once, no second
- * draft after a broken connection, a stop in the middle, and no secret or token in anything said.
+ * draft after a broken connection, a stop in the middle, an animated SVG that arrives whole or is said not to have, and
+ * no secret or token in anything said.
  */
 
 import { articleJob, assertClean, failureOf, picture, rigOf, type Rig } from './send-provider-rig.ts';
@@ -415,6 +416,71 @@ test('a picture the text names and nothing holds leaves the text, and is counted
   const outcome = await wechat.deliver(articleJob([picture()], { html: '<p>One<img src="oa-picture:p1">two<img alt="x" src="oa-picture:p9"></p>' }), rig().ctx);
   assert.deepEqual(outcome.notes, [{ code: 'dropped', what: 'image', count: 1 }]);
   assert.equal(fake.asked('draft/add')[0]!.json.articles[0].content.match(/<img /g).length, 1);
+});
+
+/** An article with an animated SVG: a picture in an `<img>`, one in the SVG and a background, and five animations. */
+const ANIMATED =
+  '<section style="background-image:url(oa-picture:p2)"><img src="oa-picture:p1"><svg viewBox="0 0 10 10"><image href="oa-picture:p2" width="10" height="10"></image>' +
+  '<rect width="5" height="5"><animate attributeName="opacity" values="0;1" dur="1s" begin="click"></animate><animate attributeName="x" values="0;1" dur="1s"></animate>' +
+  '<animateTransform attributeName="transform" type="rotate" values="0;9" keySplines="0 0 1 1" calcMode="spline" dur="1s"></animateTransform><set attributeName="visibility" to="hidden" begin="2s"></set></rect></svg></section>';
+const animated = (more: Partial<SendJob> = {}): SendJob => articleJob([picture('image/png', 300, 'a'), picture('image/jpeg', 400, 'b')], { html: ANIMATED, ...more });
+
+test('an animated SVG arrives as it is, its pictures and a background at WeChat’s addresses, and is read back', async () => {
+  const { fake, rig } = await account();
+  const outcome = await wechat.deliver(animated(), rig().ctx);
+  const [png, jpg] = [...fake.pictures.keys()].sort((a, b) => b.indexOf('mmbiz_png') - a.indexOf('mmbiz_png')).map((address) => address.replace(/&/g, '&amp;'));
+  // An <img> has the address as it was given; what WeChat does not read itself is loaded over https.
+  const secure = jpg!.replace('http:', 'https:');
+  const content = ANIMATED.replace('oa-picture:p1', png!).replaceAll('oa-picture:p2', secure);
+  assert.equal(fake.drafts.get(outcome.remote.id)!.content, content);
+  assert.equal(outcome.notes, undefined);
+  assert.equal(fake.asked('draft/get').length, 1);
+  // In other letters nothing is lost. An update is looked at too.
+  fake.state.lowers = true;
+  const again = await wechat.deliver(animated({ previous: outcome.remote }), rig().ctx);
+  assert.match(fake.drafts.get(again.remote.id)!.content, /<animatetransform attributename=/);
+  assert.equal(again.notes, undefined);
+});
+
+test('what WeChat took out of an animated SVG is said, by its kind and how many', async () => {
+  const { fake, rig } = await account({ removes: ['animate', 'set'] });
+  const outcome = await wechat.deliver(animated(), rig().ctx);
+  assert.deepEqual(outcome.notes, [
+    { code: 'dropped', what: 'SVG animate element', count: 2 },
+    { code: 'dropped', what: 'SVG set element', count: 1 },
+  ]);
+  // A text without an SVG is not read back.
+  const before = fake.asked('draft/get').length;
+  await wechat.deliver(articleJob([picture()]), rig().ctx);
+  assert.equal(fake.asked('draft/get').length, before);
+});
+
+test('a draft that cannot be read back is made all the same, once, and the person is told', async () => {
+  const unseen = [{ code: 'warning', what: 'The draft could not be read back, so whether WeChat kept its animations is not known.', count: 1 }];
+  const { fake, rig } = await account();
+  // 40007 from the look is not the answer to the draft: nothing is written again.
+  fake.fail('draft/get', { errcode: 40007, errmsg: 'invalid media_id' });
+  assert.deepEqual((await wechat.deliver(animated(), rig().ctx)).notes, unseen);
+  fake.fail('draft/get', { news_item: [] });
+  assert.deepEqual((await wechat.deliver(animated(), rig().ctx)).notes, unseen);
+  // Stopped while it looks: the draft is there, so it is said.
+  const held = fake.hold('draft/get');
+  const r = rig();
+  const sending = wechat.deliver(animated(), r.ctx);
+  await held.arrived;
+  r.stop.abort(new DOMException('The send was stopped.', 'AbortError'));
+  const outcome = await sending;
+  held.release();
+  assert.ok(fake.drafts.has(outcome.remote.id));
+  assert.deepEqual(outcome.notes, unseen);
+  assert.equal(fake.asked('draft/add').length, 3);
+});
+
+test('an SVG picture the text names and nothing holds leaves it, with what animates it', async () => {
+  const { fake, rig } = await account();
+  const outcome = await wechat.deliver(articleJob([picture()], { html: '<p>x</p><svg><image href="oa-picture:p9"><animate attributeName="x"></animate></image><rect></rect></svg>' }), rig().ctx);
+  assert.equal(fake.drafts.get(outcome.remote.id)!.content, '<p>x</p><svg><rect></rect></svg>');
+  assert.deepEqual(outcome.notes, [{ code: 'dropped', what: 'image', count: 1 }]);
 });
 
 test('there is a provider for every service of the protocol', async () => {

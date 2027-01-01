@@ -64,7 +64,8 @@ export function prunePictures(folder: string, now = Date.now()): void {
 export async function sharePictures(record: ArtifactRecord, services: SharePicturesServices): Promise<SharedFile[]> {
   const { store, servers, typeOf, openPage, log } = services;
   const type = typeOf(record);
-  if (!type) return [];
+  // A page's pictures are files a reader's page loads as they are.
+  if (!type || type.runtime === 'frame') return [];
   try {
     const action = (await servers.actions(type))?.find((each) => each.name === 'export');
     const formats = (action?.schema as { properties?: { format?: { enum?: unknown } } } | undefined)?.properties?.format?.enum;

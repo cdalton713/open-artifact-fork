@@ -25,6 +25,7 @@
  * - `shell.ts`: the Shell's chrome and host `postMessage` protocols.
  * - `card-input.ts`: the keys, wheel turns and drags a live card leaves to the board that shows it.
  * - `pwa.ts`: Web App Manifest, built-in PWA icon paths, theme colors and the app-origin Service Worker script.
+ * - `article-html.ts`: reading the HTML of an article: a page's marked part, its picture addresses, its SVG elements.
  * - `tools.ts`: the agent tools' schemas.
  * - `offered-text.ts`: the texts an agent gets, without the built-in types that are not offered.
  * - `prompt.ts`: the agent's system prompt.
@@ -130,6 +131,7 @@ export * from './media-measure.ts';
 export * from './media-site.ts';
 export * from './page-mcp.ts';
 export * from './send.ts';
+export * from './article-html.ts';
 export * from './declaration.ts';
 export * from './type-authoring.ts';
 export * from './type-package.ts';

@@ -5149,7 +5149,7 @@ ${rows ? `<ul>\n${rows}\n</ul>` : '<p>No artifacts yet. Ask an agent to make one
           const request = { ...body, artifact: artifact(body.artifact) } as SendRequest;
           // Only a process holding the token names files by path, and never in a daemon that keeps to workspaces.
           const file = (path: string): string => {
-            if (!isAbsolute(path)) throw new SendFailure('invalid_request', 'A picture is an upload of the artifact (blob/<id>) or the absolute path of a file.');
+            if (!isAbsolute(path)) throw new SendFailure('invalid_request', 'A picture is an upload of the artifact (blob/<id>), a file of its folder (file/<path>) or the absolute path of a file.');
             return path;
           };
           const run = await this.send.start(request, { permit, ...(this.hasToken(req) ? { keepsFields: true, ...(this.workspaceFoldersOnly ? {} : { file }) } : {}) });

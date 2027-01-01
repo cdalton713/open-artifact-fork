@@ -121,6 +121,8 @@ export interface SendArticle {
   /**
    * The body, pictures as {@link ARTICLE_PICTURE_SCHEME}. `styled`: inline styles only, no `<style>`, `class`, `id` or
    * script. `plain`: no style at all; the only classes and ids are a code block's `language-…` and those of footnotes.
+   * A page's article part has the look the page gave it, whichever was asked for: inline styles and SVG, whose
+   * `<image href>` and `url(…)` name pictures too, and an `id` only where something refers to it.
    */
   html: string;
   /** With {@link ArticleOptions.markdown}: the same text as Markdown (CommonMark, GFM tables and task lists, `[^1]` footnotes), without any HTML. */
@@ -193,10 +195,14 @@ export interface SendField {
 }
 
 /**
- * How a `picture` field names its picture: `blob/<id>` (an upload of the artifact), `upload/<id>` (what `send.upload`
- * answered) or, from an agent or the command line, the absolute path of a file.
+ * How a `picture` field names its picture: `blob/<id>` (an upload of the artifact), `file/<path>` (a file of its folder,
+ * by relative path), `upload/<id>` (what `send.upload` answered) or, from an agent or the command line, the absolute
+ * path of a file.
  */
 export type SendPictureRef = string;
+
+/** Whether a picture is the artifact's own, an upload or a file of its folder: there for the next send too. */
+export const isOwnSendPicture = (ref: string): boolean => /^(?:\/?_?blob\/[0-9a-f]{32}|file\/.+)$/.test(ref);
 
 /** A service the daemon can send to. Labels are English; the pages have their own words for the ones they know. */
 export interface SendProviderInfo {

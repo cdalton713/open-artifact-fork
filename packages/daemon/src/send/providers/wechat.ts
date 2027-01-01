@@ -3,8 +3,11 @@
  * site.
  *
  * WeChat keeps none of the text's pictures by address: each goes to `media/uploadimg`, whose answer takes its place in
- * the text, and the cover becomes a permanent picture of the account, reused while the cover stays the same. Its API
- * wants the token in the address, so no address of a request is ever part of an error or a log line (http.ts).
+ * the text (an `<img>`, an SVG's `<image>` or a style's `url(…)`), and the cover becomes a permanent picture of the
+ * account, reused while the cover stays the same. Its API wants the token in the address, so no address of a request is
+ * ever part of an error or a log line (http.ts).
+ *
+ * WeChat takes parts of an animated SVG out without a word, so a draft that has one is read back and compared.
  *
  * Answers are HTTP 200 with an `errcode`. A token WeChat refuses is taken again once: a refused request made nothing.
  */
@@ -12,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
-import { ARTICLE_PICTURE_SCHEME, isLoopbackHostName, sendLength, sendProviderOf, type SendErrorCode, type SendNote } from '@openartifactsai/protocol';
+import { ARTICLE_PICTURE_SCHEME, isLoopbackHostName, sendLength, sendProviderOf, svgCounts, withPictureAddresses, type SendErrorCode, type SendNote } from '@openartifactsai/protocol';
 import { SendFailure, type SendContext, type SendJob, type SendOutcome, type SendPictureFile, type SendProvider } from '../provider.ts';
 import { ask, isWebAddress, said, textOf, uncertain, upstream, UPLOAD_MS, type Ask } from './http.ts';
 
@@ -274,23 +277,17 @@ async function uploadPictures(pictures: (SendPictureFile & { name: string })[], 
   return addresses;
 }
 
-const attribute = (value: string): string => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+/** An address of WeChat's pictures, which it gives with `http:` though they are there with `https:` too. */
+const secure = (address: string | undefined): string | undefined => address?.replace(/^http:(?=\/\/mmbiz\.qpic\.cn\/)/, 'https:');
 
-/** The text with WeChat's address for each picture; a picture that has none leaves it. */
+/**
+ * The text with WeChat's address for each picture; a picture that has none leaves it. WeChat makes an `<img>` its own,
+ * whatever the scheme; the picture of an SVG or a style is loaded as it is written, by a page that is `https:`.
+ */
 function contentOf(article: NonNullable<SendJob['article']>, addresses: Map<string, string>): { content: string; dropped: number } {
   const byName = new Map(article.pictures.map((picture) => [picture.name, addresses.get(picture.key)]));
-  let dropped = 0;
-  const content = article.html.replace(/<img\b[^>]*>/gi, (tag) => {
-    let missing = false;
-    const filled = tag.replace(new RegExp(`${ARTICLE_PICTURE_SCHEME}([A-Za-z0-9_-]+)`, 'g'), (_, name: string) => {
-      const address = byName.get(name);
-      if (!address) missing = true;
-      return attribute(address ?? '');
-    });
-    if (missing) dropped++;
-    return missing ? '' : filled;
-  });
-  return { content, dropped };
+  const { html, places } = withPictureAddresses(article.html, (name, tag) => (tag === 'img' ? byName.get(name) : secure(byName.get(name))));
+  return { content: html, dropped: places };
 }
 
 /**
@@ -335,6 +332,30 @@ async function draftExists(id: string, account: Account): Promise<boolean | null
     if (error instanceof Refused || (error instanceof SendFailure && error.code === 'upstream_error')) return null;
     throw error;
   }
+}
+
+const SVG_PARTS = ['animate', 'animateTransform', 'animateMotion', 'set', 'image'] as const;
+/** Another wait than a send's own: the draft is made, and this only looks at it. */
+const LOOK_MS = 20_000;
+
+/**
+ * What of an animated SVG the draft no longer has, by reading it back. WeChat answers that it took the text, and says
+ * nothing of what it took out. The draft is there by now: whatever goes wrong here is a note, never a failure.
+ */
+async function missingFrom(id: string, content: string, account: Account): Promise<SendNote[]> {
+  const sent = svgCounts(content);
+  if (!sent.svg) return [];
+  try {
+    const answer = await account.call('draft/get', { json: { media_id: id }, maxBytes: 16 * 1024 * 1024, timeoutMs: LOOK_MS });
+    const kept = (Array.isArray(answer.news_item) ? (answer.news_item[0] as { content?: unknown } | undefined) : undefined)?.content;
+    if (typeof kept === 'string') {
+      const there = svgCounts(kept);
+      return SVG_PARTS.flatMap((part): SendNote[] => (there[part] < sent[part] ? [{ code: 'dropped', what: `SVG ${part} element`, count: sent[part] - there[part] }] : []));
+    }
+  } catch {
+    // Said below.
+  }
+  return [{ code: 'warning', what: 'The draft could not be read back, so whether WeChat kept its animations is not known.', count: 1 }];
 }
 
 async function deliver(job: SendJob, ctx: SendContext): Promise<SendOutcome> {
@@ -407,6 +428,7 @@ async function deliver(job: SendJob, ctx: SendContext): Promise<SendOutcome> {
       const notes: SendNote[] = [
         ...(dropped ? [{ code: 'dropped', what: 'image', count: dropped } as const] : []),
         ...(unlinked ? [{ code: 'kept_as_text', what: 'link (its address)', count: unlinked } as const] : []),
+        ...(await missingFrom(id, content, account)),
         ...(uncommented ? [{ code: 'warning', what: 'Comments are off: this account cannot open them.', count: 1 } as const] : []),
       ];
       return { state: 'draft', remote: { id, url: ACCOUNT_SITE, keep: { [cover.key]: coverId } }, url: ACCOUNT_SITE, ...(notes.length ? { notes } : {}) };

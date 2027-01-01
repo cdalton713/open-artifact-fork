@@ -112,6 +112,7 @@ import {
   MEDIA_ACTION,
   SEND_ACTION,
   SEND_FORMATS,
+  type SendFormat,
   sendFilled,
   type SendDrafts,
   type SendTargetView,
@@ -130,6 +131,7 @@ import {
 import { countDataRead, summarizeDataWrites } from '@openartifactsai/protocol';
 import type { InstallAsk } from './install-requests.ts';
 import { MediaFailure } from './media/command.ts';
+import { folderPicture, hasArticlePart } from './send/page.ts';
 import { SendFailure } from './send/provider.ts';
 import type { SendService, SendSource } from './send/service.ts';
 import { recordProvenance } from './media/provenance.ts';
@@ -289,7 +291,7 @@ const sendFromPanel = (): string =>
 
 /** How an agent sends, once it may. */
 const SEND_HOW =
-  'Send only when the person asks: args {to, title?, fields?, tab?, mode?: "new" | "update", force?}. It replaces the last one sent there, with whatever was changed in it by hand; mode "new" makes another. A title left out is the document\'s own; a field left out stays as it was last sent there. Omit tab unless tabs is listed. A picture field takes a ref of pictures, any other upload of the artifact (blob/<id>), or the absolute path of a file. leaves "draft": nothing is published, so say that the person checks and publishes it there.';
+  'Send only when the person asks: args {to, title?, fields?, tab?, mode?: "new" | "update", force?}. It replaces the last one sent there, with whatever was changed in it by hand; mode "new" makes another. A title left out is the document\'s own; a field left out stays as it was last sent there. Omit tab unless tabs is listed. A picture field takes a ref of pictures, any other upload of the artifact (blob/<id>) or file of its folder (file/<path>), or the absolute path of a file. leaves "draft": nothing is published, so say that the person checks and publishes it there.';
 /** What an agent is told of sites, by whether they keep drafts, where the targets have one. */
 const draftWords = (targets: readonly { drafts?: SendDrafts }[]): string[] => {
   const some = (drafts: SendDrafts): boolean => targets.some((target) => target.drafts === drafts);
@@ -1849,7 +1851,8 @@ export class Tools {
 
   /**
    * Whether the type has a `check` action (assumed, while its list is not known, when it declares actions). A type
-   * frame-host serves (a page-kind type) has none: its actions are `info`, `snapshot` and, for a page type, `capture`.
+   * frame-host serves (a page-kind type) has none: its actions are `info`, `snapshot` and, for a page type, `capture`,
+   * `article` and `export`.
    */
   private hasCheck(type: TypeInfo, actions: TypeAction[] | null): boolean {
     if (actions) return actions.some((a) => a.name === 'check');
@@ -3303,8 +3306,11 @@ export class Tools {
   /** A record read neither starts the type server nor runs a target's program to discover its fields. */
   private sendReadFields(record: ArtifactRecord, type: TypeInfo, actions: TypeAction[] | null, caller: SessionRef): ToolCallResult {
     if (!this.o.send || this.sendRestriction(record, type)) return {};
-    // Before the first action list is cached, built-in Docs can already offer all the send formats.
-    const formats = !actions && type.scope === 'builtin' && type.id === 'docs' ? SEND_FORMATS : sendCapabilities(actions).formats;
+    // Every page can export an article; only one with an article part has one to send.
+    if (type.runtime === 'frame' && !hasArticlePart(record.root)) return {};
+    // Before the first action list is cached, built-in Docs can already offer all the send formats, and any page its one.
+    const early: readonly SendFormat[] = isPageType(type) ? ['article'] : type.scope === 'builtin' && type.id === 'docs' ? SEND_FORMATS : [];
+    const formats = actions ? sendCapabilities(actions).formats : early;
     if (!formats.length) return {};
     const mayModify = this.sessionMay(caller).modify !== false;
     const targets = this.o.send.targetsFor(formats).map((target) => ({
@@ -3339,13 +3345,18 @@ export class Tools {
       ...(record.workspaceDirectory ? { folder: join(this.o.store.authorizedRoot(record), 'exports') } : {}),
       facts,
       export: async (args) => {
-        const answer = await this.action(record, 'export', args, undefined, undefined, SEND_EXPORT_MS);
+        const answer = await this.action(record, 'export', args, undefined, undefined, SEND_EXPORT_MS).catch((error: unknown) => {
+          // A page without an article part: nothing is wrong, there is nothing of it to send.
+          if (error instanceof OpenArtifactsError && error.code === 'unsupported') throw new SendFailure('unsupported', error.message, error.fix ? { fix: error.fix } : {});
+          throw error;
+        });
         // A type may answer a failure instead of throwing it; what the daemon adds to its notes is a text.
         if (answer.error) throw new OpenArtifactsError(answer.error.code, answer.error.message, answer.error.fix ? { fix: answer.error.fix } : {});
         const notes: unknown[] = Array.isArray(answer.notes) ? answer.notes : [];
         return { answer: { ...answer, notes: notes.filter((note) => typeof note !== 'string') }, warnings: notes.filter((note) => typeof note === 'string') };
       },
       picture: async (ref) => {
+        if (ref.startsWith('file/')) return folderPicture(record.root, ref.slice('file/'.length));
         try {
           return (await (await this.mediaFiles(record, type, { paths: false })).input(`/_${ref}`)).path;
         } catch (error) {
@@ -3401,7 +3412,7 @@ export class Tools {
       const outside = confined ? pathOutside(args, 'args', confined) : null;
       if (outside) {
         throw new OpenArtifactsError('not_granted', `send cannot take ${outside.at} (${outside.path}): it is outside this session's workspace.`, {
-          fix: 'Use a picture inside the workspace, or an upload of the artifact (blob/<id>).',
+          fix: 'Use a picture inside the workspace, an upload of the artifact (blob/<id>) or a file of its folder (file/<path>).',
         });
       }
       this.allow(caller, 'modify', 'Artifact call send');
@@ -3413,7 +3424,7 @@ export class Tools {
           if (!agentMaySend(target, this.o.settings())) throw new SendFailure('not_granted', 'The person has not let agents send there.', { fix: sendFromPanel() });
         },
         file: (path) => {
-          if (!isAbsolute(path)) throw new SendFailure('invalid_request', 'A picture is an upload of the artifact (blob/<id>) or the absolute path of a file.');
+          if (!isAbsolute(path)) throw new SendFailure('invalid_request', 'A picture is an upload of the artifact (blob/<id>), a file of its folder (file/<path>) or the absolute path of a file.');
           return confined ? confined.resolve(path) : resolve(path);
         },
       });

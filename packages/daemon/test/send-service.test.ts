@@ -96,7 +96,7 @@ function world(providers: SendProvider[], over: { source?: Partial<SendSource>; 
       return { answer: { ok: true, out, notes: args.format === 'article' ? [] : [{ code: 'kept_as_text', what: 'math', count: 1 }] }, warnings: [] };
     },
     async picture(ref) {
-      if (ref !== `blob/${BLOB}`) throw new OpenArtifactsError('invalid_argument', `${ref} is not an upload of this artifact.`);
+      if (ref !== `blob/${BLOB}` && ref !== 'file/img/cover.png') throw new OpenArtifactsError('invalid_argument', `${ref} is not an upload of this artifact.`);
       return join(dir, 'blob.png');
     },
     ...over.source,
@@ -473,6 +473,23 @@ test('agents are let send to one target: kept in the file, said in the lists, he
   await assert.rejects(w.service.allowAgent({ name: 'fs', allowed: 'yes' as never }), code('invalid_request'));
   await assert.rejects(w.service.allowAgent({ name: 'nowhere', allowed: true }), code('not_found'));
   assert.deepEqual(kept(), feishu.target);
+});
+
+test('a picture that is a file of the folder: a cover the document names itself, kept for the next send', async () => {
+  const facts = { ...FACTS, tabs: [], pictures: [{ ref: 'file/img/cover.png', alt: '', w: 1, h: 1 }], properties: { cover: 'file/img/cover.png' } };
+  const w = world([provider('wechat', draft())], { source: { async export(args) {
+    if (args.facts) return { answer: { ok: true, facts }, warnings: [] };
+    mkdirSync(join(args.out as string, 'pictures'));
+    writeFileSync(join(args.out as string, 'pictures', 'p1.png'), PNG);
+    writeFileSync(join(args.out as string, 'article.json'), JSON.stringify(article()));
+    return { answer: { ok: true }, warnings: [] };
+  } } });
+  await w.service.set(mp);
+  assert.equal((await send(w, { to: 'mp' })).state, 'done', w.said());
+  assert.equal(w.jobs[0]!.pictures.cover?.mime, 'image/png');
+  await send(w, { to: 'mp', fields: { cover: 'file/img/cover.png' } });
+  assert.equal((await w.service.facts(ART)).last.mp?.fields.cover, 'file/img/cover.png');
+  assert.equal((await w.service.picture(ART, 'file/img/cover.png')).mime, 'image/png');
 });
 
 test('uploads: pictures only, of a size, for a while', async () => {

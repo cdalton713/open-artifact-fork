@@ -18,6 +18,7 @@ import { CAPTURE_LIMITS, captureSavedPage, captureWebPage, type CapturedShot, ty
 import { findChrome } from '../snapshot.ts';
 import { FrameError, staysInside } from './files.ts';
 import { FrameCore } from './core.ts';
+import { articleAction, exportAction } from './article-action.ts';
 import { localFrameActions } from './snapshot-action.ts';
 
 /** The capture's material, under the artifact's folder: replaced by each capture. */
@@ -352,5 +353,5 @@ export const captureAction: ServerAction = {
   },
 };
 
-/** frame-host's actions for a page type: the local ones and `capture`. */
-export const localPageActions: Record<string, ServerAction> = { ...localFrameActions, capture: captureAction };
+/** frame-host's actions for a page type: the local ones, `capture`, and those of a page that is sent as an article. */
+export const localPageActions: Record<string, ServerAction> = { ...localFrameActions, capture: captureAction, article: articleAction, export: exportAction };

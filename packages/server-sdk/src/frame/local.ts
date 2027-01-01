@@ -504,7 +504,7 @@ export async function mountFrameSite(root: string, ctx: FrameSiteContext): Promi
     allowedNetworkOrigins: ctx.allowedNetworkOrigins,
     ...(page && ctx.capabilityLimit ? { capabilityLimit: ctx.capabilityLimit } : {}),
   }, type, sharing);
-  site = new FrameSite(resolve(root), typeDir, declaration, env, sharing);
+  site = new FrameSite(resolve(root), typeDir, declaration, env, sharing, ctx.workspace);
   return site;
 }
 
@@ -567,12 +567,16 @@ export class FrameSite extends FrameCore implements Site {
   /** Its sharing on the local network; absent: a page that cannot be shared. */
   readonly share?: FrameSharing;
 
+  /** In a workspace-confined daemon, the workspace: an action writes nowhere else. */
+  readonly workspace?: FrameSiteContext['workspace'];
+
   /** Snapshot visits under way: credential → their viewer. */
   private readonly visits = new Map<string, FrameViewer>();
 
-  constructor(root: string, typeDir: string, declaration: Declaration, env: FrameEnv, sharing: FrameSharing | null = null) {
+  constructor(root: string, typeDir: string, declaration: Declaration, env: FrameEnv, sharing: FrameSharing | null = null, workspace?: FrameSiteContext['workspace']) {
     super(root, declaration, env);
     this.typeDir = typeDir;
+    if (workspace) this.workspace = workspace;
     if (sharing) this.share = sharing;
   }
 

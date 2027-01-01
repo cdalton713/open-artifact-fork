@@ -145,7 +145,7 @@ async function serve(answer) {
 export async function startFakeWechat(options = {}) {
   const appId = options.appId ?? 'wx0123456789abcdef';
   const appSecret = options.appSecret ?? id('wechat-secret-', 12);
-  const state = { ip: options.ip ?? '203.0.113.7', allowed: options.allowed ?? true, thumbOnly: options.thumbOnly ?? false, comments: options.comments ?? true };
+  const state = { ip: options.ip ?? '203.0.113.7', allowed: options.allowed ?? true, thumbOnly: options.thumbOnly ?? false, comments: options.comments ?? true, removes: options.removes ?? [], lowers: options.lowers ?? false };
   /** token → when it ends (ms) */
   const tokens = new Map();
   const drafts = new Map();
@@ -176,12 +176,17 @@ export async function startFakeWechat(options = {}) {
     const own = (href) => /^https?:\/\/mp\.weixin\.qq\.com(?:[/?#]|$)/i.test(href);
     const opens = (href) => /^https?:\/\/mp\.weixin\.qq\.com\/(?:s[/?]|mp\/appmsgalbum\?)/i.test(href) && !/gone/.test(href);
     if (links.some((href) => href.startsWith('#') || (own(href) && !opens(href)))) return { refusal: no(45166, 'invalid content hint: [x]') };
+    // Parts of an SVG it does not take go too, without a word, and it may write the rest in lower case.
+    const taken = (content) => {
+      const left = state.removes.reduce((text, name) => text.replace(new RegExp(`<${name}\\b[^>]*?(?:/>|>[\\s\\S]*?</${name}>)`, 'gi'), ''), content);
+      return state.lowers ? left.replace(/<[a-z][^>]*>|<\/[a-z]+>/gi, (tag) => tag.replace(/^<\/?\w+|\s[\w:-]+(?==")/g, (name) => name.toLowerCase())) : left;
+    };
     // Scripts go, and so does a picture that is not at WeChat.
     const content = article.content.replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<img\b[^>]*>/gi, (tag) => {
       const src = /\bsrc="([^"]*)"/.exec(tag)?.[1]?.replace(/&amp;/g, '&');
       return src && pictures.has(src) ? tag : '';
     }).replace(/<a\b[^>]*?\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (tag, href, words) => (own(href) ? tag : words));
-    return { article: { ...article, content } };
+    return { article: { ...article, content: taken(content) } };
   }
 
   const fake = await serve((request) => {

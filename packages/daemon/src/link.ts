@@ -132,7 +132,7 @@ const LOCAL_ACTIONS = new Set(['check', 'upload', 'read-captions', 'snapshot', '
  * A sync brings the host's latest first ({@link LinkHub.freshen}). `snapshot` is local for every type
  * ({@link LOCAL_ACTIONS}); Motion stills are the type server's `stills` command on the folder, not an action.
  */
-const LOCAL_RENDERS: Readonly<Record<string, ReadonlySet<string>>> = { docs: new Set(['export', 'coverage']) };
+const LOCAL_RENDERS: Readonly<Record<string, ReadonlySet<string>>> = { docs: new Set(['export', 'coverage']), page: new Set(['article', 'export']) };
 /** Actions forwarded to the host for a published artifact, whatever its type. */
 const FORWARDED_ACTIONS = new Set(['context', 'asking', 'summary']);
 /** Stores whose files only their server writes: every action of such a live artifact (but {@link LOCAL_ACTIONS}) is forwarded. */
@@ -1963,7 +1963,7 @@ export class LinkHub {
     return !!type?.store && SERVER_STORES.has(type.store);
   }
 
-  /** Whether an action on a published artifact renders its working copy here (`snapshot`, Docs `export` and `coverage`). */
+  /** Whether an action on a published artifact renders its working copy here (`snapshot`, Docs `export` and `coverage`, a page's `article` and `export`). */
   renders(record: ArtifactRecord, type: TypeInfo | null, action: string): boolean {
     return !!record.remote && !this.isCopy(record) && (action === 'snapshot' || (!!type && LOCAL_RENDERS[type.id]?.has(action) === true));
   }

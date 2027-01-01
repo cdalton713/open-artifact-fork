@@ -87,7 +87,7 @@ const HEADING = '# Make an artifact: `/{{command}} <type or template> <what to m
 const TYPED = `**Typed as a command, the words after this text end in an artifact, however small the request**, never in an answer in your
 reply (\`translate <one sentence>\` too). For a new one, first \`Artifact {action: "quickstart", type: "<first word>", intent: "<the rest>"}\`.`;
 
-const SEND_DOC = `{{#docs}}**Send an existing doc to a service.** Before trying other tools, check \`send_targets\` in \`Artifact {action: "read", url}\`.
+const SEND_DOC = `{{#docs}}**Send an existing doc or a page's \`data-oa-article\` part to a service.** Before other tools, check \`send_targets\` in \`Artifact {action: "read", url}\`.
 For a local page link (\`/a/art_…#…\`), pass it to \`read\` and use the returned \`url\` (\`open-artifacts://artifact/art_…\`) below.
 \`Artifact {action: "call", url, name: "send", args: {}}\` lists destinations and fields. For a \`ready\`, \`allowed\` target,
 use its \`to\` and requested \`fields\` in \`args\`. Omit \`tab\` unless listed. WeChat (微信公众号) saves a draft for the person to publish.{{/}}`;

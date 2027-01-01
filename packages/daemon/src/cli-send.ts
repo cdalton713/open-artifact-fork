@@ -44,6 +44,7 @@ import {
   type SendTargetConfig,
   type SendTargetView,
   type SendTestResult,
+  isOwnSendPicture,
 } from '@openartifactsai/protocol';
 import type { PersonAct } from './agent-session.ts';
 import { placeName } from './person-step.ts';
@@ -90,7 +91,7 @@ open-artifacts send targets check <name> [--publish] [--yes] [--json]
                                                       (--publish: go on where that post may be public)`;
 
 const STEPS: Record<SendStep, string> = {
-  convert: 'Converting the document',
+  convert: 'Preparing the text',
   check: 'Checking it',
   connect: 'Connecting',
   pictures: 'Uploading files',
@@ -239,8 +240,8 @@ async function sendOne(artifact: string, io: SendCommandIo): Promise<void> {
         if (value !== 'true' && value !== 'false') io.fail(`--field ${name}: true or false.`);
         return [name, value === 'true'];
       }
-      // A file is named from where the command runs; an upload of the artifact by its id.
-      return [name, type === 'picture' && value && !/^\/?_?blob\/[0-9a-f]{32}$/.test(value) ? resolve(io.cwd ?? process.cwd(), value) : value];
+      // A file is named from where the command runs; an upload of the artifact by its id, a file of its folder as file/<path>.
+      return [name, type === 'picture' && value && !isOwnSendPicture(value) ? resolve(io.cwd ?? process.cwd(), value) : value];
     }),
   );
   const request: SendRequest = {

@@ -19,7 +19,8 @@
  * only the template's origins, with no capability beyond the template's. When the daemon cannot say, it runs restricted.
  * Its actions are the frame core's (`info` and the reserved `open-artifacts.*`) and
  * `snapshot`, a PNG of the page drawn by this computer's headless Chrome; a page type's also
- * `capture`, a web page mirrored into the artifact's folder (src/frame/capture-action.ts).
+ * `capture`, a web page mirrored into the artifact's folder (src/frame/capture-action.ts), and `article` and `export`,
+ * the part of the page that is sent as an article (src/frame/article-action.ts).
  * Nothing of the type folder is run here: its declaration is read as literal data.
  *
  * Runs from source (`node packages/server-sdk/bin/frame-host.ts`) or as the

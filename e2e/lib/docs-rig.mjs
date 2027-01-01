@@ -109,8 +109,8 @@ export async function startDocsDaemon({ root, work, settings = {}, env: more = {
     home: at('home'),
     log: () => daemon.log,
     command,
-    async adopt(folder) {
-      const said = await command(['artifact', JSON.stringify({ action: 'adopt', folder, type_url: 'open-artifacts://type/docs' })]);
+    async adopt(folder, type = 'docs') {
+      const said = await command(['artifact', JSON.stringify({ action: 'adopt', folder, type_url: `open-artifacts://type/${type}` })]);
       const id = /art_[0-9a-z]+/.exec(said)?.[0];
       assert.ok(id, said);
       return id;

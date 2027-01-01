@@ -492,6 +492,33 @@ async function stayOnOrigin(page: ChromePage, origin: string): Promise<void> {
   await page.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document' }] });
 }
 
+/**
+ * Loads `request.url`, a viewer, and answers the value of `request.read` in the frame of the page inside it
+ * (`request.page`), its promise waited for; null when the page never came into its frame. No picture is taken.
+ */
+export async function readInnerPage(chrome: string, request: Pick<SnapshotRequest, 'url' | 'width' | 'height' | 'timeoutMs'> & { ready: string; page: InnerPage; read: string }): Promise<unknown> {
+  const options = { width: request.width, height: request.height, timeoutMs: request.timeoutMs ?? 45_000, timeoutMessage: 'the page took too long to load' };
+  return withChromePage(chrome, options, async (page) => {
+    const inner = await watchInnerPage(page.devtools, page.sessionId, request.page);
+    await openPage(page, request.url, request.ready);
+    return inner.read(request.read);
+  });
+}
+
+/** Goes to `url` and waits for its load event (15 s at most), then for `ready` (until the time answered, 10 s on). */
+async function openPage(page: ChromePage, url: string, ready: string): Promise<number> {
+  const loaded = page.loaded();
+  const navigated = (await page.send('Page.navigate', { url })) as { errorText?: string };
+  if (navigated.errorText) throw new Error(`the page did not load: ${navigated.errorText}`);
+  await withDeadline(loaded, 15_000, undefined);
+  const until = Date.now() + 10_000;
+  while (Date.now() < until) {
+    if ((await page.evaluate(`!!(${ready})`)) === true) break;
+    await sleep(50);
+  }
+  return until;
+}
+
 /** Keep Chrome's base64 data intact for previews. Only PNG callers need the decoded bytes. */
 async function capturePage(
   chrome: string, request: SnapshotRequest, format: 'png' | 'jpeg', frameCapture = false,
@@ -509,16 +536,7 @@ async function capturePage(
     // The page inside a viewer: watched from before it loads (./snapshot-look.ts).
     const inner = request.page ? await watchInnerPage(page.devtools, page.sessionId, request.page) : null;
     if (request.stay) await stayOnOrigin(page, new URL(request.url).origin);
-    const loaded = page.loaded();
-    const navigated = (await page.send('Page.navigate', { url: request.url })) as { errorText?: string };
-    if (navigated.errorText) throw new Error(`the page did not load: ${navigated.errorText}`);
-    await withDeadline(loaded, 15_000, undefined);
-    const ready = request.ready ?? DEFAULT_READY;
-    const until = Date.now() + 10_000;
-    while (Date.now() < until) {
-      if ((await page.evaluate(`!!(${ready})`)) === true) break;
-      await sleep(50);
-    }
+    const until = await openPage(page, request.url, request.ready ?? DEFAULT_READY);
     let clip = request.area ? areaIn(await page.evaluate(request.area), request) : null;
     while (request.area && !clip && Date.now() < until) {
       await sleep(100);

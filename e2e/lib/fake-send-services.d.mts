@@ -49,6 +49,10 @@ export interface FakeWechatOptions {
   thumbOnly?: boolean;
   /** Whether the account may open comments (default true). */
   comments?: boolean;
+  /** Elements it takes out of a text without a word (`animate`). */
+  removes?: string[];
+  /** It writes SVG names in lower case. */
+  lowers?: boolean;
 }
 
 export interface FakeWechat extends FakeSendServer {
@@ -59,7 +63,7 @@ export interface FakeWechat extends FakeSendServer {
   materials: Map<string, { type: 'image' | 'thumb'; bytes: Buffer; url: string }>;
   /** The text's pictures by their address. */
   pictures: Map<string, Buffer>;
-  state: { ip: string; allowed: boolean; thumbOnly: boolean; comments: boolean };
+  state: { ip: string; allowed: boolean; thumbOnly: boolean; comments: boolean; removes: string[]; lowers: boolean };
   /** Every token is unknown: 40001. */
   forgetTokens(): void;
   removeDraft(mediaId: string): boolean;

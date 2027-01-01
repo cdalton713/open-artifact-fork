@@ -188,7 +188,7 @@ describe('capture: the action', () => {
     assert.equal(captureAction.hidden, undefined);
     assert.equal(captureAction.effect, 'write');
     assert.deepEqual(Object.keys((captureAction.schema as { properties: object }).properties).sort(), ['collected_file', 'html_file', 'index', 'screens_dir', 'source', 'width']);
-    for (const name of Object.keys(localFrameActions)) if (name !== 'capture') assert.equal(localPageActions[name], localFrameActions[name], name);
+    for (const name of Object.keys(localFrameActions)) if (!['capture', 'article', 'export'].includes(name)) assert.equal(localPageActions[name], localFrameActions[name], name);
   });
 });
 

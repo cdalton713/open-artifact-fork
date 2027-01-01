@@ -430,7 +430,7 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     assert.deepEqual(await Promise.all(['source-url', 'source-title', 'series', 'tags'].map((name) => valueOf(`[data-send-field="${name}"]`))), [ORIGINAL, 'The original, in full', 'guides', 'one, two']);
     assert.equal(await ctx.page.evaluate("document.querySelector('[data-send-switch=publish] [role=switch]')?.getAttribute('aria-checked')"), 'false', 'the doc turned on publishing');
     const about = (selector) => ctx.page.evaluate(`(document.querySelector(${J(selector)})?.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.innerText ?? '').join(' ')`);
-    assert.match(await about(URL_FIELD), /Filled in from the doc\./);
+    assert.match(await about(URL_FIELD), /Filled in from what it says\./);
 
     const write = async (text) => {
       await clickOn(URL_FIELD);
@@ -444,7 +444,7 @@ describe('sending a doc from the pages', { skip: skip() }, () => {
     await clickOn('[data-send-field=tags]');
     assert.ok(await ctx.page.waitFor(wrong, 8000), 'a title is taken for a link');
     assert.match(await about(URL_FIELD), /Original link has to be a web address, such as https:\/\/example\.com\./);
-    assert.doesNotMatch(await about(URL_FIELD), /Filled in from the doc/);
+    assert.doesNotMatch(await about(URL_FIELD), /Filled in from what it says/);
     await clickOn('[data-send-go]');
     assert.ok(await ctx.page.waitFor(`document.activeElement?.matches(${J(URL_FIELD)})`, 8000), 'Send does not lead to the wrong field');
     assert.deepEqual([await view(), uploads(), fake.asked('/micropub', 'POST').length], ['form', 0, 0]);

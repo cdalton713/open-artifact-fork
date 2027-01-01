@@ -13,7 +13,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { ARTICLE_PICTURE_SCHEME, ARTICLE_VIDEO_SCHEME, sendFieldsProblem, type SendNote } from '@openartifactsai/protocol';
+import { ARTICLE_PICTURE_SCHEME, ARTICLE_VIDEO_SCHEME, sendFieldsProblem, withPictureAddresses, type SendNote } from '@openartifactsai/protocol';
 import { SendFailure, type SendContext, type SendDescription, type SendJob, type SendOutcome, type SendProvider } from '../provider.ts';
 import { pause, UPLOAD_MS, type Answer } from './http.ts';
 import { examineSite } from './micropub-check.ts';
@@ -142,7 +142,7 @@ function filledText(article: NonNullable<SendJob['article']>, addresses: Map<str
   const byName = new Map([...article.pictures, ...(article.videos ?? [])].map((file) => [file.name, addresses.get(file.key)]));
   const lost = new Set<string>();
   const videoTag = `<video src="${ARTICLE_VIDEO_SCHEME}(v\\d+)"[^>]*><a href="${ARTICLE_VIDEO_SCHEME}\\1">([\\s\\S]*?)</a></video>`;
-  const html = article.html
+  const withVideos = article.html
     // Alone in its figure, its name becomes a paragraph; beside other words or over a caption it is one more of them.
     .replace(new RegExp(`<figure>${videoTag}</figure>`, 'g'), (whole, name: string, title: string) => (byName.get(name) ? whole : (lost.add(name), `<p>${title}</p>`)))
     .replace(new RegExp(videoTag, 'g'), (whole, name: string, title: string) => {
@@ -150,15 +150,9 @@ function filledText(article: NonNullable<SendJob['article']>, addresses: Map<str
       if (address) return whole.split(`"${ARTICLE_VIDEO_SCHEME}${name}"`).join(`"${attribute(address)}"`);
       lost.add(name);
       return title;
-    })
-    .replace(/<img\b[^>]*>/gi, (tag) => {
-      const name = new RegExp(`${ARTICLE_PICTURE_SCHEME}([A-Za-z0-9_-]+)`).exec(tag)?.[1];
-      if (!name) return tag;
-      const address = byName.get(name);
-      if (address) return tag.split(`${ARTICLE_PICTURE_SCHEME}${name}`).join(attribute(address));
-      lost.add(name);
-      return '';
     });
+  const { html, missing } = withPictureAddresses(withVideos, (name) => byName.get(name));
+  for (const name of missing) lost.add(name);
   const markdown = article.markdown
     ?.replace(new RegExp(`\\[((?:\\\\.|[^\\]\\\\])*)\\]\\(${ARTICLE_VIDEO_SCHEME}(v\\d+)\\)`, 'g'), (_, title: string, name: string) => {
       const address = byName.get(name);

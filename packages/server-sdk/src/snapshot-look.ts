@@ -79,6 +79,8 @@ export interface InnerLook {
 export interface InnerWatch {
   /** Scrolls the page's frame to its `n`-th screen ({@link screenScript}); null when there is no frame. */
   screen(n: number, max: number): Promise<number | null>;
+  /** The value of `expression` in the page's frame, its promise waited for; null when there is no frame, or it threw. */
+  read(expression: string): Promise<unknown>;
   /** Scrolls/waits inside the page's frame before the first picture and `read` are taken. */
   prepare(): Promise<void>;
   /**
@@ -640,6 +642,10 @@ export async function watchInnerPage(cdp: DevTools, top: string, page: InnerPage
       const frame = await pageFrame();
       const count = frame ? await evaluate(frame.session, screenScript(n, max)) : null;
       return typeof count === 'number' ? count : null;
+    },
+    read: async (expression) => {
+      const frame = await pageFrame();
+      return frame ? ((await evaluate(frame.session, expression, true)) ?? null) : null;
     },
     prepare: async () => {
       const initialOffset = page.scrollOffsets?.length ? page.scrollOffsets[0]! : undefined;
