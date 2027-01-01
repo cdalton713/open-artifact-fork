@@ -51,6 +51,7 @@ import {
   type HostRefusal,
   type MediaKind,
 } from '@openartifactsai/protocol';
+import { compareVersions, parseVersion } from '@openartifactsai/harness-kit';
 import { defaultBuiltinTypesDir, packagedTypes } from './builtin-types.ts';
 import { currentHost, folderBringsCode } from './embedding-host.ts';
 import { withdrawnSentence, withdrawnTypes } from './official-list.ts';
@@ -150,6 +151,8 @@ export interface TypeInfo {
   summary: string | null;
   category: string | null;
   version: string | null;
+  /** The release its artifacts record as the last that changed their files' format ({@link formatVersionOf}). */
+  formatVersion: string | null;
   /** The manifest's `uid`, when it has one. */
   uid: string | null;
   command: string;
@@ -380,6 +383,16 @@ function urlEntry(url: string, open: boolean, share: boolean, actions: boolean, 
 
 const str = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
+/**
+ * What artifacts a type writes record as their release (`release-guard.ts`): the manifest's `formatVersion`, the version
+ * that last changed the format, when it is one and not newer than `version`; else `version`.
+ */
+export function formatVersionOf(m: Pick<ArtifactTypeManifest, 'version' | 'formatVersion'>): string | null {
+  const version = str(m.version);
+  const format = str(m.formatVersion);
+  return version && format && parseVersion(version) && parseVersion(format) && compareVersions(format, version) <= 0 ? format : version;
+}
+
 /** Reads one type folder; `null` when it is not a type (no `index.html` and no `artifact-type.json`). */
 export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
   const id = basename(dir);
@@ -434,6 +447,7 @@ export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
     summary: str(m.summary),
     category: str(m.category),
     version: str(m.version),
+    formatVersion: formatVersionOf(m),
     uid: str(m.uid),
     command: str(m.command) ?? id,
     intents: Array.isArray(m.intents) ? m.intents.map(String) : [],

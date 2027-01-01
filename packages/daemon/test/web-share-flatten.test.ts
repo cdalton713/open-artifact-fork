@@ -45,7 +45,7 @@ const PAGE = '<!doctype html><title>Poll</title><link rel="stylesheet" href="art
 /** A type with a page of its own, as the registry lists it. */
 function pollster(extra: Record<string, string> = {}): FlattenType {
   const dir = folder({ 'artifact-type.json': '{}', 'SKILL.md': 'skill', 'index.html': PAGE, 'artifact-type/app.css': 'body{}', 'artifact-type/fonts/a.woff2': 'font', 'artifact-type/.DS_Store': 'x', ...extra }, 'open-artifacts-flatten-type-');
-  return { id: 'pollster', uid: UID, scope: 'user', dir, version: '2.0.0', network: ['https://api.example.com'], title: 'Pollster', runtime: 'frame', openArtifacts: {} };
+  return { id: 'pollster', uid: UID, scope: 'user', dir, formatVersion: '2.0.0', network: ['https://api.example.com'], title: 'Pollster', runtime: 'frame', openArtifacts: {} };
 }
 
 const record = (over: Record<string, unknown> = {}) => ({ id: 'art_flat0000001', title: 'Lunch poll', type: 'pollster', typeRelease: '1.0.0', typeUid: UID, template: null, ...over });

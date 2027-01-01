@@ -39,6 +39,7 @@ npm run test:integration       # Process-isolated stateful/server/subprocess poo
 npm run test:packaging         # No-browser packaged plugin and runtime lifecycle suites (also run in Ubuntu CI)
 npm run check                  # typecheck + unit/integration tests
 npm run e2e                    # Full E2E suite (supports: --only <suite>, --no-browser, --concurrency <n>)
+node scripts/bump-version.mjs <x.y.z>   # Set the one version everywhere it is kept (--check: is it the same everywhere; --list; --dry-run)
 node scripts/token-budget.mjs  # Size of every text an agent gets, beside its limit (run after changing one)
 npm run test:sea               # Build and test the single executable (official Node 25.5+; not in npm test)
 open-artifacts doctor --harness <name> [--session <id>]   # Check a setup; with --session, an app's conformance run
@@ -147,9 +148,11 @@ The first release with the anonymous statistics (`docs/statistics.md`) needs the
 <https://open-artifacts.ai/api/v1/stats/templates> answers 200 and <https://open-artifacts.ai/plugins/privacy/> says what
 is sent. Until then the published policy says that nothing is.
 
-1. Raise the version everywhere it is kept (`@openartifactsai/*` packages, `plugins/dsh`, `plugins/pi`, `plugins/omp`, `plugins/opencode`, `plugins/hermes`, every plugin
-   manifest including `plugins/orca/orca-plugin.json`, `plugins/doubao/plugin.json`, `plugins/grok-bot/plugin.json`, `plugins/kimi/kimi.plugin.json`, `plugins/minimax/.minimax-plugin/plugin.json`, `plugins/trae/.trae-plugin/plugin.json` and `plugins/gemini/plugin.json`, the marketplaces, and `apps/desktop/package.json` with
-   `apps/desktop/package-lock.json` share one version).
+1. Run `node scripts/bump-version.mjs x.y.z`: it sets the one version in every package, plugin manifest, marketplace,
+   built-in type, Desktop and the lockfiles, then lists the files that still name the old one (look through them).
+   `--check` says whether all are the same. A new place that keeps the version goes in its `PLACES`. It never touches a
+   type's `formatVersion`: set that by hand, to this release, only when the type now writes files an older release must
+   not write over ([artifact types](docs/references/artifact-types.md)).
 2. Run `node scripts/changelog.mjs` to list commits since the last `v*` tag (`node scripts/changelog.mjs <from> <to>`
    for another range).
 3. Add a `## [x.y.z] - YYYY-MM-DD` section at the top of `CHANGELOG.md` (one-line summary, then `### Added`,

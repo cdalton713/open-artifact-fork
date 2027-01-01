@@ -50,7 +50,7 @@ import {
 import { files, readJson } from './paths.ts';
 import { saveSettings } from './settings.ts';
 import { templateCheckProblems } from './template-check.ts';
-import { BUILTIN_TYPE_IDS, isPageType, readFrontmatter, readTypeFolder, type ListedType, type TypeRegistry } from './types.ts';
+import { BUILTIN_TYPE_IDS, formatVersionOf, isPageType, readFrontmatter, readTypeFolder, type ListedType, type TypeRegistry } from './types.ts';
 
 /** The id a new type may take: a type id in lower case, not a built-in one, not reserved. Throws `invalid_argument`. */
 export function checkNewTypeId(id: unknown): string {
@@ -512,6 +512,9 @@ export function checkType(dir: string, o: Options & { forShare?: boolean }): Typ
     else {
       if (typeof manifest.uid !== 'string' || !manifest.uid) add({ code: 'uid_missing', file: 'artifact-type.json', message: 'There is no "uid" (a UUID): sharing the type will need one.' }, 'warning');
       if (typeof manifest.version !== 'string' || !manifest.version) add({ code: 'version_missing', file: 'artifact-type.json', message: 'There is no "version".' }, 'warning');
+    }
+    if (manifest.version && manifest.formatVersion !== undefined && formatVersionOf(manifest) !== manifest.formatVersion) {
+      add({ code: 'format_version', file: 'artifact-type.json', message: `"formatVersion" is ${JSON.stringify(manifest.formatVersion)}: it names the "version" that last changed how the type writes its files, so it is a version (x.y.z) no newer than ${manifest.version}. Artifacts record ${manifest.version} instead.` }, 'warning');
     }
   }
 

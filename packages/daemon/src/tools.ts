@@ -2198,7 +2198,7 @@ export class Tools {
     const owner = this.o.harnesses().ownerFor(caller);
     const workspace = this.workspaceDirectory(caller);
     const record = this.o.store.create({
-      root, type: type.id, typeSource: type.scope, typeRelease: type.version, typeUid: type.uid, typeFrom: markerSourceOf(type), owner, title, capabilities,
+      root, type: type.id, typeSource: type.scope, typeRelease: type.formatVersion, typeUid: type.uid, typeFrom: markerSourceOf(type), owner, title, capabilities,
       project: this.projectFor(caller),
       ...(workspace ? { workspaceDirectory: workspace.identity } : {}),
       ...(folderId ? { folderId } : {}),
@@ -3601,7 +3601,7 @@ export class Tools {
       root,
       type: typeId,
       typeSource: type?.scope ?? null,
-      typeRelease: type?.version ?? null,
+      typeRelease: type?.formatVersion ?? null,
       typeUid: marked.typeUid,
       typeFrom: marked.typeSource,
       owner: caller,

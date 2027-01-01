@@ -38,7 +38,7 @@ import { hereFirst, isSiteKindType, type TypeInfo, type TypeRegistry } from './t
 import { isSharedPicture, listSharedFiles, type HashCache, type SharedFile, type SharedListing } from './web-share-files.ts';
 
 /** The type a flattened share's page is made from. */
-export type FlattenType = Pick<TypeInfo, 'id' | 'uid' | 'scope' | 'dir' | 'version' | 'network' | 'title' | 'runtime' | 'openArtifacts'>;
+export type FlattenType = Pick<TypeInfo, 'id' | 'uid' | 'scope' | 'dir' | 'formatVersion' | 'network' | 'title' | 'runtime' | 'openArtifacts'>;
 
 /** How one revision goes up: the manifest's type and release, flattened from a type or not, and what it says of where it came from. */
 export interface SnapshotPlan {
@@ -108,7 +108,7 @@ export function snapshotPlan(record: Pick<ArtifactRecord, 'type' | 'typeRelease'
   if (o.flatten) {
     const type = o.flatten;
     const capabilities = declaredCapabilities(type.dir);
-    const flattenedFrom: ArtifactFlattenedFrom = { type: type.id, uid: type.uid, source: markerSourceOf(type), release: type.version, ...(type.network.length ? { network: [...type.network] } : {}) };
+    const flattenedFrom: ArtifactFlattenedFrom = { type: type.id, uid: type.uid, source: markerSourceOf(type), release: type.formatVersion, ...(type.network.length ? { network: [...type.network] } : {}) };
     const origin: WebShareOrigin = {
       type: 'page',
       release: null,

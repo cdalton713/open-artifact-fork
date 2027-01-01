@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { DEFAULT_SETTINGS } from '@openartifactsai/protocol';
-import { frameHostBin, hasInlineDeclaration, readTypeFolder, TypeRegistry } from '../src/types.ts';
+import { formatVersionOf, frameHostBin, hasInlineDeclaration, readTypeFolder, TypeRegistry } from '../src/types.ts';
 
 const ROOT = { root: '', scope: 'user', trusted: true } as const;
 
@@ -91,4 +91,14 @@ test('a registry watches its folders for somebody who listens, and for nobody el
     kept.close();
   }
   assert.equal(watched(kept), 0);
+});
+
+test('what artifacts record as their release: formatVersion when it is a version no newer than version, else version', () => {
+  assert.equal(formatVersionOf({ version: '0.44.0', formatVersion: '0.1.0' }), '0.1.0');
+  assert.equal(formatVersionOf({ version: '0.44.0', formatVersion: '0.44.0' }), '0.44.0');
+  assert.equal(formatVersionOf({ version: '0.44.0' }), '0.44.0');
+  assert.equal(formatVersionOf({ version: '0.44.0', formatVersion: '0.45.0' }), '0.44.0', 'a newer one would make its own artifacts read-only');
+  assert.equal(formatVersionOf({ version: '0.44.0', formatVersion: 'new' }), '0.44.0');
+  assert.equal(formatVersionOf({ version: '2026 autumn', formatVersion: '0.1.0' }), '2026 autumn');
+  assert.equal(formatVersionOf({ formatVersion: '0.1.0' }), null);
 });

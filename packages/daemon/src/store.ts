@@ -19,6 +19,7 @@ import {
 } from '@openartifactsai/protocol';
 import { onceAPass } from './one-pass.ts';
 import { ensureDir, files, homeRootProblem, readJson, writeJson } from './paths.ts';
+import { releaseToKeep } from './release-guard.ts';
 import { WorkspaceDirectory, type WorkspaceDirectoryIdentity } from '@openartifactsai/protocol/workspace-files';
 
 /** The part of a new id after its prefix: base36 time + 16 random hex digits. */
@@ -223,6 +224,7 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
       ...(fields.remote ? { remote: fields.remote } : {}),
     };
     ensureDir(record.root);
+    record.typeRelease = releaseToKeep(record);
     const marker: ArtifactMarker = {
       type: record.type,
       id: record.id,

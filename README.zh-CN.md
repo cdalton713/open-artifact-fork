@@ -241,7 +241,7 @@ node scripts/build-wasm.mjs   # 需要 cargo + wasm32-unknown-unknown、wasm-bin
 `node scripts/build-npm.mjs` 把要发布的包整理到 `dist/npm/`：`@openartifactsai/*` 库包（编译成 JavaScript，带类型声明）、
 `@openartifactsai/cli`（自带 daemon 的 `open-artifacts` 命令）、`dsh-open-artifacts`、`pi-open-artifacts`、`omp-open-artifacts` 和 `opencode-open-artifacts`。发布新版的步骤：
 
-1. 改高版本号（所有包和插件清单共用一个版本号）。
+1. 运行 `node scripts/bump-version.mjs x.y.z` 改高版本号（所有包、插件清单和内置类型共用一个版本号）。
 2. 运行 `node scripts/changelog.mjs` 列出上一个 tag 以来的提交，据此在 [CHANGELOG.md](CHANGELOG.md) 顶部加一节
    `## [x.y.z] - 日期`，按 Added / Changed / Fixed 写清用户能感知的变化，并在文末补上对比链接。
 3. 将提交推送到 `main` 后，立即把同一提交的两个标签一起推送（`git push --atomic origin vx.y.z desktop-vx.y.z`）。

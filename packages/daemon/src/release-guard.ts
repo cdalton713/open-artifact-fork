@@ -1,8 +1,11 @@
 /**
  * Artifacts written by a newer type release than the one installed here (design 16).
  *
- * `ArtifactRecord.typeRelease` (and `.artifact.json`'s `release`) is the type version that last wrote an artifact.
- * When this runtime's type is older, the artifact is opened read-only for the agent: its reads and opens carry
+ * `ArtifactRecord.typeRelease` (and `.artifact.json`'s `release`) is the format of the type that last wrote an artifact,
+ * named by the type version that brought it (`TypeInfo.formatVersion`; a type that does not say: its version). The
+ * built-in types have the version of every release, so what counts is the last one that changed their files, and a
+ * computer one release behind goes on writing. When this runtime's type is older than that, the artifact is opened
+ * read-only for the agent: its reads and opens carry
  * `read_only: true` and a note, and its writes (`Artifact publish` with a `url`, `Artifact call`, the write actions of
  * `ArtifactData`) are refused with `newer_release`, telling the person to update. An older format is never written
  * over a newer one. After a write by a newer type than the one recorded, the record says that newer release.
@@ -43,6 +46,8 @@ export interface ReleaseGuardOptions {
   record: (urlOrId: unknown) => ArtifactRecord | null;
   /** The installed version of the artifact's type, or `null` when unknown. */
   typeVersion: (record: ArtifactRecord) => string | null;
+  /** The release its writes record (`TypeInfo.formatVersion`); left out: {@link typeVersion}. */
+  typeFormat?: (record: ArtifactRecord) => string | null;
   /** Records a newer release on the artifact (keeping its `updatedAt`). */
   setRelease: (record: ArtifactRecord, release: string) => void;
   /**
@@ -57,6 +62,15 @@ export function writtenRelease(record: ArtifactRecord): string | null {
   const release = releaseMarker(record)?.value.release;
   const candidates = [record.typeRelease, typeof release === 'string' ? release : null].filter((v): v is string => !!v && !!parseVersion(v));
   return candidates.sort((a, b) => compareVersions(b, a))[0] ?? null;
+}
+
+/**
+ * The release of a new record over a folder that may be an artifact already (adopted, copied, synced from elsewhere):
+ * the one in the folder's marker when it is of the same type and newer, so taking a folder in never forgets that a
+ * newer format wrote it; else the record's own.
+ */
+export function releaseToKeep(record: ArtifactRecord): string | null {
+  return releaseMarker(record)?.value.type === record.type ? (writtenRelease(record) ?? record.typeRelease) : record.typeRelease;
 }
 
 /** Whether `written` is a newer release than `installed` (both versions); unknown versions never block. */
@@ -134,10 +148,11 @@ export class ReleaseGuard {
       return { ...result, read_only: true, notes: [...(Array.isArray(result.notes) ? result.notes : []), readOnlyNote(record, written!, installed!)] };
     }
     const result = await next(name, args, caller);
-    // A newer type wrote it: the record says so, so an older runtime elsewhere will not write over it.
-    if (kind === 'write' && !result.error && installed && parseVersion(installed) && (!written || compareVersions(installed, written) > 0)) {
+    // A newer format wrote it: the record says so, so an older runtime elsewhere will not write over it.
+    const format = this.options.typeFormat ? this.options.typeFormat(record) : installed;
+    if (kind === 'write' && !result.error && format && parseVersion(format) && (!written || compareVersions(format, written) > 0)) {
       const now = this.options.record(record.id);
-      if (now) this.options.setRelease(now, installed);
+      if (now) this.options.setRelease(now, format);
     }
     return result;
   }

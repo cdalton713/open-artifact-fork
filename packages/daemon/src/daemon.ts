@@ -2010,6 +2010,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
         }
       },
       typeVersion: (record) => this.typeOf(record)?.version ?? null,
+      typeFormat: (record) => this.typeOf(record)?.formatVersion ?? null,
       setRelease: (record, release) => {
         this.store.update(record.id, { typeRelease: release, updatedAt: record.updatedAt });
         writeMarkerRelease(record, release);

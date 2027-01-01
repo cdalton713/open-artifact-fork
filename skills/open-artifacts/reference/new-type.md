@@ -96,7 +96,9 @@ installed from a package, the page reaches only the `https://` origins listed in
 - `slug` is the id and matches the folder name. Leave `uid` as the scaffold wrote it: it tells this type apart from
   another of the same id.
 - `description` and `when` are what an agent reads to choose the type: say plainly what it is for.
-- Raise `version` when you change the type in a way people will notice.
+- Raise `version` when you change the type in a way people will notice. An artifact is read-only for whoever has an older
+  version than the one that wrote it. When the type still writes the same files, give `formatVersion`, the version that
+  last changed them: older ones from there on can still edit.
 - `detect` (optional) lists files that mark a folder as this type's (`["content.json"]`), so that adopting such a
   folder finds the type. It also decides what a new artifact shows: until one of those files exists, the person sees
   Open Artifacts' own page that waits for the agent, not the type's. A type whose page has an empty state of its own,

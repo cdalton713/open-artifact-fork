@@ -283,7 +283,8 @@ node scripts/build-wasm.mjs   # needs cargo + wasm32-unknown-unknown, wasm-bindg
 JavaScript with type declarations), `@openartifactsai/cli` (the `open-artifacts` command with the daemon vendored),
 `dsh-open-artifacts`, `pi-open-artifacts`, `omp-open-artifacts` and `opencode-open-artifacts`. To release:
 
-1. Raise the versions (every package and plugin manifest shares one version).
+1. Raise the version with `node scripts/bump-version.mjs x.y.z` (every package, plugin manifest and built-in type
+   shares one).
 2. Run `node scripts/changelog.mjs` for the commits since the last tag, and add a `## [x.y.z] - date` entry at the top
    of [CHANGELOG.md](CHANGELOG.md) that says what changed for people using it (Added / Changed / Fixed), plus its
    compare link at the bottom.

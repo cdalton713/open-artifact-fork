@@ -1426,6 +1426,14 @@ line has them). `lib/fake-agent-bin.mjs` runs it as a program and appends its ar
 - (h) The command line still hands over what waits to a session that has run no hook, and to `comments` `read`, once.
 - (i) So does an MCP tool call of the session: `ShowArtifact` has it in `content` and in `structuredContent`, which Claude Code gives its model alone.
 
+**An artifact on computers of different releases** (`type-release.test.mjs`, no browser; skipped, and says why, before `npm run build` and `node scripts/build-skill.mjs`)
+
+- The built runtime with a home per computer. The other releases are its built-in types with another `artifact-type.json` (`OPEN_ARTIFACTS_BUILTIN_TYPES`), and the artifact goes from one to the next as a copied folder that is adopted.
+- (a) `types list` gives every built-in type the runtime's version, and a page made here records the type's `formatVersion` in `.artifact.json`.
+- (b) A computer whose built-in types say 0.1.0, as all did up to 0.43.4, goes on writing that page.
+- (c) A page written by a later release with a new format records the release that brought the format. Adopted here, it is read-only: `read` says which release wrote it, a write is refused with `newer_release`, and the file and the marker stay as they were.
+- What is recorded after each write and which markers count have unit tests in `packages/daemon/test/release-guard.test.ts`.
+
 **Several apps start the daemon at the same moment** (`daemon-start.test.mjs`, no browser)
 
 - Five processes of the built command line run `daemon ensure` at once on one temporary `OPEN_ARTIFACTS_HOME`, as apps do once the daemon they share is gone. Every app starts a daemon process, and each of these waits right before it writes the lock until all five are there (a small script loaded into it). Every app is told of the same daemon, `daemon.lock` names it, `daemon.log` has one start, and the other four end.

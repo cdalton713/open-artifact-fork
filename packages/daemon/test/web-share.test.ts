@@ -1035,7 +1035,7 @@ function pollType(extra: Record<string, string> = {}): FlattenType {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   }
-  return { id: 'pollster', uid: POLL_UID, scope: 'user', dir, version: '1.0.0', network: ['https://api.example.com'], title: 'Pollster', runtime: 'frame', openArtifacts: {} };
+  return { id: 'pollster', uid: POLL_UID, scope: 'user', dir, formatVersion: '1.0.0', network: ['https://api.example.com'], title: 'Pollster', runtime: 'frame', openArtifacts: {} };
 }
 
 function pollArtifact(filesIn: Record<string, string>): string {

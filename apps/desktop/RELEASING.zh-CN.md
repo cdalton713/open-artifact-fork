@@ -114,7 +114,8 @@ GitHub 自动使用 `macos-15`。如果选中本机后掉线，签名任务连�
 Open Artifacts 每次发布都要同版本发布桌面版：`desktop-v<版本>` tag 打在 runtime 的 `v<版本>` 同一个提交上，两个 tag
 一起推送（见 `AGENTS.md` 的 Releasing）。没有任何流程会替你打桌面 tag；漏打的版本，桌面端更新和官网下载都会停在上一个桌面版。
 
-1. 桌面端 `package.json` / `package-lock.json` 随 runtime 和其他包一起升级版本。写好对应的 `CHANGELOG.md`
+1. 在仓库根目录运行 `node scripts/bump-version.mjs <版本>`，桌面端 `package.json` / `package-lock.json` 会随
+   runtime 和其他包一起升级版本。写好对应的 `CHANGELOG.md`
    条目，运行 `node scripts/changelog.mjs --check <版本>`。
 2. 将已验证的提交推送到 `main`，立即推送该提交上的两个标签（`git push --atomic origin vx.y.z desktop-vx.y.z`）。
    两端构建与 CI 并行。

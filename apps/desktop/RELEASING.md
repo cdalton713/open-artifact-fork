@@ -121,7 +121,8 @@ Every release of Open Artifacts publishes Desktop at the same version: the `desk
 commit as the runtime's `v<VERSION>`, and both are pushed together (`AGENTS.md`, Releasing). Nothing tags Desktop for
 you; a version without its tag leaves the updater and the website's download on the previous Desktop.
 
-1. Raise desktop `package.json` / `package-lock.json` with the runtime and other packages. Write the matching
+1. Run `node scripts/bump-version.mjs <version>` in the repository root: it raises desktop `package.json` /
+   `package-lock.json` with the runtime and the other packages. Write the matching
    `CHANGELOG.md` entry and run `node scripts/changelog.mjs --check <version>`.
 2. Push the tested commit to `main`, then immediately push its two tags together
    (`git push --atomic origin vx.y.z desktop-vx.y.z`). CI and both release builds run in parallel.

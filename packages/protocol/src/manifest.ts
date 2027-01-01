@@ -208,8 +208,14 @@ export interface ArtifactTypeManifest {
   artifactTitle?: string;
   category?: string;
   icon?: { file: string };
-  /** Version of the type, free form (semver or a date). */
+  /** Version of the type, free form (semver or a date). The built-in types have the release's. */
   version?: string;
+  /**
+   * The `version` that last changed how the type writes its files, so that an older one must not write over them
+   * (`0.44.0`). Artifacts record it (`typeRelease`, `.artifact.json`'s `release`): a computer whose type is older than
+   * that opens them read-only. Left out, or newer than `version`: `version`, so every new version counts as a change.
+   */
+  formatVersion?: string;
   i18n?: ManifestI18n;
   /** Skill file, relative to the folder; `false`: the type registers no skill. */
   skill?: string | false;

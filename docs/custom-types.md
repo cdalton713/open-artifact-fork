@@ -597,6 +597,19 @@ capabilities (`tts`, `paste`) are warnings: they only answer with an error on th
 `description` set; no `entry` that starts a program or points at a URL; no symbolic links or dotfiles; at most 2000
 files, 16 MiB a file and 64 MiB in all.
 
+### When a new version changes the files
+
+An artifact records the `version` of its type that wrote it. Where an older version of the type is installed, the
+artifact is then read-only, so that the older one cannot damage it. If your new version writes the same files as before,
+say which version last changed them, and people who have not updated go on editing:
+
+```json
+{ "version": "1.4.0", "formatVersion": "1.2.0" }
+```
+
+Raise `formatVersion` to the new `version` only when the type writes something an older version would lose or damage.
+One that is newer than `version`, or is no version, is not used (`types check` warns: `format_version`).
+
 ## Try it
 
 1. `open-artifacts types list` shows it with `"runnable": true`.

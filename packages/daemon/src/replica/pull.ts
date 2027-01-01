@@ -217,7 +217,7 @@ interface Pulled {
   typeSource: string | null;
   name: string;
   host: string;
-  type: { id: string; scope: ArtifactRecord['typeSource']; version: string | null };
+  type: { id: string; scope: ArtifactRecord['typeSource']; formatVersion: string | null };
   /** It becomes a local copy. */
   isLocal: boolean;
 }
@@ -265,7 +265,7 @@ function add(p: Pulled, o: PullOptions, isHere: () => boolean): PulledCopy {
     root: p.root,
     type: p.type.id,
     typeSource: p.type.scope,
-    typeRelease: p.type.version,
+    typeRelease: p.type.formatVersion,
     typeUid: p.typeUid,
     typeFrom: p.typeSource,
     owner: null,

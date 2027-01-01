@@ -511,6 +511,18 @@ open-artifacts types check ./path/to/folder --for-share
 `entry` 不能启动程序，也不能指向网址；不能有符号链接和点开头的文件；最多 2000 个文件，单个文件不超过 16 MiB，
 总共不超过 64 MiB。
 
+### 新版本改了文件格式时
+
+作品会记录写它的类型版本（`version`）。在装着旧版类型的电脑上，这个作品就是只读的，免得旧版把它写坏。如果新版本写出的
+文件和以前一样，就注明文件格式最近一次是在哪个版本改的，还没更新的人就能继续编辑：
+
+```json
+{ "version": "1.4.0", "formatVersion": "1.2.0" }
+```
+
+只有当类型写出了旧版会丢掉或写坏的内容时，才把 `formatVersion` 提高到新的 `version`。它比 `version` 还新，或者不是一个
+版本号时，不会被采用（`types check` 会提醒：`format_version`）。
+
 ## 试一试
 
 1. `open-artifacts types list` 里能看到它，并且 `"runnable": true`。

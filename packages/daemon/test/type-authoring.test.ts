@@ -226,6 +226,9 @@ describe('types check', () => {
       'uid_missing',
       'version_missing',
     ]);
+    const format = (formatVersion: unknown) => ({ ...good('w8'), 'artifact-type.json': manifest('w8', { version: '1.2.0', formatVersion }) });
+    assert.deepEqual(codes(checkType(folder('w8', format('1.1.0')), options())).warnings, []);
+    for (const wrong of ['1.3.0', 'two', 2]) assert.deepEqual(codes(checkType(folder('w8', format(wrong)), options())).warnings, ['format_version'], String(wrong));
     const bare = good('w7');
     delete bare['artifact-type.json'];
     assert.deepEqual(codes(checkType(folder('w7', bare), options())).warnings, ['manifest_missing']);
