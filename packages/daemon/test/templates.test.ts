@@ -584,6 +584,10 @@ describe('quickstart', () => {
     assert.deepEqual(summary.base, ['slides']);
     assert.deepEqual(summary.inputs, [{ id: 'topic', label: 'Topic', required: true }, { id: 'tone', label: 'Tone' }]);
     assert.deepEqual(summary.start_prompts, [{ id: 'talk', name: 'A talk', prompt: 'A deck about {{topic}}.' }]);
+    // Its artifacts are slides: the steps name what a deck can be asked, not what a folder without a page can.
+    assert.match(String(kit.steps), /name: "check"/);
+    assert.match(String(kit.steps), /name: "snapshot"/);
+    assert.doesNotMatch(String(kit.steps), /has no actions/);
   });
 });
 

@@ -146,6 +146,17 @@ describe("what someone else's templates make", { skip: skip() }, () => {
     removeTmp();
   });
 
+  it("quickstart for a template names what its base type can be asked, not that it has no actions", T, async () => {
+    // A template has no page of its own: what its artifacts are checked and looked at with is its base type's.
+    const deck = String((await tool(ctx.c, { action: 'quickstart', type: 'deck-kit', intent: 'a review deck' })).steps);
+    assert.match(deck, /name: "check"/);
+    assert.match(deck, /name: "snapshot"/);
+    const page = String((await tool(ctx.c, { action: 'quickstart', type: 'page-kit', intent: 'a kit page' })).steps);
+    assert.match(page, /has no `check` action/);
+    assert.match(page, /name: "snapshot"/);
+    for (const steps of [deck, page]) assert.doesNotMatch(steps, /has no actions/);
+  });
+
   it("an artifact made with the template on Slides opens in the slides editor with the starter's slides", T, async () => {
     const made = await tool(ctx.c, { action: 'publish', type_url: 'open-artifacts://type/deck-kit', title: 'Q3 review', open: 'never' });
     // The Shell opens it in the slides editor, with the starter's two slides.

@@ -1609,8 +1609,10 @@ export class Tools {
    */
   private forHarness(top: TypeInfo, args: ArtifactArgs, caller: SessionRef, moreTemplates = 0): { steps: string; existing?: QuickstartArtifact[]; rules?: string; replaces: string[] } {
     const where = typeLocation(top);
-    // The steps name a check only for a type that has one, and files only for a type whose content is files.
-    const fill = { check: this.hasCheck(top, null), snapshot: !!(top.entry && top.entry.kind !== 'static' && top.entry.actions), records: recordsOnly(top) };
+    // The steps name a check only for a type that has one, and files only for a type whose content is files. A
+    // template's artifacts are its base type's, and so is what they can be asked.
+    const made = (isTemplateType(top) && this.o.types.get(top.base.includes(args.base as string) ? (args.base as string) : top.base[0]!, caller.workspace)) || top;
+    const fill = { check: this.hasCheck(made, null), snapshot: !!(made.entry && made.entry.kind !== 'static' && made.entry.actions), records: recordsOnly(made) };
     const steps = quickstartSteps({ ...this.stepsOptions(caller), ...(where.remote && where.origin ? { remote: where.origin } : {}), fill });
     const reuse = harnessProfile(caller.harness).policy?.reuse ?? 'workspace';
     const existing = reuse === 'none' ? null : this.similarTo(top, `${args.title ?? ''} ${args.intent ?? args.query ?? ''}`, caller, reuse);
