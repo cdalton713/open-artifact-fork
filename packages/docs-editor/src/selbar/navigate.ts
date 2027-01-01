@@ -23,7 +23,7 @@ import { washPlace } from './place-wash.ts';
 const WAIT_MS = 10_000;
 
 /** The text of a tab once the page shows it: its editor or, for what Viewing shows too, that. */
-function textOf(tab: string, inViewing: boolean): Promise<EditorView | null> {
+export function textOf(tab: string, inViewing: boolean): Promise<EditorView | null> {
   const now = () => {
     const { text } = useViewedText.getState();
     if (inViewing && text?.tab === tab) return text.view;

@@ -7,7 +7,7 @@
  * the length a writer goes by (Chinese and Japanese by the character), the same number on every computer;
  * `segmented` and `characters` are the menu's first two lines, as this reader's system splits and writes the text. Pure.
  */
-import { DATE_AS_WORD, countCharacters, countLength, countSegmentedWords } from '@openartifactsai/docs-core';
+import { DATE_AS_WORD, type HeadingLength, TAB_HEADINGS_MAX, countCharacters, countLength, countSegmentedWords, headingText } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorState } from 'prosemirror-state';
 import { uiFormat, uiLocale } from '@openartifactsai/ui/language';
@@ -43,15 +43,14 @@ interface Span {
 const textCount = (shown: string, steady: string): TextCount => ({ ...countLength(steady), segmented: countSegmentedWords(shown), characters: countCharacters(shown) });
 
 /** A piece of the tab as it reads: text at a place, a chip's words (taken whole), or a break between lines. */
-type Piece = { kind: 'text'; text: string; at: number } | { kind: 'chip'; text: string; steady: string; at: number; size: number } | { kind: 'break' };
+type Piece = { kind: 'text'; text: string; at: number } | { kind: 'chip'; text: string; steady: string; at: number; size: number } | { kind: 'break'; at: number };
 
 const proposed = (node: PMNode): boolean => (node.attrs.suggestOp === 'ins' && !isBreakNode(node)) || node.marks.some(mark => mark.type === schema.marks.suggestIns);
 const drawn = (node: PMNode): boolean => node.type === schema.nodes.codeBlock && liveKind(node.attrs.language as string | null) !== null;
 const overlaps = (spans: readonly Span[], from: number, to: number): boolean => spans.some(span => span.from < to && span.to > from);
 
-/** `doc`'s count, and the count of what `spans` cover when there are any. `chipText` reads a chip's words. */
-export function countDoc(doc: PMNode, spans: readonly Span[], chipText: ChipText): TabCount {
-  const selecting = spans.filter(span => span.to > span.from);
+/** `doc` as it reads, piece by piece; `selectedSkipped` when `selecting` covers something that is not counted. */
+function piecesOf(doc: PMNode, selecting: readonly Span[], chipText: ChipText): { pieces: Piece[]; selectedSkipped: boolean } {
   const pieces: Piece[] = [];
   // A selection over only what isn't counted (a proposed insertion) still says "0 of n selected".
   let selectedSkipped = false;
@@ -70,19 +69,29 @@ export function countDoc(doc: PMNode, spans: readonly Span[], chipText: ChipText
       return false;
     }
     if (!node.isInline) {
-      if (node.isTextblock || node.isLeaf) pieces.push({ kind: 'break' });
+      if (node.isTextblock || node.isLeaf) pieces.push({ kind: 'break', at: pos });
       return !drawn(node);
     }
     if (node.isText) pieces.push({ kind: 'text', text: node.text ?? '', at: pos });
     else {
       const words = node.type === schema.nodes.hardBreak ? null : chipText(node);
-      pieces.push(words ? { kind: 'chip', text: words, steady: node.type === schema.nodes.date ? DATE_AS_WORD : words, at: pos, size: node.nodeSize } : { kind: 'break' });
+      pieces.push(words ? { kind: 'chip', text: words, steady: node.type === schema.nodes.date ? DATE_AS_WORD : words, at: pos, size: node.nodeSize } : { kind: 'break', at: pos });
     }
     return false;
   });
+  return { pieces, selectedSkipped };
+}
+
+/** A piece as the steady count reads it: each date chip one word. */
+const steadyOf = (piece: Piece): string => (piece.kind === 'break' ? '\n' : piece.kind === 'chip' ? piece.steady : piece.text);
+
+/** `doc`'s count, and the count of what `spans` cover when there are any. `chipText` reads a chip's words. */
+export function countDoc(doc: PMNode, spans: readonly Span[], chipText: ChipText): TabCount {
+  const selecting = spans.filter(span => span.to > span.from);
+  const { pieces, selectedSkipped } = piecesOf(doc, selecting, chipText);
 
   const whole = pieces.map(piece => (piece.kind === 'break' ? '\n' : piece.text)).join('');
-  const tab = textCount(whole, pieces.map(piece => (piece.kind === 'break' ? '\n' : piece.kind === 'chip' ? piece.steady : piece.text)).join(''));
+  const tab = textCount(whole, pieces.map(steadyOf).join(''));
   if (!selecting.length) return { tab, selected: null };
 
   let picked = '';
@@ -108,6 +117,57 @@ export function countDoc(doc: PMNode, spans: readonly Span[], chipText: ChipText
   }
   const selected = textCount(picked, pickedSteady);
   return { tab, selected: selected.characters > 0 || selectedSkipped ? selected : null };
+}
+
+/** A heading of the tab shown, and where it starts. */
+export interface TabHeading {
+  id: string;
+  level: number;
+  text: string;
+  pos: number;
+}
+
+/**
+ * The tab's headings as docs-core's `tabHeadings` names them from the stored blocks: the headings that are blocks of
+ * the tab itself and have words, a proposed one left out, at most `TAB_HEADINGS_MAX`. One that has no id yet (typed
+ * this instant) is not one until it has.
+ */
+export function headingsIn(doc: PMNode): TabHeading[] {
+  const out: TabHeading[] = [];
+  doc.forEach((node, pos) => {
+    if (out.length >= TAB_HEADINGS_MAX || node.type !== schema.nodes.paragraph || proposed(node)) return;
+    const level = Math.min(Math.floor(Number(node.attrs.heading) || 0), 6);
+    const id = node.attrs.bid as string | null;
+    if (level < 1 || !id) return;
+    let characters = '';
+    node.forEach(child => {
+      if (child.isText && !proposed(child)) characters += child.text ?? '';
+    });
+    const text = headingText(characters);
+    if (text) out.push({ id, level, text, pos });
+  });
+  return out;
+}
+
+/** The heading a place in the tab stands under: the last of `headings` that starts at or before it. */
+export function headingAt(headings: readonly TabHeading[], pos: number): TabHeading | null {
+  let under: TabHeading | null = null;
+  for (const heading of headings) {
+    if (heading.pos > pos) break;
+    under = heading;
+  }
+  return under;
+}
+
+/** Each of `headings` with the length of `doc` from it to the next one (docs-core's `tabHeadings`, from the page). */
+export function countHeadings(doc: PMNode, headings: readonly TabHeading[], chipText: ChipText): HeadingLength[] {
+  const read = headings.map(() => '');
+  let index = -1;
+  for (const piece of piecesOf(doc, [], chipText).pieces) {
+    while (index + 1 < headings.length && headings[index + 1]!.pos <= piece.at) index++;
+    if (index >= 0) read[index] += steadyOf(piece);
+  }
+  return headings.map(({ id, level, text }, at) => ({ id, level, text, ...countLength(read[at]!) }));
 }
 
 /** The open tab's count with its selection (each cell of a cell selection is a range of its own). */

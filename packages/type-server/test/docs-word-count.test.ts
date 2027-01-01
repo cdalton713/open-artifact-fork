@@ -75,4 +75,24 @@ describe('a doc’s word count', () => {
     const page = host.call({ sess: 'read', member: { verb: 'read', object: 'project', payload: { kind: 'count' } } }, 'page-a', reader) as unknown as { tabs: unknown; words: number; head: number };
     assert.deepEqual([page.tabs, page.words, page.head], [body.tabs, body.words, body.head]);
   });
+
+  it('adds each tab’s headings with the length under each only for a reader that asks for them', () => {
+    const root = mkdtempSync(join(tmpdir(), 'open-artifacts-docs-count-'));
+    roots.push(root);
+    assert.equal(birth(docDirOf(root), { name: 'Book', doc: { markdown: '开头。\n\n# 第一章\n\n## 雨夜\n\n天亮了。\n\n## 渡口\n\nTwo words.\n' } }, person).status, 200);
+    const store = DocStore.open(docDirOf(root));
+    type Tab = { words: number; headings?: Array<{ id: string; level: number; text: string; words: number; punctuation: number }> };
+    const plain = runCall(store, { tool: 'read', payload: { kind: 'count' } }, person).body as { tabs: Tab[] };
+    assert.equal('headings' in plain.tabs[0]!, false);
+    const asked = runCall(store, { tool: 'read', payload: { kind: 'count', headings: true } }, person).body as { tabs: Tab[] };
+    const headings = asked.tabs[0]!.headings!;
+    assert.deepEqual(headings.map(({ level, text, words, punctuation }) => [level, text, words, punctuation]), [[1, '第一章', 3, 0], [2, '雨夜', 6, 1], [2, '渡口', 4, 0]]);
+    assert.ok(headings.every(heading => /^[A-Za-z0-9]+\.\d+$/.test(heading.id)), JSON.stringify(headings.map(heading => heading.id)));
+    assert.equal(asked.tabs[0]!.words, 3 + 3 + 6 + 4);
+    assert.deepEqual({ ...asked.tabs[0], headings: undefined }, { ...plain.tabs[0], headings: undefined });
+    // The doc's own page asks without them, and hears what it always has.
+    const host = new DocHost({ root, owner: person, emit: () => {}, log: () => {} });
+    const page = host.call({ sess: 'read', member: { verb: 'read', object: 'project', payload: { kind: 'count', headings: true } } }, 'page-a', reader) as unknown as { tabs: Tab[] };
+    assert.equal('headings' in page.tabs[0]!, false);
+  });
 });

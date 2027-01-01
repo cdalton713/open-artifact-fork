@@ -2505,13 +2505,21 @@ one per artifact where the adapter names it (`sendChoiceOf`, Sheets). Only the b
   keeps clear of the toolbar, `editor/caret-room.ts`; each tab's place is kept for the visit, `tab-scroll.ts`).
   `ask`, the page's mark for one asking, is said back as `asked`, and a new mark opens the named tab again
   (`hearHost`); a tab asked for that the doc does not have is told as `missing` (`missingTab`); `askAgent: false`
-  takes the doc's own Ask Agent away (`offersAsk`'s `withheld`).
+  takes the doc's own Ask Agent away (`offersAsk`'s `withheld`). `heading` (an id or a place, `askedHeading`; never
+  words, since a site lets a page show a doc its author cannot read) is gone to once the tab's text shows (`app/host-go.ts`: the fold opened, the cursor set without the keyboard, the
+  pane scrolled), and not at the tab's kept place; one the tab lacks is told as `missingHeading`. `headings: true`
+  adds `headings` (ids, levels and lengths, without the headings' words) and `heading` (the cursor's) to what is
+  told, which otherwise keeps its fields and its timing.
   `app/host-tell.ts` emits `{doc: {tab, words, documentWords, rev, saved, state}}` through `shell.embedEmit`, at most
   every 200 ms. The lengths are `docs-core`'s `countWords` (`word-count.ts`: text with Han or kana by the character,
   punctuation included, the rest by `Intl.Segmenter`'s words; `countLength` gives with it how many of the words are
   punctuation marks, told beside every count as `punctuation`), the same function the More menu's third line, the docs
   type server (`type-server/src/docs/word-count.ts`, `read project` with `{kind: 'count'}`) and the agent's `read`
   use; the page adds the server's count of the other tabs to its own of the tabs it holds (`app/doc-words.ts`).
+  A tab by its headings is `docs-core`'s `tabHeadings` (top-level headings with words, each with the length to the
+  next) and the page's `headingsIn` with `countHeadings` (`topbar/word-count.ts`), held to the same list by a test.
+  The server gives it only to a `count` read that asks (`headings: true`), which the daemon's `artifact.outline`
+  does (`artifact-outline.ts`, each part's `headings`, 10,000 at most in one outline); the doc's own page does not.
   Tests: `docs-core/test/word-count.test.ts`, `docs-editor/test/host.test.ts` and `caret-room.test.ts`,
   `type-server/test/docs-word-count.test.ts`, `e2e/type-embed.test.mjs`.
 - **Artifacts read without showing them** (`use('artifacts')`): a declared capability (`FRAME_BACKED_CAPABILITIES`,

@@ -12,6 +12,7 @@ import { getDocs, orderedTabs, setDocs, useDocs } from './store.ts';
 import { heldOffline } from '../offline/held.ts';
 import { inCard } from './embedded.ts';
 import { hearHost, useHost } from './host.ts';
+import { goToAskedHeading } from './host-go.ts';
 import { startTelling } from './host-tell.ts';
 
 const TAB_PARAM = 'tab';
@@ -45,11 +46,19 @@ export async function bootDocsApp(): Promise<void> {
     // The page that shows this doc in itself names the tab: now, when its input came before the doc did, and later.
     if (inCard) {
       session.shell?.onEmbedInput?.(input =>
-        hearHost(input, tab => {
-          if (!getDocs().activeTab || !getDocs().project?.files.some(file => file.id === tab)) return;
-          // Back at the place it was being written at, as a tab chosen from the doc's own list.
-          if (tab !== getDocs().activeTab && showTab(tab)) returnToKeptScroll(tab);
-        }),
+        hearHost(
+          input,
+          (tab, kept) => {
+            if (!getDocs().activeTab || !getDocs().project?.files.some(file => file.id === tab)) return;
+            // Back at the place it was being written at, as a tab chosen from the doc's own list; a heading asked
+            // for with it is gone to instead.
+            if (tab !== getDocs().activeTab && showTab(tab) && kept) returnToKeptScroll(tab);
+          },
+          (heading, tab) => {
+            // Before the doc is there, the asking is kept and gone to once its first tab shows (below).
+            if (getDocs().activeTab && (tab === null || getDocs().project?.files.some(file => file.id === tab))) void goToAskedHeading(heading, tab);
+          },
+        ),
       );
     }
     const asked = useHost.getState().tab;
@@ -60,8 +69,10 @@ export async function bootDocsApp(): Promise<void> {
     if (first) {
       const hash = location.hash;
       const linked = parseDocHref(hash);
-      if (!linked?.block && !linked?.slug && !linked?.suggestion && !commentInLink(location.href)) returnToKeptScroll(first.id);
+      const heading = inCard && useHost.getState().unknown === null && (asked === null || asked === first.id) ? useHost.getState().heading : null;
+      if (!linked?.block && !linked?.slug && !linked?.suggestion && !commentInLink(location.href) && heading === null) returnToKeptScroll(first.id);
       setDocs({ activeTab: first.id });
+      if (heading !== null) void goToAskedHeading(heading, asked);
       tabs.keep(first.id);
       const hashInTab = linked?.tab ? (linked.tab === first.id && (linked.block || linked.slug || linked.suggestion) ? hash : '#' + first.id)
         : '#' + first.id + (hash ? '.' + hash.slice(1) : '');

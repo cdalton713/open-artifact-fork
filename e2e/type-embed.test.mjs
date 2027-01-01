@@ -337,6 +337,142 @@ describe("a type's page that embeds a doc", { skip: skip() }, () => {
     }
   });
 
+  it('goes to the heading the desk names, and tells the tab’s headings, the length under each and the one the cursor is under', T, async () => {
+    const other = await make('docs', 'Scenes');
+    const { birth, runCall } = await import('../packages/type-server/src/docs/calls.ts');
+    const { DocStore, docDirOf } = await import('../packages/type-server/src/docs/store.ts');
+    const owner = { id: 'owner', name: 'Owner' };
+    const lines = (name, count) => Array.from({ length: count }, (_, at) => `${name}, line ${at + 1}: the rain had stopped and the lamps came on along the quay.`).join('\n\n');
+    const scenes = (name, inner) => [`# ${name}`, lines(`${name} opens`, 3), ...['one', 'two', 'three'].flatMap(scene => [`## ${name} scene ${scene}`, lines(`Scene ${scene}`, 10), ...(inner && scene === 'two' ? [`### ${name} inner beat`, lines('The beat', 6)] : [])])].join('\n\n');
+    assert.equal(birth(docDirOf(other.root), { name: 'Scenes', doc: { markdown: `前面的话。\n\n${scenes('Dusk', false)}` } }, owner).status, 200);
+    assert.equal(runCall(DocStore.open(docDirOf(other.root)), { tool: 'batch', batch: [
+      { $lid: 'two', verb: 'create', object: 'file', payload: { name: 'Two' } },
+      { verb: 'create', object: 'node', payload: { parent: { object: 'file', id: '$lid:two' }, markdown: scenes('Dawn', true) } },
+    ] }, owner).status, 200);
+    const [one, two] = DocStore.open(docDirOf(other.root)).tabIds();
+    const desk = await make('story-desk', 'Scene desk', { 'content.json': JSON.stringify({ doc: other.id, tab: one, headings: true }) });
+    const page = await open(desk.id);
+    try {
+      const told = () => inDesk(page, 'window.desk.told');
+      /** How far below the top of the doc's pane the heading with this id is drawn, whether the doc has the keyboard, and whether a fold hides it. */
+      const drawn = async id => (await inDoc(page, `(() => {
+        const pane = document.querySelector('[data-doc-scroll]');
+        const heading = document.querySelector('[data-bid="${id}"]');
+        return heading && pane ? { below: Math.round(heading.getBoundingClientRect().top - pane.getBoundingClientRect().top), top: Math.round(pane.scrollTop), focused: document.hasFocus(), folded: heading.classList.contains('doc-folded-away') } : null;
+      })()`))[0];
+      const atTop = async id => { const at = await drawn(id); return !!at && Math.abs(at.below) <= 2 && !at.folded; };
+
+      // The headings of the tab shown, each with the length from it to the next; what stands before the first is the rest.
+      assert.ok(await until(async () => (await told())?.headings?.length === 4), `the doc tells the tab's headings: ${JSON.stringify(await told())}`);
+      const first = await told();
+      // Their ids, levels and lengths, and not their words: a page may show a doc its author cannot read.
+      assert.deepEqual(first.headings.map(heading => Object.keys(heading).sort().join()), Array(4).fill('id,level,punctuation,words'));
+      assert.deepEqual(first.headings.map(heading => heading.level), [1, 2, 2, 2]);
+      assert.ok(first.headings.every(heading => heading.words > 40 && heading.punctuation === 0 && typeof heading.id === 'string' && heading.id), JSON.stringify(first.headings));
+      assert.equal(first.words - first.headings.reduce((sum, heading) => sum + heading.words, 0), 5, 'the five characters before the first heading');
+      // `artifacts` reads the same headings of every tab without showing it.
+      assert.ok(await until(() => inDesk(page, 'window.desk.info?.parts?.length === 2 && Array.isArray(window.desk.info.parts[1].headings)')), 'the outline carries each tab’s headings');
+      const info = await inDesk(page, 'window.desk.info');
+      const bare = headings => headings.map(({ id, level, words, punctuation }) => ({ id, level, words, punctuation }));
+      assert.deepEqual(bare(info.parts[0].headings), first.headings);
+      assert.deepEqual(info.parts[0].headings.map(heading => heading.text), ['Dusk', 'Dusk scene one', 'Dusk scene two', 'Dusk scene three']);
+      assert.deepEqual(info.parts[1].headings.map(heading => [heading.level, heading.text]), [[1, 'Dawn'], [2, 'Dawn scene one'], [2, 'Dawn scene two'], [3, 'Dawn inner beat'], [2, 'Dawn scene three']]);
+      assert.equal(info.parts[1].headings.reduce((sum, heading) => sum + heading.words, 0), info.parts[1].words, 'a tab that opens with a heading is all under its headings');
+      const dawn = Object.fromEntries(info.parts[1].headings.map(heading => [heading.text, heading.id]));
+      const dusk = Object.fromEntries(info.parts[0].headings.map(heading => [heading.text, heading.id]));
+
+      // The person writes at the end of the first chapter; then the desk's list of scenes is used, and has the keyboard.
+      await page.click(420, 320);
+      await page.press('End', { meta: true, commands: ['moveToEndOfDocument'] });
+      await page.type(' Written at the end.');
+      assert.ok(await until(async () => (await told())?.heading === dusk['Dusk scene three']), `the heading the cursor is under follows the cursor: ${JSON.stringify((await told())?.heading)}`);
+      assert.ok(await until(async () => (await told()).headings[3].words === first.headings[3].words + 4), 'and the length under it follows the typing');
+      assert.ok(await until(async () => (await told()).saved === true));
+      await page.click(1100, 500);
+      assert.ok(await until(async () => (await drawn(dusk['Dusk scene three']))?.focused === false), 'the desk has the keyboard');
+
+      // Another chapter and a scene of it, by the scene's id: the doc opens that tab at the heading, not at its top.
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, ${JSON.stringify(dawn['Dawn scene three'])}, 'to-three'), true)`);
+      assert.ok(await until(async () => { const now = await told(); return now?.asked === 'to-three' && now.tab === two && now.heading === dawn['Dawn scene three']; }), `the doc went to the scene and says so: ${JSON.stringify(await told())}`);
+      assert.ok(await until(() => atTop(dawn['Dawn scene three'])), `the heading is at the top of the pane: ${JSON.stringify(await drawn(dawn['Dawn scene three']))}`);
+      assert.equal((await drawn(dawn['Dawn scene three'])).focused, false, 'the keyboard stays with the desk');
+      assert.equal((await told()).missingHeading, undefined);
+      assert.deepEqual((await told()).headings, bare(info.parts[1].headings));
+
+      // Another heading of the tab shown; and by its place among the tab's headings.
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, ${JSON.stringify(dawn['Dawn scene one'])}), true)`);
+      assert.ok(await until(async () => (await told()).heading === dawn['Dawn scene one'] && (await atTop(dawn['Dawn scene one']))), 'by its id');
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, 4), true)`);
+      assert.ok(await until(async () => (await told()).heading === dawn['Dawn scene three'] && (await atTop(dawn['Dawn scene three']))), 'by its place');
+
+      // A heading inside a folded section: the section opens.
+      await inDoc(page, `(document.querySelector('[data-bid="${dawn['Dawn scene two']}"] .doc-fold-button').click(), true)`);
+      assert.ok(await until(async () => (await drawn(dawn['Dawn inner beat']))?.folded === true), 'the section is folded');
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, ${JSON.stringify(dawn['Dawn inner beat'])}), true)`);
+      assert.ok(await until(async () => (await told()).heading === dawn['Dawn inner beat'] && (await atTop(dawn['Dawn inner beat']))), `the fold opened and the doc went there: ${JSON.stringify(await drawn(dawn['Dawn inner beat']))}`);
+
+      // The same heading said again goes nowhere; with another mark it does.
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, 0, 'top'), true)`);
+      assert.ok(await until(async () => (await told()).asked === 'top' && (await atTop(dawn.Dawn))), 'to the first heading');
+      await page.click(420, 320);
+      await page.press('End', { meta: true, commands: ['moveToEndOfDocument'] });
+      assert.ok(await until(async () => (await told()).heading === dawn['Dawn scene three']), 'the person went to the end');
+      const end = (await drawn(dawn.Dawn)).top;
+      assert.ok(end > 300, `the pane scrolled to the end: ${end}`);
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, 0, 'top'), true)`);
+      await sleep(600);
+      assert.equal((await drawn(dawn.Dawn)).top, end, 'the asking said again moves nothing');
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, 0, 'top-again'), true)`);
+      assert.ok(await until(async () => (await told()).asked === 'top-again' && (await atTop(dawn.Dawn))), 'another mark is a new asking');
+
+      // A heading the tab does not have: the doc stays, and says which one is missing. A heading's words are no
+      // way to name it, so they find nothing either.
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, ${JSON.stringify(dawn['Dawn scene three'])}, 'back'), true)`);
+      assert.ok(await until(async () => (await told()).asked === 'back' && (await atTop(dawn['Dawn scene three']))));
+      const before = (await drawn(dawn.Dawn)).top;
+      for (const [gone, mark] of [[dusk['Dusk scene one'], 'lost'], ['Dawn scene one', 'words'], [9, 'place']]) {
+        await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, ${JSON.stringify(gone)}, ${JSON.stringify(mark)}), true)`);
+        assert.ok(await until(async () => (await told()).asked === mark), 'the doc answers the asking');
+        assert.deepEqual([(await told()).missingHeading, (await told()).tab, (await drawn(dawn.Dawn)).top], [gone, two, before], JSON.stringify(await told()));
+      }
+      // The person follows a link to the other chapter, and the desk's input follows the doc: no heading is looked
+      // for in the tab it went to, and the text is left where that chapter was being written.
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, 1, 'scene'), true)`);
+      assert.ok(await until(async () => (await told()).asked === 'scene' && (await atTop(dawn['Dawn scene one']))));
+      await inDoc(page, `(location.hash = '#${one}', true)`);
+      assert.ok(await until(async () => { const now = await told(); return now.tab === one && now.headings.length === 4; }), 'the doc went to the first chapter');
+      await sleep(800);
+      const left = await drawn(dusk['Dusk scene one']);
+      assert.ok(left.below < -200, `the chapter is where it was left, at its end, not at its second heading: ${JSON.stringify(left)}`);
+      assert.equal((await told()).missingHeading, undefined);
+      await inDesk(page, `(window.desk.go(${JSON.stringify(two)}, ${JSON.stringify(dawn['Dawn scene three'])}, 'again'), true)`);
+      assert.ok(await until(async () => (await told()).asked === 'again' && (await atTop(dawn['Dawn scene three']))));
+      // A chapter chosen from the desk's list asks for no heading: nothing is missing, and the chapter is where it was left.
+      await inDesk(page, `(window.desk.show(${JSON.stringify(one)}), true)`);
+      assert.ok(await until(async () => { const now = await told(); return now.tab === one && now.missingHeading === undefined && now.headings.length === 4; }), JSON.stringify(await told()));
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+
+    // A desk that opens at a scene, and does not ask for the headings: the doc is there from the start, and tells none.
+    const opener = await make('story-desk', 'Opening desk', { 'content.json': JSON.stringify({ doc: other.id, tab: two, heading: 2 }) });
+    const opened = await open(opener.id);
+    try {
+      const at = () => inDoc(opened, `(() => {
+        const pane = document.querySelector('[data-doc-scroll]');
+        const heading = [...document.querySelectorAll('.doc-text > h2')].find(node => node.textContent.trim() === 'Dawn scene two');
+        return heading && pane ? Math.round(heading.getBoundingClientRect().top - pane.getBoundingClientRect().top) : null;
+      })()`).then(found => found[0]);
+      assert.ok(await until(async () => { const below = await at(); return typeof below === 'number' && Math.abs(below) <= 2; }), `the doc opens at the scene: ${await at()}`);
+      const now = await inDesk(opened, 'window.desk.told');
+      assert.deepEqual(['headings' in now, 'heading' in now, 'missingHeading' in now], [false, false, false], JSON.stringify(now));
+      assert.deepEqual(opened.problems, []);
+    } finally {
+      await opened.close();
+    }
+  });
+
   it('reads the doc’s tabs and their words without showing it, and hears of a change', T, async () => {
     const reader = await make('page', 'Reader', { 'index.html': `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Reader</title></head>
 <body><p id="state">Reading…</p>
@@ -360,6 +496,8 @@ describe("a type's page that embeds a doc", { skip: skip() }, () => {
       assert.deepEqual(info.parts.map(part => [part.id, part.name]), ctx.doc.tabs.map(tab => [tab.id, tab.name]));
       assert.ok(info.parts.every(part => part.words > 100 && part.rev >= 1) && info.words === info.parts.reduce((sum, part) => sum + part.words, 0), JSON.stringify(info));
       assert.ok(info.parts.every(part => Number.isInteger(part.punctuation)) && info.punctuation === info.parts.reduce((sum, part) => sum + part.punctuation, 0), 'and how many of the words are punctuation marks');
+      // Each tab by its headings: these chapters open with their one heading, so all of the tab is under it.
+      assert.deepEqual(info.parts.map(part => part.headings.map(heading => [heading.level, heading.text, heading.words])), info.parts.map((part, at) => [[1, `Chapter ${['one', 'two', 'three'][at]}`, part.words]]));
       assert.ok(info.version && !Number.isNaN(Date.parse(info.updated)), JSON.stringify(info));
       assert.equal(await read('window.read.missing'), 'ArtifactsError:not_found');
       assert.equal((await inDoc(page, 'true')).length, 0, 'the doc is read, not shown');

@@ -185,6 +185,20 @@ view.onMessage(({ doc }) => {
   again, even when your input before named the same tab.
 - A chapter whose tab was deleted: when the doc has no tab by the id your input names, it stays at the tab it shows
   and its message has `missing`, the id you asked for. Show your own "this chapter's text is gone" then.
+- `heading` takes the doc to a heading of that tab, for a list of scenes beside the text: `view.update({ slug, input:
+  Object.assign(input, { tab, heading }) })`. Name it by its id (from `headings`, below) or by its place among the
+  tab's headings counting from 0. The doc opens the section it is folded in, brings the heading to the top and puts
+  the cursor at its start; the keyboard stays with your page. The same heading said again goes nowhere, so send a new
+  `ask` with it when the person picks the scene they were at before. A heading the tab does not have moves nothing
+  and the message has `missingHeading`. Delete `heading` from your input when the person picks a chapter, and when
+  you follow the doc to another tab as the example above does, or the doc looks for that heading in the new tab.
+- `headings: true` has the doc tell the tab's headings as well: `headings`, each `{ id, level, words, punctuation }`,
+  and `heading`, the id of the one the cursor is under (`null` above the first), so your list can follow the text as
+  it is written. The doc does not tell the headings' words and does not find a heading by them; read the words with
+  `artifacts.info` (below), whose `headings` carry the same ids. `words` is the length from that heading to the next heading of any level, its
+  own words included. What stands before the first heading is the tab's `words` less their sum; add up the lines
+  down to the next heading as shallow for a heading with deeper ones under it. Only headings that are blocks of the
+  tab itself count, not one inside a table, a quote or a list.
 - `tools: 'writing'` keeps the doc's toolbar at the foot, its mode (Editing, Suggesting, Viewing) and whether the words
   are saved in sight, and keeps the line being written clear of the toolbar. Comments, formatting and the doc's
   shortcuts work as in the doc itself. The embed's own footer has **Open**, which opens the doc on its own.
@@ -195,8 +209,8 @@ view.onMessage(({ doc }) => {
   (`words`), the whole doc's (`documentWords`, `null` until it is known), the tab's revision (`rev`), and whether every
   word is saved (`saved`, with `state` for why not). The lengths are the doc's own count by the character
   ([Docs](types/docs.md), Word count); `punctuation` and `documentPunctuation` say how many of those are punctuation
-  marks, so your page can show the length with or without them. `asked` and `missing` are in the message only when
-  they have something to say.
+  marks, so your page can show the length with or without them. `asked`, `missing` and `missingHeading` are in the
+  message only when they have something to say, `headings` and `heading` only when your input says `headings: true`.
 
 ### Read another artifact without showing it
 
@@ -215,7 +229,9 @@ const stop = artifacts.watch(doc, (info) => draw(info));
   `rev`, `words`, and `parent` for a subtab), the words of all of them, when it was last written to (`updated`) and a
   `version` that is another value after every write. Beside each `words` is `punctuation`, how many of them are
   punctuation marks: Chinese writing is often measured without them, so show `words - punctuation` where that is what
-  your people go by.
+  your people go by. Each part also has `headings`, the tab's headings with their words (`text`) and the length
+  under each, by the same ids the embedded doc tells with `headings: true`: how long every scene of every chapter
+  is, without opening any of them.
 - `watch` calls you now and after each change (it looks every 3 seconds while your page is in sight). Keep each
   part's `rev` in your own content to tell later which chapters changed since you last brought them in.
 - When the doc can no longer be read (it was deleted, say), `watch` keeps trying and your handler hears nothing. Pass

@@ -1842,7 +1842,7 @@ export class Daemon extends EventEmitter<{ exit: [] }> {
     const type = this.typeOf(record);
     if (!type || type.scope !== 'builtin' || type.id !== 'docs') return bareOutline(record);
     try {
-      const args = { call: { payload: { kind: 'count' } } };
+      const args = { call: { payload: { kind: 'count', headings: true } } };
       return docOutline(record, await this.servers.call(type, 'POST', `${TYPE_SERVER_ROUTES.actions}read`, { id: record.id, root: this.store.authorizedRoot(record), args }, undefined, ACTION_CALL_MS));
     } catch (error) {
       this.log(`outline of ${record.id}: ${error instanceof Error ? error.message : String(error)}`);

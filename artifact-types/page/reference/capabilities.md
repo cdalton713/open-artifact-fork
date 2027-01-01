@@ -665,6 +665,20 @@ view.onMessage(({ doc }) => {
   tab, so a page that sends a new mark each time need not follow the doc's tab as above.
 - When the doc has no tab by the id the input names, it stays at the tab it shows and its message has `missing`, that
   id (also for a `tab` that is not an id at all). It is told at once when the doc opens at a missing tab.
+- `heading`: a heading of that tab to go to (of the tab shown, when the input names none): its id, or its place
+  among the tab's headings counting from 0. The doc opens the section it is folded in, brings the heading to the top
+  and puts the cursor at its start, while the keyboard stays with your page. Like `tab`, the same heading said again
+  goes nowhere: send a new `ask` with it to go there again. A heading the tab does not have moves nothing, and the
+  message has `missingHeading`, what you asked for. Remove `heading` from the input whenever you change `tab` for
+  another reason (a chapter picked, or following the doc to the tab it went to), or the doc looks for it there.
+- `headings: true`: the message also has `headings`, the shown tab's headings in order, each
+  `{ id, level, words, punctuation }`, and `heading`, the id of the one the cursor stands under (`null` above the
+  first). `words` is the length from that heading to the next heading of any level, its own words included, so what
+  stands before the first heading is the tab's `words` less their sum, and a heading with deeper ones under it is
+  the sum down to the next one as shallow. Only headings that are blocks of the tab itself are listed (not those in
+  a table, a quote or a list), the first 500. With `headings: true` the doc also speaks when the cursor crosses a
+  heading. The message never carries a heading's words, and a heading is not found by them: read the words with
+  [`artifacts`](#artifacts-what-another-artifact-holds), whose `headings` have the same ids.
 - `tools: 'writing'` keeps the doc's toolbar at the foot, its mode (Editing, Suggesting, Viewing) and whether the words
   are saved in sight, and keeps the line being written clear of the toolbar. Without it the doc shows its text alone.
 - `askAgent: false` leaves the doc's own Ask Agent out (the toolbar's button, the @ menu's entry, the box under an
@@ -675,7 +689,8 @@ view.onMessage(({ doc }) => {
   `unsaved`, `reconnecting`, `stopped`, `readonly`; `saved` is true for the first and the last). Lengths count each
   Chinese or Japanese character and punctuation mark as one, and each Western word or number as one. `punctuation`
   and `documentPunctuation` say how many of them are punctuation marks: take them off for a length without the
-  marks. `asked` and `missing` are there only when they have something to say.
+  marks. `asked`, `missing` and `missingHeading` are there only when they have something to say, `headings` and
+  `heading` only for an input with `headings: true`.
 
 ### `artifacts`: what another artifact holds
 
@@ -696,7 +711,11 @@ const stop = artifacts?.watch('art_…', (info) => draw(info));
   also answers `version` (another value after every write to it), `updated`, `words` and `parts`: its tabs in the
   order the doc shows them, each with its `id`, `name`, `rev` (raised by each write to that tab), `words` and, for a
   subtab, `parent`. `punctuation`, on the doc and on each part, is how many of the words are punctuation marks
-  (`words - punctuation` is the length without them). Another type answers `version: ''` and no parts. It rejects `not_found` for a link that names no
+  (`words - punctuation` is the length without them). Each part also has `headings`, that tab's headings with the
+  length under each, as the embedded doc tells them with `headings: true` (above) and with their words: `{ id,
+  level, text, words, punctuation }`, `text` cut at 120 characters. An `id` is what the embed's input takes as
+  `heading`. A doc with more than 10,000 headings
+  leaves them out of the tabs past that. Another type answers `version: ''` and no parts. It rejects `not_found` for a link that names no
   artifact here.
 - `watch(link, fn, { every, onError })` calls `fn` with the info now and after each change, looking every `every`
   milliseconds (3000 by default, 1000 at least) while the page is in sight. It returns the function that stops it.

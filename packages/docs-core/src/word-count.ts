@@ -20,8 +20,12 @@
  * picture (a diagram, a formula, a table drawn from CSV) has no words of its own, nor has a formula in the text, and
  * a chip counts as the words it shows. docs-editor reads the open tab the same way from the editor's own document
  * (topbar/word-count.ts); a test holds the two to the same numbers.
+ *
+ * `tabHeadings` is a tab by its headings: each one with the length of what stands from it to the next, so a page can
+ * show how long a section is. The page counts the open tab the same way, and the two lists name the same headings.
  */
 import { type ChipLookup, type DateStyle, chipText, isChipKind } from './chip-text.ts';
+import { headingLevel } from './contents.ts';
 import { liveKind } from './drawn-code.ts';
 import { drawsAsFormula } from './inline-math.ts';
 import { type Block, type Char, type DocState, type Inline, isAtom, isBreak, isFormulaMarks, isText, sameProposal } from './model.ts';
@@ -180,6 +184,10 @@ function drawnFormulaChars(inline: readonly Inline[]): Set<Char> {
  * date chip reads as {@link DATE_AS_WORD}.
  */
 export function tabText(doc: DocState, chips: ChipReading): string {
+  return blocksText(doc.blocks, chips);
+}
+
+function blocksText(blocks: readonly Block[], chips: ChipReading): string {
   let text = '';
   const read = (blocks: readonly Block[]): void => {
     for (const block of blocks) {
@@ -204,7 +212,7 @@ export function tabText(doc: DocState, chips: ChipReading): string {
       }
     }
   };
-  read(doc.blocks);
+  read(blocks);
   return text;
 }
 
@@ -213,3 +221,49 @@ export const tabWords = (doc: DocState, lookup: ChipLookup): number => countWord
 
 /** The same with the punctuation marks in it. */
 export const tabLength = (doc: DocState, lookup: ChipLookup): TextLength => countLength(tabText(doc, { lookup }));
+
+/** The most headings a tab's list names: a tab with more has the rest of its text under the last one named. */
+export const TAB_HEADINGS_MAX = 500;
+/** The most characters of a heading's words its line in the list carries. */
+export const HEADING_TEXT_MAX = 120;
+
+/** A heading of a tab, and the length of the tab from it to the next heading. */
+export interface HeadingLength extends TextLength {
+  /** The heading block's id. */
+  id: string;
+  /** 1 to 6. */
+  level: number;
+  /** Its words, spaces and line breaks as one space each, at most `HEADING_TEXT_MAX` characters. */
+  text: string;
+}
+
+/** A heading's words as a list names them, from its characters. */
+export function headingText(characters: string): string {
+  return characters.replace(/\s+/gu, ' ').trim().slice(0, HEADING_TEXT_MAX).trim();
+}
+
+/** What a block reads as a heading of its tab; null for any other block, and for a heading with no words. */
+function headingOf(block: Block): Pick<HeadingLength, 'id' | 'level' | 'text'> | null {
+  const level = headingLevel(block);
+  if (!level || (block.suggest?.op === 'ins' && !isBreak(block))) return null;
+  const text = headingText((block.inline ?? []).map(item => (isAtom(item) || item.suggest?.op === 'ins' ? '' : item.ch)).join(''));
+  return text ? { id: block.id, level, text } : null;
+}
+
+/**
+ * A tab's headings in order, each with the length of the tab from it to the next one, its own words included. Only a
+ * heading that is a block of the tab itself is one: a heading inside a table, a quote or a list belongs to the text
+ * around it. The levels are not nested here, so what stands under a heading with its deeper headings is the sum of
+ * the lines down to the next one as shallow. What stands before the first heading is in no line: it is the rest of
+ * the tab's length.
+ */
+export function tabHeadings(doc: DocState, lookup: ChipLookup): HeadingLength[] {
+  const found: { heading: Pick<HeadingLength, 'id' | 'level' | 'text'>; read: string }[] = [];
+  for (const block of doc.blocks) {
+    const heading = found.length < TAB_HEADINGS_MAX ? headingOf(block) : null;
+    if (heading) found.push({ heading, read: '' });
+    const under = found.at(-1);
+    if (under) under.read += blocksText([block], { lookup });
+  }
+  return found.map(({ heading, read }) => ({ ...heading, ...countLength(read) }));
+}

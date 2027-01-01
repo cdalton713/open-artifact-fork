@@ -45,7 +45,7 @@ export function contentsLines<H extends { level: number }>(headings: readonly H[
 export const contentsGrouped = (lines: readonly ContentsLine<unknown>[]): boolean => lines.some(line => line.indent > 0);
 
 /** A heading's level, 1 to 6; 0 for any other block. */
-function levelOf(block: Block): number {
+export function headingLevel(block: Block): number {
   if (block.type !== 'paragraph') return 0;
   const heading = block.attrs?.heading;
   return typeof heading === 'number' && heading > 0 ? Math.min(Math.floor(heading), 6) : 0;
@@ -62,7 +62,7 @@ export interface ContentsHeading {
 export function contentsOf(blocks: Block[]): ContentsLine<ContentsHeading>[] {
   const headings: ContentsHeading[] = [];
   for (const { block } of walk(blocks)) {
-    const level = levelOf(block);
+    const level = headingLevel(block);
     if (level && hasWords(block)) headings.push({ block, level });
   }
   const first = blocks[0];

@@ -502,10 +502,11 @@ class Runner {
   private readProject(payload: Json): Json {
     if (payload.kind === 'deleted') return payload.id === undefined ? { deleted: this.store.deletedTabs() as unknown as Json[] } : this.deletedTab(payload.id, payload.since);
     if (this.fromPage && payload.kind === 'restored') return { restored: isId(payload.id) ? (this.store.manifest.restored?.[payload.id] ?? null) : null };
-    // The doc's length: each tab's words and rev, in the order the doc shows its tabs (word-count.ts).
+    // The doc's length: each tab's words and rev, in the order the doc shows its tabs (word-count.ts); with
+    // `headings: true`, each tab's headings and the length under each.
     if (payload.kind === 'count') {
       let people: DocPeople | undefined;
-      const length = docLength(this.store, docChips(this.store, id => (people ??= DocPeople.open(this.store)).nameOf(id) ?? null));
+      const length = docLength(this.store, docChips(this.store, id => (people ??= DocPeople.open(this.store)).nameOf(id) ?? null), { headings: payload.headings === true });
       return { id: this.store.id, name: this.store.manifest.name, ...(length as unknown as Json) };
     }
     return this.projectValue();

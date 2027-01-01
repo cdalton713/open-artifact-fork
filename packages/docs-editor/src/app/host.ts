@@ -14,6 +14,13 @@
  *    says it back as `asked` in what it tells from then on, so the page knows which of its askings a message is
  *    after; and an input with another mark than the one before is a new asking, so it opens the tab it names even
  *    when the input before named the same one.
+ *  - `heading`: a heading of that tab (of the tab shown, when the input names none) to go to: its id, or its place
+ *    among the tab's headings counting from 0. The doc opens the section it is folded in, brings it to the top and
+ *    puts the cursor at its start, without taking the keyboard from the page. As with `tab`, the same heading said
+ *    again goes nowhere unless the input carries another mark. A heading is not named by its words: a page may show
+ *    a doc its author cannot read (a site looks the doc up for the viewer), and an answer to "is there a heading
+ *    that reads so" would tell it the text.
+ *  - `headings: true`: the doc tells the tab's headings too (below).
  *
  * The doc tells it `{doc: {tab, words, documentWords, rev, saved, state}}` when any of them changes: the tab it
  * shows, that tab's length as it is typed and the whole doc's (docs-core's `countWords`; `documentWords` is null
@@ -21,8 +28,15 @@
  * `punctuation` and `documentPunctuation` are how many of those words are punctuation marks, for a page that shows
  * the length without them. With them `asked`, the mark of the last input heard when it had one, and `missing`, the tab the input names while
  * the doc has no such tab (an id no tab has, or words that are not an id): the doc then stays at the tab it shows.
+ * `missingHeading` is the heading the input names while the tab it names is shown and has none such.
+ *
+ * To a page that asked with `headings: true` it also tells `headings`, the shown tab's headings in order, each
+ * `{id, level, words, punctuation}` with the length from it to the next heading (docs-core's `tabHeadings`, without
+ * the headings' words, for the reason above: the owner's page reads those with `artifacts`), and `heading`, the id
+ * of the one the cursor stands under (null above the first). These speak when the cursor crosses a heading, which
+ * is why a page has to ask for them.
  */
-import { type TextLength, tabOfRef } from '@openartifactsai/docs-core';
+import { type HeadingLength, type TextLength, tabOfRef } from '@openartifactsai/docs-core';
 import { create } from 'zustand';
 import type { SyncStatus } from '../sync/tab-sync.ts';
 
@@ -37,6 +51,10 @@ export interface HostAsk {
   /** False when the page keeps asking the agent to itself. */
   askAgent: boolean;
   ask: AskMark | null;
+  /** The heading to go to: its id, or its place among the tab's headings from 0. */
+  heading: string | number | null;
+  /** The page wants the tab's headings told. */
+  headings: boolean;
 }
 
 /** The longest mark the doc says back. */
@@ -50,21 +68,36 @@ export function hostAsk(input: unknown): HostAsk {
   const asked = typeof input === 'object' && input !== null && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
   const tab = tabOfRef(asked.tab);
   const unknown = tab === null && typeof asked.tab === 'string' && asked.tab.length > 0 ? asked.tab.slice(0, ASK_MARK_MAX) : null;
-  return { tab, unknown, writing: asked.tools === 'writing', askAgent: asked.askAgent !== false, ask: markOf(asked.ask) };
+  return { tab, unknown, writing: asked.tools === 'writing', askAgent: asked.askAgent !== false, ask: markOf(asked.ask), heading: headingAsked(asked.heading), headings: asked.headings === true };
 }
 
-export const useHost = create<HostAsk>(() => ({ tab: null, unknown: null, writing: false, askAgent: true, ask: null }));
+const headingAsked = (value: unknown): string | number | null =>
+  (typeof value === 'string' && value.length > 0 && value.length <= ASK_MARK_MAX) || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) ? (value as string | number) : null;
+
+/** The heading an asking names among a tab's: by its place, or by its id. */
+export function askedHeading<H extends { id: string }>(headings: readonly H[], asked: string | number): H | null {
+  return (typeof asked === 'number' ? headings[asked] : headings.find(heading => heading.id === asked)) ?? null;
+}
+
+/** A heading as the doc tells it to the page that shows it: its length, not its words. */
+export type HeadingTold = Omit<HeadingLength, 'text'>;
+
+export const useHost = create<HostAsk>(() => ({ tab: null, unknown: null, writing: false, askAgent: true, ask: null, heading: null, headings: false }));
 
 /**
  * Takes an input as it comes (the Shell says the last one again after each load, and may say one twice): keeps what
  * it asks, and has `show` open the tab it names when that is another tab than the input before named, or when the
- * input carries another mark than the one before: a new asking.
+ * input carries another mark than the one before: a new asking. `show` hears whether the tab is to open at the place
+ * kept for it (no heading is asked for). Then has `go` take the doc to the heading the input names, when it names
+ * another heading than the input before, another tab, or carries another mark.
  */
-export function hearHost(input: unknown, show: (tab: string) => void): void {
+export function hearHost(input: unknown, show: (tab: string, kept: boolean) => void, go: (heading: string | number, tab: string | null) => void = () => {}): void {
   const ask = hostAsk(input);
   const before = useHost.getState();
-  if (ask.tab !== before.tab || ask.unknown !== before.unknown || ask.writing !== before.writing || ask.askAgent !== before.askAgent || ask.ask !== before.ask) useHost.setState(ask);
-  if (ask.tab && (ask.tab !== before.tab || (ask.ask !== null && ask.ask !== before.ask))) show(ask.tab);
+  if ((Object.keys(ask) as (keyof HostAsk)[]).some(key => ask[key] !== before[key])) useHost.setState(ask);
+  const again = ask.ask !== null && ask.ask !== before.ask;
+  if (ask.tab && (ask.tab !== before.tab || again)) show(ask.tab, ask.heading === null);
+  if (ask.heading !== null && ask.unknown === null && (ask.heading !== before.heading || ask.tab !== before.tab || again)) go(ask.heading, ask.tab);
 }
 
 export type SavedState = 'saved' | 'saving' | 'unsaved' | 'reconnecting' | 'stopped' | 'readonly';
@@ -94,11 +127,29 @@ export interface DocTold {
   asked?: AskMark;
   /** The tab the input names, while the doc has no such tab. */
   missing?: string;
+  /** The heading the input names, while the tab it names is shown and has none such. */
+  missingHeading?: string | number;
+  /** The shown tab's headings with the length under each, for a page that asked with `headings: true`. */
+  headings?: HeadingTold[];
+  /** With `headings`: the id of the heading the cursor stands under; null above the first. */
+  heading?: string | null;
 }
 
 /** What the doc tells the page, from what it shows now. */
-export function docTold(facts: { tab: string; words: number; punctuation?: number; others: number | TextLength | null; rev: number; state: SavedState; asked?: AskMark | null; missing?: string | null }): DocTold {
-  const { tab, words, punctuation = 0, rev, state, asked, missing } = facts;
+export function docTold(facts: {
+  tab: string;
+  words: number;
+  punctuation?: number;
+  others: number | TextLength | null;
+  rev: number;
+  state: SavedState;
+  asked?: AskMark | null;
+  missing?: string | null;
+  missingHeading?: string | number | null;
+  /** The tab's headings and the one the cursor is under, when the page asked for them. */
+  headings?: { all: readonly HeadingLength[]; at: string | null } | null;
+}): DocTold {
+  const { tab, words, punctuation = 0, rev, state, asked, missing, missingHeading, headings } = facts;
   const others = typeof facts.others === 'number' ? { words: facts.others, punctuation: 0 } : facts.others;
   return {
     tab,
@@ -111,6 +162,8 @@ export function docTold(facts: { tab: string; words: number; punctuation?: numbe
     state,
     ...(asked !== null && asked !== undefined ? { asked } : {}),
     ...(missing ? { missing } : {}),
+    ...(missingHeading !== null && missingHeading !== undefined ? { missingHeading } : {}),
+    ...(headings ? { headings: headings.all.map(({ id, level, words, punctuation }) => ({ id, level, words, punctuation })), heading: headings.at } : {}),
   };
 }
 

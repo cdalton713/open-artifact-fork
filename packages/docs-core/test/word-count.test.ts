@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type Block, type ChipLookup, type DocState, countCharacters, countLength, countSegmentedWords, countWords, parseMarkdown, tabLength, tabText, tabWords } from '../src/index.ts';
+import { type Block, type ChipLookup, type DocState, HEADING_TEXT_MAX, TAB_HEADINGS_MAX, countCharacters, countLength, countSegmentedWords, countWords, headingText, parseMarkdown, tabHeadings, tabLength, tabText, tabWords } from '../src/index.ts';
 
 let next = 1;
 const ids = { take: () => `t.${next++}` };
@@ -112,5 +112,51 @@ describe('a tab as it reads', () => {
     assert.equal(tabWords(doc, lookup), 1 + 2 + 1 + 1 + 1);
     const shown = tabText(doc, { lookup, dates: { locale: 'en-US', timeZone: 'UTC' } });
     assert.match(shown, /ask @Ada Lovelace by Mar 4, 2031\n\n then/);
+  });
+});
+
+describe('a tab by its headings', () => {
+  const chapter = () =>
+    tab(['开头的一句话。', '', '# 第一章　风起', '', '## 雨夜', '', '他说：“明天见。”', '', '- 列表一', '- list two', '', '## 渡口', '', '| 名字 | Role |', '| --- | --- |', '| 阿青 | lead |', '', '### Later that day', '', 'Two words.', ''].join('\n'));
+
+  it('gives each heading the length from it to the next one, its own words included', () => {
+    const doc = chapter();
+    const headings = tabHeadings(doc, lookup);
+    assert.deepEqual(headings.map(({ level, text }) => [level, text]), [[1, '第一章 风起'], [2, '雨夜'], [2, '渡口'], [3, 'Later that day']]);
+    assert.deepEqual(headings.map(heading => heading.words), [5, 2 + 9 + 3 + 2, 2 + 2 + 1 + 2 + 1, 3 + 2]);
+    assert.deepEqual(headings.map(heading => heading.punctuation), [0, 4, 0, 0]);
+    assert.deepEqual(headings.map(heading => heading.id), doc.blocks.filter(block => block.attrs?.heading).map(block => block.id));
+    // What stands before the first heading is the rest of the tab's length.
+    const whole = tabLength(doc, lookup);
+    assert.equal(whole.words - headings.reduce((sum, heading) => sum + heading.words, 0), 7);
+    assert.equal(whole.punctuation - headings.reduce((sum, heading) => sum + heading.punctuation, 0), 1);
+  });
+
+  it('takes only the headings that are blocks of the tab, with words, and not one a suggestion adds', () => {
+    const doc = tab(['# One', '', 'a b', '', '> ## Quoted', '>', '> c d', '', '## Two', '', 'e', '', '## Added', '', 'f g', ''].join('\n'));
+    const added = doc.blocks.find(block => text(block) === 'Added')!;
+    added.suggest = { id: 's1', op: 'ins' };
+    added.inline!.forEach(item => (item.suggest = { id: 's1', op: 'ins' }));
+    doc.suggestions = { s1: { by: 'p1', at: '2031-03-04T00:00:00Z' } };
+    const empty = doc.blocks.find(block => text(block) === 'e')!;
+    empty.attrs = { ...empty.attrs, heading: 2 };
+    empty.inline = [];
+    const headings = tabHeadings(doc, lookup);
+    assert.deepEqual(headings.map(heading => [heading.text, heading.words]), [['One', 1 + 2 + 1 + 2], ['Two', 1 + 2]]);
+    assert.equal(headings.reduce((sum, heading) => sum + heading.words, 0), tabWords(doc, lookup));
+  });
+
+  it('writes a heading’s words with one space for each gap, cut at the most a line carries', () => {
+    assert.equal(headingText('  第一章\u3000风起 \n again  '), '第一章 风起 again');
+    assert.equal(headingText('x'.repeat(HEADING_TEXT_MAX + 30)).length, HEADING_TEXT_MAX);
+    assert.equal(headingText(' \n '), '');
+  });
+
+  it('names no more than the most headings, the rest of the text under the last one named', () => {
+    const doc = tab(Array.from({ length: TAB_HEADINGS_MAX + 3 }, (_, index) => `## H${index}\n\nword\n`).join('\n'));
+    const headings = tabHeadings(doc, lookup);
+    assert.equal(headings.length, TAB_HEADINGS_MAX);
+    assert.equal(headings.at(-1)!.words, 2 * 4);
+    assert.equal(headings.reduce((sum, heading) => sum + heading.words, 0), tabWords(doc, lookup));
   });
 });

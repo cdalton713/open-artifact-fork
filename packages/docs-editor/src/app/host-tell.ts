@@ -2,11 +2,11 @@
 import type { ShellConnection } from '@openartifactsai/runtime';
 import { useEditor } from '../editor/format.ts';
 import { chipWordsOnPage } from '../find/controller.ts';
-import { countDoc } from '../topbar/word-count.ts';
+import { countDoc, countHeadings, headingAt, headingsIn } from '../topbar/word-count.ts';
 import { maybeDocClient, onTabWritten } from './doc-client.ts';
 import type { TextLength } from '@openartifactsai/docs-core';
 import { countTabs, otherTabsLength } from './doc-words.ts';
-import { type DocTold, docTold, missingTab, savedState, tellWhenChanged, useHost } from './host.ts';
+import { type DocTold, askedHeading, docTold, missingTab, savedState, tellWhenChanged, useHost } from './host.ts';
 import { getDocs, useDocs } from './store.ts';
 
 /** The least time between two askings of the server for the other tabs' words, while someone else writes in them. */
@@ -39,6 +39,9 @@ export function startTelling(shell: Pick<ShellConnection, 'embedEmit'>): void {
     const others = counted ?? (last?.tab === activeTab ? last.others : null);
     const host = useHost.getState();
     const shown = countDoc(editor.state.doc, [], chipWordsOnPage).tab;
+    const headings = host.headings || host.heading !== null ? headingsIn(editor.state.doc) : [];
+    // The heading asked for is looked for in the tab the input names: while another tab shows, it is not missing yet.
+    const sought = host.heading !== null && host.unknown === null && (host.tab === null || host.tab === activeTab);
     return docTold({
       tab: activeTab,
       words: shown.words,
@@ -48,6 +51,8 @@ export function startTelling(shell: Pick<ShellConnection, 'embedEmit'>): void {
       state: savedState(saving, writable),
       asked: host.ask,
       missing: missingTab(host, project.files),
+      missingHeading: sought && !askedHeading(headings, host.heading!) ? host.heading : null,
+      headings: host.headings ? { all: countHeadings(editor.state.doc, headings, chipWordsOnPage), at: headingAt(headings, editor.state.selection.head)?.id ?? null } : null,
     });
   };
   changed = tellWhenChanged(read, told => shell.embedEmit?.(told));

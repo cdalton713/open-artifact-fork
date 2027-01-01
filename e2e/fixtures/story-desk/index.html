@@ -96,10 +96,19 @@ var monitoring = {};
     }
     const slug = content.doc + (first ? '#' + first : '');
     // The writing tools stay in sight; `tab` says which tab the doc shows, so the doc leaves its own tab list out.
-    const input = Object.assign({ tools: 'writing' }, first ? { tab: first } : {}, content.askAgent === false ? { askAgent: false } : {});
+    // `headings` has the doc tell the tab's headings with the length under each, and the one the cursor is under;
+    // `heading` opens the doc at one of them.
+    const input = Object.assign({ tools: 'writing' }, first ? { tab: first } : {}, content.askAgent === false ? { askAgent: false } : {}, content.headings === true ? { headings: true } : {}, content.heading !== undefined ? { heading: content.heading } : {});
     const view = await embed.render(byId('doc'), { slug, input });
     desk.view = view;
-    desk.show = (tab) => view.update({ slug, input: Object.assign(input, { tab }) });
+    desk.show = (tab) => {
+      // A chapter chosen from the list opens where it was left, not at the heading last asked for.
+      delete input.heading;
+      return view.update({ slug, input: Object.assign(input, { tab }) });
+    };
+    // A scene of a chapter: the doc goes to the heading, named by its id (`artifacts` lists them with their words) or
+    // by its place among the tab's.
+    desk.go = (tab, heading, ask) => view.update({ slug, input: Object.assign(input, { tab, heading }, ask === undefined ? {} : { ask }) });
     // "Open the doc": the whole doc in a tab of its own, at the chapter being written.
     desk.openDoc = (tab) => artifacts.open(content.doc + (tab ? '#' + tab : '')).then((opened) => opened.id, (error) => 'refused:' + error.code);
     // The same with a mark of the desk's own: the doc says it back, so the desk knows which asking a message is after.
@@ -114,7 +123,11 @@ var monitoring = {};
       // name the tab it last asked for again, an input that says nothing new being told to nobody.
       const moved = !!desk.told && desk.told.tab !== data.doc.tab;
       desk.told = data.doc;
-      if (moved && input.tab && input.tab !== data.doc.tab) view.update({ slug, input: Object.assign(input, { tab: data.doc.tab }) });
+      if (moved && input.tab && input.tab !== data.doc.tab) {
+        // Following the doc asks for no heading of the tab it went to.
+        delete input.heading;
+        view.update({ slug, input: Object.assign(input, { tab: data.doc.tab }) });
+      }
       draw();
     });
     if (artifacts) {

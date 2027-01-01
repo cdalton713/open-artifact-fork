@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { DaemonState, TypeApiArtifactOutline } from '@openartifactsai/protocol';
-import { OUTLINE_MAX_PARTS, bareOutline, docOutline } from '../src/artifact-outline.ts';
+import { OUTLINE_MAX_HEADINGS, OUTLINE_MAX_PARTS, bareOutline, docOutline } from '../src/artifact-outline.ts';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
@@ -57,6 +57,39 @@ describe('a doc’s outline', () => {
     assert.equal('updated' in read, false);
     const many = Array.from({ length: OUTLINE_MAX_PARTS + 5 }, (_, index) => ({ id: `t${index}`, name: 'Tab', rev: 1, words: 1 }));
     assert.equal(docOutline(BOOK, { head: 1, tabs: many }).parts?.length, OUTLINE_MAX_PARTS);
+  });
+
+  test('passes on each tab’s headings with the length under each, and none for a tab whose list is not one', () => {
+    const headings = [
+      { id: 'b.2', level: 1, text: 'Chapter one', words: 2, punctuation: 0, extra: 'dropped' },
+      { id: 'b.5', level: 2, text: '雨夜'.repeat(100), words: 40, punctuation: 6 },
+    ];
+    const tabs = [
+      { id: 'a', name: 'One', rev: 1, words: 50, punctuation: 6, headings },
+      { id: 'b', name: 'Two', rev: 1, words: 3, punctuation: 0, headings: [] },
+      { id: 'c', name: 'Three', rev: 1, words: 3, punctuation: 0 },
+      { id: 'd', name: 'Four', rev: 1, words: 3, punctuation: 0, headings: [{ id: 'b.9', level: 7, text: 'Too deep', words: 1, punctuation: 0 }] },
+      { id: 'e', name: 'Five', rev: 1, words: 3, punctuation: 0, headings: [{ id: '', level: 1, text: 'No id', words: 1, punctuation: 0 }] },
+      { id: 'f', name: 'Six', rev: 1, words: 3, punctuation: 0, headings: [headings[0], 'x'] },
+    ];
+    const parts = docOutline(BOOK, { head: 3, tabs }).parts!;
+    assert.deepEqual(parts[0]!.headings, [
+      { id: 'b.2', level: 1, text: 'Chapter one', words: 2, punctuation: 0 },
+      { id: 'b.5', level: 2, text: '雨夜'.repeat(60), words: 40, punctuation: 6 },
+    ]);
+    assert.deepEqual(parts[1]!.headings, []);
+    assert.deepEqual(parts.slice(2).map(part => 'headings' in part), [false, false, false, false]);
+  });
+
+  test('lists no more headings than the most: a tab that would go past it carries none', () => {
+    const many = (start: number, length: number) => Array.from({ length }, (_, index) => ({ id: `b.${start + index}`, level: 2, text: 'Scene', words: 1, punctuation: 0 }));
+    const tabs = [
+      { id: 'a', name: 'One', rev: 1, words: 1, headings: many(0, OUTLINE_MAX_HEADINGS - 1) },
+      { id: 'b', name: 'Two', rev: 1, words: 1, headings: many(20_000, 2) },
+      { id: 'c', name: 'Three', rev: 1, words: 1, headings: many(30_000, 1) },
+    ];
+    const parts = docOutline(BOOK, { head: 3, tabs }).parts!;
+    assert.deepEqual(parts.map(part => part.headings?.length), [OUTLINE_MAX_HEADINGS - 1, undefined, 1]);
   });
 
   test('is the bare one when the type server answers something else', () => {

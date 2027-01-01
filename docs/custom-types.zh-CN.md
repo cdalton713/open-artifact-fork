@@ -164,6 +164,18 @@ view.onMessage(({ doc }) => {
   要求：即使上一次 input 指的是同一个标签页，文档也会再打开它。
 - 某一章的标签页被删了：input 指的 id 在文档里找不到时，文档停在它正显示的标签页，消息里带 `missing`，值是你要的那个
   id。这时由你的页面告诉用户「这一章的正文找不到了」。
+- `heading` 让文档翻到这个标签页里的某个标题，适合正文旁边的「场景列表」：
+  `view.update({ slug, input: Object.assign(input, { tab, heading }) })`。可以写标题的 id（见下面的 `headings`），
+  或者它在这个标签页的标题里排第几个（从 0 数起）。文档会展开折叠着它的小节，把标题放到顶部，光标放在标题开头；键盘
+  焦点仍然留在你的页面。同一个标题再说一遍不会再翻，所以用户再次点他刚才所在的那一场时，要带一个新的 `ask`。标签页里
+  没有这个标题时文档不动，消息里带 `missingHeading`。用户换章时，以及像上面的示例那样跟着文档换到另一个标签页时，
+  把 input 里的 `heading` 删掉，否则文档会到新的标签页里去找那个标题。
+- `headings: true` 让文档把这个标签页的标题也告诉你：`headings`，每项是 `{ id, level, words, punctuation }`；
+  `heading` 是光标所在的那个标题的 id（在第一个标题之前是 `null`），你的列表就能跟着正文走。文档不会把标题的文字
+  告诉页面，也不按文字找标题；标题的文字用 `artifacts.info` 读（见下文），那里的 `headings` 用的是同一批 id。`words` 是从这个标题到
+  下一个标题（不论级别）之间的字数，标题自己的字也算在内。第一个标题之前的内容，等于标签页的 `words` 减去它们的和；
+  一个标题连同它下面更深的标题一共多少字，就把它到下一个同级或更高级标题之间的各项加起来。只有直接属于标签页的标题
+  才算，表格、引用和列表里的不算。
 - `tools: 'writing'` 让文档底部的工具栏、模式（Editing、Suggesting、Viewing）和保存状态一直可见，正在写的那一行
   也不会被工具栏挡住。评论、格式和文档的快捷键都和单独打开时一样。嵌入自带的底栏有 **Open**，点它单独打开这份文档。
 - `askAgent: false` 去掉文档自己的 **Ask Agent**。文档的 Ask Agent 发出的是对这份文档的评论，由接手这份文档的 agent
@@ -171,8 +183,8 @@ view.onMessage(({ doc }) => {
 - 文档在打开时和用户打字时告诉你的页面：当前显示的标签页（`tab`）、它的字数（`words`）、全文字数（`documentWords`，
   还不知道时是 `null`）、这个标签页的版本号（`rev`），以及是否都已保存（`saved`，没保存的原因看 `state`）。字数用的是
   文档自己的按字计数（见 [Docs](types/docs.zh-CN.md) 的字数统计）。`punctuation` 和
-  `documentPunctuation` 是其中标点的个数，页面可以自己决定显示含标点还是不含标点的字数。`asked` 和 `missing` 只在有
-  内容时才出现在消息里。
+  `documentPunctuation` 是其中标点的个数，页面可以自己决定显示含标点还是不含标点的字数。`asked`、`missing` 和
+  `missingHeading` 只在有内容时才出现在消息里，`headings` 和 `heading` 只在 input 写了 `headings: true` 时才有。
 
 ### 不显示也能读到另一件作品
 
@@ -188,7 +200,9 @@ const stop = artifacts.watch(doc, (info) => draw(info));
 
 - 每件作品都返回 `id`、`type` 和 `title`。文档还返回按顺序排好的标签页（`parts`：`id`、`name`、`rev`、`words`，
   子标签页还有 `parent`）、全文字数、最后修改时间（`updated`），以及每次写入后都会变的 `version`。每个 `words` 旁边
-  有 `punctuation`，是其中标点的个数：中文写作常常不把标点算进字数，需要时显示 `words - punctuation`。
+  有 `punctuation`，是其中标点的个数：中文写作常常不把标点算进字数，需要时显示 `words - punctuation`。每个标签页
+  还带 `headings`，是这个标签页的标题、标题的文字（`text`）和每个标题下面的字数，id 和嵌入的文档在
+  `headings: true` 时告诉你的相同：不打开任何一章，就知道每一章的每一场有多少字。
 - `watch` 立刻回调一次，之后每次有变化再回调（页面可见时每 3 秒看一次）。把每个标签页的 `rev` 记在你自己的内容里，
   以后就能判断哪些章在上次同步之后改过。
 - 文档读不到了（比如被删了）时，`watch` 会继续重试，你的回调什么都收不到。要知道这件事，传 `onError`：

@@ -1,20 +1,20 @@
 // What a page that shows the doc inside itself asks of it, and what the doc tells that page.
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
-import { ASK_MARK_MAX, type DocTold, TELL_MS, docTold, hearHost, hostAsk, missingTab, savedState, tellWhenChanged, useHost } from '../src/app/host.ts';
+import { ASK_MARK_MAX, type DocTold, TELL_MS, askedHeading, docTold, hearHost, hostAsk, missingTab, savedState, tellWhenChanged, useHost } from '../src/app/host.ts';
 
 const ONE = 'a5c269d4-60e4';
 const TWO = 'b1f0c2d3-71a5';
 
 describe('what the page asks', () => {
-  beforeEach(() => useHost.setState({ tab: null, unknown: null, writing: false, askAgent: true, ask: null }));
+  beforeEach(() => useHost.setState({ tab: null, unknown: null, writing: false, askAgent: true, ask: null, heading: null, headings: false }));
 
   it('reads a tab id and the writing tools, and nothing else', () => {
-    assert.deepEqual(hostAsk({ tab: ONE, tools: 'writing' }), { tab: ONE, unknown: null, writing: true, askAgent: true, ask: null });
-    assert.deepEqual(hostAsk({ tab: `file/${ONE}` }), { tab: ONE, unknown: null, writing: false, askAgent: true, ask: null });
-    assert.deepEqual(hostAsk({ tab: 'Chapter one' }), { tab: null, unknown: 'Chapter one', writing: false, askAgent: true, ask: null });
+    assert.deepEqual(hostAsk({ tab: ONE, tools: 'writing' }), { tab: ONE, unknown: null, writing: true, askAgent: true, ask: null, heading: null, headings: false });
+    assert.deepEqual(hostAsk({ tab: `file/${ONE}` }), { tab: ONE, unknown: null, writing: false, askAgent: true, ask: null, heading: null, headings: false });
+    assert.deepEqual(hostAsk({ tab: 'Chapter one' }), { tab: null, unknown: 'Chapter one', writing: false, askAgent: true, ask: null, heading: null, headings: false });
     for (const input of [null, undefined, 'x', 3, [], [{ tab: ONE }], { tab: '' }, { tab: 7, tools: true }, { tools: 'all' }]) {
-      assert.deepEqual(hostAsk(input), { tab: null, unknown: null, writing: false, askAgent: true, ask: null }, JSON.stringify(input));
+      assert.deepEqual(hostAsk(input), { tab: null, unknown: null, writing: false, askAgent: true, ask: null, heading: null, headings: false }, JSON.stringify(input));
     }
   });
 
@@ -39,7 +39,7 @@ describe('what the page asks', () => {
     hearHost({ tab: ONE }, show);
     hearHost({ tab: ONE, tools: 'writing' }, show);
     assert.deepEqual(shown, [ONE]);
-    assert.deepEqual(useHost.getState(), { tab: ONE, unknown: null, writing: true, askAgent: true, ask: null });
+    assert.deepEqual(useHost.getState(), { tab: ONE, unknown: null, writing: true, askAgent: true, ask: null, heading: null, headings: false });
     hearHost({ tab: TWO, tools: 'writing' }, show);
     hearHost({ tab: ONE, tools: 'writing' }, show);
     assert.deepEqual(shown, [ONE, TWO, ONE]);
@@ -60,6 +60,73 @@ describe('what the page asks', () => {
     hearHost({ tab: ONE, tools: 'writing' }, show);
     assert.deepEqual(shown, [ONE, ONE]);
     assert.equal(useHost.getState().ask, null);
+  });
+
+  it('reads a heading to go to by its id or its place, and whether the headings are to be told', () => {
+    assert.equal(hostAsk({ heading: 'b.12' }).heading, 'b.12');
+    assert.equal(hostAsk({ heading: 0 }).heading, 0);
+    for (const heading of ['', -1, 1.5, null, true, ['a'], 'x'.repeat(ASK_MARK_MAX + 1)]) assert.equal(hostAsk({ heading }).heading, null, JSON.stringify(heading));
+    assert.equal(hostAsk({ headings: true }).headings, true);
+    for (const headings of [1, 'true', null, undefined, false]) assert.equal(hostAsk({ headings }).headings, false, JSON.stringify(headings));
+  });
+
+  it('finds the heading asked for by its place or its id, and never by its words', () => {
+    const headings = [
+      { id: 'b.1', text: 'One' },
+      { id: 'b.2', text: 'Two words' },
+      { id: 'b.3', text: 'b.9' },
+    ];
+    assert.equal(askedHeading(headings, 0)?.id, 'b.1');
+    assert.equal(askedHeading(headings, 2)?.id, 'b.3');
+    assert.equal(askedHeading(headings, 3), null);
+    assert.equal(askedHeading(headings, 'b.2')?.id, 'b.2');
+    // The page that shows the doc may be one whose author cannot read it: words are no way to find a heading.
+    assert.equal(askedHeading(headings, 'Two words'), null);
+    assert.equal(askedHeading(headings, 'b.9'), null);
+    assert.equal(askedHeading([], 'b.1'), null);
+  });
+
+  it('tells the headings’ ids, levels and lengths, and not their words', () => {
+    const facts = { tab: ONE, words: 9, others: 0, rev: 1, state: 'saved' as const };
+    const told = docTold({ ...facts, headings: { all: [{ id: 'b.1', level: 2, text: 'A secret plan', words: 7, punctuation: 1 }], at: 'b.1' }, missingHeading: null });
+    assert.deepEqual(told.headings, [{ id: 'b.1', level: 2, words: 7, punctuation: 1 }]);
+    assert.equal(told.heading, 'b.1');
+    assert.equal(JSON.stringify(told).includes('secret'), false);
+    assert.equal(docTold({ ...facts, headings: { all: [], at: null } }).heading, null);
+    assert.deepEqual(['headings' in docTold(facts), 'heading' in docTold(facts), 'missingHeading' in docTold(facts)], [false, false, false]);
+    assert.equal(docTold({ ...facts, missingHeading: 0 }).missingHeading, 0);
+    assert.equal(docTold({ ...facts, missingHeading: 'b.7' }).missingHeading, 'b.7');
+  });
+
+  it('goes to a heading once for each asking: another heading, another tab or another mark', () => {
+    const heard: string[] = [];
+    const show = (tab: string, kept: boolean) => heard.push(`show ${tab} ${kept ? 'kept' : 'to the heading'}`);
+    const go = (heading: string | number, tab: string | null) => heard.push(`go ${heading} in ${tab}`);
+    hearHost({ tab: ONE, heading: 'b.2' }, show, go);
+    assert.deepEqual(heard, [`show ${ONE} to the heading`, `go b.2 in ${ONE}`]);
+    // Said again, as the Shell does after each load, and with something else changed: nowhere.
+    hearHost({ tab: ONE, heading: 'b.2' }, show, go);
+    hearHost({ tab: ONE, heading: 'b.2', tools: 'writing', headings: true }, show, go);
+    assert.equal(heard.length, 2);
+    assert.equal(useHost.getState().headings, true);
+    heard.length = 0;
+    hearHost({ tab: ONE, heading: 2 }, show, go);
+    assert.deepEqual(heard, [`go 2 in ${ONE}`]);
+    heard.length = 0;
+    // The same heading, by another mark: the person has moved since.
+    hearHost({ tab: ONE, heading: 2, ask: 'again' }, show, go);
+    assert.deepEqual(heard, [`show ${ONE} to the heading`, `go 2 in ${ONE}`]);
+    heard.length = 0;
+    hearHost({ tab: TWO, heading: 2, ask: 'again' }, show, go);
+    assert.deepEqual(heard, [`show ${TWO} to the heading`, `go 2 in ${TWO}`]);
+    heard.length = 0;
+    // No tab named: a heading of the tab shown. A tab that is not an id has no heading to go to.
+    hearHost({ heading: 'b.1' }, show, go);
+    assert.deepEqual(heard, ['go b.1 in null']);
+    heard.length = 0;
+    hearHost({ tab: 'Chapter one', heading: 'b.3' }, show, go);
+    hearHost({ tab: ONE }, show, go);
+    assert.deepEqual(heard, [`show ${ONE} kept`]);
   });
 
   it('keeps the tab shown when an input names none, and gives the tab list back', () => {

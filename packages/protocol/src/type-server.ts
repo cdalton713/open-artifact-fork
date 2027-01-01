@@ -416,6 +416,20 @@ export interface TypeApiArtifactOutlineRequest {
   link: string;
 }
 
+/** A heading of a doc's tab, with the length of the tab from it to the next heading. */
+export interface ArtifactOutlineHeading {
+  /** The heading block's id: what a doc's embed input takes as `heading`. */
+  id: string;
+  /** 1 to 6. */
+  level: number;
+  /** Its words, at most 120 characters. */
+  text: string;
+  /** The length from this heading to the next one of any level, its own words included. */
+  words: number;
+  /** Of `words`, the punctuation marks counted one each. */
+  punctuation: number;
+}
+
 /** A part of an artifact that a link can name after `#`: a doc's tab. */
 export interface ArtifactOutlinePart {
   /** What names it in a link (`<artifact>#<id>`) and in a doc's embed input (`{tab: id}`). */
@@ -429,6 +443,12 @@ export interface ArtifactOutlinePart {
   words: number;
   /** Of `words`, the punctuation marks counted one each: `words - punctuation` is the length without them. */
   punctuation?: number;
+  /**
+   * A doc's tab by its headings, in order (at most 500): only the headings that are blocks of the tab itself, not
+   * those inside a table, a quote or a list. What stands before the first heading is the rest of `words`. Left out
+   * by a doc's type from before it, and past the most headings one outline lists.
+   */
+  headings?: ArtifactOutlineHeading[];
 }
 
 /** What is read of an artifact without showing it. */

@@ -142,12 +142,23 @@ capabilities reference) and be the place its text is written. When you build suc
 - Give each asking a mark, `"ask": <a short string or a whole number>`: the doc says it back as `asked`, so the page
   knows which asking a message is after, and a new mark opens the named tab again. When the doc has no tab by the id
   asked for, it stays where it is and the message has `missing` with that id: have the page say so.
+- A list of scenes beside the text: `"heading"` in the input takes the doc to a heading of the tab (its id, or its
+  place among the tab's headings from 0), and `"headings": true` has the doc tell `headings`, each
+  `{id, level, words, punctuation}` with the length from it to the next heading, and `heading`, the id of the one
+  the cursor is under. A heading the tab does not have is told as `missingHeading`. The headings' words are not in
+  the message: the page reads them with `artifacts.info`, by the same ids. Have the page drop `heading` from its
+  input when it changes tab for another reason.
 - A page with its own button for asking its agent adds `"askAgent": false`, and the doc shows no Ask Agent of its
   own. Have `artifacts.watch` take `onError`, which hears when the doc can no longer be read.
 - The page reads the tabs without showing the doc through `artifacts.info(<the doc's address>)`: `parts` holds each
-  tab's `id`, `name`, `rev` and `words`, in the doc's order.
+  tab's `id`, `name`, `rev` and `words`, in the doc's order, and its `headings` (`id`, `level`, `text`) with the
+  length under each.
 
 You read the same lengths with `read` on the doc and `"payload": {"kind": "count"}`: `{id, name, head, updated, words,
 punctuation, tabs: [{id, name, subtabOf?, rev, words, punctuation}]}`. `punctuation` is how many of the words are
 punctuation marks; `words - punctuation` is the length without them. A length counts each Chinese or Japanese character and punctuation mark as one
 and each Western word or number as one; a date chip is one word, and text suggested for insertion is not counted.
+With `"payload": {"kind": "count", "headings": true}` each tab also has `headings: [{id, level, text, words,
+punctuation}]`: its headings in order (those that are blocks of the tab itself), each with the length from it to the
+next heading of any level, its own words included. What stands before the first heading is the tab's `words` less
+their sum. Use it to record how long each scene or section is instead of exporting the text and counting.

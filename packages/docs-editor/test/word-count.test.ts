@@ -4,9 +4,9 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { CellSelection } from 'prosemirror-tables';
 import { schema } from '../src/editor/schema.ts';
-import { type Block, type ChipLookup, type DocState, chipText, countCharacters, countSegmentedWords as countWords, isChipKind, parseMarkdown, tabWords } from '@openartifactsai/docs-core';
+import { type Block, type ChipLookup, type DocState, chipText, countCharacters, countSegmentedWords as countWords, isChipKind, parseMarkdown, tabHeadings, tabLength, tabWords } from '@openartifactsai/docs-core';
 import { pmDocOf } from '../src/editor/binding.ts';
-import { type ChipText, byCharacterLine, countDoc, countEditor, countLines, documentLine } from '../src/topbar/word-count.ts';
+import { type ChipText, byCharacterLine, countDoc, countEditor, countHeadings, countLines, documentLine, headingAt, headingsIn } from '../src/topbar/word-count.ts';
 
 const { nodes, marks } = schema;
 const para = (...content: (string | PMNode)[]) => nodes.paragraph!.create(null, content.map(part => (typeof part === 'string' ? schema.text(part) : part)));
@@ -261,6 +261,79 @@ describe('the page and the server', () => {
     const [page, server] = both(tab);
     assert.equal(page, server);
     assert.equal(server, plain - 3 - 9);
+  });
+
+  it('name the same headings with the same length under each: chips, a table, drawn code, suggestions and a quoted heading', () => {
+    const tab: DocState = {
+      rev: 1,
+      blocks: parseMarkdown(
+        [
+          '写在最前面的话。',
+          '',
+          '# 第一章　风起',
+          '',
+          '## 雨夜 with `code`',
+          '',
+          '他说：“明天见。”然后走了。Mixed 文本 and don’t.',
+          '',
+          '```mermaid',
+          'graph TD; 甲-->乙',
+          '```',
+          '',
+          '> ## 引文里的标题',
+          '>',
+          '> 引文里的一句话。',
+          '',
+          '## 建议加的标题',
+          '',
+          '它下面的字归前一节。',
+          '',
+          '## 渡口',
+          '',
+          '| 名字 | Role |',
+          '| --- | --- |',
+          '| 阿青 | lead，主角 |',
+          '',
+          '### 断开的标题前半',
+          '',
+          '后半是原有的字',
+          '',
+          '能量是 $E = mc^2$。',
+          '',
+        ].join('\n'),
+        ids,
+      ),
+    };
+    const line = find(tab, '他说').inline!;
+    line.push({ id: 'c.1', atom: 'mention', attrs: { principal: 'p1' } }, { id: 'c.2', atom: 'date', attrs: { ts: '2031-03-04' } }, { id: 'c.3', atom: 'hardBreak' });
+    find(tab, '雨夜').inline!.push({ id: 'c.4', atom: 'dropdown', attrs: { enum: 'e1', index: 0 } });
+    const added = find(tab, '建议加的标题');
+    added.suggest = { id: 's1', op: 'ins' };
+    added.inline!.forEach(item => (item.suggest = { id: 's1', op: 'ins' }));
+    // A heading a suggestion breaks in two: the second half is a heading of words that were there before.
+    const broken = find(tab, '后半是原有的字');
+    broken.attrs = { ...broken.attrs, heading: 3 };
+    broken.suggest = { id: 's2', op: 'ins' };
+    const part = find(tab, '渡口').inline!;
+    part.push({ id: 'c.5', ch: '新', suggest: { id: 's3', op: 'ins' } });
+    tab.suggestions = Object.fromEntries(['s1', 's2', 's3'].map(id => [id, { by: 'p1', at: '2031-03-04T00:00:00Z' }]));
+
+    const server = tabHeadings(tab, lookup);
+    const doc = pmDocOf(tab);
+    const headings = headingsIn(doc);
+    const page = countHeadings(doc, headings, onPage);
+    assert.deepEqual(page, server);
+    assert.deepEqual(server.map(heading => heading.text), ['第一章 风起', '雨夜 with code', '渡口', '断开的标题前半', '后半是原有的字']);
+    const whole = tabLength(tab, lookup);
+    assert.deepEqual(countDoc(doc, [], onPage).tab.words, whole.words);
+    assert.equal(whole.words - server.reduce((sum, heading) => sum + heading.words, 0), 8, 'the words before the first heading');
+    assert.ok(server.every(heading => heading.words > 0));
+
+    // The heading a place stands under: none above the first, the last one that starts at or before it.
+    assert.equal(headingAt(headings, 0), null);
+    assert.equal(headingAt(headings, headings[0]!.pos)?.text, '第一章 风起');
+    assert.equal(headingAt(headings, headings[2]!.pos - 1)?.text, '雨夜 with code');
+    assert.equal(headingAt(headings, doc.content.size)?.text, '后半是原有的字');
   });
 
   it('give the same length with a formula a suggestion strikes, replaces, or changes in part', () => {
