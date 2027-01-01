@@ -48,3 +48,11 @@ Files: `packages/server-sdk/src/frame/{core,env}.ts`, `packages/host/src/core/ap
 `packages/daemon/src/daemon.ts`, tests in `packages/server-sdk/test/{frame,frame-env,frame-site}.test.ts`,
 `packages/host/test/app-security.test.ts` and `packages/daemon/test/untrusted-project.test.ts`, docs in
 `docs/references/architecture.md` and `docs/integrating/security*.md`.
+
+## A request that ended no longer fails its isolate
+
+Workers ends a request whose client left, and a promise that request made then never settles. `ensureMigrated` and
+`ensureTypeTables` kept such a promise for the whole isolate, so one aborted first request made every later one there
+fail with HTTP 500 (error 1101) until the isolate went. They now keep only that the work was done.
+
+Files: `packages/host-cloudflare/src/{d1,site-types}.ts`, tests in `packages/host-cloudflare/test/d1.test.ts`.
