@@ -8,6 +8,29 @@ the entries before 0.23.0 keep those names. Since 0.9.0 they all share one versi
 Each entry is written from the commits since the previous tag (`node scripts/changelog.mjs` lists them); see
 [Releasing](README.md#releasing).
 
+## [0.43.5] - 2027-01-01
+
+Desktop can update its runtime independently, and pages can send articles with animated SVGs to WeChat.
+
+### Added
+
+- Preview what WeChat may remove, export an article with its pictures, and check the saved draft for missing pictures or animations.
+- Custom types can link to headings in embedded docs, report section lengths and validate record fields before saving.
+
+### Changed
+
+- Desktop downloads only the parts that changed when a smaller update is available. Built-in types now carry the release version separately from their file format version.
+
+### Fixed
+
+- Rename accepts typing again in Docs tab menus and Whiteboard page menus.
+- Template quickstarts list the base type’s check and snapshot commands.
+- Sites sharing a process now each log refused sign-ins independently.
+
+### Integrators
+
+- Embedded docs report missing tabs and can hide Ask Agent. Custom pages can track navigation in the URL, handle watch errors and check agent availability.
+
 ## [0.43.4] - 2026-12-31
 
 Docs can fill in publishing forms and open to a specific tab inside a custom page.
@@ -2305,6 +2328,7 @@ One version for every package, with Docs and Sheets in every plugin.
 - Plugins for Claude Code, Codex, Cursor, Copilot, ChatGPT and DeepSeek Harness.
 - English and Chinese READMEs, under Apache-2.0.
 
+[0.43.5]: https://github.com/openartifactsai/open-artifacts/compare/v0.43.4...v0.43.5
 [0.43.4]: https://github.com/openartifactsai/open-artifacts/compare/v0.43.3...v0.43.4
 [0.43.3]: https://github.com/openartifactsai/open-artifacts/compare/v0.43.2...v0.43.3
 [0.43.2]: https://github.com/openartifactsai/open-artifacts/compare/v0.43.1...v0.43.2
