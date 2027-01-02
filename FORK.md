@@ -37,6 +37,18 @@ Files: `packages/host-cloudflare/src/{media,frames,room,bindings}.ts`, tests in
 `packages/host-cloudflare/test/{media,page-room}.test.ts`, docs in `docs/hosting-cloudflare*.md`,
 `docs/types/page*.md`, `deploy/cloudflare/README.md`, `docs/references/architecture.md`.
 
+## `blob:` downloads in Safari
+
+Safari checks a download that a frame starts from a `blob:` URL against the `frame-src` of the document around the
+frame, and drops it when `blob:` is missing. Chromium does not. This fork adds `blob:` to `frame-src` in each policy
+that frames an artifact's page: the inner shell (`shell.html`), a site's Shell, and the daemon's Shell around a
+restricted static type. A `data:` download from a frame stays blocked in Safari: use a Blob or `downloads.save`.
+
+Files: `packages/server-sdk/src/frame/{core,env}.ts`, `packages/host/src/core/app/security.ts`,
+`packages/daemon/src/daemon.ts`, tests in `packages/server-sdk/test/{frame,frame-env,frame-site}.test.ts`,
+`packages/host/test/app-security.test.ts` and `packages/daemon/test/untrusted-project.test.ts`, docs in
+`docs/references/architecture.md` and `docs/integrating/security*.md`.
+
 ## A request that ended no longer fails its isolate
 
 Workers ends a request whose client left, and a promise that request made then never settles. `ensureMigrated` and

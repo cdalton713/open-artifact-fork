@@ -100,7 +100,7 @@ daemon 写文件时先用随机名、独占创建（`wx`）写临时文件，所
   `OPEN_ARTIFACTS_TYPE_RESTRICTED=1` 告诉它），或由 daemon 当作文件提供，页面文档和文件都带
   Content-Security-Policy：只允许它自己的源、`data:`、`blob:` 和 `openArtifacts.network` 里的 `https://` 源。它的
   框架带沙盒（`allow-scripts allow-same-origin allow-forms allow-modals allow-downloads`）：frame-host 的外层页面给
-  内层框架设上，Shell 给静态页面的框架设上，这时 Shell 自己的文档还会发 `frame-src http://*.frame.localhost:<port>`。
+  内层框架设上，Shell 给静态页面的框架设上，这时 Shell 自己的文档还会发 `frame-src http://*.frame.localhost:<port> blob:`。
   受信任的类型不变；信任一个项目后，它正在运行的 frame-host 会去掉这些限制重新启动。在 Chrome 里用一个尝试各种
   出路的页面实测（脚本带用户手势）：`fetch`、图片、表单提交、`window.open`、`target="_blank"` 链接、
   `top.location`、下载链接、把自己的框架导航到别的源、meta refresh 到别的源，全部失败；它自己的文件、数据、上传和

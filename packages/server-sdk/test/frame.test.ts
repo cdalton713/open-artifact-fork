@@ -178,7 +178,7 @@ describe('frame-host', () => {
     const html = await http(port, { path: page });
     assert.equal(html.status, 200);
     assert.match(html.text, /shell\.js/);
-    assert.match(String(html.headers['content-security-policy']), new RegExp(`frame-src http://\\*\\.frame\\.localhost:${port}`));
+    assert.match(String(html.headers['content-security-policy']), new RegExp(`frame-src http://\\*\\.frame\\.localhost:${port} blob:(;|$)`), "blob: lets the page's downloads through in Safari");
     const js = await http(port, { path: `${page}shell.js` });
     assert.equal(js.status, 200);
     assert.match(String(js.headers['content-type']), /javascript/);

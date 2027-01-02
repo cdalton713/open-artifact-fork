@@ -924,7 +924,7 @@ at a file that exists in this repository.
   it with `__frame_nav` and shows the "can't be opened here" notice; a site says the same for a published type, not
   for its own page type). The daemon does the same
   for a restricted static type in `staticEntry`, puts `sandbox` in `ShellBoot` for the Shell's `Stage` frame and sends
-  `frame-src http://*.frame.localhost:<port>` on that Shell page. `restrictedTypeNotice` gives the type's
+  `frame-src http://*.frame.localhost:<port> blob:` on that Shell page. `restrictedTypeNotice` gives the type's
   `third_party_notice`; reads of such an artifact add `PAGE_CONTENT_NOTICE` (`pageContentFields` in `tools.ts`).
   Links out of a folder are neither served nor written through (`realInside` in `paths.ts`, `staysInside` in the
   server-sdk's `frame/files.ts`, used by publish, db, assets, comments and `artifact-type/`; the stores take it as

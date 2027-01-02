@@ -202,7 +202,8 @@ export async function pageCsp(html: string, config: Pick<HostConfig, 'contentOri
     `img-src 'self' data: blob: https:${content ? ` ${content}` : ''}`,
     "font-src 'self' data:",
     `connect-src 'self'${content ? ` ${content} ${socket}` : ''}${models ? ` ${models}` : ''}`,
-    `frame-src ${content ?? "'none'"}`,
+    // blob: lets the framed page start a download from a blob: URL in Safari (see the inner shell's policy, frame/core.ts).
+    `frame-src ${content ? `${content} blob:` : "'none'"}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
     "frame-ancestors 'none'",

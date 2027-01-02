@@ -105,7 +105,7 @@ export interface FrameOrigins {
   content: string;
   /** The shell page's CSP `connect-src` sources besides `'self'`. */
   connectSrc: readonly string[];
-  /** The shell page's CSP `frame-src`: the page origin(s). */
+  /** The shell page's CSP `frame-src`: the page origin(s). The core adds `blob:` for the page's downloads. */
   frameSrc: string;
   /**
    * The outer Shells (origins) the inner shell may speak the chrome protocol with besides a loopback one, when the
