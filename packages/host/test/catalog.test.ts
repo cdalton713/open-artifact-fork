@@ -684,18 +684,18 @@ test('requests (fork): the owner\'s MCP agent answers a request; the answer is l
   await catalog.reportRequests(me, [{ artifactId: art, id: 'ask_l', kind: 'request', state: 'taken' }]);
 
   // Only the owner, only a request no computer follows, only one the site has.
-  assert.equal(await catalog.answerRequest(other, art, 'ask_a', 'done', 'No'), false);
-  assert.equal(await catalog.answerRequest(me, art, 'ask_l', 'done', 'No'), false, 'a linked computer reports its own');
-  assert.equal(await catalog.answerRequest(me, art, 'made-up', 'done', 'No'), false);
-  assert.equal(await catalog.answerRequest(me, art, 'ask_a', 'done', 'Done: I changed the title.'), true);
+  assert.equal(await catalog.answerRequest(other, art, 'ask_a', 'No'), false);
+  assert.equal(await catalog.answerRequest(me, art, 'ask_l', 'No'), false, 'a linked computer reports its own');
+  assert.equal(await catalog.answerRequest(me, art, 'made-up', 'No'), false);
+  assert.equal(await catalog.answerRequest(me, art, 'ask_a', 'Done: I changed the title.'), true);
   const listed = async () => (await catalog.requestsOf(art, { words: true })).map((r) => ({ id: r.id, state: r.state, reply: r.reply }));
   assert.deepEqual(await listed(), [
     { id: 'ask_a', state: 'done', reply: 'Done: I changed the title.' },
     { id: 'ask_l', state: 'taken', reply: undefined },
   ]);
-  // Answering again replaces the answer, and can say it failed.
-  assert.equal(await catalog.answerRequest(me, art, 'ask_a', 'failed', 'I could not.'), true);
-  assert.deepEqual((await listed())[0], { id: 'ask_a', state: 'failed', reply: 'I could not.' });
+  // Answering again replaces the answer.
+  assert.equal(await catalog.answerRequest(me, art, 'ask_a', 'And the date.'), true);
+  assert.deepEqual((await listed())[0], { id: 'ask_a', state: 'done', reply: 'And the date.' });
 
   // A settled request without an answer goes after ten minutes; an answered one stays for seven days.
   advance(6 * 24 * HOUR);

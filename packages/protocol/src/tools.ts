@@ -94,7 +94,7 @@ export const LIBRARY_TOP = 'top';
 /** `ArtifactData` actions. */
 export const DATA_ACTIONS = ['get', 'list', 'query', 'set', 'update', 'delete', 'str_replace', 'batch'] as const;
 /** `ArtifactComments` actions. */
-export const COMMENTS_ACTIONS = ['read', 'reply', 'resolve', 'reopen', 'wait', 'answer'] as const;
+export const COMMENTS_ACTIONS = ['read', 'reply', 'resolve', 'reopen', 'wait'] as const;
 
 export type ArtifactAction = (typeof ARTIFACT_ACTIONS)[number];
 export type DataAction = (typeof DATA_ACTIONS)[number];
@@ -310,10 +310,6 @@ export interface ArtifactCommentsArgs {
   since?: string | number;
   /** reply: send the same text as your last reply in the thread again. */
   acknowledge_duplicate?: boolean;
-  /** answer (fork, a site's MCP): the request's id, after "Request:" in the message. */
-  request_id?: string;
-  /** answer: `done` (the default) or `failed`. */
-  state?: 'done' | 'failed';
   /** reply / resolve / reopen: the person asked for it in the conversation, for a thread that was not sent to the agent. */
   asked_in?: 'chat';
 }
@@ -636,12 +632,10 @@ const DATA_SCHEMA: ToolInputSchema = {
 const COMMENTS_SCHEMA: ToolInputSchema = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: COMMENTS_ACTIONS, description: 'What to do: read, reply, resolve, reopen, wait, or answer (a site only).' },
+    action: { type: 'string', enum: COMMENTS_ACTIONS, description: 'What to do: read, reply, resolve, reopen or wait.' },
     url: { type: 'string', description: 'The artifact (open-artifacts://artifact/<id>). wait: optional.' },
     thread_id: { type: 'string', description: 'read / reply / resolve / reopen: the full thread ID (after ";thread=" in the message), the thread\'s number as "#12" (its pin shows it), a unique prefix of at least three characters, or, for reply, the ID on a message\'s "Request:" line.' },
-    text: { type: 'string', description: 'reply / answer: the answer.' },
-    request_id: { type: 'string', description: 'answer: the request\'s id, after "Request:" in the message.' },
-    state: { type: 'string', enum: ['done', 'failed'], description: 'answer: done (default), or failed when you could not do it.' },
+    text: { type: 'string', description: 'reply: the answer.' },
     resolve: { type: 'boolean', description: 'reply: resolve the thread too.' },
     all: { type: 'boolean', description: 'read: resolved threads too.' },
     since: { type: 'string', description: 'read: only threads with a message at or after this time (ISO 8601).' },
@@ -703,7 +697,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   ArtifactData:
     'Read and write the document store of an artifact whose type keeps one (its instructions say so). get, list and query read documents with their sha256; set, update, delete, str_replace and batch write them. update merges fields, and {"__delete__": true} removes one; str_replace changes one passage of a long text field. The writes differ in what they need: set over an existing document and delete need if_match (the sha256 you read, or "*"), update and str_replace do not. Your writes show live on open pages.',
   ArtifactComments:
-    'Comments and Ask-pane requests the person leaves on their artifact\'s page, kept on this computer (no outside service). read lists the threads, each with its stable number n (#12 on its pin); a message the person drew on carries annotation: marks in the artifact\'s own units (space), the things they touch (targets), and picture, the path of a PNG in the artifact folder with the marks on it (on this computer, open it with your file tools). reply answers one (thread_id is after ";thread=" in the message, the thread\'s "#12", or, for what the person typed in the Ask pane or on the page, the ID on the message\'s "Request:" line), with resolve: true when a comment thread is done; resolve and reopen change a thread\'s state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only what was sent to you, and threads the person asked you about in this conversation (for one that was not sent to you, pass asked_in: "chat"), in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you. On a site (remote MCP), answer {url, request_id, text, state?} answers a request sent from the page\'s Ask pane (its id is after "Request:" in the message) and marks it done, or failed; the person sees the answer under their request.',
+    'Comments and Ask-pane requests the person leaves on their artifact\'s page, kept on this computer (no outside service). read lists the threads, each with its stable number n (#12 on its pin); a message the person drew on carries annotation: marks in the artifact\'s own units (space), the things they touch (targets), and picture, the path of a PNG in the artifact folder with the marks on it (on this computer, open it with your file tools). reply answers one (thread_id is after ";thread=" in the message, the thread\'s "#12", or, for what the person typed in the Ask pane or on the page, the ID on the message\'s "Request:" line), with resolve: true when a comment thread is done; resolve and reopen change a thread\'s state. A thread or request sent to you is the person asking for your answer in it, so replying there is what they asked for. Answer only what was sent to you, and threads the person asked you about in this conversation (for one that was not sent to you, pass asked_in: "chat"), in one or two lines. wait blocks until the next message for this session: use it only when nothing else can wake you.',
 };
 
 const descriptionsFor = (builtins?: readonly string[]): Record<ToolName, string> =>
@@ -734,7 +728,7 @@ export const TOOL_ACTION_KINDS: Record<ToolName, Record<string, ActionKind>> = {
   Artifact: { quickstart: 'read', list: 'read', read: 'read', history: 'read', publish: 'write', move: 'write', call: 'write', import: 'write', open: 'ui', delete: 'remove', adopt: 'remove', share: 'person', sync: 'write' },
   // `delete` removes one document inside the artifact (an element of a board): an edit, not removing the artifact.
   ArtifactData: { get: 'read', list: 'read', query: 'read', set: 'write', update: 'write', str_replace: 'write', batch: 'write', delete: 'write' },
-  ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write', answer: 'write' },
+  ArtifactComments: { read: 'read', wait: 'read', reply: 'write', resolve: 'write', reopen: 'write' },
 };
 
 /** The kind of one tool call (`Artifact {action: "list"}` is `read`, as is `help`); `publish` when the action is left out. */

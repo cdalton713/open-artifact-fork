@@ -651,35 +651,24 @@ describe('MCP tools', () => {
   });
 
   // Fork: an agent on the site's MCP answers a request sent from the Ask pane; the page shows the answer.
-  it('answers an Ask-pane request: the owner only, done or failed, live on the page and in the artifact\'s requests', async (t) => {
+  it('reply with the id of an Ask-pane request answers it: the owner only, live on the page and in the artifact\'s requests', async (t) => {
     const row = await host.artifact(ada, undefined, { title: 'Asked' });
     const url = `open-artifacts://artifact/${row.id}`;
     await host.catalog.upsertGrant({ artifactId: row.id, subjectKind: 'user', subject: bo.id, role: 'editor', createdBy: ada.id });
     await host.catalog.appendOutbox({ artifactId: row.id, toUser: ada.id, kind: 'wake', payload: { requests: [{ id: 'ask_q1', text: 'Add a legend', userText: 'Add a legend' }] } });
     const read = await host.tool(adaToken, 'Artifact', { action: 'read', url });
-    assert.match((read.messages as string[])[0]!, /ArtifactComments \{action: "answer", url: "[^"]+", request_id, text\}/);
+    assert.match((read.messages as string[])[0]!, /ArtifactComments \{action: "reply", url: "[^"]+", thread_id, text\}, where thread_id is the id after "Request:"/);
     const events: unknown[] = [];
-    const off = host.events.on('request-state', (e) => events.push(e));
-    t.after(off);
+    t.after(host.events.on('request-state', (e) => events.push(e)));
+    const reply = (token: string, thread_id: string, text: string) => host.tool(token, 'ArtifactComments', { action: 'reply', url, thread_id, text });
 
-    assert.partialDeepStrictEqual(await host.tool(boToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1', text: 'Mine now' }), { error: { code: 'not_granted' } });
-    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1' }), { error: { code: 'invalid_argument' } });
-    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1', text: 'x', state: 'taken' }), { error: { code: 'invalid_argument' } });
-    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'nope', text: 'x' }), { error: { code: 'not_found' } });
+    assert.ok((await reply(boToken, 'ask_q1', 'Mine now')).error, 'an editor who is not the owner');
+    assert.ok((await reply(adaToken, 'ask_nope', 'x')).error, 'no such request');
+    assert.deepEqual(events, []);
 
-    assert.deepEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1', text: 'Added a legend under the chart.' }), {
-      url,
-      request_id: 'ask_q1',
-      state: 'done',
-      answered: true,
-    });
+    assert.deepEqual(await reply(adaToken, 'ask_q1', 'Added a legend under the chart.'), { url, request_id: 'ask_q1', replied: true });
     assert.deepEqual(events, [{ id: row.id, request: 'ask_q1', kind: 'request', state: 'done' }]);
     assert.partialDeepStrictEqual(await host.catalog.requestsOf(row.id, { words: true }), [{ id: 'ask_q1', state: 'done', text: 'Add a legend', reply: 'Added a legend under the chart.' }]);
-    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'answer', url, request_id: 'ask_q1', text: 'No legend after all.', state: 'failed' }), { state: 'failed' });
-    assert.partialDeepStrictEqual(await host.catalog.requestsOf(row.id, { words: true }), [{ id: 'ask_q1', state: 'failed', reply: 'No legend after all.' }]);
-    // `reply` with the request's id, as the tool's text says for a computer, answers it too.
-    assert.partialDeepStrictEqual(await host.tool(adaToken, 'ArtifactComments', { action: 'reply', url, thread_id: 'ask_q1', text: 'A legend again.' }), { request_id: 'ask_q1', state: 'done', answered: true });
-    assert.partialDeepStrictEqual(await host.catalog.requestsOf(row.id, { words: true }), [{ id: 'ask_q1', state: 'done', reply: 'A legend again.' }]);
   });
 
   it('a Link stream and an MCP call racing for one wake: exactly one takes it, by the same atomic claim', async () => {

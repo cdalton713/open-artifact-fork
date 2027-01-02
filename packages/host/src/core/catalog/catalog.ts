@@ -2643,17 +2643,17 @@ export class Catalog {
   }
 
   /**
-   * Fork: the owner's agent, over the site's MCP, answers a request sent from the Ask pane and settles it (`done` or
-   * `failed`). Only a request of an artifact that is `ownerUser`'s, that no linked computer follows (`taker` is null or
+   * Fork: the owner's agent, over the site's MCP, answers a request sent from the Ask pane, which settles it
+   * (`done`). Only a request of an artifact that is `ownerUser`'s, that no linked computer follows (`taker` is null or
    * `mcp`): a computer that took it reports it itself. Answering again replaces the answer. Returns whether it changed.
    */
-  async answerRequest(ownerUser: string, artifactId: string, requestId: string, state: 'done' | 'failed', answer: string): Promise<boolean> {
+  async answerRequest(ownerUser: string, artifactId: string, requestId: string, reply: string): Promise<boolean> {
     const now = this.#iso();
     const { changes } = await this.driver.run(
-      `UPDATE request_states SET state = ?, state_at = ?, reply = ?, replied_at = ?, taker = 'mcp'
+      `UPDATE request_states SET state = 'done', state_at = ?, reply = ?, replied_at = ?, taker = 'mcp'
        WHERE artifact_id = ? AND kind = 'request' AND request_id = ? AND (taker IS NULL OR taker = 'mcp')
          AND artifact_id IN (SELECT id FROM artifacts WHERE owner_user = ?)`,
-      [state, now, answer, now, artifactId, requestId, ownerUser],
+      [now, reply, now, artifactId, requestId, ownerUser],
     );
     return changes > 0;
   }

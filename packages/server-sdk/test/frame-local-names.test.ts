@@ -153,7 +153,7 @@ describe('frame-host by name', () => {
     const html = await http(port, { path: page, host: shellName });
     assert.equal(html.status, 200, html.text);
     const csp = String(html.headers['content-security-policy']);
-    assert.match(csp, new RegExp(`frame-src http://\\*\\.frame\\.localhost:${AWAY}(;|$)`));
+    assert.match(csp, new RegExp(`frame-src http://\\*\\.frame\\.localhost:${AWAY} blob:(;|$)`));
     assert.match(csp, new RegExp(`connect-src 'self' ws://named\\.type\\.localhost:${AWAY}(;|$)`));
 
     const session = await http(port, { path: `${page}api/frame/session`, host: shellName, headers: { Origin: `http://${shellName}` } });

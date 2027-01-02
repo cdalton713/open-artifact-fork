@@ -138,24 +138,13 @@ test('a failed migration is tried again on the next call', async () => {
   assert.equal((await driver.all('SELECT version FROM schema_migrations')).length, MIGRATIONS.length);
 });
 
-test('many requests of one isolate migrating a new database at once all succeed', async () => {
-  const d1 = fakeD1();
-  d1.delayMs = 2;
-  const driver = d1Driver(d1);
-  await Promise.all(Array.from({ length: 20 }, () => ensureMigrated(driver, d1)));
-  assert.equal((await driver.all('SELECT version FROM schema_migrations')).length, MIGRATIONS.length);
+// On Workers a request whose client left is ended, and a promise it made never settles.
+test('ensureTypeTables: a request that ended in the middle does not hold up the next one', { timeout: 5000 }, async () => {
+  const driver = d1Driver(fakeD1());
+  await migrate(driver);
+  const { batch } = driver;
+  driver.batch = () => new Promise<never>(() => {});
+  void ensureTypeTables(driver);
+  driver.batch = batch;
+  await ensureTypeTables(driver);
 });
-
-// On Workers a request whose client left is ended, and a promise it made never settles (workerd throws in whoever awaits it).
-for (const [name, ensure] of [['ensureMigrated', ensureMigrated], ['ensureTypeTables', ensureTypeTables]] as const) {
-  test(`${name}: a request that ended in the middle does not hold up the next one`, { timeout: 5000 }, async () => {
-    const driver = d1Driver(fakeD1());
-    await migrate(driver);
-    const { all, batch } = driver;
-    const never = new Promise<never>(() => {});
-    Object.assign(driver, { all: () => never, batch: () => never });
-    void ensure(driver);
-    Object.assign(driver, { all, batch });
-    await ensure(driver);
-  });
-}

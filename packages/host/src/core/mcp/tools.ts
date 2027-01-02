@@ -28,7 +28,6 @@
  */
 
 import {
-  ASK_REPLY_MAX_BYTES,
   DESIGN_SYSTEM_TYPE,
   FOLDER_ERRORS,
   FOLDER_ID,
@@ -388,7 +387,7 @@ export function wakeText(artifact: Pick<ArtifactRow, 'id' | 'title'>, viewUrl: s
       ? `The person sent these comments to you and asks for your answer in each thread: after handling a comment, reply with ArtifactComments {action: "reply", url: "${url}", thread_id, text}, adding resolve: true when it is done (the thread id is after ";thread=").`
       : null,
     requests.length
-      ? `The person sent the requests above from the page's Ask pane: when one is handled, answer it with ArtifactComments {action: "answer", url: "${url}", request_id, text} (the id is after "Request:"; add state: "failed" when you could not do it). The person sees the answer under their request.`
+      ? `The person sent the requests above from the page's Ask pane: when one is handled, or you could not do it, say so with ArtifactComments {action: "reply", url: "${url}", thread_id, text}, where thread_id is the id after "Request:". The person sees the reply under their request.`
       : null,
     `Read the files again (Artifact {action: "read", url: "${url}"}) before changing them: the person may have edited them.`,
   ].filter((line): line is string => line !== null);
@@ -1633,11 +1632,8 @@ export class HostTools {
 
   async #comments(args: ArtifactCommentsArgs): Promise<ToolCallResult> {
     if (args.action === 'wait') return this.#wait(args);
-    if (!(COMMENTS_ACTIONS as readonly string[]).includes(args.action)) throw invalid('action: read, reply, resolve, reopen, wait or answer.');
+    if (!(COMMENTS_ACTIONS as readonly string[]).includes(args.action)) throw invalid('action: read, reply, resolve, reopen or wait.');
     const { artifact } = await this.#reach(args.url, 'commenter', 'comments', args.action === 'read' ? 'read its comments' : 'answer its comments');
-    if (args.action === 'answer') return this.#answer(artifact, args);
-    // The tool's text names `reply` with a request's id for the Ask pane, as on a computer.
-    if (args.action === 'reply' && args.thread_id?.startsWith('ask_')) return this.#answer(artifact, { ...args, request_id: args.thread_id });
     const none = httpError('unsupported', `${artifact.type} has no comments.`);
     const comments = (name: string, a: Record<string, unknown>): Promise<ToolCallResult> => this.#action(artifact, name, a, none);
     const url = artifactUrl(artifact.id);
@@ -1666,6 +1662,12 @@ export class HostTools {
         if (!args.thread_id || !args.text) throw invalid('reply needs thread_id and text.');
         const bytes = new TextEncoder().encode(args.text).byteLength;
         if (bytes > REPLY_MAX_BYTES) throw invalid(`A reply is at most ${REPLY_MAX_BYTES} bytes; this one is ${bytes}.`, REPLY_TOO_LONG_FIX);
+        // Fork: a request's id, as on a computer. It settles the request, and the owner's Ask pane shows the reply under it.
+        // Requests go to the owner's agent, so only the owner's connection answers them.
+        if (await this.#ctx.catalog.answerRequest(this.#agent.user.id, artifact.id, args.thread_id, args.text)) {
+          this.#s.events.emit('request-state', { id: artifact.id, request: args.thread_id, kind: 'request', state: 'done' });
+          return { url, request_id: args.thread_id, replied: true };
+        }
         const thread = await threadOf(args.thread_id);
         if (notSent(thread)) return { url, thread_id: thread.id, replied: false, note: NOT_SENT_NOTE };
         const last = (thread.messages ?? []).filter((m) => m.from === 'agent').at(-1);
@@ -1682,33 +1684,8 @@ export class HostTools {
         return { url, changed: true, ...(await comments('open-artifacts.comments.resolve', { thread_id: thread.id, reopen: args.action === 'reopen' })) };
       }
       default:
-        throw invalid('action: read, reply, resolve, reopen, wait or answer.');
+        throw invalid('action: read, reply, resolve, reopen or wait.');
     }
-  }
-
-  /**
-   * Fork: answers a request sent from the Ask pane and settles it, as the owner's agent: the page shows the answer under
-   * the request (`request/state` now, the artifact's `requests` on load). Requests go to the owner's agent, so only
-   * the owner's connection answers them.
-   */
-  async #answer(artifact: ArtifactRow, args: ArtifactCommentsArgs): Promise<ToolCallResult> {
-    const url = artifactUrl(artifact.id);
-    if (artifact.ownerUser !== this.#agent.user.id) throw httpError('not_granted', "Only the owner's agent answers the requests sent to it.", { status: 403 });
-    const requestId = typeof args.request_id === 'string' ? args.request_id.trim() : '';
-    if (!requestId) throw invalid('answer needs request_id: the id after "Request:" in the message.');
-    const text = typeof args.text === 'string' ? args.text.trim() : '';
-    if (!text) throw invalid('answer needs text: what you did, or why you could not.');
-    const bytes = new TextEncoder().encode(text).byteLength;
-    if (bytes > ASK_REPLY_MAX_BYTES) throw invalid(`An answer is at most ${ASK_REPLY_MAX_BYTES} bytes; this one is ${bytes}.`);
-    const state = args.state === undefined ? 'done' : args.state;
-    if (state !== 'done' && state !== 'failed') throw invalid('state: "done" or "failed".');
-    if (!(await this.#ctx.catalog.answerRequest(artifact.ownerUser, artifact.id, requestId, state, text))) {
-      throw httpError('not_found', `No request ${requestId} on this artifact that this connection can answer.`, {
-        fix: 'Use the id after "Request:" in the message. A request a linked computer took is answered there.',
-      });
-    }
-    this.#s.events.emit('request-state', { id: artifact.id, request: requestId, kind: 'request', state });
-    return { url, request_id: requestId, state, answered: true };
   }
 }
 
